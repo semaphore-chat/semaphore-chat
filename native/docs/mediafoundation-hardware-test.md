@@ -24,7 +24,7 @@ The CI step is:
 cargo test --locked --release -p semaphore-media-livekit --test mediafoundation
 ```
 
-and it must print `test result: ok. 6 passed`. A machine without any H.264 MFT (an N edition
+and it must print `test result: ok. 7 passed`. A machine without any H.264 MFT (an N edition
 without the Media Feature Pack) skips the encode test and says so; every other check still runs.
 
 ## On a real GPU
@@ -62,6 +62,8 @@ a share can be explained from the files alone. The lines to read, in order:
 
 - `encoder backend ...: listed/not listed (...)` and `encoder factory formats: ...`: what each
   backend saw when the `PeerConnectionFactory` was made, and the final codec list with its fmtp.
+  Media Foundation lists every encoder MFT it found with the adapter it runs on and its LUID, so
+  a hybrid machine shows which GPU's encoder will be tried first.
 - `Media Foundation encodes H.264 with ...` or `Media Foundation: no H.264 encoder`: the
   share-start probe, with the MFT's name and whether it is hardware or software.
 - `screen share: own_encoder=... needed=... pc_had_h264=... -> H264/Vp8`: the codec decision and
@@ -69,12 +71,17 @@ a share can be explained from the files alone. The lines to read, in order:
 - `screen share: source=... at ... fps ... layers=...`: what was captured and requested.
 - `encoder H264: InitEncode ...`, `encoder H264: created ... (hardware|software)`, and
   `encoder H264: keyframe ... SPS yes PPS yes`: the encoder's lifecycle and keyframes.
-- `Media Foundation: hardware path failed (...); falling back to the software MFT`: a GPU MFT
-  failed while the share kept H.264. `software fallback failed` means both failed; the share
-  then ends as VP8 (the error is also in `semaphore.log`).
-- `libwebrtc: Failed to initialize H264 encoder.` and `libwebrtc: RequestEncoderSwitch.`: libwebrtc
-  gave up on H.264 and switched the sender to the next codec. If these appear, the diagnostics
-  just above say why.
+- `Media Foundation: "<MFT>" on adapter "<adapter>" (LUID ...): <step>: <HRESULT>`: one GPU MFT
+  failed setup (activation, its D3D11 device, `MFT_MESSAGE_SET_D3D_MANAGER`, its media types) and
+  the encoder moved to the next MFT, ending with Microsoft's software one. The device is created
+  on the adapter named here; a device on another GPU's adapter is refused with E_INVALIDARG.
+- `Media Foundation: encoding with ...` / `encoding with the software MFT`: the MFT that is
+  encoding, per simulcast layer.
+- `screen share: the H.264 encoder failed and the share fell back to VP8 (libwebrtc: ...)`:
+  libwebrtc gave up on H.264 and switched the sender to the VP8 backup, without renegotiating.
+  The diagnostics just above say why.
+- `screen share: requested H.264 but the sender is sending <codec>; replay will not work for this
+  share`: the 10 s outbound line found the fallback after it happened, once per change.
 - `encoder H264: 10s frames in=... out=... keyframes=... target_bps=... actual_kbps=...`: one
   line per layer per 10 s while sharing.
 

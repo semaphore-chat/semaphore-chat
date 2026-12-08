@@ -5,12 +5,16 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <initializer_list>
 #include <iterator>
 #include <mutex>
 #include <utility>
 #include <vector>
+
+#include <d3d10.h>
+#include <dxgi.h>
 
 #include "rtc_base/logging.h"
 
@@ -108,82 +112,343 @@ bool IsMicrosoftSoftwareEncoder(IMFActivate* activate) {
   return IsEqualGUID(clsid, CLSID_CMSH264EncoderMFT) != FALSE;
 }
 
-/// Every H.264 encoder MFT of one kind. Hardware MFTs are filtered out of the
-/// software list and software MFTs out of the hardware list: MFTEnumEx's
-/// HARDWARE flag adds hardware MFTs to the software ones rather than replacing
-/// them. `failed` reports a failure to look at all (COM, MFStartup or
-/// MFTEnumEx), which is not evidence that the machine has no encoder.
-std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(
-    bool hardware, bool* failed = nullptr) {
-  std::vector<Microsoft::WRL::ComPtr<IMFActivate>> result;
+/// MFT_ENUM_ADAPTER_LUID (mfapi.h when the SDK targets Windows 10 1703+): a
+/// LUID as a blob, the adapter an activation object encodes on. Defined here
+/// rather than through the SDK's GUID so the build does not depend on the
+/// NTDDI_VERSION the headers were compiled with.
+const GUID kAdapterLuidAttribute = {
+    0x1d39518c, 0xe220, 0x4da8, {0xa0, 0x7f, 0xba, 0x17, 0x25, 0x52, 0xd6, 0xb1}};
+
+/// MFTEnum2 (mfplat.dll, Windows 10 1703+). Resolved at run time: an older
+/// Windows has MFTEnumEx only, and the encoder still works there, without
+/// per-adapter enumeration.
+using MftEnum2Fn = HRESULT(WINAPI*)(GUID,
+                                    UINT32,
+                                    const MFT_REGISTER_TYPE_INFO*,
+                                    const MFT_REGISTER_TYPE_INFO*,
+                                    IMFAttributes*,
+                                    IMFActivate***,
+                                    UINT32*);
+
+MftEnum2Fn MftEnum2Function() {
+  static const MftEnum2Fn function = []() -> MftEnum2Fn {
+    HMODULE mfplat = GetModuleHandleW(L"mfplat.dll");
+    if (mfplat == nullptr) {
+      mfplat = LoadLibraryW(L"mfplat.dll");
+    }
+    return mfplat == nullptr
+               ? nullptr
+               : reinterpret_cast<MftEnum2Fn>(
+                     GetProcAddress(mfplat, "MFTEnum2"));
+  }();
+  return function;
+}
+
+std::string LuidText(const LUID& luid) {
+  char buffer[40];
+  std::snprintf(buffer, sizeof(buffer), "0x%08lx:0x%08lx",
+                static_cast<unsigned long>(luid.LowPart),
+                static_cast<unsigned long>(luid.HighPart));
+  return buffer;
+}
+
+bool SameLuid(const LUID& a, const LUID& b) {
+  return a.LowPart == b.LowPart && a.HighPart == b.HighPart;
+}
+
+struct DxgiAdapter {
+  LUID luid = {};
+  std::string description;
+};
+
+/// Microsoft's software renderer (WARP) is not an encoder adapter.
+bool IsSoftwareAdapter(const DXGI_ADAPTER_DESC1& desc) {
+  constexpr UINT kMicrosoftVendor = 0x1414;
+  constexpr UINT kWarpDevice = 0x8c;
+  return (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+         (desc.VendorId == kMicrosoftVendor && desc.DeviceId == kWarpDevice);
+}
+
+/// The adapters DXGI lists, in its order: the first is normally the one the
+/// desktop runs on. No device is created.
+std::vector<DxgiAdapter> DxgiAdapters() {
+  std::vector<DxgiAdapter> adapters;
+  Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))) ||
+      !factory) {
+    return adapters;
+  }
+  for (UINT index = 0;; ++index) {
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+    if (factory->EnumAdapters1(index, adapter.GetAddressOf()) != S_OK ||
+        !adapter) {
+      break;
+    }
+    DXGI_ADAPTER_DESC1 desc = {};
+    if (FAILED(adapter->GetDesc1(&desc)) || IsSoftwareAdapter(desc)) {
+      continue;
+    }
+    DxgiAdapter found;
+    found.luid = desc.AdapterLuid;
+    found.description = Narrow(desc.Description);
+    adapters.push_back(std::move(found));
+  }
+  return adapters;
+}
+
+/// The adapter LUID MFTEnum2 leaves on an activation object, when it has one.
+bool ReadAdapterLuid(IMFActivate* activate, LUID* luid) {
+  UINT8 blob[sizeof(LUID)] = {};
+  UINT32 size = 0;
+  if (FAILED(activate->GetBlob(kAdapterLuidAttribute, blob, sizeof(blob),
+                               &size)) ||
+      size != sizeof(LUID)) {
+    return false;
+  }
+  std::memcpy(luid, blob, sizeof(LUID));
+  return true;
+}
+
+/// The identity used to drop an MFT enumerated twice: per adapter, then in the
+/// fallback pass. Its CLSID when the activation object has one.
+std::string ActivateKey(IMFActivate* activate) {
+  GUID clsid = {};
+  if (SUCCEEDED(activate->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid))) {
+    wchar_t text[64] = {};
+    if (StringFromGUID2(clsid, text, static_cast<int>(std::size(text))) > 0) {
+      return Narrow(text);
+    }
+  }
+  return FriendlyName(activate);
+}
+
+/// Collects the hardware H.264 encoder MFTs in the order they are tried. With
+/// MFTEnum2 each DXGI adapter is asked for its own MFTs: that is what pairs an
+/// MFT (say Intel Quick Sync) with the adapter it runs on, which the D3D11
+/// device must match. MFTEnumEx has no adapter parameter, so its MFTs can only
+/// be tied to one when the machine has a single adapter.
+void CollectHardware(const MFT_REGISTER_TYPE_INFO& input,
+                     const MFT_REGISTER_TYPE_INFO& output,
+                     bool* failed,
+                     std::vector<EncoderChoice>* choices) {
+  std::vector<std::string> seen;
+  const auto add = [&](const Microsoft::WRL::ComPtr<IMFActivate>& activate,
+                       const DxgiAdapter* adapter,
+                       const LUID* luid) {
+    if (!activate || !IsHardwareActivate(activate.Get())) {
+      return;
+    }
+    std::string key = ActivateKey(activate.Get());
+    if (std::find(seen.begin(), seen.end(), key) != seen.end()) {
+      return;
+    }
+    seen.push_back(std::move(key));
+    EncoderChoice choice;
+    choice.hardware = true;
+    choice.name = FriendlyName(activate.Get());
+    choice.activate = activate;
+    if (luid != nullptr) {
+      choice.has_adapter_luid = true;
+      choice.adapter_luid = *luid;
+      choice.luid = LuidText(*luid);
+    }
+    if (adapter != nullptr) {
+      choice.adapter = adapter->description;
+    }
+    choices->push_back(std::move(choice));
+  };
+
+  const UINT32 flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SYNCMFT |
+                       MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER;
+  const std::vector<DxgiAdapter> adapters = DxgiAdapters();
+  const MftEnum2Fn mft_enum2 = MftEnum2Function();
+
+  if (mft_enum2 != nullptr) {
+    for (const DxgiAdapter& adapter : adapters) {
+      Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+      if (FAILED(MFCreateAttributes(attributes.GetAddressOf(), 1)) ||
+          !attributes) {
+        continue;
+      }
+      if (FAILED(attributes->SetBlob(
+              kAdapterLuidAttribute,
+              reinterpret_cast<const UINT8*>(&adapter.luid), sizeof(LUID)))) {
+        continue;
+      }
+      IMFActivate** activates = nullptr;
+      UINT32 count = 0;
+      const HRESULT hr =
+          mft_enum2(MFT_CATEGORY_VIDEO_ENCODER, flags, &input, &output,
+                    attributes.Get(), &activates, &count);
+      if (FAILED(hr)) {
+        if (failed != nullptr) {
+          *failed = true;
+        }
+        RTC_LOG(LS_WARNING) << "Media Foundation: MFTEnum2 for adapter "
+                            << adapter.description
+                            << " failed: " << HresultText(hr);
+        continue;
+      }
+      for (UINT32 i = 0; i < count; ++i) {
+        Microsoft::WRL::ComPtr<IMFActivate> activate;
+        activate.Attach(activates[i]);
+        add(activate, &adapter, &adapter.luid);
+      }
+      if (activates != nullptr) {
+        CoTaskMemFree(activates);
+      }
+    }
+  }
+
+  if (!choices->empty()) {
+    return;
+  }
+
+  // No per-adapter results: an older Windows without MFTEnum2, DXGI naming no
+  // adapter, or a hardware MFT with no adapter of its own. Offer the hardware
+  // MFTs anyway, with whatever adapter association can be had.
+  IMFActivate** activates = nullptr;
+  UINT32 count = 0;
+  HRESULT hr = E_FAIL;
+  if (mft_enum2 != nullptr) {
+    hr = mft_enum2(MFT_CATEGORY_VIDEO_ENCODER, flags, &input, &output, nullptr,
+                   &activates, &count);
+  } else {
+    hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, &input, &output,
+                   &activates, &count);
+  }
+  if (FAILED(hr)) {
+    if (failed != nullptr) {
+      *failed = true;
+    }
+    RTC_LOG(LS_WARNING) << "Media Foundation: hardware MFT enumeration failed: "
+                        << HresultText(hr);
+    return;
+  }
+  for (UINT32 i = 0; i < count; ++i) {
+    Microsoft::WRL::ComPtr<IMFActivate> activate;
+    activate.Attach(activates[i]);
+    if (!activate || !IsHardwareActivate(activate.Get())) {
+      continue;
+    }
+    LUID luid = {};
+    bool has_luid = ReadAdapterLuid(activate.Get(), &luid);
+    const DxgiAdapter* adapter = nullptr;
+    if (has_luid) {
+      const auto match =
+          std::find_if(adapters.begin(), adapters.end(),
+                       [&](const DxgiAdapter& candidate) {
+                         return SameLuid(candidate.luid, luid);
+                       });
+      if (match != adapters.end()) {
+        adapter = &*match;
+      }
+    } else if (adapters.size() == 1) {
+      // One adapter on the machine: a hardware MFT can only be on it.
+      luid = adapters.front().luid;
+      adapter = &adapters.front();
+      has_luid = true;
+    }
+    add(activate, adapter, has_luid ? &luid : nullptr);
+  }
+  if (activates != nullptr) {
+    CoTaskMemFree(activates);
+  }
+}
+
+/// Collects the software H.264 encoder MFTs, Microsoft's own first: the other
+/// software MFTs are installed by applications and may be trial versions.
+void CollectSoftware(const MFT_REGISTER_TYPE_INFO& input,
+                     const MFT_REGISTER_TYPE_INFO& output,
+                     bool* failed,
+                     std::vector<EncoderChoice>* choices) {
+  IMFActivate** activates = nullptr;
+  UINT32 count = 0;
+  const HRESULT hr =
+      MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,
+                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT, &input, &output,
+                &activates, &count);
+  if (FAILED(hr)) {
+    if (failed != nullptr) {
+      *failed = true;
+    }
+    RTC_LOG(LS_WARNING) << "Media Foundation: software MFTEnumEx failed: "
+                        << HresultText(hr);
+    return;
+  }
+  std::vector<Microsoft::WRL::ComPtr<IMFActivate>> found;
+  for (UINT32 i = 0; i < count; ++i) {
+    Microsoft::WRL::ComPtr<IMFActivate> activate;
+    activate.Attach(activates[i]);
+    if (activate && !IsHardwareActivate(activate.Get())) {
+      found.push_back(std::move(activate));
+    }
+  }
+  if (activates != nullptr) {
+    CoTaskMemFree(activates);
+  }
+  const auto microsoft =
+      std::find_if(found.begin(), found.end(),
+                   [](const Microsoft::WRL::ComPtr<IMFActivate>& activate) {
+                     return IsMicrosoftSoftwareEncoder(activate.Get());
+                   });
+  if (microsoft != found.end() && microsoft != found.begin()) {
+    std::iter_swap(found.begin(), microsoft);
+  }
+  for (const auto& activate : found) {
+    EncoderChoice choice;
+    choice.name = FriendlyName(activate.Get());
+    choice.activate = activate;
+    choices->push_back(std::move(choice));
+  }
+}
+
+std::vector<EncoderChoice> ChoicesImpl(bool* failed) {
+  std::vector<EncoderChoice> choices;
   ScopedCom com;
   if (!com.ok() || !EnsureStarted()) {
-    if (failed) {
+    if (failed != nullptr) {
       *failed = true;
     }
     RTC_LOG(LS_WARNING) << "Media Foundation: CoInitializeEx/MFStartup failed: "
                         << HresultText(com.result());
-    return result;
+    return choices;
   }
-
-  MFT_REGISTER_TYPE_INFO input = {MFMediaType_Video, MFVideoFormat_NV12};
-  MFT_REGISTER_TYPE_INFO output = {MFMediaType_Video, MFVideoFormat_H264};
-  UINT32 flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT;
-  if (hardware) {
-    flags |= MFT_ENUM_FLAG_HARDWARE;
-  }
-
-  IMFActivate** activates = nullptr;
-  UINT32 count = 0;
-  const HRESULT hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, &input,
-                               &output, &activates, &count);
-  if (FAILED(hr)) {
-    if (failed) {
-      *failed = true;
-    }
-    RTC_LOG(LS_WARNING) << "Media Foundation: MFTEnumEx failed: "
-                        << HresultText(hr);
-    return result;
-  }
-
-  for (UINT32 i = 0; i < count; ++i) {
-    Microsoft::WRL::ComPtr<IMFActivate> activate;
-    activate.Attach(activates[i]);
-    if (activate && IsHardwareActivate(activate.Get()) == hardware) {
-      result.push_back(std::move(activate));
-    }
-  }
-  CoTaskMemFree(activates);
-  return result;
+  const MFT_REGISTER_TYPE_INFO input = {MFMediaType_Video, MFVideoFormat_NV12};
+  const MFT_REGISTER_TYPE_INFO output = {MFMediaType_Video,
+                                         MFVideoFormat_H264};
+  CollectHardware(input, output, failed, &choices);
+  CollectSoftware(input, output, failed, &choices);
+  return choices;
 }
 
 EnumeratedChoice EnumerateChoice(bool* failed) {
-  ScopedCom com;
   EnumeratedChoice choice;
-  const auto hardware = Enumerate(true, failed);
-  if (!hardware.empty()) {
+  const auto candidates = ChoicesImpl(failed);
+  std::string devices;
+  for (const auto& candidate : candidates) {
+    if (!devices.empty()) {
+      devices += "; ";
+    }
+    if (!candidate.hardware) {
+      devices += "software ";
+    }
+    devices += DescribeChoice(candidate);
+  }
+  choice.devices = std::move(devices);
+  const auto hardware =
+      std::find_if(candidates.begin(), candidates.end(),
+                   [](const EncoderChoice& candidate) {
+                     return candidate.hardware;
+                   });
+  if (hardware != candidates.end()) {
     choice.available = true;
     choice.hardware = true;
-    choice.name = FriendlyName(hardware.front().Get());
-    return choice;
+    choice.name = hardware->name;
+  } else if (!candidates.empty()) {
+    choice.available = true;
+    choice.name = candidates.front().name;
   }
-
-  auto software = Enumerate(false, failed);
-  if (software.empty()) {
-    return choice;
-  }
-  // Prefer Microsoft's own encoder: the other software MFTs are installed by
-  // applications and may be trial versions or worse.
-  auto chosen = std::find_if(software.begin(), software.end(),
-                             [](const Microsoft::WRL::ComPtr<IMFActivate>& a) {
-                               return IsMicrosoftSoftwareEncoder(a.Get());
-                             });
-  if (chosen == software.end()) {
-    chosen = software.begin();
-  }
-  choice.available = true;
-  choice.hardware = false;
-  choice.name = FriendlyName(chosen->Get());
   return choice;
 }
 
@@ -499,10 +764,17 @@ bool SetCodecValue(ICodecAPI* api,
     return true;
   }
   // Optional properties are commonly unimplemented; the encoder's default
-  // stands. E_NOTIMPL and E_INVALIDARG are expected on the software MFT.
-  RTC_LOG(LS_WARNING) << "Media Foundation: ICodecAPI " << name
-                      << " not taken: " << HresultText(hr)
-                      << "; the MFT's default stands";
+  // stands. E_NOTIMPL and E_INVALIDARG are expected on Microsoft's software
+  // MFT, so they are information, not a warning; both stay in the voice log.
+  if (hr == E_NOTIMPL) {
+    RTC_LOG(LS_INFO) << "Media Foundation: ICodecAPI " << name
+                     << " not implemented: " << HresultText(hr)
+                     << "; the MFT's default stands";
+  } else {
+    RTC_LOG(LS_WARNING) << "Media Foundation: ICodecAPI " << name
+                        << " not taken: " << HresultText(hr)
+                        << "; the MFT's default stands";
+  }
   return false;
 }
 
@@ -671,16 +943,35 @@ uint64_t ActivationCount() {
   return g_activations.load(std::memory_order_relaxed);
 }
 
-bool ActivateEncoder(bool hardware,
-                     Microsoft::WRL::ComPtr<IMFTransform>* transform,
-                     std::string* name,
-                     std::string* error) {
+std::vector<EncoderChoice> Choices() {
+  return ChoicesImpl(nullptr);
+}
+
+std::string DescribeChoice(const EncoderChoice& choice) {
+  std::string text = "\"" + choice.name + "\"";
+  if (!choice.hardware) {
+    return text;
+  }
+  if (choice.has_adapter_luid) {
+    text += " on adapter ";
+    text += choice.adapter.empty() ? std::string("an unnamed adapter")
+                                   : "\"" + choice.adapter + "\"";
+    text += " (LUID " + choice.luid + ")";
+  } else {
+    text += " (no adapter LUID)";
+  }
+  return text;
+}
+
+bool ActivateChoice(const EncoderChoice& choice,
+                    Microsoft::WRL::ComPtr<IMFTransform>* transform,
+                    std::string* error) {
   // Test seam (documented in docs/mediafoundation-hardware-test.md): a Windows
   // CI runner has no hardware MFT, so this makes the hardware path fail on a
   // machine that has one too, proving that the encoder falls back to Microsoft's
   // software MFT and keeps sending H.264. Read on every call so a test can set
   // and clear it.
-  if (hardware) {
+  if (choice.hardware) {
     // GetEnvironmentVariableW, not getenv: the test sets the variable with
     // Rust's std::env::set_var, which updates the process environment and the
     // CRT's copy is not guaranteed to see it.
@@ -702,37 +993,16 @@ bool ActivateEncoder(bool hardware,
     *error = "MFStartup failed: " + HresultText(StartupResult());
     return false;
   }
-
-  auto activates = Enumerate(hardware);
-  if (activates.empty()) {
-    *error = hardware ? "no hardware H.264 encoder MFT"
-                      : "no software H.264 encoder MFT";
+  if (!choice.activate) {
+    *error = "the enumerated MFT has no activation object (no HRESULT)";
     return false;
   }
-
-  // Prefer Microsoft's software encoder when this is the software list.
-  if (!hardware) {
-    auto chosen =
-        std::find_if(activates.begin(), activates.end(),
-                     [](const Microsoft::WRL::ComPtr<IMFActivate>& a) {
-                       return IsMicrosoftSoftwareEncoder(a.Get());
-                     });
-    if (chosen != activates.end() && chosen != activates.begin()) {
-      std::iter_swap(activates.begin(), chosen);
-    }
+  const HRESULT hr = Activate(choice.activate.Get(), transform);
+  if (FAILED(hr) || !*transform) {
+    *error = "ActivateObject failed: " + HresultText(hr);
+    return false;
   }
-
-  HRESULT last = E_FAIL;
-  for (const auto& activate : activates) {
-    const HRESULT hr = Activate(activate.Get(), transform);
-    if (SUCCEEDED(hr) && *transform) {
-      *name = FriendlyName(activate.Get());
-      return true;
-    }
-    last = hr;
-  }
-  *error = std::string("ActivateObject failed: ") + HresultText(last);
-  return false;
+  return true;
 }
 
 bool IsAsyncAndUnlock(IMFTransform* transform,
@@ -767,32 +1037,79 @@ bool IsAsyncAndUnlock(IMFTransform* transform,
   return true;
 }
 
-bool CreateD3dDevice(Microsoft::WRL::ComPtr<ID3D11Device>* device,
+bool CreateD3dDevice(const LUID* adapter_luid,
+                     Microsoft::WRL::ComPtr<ID3D11Device>* device,
                      Microsoft::WRL::ComPtr<ID3D11DeviceContext>* context,
                      Microsoft::WRL::ComPtr<IMFDXGIDeviceManager>* manager,
                      std::string* error) {
+  // The device must be on the MFT's own adapter: a hardware MFT given a device
+  // manager from another GPU's adapter refuses MFT_MESSAGE_SET_D3D_MANAGER with
+  // E_INVALIDARG. That is what happened when the device was always made on
+  // D3D11's default adapter (the discrete GPU) while enumeration picked the
+  // integrated GPU's MFT.
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+  if (adapter_luid != nullptr) {
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    const HRESULT factory_hr =
+        CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()));
+    if (SUCCEEDED(factory_hr) && factory) {
+      for (UINT index = 0;; ++index) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> candidate;
+        if (factory->EnumAdapters1(index, candidate.GetAddressOf()) != S_OK ||
+            !candidate) {
+          break;
+        }
+        DXGI_ADAPTER_DESC1 desc = {};
+        if (SUCCEEDED(candidate->GetDesc1(&desc)) &&
+            SameLuid(desc.AdapterLuid, *adapter_luid)) {
+          adapter = std::move(candidate);
+          break;
+        }
+      }
+    }
+    if (!adapter) {
+      *error = "no DXGI adapter for LUID " + LuidText(*adapter_luid);
+      return false;
+    }
+  }
+
   // A hardware encoder MFT runs on textures; Media Foundation expects a D3D11
   // device manager made from a device created for video.
   UINT flags =
       D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
   const D3D_FEATURE_LEVEL levels[] = {
       D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1};
+  // D3D11CreateDevice requires D3D_DRIVER_TYPE_UNKNOWN with an explicit
+  // adapter, and a driver type with a null one.
+  const D3D_DRIVER_TYPE driver_type =
+      adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
   HRESULT hr = D3D11CreateDevice(
-      nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
-      ARRAYSIZE(levels), D3D11_SDK_VERSION, device->ReleaseAndGetAddressOf(),
-      nullptr, context->ReleaseAndGetAddressOf());
+      adapter.Get(), driver_type, nullptr, flags, levels, ARRAYSIZE(levels),
+      D3D11_SDK_VERSION, device->ReleaseAndGetAddressOf(), nullptr,
+      context->ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     // Windows 7 rejects D3D_FEATURE_LEVEL_11_1 with E_INVALIDARG.
     const D3D_FEATURE_LEVEL fallback[] = {D3D_FEATURE_LEVEL_11_0,
                                           D3D_FEATURE_LEVEL_10_1};
-    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-                           fallback, ARRAYSIZE(fallback), D3D11_SDK_VERSION,
+    hr = D3D11CreateDevice(adapter.Get(), driver_type, nullptr, flags, fallback,
+                           ARRAYSIZE(fallback), D3D11_SDK_VERSION,
                            device->ReleaseAndGetAddressOf(), nullptr,
                            context->ReleaseAndGetAddressOf());
   }
   if (FAILED(hr) || !*device || !*context) {
     *error = "D3D11CreateDevice failed: " + HresultText(hr);
     return false;
+  }
+
+  // Media Foundation and libwebrtc's encoder queue use the device from more
+  // than one thread. D3D11 does not enable this itself.
+  Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
+  if (SUCCEEDED((*device)->QueryInterface(
+          IID_PPV_ARGS(multithread.GetAddressOf()))) &&
+      multithread) {
+    if (!multithread->GetMultithreadProtected()) {
+      multithread->SetMultithreadProtected(TRUE);
+    }
   }
 
   UINT reset_token = 0;
@@ -918,37 +1235,53 @@ ProbeResult Probe() {
   } else {
     {
       std::string report;
-      for (const bool hardware : {true, false}) {
+      // Every MFT, in the order the encoder would try them: each hardware MFT
+      // on its own adapter (a device manager from another adapter is refused
+      // with E_INVALIDARG), the other hardware MFTs, then software. A failure
+      // names the MFT and adapter it was tried on and moves to the next.
+      for (const EncoderChoice& choice : Choices()) {
         Microsoft::WRL::ComPtr<IMFTransform> transform;
-        std::string name;
         std::string error;
-        if (!ActivateEncoder(hardware, &transform, &name, &error)) {
-          report += error + "\n";
+        const std::string described = DescribeChoice(choice);
+        if (!ActivateChoice(choice, &transform, &error)) {
+          RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
+                              << error;
+          report += described + ": " + error + "\n";
           continue;
         }
 
         bool async = false;
         if (!IsAsyncAndUnlock(transform.Get(), &async, &error)) {
-          report += name + ": " + error + "\n";
+          RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
+                              << error;
+          report += described + ": " + error + "\n";
           continue;
         }
 
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
         Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> manager;
-        if (hardware) {
-          if (!CreateD3dDevice(&device, &context, &manager, &error)) {
+        if (choice.hardware) {
+          const LUID* luid =
+              choice.has_adapter_luid ? &choice.adapter_luid : nullptr;
+          if (!CreateD3dDevice(luid, &device, &context, &manager, &error)) {
             // A hardware MFT without a D3D11 device cannot be fed; treat it as
-            // unavailable so the software MFT (or OpenH264) gets the share.
-            report += name + ": " + error + "\n";
+            // unavailable so another hardware MFT or the software one gets the
+            // share.
+            RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
+                                << error;
+            report += described + ": " + error + "\n";
             continue;
           }
           const HRESULT d3d_hr = transform->ProcessMessage(
               MFT_MESSAGE_SET_D3D_MANAGER,
               reinterpret_cast<ULONG_PTR>(manager.Get()));
           if (FAILED(d3d_hr)) {
-            report += name + ": MFT_MESSAGE_SET_D3D_MANAGER failed: " +
-                      HresultText(d3d_hr) + "\n";
+            const std::string step =
+                "MFT_MESSAGE_SET_D3D_MANAGER failed: " + HresultText(d3d_hr);
+            RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
+                                << step;
+            report += described + ": " + step + "\n";
             continue;
           }
         }
@@ -956,15 +1289,18 @@ ProbeResult Probe() {
         // The same type negotiation and low-latency settings the encoder uses,
         // at a size every H.264 MFT accepts.
         if (!ConfigureEncoder(transform.Get(), 1280, 720, 30, 2'000'000,
-                              hardware, &error)) {
-          report += name + ": " + error + "\n";
+                              choice.hardware, &error)) {
+          RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
+                              << error;
+          report += described + ": " + error + "\n";
           continue;
         }
 
         result.available = true;
-        result.hardware = hardware;
-        result.encoder = name;
-        result.report = (hardware ? "hardware " : "software ") + name;
+        result.hardware = choice.hardware;
+        result.encoder = choice.name;
+        result.report = (choice.hardware ? "hardware " : "software ") +
+                        choice.name;
         if (async) {
           result.report += " (asynchronous)";
         }

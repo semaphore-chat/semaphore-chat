@@ -42,6 +42,12 @@
 #include <wrl/client.h>
 // clang-format on
 
+namespace livekit_ffi {
+namespace mediafoundation {
+struct EncoderChoice;
+}  // namespace mediafoundation
+}  // namespace livekit_ffi
+
 namespace webrtc {
 
 class MediaFoundationH264Encoder : public VideoEncoder {
@@ -85,9 +91,16 @@ class MediaFoundationH264Encoder : public VideoEncoder {
   std::string MftDescription() const;
 
   bool InitializeTransform(const VideoCodec& codec, std::string* error);
-  /// Sets the whole pipeline up with one kind of MFT. A hardware failure
-  /// leaves nothing behind for the software attempt that follows.
-  bool TryInitialize(bool hardware, const VideoCodec& codec, std::string* error);
+  /// Tries every enumerated MFT in order (each hardware one on its own adapter,
+  /// then software), or only the software ones. A failed attempt leaves nothing
+  /// behind for the next, and is logged with the MFT and adapter it used.
+  bool TryInitialize(const VideoCodec& codec,
+                     bool include_hardware,
+                     std::string* error);
+  /// Sets the whole pipeline up with one enumerated MFT.
+  bool TryCandidate(const livekit_ffi::mediafoundation::EncoderChoice& choice,
+                    const VideoCodec& codec,
+                    std::string* error);
   /// Hardware failed in InitEncode or within the first frames of Encode:
   /// tears the pipeline down and starts the software MFT in its place.
   bool FallBackToSoftware(const std::string& reason, std::string* error);

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -36,13 +37,49 @@
 namespace livekit_ffi {
 namespace mediafoundation {
 
+/// One H.264 encoder MFT that enumeration found, with the graphics adapter it
+/// runs on. Hardware MFTs are tied to a vendor adapter: giving one a D3D11
+/// device manager made on another adapter fails MFT_MESSAGE_SET_D3D_MANAGER
+/// with E_INVALIDARG, so the device must be created on this adapter.
+struct EncoderChoice {
+  bool hardware = false;
+  /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT").
+  std::string name;
+  /// The DXGI adapter that drives the MFT, when enumeration could tell.
+  std::string adapter;
+  /// That adapter's LUID as "0x%08lx:0x%08lx" (low:high), empty if unknown.
+  std::string luid;
+  LUID adapter_luid = {};
+  /// False for software MFTs and when MFTEnumEx could not report an adapter
+  /// (it has no LUID support): the device then goes on the default adapter,
+  /// the pre-MFTEnum2 behaviour.
+  bool has_adapter_luid = false;
+  /// The activation object; nothing is activated until ActivateChoice.
+  Microsoft::WRL::ComPtr<IMFActivate> activate;
+};
+
 /// What enumeration says about this machine without activating anything.
 struct EnumeratedChoice {
   bool available = false;
   bool hardware = false;
-  /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
+  /// The MFT that would be tried first ("NVIDIA H.264 Encoder MFT"), empty
+  /// if none.
   std::string name;
+  /// Every MFT enumeration found, for the log: hardware ones with their
+  /// adapter's description and LUID, then the software one.
+  std::string devices;
 };
+
+/// Every H.264 encoder MFT, in the order to try them: the hardware MFTs of the
+/// adapter DXGI lists first (normally the one the desktop runs on), the other
+/// hardware MFTs after them, and the software MFTs last (Microsoft's own
+/// first). A fresh enumeration each call; nothing is activated.
+std::vector<EncoderChoice> Choices();
+
+/// "\"name\" on adapter \"description\" (LUID 0x...:0x...)", or just the name
+/// for a software MFT and "name (no adapter LUID)" when DXGI could not tie a
+/// hardware MFT to one.
+std::string DescribeChoice(const EncoderChoice& choice);
 
 /// The share-start probe's result. `probed` is false before it ran.
 struct ProbeResult {
@@ -101,13 +138,11 @@ bool ProbePending();
 /// it to prove that factory creation activates nothing.
 uint64_t ActivationCount();
 
-/// Activates an H.264 encoder MFT. With `hardware` true only a hardware MFT is
-/// tried; otherwise only a software one (Microsoft's preferred). Updates the
-/// async unlock flags on the transform before returning.
-bool ActivateEncoder(bool hardware,
-                     Microsoft::WRL::ComPtr<IMFTransform>* transform,
-                     std::string* name,
-                     std::string* error);
+/// Activates one enumerated choice. `hardware` choices honour the
+/// SEMAPHORE_MF_FORCE_HW_FAIL test seam, so a test can prove the fallback.
+bool ActivateChoice(const EncoderChoice& choice,
+                    Microsoft::WRL::ComPtr<IMFTransform>* transform,
+                    std::string* error);
 
 /// Sets an NV12 (or I420/IYUV when the MFT rejects NV12) input type and an
 /// H.264 Constrained Baseline output type, and the low-latency CodecAPI
@@ -129,8 +164,11 @@ bool RenegotiateOutputType(IMFTransform* transform, std::string* error);
 /// (MF_TRANSFORM_ASYNC_UNLOCK) when it is.
 bool IsAsyncAndUnlock(IMFTransform* transform, bool* async, std::string* error);
 
-/// Creates a D3D11 video device and its Media Foundation device manager.
-bool CreateD3dDevice(Microsoft::WRL::ComPtr<ID3D11Device>* device,
+/// Creates a D3D11 video device and its Media Foundation device manager. With
+/// `adapter_luid` non-null the device is created on that DXGI adapter (the one
+/// the MFT belongs to); null asks D3D11 for the default adapter.
+bool CreateD3dDevice(const LUID* adapter_luid,
+                     Microsoft::WRL::ComPtr<ID3D11Device>* device,
                      Microsoft::WRL::ComPtr<ID3D11DeviceContext>* context,
                      Microsoft::WRL::ComPtr<IMFDXGIDeviceManager>* manager,
                      std::string* error);

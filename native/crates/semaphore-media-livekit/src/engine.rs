@@ -505,6 +505,9 @@ struct Inner {
     /// Whether libwebrtc's encoder list had H.264 when this call's peer connection was created.
     /// It is read once per connection, so a library loaded later can't add it to this call.
     pc_had_h264: AtomicBool,
+    /// The codec the 10 s outbound line last found the sender using while an H.264 screen
+    /// share asked for H.264: the error is reported once per change, not every 10 s.
+    screen_codec_mismatch: Mutex<Option<String>>,
 }
 
 struct PlayingSound {
@@ -652,6 +655,7 @@ impl LiveKitEngine {
                 webrtc: Mutex::new(Weak::new()),
                 allocator_trims: AtomicU64::new(0),
                 pc_had_h264: AtomicBool::new(false),
+                screen_codec_mismatch: Mutex::new(None),
             }),
         }
     }
@@ -2965,10 +2969,17 @@ impl Inner {
         let Some(room) = self.current_room() else {
             return;
         };
-        let Some(sid) = lock(&self.screen)
-            .as_ref()
-            .and_then(|video| lock(&video.sid).clone())
-        else {
+        let (requested_h264, sid) = {
+            let screen = lock(&self.screen);
+            let Some(video) = screen.as_ref() else {
+                return;
+            };
+            (
+                requested_h264_screenshare(&video.options),
+                lock(&video.sid).clone(),
+            )
+        };
+        let Some(sid) = sid else {
             return;
         };
         let Ok(track_sid) = TrackSid::try_from(sid) else {
@@ -2996,6 +3007,7 @@ impl Inner {
             })
             .collect();
         let mut layers = Vec::new();
+        let mut sent_mime: Option<&str> = None;
         for stat in &stats {
             let RtcStats::OutboundRtp(outbound) = stat else {
                 continue;
@@ -3007,6 +3019,7 @@ impl Inner {
                 .get(outbound.stream.codec_id.as_str())
                 .copied()
                 .unwrap_or(("?", 0));
+            sent_mime.get_or_insert(mime);
             layers.push(format!(
                 "{mime} pt={payload_type} rid={} ssrc={} frames={} bytes={} \
                  quality={:?} nack={} pli={} fir={}",
@@ -3027,6 +3040,23 @@ impl Inner {
                 layers.len(),
                 layers.join("; ")
             );
+        }
+        // The check at the share's start can be too early: libwebrtc switches to
+        // the next codec in the list (our VP8 backup) when the H.264 encoder
+        // fails, without renegotiating, and the publication keeps saying H.264.
+        // Look at every 10 s line and report a change once, not every time.
+        let mismatch = sent_mime
+            .filter(|mime| requested_h264 && !mime.eq_ignore_ascii_case("video/h264"))
+            .map(str::to_owned);
+        let mut reported = lock(&self.screen_codec_mismatch);
+        if *reported != mismatch {
+            if let Some(mime) = &mismatch {
+                log::error!(
+                    target: "voice",
+                    "screen share: requested H.264 but the sender is sending {mime}; replay will not work for this share"
+                );
+            }
+            *reported = mismatch;
         }
     }
 
@@ -3125,7 +3155,8 @@ impl Inner {
         // H.264 encoder fails to initialize, without renegotiating. Then the RTP is
         // VP8 while the publication still says H.264, which replay cannot use, so
         // report it as the VP8 share it actually is and say why in the log.
-        let (codec, vp8_reason) = match (choice.codec, negotiated) {
+        let requested_h264 = choice.codec == ShareVideoCodec::H264;
+        let (codec, vp8_reason) = match (choice.codec, negotiated.as_deref()) {
             (ShareVideoCodec::H264, Some(mime)) if !mime.eq_ignore_ascii_case("video/h264") => {
                 log::error!(
                     target: "voice",
@@ -3142,6 +3173,12 @@ impl Inner {
             }
             (codec, _) => (codec, choice.vp8_reason),
         };
+        // The 10 s line reports the same mismatch: remember it, so the first
+        // one doesn't repeat the error above.
+        *lock(&self.screen_codec_mismatch) = negotiated
+            .as_deref()
+            .filter(|mime| requested_h264 && !mime.eq_ignore_ascii_case("video/h264"))
+            .map(str::to_owned);
         // The screen is shared either way; its audio only if it starts.
         let audio = request.audio.then(|| match &self.system_audio_capture {
             Some(capture) => self.start_system_audio(capture.as_ref()),
@@ -3164,6 +3201,7 @@ impl Inner {
         let _one_at_a_time = self.local_ops.lock().await;
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
+        *lock(&self.screen_codec_mismatch) = None;
         self.stop_video(TrackSource::Screenshare).await;
     }
 
@@ -3352,6 +3390,7 @@ impl Inner {
         if kind == TrackSource::Screenshare {
             self.stop_system_audio();
             *lock(&self.screen_audio_failed) = None;
+            *lock(&self.screen_codec_mismatch) = None;
         }
         self.stop_video(kind).await;
     }

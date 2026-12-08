@@ -185,7 +185,7 @@ fn h264_is_offered_and_negotiated_as_h264() {
 #[test]
 fn forced_hardware_failure_still_encodes_h264_with_the_software_mft() {
     let _serial = serial();
-    // Test-only, read by ActivateEncoder: see docs/mediafoundation-hardware-test.md.
+    // Test-only, read by ActivateChoice: see docs/mediafoundation-hardware-test.md.
     // SAFETY: the serial lock keeps every Media Foundation test out of this
     // process window, and the guard clears it before another test runs.
     unsafe { std::env::set_var("SEMAPHORE_MF_FORCE_HW_FAIL", "1") };
@@ -346,5 +346,88 @@ fn mediafoundation_encodes_constrained_baseline_simulcast() {
             .filter(|f| f.simulcast_index as usize == index)
             .collect();
         check_layer(run, index, layer, &frames);
+    }
+}
+
+/// An ultrawide capture: 1920x804 makes the quarter layer 480x201, and neither
+/// NV12 nor an H.264 SPS has a whole chroma sample there. InitEncode used to
+/// return ERR_PARAMETER, which made libwebrtc switch the whole share to VP8
+/// behind the SFU's back (the reported bug). Now the encoder declares a
+/// two-pixel alignment (libwebrtc picks even sizes) and crops a frame that is
+/// still odd to its largest even size; every layer must encode.
+#[test]
+fn ultrawide_odd_simulcast_layers_encode() {
+    let _serial = serial();
+    if !mediafoundation::available() {
+        eprintln!(
+            "SKIPPED: no H.264 encoder MFT here (an N edition without the Media Feature Pack)"
+        );
+        return;
+    }
+    let probe = mediafoundation::probe();
+    if !probe.available {
+        eprintln!(
+            "SKIPPED: no usable Media Foundation H.264 encoder here\n{}",
+            probe.report
+        );
+        return;
+    }
+    let _ = log::set_logger(&StderrLog);
+    log::set_max_level(log::LevelFilter::Debug);
+    let _factory = PeerConnectionFactory::default();
+
+    // A 3440x1440 desktop captured at 1920x804: the quarter layer is 480x201.
+    // All layers at 30 fps: a lower rate would have the simulcast adapter drop
+    // that layer's frames, and the check counts every input frame once.
+    let layers = vec![
+        layer(480, 201, 30, 300_000),
+        layer(960, 402, 30, 1_500_000),
+        layer(1920, 804, 30, 4_300_000),
+    ];
+    let run = Run {
+        frames: 60,
+        keyframe_request: 50,
+    };
+    let result = match video_encoder_probe::encode(&EncoderProbe {
+        codec: "H264".into(),
+        backend: VideoEncoderBackend::Hardware,
+        screenshare: true,
+        layers: layers.clone(),
+        frames: run.frames,
+        keyframe_requests: vec![run.keyframe_request],
+    }) {
+        Ok(result) => result,
+        Err(error) => {
+            let last = mediafoundation::last_error();
+            if !last.is_empty() {
+                eprintln!("last Media Foundation error: {last}");
+            }
+            panic!("encode odd ultrawide layers: {error}");
+        }
+    };
+    let last = mediafoundation::last_error();
+    if !last.is_empty() {
+        eprintln!("last Media Foundation error: {last}");
+    }
+    assert!(
+        result.implementation.contains("Media Foundation"),
+        "{}",
+        result.implementation
+    );
+    eprintln!("implementation: {}", result.implementation);
+    for (index, requested) in layers.iter().enumerate() {
+        // The largest even size: the odd last row or column is cropped.
+        let encoded = layer(
+            requested.width & !1,
+            requested.height & !1,
+            requested.max_framerate,
+            requested.max_bitrate_bps,
+        );
+        let frames: Vec<&EncoderProbeFrame> = result
+            .frames
+            .iter()
+            .filter(|f| f.simulcast_index as usize == index)
+            .collect();
+        check_layer(run, index, &encoded, &frames);
     }
 }

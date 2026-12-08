@@ -133,16 +133,8 @@ int32_t MediaFoundationH264Encoder::InitEncode(
     Failed("InitEncode: 0 fps (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
-  if (inst->width < 1 || inst->height < 1) {
+  if (inst->width < 2 || inst->height < 2) {
     Failed("InitEncode: " + std::to_string(inst->width) + "x" +
-           std::to_string(inst->height) + " (no HRESULT)");
-    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
-  }
-  if (inst->width % 2 != 0 || inst->height % 2 != 0) {
-    // NV12 needs even sizes; every simulcast layer has them. The software MFT
-    // accepts any even size (no 16-pixel padding is needed; the test's
-    // 270- and 1080-line layers are both even).
-    Failed("InitEncode: odd frame size " + std::to_string(inst->width) + "x" +
            std::to_string(inst->height) + " (no HRESULT)");
     return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
   }
@@ -152,6 +144,14 @@ int32_t MediaFoundationH264Encoder::InitEncode(
   }
 
   codec_ = *inst;
+  // A 4:2:0 frame (NV12 or I420) has no whole chroma sample in an odd last row
+  // or column, and Microsoft's H.264 MFT rejects an odd media type. GetEncoderInfo
+  // makes libwebrtc align every simulcast layer to an even size; a frame that is
+  // still odd here is encoded cropped, never rejected. 1920x804 shares give
+  // layers like 480x201, which used to fail the whole H.264 send and switch the
+  // share to VP8 behind the SFU's back.
+  codec_.width = static_cast<uint16_t>(inst->width & ~1);
+  codec_.height = static_cast<uint16_t>(inst->height & ~1);
   if (codec_.numberOfSimulcastStreams == 0) {
     codec_.simulcastStream[0].width = codec_.width;
     codec_.simulcastStream[0].height = codec_.height;
@@ -212,41 +212,56 @@ int32_t MediaFoundationH264Encoder::InitEncode(
 
 bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
                                                      std::string* error) {
-  std::string hardware_error;
-  if (TryInitialize(true, codec, &hardware_error)) {
-    return true;
+  return TryInitialize(codec, /*include_hardware=*/true, error);
+}
+
+bool MediaFoundationH264Encoder::TryInitialize(const VideoCodec& codec,
+                                               bool include_hardware,
+                                               std::string* error) {
+  std::string report;
+  for (const auto& choice : livekit_ffi::mediafoundation::Choices()) {
+    if (!include_hardware && choice.hardware) {
+      continue;
+    }
+    std::string candidate_error;
+    if (TryCandidate(choice, codec, &candidate_error)) {
+      livekit_ffi::EncoderDiagnostic(
+          hardware_
+              ? "Media Foundation: encoding with " +
+                    livekit_ffi::mediafoundation::DescribeChoice(choice)
+              : std::string("Media Foundation: encoding with the software MFT"));
+      return true;
+    }
+    // Name the MFT and the adapter it was tried on, then move to the next one:
+    // the GPU MFT that failed may be on a different adapter than the one its
+    // D3D11 device was made for, or simply unusable on this machine.
+    const std::string line =
+        livekit_ffi::mediafoundation::DescribeChoice(choice) + ": " +
+        candidate_error;
+    livekit_ffi::EncoderDiagnostic("Media Foundation: " + line);
+    RTC_LOG(LS_WARNING) << "Media Foundation: " << line;
+    report += line + "\n";
+    ResetPipeline();
   }
-  // A GPU encoder that activates but then cannot be configured (D3D device
-  // manager, media types, CODECAPI) must not cost the share its H.264: the
-  // software MFT is still there, and libwebrtc would otherwise switch the
-  // sender to VP8 without renegotiating (the bug this fallback exists for).
-  livekit_ffi::EncoderDiagnostic(
-      "Media Foundation: hardware path failed (" + hardware_error +
-      "); falling back to the software MFT");
-  RTC_LOG(LS_WARNING) << "Media Foundation: hardware path failed: "
-                      << hardware_error
-                      << "; falling back to the software MFT";
-  ResetPipeline();
-  std::string software_error;
-  if (TryInitialize(false, codec, &software_error)) {
-    livekit_ffi::EncoderDiagnostic(
-        "Media Foundation: encoding with the software MFT");
-    return true;
+  if (report.empty()) {
+    *error = include_hardware ? "no H.264 encoder MFT to try"
+                              : "no software H.264 encoder MFT to try";
+  } else {
+    *error = report;
   }
-  *error = "hardware: " + hardware_error + "; software: " + software_error;
   return false;
 }
 
-bool MediaFoundationH264Encoder::TryInitialize(bool want_hardware,
-                                               const VideoCodec& codec,
-                                               std::string* error) {
-  std::string name;
-  if (!livekit_ffi::mediafoundation::ActivateEncoder(want_hardware, &transform_,
-                                                     &name, error)) {
+bool MediaFoundationH264Encoder::TryCandidate(
+    const livekit_ffi::mediafoundation::EncoderChoice& choice,
+    const VideoCodec& codec,
+    std::string* error) {
+  if (!livekit_ffi::mediafoundation::ActivateChoice(choice, &transform_,
+                                                    error)) {
     return false;
   }
-  hardware_ = want_hardware;
-  mft_name_ = name;
+  hardware_ = choice.hardware;
+  mft_name_ = choice.name;
 
   if (!livekit_ffi::mediafoundation::IsAsyncAndUnlock(transform_.Get(), &async_,
                                                       error)) {
@@ -262,8 +277,14 @@ bool MediaFoundationH264Encoder::TryInitialize(bool want_hardware,
   }
 
   if (hardware_) {
+    // The device has to be on the MFT's own adapter. Creating it on D3D11's
+    // default adapter (the discrete GPU) while the MFT belongs to the
+    // integrated one made MFT_MESSAGE_SET_D3D_MANAGER fail with E_INVALIDARG.
+    const LUID* adapter_luid =
+        choice.has_adapter_luid ? &choice.adapter_luid : nullptr;
     if (!livekit_ffi::mediafoundation::CreateD3dDevice(
-            &d3d_device_, &d3d_context_, &device_manager_, error)) {
+            adapter_luid, &d3d_device_, &d3d_context_, &device_manager_,
+            error)) {
       return false;
     }
     const HRESULT d3d_hr = transform_->ProcessMessage(
@@ -368,13 +389,10 @@ bool MediaFoundationH264Encoder::TryInitialize(bool want_hardware,
     }
   }
 
-  // A fresh MFT starts from a clean stream state. FLUSH is optional (some MFTs
-  // do not implement it), BEGIN_STREAMING and START_OF_STREAM are not.
-  hr = transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-  if (FAILED(hr)) {
-    RTC_LOG(LS_WARNING) << "Media Foundation: MFT_MESSAGE_COMMAND_FLUSH: "
-                        << livekit_ffi::mediafoundation::HresultText(hr);
-  }
+  // A fresh MFT starts from a clean stream state; BEGIN_STREAMING and
+  // START_OF_STREAM are required. No FLUSH: a newly activated MFT has no stream
+  // state to clear, and Microsoft's software MFT answers E_FAIL to
+  // MFT_MESSAGE_COMMAND_FLUSH before it is streaming.
   hr = transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
   if (FAILED(hr)) {
     *error = "MFT_MESSAGE_NOTIFY_BEGIN_STREAMING failed: " +
@@ -405,7 +423,7 @@ bool MediaFoundationH264Encoder::FallBackToSoftware(const std::string& reason,
                       << reason << "); switching to the software MFT";
   ResetPipeline();
   std::string software_error;
-  if (!TryInitialize(false, codec_, &software_error)) {
+  if (!TryInitialize(codec_, /*include_hardware=*/false, &software_error)) {
     *error = reason + "; software fallback failed: " + software_error;
     livekit_ffi::EncoderDiagnostic(
         "Media Foundation: software fallback failed: " + software_error);
@@ -413,8 +431,6 @@ bool MediaFoundationH264Encoder::FallBackToSoftware(const std::string& reason,
                       << software_error;
     return false;
   }
-  livekit_ffi::EncoderDiagnostic(
-      "Media Foundation: encoding with the software MFT");
   // The new MFT starts from the media type's bitrate; the share had already
   // moved to the current allocation.
   if (configuration_.target_bps > 0) {
@@ -451,11 +467,9 @@ void MediaFoundationH264Encoder::ResetPipeline() {
                              "MFT_MESSAGE_NOTIFY_END_STREAMING: "
                           << livekit_ffi::mediafoundation::HresultText(hr);
     }
-    hr = transform_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
-    if (FAILED(hr)) {
-      RTC_LOG(LS_WARNING) << "Media Foundation: MFT_MESSAGE_COMMAND_FLUSH: "
-                          << livekit_ffi::mediafoundation::HresultText(hr);
-    }
+    // No FLUSH: the transform is released next, so there is no stream state
+    // to clear, and Microsoft's software MFT answers E_FAIL to
+    // MFT_MESSAGE_COMMAND_FLUSH.
     streaming_ = false;
   }
 
@@ -526,8 +540,11 @@ int32_t MediaFoundationH264Encoder::Encode(
     configuration_.key_frame_request = false;
   }
 
-  RTC_DCHECK_EQ(configuration_.width, frame_buffer->width());
-  RTC_DCHECK_EQ(configuration_.height, frame_buffer->height());
+  // The frame may be a pixel larger than what the MFT was set up for (an odd
+  // source size cropped to the largest even size); SubmitFrame converts only
+  // configuration_.width x configuration_.height.
+  RTC_DCHECK_GE(frame_buffer->width(), configuration_.width);
+  RTC_DCHECK_GE(frame_buffer->height(), configuration_.height);
 
   if (!configuration_.sending) {
     return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
@@ -1265,6 +1282,12 @@ VideoEncoder::EncoderInfo MediaFoundationH264Encoder::GetEncoderInfo() const {
   info.implementation_name = name.empty() ? "Media Foundation H.264 encoder"
                                           : "Media Foundation (" + name + ")";
   info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
+  // Media Foundation takes NV12/I420: a 4:2:0 frame cannot have an odd last row
+  // or column. Without this libwebrtc passed the quarter layer of an ultrawide
+  // 1920x804 capture to the MFT as 480x201, InitEncode failed, and the share
+  // fell back to VP8 behind the SFU's back.
+  info.requested_resolution_alignment = 2;
+  info.apply_alignment_to_all_simulcast_layers = true;
   info.is_hardware_accelerated = hardware_;
   info.supports_simulcast = false;
   info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};

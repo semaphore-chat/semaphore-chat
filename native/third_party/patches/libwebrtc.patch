@@ -1,6 +1,6 @@
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
 --- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.rs	2026-12-07 19:55:12.365804174 -0800
++++ b/src/desktop_capturer.rs	2026-12-07 21:02:22.952646063 -0800
 @@ -66,6 +66,19 @@
          self.sys_handle = self.sys_handle.with_cursor(include);
      }
@@ -37,7 +37,7 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
      /// Returns a list of screens or windows that can be captured, depending
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/lib.rs	2026-12-07 19:55:12.368406482 -0800
++++ b/src/lib.rs	2026-12-07 21:02:22.953976374 -0800
 @@ -74,6 +74,19 @@
      pub use crate::imp::{
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
@@ -60,7 +60,7 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  #[cfg(target_os = "android")]
 diff -ruN --unidirectional-new-file a/src/native/camera_capturer.rs b/src/native/camera_capturer.rs
 --- a/src/native/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/camera_capturer.rs	2026-12-07 19:55:12.366413713 -0800
++++ b/src/native/camera_capturer.rs	2026-12-07 21:02:22.952937636 -0800
 @@ -0,0 +1,246 @@
 +// Semaphore patch: cameras through libwebrtc's VideoCaptureModule. PipeWire or V4L2 on Linux,
 +// DirectShow on Windows. Licensed under the Apache License, Version 2.0, like this crate.
@@ -310,7 +310,7 @@ diff -ruN --unidirectional-new-file a/src/native/camera_capturer.rs b/src/native
 +}
 diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
 --- a/src/native/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/native/desktop_capturer.rs	2026-12-07 19:55:12.366510742 -0800
++++ b/src/native/desktop_capturer.rs	2026-12-07 21:02:22.952989070 -0800
 @@ -27,6 +27,8 @@
  pub(crate) struct DesktopCapturerOptions {
      source_type: SourceType,
@@ -369,7 +369,7 @@ diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/nativ
          T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
 diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/diagnostics.rs
 --- a/src/native/diagnostics.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/diagnostics.rs	2026-12-07 19:55:12.367506738 -0800
++++ b/src/native/diagnostics.rs	2026-12-07 21:02:22.953486479 -0800
 @@ -0,0 +1,22 @@
 +// Copyright 2025 LiveKit, Inc.
 +//
@@ -395,7 +395,7 @@ diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/dia
 +}
 diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
 --- a/src/native/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/mediafoundation.rs	2026-12-07 19:55:12.367549522 -0800
++++ b/src/native/mediafoundation.rs	2026-12-07 21:02:22.953505934 -0800
 @@ -0,0 +1,64 @@
 +//! Semaphore patch: the Media Foundation H.264 encoder (Windows), probed only
 +//! when asked.
@@ -463,7 +463,7 @@ diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native
 +}
 diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
 --- a/src/native/mod.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/native/mod.rs	2026-12-07 19:55:12.367594500 -0800
++++ b/src/native/mod.rs	2026-12-07 21:02:22.953525873 -0800
 @@ -20,13 +20,28 @@
  pub mod audio_source;
  pub mod audio_stream;
@@ -503,7 +503,7 @@ diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
  pub mod video_stream;
 diff -ruN --unidirectional-new-file a/src/native/nvenc.rs b/src/native/nvenc.rs
 --- a/src/native/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/nvenc.rs	2026-12-07 19:55:12.367369671 -0800
++++ b/src/native/nvenc.rs	2026-12-07 21:02:22.953423911 -0800
 @@ -0,0 +1,44 @@
 +//! Semaphore patch: the NVENC H.264 encoder, probed only when asked.
 +//!
@@ -551,7 +551,7 @@ diff -ruN --unidirectional-new-file a/src/native/nvenc.rs b/src/native/nvenc.rs
 +}
 diff -ruN --unidirectional-new-file a/src/native/openh264.rs b/src/native/openh264.rs
 --- a/src/native/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/openh264.rs	2026-12-07 19:55:12.366732342 -0800
++++ b/src/native/openh264.rs	2026-12-07 21:02:22.953099998 -0800
 @@ -0,0 +1,28 @@
 +//! Semaphore patch: Cisco's OpenH264 binary, loaded at runtime.
 +//!
@@ -583,26 +583,33 @@ diff -ruN --unidirectional-new-file a/src/native/openh264.rs b/src/native/openh2
 +}
 diff -ruN --unidirectional-new-file a/src/native/peer_connection_factory.rs b/src/native/peer_connection_factory.rs
 --- a/src/native/peer_connection_factory.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/native/peer_connection_factory.rs	2026-12-07 19:55:12.367638969 -0800
-@@ -36,12 +36,33 @@
++++ b/src/native/peer_connection_factory.rs	2026-12-07 21:02:22.953547253 -0800
+@@ -36,12 +36,40 @@
      static ref LOG_SINK: Mutex<Option<UniquePtr<sys_rtc::ffi::LogSink>>> = Default::default();
  }
  
 +/// Semaphore patch: libwebrtc's severity now reaches the app's logger. Warnings
-+/// and errors go to the voice log at their own level (a failed H.264 encoder is
-+/// a warning there, followed by "RequestEncoderSwitch", which is an INFO line
-+/// and is kept for that reason). Everything else stays a debug line.
++/// and errors go to the voice log at their own level. "RequestEncoderSwitch" is
++/// libwebrtc giving up on the codec it was asked for (H.264) and moving the
++/// sender to the next one (our VP8 backup): that is an error the user sees as a
++/// share replay can't copy, so it is logged as one, with the original line.
++/// Everything else stays a debug line.
 +fn log_webrtc(message: &str, severity: sys_rtc::ffi::LoggingSeverity) {
 +    let msg = message
 +        .strip_suffix("\r\n")
 +        .or(message.strip_suffix('\n'))
 +        .unwrap_or(message);
-+    let encoder_switch = msg.contains("RequestEncoderSwitch")
++    let request_encoder_switch = msg.contains("RequestEncoderSwitch");
++    let encoder_switch = request_encoder_switch
 +        || msg.contains("Encoder failed but")
 +        || msg.contains("Failed to switch encoder");
 +    match severity {
 +        sys_rtc::ffi::LoggingSeverity::Error => log::error!(target: "voice", "libwebrtc: {msg}"),
 +        sys_rtc::ffi::LoggingSeverity::Warning => log::warn!(target: "voice", "libwebrtc: {msg}"),
++        sys_rtc::ffi::LoggingSeverity::Info if request_encoder_switch => log::error!(
++            target: "voice",
++            "screen share: the H.264 encoder failed and the share fell back to VP8 ({msg})"
++        ),
 +        sys_rtc::ffi::LoggingSeverity::Info if encoder_switch => {
 +            log::info!(target: "voice", "libwebrtc: {msg}")
 +        }
@@ -623,7 +630,7 @@ diff -ruN --unidirectional-new-file a/src/native/peer_connection_factory.rs b/sr
  }
 diff -ruN --unidirectional-new-file a/src/native/vaapi.rs b/src/native/vaapi.rs
 --- a/src/native/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/vaapi.rs	2026-12-07 19:55:12.367094513 -0800
++++ b/src/native/vaapi.rs	2026-12-07 21:02:22.953278319 -0800
 @@ -0,0 +1,45 @@
 +//! Semaphore patch: the VA-API H.264 encoder (x86 Linux), probed only when
 +//! asked.
@@ -672,7 +679,7 @@ diff -ruN --unidirectional-new-file a/src/native/vaapi.rs b/src/native/vaapi.rs
 +}
 diff -ruN --unidirectional-new-file a/src/native/video_decoder_probe.rs b/src/native/video_decoder_probe.rs
 --- a/src/native/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/video_decoder_probe.rs	2026-12-07 19:55:12.367414836 -0800
++++ b/src/native/video_decoder_probe.rs	2026-12-07 21:02:22.953446167 -0800
 @@ -0,0 +1,30 @@
 +//! Semaphore patch: decodes frames through the decoder factory the peer
 +//! connections use (NVDEC and its software fallback), and returns every
@@ -706,7 +713,7 @@ diff -ruN --unidirectional-new-file a/src/native/video_decoder_probe.rs b/src/na
 +}
 diff -ruN --unidirectional-new-file a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
 --- a/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/video_encoder_probe.rs	2026-12-07 19:55:12.367457597 -0800
++++ b/src/native/video_encoder_probe.rs	2026-12-07 21:02:22.953466821 -0800
 @@ -0,0 +1,78 @@
 +//! Semaphore patch: encodes synthetic frames through the encoder factory the
 +//! peer connections use (backend choice, simulcast adapter and fallback

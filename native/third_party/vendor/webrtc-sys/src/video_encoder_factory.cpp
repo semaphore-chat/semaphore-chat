@@ -304,9 +304,10 @@ void AddMediaFoundationFactory(
   const auto probe = livekit_ffi::mediafoundation::ProbeState();
   std::string why;
   if (enumerated.available) {
-    why = std::string("MFT \"") + enumerated.name + "\" (" +
-          (enumerated.hardware ? "hardware" : "software") +
-          ", registry only: nothing activated)";
+    // Every MFT enumeration found, hardware ones with the adapter they run on
+    // (and its LUID), then software: which MFT and which GPU the encoder picks
+    // is the first thing to check in a voice log when a share leaves H.264.
+    why = "registry only, nothing activated: " + enumerated.devices;
   } else {
     why = "no H.264 encoder MFT in the registry";
   }

@@ -83,8 +83,17 @@ class OpenH264Encoder final : public webrtc::VideoEncoder {
     }
     encoder_ = encoder;
     codec_ = *codec;
-    width_ = codec->width;
-    height_ = codec->height;
+    // I420 is 4:2:0: OpenH264's SPS can only express an even frame size (its
+    // cropping is in units of two luma samples). libwebrtc aligns every
+    // simulcast layer through GetEncoderInfo; a frame that is still odd here
+    // (a 1920x804 share's quarter layer, 480x201) is encoded cropped to the
+    // largest even size rather than failing the whole H.264 send.
+    width_ = codec->width & ~1;
+    height_ = codec->height & ~1;
+    if (width_ < 1 || height_ < 1) {
+      Release();
+      return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+    }
     framerate_ = static_cast<float>(codec->maxFramerate);
     target_bps_ = codec->startBitrate * 1000;
 
@@ -214,7 +223,9 @@ class OpenH264Encoder final : public webrtc::VideoEncoder {
       RTC_LOG(LS_ERROR) << "OpenH264: can't convert the frame to I420";
       return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
     }
-    if (buffer->width() != width_ || buffer->height() != height_) {
+    // A frame may be a pixel larger than the encoder's even size, when an odd
+    // source was cropped; the source picture below reads only width_ x height_.
+    if (buffer->width() < width_ || buffer->height() < height_) {
       RTC_LOG(LS_ERROR) << "OpenH264: frame is " << buffer->width() << "x"
                         << buffer->height() << ", encoder " << width_ << "x"
                         << height_;
@@ -312,6 +323,10 @@ class OpenH264Encoder final : public webrtc::VideoEncoder {
     info.implementation_name = "OpenH264";
     info.scaling_settings =
         ScalingSettings(kLowH264QpThreshold, kHighH264QpThreshold);
+    // I420 is 4:2:0: an odd layer size fails the encoder, which is how an
+    // ultrawide share's quarter layer (480x201) used to kill H.264.
+    info.requested_resolution_alignment = 2;
+    info.apply_alignment_to_all_simulcast_layers = true;
     info.is_hardware_accelerated = false;
     info.supports_simulcast = false;
     info.preferred_pixel_formats = {webrtc::VideoFrameBuffer::Type::kI420};
