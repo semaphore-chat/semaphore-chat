@@ -3,9 +3,10 @@
 
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
-    ReplayTrim,
+    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplayPreviewKind,
+    ReplaySessionView, ReplayState, ReplayTrim,
 };
+use std::time::Duration;
 
 /// The four presets, in the web's order (`CaptureReplayModal.tsx`, `DURATION_PRESETS`).
 pub const PRESETS: [ReplayMinutes; 4] = [
@@ -46,7 +47,25 @@ pub enum BufferStatus {
     },
 }
 
-pub fn buffer_status(state: &ReplayState, session: &ReplaySessionView) -> BufferStatus {
+/// How far the line counts past the last session view: the server sends one about every 30 s.
+pub const BUFFER_LEAD: u32 = 40;
+
+/// The longest buffer the client knows of: 10 minutes, the last preset (the server's
+/// `SNAPSHOT_MAX_SECONDS`). An HLS buffer's cleanup age isn't reported, so it has no cap here.
+pub const BUFFER_CAP: u32 = 600;
+
+/// The buffer's maximum length when the client knows it (a passthrough buffer).
+pub fn buffer_cap(session: &ReplaySessionView) -> Option<u32> {
+    (session.preview == ReplayPreviewKind::Snapshot).then_some(BUFFER_CAP)
+}
+
+/// `elapsed` is the time since the session view's `total_seconds` arrived: the line counts up
+/// from it between server updates.
+pub fn buffer_status(
+    state: &ReplayState,
+    session: &ReplaySessionView,
+    elapsed: Duration,
+) -> BufferStatus {
     match state {
         ReplayState::Off => BufferStatus::NotRecording,
         ReplayState::Starting => BufferStatus::Starting,
@@ -55,9 +74,13 @@ pub fn buffer_status(state: &ReplayState, session: &ReplaySessionView) -> Buffer
         },
         ReplayState::Recording { .. } => match session.state {
             LoadState::Ready if session.total_seconds == 0 => BufferStatus::WarmingUp,
-            LoadState::Ready => BufferStatus::Recording {
-                seconds: Some(session.total_seconds),
-            },
+            LoadState::Ready => {
+                let ahead = elapsed.as_secs().min(u64::from(BUFFER_LEAD)) as u32;
+                let counted = session.total_seconds.saturating_add(ahead);
+                BufferStatus::Recording {
+                    seconds: Some(buffer_cap(session).map_or(counted, |cap| counted.min(cap))),
+                }
+            }
             _ => BufferStatus::Recording { seconds: None },
         },
     }
