@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -70,6 +71,8 @@ fun TextField(
     placeholder: String? = null,
     helper: String? = null,
     error: String? = null,
+    /** False when the caller shows [helper]/[error] itself (e.g. under a row of fields). */
+    showNote: Boolean = true,
     required: Boolean = false,
     enabled: Boolean = true,
     labelHidden: Boolean = false,
@@ -115,7 +118,17 @@ fun TextField(
             maxLines = if (lines <= 1) 1 else lines * 2,
             textStyle = text.copy(color = palette.text),
             cursorBrush = SolidColor(palette.accent),
-            keyboardOptions = KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction),
+            keyboardOptions = if (type == TextFieldType.Url) {
+                // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
+                KeyboardOptions(
+                    keyboardType = type.keyboard,
+                    imeAction = imeAction,
+                    autoCorrectEnabled = false,
+                    capitalization = KeyboardCapitalization.None,
+                )
+            } else {
+                KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
+            },
             keyboardActions = if (onImeAction != null) {
                 KeyboardActions(onAny = { onImeAction() })
             } else {
@@ -160,7 +173,7 @@ fun TextField(
             },
         )
         val note = error ?: helper
-        if (note != null) {
+        if (showNote && note != null) {
             BasicText(
                 text = note,
                 style = kitTextStyle(TextVariant.Meta).copy(

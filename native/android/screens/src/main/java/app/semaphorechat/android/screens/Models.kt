@@ -49,6 +49,9 @@ data class ServerSummary(
     val insecure: Boolean get() = url.startsWith("http://", ignoreCase = true)
 }
 
+/** The scheme chosen in the connect screen's selector. */
+enum class ServerScheme { Https, Http }
+
 /** Why the connect screen can't go on to sign-in. */
 sealed interface ConnectFailure {
     /** Nothing answered at that address. */
@@ -59,15 +62,16 @@ sealed interface ConnectFailure {
     data object NotSemaphore : ConnectFailure
     /** The server has no users yet: it is set up in a browser first. */
     data class NeedsSetup(val url: String) : ConnectFailure
-    /** Not an address at all. */
-    data object Invalid : ConnectFailure
     /** The server answered with an error. */
     data class Failed(val message: String) : ConnectFailure
 }
 
 /** The connect screen: the address typed, and how the last try went. */
 data class ConnectState(
+    val scheme: ServerScheme = ServerScheme.Https,
     val url: String = "",
+    /** What is wrong with the address, in the field's error slot after a blur or Connect. */
+    val urlError: String? = null,
     val probing: Boolean = false,
     val failure: ConnectFailure? = null,
     /**

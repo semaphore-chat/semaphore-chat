@@ -32,6 +32,8 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.SelectField
+import app.semaphorechat.android.kit.SelectOption
 import app.semaphorechat.android.kit.Spinner
 import app.semaphorechat.android.kit.SpinnerSize
 import app.semaphorechat.android.kit.Text
@@ -40,9 +42,9 @@ import app.semaphorechat.android.kit.TextFieldType
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 
-/** The warning a plain-`http://` server gets, on connect and on sign-in. */
-const val INSECURE_WARNING =
-    "This server isn't using HTTPS. Your password and messages can be read on the network."
+/** The notice a plain-`http://` server gets, under the field and on sign-in. */
+const val INSECURE_NOTICE =
+    "Not encrypted — messages and passwords can be read on the network."
 
 /** The connect screen's button and field texts, shared with the tests. */
 object ConnectText {
@@ -96,7 +98,6 @@ internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? 
     is ConnectFailure.NeedsSetup ->
         "This server isn't set up yet" to "Finish setting it up in a web browser, then come back here to sign in."
     is ConnectFailure.Failed -> "The server answered with an error" to failure.message
-    ConnectFailure.Invalid -> null
 }
 
 /**
@@ -113,13 +114,15 @@ internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, S
 }
 
 /**
- * Connect: the server's address and a probe of it. A `https://` server that answers goes on to
- * sign-in by itself; a plain `http://` one shows [INSECURE_WARNING] first, and [onContinue]
- * goes on. A server with no users yet is finished on the web ([onOpenWeb]).
+ * Connect: the server's address and a probe of it. The scheme is chosen beside the host field;
+ * a pasted full URL fills both. A `https://` server that answers goes on to sign-in by itself; a
+ * plain `http://` one shows [INSECURE_NOTICE] first, and [onContinue] goes on. A server with no
+ * users yet is finished on the web ([onOpenWeb]).
  */
 @Composable
 fun ConnectScreen(
     state: ConnectState,
+    onSchemeChange: (ServerScheme) -> Unit,
     onUrlChange: (String) -> Unit,
     onConnect: () -> Unit,
     onContinue: () -> Unit,
@@ -129,17 +132,45 @@ fun ConnectScreen(
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
         Text("Enter the address of your Semaphore Chat server.", tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
-        TextField(
-            value = state.url,
-            onValueChange = onUrlChange,
-            label = ConnectText.FIELD,
-            placeholder = "chat.example.com",
-            type = TextFieldType.Url,
-            enabled = !state.probing,
-            imeAction = ImeAction.Done,
-            onImeAction = { if (!state.probing) onConnect() },
-            error = if (state.failure == ConnectFailure.Invalid) "Enter a server address, like chat.example.com" else null,
-        )
+        Text("Server address", variant = TextVariant.Meta, tone = TextTone.Secondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+            verticalAlignment = Alignment.Top,
+        ) {
+            SelectField(
+                value = if (state.scheme == ServerScheme.Http) "http" else "https",
+                onValueChange = { onSchemeChange(if (it == "http") ServerScheme.Http else ServerScheme.Https) },
+                options = listOf(
+                    SelectOption("https", "https://"),
+                    SelectOption("http", "http://"),
+                ),
+                label = "Protocol",
+                enabled = !state.probing,
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                TextField(
+                    value = state.url,
+                    onValueChange = onUrlChange,
+                    label = ConnectText.FIELD,
+                    labelHidden = true,
+                    placeholder = "chat.example.com",
+                    type = TextFieldType.Url,
+                    enabled = !state.probing,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (!state.probing) onConnect() },
+                    error = state.urlError,
+                    showNote = false,
+                )
+            }
+        }
+        // The error or the plain-http notice spans the scheme and the host. The insecure step's
+        // warning below already says it, so the notice isn't repeated there.
+        val note = state.urlError
+            ?: INSECURE_NOTICE.takeIf { state.scheme == ServerScheme.Http && state.insecure == null }
+        if (note != null) {
+            Text(note, variant = TextVariant.Meta, tone = if (state.urlError != null) TextTone.Danger else TextTone.Secondary)
+        }
         state.failure?.let { failure ->
             connectFailureText(failure)?.let { (title, message) ->
                 val setup = failure as? ConnectFailure.NeedsSetup
@@ -152,7 +183,7 @@ fun ConnectScreen(
             }
         }
         if (state.insecure != null) {
-            Alert(AlertSeverity.Warning, INSECURE_WARNING)
+            Alert(AlertSeverity.Warning, INSECURE_NOTICE)
         }
         Button(
             label = if (state.insecure != null) ConnectText.CONTINUE else ConnectText.CONNECT,
@@ -161,7 +192,7 @@ fun ConnectScreen(
             size = ButtonSize.Lg,
             fullWidth = true,
             loading = state.probing,
-            enabled = state.url.isNotBlank(),
+            enabled = !state.probing,
         )
     }
 }
@@ -189,7 +220,7 @@ fun SignInScreen(
             )
         }
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
-        if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_WARNING, announce = false)
+        if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_NOTICE, announce = false)
         TextField(
             state.username,
             onUsernameChange,

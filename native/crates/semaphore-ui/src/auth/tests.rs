@@ -7,7 +7,7 @@ use crate::dms::rig::rig;
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
-use gpui_kit::test::TestQueryExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use semaphore_core::model::{
     ErrorView, InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity,
     LoadState, RegisterForm, RegisterRequirements, RegistrationMode, SkippedInviteCommunity,
@@ -349,6 +349,79 @@ fn an_invite_is_joined_or_refused_retried_or_explained(cx: &mut TestAppContext) 
     assert!(!rig.has(cx, "invite-accept"));
     rig.click(cx, "invite-close");
     assert_eq!(rig.events().last(), Some(&InviteEvent::Close));
+}
+
+#[gpui_kit::test]
+fn typing_a_full_url_strips_the_scheme_and_picks_it(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1280., |window, cx| {
+        AuthScreen::new(
+            AuthStep::ServerUrl {
+                testing: false,
+                error: None,
+            },
+            window,
+            cx,
+        )
+    });
+    rig.with(cx, |_, window, cx| {
+        window.input("http://chat.example.com:8443", cx)
+    });
+    let (host, scheme) = rig.with(cx, |screen, _, cx| {
+        (
+            screen.read(cx).server_url.read(cx).value().to_string(),
+            screen.read(cx).selected_scheme(cx),
+        )
+    });
+    assert_eq!(host, "chat.example.com:8443");
+    assert_eq!(scheme, ServerScheme::Http);
+}
+
+#[gpui_kit::test]
+fn the_http_notice_shows_under_the_field(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1280., |window, cx| {
+        AuthScreen::new(
+            AuthStep::ServerUrl {
+                testing: false,
+                error: None,
+            },
+            window,
+            cx,
+        )
+    });
+    rig.with(cx, |_, window, cx| {
+        window.input("http://chat.example.com", cx)
+    });
+    assert!(
+        rig.with(cx, |_, window, _| {
+            window.try_find_by_label(INSECURE_NOTICE).is_some()
+        }),
+        "the notice is under the field"
+    );
+}
+
+#[gpui_kit::test]
+fn a_path_is_refused_in_the_fields_error_slot(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1280., |window, cx| {
+        AuthScreen::new(
+            AuthStep::ServerUrl {
+                testing: false,
+                error: None,
+            },
+            window,
+            cx,
+        )
+    });
+    rig.with(cx, |_, window, cx| window.input("example.com/chat", cx));
+    rig.click(cx, "auth-connect");
+    assert!(rig.events().is_empty(), "nothing to connect to");
+    assert!(
+        rig.with(cx, |_, window, _| {
+            window
+                .try_find_by_label("Enter only the server address, like chat.example.com")
+                .is_some()
+        }),
+        "the error is in the field's message slot"
+    );
 }
 
 #[gpui_kit::test]

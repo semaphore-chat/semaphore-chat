@@ -18,7 +18,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
 import app.semaphorechat.android.screens.SignInText
 
 /**
@@ -50,16 +49,18 @@ object DeviceSignIn {
     ) {
         DeviceUi.waitUntilAtLeastOneExists(compose, hasSetTextAction(), timeoutMs)
         compose.onNode(hasSetTextAction()).performTextInput(server)
-        // The field shows what was typed before Connect is pressed: Connect is disabled while it
-        // is blank, and a press on a disabled button does nothing (and says nothing).
-        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(server))
+        // A full URL typed into the field leaves the scheme in the selector and the host here.
+        val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
         compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
 
-        val warning = hasText(INSECURE_WARNING)
+        // The plain-http step is its Continue button: the notice text alone also shows under the
+        // field as soon as http:// is selected, before Connect has answered.
+        val warning = hasText(ConnectText.CONTINUE) and hasClickAction()
         val form = hasText(SignInText.USERNAME)
         // Whichever screen comes after Connect: the plain-http notice, the sign-in form (an https
         // server goes on by itself), or the target (already signed in).
-        waitFor(compose, "the HTTPS notice, the sign-in form or $FIRST_COMMUNITY", warning or form or target)
+        waitFor(compose, "the plain-http Continue step, the sign-in form or $FIRST_COMMUNITY", warning or form or target)
         if (compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty() &&
             compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
         ) {

@@ -12,6 +12,7 @@ import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
+import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartState
 import java.io.File
 import java.io.InputStream
@@ -343,7 +344,8 @@ class AppFlowJvmTest {
         assertEquals(Route.Connect, model.navigator.top)
 
         // Every way a connect can fail, then a plain-http server that answers.
-        assertEquals(ConnectFailure.Invalid, probe(model, "not a url"))
+        assertNull(probe(model, "not a url"))
+        assertEquals("A server address can't contain spaces", model.connect.value.urlError)
         assertEquals(ConnectFailure.Unreachable, probe(model, "http://127.0.0.1:${closedPort()}"))
         assertEquals(ConnectFailure.TlsRefused, probe(model, url.replaceFirst("http://", "https://")))
         assertEquals(ConnectFailure.NotSemaphore, probe(model, notSemaphore()))
@@ -518,7 +520,8 @@ class AppFlowJvmTest {
         // "Use another server": the connect screen, with the address filled in and the watch gone.
         second.model.useAnotherServer()
         assertEquals(Route.Connect, second.model.navigator.top)
-        assertEquals("http://127.0.0.1:$port", second.model.connect.value.url)
+        assertEquals("127.0.0.1:$port", second.model.connect.value.url)
+        assertEquals(ServerScheme.Http, second.model.connect.value.scheme)
         assertNull(second.model.connect.value.failure)
         until("the watch to close") { network.callbacks.isEmpty() }
         // The old server coming back no longer pulls the app away from the connect screen.
@@ -663,11 +666,12 @@ class AppFlowJvmTest {
                 assertTrue("the probe started", run.model.connect.value.probing)
                 assertTrue("the probe reached the server", held.received.await(15, TimeUnit.SECONDS))
                 // The address changes while this one's probe is still unanswered.
-                val changed = "http://127.0.0.1:${closedPort()}"
-                run.model.onUrlChange(changed)
+                val port = closedPort()
+                run.model.onUrlChange("http://127.0.0.1:$port")
                 held.answer()
                 until("the stale answer") { !run.model.connect.value.probing }
-                assertEquals(changed, run.model.connect.value.url)
+                assertEquals("127.0.0.1:$port", run.model.connect.value.url)
+                assertEquals(ServerScheme.Http, run.model.connect.value.scheme)
                 assertNull("the stale answer left no failure", run.model.connect.value.failure)
             }
         } finally {
@@ -699,14 +703,34 @@ class AppFlowJvmTest {
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
         assertEquals("You were banned from Lumen.", CoreStore.removalMessage("Lumen", RemovalCause.Banned(null, null)))
         assertEquals("A community you were in was deleted.", CoreStore.removalMessage("", RemovalCause.Deleted))
-        assertEquals("https://chat.example.com", AppModel.normaliseServerUrl(" chat.example.com/ "))
-        assertEquals("http://10.0.2.2:3000", AppModel.normaliseServerUrl("http://10.0.2.2:3000"))
-        assertEquals("https://münchen.example", AppModel.normaliseServerUrl("münchen.example"))
-        assertEquals("https://чат.рф", AppModel.normaliseServerUrl("чат.рф"))
-        assertEquals("http://my_server:3000", AppModel.normaliseServerUrl("http://my_server:3000"))
-        assertEquals("https://[::1]:3000", AppModel.normaliseServerUrl("[::1]:3000"))
-        assertNull(AppModel.normaliseServerUrl("https://:3000"))
-        assertNull(AppModel.normaliseServerUrl("ftp://x"))
-        assertNull(AppModel.normaliseServerUrl("two words"))
+    }
+
+    @Test
+    fun aPastedUrlFillsTheSchemeSelectorAndHost() {
+        val run = launch(
+            Files.createTempDirectory("semaphore-connect-parse").toFile(),
+            MemorySecrets(),
+            MemoryLastCommunity(),
+        )
+        try {
+            val model = run.model
+            model.onUrlChange("http://127.0.0.1:3000")
+            assertEquals(ServerScheme.Http, model.connect.value.scheme)
+            assertEquals("127.0.0.1:3000", model.connect.value.url)
+
+            model.onUrlChange("  https://chat.example.com/  ")
+            assertEquals(ServerScheme.Https, model.connect.value.scheme)
+            assertEquals("chat.example.com", model.connect.value.url)
+
+            model.onSchemeChange(ServerScheme.Http)
+            assertEquals(ServerScheme.Http, model.connect.value.scheme)
+            assertEquals("chat.example.com", model.connect.value.url)
+
+            model.onUrlChange("example.com/chat")
+            model.connect()
+            assertEquals("Enter only the server address, like chat.example.com", model.connect.value.urlError)
+        } finally {
+            run.close()
+        }
     }
 }

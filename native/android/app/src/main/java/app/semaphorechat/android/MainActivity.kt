@@ -354,6 +354,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 val state by model.connect.collectOnMain()
                 ConnectScreen(
                     state,
+                    onSchemeChange = model::onSchemeChange,
                     onUrlChange = model::onUrlChange,
                     onConnect = model::connect,
                     onContinue = model::continueInsecure,

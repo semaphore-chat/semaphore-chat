@@ -17,12 +17,12 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.errorText
-import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,7 +38,13 @@ import uniffi.semaphore.RegistrationMode
 import uniffi.semaphore.RestoreOutcome
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ServerInfo
+import uniffi.semaphore.ServerInput
+import uniffi.semaphore.ServerInputException
+import uniffi.semaphore.ServerScheme as CoreServerScheme
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.canonicalServerUrl
+import uniffi.semaphore.serverInputFromSaved
+import uniffi.semaphore.splitServerInput
 
 /** The last community opened on each server, so a cold start opens it again (as Discord does). */
 interface LastCommunity {
@@ -97,7 +103,7 @@ class AppModel(
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
-    private val connectState = MutableStateFlow(ConnectState(url = lastServer.orEmpty()))
+    private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
     private val signInState = MutableStateFlow<SignInState?>(null)
     private val allOpenState = MutableStateFlow(false)
     private val sheetQueryState = MutableStateFlow("")
@@ -255,7 +261,7 @@ class AppModel(
     fun useAnotherServer() = toConnect(lastServer.orEmpty(), notice = null)
 
     private fun toConnect(url: String, notice: String?) {
-        connectState.value = ConnectState(url = url, notice = notice)
+        connectState.value = savedConnectState(url, notice)
         signInState.value = null
         startState.value = StartState.Starting
         navigator.reset(Route.Connect)
@@ -263,18 +269,40 @@ class AppModel(
 
     // ----- connect -------------------------------------------------------------------------
 
-    fun onUrlChange(url: String) {
-        connectState.update { it.copy(url = url, failure = null, insecure = null) }
+    /** The shared parser moves a pasted `http://` or `https://` into the selector. */
+    fun onUrlChange(text: String) {
+        val selected = connectState.value.scheme
+        val split = splitServerInput(text, selected.toCoreScheme())
+        connectState.update {
+            it.copy(
+                scheme = split.scheme.toScreenScheme(),
+                url = split.host,
+                urlError = null,
+                failure = null,
+                insecure = null,
+            )
+        }
+    }
+
+    fun onSchemeChange(scheme: ServerScheme) {
+        connectState.update {
+            it.copy(scheme = scheme, urlError = null, failure = null, insecure = null)
+        }
     }
 
     fun connect() {
-        val typed = connectState.value.url
-        val url = normaliseServerUrl(typed)
-        if (url == null) {
-            connectState.update { it.copy(failure = ConnectFailure.Invalid) }
+        val state = connectState.value
+        val input = ServerInput(state.scheme.toCoreScheme(), state.url)
+        val url = try {
+            canonicalServerUrl(input)
+        } catch (error: ServerInputException) {
+            connectState.update {
+                it.copy(urlError = error.message ?: "Enter a server address", failure = null, insecure = null)
+            }
             return
         }
-        connectState.update { it.copy(probing = true, failure = null, insecure = null) }
+        val asked = state.scheme to state.url
+        connectState.update { it.copy(probing = true, urlError = null, failure = null, insecure = null) }
         scope.launch {
             val outcome = try {
                 core.probeServer(url)
@@ -283,8 +311,10 @@ class AppModel(
             }
             // The address changed while the probe ran: this answer is for another one, and the
             // spinner it started must not outlive it.
-            if (connectState.value.url != typed) {
-                connectState.update { if (it.url != typed) it.copy(probing = false) else it }
+            if ((connectState.value.scheme to connectState.value.url) != asked) {
+                connectState.update {
+                    if ((it.scheme to it.url) != asked) it.copy(probing = false) else it
+                }
                 return@launch
             }
             when (outcome) {
@@ -733,22 +763,6 @@ class AppModel(
     }
 
     companion object {
-        /** A typed address as a server URL: `https://` unless it says otherwise; null if no host. */
-        fun normaliseServerUrl(typed: String): String? {
-            val trimmed = typed.trim().trimEnd('/')
-            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
-            val url = if (trimmed.contains("://")) trimmed else "https://$trimmed"
-            val parsed = runCatching { URI(url) }.getOrNull() ?: return null
-            if (parsed.scheme?.lowercase() !in setOf("http", "https")) return null
-            // `host` is null for a name that isn't ASCII letters, digits, dots and dashes (an
-            // internationalised one, or an underscore); core converts those, so only an empty
-            // host is refused here.
-            val authority = parsed.rawAuthority?.substringAfterLast('@').orEmpty()
-            val host = if (authority.startsWith("[")) authority else authority.substringBefore(':')
-            if (host.isEmpty()) return null
-            return url
-        }
-
         fun summaryOf(info: ServerInfo) = ServerSummary(
             url = info.url,
             name = info.name,
@@ -756,6 +770,23 @@ class AppModel(
             passwordReset = info.passwordReset,
         )
     }
+}
+
+private fun ServerScheme.toCoreScheme(): CoreServerScheme = when (this) {
+    ServerScheme.Https -> CoreServerScheme.HTTPS
+    ServerScheme.Http -> CoreServerScheme.HTTP
+}
+
+private fun CoreServerScheme.toScreenScheme(): ServerScheme = when (this) {
+    CoreServerScheme.HTTPS -> ServerScheme.Https
+    CoreServerScheme.HTTP -> ServerScheme.Http
+}
+
+/** A saved server as the connect screen holds it: the dropdown takes its scheme, the field its host. */
+private fun savedConnectState(url: String, notice: String? = null): ConnectState {
+    if (url.isBlank()) return ConnectState(notice = notice)
+    val input = serverInputFromSaved(url)
+    return ConnectState(scheme = input.scheme.toScreenScheme(), url = input.host, notice = notice)
 }
 
 /** A ring's notification tapped: the ring, and whether it was Answer. */
