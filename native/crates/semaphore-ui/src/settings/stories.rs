@@ -3,9 +3,9 @@
 
 use super::{
     AppearanceSettings, CameraTestEvent, CameraTestState, DesktopAppSettings, DesktopAppState,
-    DeviceLists, DeviceOption, InputMode, LanguageSettings, LanguageState, LinkHandler,
-    Openh264Status, PrivacySettings, SessionsSettings, SettingsScreen, SettingsTab, VoiceLimits,
-    VoiceVideoSettings, VoiceVideoState,
+    DeviceLists, DeviceOption, EncoderOption, InputMode, LanguageSettings, LanguageState,
+    LinkHandler, Openh264Status, PrivacySettings, SessionsSettings, SettingsScreen, SettingsTab,
+    VoiceLimits, VoiceVideoSettings, VoiceVideoState,
 };
 use crate::dms::stories::failed;
 use crate::kit::Severity;
@@ -64,6 +64,31 @@ fn long_devices() -> DeviceLists {
         outputs: vec![long("out-long", "Advanced Micro Devices, Inc. [AMD]")],
         cameras: vec![long("cam-long", "Logitech BRIO Ultra HD Pro Webcam")],
     }
+}
+
+/// The encoders a Windows desktop with an NVIDIA card and an Intel iGPU offers, as the Video
+/// encoder field lists them.
+fn sample_encoders() -> Vec<EncoderOption> {
+    [
+        (
+            "mf:{a1b2c3d4-0001-4000-8000-000000000001}:4318:GPU 0",
+            "NVIDIA GeForce RTX 4090 (NVENC)",
+        ),
+        (
+            "mf:{a1b2c3d4-0002-4000-8000-000000000002}:32902:GPU 1",
+            "Intel UHD Graphics 770 (Quick Sync)",
+        ),
+        (
+            "mf:{a1b2c3d4-0003-4000-8000-000000000003}:0:",
+            "Software H.264 (Windows)",
+        ),
+    ]
+    .into_iter()
+    .map(|(id, label)| EncoderOption {
+        id: id.into(),
+        label: label.into(),
+    })
+    .collect()
 }
 
 pub(crate) fn sample_voice() -> VoiceVideoState {
@@ -458,6 +483,28 @@ pub fn stories() -> Vec<Story> {
             voice_story(state, sample_devices(), Some(0.9), window, cx)
         }),
         // A build without the microphone test: the tab says so where its button would be.
+        Story::new("settings-voice-video-encoder", |_, window, cx| {
+            let view = voice_story(sample_voice(), sample_devices(), None, window, cx);
+            if let Ok(voice) = view.clone().downcast::<VoiceVideoSettings>() {
+                voice.update(cx, |voice, cx| {
+                    voice.set_encoder_options(sample_encoders(), window, cx)
+                });
+            }
+            view
+        }),
+        Story::new("settings-voice-video-encoder-chosen", |_, window, cx| {
+            let state = VoiceVideoState {
+                video_encoder: Some("mf:{a1b2c3d4-0001-4000-8000-000000000001}:4318:GPU 0".into()),
+                ..sample_voice()
+            };
+            let view = voice_story(state, sample_devices(), None, window, cx);
+            if let Ok(voice) = view.clone().downcast::<VoiceVideoSettings>() {
+                voice.update(cx, |voice, cx| {
+                    voice.set_encoder_options(sample_encoders(), window, cx)
+                });
+            }
+            view
+        }),
         Story::new("settings-voice-limited", |_, window, cx| {
             let state = VoiceVideoState {
                 input_mode: InputMode::PushToTalk,

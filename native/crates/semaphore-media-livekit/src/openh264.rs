@@ -119,11 +119,12 @@ impl std::error::Error for LoadError {}
 /// The H.264 encoder this computer has besides Cisco's library, if it can count on one; then the
 /// library isn't needed. Cheap: no library is loaded, no device opened, no GPU context made.
 /// - macOS: VideoToolbox, always.
-/// - Linux x86: VA-API or NVENC, once the probe a screen share's start runs ([`probe_hardware`])
-///   found one, and before that if files alone say it likely will (a render node on an Intel or
-///   AMD kernel driver with its VA driver installed: [`livekit::webrtc::native::vaapi::likely`];
-///   NVIDIA's driver and an encode-capable GPU:
-///   [`livekit::webrtc::native::nvenc::likely`]).
+/// - Linux x86: NVENC, then VA-API, once the probe a screen share's start runs ([`probe_hardware`])
+///   found one, and before that if files alone say it likely will (NVIDIA's driver and an
+///   encode-capable GPU: [`livekit::webrtc::native::nvenc::likely`]; a render node on an Intel or
+///   AMD kernel driver with its VA driver installed:
+///   [`livekit::webrtc::native::vaapi::likely`]). NVENC comes first: it is the better encoder on a
+///   machine with an Intel or AMD iGPU next to an NVIDIA card, where VA-API would otherwise win.
 /// - Windows: Media Foundation, which wraps the GPU's H.264 encoder (NVENC, AMF, Quick Sync) or
 ///   falls back to Microsoft's software one. Existence is checked without activating anything;
 ///   the probe a screen share's start runs ([`probe_hardware`]) confirms it works. N editions
@@ -140,7 +141,14 @@ pub fn own_encoder() -> Option<String> {
 
 #[cfg(target_os = "linux")]
 fn hardware_encoder() -> Option<String> {
-    vaapi_encoder().or_else(nvenc_encoder)
+    prefer_nvenc(nvenc_encoder(), vaapi_encoder())
+}
+
+/// Linux's automatic H.264 order: NVENC, then VA-API. Kept separate so the order is testable
+/// without a GPU.
+#[cfg(target_os = "linux")]
+fn prefer_nvenc(nvenc: Option<String>, vaapi: Option<String>) -> Option<String> {
+    nvenc.or(vaapi)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -226,6 +234,23 @@ pub fn probe_hardware() {
             return;
         }
         let needed_before = needed();
+        // The automatic order is NVENC, then VA-API: probe in that order, so the better encoder's
+        // GPU work happens first.
+        {
+            use livekit::webrtc::native::nvenc;
+            if nvenc::compiled_in() && !nvenc::state().probed {
+                let probe = nvenc::probe();
+                if probe.available {
+                    log::info!(target: "voice", "NVENC encodes H.264 on {}", probe.device);
+                } else {
+                    log::info!(
+                        target: "voice",
+                        "NVENC: no H.264 encoder\n{}",
+                        probe.report.trim_end()
+                    );
+                }
+            }
+        }
         {
             use livekit::webrtc::native::vaapi;
             if vaapi::compiled_in() && !vaapi::state().probed {
@@ -241,21 +266,6 @@ pub fn probe_hardware() {
                     log::info!(
                         target: "voice",
                         "VA-API: no H.264 encoder\n{}",
-                        probe.report.trim_end()
-                    );
-                }
-            }
-        }
-        {
-            use livekit::webrtc::native::nvenc;
-            if nvenc::compiled_in() && !nvenc::state().probed {
-                let probe = nvenc::probe();
-                if probe.available {
-                    log::info!(target: "voice", "NVENC encodes H.264 on {}", probe.device);
-                } else {
-                    log::info!(
-                        target: "voice",
-                        "NVENC: no H.264 encoder\n{}",
                         probe.report.trim_end()
                     );
                 }
@@ -652,6 +662,22 @@ mod tests {
         }
         let result = load(&std::env::temp_dir());
         assert!(matches!(result, Err(LoadError::Read(_))), "{result:?}");
+    }
+
+    /// The automatic Linux order: NVENC first, VA-API second. A machine with an Intel or AMD iGPU
+    /// next to an NVIDIA card used to encode on the iGPU.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nvenc_wins_over_vaapi_on_linux() {
+        assert_eq!(
+            prefer_nvenc(Some("NVENC".into()), Some("VA-API".into())).as_deref(),
+            Some("NVENC")
+        );
+        assert_eq!(
+            prefer_nvenc(None, Some("VA-API".into())).as_deref(),
+            Some("VA-API")
+        );
+        assert_eq!(prefer_nvenc(None, None), None);
     }
 
     #[test]

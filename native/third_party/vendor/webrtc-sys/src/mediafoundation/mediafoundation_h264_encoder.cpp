@@ -232,6 +232,20 @@ bool MediaFoundationH264Encoder::TryInitialize(const VideoCodec& codec,
               : std::string("Media Foundation: encoding with the software MFT"));
       return true;
     }
+    // A pick from the Video encoder setting that fails is one line the app
+    // shows as its fallback, then the automatic order carries on.
+    if (livekit_ffi::mediafoundation::IsPreferredChoice(choice)) {
+      std::string reason = candidate_error;
+      for (char& c : reason) {
+        if (c == '\n' || c == '\r') {
+          c = ' ';
+        }
+      }
+      livekit_ffi::EncoderDiagnostic(
+          "video encoder: chosen \"" +
+          livekit_ffi::mediafoundation::PreferredLabel() + "\" failed (" +
+          reason + "); using automatic");
+    }
     // Name the MFT and the adapter it was tried on, then move to the next one:
     // the GPU MFT that failed may be on a different adapter than the one its
     // D3D11 device was made for, or simply unusable on this machine.

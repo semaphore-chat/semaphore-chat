@@ -20,6 +20,7 @@ use livekit::options::{
     VideoPreset,
 };
 use livekit::track::TrackSource;
+use livekit::webrtc::rtp_sender::VideoEncoderBackend;
 use semaphore_core::model::{ShareVideoCodec, ShareVp8Reason};
 
 /// Frame rates a screen share can be captured at.
@@ -202,10 +203,20 @@ impl ScreenSharePublish {
         }
     }
 
+    /// The share's options for `codec`, with the automatic encoder order.
+    pub fn track_publish_options(&self, codec: ShareVideoCodec) -> TrackPublishOptions {
+        self.track_publish_options_for(codec, VideoEncoderBackend::Auto)
+    }
+
     /// The share's options for `codec`: H.264 carries a VP8 backup the SFU asks for when a viewer
     /// can't decode H.264 (`BackupCodecPolicy::Simulcast` keeps both flowing for whoever needs
-    /// each); VP8 has no backup. Layers and bitrates are the same either way.
-    pub fn track_publish_options(&self, codec: ShareVideoCodec) -> TrackPublishOptions {
+    /// each); VP8 has no backup. Layers and bitrates are the same either way. `video_encoder` is
+    /// the Video encoder setting: the backend this sender tries first, Automatic otherwise.
+    pub fn track_publish_options_for(
+        &self,
+        codec: ShareVideoCodec,
+        video_encoder: VideoEncoderBackend,
+    ) -> TrackPublishOptions {
         let (video_codec, backup) = match codec {
             ShareVideoCodec::H264 => (
                 VideoCodec::H264,
@@ -216,6 +227,7 @@ impl ScreenSharePublish {
         TrackPublishOptions {
             source: TrackSource::Screenshare,
             video_codec,
+            video_encoder,
             backup_codec: backup.map(|(codec, _)| codec),
             backup_codec_policy: backup.map(|(_, policy)| policy).unwrap_or_default(),
             simulcast: true,
@@ -403,6 +415,15 @@ mod tests {
         assert_eq!(vp8.video_codec, VideoCodec::VP8);
         assert_eq!(vp8.backup_codec, None);
         assert_eq!(vp8.backup_codec_policy, BackupCodecPolicy::default());
+
+        // The Video encoder setting rides on the sender, Automatic by default.
+        assert_eq!(h264.video_encoder, VideoEncoderBackend::Auto);
+        assert_eq!(
+            publish
+                .track_publish_options_for(ShareVideoCodec::H264, VideoEncoderBackend::Nvenc)
+                .video_encoder,
+            VideoEncoderBackend::Nvenc
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.rs	2026-12-07 21:02:22.952646063 -0800
+--- a/src/desktop_capturer.rs	2026-12-07 23:49:11.008153836 -0800
++++ b/src/desktop_capturer.rs	2026-12-07 23:49:11.009075221 -0800
 @@ -66,6 +66,19 @@
          self.sys_handle = self.sys_handle.with_cursor(include);
      }
@@ -36,8 +36,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
      ///
      /// Returns a list of screens or windows that can be captured, depending
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/lib.rs	2026-12-07 21:02:22.953976374 -0800
+--- a/src/lib.rs	2026-12-07 23:49:11.008116508 -0800
++++ b/src/lib.rs	2026-12-07 23:49:11.009124929 -0800
 @@ -74,6 +74,19 @@
      pub use crate::imp::{
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
@@ -60,7 +60,7 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  #[cfg(target_os = "android")]
 diff -ruN --unidirectional-new-file a/src/native/camera_capturer.rs b/src/native/camera_capturer.rs
 --- a/src/native/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/camera_capturer.rs	2026-12-07 21:02:22.952937636 -0800
++++ b/src/native/camera_capturer.rs	2026-12-07 23:49:11.009313374 -0800
 @@ -0,0 +1,246 @@
 +// Semaphore patch: cameras through libwebrtc's VideoCaptureModule. PipeWire or V4L2 on Linux,
 +// DirectShow on Windows. Licensed under the Apache License, Version 2.0, like this crate.
@@ -309,8 +309,8 @@ diff -ruN --unidirectional-new-file a/src/native/camera_capturer.rs b/src/native
 +    fn on_constraints_changed(&self, _constraints: sys_vt::ffi::VideoTrackSourceConstraints) {}
 +}
 diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
---- a/src/native/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/native/desktop_capturer.rs	2026-12-07 21:02:22.952989070 -0800
+--- a/src/native/desktop_capturer.rs	2026-12-07 23:49:11.007966013 -0800
++++ b/src/native/desktop_capturer.rs	2026-12-07 23:49:11.009348851 -0800
 @@ -27,6 +27,8 @@
  pub(crate) struct DesktopCapturerOptions {
      source_type: SourceType,
@@ -369,7 +369,7 @@ diff -ruN --unidirectional-new-file a/src/native/desktop_capturer.rs b/src/nativ
          T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
 diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/diagnostics.rs
 --- a/src/native/diagnostics.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/diagnostics.rs	2026-12-07 21:02:22.953486479 -0800
++++ b/src/native/diagnostics.rs	2026-12-07 23:49:11.009365890 -0800
 @@ -0,0 +1,22 @@
 +// Copyright 2025 LiveKit, Inc.
 +//
@@ -395,8 +395,8 @@ diff -ruN --unidirectional-new-file a/src/native/diagnostics.rs b/src/native/dia
 +}
 diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native/mediafoundation.rs
 --- a/src/native/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/mediafoundation.rs	2026-12-07 21:02:22.953505934 -0800
-@@ -0,0 +1,64 @@
++++ b/src/native/mediafoundation.rs	2026-12-07 23:49:11.009460148 -0800
+@@ -0,0 +1,82 @@
 +//! Semaphore patch: the Media Foundation H.264 encoder (Windows), probed only
 +//! when asked.
 +//!
@@ -410,7 +410,7 @@ diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native
 +
 +use webrtc_sys::mediafoundation::ffi as sys_mf;
 +
-+pub use sys_mf::MediaFoundationProbe as Probe;
++pub use sys_mf::{MediaFoundationEncoder as Encoder, MediaFoundationProbe as Probe};
 +
 +/// Whether this build has the encoder at all (Windows builds do).
 +pub fn compiled_in() -> bool {
@@ -461,9 +461,27 @@ diff -ruN --unidirectional-new-file a/src/native/mediafoundation.rs b/src/native
 +pub fn last_error() -> String {
 +    sys_mf::mediafoundation_last_error()
 +}
++
++/// Every H.264 encoder MFT, fresh from the registry, in the order the
++/// automatic choice tries them. Activates nothing.
++pub fn encoders() -> Vec<Encoder> {
++    sys_mf::mediafoundation_encoders()
++}
++
++/// Tries this MFT first at the next share; the automatic order follows when it
++/// fails. `adapter` and `vendor_id` identify the GPU across reboots, since
++/// LUIDs change.
++pub fn set_preferred_encoder(label: &str, clsid: &str, vendor_id: u32, adapter: &str) {
++    sys_mf::mediafoundation_set_preferred_encoder(label, clsid, vendor_id, adapter);
++}
++
++/// Back to the automatic order.
++pub fn clear_preferred_encoder() {
++    sys_mf::mediafoundation_clear_preferred_encoder();
++}
 diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
---- a/src/native/mod.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/native/mod.rs	2026-12-07 21:02:22.953525873 -0800
+--- a/src/native/mod.rs	2026-12-07 23:49:11.007900241 -0800
++++ b/src/native/mod.rs	2026-12-07 23:49:11.009476031 -0800
 @@ -20,13 +20,28 @@
  pub mod audio_source;
  pub mod audio_stream;
@@ -503,7 +521,7 @@ diff -ruN --unidirectional-new-file a/src/native/mod.rs b/src/native/mod.rs
  pub mod video_stream;
 diff -ruN --unidirectional-new-file a/src/native/nvenc.rs b/src/native/nvenc.rs
 --- a/src/native/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/nvenc.rs	2026-12-07 21:02:22.953423911 -0800
++++ b/src/native/nvenc.rs	2026-12-07 23:49:11.009492325 -0800
 @@ -0,0 +1,44 @@
 +//! Semaphore patch: the NVENC H.264 encoder, probed only when asked.
 +//!
@@ -551,7 +569,7 @@ diff -ruN --unidirectional-new-file a/src/native/nvenc.rs b/src/native/nvenc.rs
 +}
 diff -ruN --unidirectional-new-file a/src/native/openh264.rs b/src/native/openh264.rs
 --- a/src/native/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/openh264.rs	2026-12-07 21:02:22.953099998 -0800
++++ b/src/native/openh264.rs	2026-12-07 23:49:11.009508744 -0800
 @@ -0,0 +1,28 @@
 +//! Semaphore patch: Cisco's OpenH264 binary, loaded at runtime.
 +//!
@@ -582,8 +600,8 @@ diff -ruN --unidirectional-new-file a/src/native/openh264.rs b/src/native/openh2
 +    (!version.is_empty()).then_some(version)
 +}
 diff -ruN --unidirectional-new-file a/src/native/peer_connection_factory.rs b/src/native/peer_connection_factory.rs
---- a/src/native/peer_connection_factory.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/native/peer_connection_factory.rs	2026-12-07 21:02:22.953547253 -0800
+--- a/src/native/peer_connection_factory.rs	2026-12-07 23:49:11.007852746 -0800
++++ b/src/native/peer_connection_factory.rs	2026-12-07 23:49:11.009566825 -0800
 @@ -36,12 +36,40 @@
      static ref LOG_SINK: Mutex<Option<UniquePtr<sys_rtc::ffi::LogSink>>> = Default::default();
  }
@@ -630,8 +648,8 @@ diff -ruN --unidirectional-new-file a/src/native/peer_connection_factory.rs b/sr
  }
 diff -ruN --unidirectional-new-file a/src/native/vaapi.rs b/src/native/vaapi.rs
 --- a/src/native/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/vaapi.rs	2026-12-07 21:02:22.953278319 -0800
-@@ -0,0 +1,45 @@
++++ b/src/native/vaapi.rs	2026-12-07 23:49:11.009671061 -0800
+@@ -0,0 +1,58 @@
 +//! Semaphore patch: the VA-API H.264 encoder (x86 Linux), probed only when
 +//! asked.
 +//!
@@ -645,7 +663,7 @@ diff -ruN --unidirectional-new-file a/src/native/vaapi.rs b/src/native/vaapi.rs
 +
 +use webrtc_sys::vaapi::ffi as sys_va;
 +
-+pub use sys_va::{VaapiGuess as Guess, VaapiProbe as Probe};
++pub use sys_va::{VaapiCandidate, VaapiGuess as Guess, VaapiProbe as Probe};
 +
 +/// Whether this build has the VA-API encoder at all.
 +pub fn compiled_in() -> bool {
@@ -677,9 +695,22 @@ diff -ruN --unidirectional-new-file a/src/native/vaapi.rs b/src/native/vaapi.rs
 +pub fn likely_in(sys_class_drm: &str, driver_dirs: &[String], driver_name: &str) -> Guess {
 +    sys_va::vaapi_likely_in(sys_class_drm, driver_dirs, driver_name)
 +}
++
++/// Every render node a VA driver could serve here, from files alone: its
++/// `/dev/dri` path and the kernel driver behind it. Nothing is opened or
++/// loaded.
++pub fn candidates() -> Vec<VaapiCandidate> {
++    sys_va::vaapi_candidates().into_iter().collect()
++}
++
++/// The render node [`probe`] tries first; `""` keeps the `/dev/dri` order. A
++/// node that fails falls through to the others.
++pub fn set_preferred_device(device: &str) {
++    sys_va::vaapi_set_preferred_device(device.to_owned());
++}
 diff -ruN --unidirectional-new-file a/src/native/video_decoder_probe.rs b/src/native/video_decoder_probe.rs
 --- a/src/native/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/video_decoder_probe.rs	2026-12-07 21:02:22.953446167 -0800
++++ b/src/native/video_decoder_probe.rs	2026-12-07 23:49:11.009687048 -0800
 @@ -0,0 +1,30 @@
 +//! Semaphore patch: decodes frames through the decoder factory the peer
 +//! connections use (NVDEC and its software fallback), and returns every
@@ -713,7 +744,7 @@ diff -ruN --unidirectional-new-file a/src/native/video_decoder_probe.rs b/src/na
 +}
 diff -ruN --unidirectional-new-file a/src/native/video_encoder_probe.rs b/src/native/video_encoder_probe.rs
 --- a/src/native/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/native/video_encoder_probe.rs	2026-12-07 21:02:22.953466821 -0800
++++ b/src/native/video_encoder_probe.rs	2026-12-07 23:49:11.009703860 -0800
 @@ -0,0 +1,78 @@
 +//! Semaphore patch: encodes synthetic frames through the encoder factory the
 +//! peer connections use (backend choice, simulcast adapter and fallback

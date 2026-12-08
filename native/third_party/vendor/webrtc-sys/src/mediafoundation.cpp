@@ -59,4 +59,30 @@ rust::String mediafoundation_last_error() {
   return rust::String(mediafoundation::LastError());
 }
 
+rust::Vec<MediaFoundationEncoder> mediafoundation_encoders() {
+  rust::Vec<MediaFoundationEncoder> encoders;
+  for (const auto& summary : mediafoundation::Summaries()) {
+    MediaFoundationEncoder encoder;
+    encoder.hardware = summary.hardware;
+    encoder.name = rust::String(summary.name);
+    encoder.clsid = rust::String(summary.clsid);
+    encoder.adapter = rust::String(summary.adapter);
+    encoder.vendor_id = summary.vendor_id;
+    encoders.push_back(std::move(encoder));
+  }
+  return encoders;
+}
+
+void mediafoundation_set_preferred_encoder(rust::Str label,
+                                           rust::Str clsid,
+                                           uint32_t vendor_id,
+                                           rust::Str adapter) {
+  mediafoundation::SetPreferredEncoder(std::string(label), std::string(clsid),
+                                       vendor_id, std::string(adapter));
+}
+
+void mediafoundation_clear_preferred_encoder() {
+  mediafoundation::ClearPreferredEncoder();
+}
+
 }  // namespace livekit_ffi

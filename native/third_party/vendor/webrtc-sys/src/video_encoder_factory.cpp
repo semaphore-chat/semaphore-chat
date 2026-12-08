@@ -817,6 +817,16 @@ VideoEncoderFactory::InternalFactory::Create(
   auto stripped_format = StripBackendParameter(format);
   bool requested_backend_unavailable = false;
 
+  // Semaphore patch: the Video encoder setting's pick reaches the factory as
+  // a backend tag. Record it, so the voice log says what was asked for and
+  // whether the fallback below had to take over.
+  if (requested_backend && *requested_backend != VideoEncoderBackend::Auto &&
+      *requested_backend != VideoEncoderBackend::PreEncoded) {
+    EncoderDiagnostic(std::string("encoder preference: requested ") +
+                      BackendName(*requested_backend) + " for " +
+                      stripped_format.name);
+  }
+
   if (requested_backend == VideoEncoderBackend::Software) {
     auto original_format =
         webrtc::FuzzyMatchSdpVideoFormat(Factory().GetSupportedFormats(),

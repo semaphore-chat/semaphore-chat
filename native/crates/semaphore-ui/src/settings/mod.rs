@@ -287,6 +287,15 @@ pub struct VoiceVideoState {
     /// Fetch Cisco's OpenH264 where this computer has no H.264 encoder of its own (on by default
     /// in the app's settings).
     pub openh264: bool,
+    /// Settings › Voice & video › Video encoder: the encoder's stable id, or `None` for Automatic.
+    pub video_encoder: Option<String>,
+}
+
+/// One encoder the Video encoder setting offers: the id the app stores, and its plain name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EncoderOption {
+    pub id: String,
+    pub label: String,
 }
 
 /// Where Cisco's OpenH264 stands, for the voice tab's line under its switch.
@@ -397,6 +406,10 @@ pub struct VoiceVideoSettings {
     input: Choices,
     output: Choices,
     camera: Choices,
+    /// The Video encoder field's rows: Automatic, then each encoder.
+    encoder: Choices,
+    /// The encoders this machine listed, in the field's order after Automatic.
+    encoder_options: Vec<EncoderOption>,
     /// Each device select's rows: the label shown, and the device it stands for (`None` = the
     /// system default).
     input_rows: Vec<voice::DeviceRow>,

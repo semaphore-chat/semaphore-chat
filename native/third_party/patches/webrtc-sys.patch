@@ -1,6 +1,6 @@
 diff -ruN --unidirectional-new-file a/build.rs b/build.rs
---- a/build.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/build.rs	2026-12-07 21:02:21.509045979 -0800
+--- a/build.rs	2026-12-07 23:49:10.968391987 -0800
++++ b/build.rs	2026-12-07 23:49:10.969569816 -0800
 @@ -56,14 +56,37 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
@@ -164,7 +164,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
      }
 diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
 --- a/include/livekit/camera_capturer.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/camera_capturer.h	2026-12-07 21:02:21.504058489 -0800
++++ b/include/livekit/camera_capturer.h	2026-12-07 23:49:10.969734699 -0800
 @@ -0,0 +1,78 @@
 +/*
 + * Semaphore patch: libwebrtc's VideoCaptureModule (cameras) for Rust. PipeWire or V4L2 on
@@ -245,8 +245,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/includ
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
---- a/include/livekit/desktop_capturer.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/desktop_capturer.h	2026-12-07 21:02:21.504091801 -0800
+--- a/include/livekit/desktop_capturer.h	2026-12-07 23:49:10.968244276 -0800
++++ b/include/livekit/desktop_capturer.h	2026-12-07 23:49:10.969774307 -0800
 @@ -43,6 +43,9 @@
    bool select_source(uint64_t id) const { return capturer->SelectSource(id); }
    void start(rust::Box<DesktopCapturerCallbackWrapper> callback);
@@ -259,7 +259,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/inclu
    std::unique_ptr<webrtc::DesktopCapturer> capturer;
 diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/livekit/diagnostics.h
 --- a/include/livekit/diagnostics.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/diagnostics.h	2026-12-07 21:02:21.504484120 -0800
++++ b/include/livekit/diagnostics.h	2026-12-07 23:49:10.969787101 -0800
 @@ -0,0 +1,28 @@
 +// Semaphore patch: encoder diagnostics for the app's voice log.
 +//
@@ -291,8 +291,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/li
 +#endif  // LIVEKIT_DIAGNOSTICS_H_
 diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
 --- a/include/livekit/mediafoundation.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/mediafoundation.h	2026-12-07 21:02:21.504495565 -0800
-@@ -0,0 +1,44 @@
++++ b/include/livekit/mediafoundation.h	2026-12-07 23:49:10.969921273 -0800
+@@ -0,0 +1,60 @@
 +// Semaphore patch: the Media Foundation H.264 encoder (Windows only). See
 +// src/mediafoundation.rs.
 +
@@ -304,6 +304,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/includ
 +
 +namespace livekit_ffi {
 +struct MediaFoundationProbe;
++struct MediaFoundationEncoder;
 +
 +/// Whether this build has the encoder at all (Windows builds do).
 +bool mediafoundation_compiled_in();
@@ -336,10 +337,25 @@ diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/includ
 +/// The last encoder failure: step, HRESULT in hex and the MFT's kind, empty
 +/// before one. Cleared by InitEncode; for a failing encode's panic message.
 +rust::String mediafoundation_last_error();
++
++/// Every H.264 encoder MFT, fresh from the registry, in the order the automatic
++/// choice tries them. Activates nothing.
++rust::Vec<MediaFoundationEncoder> mediafoundation_encoders();
++
++/// Tries this MFT first at the next share; the automatic order follows when it
++/// fails. `adapter` and `vendor_id` identify the GPU across reboots, since
++/// LUIDs change.
++void mediafoundation_set_preferred_encoder(rust::Str label,
++                                           rust::Str clsid,
++                                           uint32_t vendor_id,
++                                           rust::Str adapter);
++
++/// Back to the automatic order.
++void mediafoundation_clear_preferred_encoder();
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/nvenc.h
 --- a/include/livekit/nvenc.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/nvenc.h	2026-12-07 21:02:21.504447835 -0800
++++ b/include/livekit/nvenc.h	2026-12-07 23:49:10.969934150 -0800
 @@ -0,0 +1,17 @@
 +// Semaphore patch: the NVENC H.264 encoder, probed only when asked. See src/nvenc.rs.
 +
@@ -360,7 +376,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livekit/openh264.h
 --- a/include/livekit/openh264.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/openh264.h	2026-12-07 21:02:21.504211206 -0800
++++ b/include/livekit/openh264.h	2026-12-07 23:49:10.969960832 -0800
 @@ -0,0 +1,17 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. See
 +// src/openh264/openh264_library.h.
@@ -381,8 +397,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livek
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/vaapi.h
 --- a/include/livekit/vaapi.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/vaapi.h	2026-12-07 21:02:21.504361937 -0800
-@@ -0,0 +1,19 @@
++++ b/include/livekit/vaapi.h	2026-12-07 23:49:10.970135286 -0800
+@@ -0,0 +1,27 @@
 +// Semaphore patch: the VA-API H.264 encoder, probed only when asked. See
 +// src/vaapi.rs.
 +
@@ -393,6 +409,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/
 +namespace livekit_ffi {
 +struct VaapiProbe;
 +struct VaapiGuess;
++struct VaapiCandidate;
 +
 +bool vaapi_compiled_in();
 +VaapiProbe vaapi_probe();
@@ -401,10 +418,17 @@ diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/
 +VaapiGuess vaapi_likely_in(rust::Str sys_class_drm,
 +                           rust::Slice<const rust::String> driver_dirs,
 +                           rust::Str driver_name);
++
++/// Every render node a VA driver could serve here, from files alone. Opens
++/// nothing.
++rust::Vec<VaapiCandidate> vaapi_candidates();
++
++/// The render node the next probe tries first; empty keeps /dev/dri order.
++void vaapi_set_preferred_device(rust::String device);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_factory.h b/include/livekit/video_decoder_factory.h
---- a/include/livekit/video_decoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/video_decoder_factory.h	2026-12-07 21:02:21.504458782 -0800
+--- a/include/livekit/video_decoder_factory.h	2026-12-07 23:49:10.967933757 -0800
++++ b/include/livekit/video_decoder_factory.h	2026-12-07 23:49:10.970176815 -0800
 @@ -20,6 +20,12 @@
  #include "api/video_codecs/video_decoder_factory.h"
  #include "absl/strings/match.h"
@@ -430,7 +454,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_factory.h b/
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/include/livekit/video_decoder_probe.h
 --- a/include/livekit/video_decoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_decoder_probe.h	2026-12-07 21:02:21.504473315 -0800
++++ b/include/livekit/video_decoder_probe.h	2026-12-07 23:49:10.970188467 -0800
 @@ -0,0 +1,14 @@
 +// Semaphore patch: decodes frames through the decoder factory the peer
 +// connections use (NVDEC and its software fallback), and returns every decoded
@@ -447,8 +471,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/in
 +DecoderProbeResult decode_probe(const DecoderProbeConfig& config);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
---- a/include/livekit/video_encoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/video_encoder_factory.h	2026-12-07 21:02:21.504373075 -0800
+--- a/include/livekit/video_encoder_factory.h	2026-12-07 23:49:10.967920878 -0800
++++ b/include/livekit/video_encoder_factory.h	2026-12-07 23:49:10.970199721 -0800
 @@ -51,6 +51,9 @@
  
      std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
@@ -469,7 +493,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
 --- a/include/livekit/video_encoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_encoder_probe.h	2026-12-07 21:02:21.504384240 -0800
++++ b/include/livekit/video_encoder_probe.h	2026-12-07 23:49:10.970212172 -0800
 @@ -0,0 +1,15 @@
 +// Semaphore patch: encodes synthetic frames through the encoder factory the
 +// peer connections use (backend selection, SimulcastEncoderAdapter and all),
@@ -487,8 +511,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/in
 +EncoderProbeResult encode_probe(const EncoderProbeConfig& config);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit/webrtc.h
---- a/include/livekit/webrtc.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/include/livekit/webrtc.h	2026-12-07 21:02:21.504506502 -0800
+--- a/include/livekit/webrtc.h	2026-12-07 23:49:10.967865842 -0800
++++ b/include/livekit/webrtc.h	2026-12-07 23:49:10.970260526 -0800
 @@ -21,6 +21,7 @@
  #include "api/media_stream_interface.h"
  #include "api/rtp_receiver_interface.h"
@@ -499,7 +523,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit
  #include "rtc_base/physical_socket_server.h"
 diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_capturer.cpp
 --- a/src/camera_capturer.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.cpp	2026-12-07 21:02:21.505200395 -0800
++++ b/src/camera_capturer.cpp	2026-12-07 23:49:10.971873470 -0800
 @@ -0,0 +1,173 @@
 +/*
 + * Semaphore patch: see include/livekit/camera_capturer.h.
@@ -676,7 +700,7 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_captu
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_capturer.rs
 --- a/src/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.rs	2026-12-07 21:02:21.505211903 -0800
++++ b/src/camera_capturer.rs	2026-12-07 23:49:10.971885261 -0800
 @@ -0,0 +1,57 @@
 +// Semaphore patch: libwebrtc's VideoCaptureModule (cameras). See include/livekit/camera_capturer.h.
 +// Licensed under the Apache License, Version 2.0, like the rest of this crate.
@@ -736,8 +760,8 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_captur
 +
 +impl_thread_safety!(ffi::CameraCapturer, Send + Sync);
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
---- a/src/desktop_capturer.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.cpp	2026-12-07 21:02:21.505268554 -0800
+--- a/src/desktop_capturer.cpp	2026-12-07 23:49:10.966833468 -0800
++++ b/src/desktop_capturer.cpp	2026-12-07 23:49:10.971940329 -0800
 @@ -33,10 +33,10 @@
  #ifdef _WIN64
    switch (options.source_type) {
@@ -763,8 +787,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_cap
  
    // prefer_cursor_embedded indicate that the capturer should try to include the
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/desktop_capturer.rs	2026-12-07 21:02:21.505280354 -0800
+--- a/src/desktop_capturer.rs	2026-12-07 23:49:10.966810371 -0800
++++ b/src/desktop_capturer.rs	2026-12-07 23:49:10.971952378 -0800
 @@ -38,6 +38,13 @@
          source_type: SourceType,
          include_cursor: bool,
@@ -790,8 +814,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
  
          fn width(self: &DesktopFrame) -> i32;
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/lib.rs	2026-12-07 21:02:21.508591190 -0800
+--- a/src/lib.rs	2026-12-07 23:49:10.963327140 -0800
++++ b/src/lib.rs	2026-12-07 23:49:10.976109387 -0800
 @@ -19,6 +19,8 @@
  pub mod audio_mixer;
  pub mod audio_resampler;
@@ -827,8 +851,8 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  pub mod webrtc;
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
 --- a/src/mediafoundation/mediafoundation_common.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-07 21:02:21.508623262 -0800
-@@ -0,0 +1,1338 @@
++++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-07 23:49:10.976414487 -0800
+@@ -0,0 +1,1421 @@
 +// Semaphore patch: see mediafoundation_common.h.
 +
 +#include "mediafoundation_common.h"
@@ -847,6 +871,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +#include <d3d10.h>
 +#include <dxgi.h>
 +
++#include "livekit/diagnostics.h"
 +#include "rtc_base/logging.h"
 +
 +namespace livekit_ffi {
@@ -990,6 +1015,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +struct DxgiAdapter {
 +  LUID luid = {};
 +  std::string description;
++  uint32_t vendor_id = 0;
 +};
 +
 +/// Microsoft's software renderer (WARP) is not an encoder adapter.
@@ -1022,6 +1048,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +    DxgiAdapter found;
 +    found.luid = desc.AdapterLuid;
 +    found.description = Narrow(desc.Description);
++    found.vendor_id = desc.VendorId;
 +    adapters.push_back(std::move(found));
 +  }
 +  return adapters;
@@ -1040,9 +1067,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  return true;
 +}
 +
-+/// The identity used to drop an MFT enumerated twice: per adapter, then in the
-+/// fallback pass. Its CLSID when the activation object has one.
-+std::string ActivateKey(IMFActivate* activate) {
++/// A CLSID as "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}", empty if unknown.
++std::string ClsidText(IMFActivate* activate) {
 +  GUID clsid = {};
 +  if (SUCCEEDED(activate->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &clsid))) {
 +    wchar_t text[64] = {};
@@ -1050,7 +1076,14 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +      return Narrow(text);
 +    }
 +  }
-+  return FriendlyName(activate);
++  return std::string();
++}
++
++/// The identity used to drop an MFT enumerated twice: per adapter, then in the
++/// fallback pass. Its CLSID when the activation object has one.
++std::string ActivateKey(IMFActivate* activate) {
++  const std::string clsid = ClsidText(activate);
++  return clsid.empty() ? FriendlyName(activate) : clsid;
 +}
 +
 +/// Collects the hardware H.264 encoder MFTs in the order they are tried. With
@@ -1077,7 +1110,11 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +    EncoderChoice choice;
 +    choice.hardware = true;
 +    choice.name = FriendlyName(activate.Get());
++    choice.clsid = ClsidText(activate.Get());
 +    choice.activate = activate;
++    if (adapter != nullptr) {
++      choice.vendor_id = adapter->vendor_id;
++    }
 +    if (luid != nullptr) {
 +      choice.has_adapter_luid = true;
 +      choice.adapter_luid = *luid;
@@ -1229,9 +1266,29 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  for (const auto& activate : found) {
 +    EncoderChoice choice;
 +    choice.name = FriendlyName(activate.Get());
++    choice.clsid = ClsidText(activate.Get());
 +    choice.activate = activate;
 +    choices->push_back(std::move(choice));
 +  }
++}
++
++std::mutex g_preferred_mutex;
++std::string g_preferred_label;
++std::string g_preferred_clsid;
++uint32_t g_preferred_vendor_id = 0;
++std::string g_preferred_adapter;
++
++bool MatchesPreferred(const EncoderChoice& choice) {
++  std::lock_guard<std::mutex> lock(g_preferred_mutex);
++  if (g_preferred_clsid.empty() || choice.clsid != g_preferred_clsid) {
++    return false;
++  }
++  // The CLSID is stable across reboots; the LUID is not. The GPU is matched
++  // by its PCI vendor id or its description.
++  return (g_preferred_vendor_id != 0 &&
++          choice.vendor_id == g_preferred_vendor_id) ||
++         (!g_preferred_adapter.empty() && choice.adapter == g_preferred_adapter) ||
++         (g_preferred_vendor_id == 0 && g_preferred_adapter.empty());
 +}
 +
 +std::vector<EncoderChoice> ChoicesImpl(bool* failed) {
@@ -1250,6 +1307,13 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                                         MFVideoFormat_H264};
 +  CollectHardware(input, output, failed, &choices);
 +  CollectSoftware(input, output, failed, &choices);
++  // The Video encoder setting's pick first; anything else keeps the automatic
++  // order, so a stale setting is Automatic.
++  const auto preferred =
++      std::find_if(choices.begin(), choices.end(), MatchesPreferred);
++  if (preferred != choices.end()) {
++    std::rotate(choices.begin(), preferred, preferred + 1);
++  }
 +  return choices;
 +}
 +
@@ -1742,6 +1806,49 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  g_last_error = error.substr(0, kMaxLastError);
 +}
 +
++std::vector<EncoderSummary> Summaries() {
++  std::vector<EncoderSummary> summaries;
++  for (const auto& choice : ChoicesImpl(nullptr)) {
++    EncoderSummary summary;
++    summary.hardware = choice.hardware;
++    summary.name = choice.name;
++    summary.clsid = choice.clsid;
++    summary.adapter = choice.adapter;
++    summary.vendor_id = choice.vendor_id;
++    summaries.push_back(std::move(summary));
++  }
++  return summaries;
++}
++
++void SetPreferredEncoder(const std::string& label,
++                         const std::string& clsid,
++                         uint32_t vendor_id,
++                         const std::string& adapter) {
++  std::lock_guard<std::mutex> lock(g_preferred_mutex);
++  g_preferred_label = label;
++  g_preferred_clsid = clsid;
++  g_preferred_vendor_id = vendor_id;
++  g_preferred_adapter = adapter;
++  EncoderDiagnostic("video encoder: chosen \"" + label + "\" (" + clsid + ")");
++}
++
++void ClearPreferredEncoder() {
++  std::lock_guard<std::mutex> lock(g_preferred_mutex);
++  g_preferred_label.clear();
++  g_preferred_clsid.clear();
++  g_preferred_vendor_id = 0;
++  g_preferred_adapter.clear();
++}
++
++bool IsPreferredChoice(const EncoderChoice& choice) {
++  return MatchesPreferred(choice);
++}
++
++std::string PreferredLabel() {
++  std::lock_guard<std::mutex> lock(g_preferred_mutex);
++  return g_preferred_label;
++}
++
 +EnumeratedChoice Enumerated() {
 +  return EnumeratedCached();
 +}
@@ -2169,8 +2276,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
 --- a/src/mediafoundation/mediafoundation_common.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_common.h	2026-12-07 21:02:21.508642059 -0800
-@@ -0,0 +1,179 @@
++++ b/src/mediafoundation/mediafoundation_common.h	2026-12-07 23:49:10.976602606 -0800
+@@ -0,0 +1,213 @@
 +// Semaphore patch: shared Media Foundation H.264 encoder plumbing (Windows
 +// only).
 +//
@@ -2218,8 +2325,13 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  bool hardware = false;
 +  /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT").
 +  std::string name;
++  /// The MFT's CLSID ("{...}"), stable across reboots; empty if unknown.
++  std::string clsid;
 +  /// The DXGI adapter that drives the MFT, when enumeration could tell.
 +  std::string adapter;
++  /// That adapter's PCI vendor id (0x10de NVIDIA, 0x8086 Intel, 0x1002 AMD),
++  /// or 0 when unknown. Stable across reboots, unlike the LUID.
++  uint32_t vendor_id = 0;
 +  /// That adapter's LUID as "0x%08lx:0x%08lx" (low:high), empty if unknown.
 +  std::string luid;
 +  LUID adapter_luid = {};
@@ -2254,6 +2366,16 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +/// hardware MFT to one.
 +std::string DescribeChoice(const EncoderChoice& choice);
 +
++/// What the Video encoder setting lists: one MFT, without its activation
++/// object. Nothing is activated.
++struct EncoderSummary {
++  bool hardware = false;
++  std::string name;
++  std::string clsid;
++  std::string adapter;
++  uint32_t vendor_id = 0;
++};
++
 +/// The share-start probe's result. `probed` is false before it ran.
 +struct ProbeResult {
 +  bool probed = false;
@@ -2283,6 +2405,25 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +/// Enumerates H.264 encoder MFTs, hardware first, and caches the result. No
 +/// MFT is activated: no GPU work.
 +EnumeratedChoice Enumerated();
++
++/// Every H.264 encoder MFT, fresh from the registry, without activating one.
++std::vector<EncoderSummary> Summaries();
++
++/// The MFT the Video encoder setting picked: tried first by `Choices`, then
++/// the automatic order if it fails. `clsid` is matched exactly, and
++/// `vendor_id` or `adapter` identifies the GPU when the machine has two; an
++/// empty `clsid` or no match leaves the automatic order alone.
++void SetPreferredEncoder(const std::string& label,
++                         const std::string& clsid,
++                         uint32_t vendor_id,
++                         const std::string& adapter);
++void ClearPreferredEncoder();
++
++/// Whether `choice` is the preferred MFT, for the fallback log.
++bool IsPreferredChoice(const EncoderChoice& choice);
++
++/// The preferred MFT's label, empty when none is set.
++std::string PreferredLabel();
 +
 +/// Whether an encoder is usable: what the probe found once it has run,
 +/// otherwise what enumeration says.
@@ -2352,7 +2493,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediafoundation/mediafoundation_encoder_factory.cpp
 --- a/src/mediafoundation/mediafoundation_encoder_factory.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp	2026-12-07 21:02:21.508654168 -0800
++++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp	2026-12-07 23:49:10.976635452 -0800
 @@ -0,0 +1,62 @@
 +// Semaphore patch: see mediafoundation_encoder_factory.h.
 +
@@ -2418,7 +2559,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 +}  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafoundation/mediafoundation_encoder_factory.h
 --- a/src/mediafoundation/mediafoundation_encoder_factory.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.h	2026-12-07 21:02:21.508611651 -0800
++++ b/src/mediafoundation/mediafoundation_encoder_factory.h	2026-12-07 23:49:10.976655965 -0800
 @@ -0,0 +1,38 @@
 +// Semaphore patch: the Media Foundation H.264 encoder's factory (Windows only).
 +// See mediafoundation_common.h.
@@ -2460,8 +2601,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
 --- a/src/mediafoundation/mediafoundation_h264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-07 21:02:21.508666223 -0800
-@@ -0,0 +1,1305 @@
++++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-07 23:49:10.976668597 -0800
+@@ -0,0 +1,1319 @@
 +// Semaphore patch: see mediafoundation_h264_encoder.h.
 +
 +#include "mediafoundation_h264_encoder.h"
@@ -2695,6 +2836,20 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +                    livekit_ffi::mediafoundation::DescribeChoice(choice)
 +              : std::string("Media Foundation: encoding with the software MFT"));
 +      return true;
++    }
++    // A pick from the Video encoder setting that fails is one line the app
++    // shows as its fallback, then the automatic order carries on.
++    if (livekit_ffi::mediafoundation::IsPreferredChoice(choice)) {
++      std::string reason = candidate_error;
++      for (char& c : reason) {
++        if (c == '\n' || c == '\r') {
++          c = ' ';
++        }
++      }
++      livekit_ffi::EncoderDiagnostic(
++          "video encoder: chosen \"" +
++          livekit_ffi::mediafoundation::PreferredLabel() + "\" failed (" +
++          reason + "); using automatic");
 +    }
 +    // Name the MFT and the adapter it was tried on, then move to the next one:
 +    // the GPU MFT that failed may be on a different adapter than the one its
@@ -3769,7 +3924,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +}  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
 --- a/src/mediafoundation/mediafoundation_h264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-07 21:02:21.508686267 -0800
++++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-07 23:49:10.976754895 -0800
 @@ -0,0 +1,184 @@
 +// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
 +//
@@ -3957,8 +4112,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundation.cpp
 --- a/src/mediafoundation.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation.cpp	2026-12-07 21:02:21.508701995 -0800
-@@ -0,0 +1,62 @@
++++ b/src/mediafoundation.cpp	2026-12-07 23:49:10.976178016 -0800
+@@ -0,0 +1,88 @@
 +// Semaphore patch: the cxx side of src/mediafoundation.rs.
 +
 +#include "livekit/mediafoundation.h"
@@ -4020,11 +4175,37 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundat
 +  return rust::String(mediafoundation::LastError());
 +}
 +
++rust::Vec<MediaFoundationEncoder> mediafoundation_encoders() {
++  rust::Vec<MediaFoundationEncoder> encoders;
++  for (const auto& summary : mediafoundation::Summaries()) {
++    MediaFoundationEncoder encoder;
++    encoder.hardware = summary.hardware;
++    encoder.name = rust::String(summary.name);
++    encoder.clsid = rust::String(summary.clsid);
++    encoder.adapter = rust::String(summary.adapter);
++    encoder.vendor_id = summary.vendor_id;
++    encoders.push_back(std::move(encoder));
++  }
++  return encoders;
++}
++
++void mediafoundation_set_preferred_encoder(rust::Str label,
++                                           rust::Str clsid,
++                                           uint32_t vendor_id,
++                                           rust::Str adapter) {
++  mediafoundation::SetPreferredEncoder(std::string(label), std::string(clsid),
++                                       vendor_id, std::string(adapter));
++}
++
++void mediafoundation_clear_preferred_encoder() {
++  mediafoundation::ClearPreferredEncoder();
++}
++
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundation.rs
 --- a/src/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation.rs	2026-12-07 21:02:21.508712433 -0800
-@@ -0,0 +1,63 @@
++++ b/src/mediafoundation.rs	2026-12-07 23:49:10.976194867 -0800
+@@ -0,0 +1,98 @@
 +// Semaphore patch: the Media Foundation H.264 encoder on Windows, probed only
 +// when asked.
 +//
@@ -4037,6 +4218,24 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundati
 +
 +#[cxx::bridge(namespace = "livekit_ffi")]
 +pub mod ffi {
++    /// One H.264 encoder MFT, as the Video encoder setting lists it. Nothing
++    /// is activated.
++    #[derive(Debug, Clone)]
++    pub struct MediaFoundationEncoder {
++        /// NVENC, AMD's encoder or Quick Sync rather than Microsoft's software
++        /// one.
++        pub hardware: bool,
++        /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT").
++        pub name: String,
++        /// Its CLSID ("{...}"), stable across reboots.
++        pub clsid: String,
++        /// The DXGI adapter that drives it, empty for the software MFT.
++        pub adapter: String,
++        /// That adapter's PCI vendor id (0x10de NVIDIA, 0x8086 Intel, 0x1002
++        /// AMD), 0 when unknown.
++        pub vendor_id: u32,
++    }
++
 +    #[derive(Debug, Clone)]
 +    pub struct MediaFoundationProbe {
 +        /// Whether the probe has run. Always true from `mediafoundation_probe`.
@@ -4086,11 +4285,28 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundati
 +        /// The last encoder failure: step, HRESULT in hex and the MFT's kind.
 +        /// Empty before one; the encoder clears it in InitEncode.
 +        fn mediafoundation_last_error() -> String;
++
++        /// Every H.264 encoder MFT, fresh from the registry, in the order the
++        /// automatic choice tries them. Activates nothing.
++        fn mediafoundation_encoders() -> Vec<MediaFoundationEncoder>;
++
++        /// Tries this MFT first at the next share; the automatic order follows
++        /// when it fails. `adapter` and `vendor_id` identify the GPU across
++        /// reboots, since LUIDs change.
++        fn mediafoundation_set_preferred_encoder(
++            label: &str,
++            clsid: &str,
++            vendor_id: u32,
++            adapter: &str,
++        );
++
++        /// Back to the automatic order.
++        fn mediafoundation_clear_preferred_encoder();
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 --- a/src/nvenc.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.cpp	2026-12-07 21:02:21.508534386 -0800
++++ b/src/nvenc.cpp	2026-12-07 23:49:10.976795283 -0800
 @@ -0,0 +1,98 @@
 +// Semaphore patch: the cxx side of src/nvenc.rs.
 +
@@ -4192,7 +4408,7 @@ diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
 --- a/src/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.rs	2026-12-07 21:02:21.508545083 -0800
++++ b/src/nvenc.rs	2026-12-07 23:49:10.976806768 -0800
 @@ -0,0 +1,58 @@
 +// Semaphore patch: the NVENC H.264 encoder (x86 Linux and Windows), probed only when asked.
 +// The encoder factory lists no NVIDIA format until `nvenc_probe` has found a GPU that encodes
@@ -4253,8 +4469,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvidia/h264_decoder_impl.cpp
---- a/src/nvidia/h264_decoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-07 21:02:21.507691375 -0800
+--- a/src/nvidia/h264_decoder_impl.cpp	2026-12-07 23:49:10.962378658 -0800
++++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-07 23:49:10.977221871 -0800
 @@ -5,6 +5,8 @@
  #include <modules/video_coding/include/video_error_codes.h>
  #include <third_party/libyuv/include/libyuv/convert.h>
@@ -4344,8 +4560,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvi
  
    // Pass on color space from input frame if explicitly specified.
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
---- a/src/nvidia/h264_encoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-07 21:02:21.507703449 -0800
+--- a/src/nvidia/h264_encoder_impl.cpp	2026-12-07 23:49:10.962318650 -0800
++++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-07 23:49:10.977246778 -0800
 @@ -104,6 +104,12 @@
      nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
    }
@@ -4371,8 +4587,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvi
    info.supports_simulcast = false;
    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
 diff -ruN --unidirectional-new-file a/src/nvidia/h265_decoder_impl.cpp b/src/nvidia/h265_decoder_impl.cpp
---- a/src/nvidia/h265_decoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-07 21:02:21.507717334 -0800
+--- a/src/nvidia/h265_decoder_impl.cpp	2026-12-07 23:49:10.962257343 -0800
++++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-07 23:49:10.977273493 -0800
 @@ -5,6 +5,8 @@
  #include <modules/video_coding/include/video_error_codes.h>
  #include <third_party/libyuv/include/libyuv/convert.h>
@@ -4431,7 +4647,7 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h265_decoder_impl.cpp b/src/nvi
  
 diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nvenc_probe.cpp
 --- a/src/nvidia/nvenc_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.cpp	2026-12-07 21:02:21.507730082 -0800
++++ b/src/nvidia/nvenc_probe.cpp	2026-12-07 23:49:10.977336193 -0800
 @@ -0,0 +1,385 @@
 +// Semaphore patch: NVENC's probe, split out of the encoder factory (see nvenc_probe.h).
 +//
@@ -4820,7 +5036,7 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nv
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nvenc_probe.h
 --- a/src/nvidia/nvenc_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.h	2026-12-07 21:02:21.507743102 -0800
++++ b/src/nvidia/nvenc_probe.h	2026-12-07 23:49:10.977351805 -0800
 @@ -0,0 +1,48 @@
 +// Semaphore patch: NVENC's probe, split out of the encoder factory so that building the factory
 +// list never initialises CUDA. See src/nvenc.rs and third_party/PATCHES.md.
@@ -4871,8 +5087,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nven
 +
 +#endif  // WEBRTC_NVIDIA_NVENC_PROBE_H_
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_factory.cpp
---- a/src/nvidia/nvidia_decoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 21:02:21.507754568 -0800
+--- a/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 23:49:10.962107100 -0800
++++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 23:49:10.977363691 -0800
 @@ -3,11 +3,11 @@
  #include <modules/video_coding/codecs/h264/include/h264.h>
  
@@ -5135,8 +5351,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.cpp b/sr
    }
    return nullptr;
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.h b/src/nvidia/nvidia_decoder_factory.h
---- a/src/nvidia/nvidia_decoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-07 21:02:21.507766249 -0800
+--- a/src/nvidia/nvidia_decoder_factory.h	2026-12-07 23:49:10.962078177 -0800
++++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-07 23:49:10.977375947 -0800
 @@ -8,14 +8,13 @@
  #include "api/environment/environment.h"
  #include "api/video_codecs/sdp_video_format.h"
@@ -5162,8 +5378,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.h b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.cpp b/src/nvidia/nvidia_encoder_factory.cpp
---- a/src/nvidia/nvidia_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 21:02:21.507777084 -0800
+--- a/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 23:49:10.962046393 -0800
++++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 23:49:10.977387543 -0800
 @@ -5,6 +5,7 @@
  #include <map>
  #include <memory>
@@ -5596,8 +5812,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.cpp b/sr
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/nvidia/nvidia_encoder_factory.h
---- a/src/nvidia/nvidia_encoder_factory.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/nvidia/nvidia_encoder_factory.h	2026-12-07 21:02:21.507791658 -0800
+--- a/src/nvidia/nvidia_encoder_factory.h	2026-12-07 23:49:10.962015748 -0800
++++ b/src/nvidia/nvidia_encoder_factory.h	2026-12-07 23:49:10.977405866 -0800
 @@ -8,7 +8,6 @@
  #include "api/environment/environment.h"
  #include "api/video_codecs/sdp_video_format.h"
@@ -5616,7 +5832,7 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
 --- a/src/openh264/openh264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.cpp	2026-12-07 21:02:21.507860536 -0800
++++ b/src/openh264/openh264_encoder.cpp	2026-12-07 23:49:10.977483314 -0800
 @@ -0,0 +1,376 @@
 +// Semaphore patch: see openh264_encoder.h. Adapted from libwebrtc's
 +// modules/video_coding/codecs/h264/h264_encoder_impl.cc (BSD licence), with
@@ -5996,7 +6212,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
 --- a/src/openh264/openh264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.h	2026-12-07 21:02:21.507873754 -0800
++++ b/src/openh264/openh264_encoder.h	2026-12-07 23:49:10.977497345 -0800
 @@ -0,0 +1,36 @@
 +// Semaphore patch: an H.264 Constrained Baseline encoder over Cisco's OpenH264
 +// binary, loaded at runtime (openh264_library.h).
@@ -6036,7 +6252,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/open
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
 --- a/src/openh264/openh264_library.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.cpp	2026-12-07 21:02:21.507884862 -0800
++++ b/src/openh264/openh264_library.cpp	2026-12-07 23:49:10.977509039 -0800
 @@ -0,0 +1,140 @@
 +// Semaphore patch: see openh264_library.h.
 +
@@ -6180,7 +6396,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/op
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
 --- a/src/openh264/openh264_library.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.h	2026-12-07 21:02:21.507896227 -0800
++++ b/src/openh264/openh264_library.h	2026-12-07 23:49:10.977520772 -0800
 @@ -0,0 +1,35 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime by full path.
 +//
@@ -6219,7 +6435,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/open
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
 --- a/src/openh264/wels/LICENSE	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/LICENSE	2026-12-07 21:02:21.507915236 -0800
++++ b/src/openh264/wels/LICENSE	2026-12-07 23:49:10.977543207 -0800
 @@ -0,0 +1,23 @@
 +Copyright (c) 2013, Cisco Systems
 +All rights reserved.
@@ -6247,7 +6463,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/w
 \ No newline at end of file
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
 --- a/src/openh264/wels/codec_api.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_api.h	2026-12-07 21:02:21.507928067 -0800
++++ b/src/openh264/wels/codec_api.h	2026-12-07 23:49:10.977555683 -0800
 @@ -0,0 +1,592 @@
 +/*!
 + *@page License
@@ -6843,7 +7059,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh2
 +#endif//WELS_VIDEO_CODEC_SVC_API_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
 --- a/src/openh264/wels/codec_app_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_app_def.h	2026-12-07 21:02:21.507943882 -0800
++++ b/src/openh264/wels/codec_app_def.h	2026-12-07 23:49:10.977572288 -0800
 @@ -0,0 +1,820 @@
 +/*!
 + * \copy
@@ -7667,7 +7883,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/op
 +#endif//WELS_VIDEO_CODEC_APPLICATION_DEFINITION_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
 --- a/src/openh264/wels/codec_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_def.h	2026-12-07 21:02:21.507960101 -0800
++++ b/src/openh264/wels/codec_def.h	2026-12-07 23:49:10.977589805 -0800
 @@ -0,0 +1,216 @@
 +/*!
 + * \copy
@@ -7887,7 +8103,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh2
 +#endif//WELS_VIDEO_CODEC_DEFINITION_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
 --- a/src/openh264/wels/codec_ver.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_ver.h	2026-12-07 21:02:21.507972550 -0800
++++ b/src/openh264/wels/codec_ver.h	2026-12-07 23:49:10.977601909 -0800
 @@ -0,0 +1,15 @@
 +//The current file is auto-generated by script: generate_codec_ver.sh
 +#ifndef CODEC_VER_H
@@ -7906,7 +8122,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh2
 +#endif  // CODEC_VER_H
 diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
 --- a/src/openh264.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.cpp	2026-12-07 21:02:21.507829468 -0800
++++ b/src/openh264.cpp	2026-12-07 23:49:10.977452827 -0800
 @@ -0,0 +1,20 @@
 +// Semaphore patch: the cxx side of src/openh264.rs.
 +
@@ -7930,7 +8146,7 @@ diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 --- a/src/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.rs	2026-12-07 21:02:21.507841162 -0800
++++ b/src/openh264.rs	2026-12-07 23:49:10.977464180 -0800
 @@ -0,0 +1,19 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. While one is
 +// loaded, the software encoder backend also produces H264 Constrained
@@ -7952,8 +8168,8 @@ diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
---- a/src/vaapi/h264_encoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-07 21:02:21.508283389 -0800
+--- a/src/vaapi/h264_encoder_impl.cpp	2026-12-07 23:49:10.961163109 -0800
++++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-07 23:49:10.977932726 -0800
 @@ -135,11 +135,11 @@
    configuration_.max_bps = codec_.maxBitrate * 1000;
  
@@ -7983,8 +8199,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaap
    info.supports_simulcast = false;
    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
---- a/src/vaapi/vaapi_display_drm.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-07 21:02:21.508306784 -0800
+--- a/src/vaapi/vaapi_display_drm.cpp	2026-12-07 23:49:10.961098957 -0800
++++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-07 23:49:10.977962463 -0800
 @@ -1,10 +1,17 @@
  #include "vaapi_display_drm.h"
  
@@ -8003,7 +8219,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
  #include <vector>
  
  #ifdef IN_LIBVA
-@@ -15,102 +22,364 @@
+@@ -15,113 +22,460 @@
  
  #include "rtc_base/logging.h"
  
@@ -8127,7 +8343,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  dlclose(handle);
 +  return true;
 +}
-+
+ 
 +// The VA drivers that may serve a kernel driver, by file stem
 +// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
 +std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
@@ -8156,7 +8372,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  return std::find(drivers.begin(), drivers.end(), driver_name) !=
 +         drivers.end();
 +}
- 
++
 +std::string DriverNameEnv() {
 +  const char* name = getenv("LIBVA_DRIVER_NAME");
 +  return name ? name : "";
@@ -8253,18 +8469,70 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  }
 +  return parts;
 +}
-+
+ 
+-    va_dpy = vaGetDisplayDRM(*drm_fd);
+-    if (!va_dpy) {
+-      close(*drm_fd);
+-      *drm_fd = -1;
+-      continue;
 +bool FileExists(const std::string& path) {
 +  return access(path.c_str(), R_OK) == 0;
 +}
 +
 +std::mutex g_probe_mutex;
 +livekit_ffi::VaapiProbeResult g_probe;
++
++// The node the Video encoder setting picked, for the next ProbeVaapi. Empty
++// keeps the /dev/dri order.
++std::mutex g_preferred_mutex;
++std::string g_preferred_device;
++
++// Whether a VA driver for `kernel_driver` is installed in `driver_dirs`, and
++// its path when it is. No library is loaded.
++bool VaDriverInstalled(const std::string& kernel_driver,
++                       const std::string& driver_name,
++                       const std::vector<std::string>& driver_dirs,
++                       std::string* installed) {
++  std::vector<std::string> va_drivers = VaDriversFor(kernel_driver);
++  if (va_drivers.empty() || !VaDriverNameFits(kernel_driver, driver_name)) {
++    return false;
++  }
++  if (!driver_name.empty()) {
++    va_drivers = {driver_name};
++  }
++  for (const std::string& va_driver : va_drivers) {
++    for (const std::string& folder : driver_dirs) {
++      const std::string file = folder + "/" + va_driver + "_drv_video.so";
++      if (FileExists(file)) {
++        *installed = file;
++        return true;
++      }
+     }
++  }
++  return false;
++}
  
--    va_dpy = vaGetDisplayDRM(*drm_fd);
--    if (!va_dpy) {
--      close(*drm_fd);
--      *drm_fd = -1;
+-    vaSetErrorCallback(va_dpy, NULL, NULL);
+-    vaSetInfoCallback(va_dpy, NULL, NULL);
++// The kernel driver behind /sys/class/drm/<node>, or "".
++std::string SysfsKernelDriver(const std::string& node) {
++  const std::string link = std::string("/sys/class/drm/") + node + "/device/driver";
++  char target[4096];
++  const ssize_t length = readlink(link.c_str(), target, sizeof(target) - 1);
++  if (length <= 0) {
++    return std::string();
++  }
++  target[length] = '\0';
++  const char* slash = strrchr(target, '/');
++  return slash ? slash + 1 : target;
++}
+ 
+-    int major_ver = 0;
+-    int minor_ver = 0;
+-    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
+-    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
+-      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
+-      return va_dpy;
 +livekit_ffi::VaapiProbeResult Probe() {
 +  livekit_ffi::VaapiProbeResult result;
 +  result.state = livekit_ffi::VaapiState::kUnavailable;
@@ -8274,19 +8542,38 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +    result.report = "libva.so.2 or libva-drm.so.2 is not installed";
 +    return result;
 +  }
-+  const std::vector<std::string> nodes = RenderNodes();
++  std::vector<std::string> nodes = RenderNodes();
 +  if (nodes.empty()) {
 +    result.report = "no render node in /dev/dri";
 +    return result;
 +  }
++  {
++    std::lock_guard<std::mutex> lock(g_preferred_mutex);
++    if (!g_preferred_device.empty()) {
++      const auto it = std::find(nodes.begin(), nodes.end(), g_preferred_device);
++      if (it != nodes.end()) {
++        std::rotate(nodes.begin(), it, it + 1);
++        result.report += "chosen render node first: " + g_preferred_device + "\n";
++      } else {
++        result.report += "chosen render node " + g_preferred_device +
++                         " is not present; using /dev/dri order\n";
++      }
+     }
+-    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
+-                      << vaErrorStr(va_status);
+-    vaTerminate(va_dpy);
+-    close(*drm_fd);
+-    *drm_fd = -1;
+   }
+-  return NULL;
 +  for (const std::string& path : nodes) {
 +    int fd = -1;
 +    VADisplay display = nullptr;
 +    std::string skipped;
 +    if (!OpenNode(path, &fd, &display, &skipped)) {
 +      result.report += path + ": " + skipped + "\n";
-       continue;
-     }
++      continue;
++    }
 +    const char* vendor = vaQueryVendorString(display);
 +    const std::string vendor_string = vendor ? vendor : "";
 +    const bool encodes = CanEncodeConstrainedBaseline(display);
@@ -8304,12 +8591,12 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +    break;
 +  }
 +  return result;
-+}
-+
+ }
+ 
 +}  // namespace
 +
-+namespace livekit_ffi {
-+
+ namespace livekit_ffi {
+ 
 +VaapiProbeResult ProbeVaapi() {
 +  std::lock_guard<std::mutex> lock(g_probe_mutex);
 +  if (g_probe.state == VaapiState::kNotProbed) {
@@ -8323,20 +8610,12 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  }
 +  return g_probe;
 +}
- 
--    vaSetErrorCallback(va_dpy, NULL, NULL);
--    vaSetInfoCallback(va_dpy, NULL, NULL);
++
 +VaapiProbeResult VaapiProbeState() {
 +  std::lock_guard<std::mutex> lock(g_probe_mutex);
 +  return g_probe;
 +}
- 
--    int major_ver = 0;
--    int minor_ver = 0;
--    VAStatus va_status = vaInitialize(va_dpy, &major_ver, &minor_ver);
--    if (va_status == VA_STATUS_SUCCESS && check_h264_encoding_support(va_dpy)) {
--      RTC_LOG(LS_INFO) << "Initialized VAAPI successfully with version " << major_ver << "." << minor_ver;
--      return va_dpy;
++
 +bool VaapiLikelyIn(const std::string& sys_class_drm,
 +                   const std::vector<std::string>& driver_dirs,
 +                   const std::string& driver_name,
@@ -8354,14 +8633,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  while (dirent* entry = readdir(dir)) {
 +    if (strncmp(entry->d_name, "renderD", 7) == 0) {
 +      nodes.push_back(entry->d_name);
-     }
--    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
--                      << vaErrorStr(va_status);
--    vaTerminate(va_dpy);
--    close(*drm_fd);
--    *drm_fd = -1;
-   }
--  return NULL;
++    }
++  }
 +  closedir(dir);
 +  std::sort(nodes.begin(), nodes.end());
 +  for (const std::string& node : nodes) {
@@ -8415,9 +8688,31 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +    *reason = nodes.empty() ? "no render node" : found;
 +  }
 +  return likely;
- }
- 
--namespace livekit_ffi {
++}
++
++std::vector<VaapiNode> VaapiCandidates() {
++  std::vector<VaapiNode> candidates;
++  const char* paths = getenv("LIBVA_DRIVERS_PATH");
++  const std::vector<std::string> dirs =
++      paths && *paths ? SplitPath(paths) : DefaultVaDriverDirs();
++  const std::string driver_name = DriverNameEnv();
++  for (const std::string& path : RenderNodes()) {
++    const std::string node = path.substr(path.find_last_of('/') + 1);
++    const std::string kernel_driver = SysfsKernelDriver(node);
++    std::string installed;
++    if (!VaDriverInstalled(kernel_driver, driver_name, dirs, &installed)) {
++      continue;
++    }
++    candidates.push_back({path, kernel_driver});
++  }
++  return candidates;
++}
++
++void SetVaapiPreferredDevice(const std::string& device) {
++  std::lock_guard<std::mutex> lock(g_preferred_mutex);
++  g_preferred_device = device;
++}
++
 +bool VaapiLikely(std::string* reason) {
 +  static std::once_flag once;
 +  static bool likely = false;
@@ -8434,10 +8729,10 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  }
 +  return likely;
 +}
- 
++
  VaapiDisplayDrm::~VaapiDisplayDrm() {
    Close();
-@@ -118,10 +387,16 @@
+ }
  
  bool VaapiDisplayDrm::Open() {
    Close();
@@ -8459,9 +8754,9 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
    }
    return true;
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
---- a/src/vaapi/vaapi_display_drm.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_display_drm.h	2026-12-07 21:02:21.508319905 -0800
-@@ -4,8 +4,52 @@
+--- a/src/vaapi/vaapi_display_drm.h	2026-12-07 23:49:10.961066582 -0800
++++ b/src/vaapi/vaapi_display_drm.h	2026-12-07 23:49:10.977976147 -0800
+@@ -4,8 +4,68 @@
  #include <stdio.h>
  #include <va/va.h>
  
@@ -8511,10 +8806,26 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/
 +                   const std::string& driver_name,
 +                   std::string* reason);
 +
++// One render node that could encode with VA-API, from files alone: its
++// /dev/dri path and the kernel driver behind it. Nothing is opened or loaded.
++struct VaapiNode {
++  std::string device;
++  std::string kernel_driver;
++};
++
++// Every render node a VA driver could serve here, in /dev/dri order. For the
++// Video encoder setting's list; a share still probes for real.
++std::vector<VaapiNode> VaapiCandidates();
++
++// The render node `ProbeVaapi` tries first, if it is among the candidates.
++// Empty (the default) keeps the /dev/dri order. Set before the probe runs; a
++// node that fails falls through to the others.
++void SetVaapiPreferredDevice(const std::string& device);
++
  // VAAPI drm display wrapper class
  class VaapiDisplayDrm {
   public:
-@@ -13,7 +57,8 @@
+@@ -13,7 +73,8 @@
    VaapiDisplayDrm(const VaapiDisplayDrm&) = delete;
    ~VaapiDisplayDrm();
  
@@ -8525,8 +8836,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/
  
    // Check if the VAAPI display is open
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
---- a/src/vaapi/vaapi_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 21:02:21.508353143 -0800
+--- a/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 23:49:10.960960297 -0800
++++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 23:49:10.978084962 -0800
 @@ -2,7 +2,6 @@
  
  #include <memory>
@@ -8619,8 +8930,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
---- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 21:02:21.508376179 -0800
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 23:49:10.960868760 -0800
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 23:49:10.978108785 -0800
 @@ -37,10 +37,14 @@
  
  #define BITSTREAM_ALLOCATE_STEPPING 4096
@@ -8700,8 +9011,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b
    int PicOrderCntMsb, TopFieldOrderCnt;
  
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
---- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 21:02:21.508398730 -0800
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 23:49:10.960807929 -0800
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 23:49:10.978133328 -0800
 @@ -79,6 +79,11 @@
    int current_frame_type;
    uint64_t current_frame_encoding;
@@ -8716,8 +9027,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/s
    uint8_t* encoded_buffer;
 diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 --- a/src/vaapi.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.cpp	2026-12-07 21:02:21.508252277 -0800
-@@ -0,0 +1,96 @@
++++ b/src/vaapi.cpp	2026-12-07 23:49:10.977900474 -0800
+@@ -0,0 +1,117 @@
 +// Semaphore patch: the cxx side of src/vaapi.rs.
 +
 +#include "livekit/vaapi.h"
@@ -8777,6 +9088,21 @@ diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 +  guess.reason = rust::String(reason);
 +  return guess;
 +}
++
++rust::Vec<VaapiCandidate> vaapi_candidates() {
++  rust::Vec<VaapiCandidate> candidates;
++  for (const VaapiNode& node : VaapiCandidates()) {
++    VaapiCandidate candidate;
++    candidate.device = rust::String(node.device);
++    candidate.kernel_driver = rust::String(node.kernel_driver);
++    candidates.push_back(std::move(candidate));
++  }
++  return candidates;
++}
++
++void vaapi_set_preferred_device(rust::String device) {
++  SetVaapiPreferredDevice(std::string(device));
++}
 +#else
 +namespace {
 +VaapiProbe NotCompiledIn(bool probed) {
@@ -8811,13 +9137,19 @@ diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 +                           rust::Str) {
 +  return vaapi_likely();
 +}
++
++rust::Vec<VaapiCandidate> vaapi_candidates() {
++  return rust::Vec<VaapiCandidate>();
++}
++
++void vaapi_set_preferred_device(rust::String) {}
 +#endif
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 --- a/src/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.rs	2026-12-07 21:02:21.508262883 -0800
-@@ -0,0 +1,60 @@
++++ b/src/vaapi.rs	2026-12-07 23:49:10.977912052 -0800
+@@ -0,0 +1,76 @@
 +// Semaphore patch: the VA-API H.264 encoder (src/vaapi), probed only when asked.
 +// The encoder factory lists no VA-API format until `vaapi_probe` has found a
 +// render node that encodes H.264 Constrained Baseline; nothing opens a VA
@@ -8826,6 +9158,15 @@ diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 +
 +#[cxx::bridge(namespace = "livekit_ffi")]
 +pub mod ffi {
++    /// One render node that could encode with VA-API, from files alone.
++    #[derive(Debug, Clone)]
++    pub struct VaapiCandidate {
++        /// "/dev/dri/renderD128".
++        pub device: String,
++        /// The kernel driver behind it ("i915", "xe", "amdgpu", "radeon").
++        pub kernel_driver: String,
++    }
++
 +    #[derive(Debug, Clone)]
 +    pub struct VaapiProbe {
 +        /// Whether the probe has run. Always true from `vaapi_probe`.
@@ -8876,11 +9217,18 @@ diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 +            driver_dirs: &[String],
 +            driver_name: &str,
 +        ) -> VaapiGuess;
++
++        /// Every render node a VA driver could serve here, from files alone.
++        /// Opens nothing.
++        fn vaapi_candidates() -> Vec<VaapiCandidate>;
++
++        /// The render node the next probe tries first; empty keeps /dev/dri order.
++        fn vaapi_set_preferred_device(device: String);
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/video_decoder_factory.cpp b/src/video_decoder_factory.cpp
---- a/src/video_decoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/video_decoder_factory.cpp	2026-12-07 21:02:21.508555962 -0800
+--- a/src/video_decoder_factory.cpp	2026-12-07 23:49:10.960747375 -0800
++++ b/src/video_decoder_factory.cpp	2026-12-07 23:49:10.978147396 -0800
 @@ -17,9 +17,11 @@
  #include "livekit/video_decoder_factory.h"
  
@@ -8974,7 +9322,7 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_factory.cpp b/src/video_
    }
 diff -ruN --unidirectional-new-file a/src/video_decoder_probe.cpp b/src/video_decoder_probe.cpp
 --- a/src/video_decoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.cpp	2026-12-07 21:02:21.508568478 -0800
++++ b/src/video_decoder_probe.cpp	2026-12-07 23:49:10.978160281 -0800
 @@ -0,0 +1,139 @@
 +// Semaphore patch: see src/video_decoder_probe.rs.
 +
@@ -9117,7 +9465,7 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_probe.cpp b/src/video_de
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_decoder_probe.rs b/src/video_decoder_probe.rs
 --- a/src/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.rs	2026-12-07 21:02:21.508579619 -0800
++++ b/src/video_decoder_probe.rs	2026-12-07 23:49:10.978174311 -0800
 @@ -0,0 +1,49 @@
 +// Semaphore patch: decodes frames through the same decoder factory the peer
 +// connections use (NVDEC and its software fallback), and returns every decoded
@@ -9169,8 +9517,8 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_probe.rs b/src/video_dec
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
---- a/src/video_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/video_encoder_factory.cpp	2026-12-07 21:02:21.508725037 -0800
+--- a/src/video_encoder_factory.cpp	2026-12-07 23:49:10.960698431 -0800
++++ b/src/video_encoder_factory.cpp	2026-12-07 23:49:10.978186373 -0800
 @@ -21,7 +21,9 @@
  #include <cctype>
  #include <cstdlib>
@@ -9587,7 +9935,24 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -655,8 +875,17 @@
+@@ -597,6 +817,16 @@
+   auto stripped_format = StripBackendParameter(format);
+   bool requested_backend_unavailable = false;
+ 
++  // Semaphore patch: the Video encoder setting's pick reaches the factory as
++  // a backend tag. Record it, so the voice log says what was asked for and
++  // whether the fallback below had to take over.
++  if (requested_backend && *requested_backend != VideoEncoderBackend::Auto &&
++      *requested_backend != VideoEncoderBackend::PreEncoded) {
++    EncoderDiagnostic(std::string("encoder preference: requested ") +
++                      BackendName(*requested_backend) + " for " +
++                      stripped_format.name);
++  }
++
+   if (requested_backend == VideoEncoderBackend::Software) {
+     auto original_format =
+         webrtc::FuzzyMatchSdpVideoFormat(Factory().GetSupportedFormats(),
+@@ -655,8 +885,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -9607,7 +9972,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      }
    }
  
-@@ -674,6 +903,34 @@
+@@ -674,6 +913,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -9642,7 +10007,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -712,8 +969,9 @@
+@@ -712,8 +979,9 @@
  class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                    private webrtc::EncodedImageCallback {
   public:
@@ -9654,7 +10019,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    ~VideoEncoderWrapper() override { Release(); }
  
-@@ -724,7 +982,28 @@
+@@ -724,7 +992,28 @@
  
    int InitEncode(const webrtc::VideoCodec* codec_settings,
                   const Settings& settings) override {
@@ -9684,7 +10049,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    int32_t RegisterEncodeCompleteCallback(
-@@ -737,6 +1016,10 @@
+@@ -737,6 +1026,10 @@
      // Release and unregister the backend before clearing local state.
      // The backend holds only a non-owning pointer to this wrapper.
      const int32_t result = encoder_->Release();
@@ -9695,7 +10060,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->RegisterEncodeCompleteCallback(nullptr);
      callback_ = nullptr;
      webrtc::MutexLock lock(&timestamps_mutex_);
-@@ -766,10 +1049,22 @@
+@@ -766,10 +1059,22 @@
          timestamps_.pop_front();
        }
      }
@@ -9719,7 +10084,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->SetRates(parameters);
    }
  
-@@ -803,20 +1098,119 @@
+@@ -803,20 +1108,119 @@
          output.SetPresentationTimestamp(it->second);
        }
      }
@@ -9839,7 +10204,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    // Destroy the backend before the state its callbacks can access.
    std::unique_ptr<webrtc::VideoEncoder> encoder_;
  };
-@@ -828,12 +1222,21 @@
+@@ -828,12 +1232,21 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -9865,7 +10230,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    return encoder;
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
 --- a/src/video_encoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.cpp	2026-12-07 21:02:21.508412576 -0800
++++ b/src/video_encoder_probe.cpp	2026-12-07 23:49:10.978206244 -0800
 @@ -0,0 +1,282 @@
 +// Semaphore patch: see src/video_encoder_probe.rs.
 +
@@ -10151,7 +10516,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
 --- a/src/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.rs	2026-12-07 21:02:21.508424957 -0800
++++ b/src/video_encoder_probe.rs	2026-12-07 23:49:10.978218809 -0800
 @@ -0,0 +1,62 @@
 +// Semaphore patch: encodes synthetic frames through the same encoder factory
 +// the peer connections use, and returns every encoded frame. Tests check the
@@ -10216,8 +10581,8 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
---- a/src/webrtc.rs	2006-07-23 18:21:28.000000000 -0700
-+++ b/src/webrtc.rs	2026-12-07 21:02:21.508750155 -0800
+--- a/src/webrtc.rs	2026-12-07 23:49:10.960401048 -0800
++++ b/src/webrtc.rs	2026-12-07 23:49:10.978323911 -0800
 @@ -74,6 +74,10 @@
          fn create_random_uuid() -> String;
          fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;

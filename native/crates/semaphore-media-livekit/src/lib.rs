@@ -20,6 +20,7 @@ pub use engine::{
     RejoinPolicy, TokenSource,
 };
 pub use input_test::InputTest;
+pub use video::encoder_choice::{EncoderOption, Selection};
 pub use video::local::{
     Capturing, Ended, NoVideoSources, OnEnded, OnFrame, SourceFrame, VideoCaptureSource,
     VideoSources,
@@ -27,6 +28,11 @@ pub use video::local::{
 pub use video::platform::{DesktopScreenCapture, PlatformVideoSources};
 pub use video::publish;
 pub use video::{TrackVideoStats, VideoDemand, layer_for};
+
+/// Every H.264 encoder this machine has, for the Video encoder setting. Nothing is activated.
+pub fn video_encoder_options() -> Vec<EncoderOption> {
+    video::encoder_choice::options()
+}
 
 use semaphore_core::CoreError;
 use semaphore_core::platform::MediaEngine as _;

@@ -10,6 +10,24 @@
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
+    /// One H.264 encoder MFT, as the Video encoder setting lists it. Nothing
+    /// is activated.
+    #[derive(Debug, Clone)]
+    pub struct MediaFoundationEncoder {
+        /// NVENC, AMD's encoder or Quick Sync rather than Microsoft's software
+        /// one.
+        pub hardware: bool,
+        /// The MFT's friendly name ("NVIDIA H.264 Encoder MFT").
+        pub name: String,
+        /// Its CLSID ("{...}"), stable across reboots.
+        pub clsid: String,
+        /// The DXGI adapter that drives it, empty for the software MFT.
+        pub adapter: String,
+        /// That adapter's PCI vendor id (0x10de NVIDIA, 0x8086 Intel, 0x1002
+        /// AMD), 0 when unknown.
+        pub vendor_id: u32,
+    }
+
     #[derive(Debug, Clone)]
     pub struct MediaFoundationProbe {
         /// Whether the probe has run. Always true from `mediafoundation_probe`.
@@ -59,5 +77,22 @@ pub mod ffi {
         /// The last encoder failure: step, HRESULT in hex and the MFT's kind.
         /// Empty before one; the encoder clears it in InitEncode.
         fn mediafoundation_last_error() -> String;
+
+        /// Every H.264 encoder MFT, fresh from the registry, in the order the
+        /// automatic choice tries them. Activates nothing.
+        fn mediafoundation_encoders() -> Vec<MediaFoundationEncoder>;
+
+        /// Tries this MFT first at the next share; the automatic order follows
+        /// when it fails. `adapter` and `vendor_id` identify the GPU across
+        /// reboots, since LUIDs change.
+        fn mediafoundation_set_preferred_encoder(
+            label: &str,
+            clsid: &str,
+            vendor_id: u32,
+            adapter: &str,
+        );
+
+        /// Back to the automatic order.
+        fn mediafoundation_clear_preferred_encoder();
     }
 }
