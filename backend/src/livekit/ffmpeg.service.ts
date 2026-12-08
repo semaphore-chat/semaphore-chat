@@ -13,8 +13,8 @@ import { FfmpegProvider } from './providers/ffmpeg.provider';
 /**
  * FFmpeg Service
  *
- * Provides video processing capabilities using FFmpeg.
- * Primarily used for concatenating HLS segments into MP4 clips.
+ * Provides video processing capabilities using FFmpeg: reading a clip's
+ * duration and concatenating replay segments into an MP4.
  */
 @Injectable()
 export class FfmpegService {
@@ -28,7 +28,7 @@ export class FfmpegService {
   /**
    * Concatenate multiple video segments into a single MP4 file
    *
-   * @param segmentPaths - Array of absolute paths to segment files (.ts)
+   * @param segmentPaths - Array of absolute paths to segment files (.mkv)
    * @param outputPath - Absolute path for the output MP4 file
    * @param trimOptions - Optional precise trimming within concatenated segments
    * @returns Promise that resolves when concatenation is complete
@@ -37,13 +37,13 @@ export class FfmpegService {
    * ```typescript
    * // Basic concatenation
    * await ffmpegService.concatenateSegments(
-   *   ['/out/user1/seg1.ts', '/out/user1/seg2.ts'],
+   *   ['/out/user1/seg1.mkv', '/out/user1/seg2.mkv'],
    *   '/uploads/replays/user1/clip.mp4'
    * );
    *
    * // With precise trimming
    * await ffmpegService.concatenateSegments(
-   *   ['/out/user1/seg1.ts', '/out/user1/seg2.ts'],
+   *   ['/out/user1/seg1.mkv', '/out/user1/seg2.mkv'],
    *   '/uploads/replays/user1/clip.mp4',
    *   { startOffset: 5, duration: 60 } // Skip 5s, output 60s
    * );

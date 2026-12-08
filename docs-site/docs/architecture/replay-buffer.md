@@ -5,7 +5,7 @@ Continuous screen recording during screen share sessions, allowing users to retr
 ## How it works
 
 1. User enables replay buffer while screen sharing
-2. The replay recorder joins the room as a hidden subscriber and writes the share's H.264 video and AAC audio into 30-second chunks (10-300 s with `REPLAY_CHUNK_SECONDS`), with no transcode
+2. The replay recorder joins the room as a hidden subscriber and writes the share's H.264 video, as received, and its audio (transcoded live to AAC-LC) into 30-second chunks (10-300 s with `REPLAY_CHUNK_SECONDS`), so the video is never re-encoded
 3. User clicks "Capture Replay" to save the last 1, 2, 5, or 10 minutes
 4. The backend joins the chunks with FFmpeg (stream copy, no re-encoding) into a single MP4
 

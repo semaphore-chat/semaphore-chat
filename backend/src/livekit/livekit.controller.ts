@@ -307,7 +307,7 @@ export class LivekitController {
   }
 
   /**
-   * Start replay buffer egress for screen share
+   * Start the replay buffer (the replay recorder) for a screen share
    */
   @Post('replay/start')
   @RequiredActions(RbacActions.JOIN_CHANNEL, RbacActions.CAPTURE_REPLAY)
@@ -330,7 +330,7 @@ export class LivekitController {
   }
 
   /**
-   * Stop replay buffer egress for current user
+   * Stop the current user's replay buffer
    */
   @Post('replay/stop')
   @ApiCreatedResponse({ type: StopReplayResponseDto })

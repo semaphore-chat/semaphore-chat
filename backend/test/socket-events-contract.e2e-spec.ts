@@ -968,12 +968,12 @@ describe('Socket event contract (e2e)', () => {
         ServerEvents.MESSAGE_UNPINNED,
       ]);
       const notDriven = new Set<string>([
-        // Need a running LiveKit egress: the compiler checks these against the
+        // Need a running replay recorder: the compiler checks these against the
         // generated types instead
         ServerEvents.REPLAY_BUFFER_STOPPED,
         ServerEvents.REPLAY_BUFFER_FAILED,
         ServerEvents.EGRESS_SEGMENTS_READY,
-        // Need the replay worker and an egress recording
+        // Need a replay recording and the clip job
         ServerEvents.REPLAY_CLIP_READY,
         ServerEvents.REPLAY_CLIP_FAILED,
       ]);

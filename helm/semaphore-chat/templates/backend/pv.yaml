@@ -50,7 +50,7 @@ spec:
   accessModes:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
-  # Optimized NFS mount options for LiveKit egress segments
+  # Optimized NFS mount options for replay segments (the recorder's chunks)
   # Critical: Do NOT use nolock or actimeo as they cause stale file handle issues
   mountOptions:
     - hard               # Retry indefinitely on server failure (never give up)

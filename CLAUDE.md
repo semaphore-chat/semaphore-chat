@@ -245,9 +245,9 @@ scripts/test-stack.sh <ticket> run-frontend sh -c 'OPENAPI_SPEC_PATH=/spec/opena
 
 The backend dir is mounted at `/spec` inside the frontend container (see `docker-compose.yml`; `test-stack.sh run-frontend` does the same). The generated client goes to `frontend/src/api-client/`. Always use generated SDK functions (`voicePresenceControllerJoinPresence(...)`) instead of raw `client.post()` calls.
 
-### 📹 **LiveKit (Voice/Video & Egress)**
+### 📹 **LiveKit (Voice/Video)**
 
-LiveKit Server and LiveKit Egress are included in the dev Docker Compose and start automatically with `docker-compose up`. Voice/video and replay capture work out of the box — no external LiveKit server needed.
+LiveKit Server is included in the dev Docker Compose and starts automatically with `docker-compose up`. Voice/video works out of the box — no external LiveKit server needed; replay capture also needs the replay recorder (opt-in, below).
 
 **Replay storage** uses a shared Docker named volume (`replay-data`) between the `recorder` and `backend` services. The recorder is opt-in (`docker compose --profile passthrough up -d --build recorder`); both mount the volume at the backend's `REPLAY_SEGMENTS_PATH`.
 

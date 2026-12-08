@@ -707,7 +707,7 @@ services:
 
 ### Replay capture (replay recorder)
 
-The replay recorder joins a room as a hidden subscriber and writes each H.264 screen share, as received, into chunks on a volume the backend also reads. No LiveKit egress is involved and nothing is transcoded.
+The replay recorder joins a room as a hidden subscriber and writes each H.264 screen share, as received, into chunks on a volume the backend also reads. No LiveKit egress is involved; the recorder copies the H.264 video as received and transcodes only the audio to AAC.
 
 Mount a shared volume into both the recorder and the Semaphore Chat backend:
 

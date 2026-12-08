@@ -48,8 +48,8 @@ import type { DirectMessageGroup } from '../../types/direct-message.type';
 import { logger } from '../../utils/logger';
 import { useResponsive } from '../../hooks/useResponsive';
 
-// TrimPreview is the sole hls.js importer in the app; lazy-load it so hls.js
-// is only fetched when the user opens the custom-trim UI (see PR-11).
+// Lazy-load TrimPreview so the trim UI (and its video player) is only fetched
+// when the user opens the custom-trim UI.
 const TrimPreview = lazy(() => import('./TrimPreview').then((m) => ({ default: m.TrimPreview })));
 
 interface CaptureReplayModalProps {

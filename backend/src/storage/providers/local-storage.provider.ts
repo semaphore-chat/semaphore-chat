@@ -30,8 +30,8 @@ import {
  * *WithPrefix variants) that is NOT part of `IStorageProvider` — S3 has no
  * directory concept. `StorageService` addresses that local-only surface
  * directly (hard-pinned, independent of the configured default storage
- * type) because it is used exclusively by the LiveKit replay/egress
- * pipeline and thumbnail generation, both of which require a genuine local
+ * type) because it is used exclusively by the replay pipeline and
+ * thumbnail generation, both of which require a genuine local
  * scratch filesystem regardless of where `File` records are stored.
  */
 @Injectable()

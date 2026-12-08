@@ -2,7 +2,9 @@
 
 > **Outcome.** Passthrough recording no longer uses TrackEgress: the joins between separate egress files
 > couldn't be made exact for both audio and video, so it records with the dedicated replay recorder
-> (`recorder/`, see its README). This page keeps the measurements that led there.
+> (`recorder/`, see its README). LiveKit Egress is no longer part of replay in any mode: the recorder is
+> the only recording path, it records H.264 only, and clips are stream-copied from its chunks. This page
+> keeps the measurements that led there; the Egress figures below are history.
 
 Question: can the replay buffer record each screen share as the publisher encoded it (LiveKit TrackEgress,
 no transcode), roll it into chunks, and do all encoding at clip time? Or does it need its own recorder
@@ -54,16 +56,16 @@ Five video chunks: start chunk N+1, wait until it is active, then stop chunk N (
 |---|---|
 | TrackEgress, video passthrough (.webm) | 0.013 cores |
 | TrackEgress, audio passthrough (.ogg) | 0.066 cores |
-| TrackComposite, H.264 High x264 veryfast, 3440x1440@30 (today's path) | 1.24 cores |
+| TrackComposite, H.264 High x264 veryfast, 3440x1440@30 (the composite path then shipped) | 1.24 cores |
 
 Passthrough is about 15x cheaper on this easy content and a fast desktop CPU; the gap grows with harder content
 and slower server cores, where x264 cost rises and passthrough cost doesn't (it never decodes).
 
-**Reliability, current path:** in one run 7 of 15 TrackComposite starts never reached PLAYING (video stuck);
+**Reliability, the composite path (then shipped):** in one run 7 of 15 TrackComposite starts never reached PLAYING (video stuck);
 one such handler kept burning a full core for 19 minutes after its stop request, and killing it by hand shut
 the whole egress server down. Every TrackEgress start (about 80, after fixing an output-directory permission mistake of the harness) succeeded.
 
-## 4. Clip-time encode: 60 s of 3440x1440@30 VP8 + Opus to H.264 High (x264 `-preset faster -crf 18`) + AAC-LC MP4, 4 CPUs
+## 4. Clip-time encode (historical): 60 s of 3440x1440@30 VP8 + Opus to H.264 High (x264 `-preset faster -crf 18`) + AAC-LC MP4, 4 CPUs
 
 | Source | Wall time | Output bitrate |
 |---|---|---|
@@ -71,11 +73,12 @@ the whole egress server down. Every TrackEgress start (about 80, after fixing an
 | testsrc2 + temporal noise (worst case: film grain) | 36 s | 24.5 Mbps |
 
 Fast desktop cores; expect 1.5-2x longer on typical server cores. Both outputs are H.264 High + AAC-LC, which
-both players accept. A hardware encoder (NVENC/VAAPI/QSV) would cut this to a few seconds if waits matter.
+both players accept. A hardware encoder (NVENC/VAAPI/QSV) would cut this to a few seconds if waits mattered;
+the replay worker and its GPU encoder tiers were removed with the encode path.
 
-## Go/no-go
+## Go/no-go (historical)
 
-**Go for egress chunks** (one video TrackEgress per chunk with overlapping rollover, one audio TrackEgress per
+**Then: go for egress chunks** (one video TrackEgress per chunk with overlapping rollover, one audio TrackEgress per
 share), with three conditions:
 
 1. Screen-share audio keeps `dtx: false` in both clients (it is today).
@@ -86,3 +89,6 @@ share), with three conditions:
 The Go recorder (one process subscribing to both tracks, sync by construction, PLI per chunk) stays the
 fallback if the real-network clap test shows an error above about 40 ms or a bias that varies. It removes the
 calibration and the rollover API churn but is a new service to own (effort L), so it isn't worth building first.
+
+**Superseded.** The Go recorder was built instead, and is now the only replay path; TrackEgress and
+TrackComposite are both gone.

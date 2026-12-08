@@ -231,8 +231,8 @@ export class VoicePresenceService {
         },
       );
 
-      // Fire-and-forget: notify listeners (e.g. the LiveKit module stops any
-      // active replay buffer egress for this user). Uses a domain event so
+      // Fire-and-forget: notify listeners (e.g. the LiveKit module stops this
+      // user's replay recording). Uses a domain event so
       // this module does not depend on the LiveKit module.
       this.eventEmitter.emit(VOICE_USER_LEFT, {
         userId,
