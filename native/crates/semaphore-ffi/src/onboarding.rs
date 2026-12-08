@@ -6,12 +6,84 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
+use semaphore_core::links::{ServerInput, ServerScheme};
 use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, CreatedCommunity, ErrorView, InviteJoin,
     InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity, LoadState, NewCommunity,
     ProbeOutcome, RegisterForm, RegisterRequirements, RegistrationMode, ServerInfo,
     SkippedInviteCommunity,
 };
+
+/// The connect screen's scheme dropdown: `semaphore_core::links::ServerScheme`.
+#[uniffi::remote(Enum)]
+pub enum ServerScheme {
+    Https,
+    Http,
+}
+
+/// What the connect screen holds: `semaphore_core::links::ServerInput`.
+#[uniffi::remote(Record)]
+pub struct ServerInput {
+    pub scheme: ServerScheme,
+    pub host: String,
+}
+
+/// Why a typed server address is refused, with the wording the field shows. A flat error, so the
+/// Kotlin exception carries core's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum ServerInputError {
+    #[error("{}", semaphore_core::links::ServerInputError::Empty)]
+    Empty,
+    #[error("{}", semaphore_core::links::ServerInputError::ContainsWhitespace)]
+    ContainsWhitespace,
+    #[error("{}", semaphore_core::links::ServerInputError::HasCredentials)]
+    HasCredentials,
+    #[error("{}", semaphore_core::links::ServerInputError::HasPath)]
+    HasPath,
+    #[error("{}", semaphore_core::links::ServerInputError::UnsupportedScheme)]
+    UnsupportedScheme,
+    #[error("{}", semaphore_core::links::ServerInputError::InvalidPort)]
+    InvalidPort,
+    #[error("{}", semaphore_core::links::ServerInputError::InvalidHost)]
+    InvalidHost,
+}
+
+impl From<semaphore_core::links::ServerInputError> for ServerInputError {
+    fn from(error: semaphore_core::links::ServerInputError) -> Self {
+        use semaphore_core::links::ServerInputError as Core;
+        match error {
+            Core::Empty => Self::Empty,
+            Core::ContainsWhitespace => Self::ContainsWhitespace,
+            Core::HasCredentials => Self::HasCredentials,
+            Core::HasPath => Self::HasPath,
+            Core::UnsupportedScheme => Self::UnsupportedScheme,
+            Core::InvalidPort => Self::InvalidPort,
+            Core::InvalidHost => Self::InvalidHost,
+        }
+    }
+}
+
+/// Splits pasted or typed text into its scheme and host; a scheme in the text wins over
+/// `selected`. `semaphore_core::links::split_server_input`.
+#[uniffi::export]
+pub fn split_server_input(text: String, selected: ServerScheme) -> ServerInput {
+    semaphore_core::links::split_server_input(&text, selected)
+}
+
+/// The canonical origin of a typed address, or why it cannot be used.
+/// `semaphore_core::links::canonical_server_url`.
+#[uniffi::export]
+pub fn canonical_server_url(input: ServerInput) -> Result<String, ServerInputError> {
+    semaphore_core::links::canonical_server_url(&input).map_err(ServerInputError::from)
+}
+
+/// A saved server's scheme and host[:port], for editing it.
+/// `semaphore_core::links::server_input_from_saved`.
+#[uniffi::export]
+pub fn server_input_from_saved(url: String) -> ServerInput {
+    semaphore_core::links::server_input_from_saved(&url)
+}
 
 #[uniffi::remote(Enum)]
 pub enum RegistrationMode {

@@ -18,7 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
+import app.semaphorechat.android.screens.INSECURE_NOTICE
 import app.semaphorechat.android.screens.SignInText
 
 /**
@@ -50,12 +50,12 @@ object DeviceSignIn {
     ) {
         DeviceUi.waitUntilAtLeastOneExists(compose, hasSetTextAction(), timeoutMs)
         compose.onNode(hasSetTextAction()).performTextInput(server)
-        // The field shows what was typed before Connect is pressed: Connect is disabled while it
-        // is blank, and a press on a disabled button does nothing (and says nothing).
-        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(server))
+        // A full URL typed into the field leaves the scheme in the selector and the host here.
+        val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
         compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
 
-        val warning = hasText(INSECURE_WARNING)
+        val warning = hasText(INSECURE_NOTICE)
         val form = hasText(SignInText.USERNAME)
         // Whichever screen comes after Connect: the plain-http notice, the sign-in form (an https
         // server goes on by itself), or the target (already signed in).

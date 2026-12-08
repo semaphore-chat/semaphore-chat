@@ -23,6 +23,7 @@ import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInScreen
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
+import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.TextChannelItem
@@ -69,7 +70,8 @@ private val LUMEN_CHANNELS = CommunityChannels(
 private val LUMEN = COMMUNITIES[1]
 
 @Composable
-private fun Connect(state: ConnectState) = ConnectScreen(state, ignore, none, none, ignore)
+private fun Connect(state: ConnectState) =
+    ConnectScreen(state, onSchemeChange = {}, onUrlChange = ignore, onConnect = none, onContinue = none, onOpenWeb = ignore)
 
 @Composable
 private fun SignIn(state: SignInState) = SignInScreen(state, ignore, ignore, none, none, ignore)
@@ -88,7 +90,9 @@ private const val LONG = "The Extremely Long Community Name That Never Ends, Rea
 val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect") { Connect(ConnectState()) },
     Story("screen-connect-probing") { Connect(ConnectState(url = "chat.lumen.studio", probing = true)) },
-    Story("screen-connect-invalid") { Connect(ConnectState(url = "not a url", failure = ConnectFailure.Invalid)) },
+    Story("screen-connect-invalid") {
+        Connect(ConnectState(url = "example.com/chat", urlError = "Enter only the server address, like chat.example.com"))
+    },
     Story("screen-connect-unreachable") {
         Connect(ConnectState(url = "chat.lumen.stduio", failure = ConnectFailure.Unreachable))
     },
@@ -102,8 +106,11 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect-failed") {
         Connect(ConnectState(url = "chat.lumen.studio", failure = ConnectFailure.Failed("Service Unavailable (503)")))
     },
+    Story("screen-connect-http") {
+        Connect(ConnectState(scheme = ServerScheme.Http, url = "192.168.1.20:3000"))
+    },
     Story("screen-connect-insecure") {
-        Connect(ConnectState(url = "http://192.168.1.20:3000", insecure = PLAIN_SERVER))
+        Connect(ConnectState(scheme = ServerScheme.Http, url = "192.168.1.20:3000", insecure = PLAIN_SERVER))
     },
     Story("screen-connect-session-ended") {
         Connect(ConnectState(url = "https://chat.lumen.studio", notice = "Your session ended. Sign in again."))

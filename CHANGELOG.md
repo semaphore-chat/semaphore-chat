@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The native desktop and Android apps ask for a server address as a scheme and a host.** The `https://` / `http://` dropdown sits beside the host field, a pasted full URL fills both, and the app says inline what is wrong with an address before it connects. Choosing `http://` shows that messages and passwords can be read on the network; the saved address is the canonical origin.
+
 ## [0.13.2] - 2026-12-07
 
 ### Added

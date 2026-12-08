@@ -349,16 +349,202 @@ mod tests {
     }
 }
 
-/// Why a server address cannot be used, or `None` when it can. An address with a user name or
-/// password (`https://user:pass@chat.example`) is refused: every link the app builds from it (sign
-/// in with browser, invites, password resets) would carry the credentials, and no link with user
-/// info is ever opened ([`is_web_url`]).
-pub fn server_url_error(url: &str) -> Option<&'static str> {
-    let rest = url.trim().split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    authority
-        .contains('@')
-        .then_some("A server address can't include a user name or password.")
+/// The scheme a server is reached with: the choice in the connect screen's dropdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerScheme {
+    Https,
+    Http,
+}
+
+impl ServerScheme {
+    /// The scheme as it is written before `://`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Https => "https",
+            Self::Http => "http",
+        }
+    }
+
+    fn from_text(scheme: &str) -> Option<Self> {
+        if scheme.eq_ignore_ascii_case("https") {
+            Some(Self::Https)
+        } else if scheme.eq_ignore_ascii_case("http") {
+            Some(Self::Http)
+        } else {
+            None
+        }
+    }
+}
+
+/// A server as the connect screen holds it: the scheme chosen in the dropdown and the host,
+/// which may end in `:port`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerInput {
+    pub scheme: ServerScheme,
+    pub host: String,
+}
+
+/// Why a server address cannot be used. `Display` is what the field shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ServerInputError {
+    #[error("Enter a server address")]
+    Empty,
+    #[error("A server address can't contain spaces")]
+    ContainsWhitespace,
+    #[error("Enter only the server address, without a user name or password")]
+    HasCredentials,
+    #[error("Enter only the server address, like chat.example.com")]
+    HasPath,
+    #[error("Use http:// or https://, like chat.example.com")]
+    UnsupportedScheme,
+    #[error("Enter a valid port, like chat.example.com:8443")]
+    InvalidPort,
+    #[error("Enter a valid server address, like chat.example.com")]
+    InvalidHost,
+}
+
+/// Splits pasted or typed text into the scheme and the host. A scheme in the text wins over
+/// `selected`; text without one keeps the dropdown's choice. A scheme that isn't http or https is
+/// left in the host, where [`canonical_server_url`] refuses it.
+pub fn split_server_input(text: &str, selected: ServerScheme) -> ServerInput {
+    let text = text.trim();
+    if let Some((scheme, rest)) = text.split_once("://")
+        && let Some(scheme) = ServerScheme::from_text(scheme)
+    {
+        // A pasted URL is complete when it arrives, so its trailing slash goes now; typing a
+        // path one character at a time keeps each character.
+        let rest = rest.trim();
+        let host = rest.strip_suffix('/').unwrap_or(rest);
+        return ServerInput {
+            scheme,
+            host: host.to_owned(),
+        };
+    }
+    ServerInput {
+        scheme: selected,
+        host: text.to_owned(),
+    }
+}
+
+/// Validates and returns the canonical origin, e.g. `https://chat.example.com:8443`: trimmed,
+/// lower-case host, punycode for an internationalised one, no trailing slash and no path.
+pub fn canonical_server_url(input: &ServerInput) -> Result<String, ServerInputError> {
+    let mut scheme = input.scheme;
+    let mut host = input.host.trim();
+    // A scheme in what canonicalise was handed wins as it does in `split_server_input`.
+    if let Some((prefix, rest)) = host.split_once("://") {
+        scheme = ServerScheme::from_text(prefix).ok_or(ServerInputError::UnsupportedScheme)?;
+        host = rest.trim();
+    }
+    // The slash a pasted address ends with is not the server's path.
+    host = host.trim_end_matches('/');
+    if host.is_empty() {
+        return Err(ServerInputError::Empty);
+    }
+    if host.chars().any(char::is_whitespace) {
+        return Err(ServerInputError::ContainsWhitespace);
+    }
+    let authority = host.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err(ServerInputError::HasCredentials);
+    }
+    if authority.len() != host.len() {
+        return Err(ServerInputError::HasPath);
+    }
+    let port = validate_host_port(host)?;
+    let parsed = url::Url::parse(&format!("{}://{}", scheme.as_str(), host))
+        .map_err(|_| ServerInputError::InvalidHost)?;
+    let canonical_host = match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.');
+            if !valid_domain(domain) {
+                return Err(ServerInputError::InvalidHost);
+            }
+            domain.to_owned()
+        }
+        Some(url::Host::Ipv4(address)) => address.to_string(),
+        Some(url::Host::Ipv6(address)) => format!("[{address}]"),
+        None => return Err(ServerInputError::InvalidHost),
+    };
+    let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+    Ok(format!("{}://{canonical_host}{port}", scheme.as_str()))
+}
+
+/// For editing a saved server: the scheme and the host[:port] the field shows.
+pub fn server_input_from_saved(url: &str) -> ServerInput {
+    let url = url.trim();
+    if let Ok(parsed) = url::Url::parse(url)
+        && let Some(scheme) = ServerScheme::from_text(parsed.scheme())
+        && let Some(host) = parsed.host()
+    {
+        let host = match host {
+            url::Host::Domain(domain) => domain.trim_end_matches('.').to_owned(),
+            url::Host::Ipv4(address) => address.to_string(),
+            url::Host::Ipv6(address) => format!("[{address}]"),
+        };
+        let port = parsed
+            .port()
+            .map(|port| format!(":{port}"))
+            .unwrap_or_default();
+        return ServerInput {
+            scheme,
+            host: format!("{host}{port}"),
+        };
+    }
+    split_server_input(url, ServerScheme::Https)
+}
+
+/// The host's port, if it names one. Only a bracketed IPv6 address may hold more than one colon.
+fn validate_host_port(host: &str) -> Result<Option<u16>, ServerInputError> {
+    if let Some(rest) = host.strip_prefix('[') {
+        let (address, after) = rest.split_once(']').ok_or(ServerInputError::InvalidHost)?;
+        address
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| ServerInputError::InvalidHost)?;
+        return match after {
+            "" => Ok(None),
+            after => after
+                .strip_prefix(':')
+                .ok_or(ServerInputError::InvalidPort)
+                .and_then(parse_port)
+                .map(Some),
+        };
+    }
+    if host.contains(['[', ']']) {
+        return Err(ServerInputError::InvalidHost);
+    }
+    match host.rsplit_once(':') {
+        None => Ok(None),
+        Some((name, port)) => {
+            if name.is_empty() || name.contains(':') {
+                return Err(ServerInputError::InvalidHost);
+            }
+            parse_port(port).map(Some)
+        }
+    }
+}
+
+fn parse_port(port: &str) -> Result<u16, ServerInputError> {
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ServerInputError::InvalidPort);
+    }
+    port.parse().map_err(|_| ServerInputError::InvalidPort)
+}
+
+/// The labels of a domain after `url` has written it as ASCII: letters, digits, hyphens and dots,
+/// each label 1 to 63 bytes, not starting or ending with a hyphen. This refuses `_` hosts, which
+/// the URL standard accepts but a server name cannot use.
+fn valid_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 /// A web link a message may show and open: the address to follow and the label to draw.
@@ -589,26 +775,119 @@ mod check_link_tests {
         assert_eq!(fragment.href, "https://example.com/#a%5Cb");
         assert_eq!(fragment.label, "https://example.com/#a%5Cb");
     }
+}
+
+#[cfg(test)]
+mod server_input_tests {
+    use super::{
+        ServerInput, ServerInputError, ServerScheme, canonical_server_url, server_input_from_saved,
+        split_server_input,
+    };
+
+    fn split(text: &str) -> ServerInput {
+        split_server_input(text, ServerScheme::Https)
+    }
+
+    fn canonical(text: &str) -> Result<String, ServerInputError> {
+        canonical_server_url(&split(text))
+    }
 
     #[test]
-    fn a_server_address_with_user_info_is_refused() {
-        use super::server_url_error;
-        for url in [
-            "https://user:pass@chat.example",
-            "https://user@chat.example/",
-            " http://:pw@chat.example",
-            "chat.example@evil.example",
-        ] {
-            assert!(server_url_error(url).is_some(), "{url:?} accepted");
+    fn a_host_without_a_scheme_takes_the_selected_one() {
+        let input = split("chat.example.com");
+        assert_eq!(input.scheme, ServerScheme::Https);
+        assert_eq!(input.host, "chat.example.com");
+        assert_eq!(
+            canonical_server_url(&input).as_deref(),
+            Ok("https://chat.example.com")
+        );
+    }
+
+    #[test]
+    fn surrounding_space_case_and_a_trailing_slash_are_normalised() {
+        assert_eq!(
+            canonical(" Chat.Example.COM/ ").as_deref(),
+            Ok("https://chat.example.com")
+        );
+    }
+
+    #[test]
+    fn a_scheme_in_the_text_wins_over_the_selected_one() {
+        assert_eq!(split("https://x").scheme, ServerScheme::Https);
+        assert_eq!(split("https://x").host, "x");
+        assert_eq!(split("http://x").scheme, ServerScheme::Http);
+        assert_eq!(split("http://x").host, "x");
+
+        let https = split_server_input("https://x", ServerScheme::Http);
+        assert_eq!(https.scheme, ServerScheme::Https);
+        assert_eq!(canonical_server_url(&https).as_deref(), Ok("https://x"));
+        let http = split_server_input("http://x", ServerScheme::Https);
+        assert_eq!(http.scheme, ServerScheme::Http);
+        assert_eq!(canonical_server_url(&http).as_deref(), Ok("http://x"));
+    }
+
+    #[test]
+    fn a_loopback_dev_server_keeps_its_scheme_and_port() {
+        let input = split("http://127.0.0.1:3000");
+        assert_eq!(input.scheme, ServerScheme::Http);
+        assert_eq!(input.host, "127.0.0.1:3000");
+        assert_eq!(
+            canonical_server_url(&input).as_deref(),
+            Ok("http://127.0.0.1:3000")
+        );
+    }
+
+    #[test]
+    fn a_port_is_kept() {
+        assert_eq!(canonical("x:8443").as_deref(), Ok("https://x:8443"));
+        assert_eq!(canonical("[::1]:3000").as_deref(), Ok("https://[::1]:3000"));
+    }
+
+    #[test]
+    fn an_internationalised_host_is_stored_as_punycode() {
+        assert_eq!(
+            canonical("bücher.de").as_deref(),
+            Ok("https://xn--bcher-kva.de")
+        );
+    }
+
+    #[test]
+    fn a_path_query_or_fragment_is_not_a_server_address() {
+        for text in ["x/a/b", "x/chat", "x?invite=1", "x#frag"] {
+            assert_eq!(canonical(text), Err(ServerInputError::HasPath), "{text:?}");
         }
+    }
+
+    #[test]
+    fn each_bad_address_says_what_is_wrong() {
+        assert_eq!(canonical(""), Err(ServerInputError::Empty));
+        assert_eq!(canonical("a b"), Err(ServerInputError::ContainsWhitespace));
+        assert_eq!(canonical("u:p@x"), Err(ServerInputError::HasCredentials));
+        assert_eq!(
+            canonical("ftp://x"),
+            Err(ServerInputError::UnsupportedScheme)
+        );
+        assert_eq!(canonical("x:99999"), Err(ServerInputError::InvalidPort));
+        assert_eq!(canonical("x:abc"), Err(ServerInputError::InvalidPort));
+        assert_eq!(canonical("_x"), Err(ServerInputError::InvalidHost));
+        assert_eq!(canonical(":3000"), Err(ServerInputError::InvalidHost));
+    }
+
+    #[test]
+    fn a_saved_server_round_trips_through_the_field() {
         for url in [
-            "https://chat.example",
-            "https://chat.example:8443/chat/",
-            "http://[::1]:3000",
-            "https://chat.example/?invite=a@b",
-            "https://chat.example/#/x@y",
+            "https://chat.example.com",
+            "https://chat.example.com:8443",
+            "http://127.0.0.1:3000",
+            "https://xn--bcher-kva.de",
+            "https://[::1]:3000",
         ] {
-            assert_eq!(server_url_error(url), None, "{url:?} refused");
+            let input = server_input_from_saved(url);
+            assert_eq!(
+                canonical_server_url(&input).as_deref(),
+                Ok(url),
+                "{url:?} -> {input:?}"
+            );
         }
     }
 }

@@ -35,19 +35,37 @@ pub use reset::{
 };
 
 use crate::kit::{
-    Alert, Button, ButtonSize, LiveElement, Severity, Spinner, TextField, Variant, link, spacing,
-    text, text_state,
+    Alert, Button, ButtonSize, LiveElement, SelectField, Severity, Spinner, TextField, Variant,
+    link, select_state, spacing, text, text_state,
 };
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::links::{
+    ServerInput, ServerScheme, canonical_server_url, server_input_from_saved, split_server_input,
+};
 use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, RegisterRequirements, RegistrationMode, SessionState,
 };
 use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
+
+/// The scheme dropdown's choices, in the order drawn.
+const SCHEME_LABELS: [&str; 2] = ["https://", "http://"];
+/// Under the host field while `http://` is chosen: the connection is readable on the network.
+pub const INSECURE_NOTICE: &str =
+    "Not encrypted — messages and passwords can be read on the network.";
+
+fn scheme_index(scheme: ServerScheme) -> usize {
+    match scheme {
+        ServerScheme::Https => 0,
+        ServerScheme::Http => 1,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthEvent {
@@ -134,10 +152,14 @@ pub struct AuthScreen {
     requirements: RegisterRequirements,
     /// `ServerInfo::needs_setup`'s web address: this server has no users yet.
     setup_url: Option<String>,
+    server_scheme: Entity<SelectState<Vec<SharedString>>>,
     server_url: Entity<InputState>,
     server_name: Entity<InputState>,
     username: Entity<InputState>,
     password: Entity<InputState>,
+    /// What the host field says is wrong, shown after a blur or Connect.
+    url_error: Option<String>,
+    _subscriptions: Vec<Subscription>,
     focus: FocusHandle,
     took_focus: bool,
 }
@@ -165,17 +187,117 @@ impl AuthScreen {
     }
 
     pub fn new(step: AuthStep, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let server_url = text_state(window, cx, false);
+        let server_scheme = select_state(
+            SCHEME_LABELS
+                .iter()
+                .map(|label| SharedString::from(*label))
+                .collect(),
+            Some(0),
+            window,
+            cx,
+        );
+        let _subscriptions = vec![
+            cx.subscribe_in(&server_url, window, Self::on_server_url_event),
+            cx.observe(&server_scheme, |_, _, cx| cx.notify()),
+        ];
         Self {
             step,
             session: SessionState::SignedOut,
             requirements: requirements_of(RegistrationMode::default()),
             setup_url: None,
-            server_url: text_state(window, cx, false),
+            server_scheme,
+            server_url,
             server_name: text_state(window, cx, false),
             username: text_state(window, cx, false),
             password: text_state(window, cx, true),
+            url_error: None,
+            _subscriptions,
             focus: cx.focus_handle(),
             took_focus: false,
+        }
+    }
+
+    /// The scheme in the dropdown.
+    fn selected_scheme(&self, cx: &App) -> ServerScheme {
+        match self
+            .server_scheme
+            .read(cx)
+            .selected_value()
+            .map(|label| label.as_ref())
+        {
+            Some("http://") => ServerScheme::Http,
+            _ => ServerScheme::Https,
+        }
+    }
+
+    fn select_scheme(&mut self, scheme: ServerScheme, window: &mut Window, cx: &mut Context<Self>) {
+        let index = scheme_index(scheme);
+        self.server_scheme.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::default().row(index)), window, cx)
+        });
+    }
+
+    /// A paste or a typed `http://`/`https://` moves the scheme into the dropdown and leaves the
+    /// field with the host. A blur says what is wrong with the address; Connect does too.
+    fn on_server_url_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                self.url_error = None;
+                let text = self.server_url.read(cx).value().to_string();
+                let selected = self.selected_scheme(cx);
+                let input = split_server_input(&text, selected);
+                if input.host != text {
+                    self.server_url
+                        .update(cx, |field, cx| field.set_value(input.host, window, cx));
+                }
+                if input.scheme != selected {
+                    self.select_scheme(input.scheme, window, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Blur => self.check_server_url(cx),
+            _ => {}
+        }
+    }
+
+    fn check_server_url(&mut self, cx: &mut Context<Self>) {
+        let input = ServerInput {
+            scheme: self.selected_scheme(cx),
+            host: self.server_url.read(cx).value().to_string(),
+        };
+        self.url_error = canonical_server_url(&input)
+            .err()
+            .map(|error| error.to_string());
+        cx.notify();
+    }
+
+    /// Connect: only a canonical address goes to the owner; anything else stays here as the
+    /// field's error.
+    fn submit_server(&mut self, cx: &mut Context<Self>) {
+        let input = ServerInput {
+            scheme: self.selected_scheme(cx),
+            host: self.server_url.read(cx).value().to_string(),
+        };
+        match canonical_server_url(&input) {
+            Ok(url) => {
+                self.url_error = None;
+                let name = self.server_name.read(cx).value().trim().to_owned();
+                cx.emit(AuthEvent::ConnectServer {
+                    url,
+                    name: (!name.is_empty()).then_some(name),
+                });
+            }
+            Err(error) => {
+                self.url_error = Some(error.to_string());
+                cx.notify();
+            }
         }
     }
 
@@ -189,11 +311,14 @@ impl AuthScreen {
         cx.notify();
     }
 
-    /// Fills in the server URL field, for an app that remembers or was told one.
+    /// Fills in the server address for an app that remembers or was told one: the dropdown takes
+    /// the saved scheme and the field its host[:port].
     pub fn set_server_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let url = url.to_owned();
+        let input = server_input_from_saved(url);
         self.server_url
-            .update(cx, |field, cx| field.set_value(url, window, cx));
+            .update(cx, |field, cx| field.set_value(input.host, window, cx));
+        self.select_scheme(input.scheme, window, cx);
+        self.url_error = None;
         cx.notify();
     }
 
@@ -278,8 +403,15 @@ impl AuthScreen {
     ) -> impl IntoElement + use<> {
         let sem = cx.sem().clone();
         let view = cx.entity().downgrade();
-        let (url_state, name_state) = (self.server_url.clone(), self.server_name.clone());
-        let can_connect = !testing && !url_state.read(cx).value().trim().is_empty();
+        let can_connect = !testing;
+        let scheme = self.selected_scheme(cx);
+        let shown_error = self
+            .url_error
+            .clone()
+            .or_else(|| error.clone().filter(|_| !testing));
+        let helper = shown_error
+            .clone()
+            .or_else(|| (scheme == ServerScheme::Http).then(|| INSECURE_NOTICE.to_owned()));
         card(
             sem.role.surface,
             div()
@@ -298,14 +430,54 @@ impl AuthScreen {
                         .child(title(&sem, "Connect to a server")),
                 )
                 .child(
-                    TextField::new("auth-server-url", &self.server_url, "Server URL")
-                        .placeholder("https://chat.example.com")
-                        .error(error.is_some() && !testing)
-                        .helper(
-                            error.clone().filter(|_| !testing).unwrap_or_else(|| {
-                                "Enter the full URL including https://".to_owned()
-                            }),
-                        ),
+                    // One label over the scheme and the host; the notice or error spans both.
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(spacing(0.5))
+                        .child(crate::kit::field_label_row(
+                            "Server address".into(),
+                            false,
+                            &sem.roles,
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_start()
+                                .gap(spacing(1.))
+                                .child(
+                                    div().w(relative(0.32)).flex_none().child(
+                                        SelectField::new(
+                                            "auth-server-scheme",
+                                            &self.server_scheme,
+                                            "Protocol",
+                                        )
+                                        .label_hidden()
+                                        .disabled(testing),
+                                    ),
+                                )
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        TextField::new(
+                                            "auth-server-url",
+                                            &self.server_url,
+                                            "Server address",
+                                        )
+                                        .label_hidden()
+                                        .placeholder("chat.example.com")
+                                        .error(shown_error.is_some())
+                                        .disabled(testing),
+                                    ),
+                                ),
+                        )
+                        .children(crate::kit::field_message(
+                            "auth-server-url-message".into(),
+                            helper.map(SharedString::from),
+                            shown_error.is_some(),
+                            &sem.roles,
+                        )),
                 )
                 .child(
                     TextField::new(
@@ -338,15 +510,7 @@ impl AuthScreen {
                         .full_width()
                         .disabled(!can_connect)
                         .on_click(move |_, _, cx| {
-                            let url = url_state.read(cx).value().trim().to_owned();
-                            let name = name_state.read(cx).value().trim().to_owned();
-                            view.update(cx, |_, cx| {
-                                cx.emit(AuthEvent::ConnectServer {
-                                    url,
-                                    name: (!name.is_empty()).then_some(name),
-                                });
-                            })
-                            .ok();
+                            view.update(cx, |screen, cx| screen.submit_server(cx)).ok();
                         }),
                 ),
         )
@@ -784,6 +948,24 @@ pub fn stories() -> Vec<crate::stories::Story> {
         .into()
     }
 
+    /// The connect screen as a saved server fills it: the dropdown takes the saved scheme.
+    fn screen_at(
+        step: AuthStep,
+        session: SessionState,
+        url: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let url = url.to_owned();
+        cx.new(|cx| {
+            let mut screen = AuthScreen::new(step, window, cx);
+            screen.session = session;
+            screen.set_server_url(&url, window, cx);
+            screen
+        })
+        .into()
+    }
+
     /// A server with no users yet: the browser sets it up.
     fn setup_screen(step: AuthStep, url: &str, window: &mut Window, cx: &mut App) -> AnyView {
         let url = url.to_owned();
@@ -815,6 +997,18 @@ pub fn stories() -> Vec<crate::stories::Story> {
                     error: None,
                 },
                 SessionState::SignedOut,
+                window,
+                cx,
+            )
+        }),
+        Story::new("auth-server-url-http", |_, window, cx| {
+            screen_at(
+                AuthStep::ServerUrl {
+                    testing: false,
+                    error: None,
+                },
+                SessionState::SignedOut,
+                "http://127.0.0.1:3000",
                 window,
                 cx,
             )
