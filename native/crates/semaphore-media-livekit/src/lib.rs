@@ -4,6 +4,7 @@
 pub mod audio;
 mod camera_test;
 mod diagnostics;
+pub mod encoder_log;
 mod engine;
 mod input_test;
 pub mod openh264;

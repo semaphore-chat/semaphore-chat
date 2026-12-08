@@ -81,7 +81,10 @@ pub fn init() -> LevelFilter {
     let dependencies = std::env::var(LOG_DEPENDENCIES_VAR).is_ok_and(|value| value == "1");
     let sink = SINK.get_or_init(|| Sink::stderr_only(level, dependencies));
     if log::set_logger(sink).is_ok() {
-        log::set_max_level(level);
+        // Info must pass the macro gate even at the warn default or with
+        // SEMAPHORE_LOG=off: `Sink::enabled` keeps only the voice target's
+        // info lines then, and everything else still follows `level`.
+        log::set_max_level(level.max(LevelFilter::Info));
     }
     level
 }
@@ -189,7 +192,11 @@ impl Sink {
 
 impl Log for Sink {
     fn enabled(&self, metadata: &Metadata) -> bool {
+        // Voice events are always written, at info and above, whatever
+        // SEMAPHORE_LOG says: a packaged build's defaults must not hide the
+        // one log that explains a call.
         metadata.level() <= self.level
+            || (metadata.target() == VOICE_TARGET && metadata.level() <= log::Level::Info)
     }
 
     fn log(&self, record: &Record) {
@@ -671,6 +678,33 @@ mod tests {
         file.write_line("no room");
         assert!(file.file.is_none(), "a failed write disables the family");
         file.write_line("still no panic");
+    }
+
+    #[test]
+    fn voice_info_reaches_voice_log_at_the_warn_default() {
+        let dir = TempDir::new();
+        let sink = Sink::with_sizes(&dir.0, LevelFilter::Warn, tiny(3, 800));
+        log_line(&sink, Level::Info, "semaphore_app", "app info stays out");
+        log_line(
+            &sink,
+            Level::Info,
+            VOICE_TARGET,
+            "encoder backend Media Foundation: listed",
+        );
+        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap_or_default();
+        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
+        assert!(!app.contains("app info stays out"), "{app}");
+        assert!(
+            voice.contains("INFO  voice: encoder backend Media Foundation: listed"),
+            "{voice}"
+        );
+        // The macro gate must let it through too, not just this sink.
+        assert_eq!(LevelFilter::Warn.max(LevelFilter::Info), LevelFilter::Info);
+        assert_eq!(LevelFilter::Off.max(LevelFilter::Info), LevelFilter::Info);
+        assert_eq!(
+            LevelFilter::Debug.max(LevelFilter::Info),
+            LevelFilter::Debug
+        );
     }
 
     #[test]

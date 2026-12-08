@@ -1,6 +1,6 @@
-diff -ruN a/build.rs b/build.rs
---- a/build.rs
-+++ b/build.rs
+diff -ruN --unidirectional-new-file a/build.rs b/build.rs
+--- a/build.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/build.rs	2026-12-07 14:21:25.393021030 -0800
 @@ -56,14 +56,34 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
@@ -149,9 +149,9 @@ diff -ruN a/build.rs b/build.rs
      for entry in glob::glob("./include/**/*.h").unwrap() {
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
-diff -ruN a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
---- a/include/livekit/camera_capturer.h
-+++ b/include/livekit/camera_capturer.h
+diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
+--- a/include/livekit/camera_capturer.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/camera_capturer.h	2026-12-07 14:17:03.583314979 -0800
 @@ -0,0 +1,78 @@
 +/*
 + * Semaphore patch: libwebrtc's VideoCaptureModule (cameras) for Rust. PipeWire or V4L2 on
@@ -231,9 +231,9 @@ diff -ruN a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.
 +    CameraCapturerOptions options);
 +
 +}  // namespace livekit_ffi
-diff -ruN a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
---- a/include/livekit/desktop_capturer.h
-+++ b/include/livekit/desktop_capturer.h
+diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
+--- a/include/livekit/desktop_capturer.h	2006-07-23 18:21:28.000000000 -0700
++++ b/include/livekit/desktop_capturer.h	2026-12-07 14:17:03.583314979 -0800
 @@ -43,6 +43,9 @@
    bool select_source(uint64_t id) const { return capturer->SelectSource(id); }
    void start(rust::Box<DesktopCapturerCallbackWrapper> callback);
@@ -244,10 +244,42 @@ diff -ruN a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capture
  
   private:
    std::unique_ptr<webrtc::DesktopCapturer> capturer;
-diff -ruN a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
---- a/include/livekit/mediafoundation.h
-+++ b/include/livekit/mediafoundation.h
-@@ -0,0 +1,40 @@
+diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/livekit/diagnostics.h
+--- a/include/livekit/diagnostics.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/diagnostics.h	2026-12-07 19:13:37.246584478 -0800
+@@ -0,0 +1,28 @@
++// Semaphore patch: encoder diagnostics for the app's voice log.
++//
++// A real Windows machine may be the only place a Media Foundation encoder
++// misbehaves, so each encoder backend records what it did (factory setup, the
++// encoder it made, every failure, keyframes) as one line here. Rust drains the
++// ring (`take_encoder_diagnostics`, in webrtc.rs) and writes the lines to the
++// voice log, whose level is independent of SEMAPHORE_LOG. Thread-safe and
++// bounded: a log must never grow a share's memory.
++
++#ifndef LIVEKIT_DIAGNOSTICS_H_
++#define LIVEKIT_DIAGNOSTICS_H_
++
++#include <string>
++
++#include "rust/cxx.h"
++
++namespace livekit_ffi {
++
++/// Records one diagnostic line. Safe to call from any thread, with or without
++/// a reader; the oldest lines are dropped past a few hundred.
++void EncoderDiagnostic(const std::string& line);
++
++/// The lines recorded since the last call; drains the ring.
++rust::Vec<rust::String> take_encoder_diagnostics();
++
++}  // namespace livekit_ffi
++
++#endif  // LIVEKIT_DIAGNOSTICS_H_
+diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
+--- a/include/livekit/mediafoundation.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/mediafoundation.h	2026-12-07 19:11:10.506636812 -0800
+@@ -0,0 +1,44 @@
 +// Semaphore patch: the Media Foundation H.264 encoder (Windows only). See
 +// src/mediafoundation.rs.
 +
@@ -266,6 +298,10 @@ diff -ruN a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.
 +/// Whether an H.264 encoder MFT is usable: what enumeration says before the
 +/// share-start probe, what the probe found after it. No MFT is activated.
 +bool mediafoundation_available();
++
++/// Whether an H.264 encoder MFT exists, from the registry only (the probe is
++/// ignored). Activates nothing.
++bool mediafoundation_exists();
 +
 +/// The encoder's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
 +rust::String mediafoundation_encoder();
@@ -288,9 +324,9 @@ diff -ruN a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.
 +/// before one. Cleared by InitEncode; for a failing encode's panic message.
 +rust::String mediafoundation_last_error();
 +}  // namespace livekit_ffi
-diff -ruN a/include/livekit/openh264.h b/include/livekit/openh264.h
---- a/include/livekit/openh264.h
-+++ b/include/livekit/openh264.h
+diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livekit/openh264.h
+--- a/include/livekit/openh264.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/openh264.h	2026-12-07 14:17:03.583314979 -0800
 @@ -0,0 +1,17 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. See
 +// src/openh264/openh264_library.h.
@@ -309,9 +345,9 @@ diff -ruN a/include/livekit/openh264.h b/include/livekit/openh264.h
 +rust::String openh264_version();
 +
 +}  // namespace livekit_ffi
-diff -ruN a/include/livekit/vaapi.h b/include/livekit/vaapi.h
---- a/include/livekit/vaapi.h
-+++ b/include/livekit/vaapi.h
+diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/vaapi.h
+--- a/include/livekit/vaapi.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/vaapi.h	2026-12-07 14:17:03.592287896 -0800
 @@ -0,0 +1,19 @@
 +// Semaphore patch: the VA-API H.264 encoder, probed only when asked. See
 +// src/vaapi.rs.
@@ -332,9 +368,9 @@ diff -ruN a/include/livekit/vaapi.h b/include/livekit/vaapi.h
 +                           rust::Slice<const rust::String> driver_dirs,
 +                           rust::Str driver_name);
 +}  // namespace livekit_ffi
-diff -ruN a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
---- a/include/livekit/video_encoder_factory.h
-+++ b/include/livekit/video_encoder_factory.h
+diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
+--- a/include/livekit/video_encoder_factory.h	2006-07-23 18:21:28.000000000 -0700
++++ b/include/livekit/video_encoder_factory.h	2026-12-07 14:17:03.592287896 -0800
 @@ -51,6 +51,9 @@
  
      std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
@@ -353,9 +389,9 @@ diff -ruN a/include/livekit/video_encoder_factory.h b/include/livekit/video_enco
 +  std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
  };
  }  // namespace livekit_ffi
-diff -ruN a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
---- a/include/livekit/video_encoder_probe.h
-+++ b/include/livekit/video_encoder_probe.h
+diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
+--- a/include/livekit/video_encoder_probe.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/video_encoder_probe.h	2026-12-07 14:17:03.592287896 -0800
 @@ -0,0 +1,15 @@
 +// Semaphore patch: encodes synthetic frames through the encoder factory the
 +// peer connections use (backend selection, SimulcastEncoderAdapter and all),
@@ -372,9 +408,20 @@ diff -ruN a/include/livekit/video_encoder_probe.h b/include/livekit/video_encode
 +
 +EncoderProbeResult encode_probe(const EncoderProbeConfig& config);
 +}  // namespace livekit_ffi
-diff -ruN a/src/camera_capturer.cpp b/src/camera_capturer.cpp
---- a/src/camera_capturer.cpp
-+++ b/src/camera_capturer.cpp
+diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit/webrtc.h
+--- a/include/livekit/webrtc.h	2006-07-23 18:21:28.000000000 -0700
++++ b/include/livekit/webrtc.h	2026-12-07 19:13:15.997441769 -0800
+@@ -21,6 +21,7 @@
+ #include "api/media_stream_interface.h"
+ #include "api/rtp_receiver_interface.h"
+ #include "api/rtp_sender_interface.h"
++#include "livekit/diagnostics.h"
+ #include "livekit/helper.h"
+ #include "rtc_base/logging.h"
+ #include "rtc_base/physical_socket_server.h"
+diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_capturer.cpp
+--- a/src/camera_capturer.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/camera_capturer.cpp	2026-12-07 14:17:03.653295933 -0800
 @@ -0,0 +1,173 @@
 +/*
 + * Semaphore patch: see include/livekit/camera_capturer.h.
@@ -549,9 +596,9 @@ diff -ruN a/src/camera_capturer.cpp b/src/camera_capturer.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/camera_capturer.rs b/src/camera_capturer.rs
---- a/src/camera_capturer.rs
-+++ b/src/camera_capturer.rs
+diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_capturer.rs
+--- a/src/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/camera_capturer.rs	2026-12-07 14:17:03.653295933 -0800
 @@ -0,0 +1,57 @@
 +// Semaphore patch: libwebrtc's VideoCaptureModule (cameras). See include/livekit/camera_capturer.h.
 +// Licensed under the Apache License, Version 2.0, like the rest of this crate.
@@ -610,9 +657,9 @@ diff -ruN a/src/camera_capturer.rs b/src/camera_capturer.rs
 +}
 +
 +impl_thread_safety!(ffi::CameraCapturer, Send + Sync);
-diff -ruN a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
---- a/src/desktop_capturer.cpp
-+++ b/src/desktop_capturer.cpp
+diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
+--- a/src/desktop_capturer.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/desktop_capturer.cpp	2026-12-07 14:17:03.653295933 -0800
 @@ -33,10 +33,10 @@
  #ifdef _WIN64
    switch (options.source_type) {
@@ -637,9 +684,9 @@ diff -ruN a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
  #endif /* WEBRTC_USE_PIPEWIRE */
  
    // prefer_cursor_embedded indicate that the capturer should try to include the
-diff -ruN a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs
-+++ b/src/desktop_capturer.rs
+diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
+--- a/src/desktop_capturer.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/desktop_capturer.rs	2026-12-07 14:17:03.653295933 -0800
 @@ -38,6 +38,13 @@
          source_type: SourceType,
          include_cursor: bool,
@@ -664,9 +711,9 @@ diff -ruN a/src/desktop_capturer.rs b/src/desktop_capturer.rs
          fn start(self: Pin<&mut DesktopCapturer>, callback: Box<DesktopCapturerCallbackWrapper>);
  
          fn width(self: &DesktopFrame) -> i32;
-diff -ruN a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs
-+++ b/src/lib.rs
+diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/lib.rs	2026-12-07 14:21:27.487237753 -0800
 @@ -19,6 +19,8 @@
  pub mod audio_mixer;
  pub mod audio_resampler;
@@ -697,10 +744,10 @@ diff -ruN a/src/lib.rs b/src/lib.rs
  pub mod video_frame_buffer;
  pub mod video_track;
  pub mod webrtc;
-diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
---- a/src/mediafoundation/mediafoundation_common.cpp
-+++ b/src/mediafoundation/mediafoundation_common.cpp
-@@ -0,0 +1,959 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
+--- a/src/mediafoundation/mediafoundation_common.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-07 19:18:11.533315637 -0800
+@@ -0,0 +1,1002 @@
 +// Semaphore patch: see mediafoundation_common.h.
 +
 +#include "mediafoundation_common.h"
@@ -710,6 +757,7 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +#include <cstdio>
 +#include <cwchar>
 +#include <initializer_list>
++#include <iterator>
 +#include <mutex>
 +#include <utility>
 +#include <vector>
@@ -813,11 +861,16 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +/// Every H.264 encoder MFT of one kind. Hardware MFTs are filtered out of the
 +/// software list and software MFTs out of the hardware list: MFTEnumEx's
 +/// HARDWARE flag adds hardware MFTs to the software ones rather than replacing
-+/// them.
-+std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(bool hardware) {
++/// them. `failed` reports a failure to look at all (COM, MFStartup or
++/// MFTEnumEx), which is not evidence that the machine has no encoder.
++std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(
++    bool hardware, bool* failed = nullptr) {
 +  std::vector<Microsoft::WRL::ComPtr<IMFActivate>> result;
 +  ScopedCom com;
 +  if (!com.ok() || !EnsureStarted()) {
++    if (failed) {
++      *failed = true;
++    }
 +    RTC_LOG(LS_WARNING) << "Media Foundation: CoInitializeEx/MFStartup failed: "
 +                        << HresultText(com.result());
 +    return result;
@@ -835,6 +888,9 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +  const HRESULT hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, &input,
 +                               &output, &activates, &count);
 +  if (FAILED(hr)) {
++    if (failed) {
++      *failed = true;
++    }
 +    RTC_LOG(LS_WARNING) << "Media Foundation: MFTEnumEx failed: "
 +                        << HresultText(hr);
 +    return result;
@@ -851,10 +907,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +  return result;
 +}
 +
-+EnumeratedChoice EnumerateChoice() {
++EnumeratedChoice EnumerateChoice(bool* failed) {
 +  ScopedCom com;
 +  EnumeratedChoice choice;
-+  const auto hardware = Enumerate(true);
++  const auto hardware = Enumerate(true, failed);
 +  if (!hardware.empty()) {
 +    choice.available = true;
 +    choice.hardware = true;
@@ -862,7 +918,7 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +    return choice;
 +  }
 +
-+  auto software = Enumerate(false);
++  auto software = Enumerate(false, failed);
 +  if (software.empty()) {
 +    return choice;
 +  }
@@ -881,8 +937,20 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +  return choice;
 +}
 +
-+const EnumeratedChoice& EnumeratedCached() {
-+  static const EnumeratedChoice choice = EnumerateChoice();
++/// The enumeration, run once. A failure to look (COM, MFStartup, MFTEnumEx) is
++/// not evidence that no MFT exists, so only a completed enumeration is cached;
++/// a PeerConnectionFactory made before Media Foundation could be queried then
++/// still sees H.264 once it can.
++EnumeratedChoice EnumeratedCached() {
++  static std::mutex mutex;
++  static EnumeratedChoice choice;
++  static bool cached = false;
++  std::lock_guard<std::mutex> lock(mutex);
++  if (!cached) {
++    bool failed = false;
++    choice = EnumerateChoice(&failed);
++    cached = choice.available || !failed;
++  }
 +  return choice;
 +}
 +
@@ -1335,6 +1403,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +  return EnumeratedCached().available;
 +}
 +
++bool Exists() {
++  return EnumeratedCached().available;
++}
++
 +std::string EncoderName() {
 +  {
 +    std::lock_guard<std::mutex> lock(g_probe_mutex);
@@ -1353,6 +1425,24 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +                     Microsoft::WRL::ComPtr<IMFTransform>* transform,
 +                     std::string* name,
 +                     std::string* error) {
++  // Test seam (documented in docs/mediafoundation-hardware-test.md): a Windows
++  // CI runner has no hardware MFT, so this makes the hardware path fail on a
++  // machine that has one too, proving that the encoder falls back to Microsoft's
++  // software MFT and keeps sending H.264. Read on every call so a test can set
++  // and clear it.
++  if (hardware) {
++    // GetEnvironmentVariableW, not getenv: the test sets the variable with
++    // Rust's std::env::set_var, which updates the process environment and the
++    // CRT's copy is not guaranteed to see it.
++    wchar_t value[8] = {};
++    const DWORD length =
++        GetEnvironmentVariableW(L"SEMAPHORE_MF_FORCE_HW_FAIL", value,
++                                static_cast<DWORD>(std::size(value)));
++    if (length > 0 && value[0] != L'0') {
++      *error = "hardware path forced to fail by SEMAPHORE_MF_FORCE_HW_FAIL";
++      return false;
++    }
++  }
 +  ScopedCom com;
 +  if (!com.ok()) {
 +    *error = "CoInitializeEx failed: " + HresultText(com.result());
@@ -1660,10 +1750,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation
 +
 +}  // namespace mediafoundation
 +}  // namespace livekit_ffi
-diff -ruN a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
---- a/src/mediafoundation/mediafoundation_common.h
-+++ b/src/mediafoundation/mediafoundation_common.h
-@@ -0,0 +1,136 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
+--- a/src/mediafoundation/mediafoundation_common.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation/mediafoundation_common.h	2026-12-07 19:04:54.738062227 -0800
+@@ -0,0 +1,141 @@
 +// Semaphore patch: shared Media Foundation H.264 encoder plumbing (Windows
 +// only).
 +//
@@ -1744,6 +1834,11 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/m
 +/// otherwise what enumeration says.
 +bool Available();
 +
++/// Whether an H.264 encoder MFT exists, from the registry only: the probe is
++/// ignored, so a share that could not start a probe does not hide H.264 from
++/// the codec list. Activates nothing.
++bool Exists();
++
 +/// The encoder's friendly name for [`Available`], empty if none.
 +std::string EncoderName();
 +
@@ -1800,10 +1895,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/m
 +}  // namespace livekit_ffi
 +
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
-diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediafoundation/mediafoundation_encoder_factory.cpp
---- a/src/mediafoundation/mediafoundation_encoder_factory.cpp
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp
-@@ -0,0 +1,55 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediafoundation/mediafoundation_encoder_factory.cpp
+--- a/src/mediafoundation/mediafoundation_encoder_factory.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp	2026-12-07 19:04:58.151062519 -0800
+@@ -0,0 +1,62 @@
 +// Semaphore patch: see mediafoundation_encoder_factory.h.
 +
 +#include "mediafoundation_encoder_factory.h"
@@ -1847,7 +1942,14 @@ diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediaf
 +
 +std::vector<SdpVideoFormat>
 +MediaFoundationVideoEncoderFactory::GetSupportedFormats() const {
-+  if (!IsSupported()) {
++  // Advertise H.264 whenever an encoder MFT exists, checked from the registry
++  // only. A peer connection reads this list when it is made, so gating it on
++  // the share-start probe (or on one successful enumeration at construction)
++  // could leave H.264 out of the offer while the publish path, which asks
++  // again later, believes Media Foundation is available. Create() still
++  // requires a usable encoder (`IsSupported`), so an MFT the probe rejected is
++  // never activated to encode.
++  if (!livekit_ffi::mediafoundation::Exists()) {
 +    return {};
 +  }
 +  return supported_formats_;
@@ -1859,9 +1961,9 @@ diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediaf
 +}
 +
 +}  // namespace webrtc
-diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafoundation/mediafoundation_encoder_factory.h
---- a/src/mediafoundation/mediafoundation_encoder_factory.h
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.h
+diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafoundation/mediafoundation_encoder_factory.h
+--- a/src/mediafoundation/mediafoundation_encoder_factory.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation/mediafoundation_encoder_factory.h	2026-12-07 14:21:18.149423318 -0800
 @@ -0,0 +1,38 @@
 +// Semaphore patch: the Media Foundation H.264 encoder's factory (Windows only).
 +// See mediafoundation_common.h.
@@ -1901,10 +2003,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafou
 +}  // namespace webrtc
 +
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
-diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
---- a/src/mediafoundation/mediafoundation_h264_encoder.cpp
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp
-@@ -0,0 +1,1213 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
+--- a/src/mediafoundation/mediafoundation_h264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-07 19:22:44.837364374 -0800
+@@ -0,0 +1,1282 @@
 +// Semaphore patch: see mediafoundation_h264_encoder.h.
 +
 +#include "mediafoundation_h264_encoder.h"
@@ -1917,6 +2019,7 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoun
 +#include "api/video/video_codec_constants.h"
 +#include "api/video_codecs/scalability_mode.h"
 +#include "common_video/libyuv/include/webrtc_libyuv.h"
++#include "livekit/diagnostics.h"
 +#include "mediafoundation_common.h"
 +#include "modules/video_coding/include/video_error_codes.h"
 +#include "modules/video_coding/utility/simulcast_rate_allocator.h"
@@ -2118,19 +2221,40 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoun
 +
 +bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
 +                                                     std::string* error) {
-+  std::string name;
-+  if (!livekit_ffi::mediafoundation::ActivateEncoder(true, &transform_, &name,
-+                                                     error)) {
-+    const std::string hardware_error = *error;
-+    if (!livekit_ffi::mediafoundation::ActivateEncoder(false, &transform_,
-+                                                       &name, error)) {
-+      *error = hardware_error + "; " + *error;
-+      return false;
-+    }
-+    hardware_ = false;
-+  } else {
-+    hardware_ = true;
++  std::string hardware_error;
++  if (TryInitialize(true, codec, &hardware_error)) {
++    return true;
 +  }
++  // A GPU encoder that activates but then cannot be configured (D3D device
++  // manager, media types, CODECAPI) must not cost the share its H.264: the
++  // software MFT is still there, and libwebrtc would otherwise switch the
++  // sender to VP8 without renegotiating (the bug this fallback exists for).
++  livekit_ffi::EncoderDiagnostic(
++      "Media Foundation: hardware path failed (" + hardware_error +
++      "); falling back to the software MFT");
++  RTC_LOG(LS_WARNING) << "Media Foundation: hardware path failed: "
++                      << hardware_error
++                      << "; falling back to the software MFT";
++  ResetPipeline();
++  std::string software_error;
++  if (TryInitialize(false, codec, &software_error)) {
++    livekit_ffi::EncoderDiagnostic(
++        "Media Foundation: encoding with the software MFT");
++    return true;
++  }
++  *error = "hardware: " + hardware_error + "; software: " + software_error;
++  return false;
++}
++
++bool MediaFoundationH264Encoder::TryInitialize(bool want_hardware,
++                                               const VideoCodec& codec,
++                                               std::string* error) {
++  std::string name;
++  if (!livekit_ffi::mediafoundation::ActivateEncoder(want_hardware, &transform_,
++                                                     &name, error)) {
++    return false;
++  }
++  hardware_ = want_hardware;
 +  mft_name_ = name;
 +
 +  if (!livekit_ffi::mediafoundation::IsAsyncAndUnlock(transform_.Get(), &async_,
@@ -2280,13 +2404,43 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoun
 +  return true;
 +}
 +
++bool MediaFoundationH264Encoder::FallBackToSoftware(const std::string& reason,
++                                                    std::string* error) {
++  livekit_ffi::EncoderDiagnostic(
++      "Media Foundation: encode failed within the first frames (" + reason +
++      "); switching to the software MFT");
++  RTC_LOG(LS_WARNING) << "Media Foundation: encode failed within the first "
++                         "frames ("
++                      << reason << "); switching to the software MFT";
++  ResetPipeline();
++  std::string software_error;
++  if (!TryInitialize(false, codec_, &software_error)) {
++    *error = reason + "; software fallback failed: " + software_error;
++    livekit_ffi::EncoderDiagnostic(
++        "Media Foundation: software fallback failed: " + software_error);
++    RTC_LOG(LS_ERROR) << "Media Foundation: the software MFT also failed: "
++                      << software_error;
++    return false;
++  }
++  livekit_ffi::EncoderDiagnostic(
++      "Media Foundation: encoding with the software MFT");
++  // The new MFT starts from the media type's bitrate; the share had already
++  // moved to the current allocation.
++  if (configuration_.target_bps > 0) {
++    VideoBitrateAllocation allocation;
++    allocation.SetBitrate(0, 0, configuration_.target_bps);
++    SetRates(RateControlParameters(allocation, configuration_.max_frame_rate));
++  }
++  return true;
++}
++
 +int32_t MediaFoundationH264Encoder::RegisterEncodeCompleteCallback(
 +    EncodedImageCallback* callback) {
 +  encoded_image_callback_ = callback;
 +  return WEBRTC_VIDEO_CODEC_OK;
 +}
 +
-+int32_t MediaFoundationH264Encoder::Release() {
++void MediaFoundationH264Encoder::ResetPipeline() {
 +  if (transform_ && streaming_) {
 +    // An encoder (Microsoft's software one included, unless low-latency mode
 +    // was taken) may hold a few pictures back. Drain them before the types go
@@ -2334,7 +2488,11 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoun
 +  nv12_.clear();
 +  next_input_ = 0;
 +  output_buffer_size_ = 0;
++  encode_calls_ = 0;
++}
 +
++int32_t MediaFoundationH264Encoder::Release() {
++  ResetPipeline();
 +  if (com_should_uninitialize_ && GetCurrentThreadId() == com_thread_) {
 +    CoUninitialize();
 +  }
@@ -2388,23 +2546,36 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoun
 +    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
 +  }
 +
-+  std::string error;
-+  if (!SubmitFrame(input_frame, *frame_buffer, send_key_frame, &error)) {
-+    Failed(error);
-+    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
-+  }
++  // A hardware MFT that failed within the first frames of a share is replaced
++  // by the software one before libwebrtc gives up on H.264 and switches the
++  // sender to VP8 behind the SFU's back. One retry, and only for hardware.
++  // No output after an input is normal: the MFT may hold the picture for a
++  // later frame, or ask for more input first. Encode() then returns OK with no
++  // EncodedImage; the next call (or the flush in Release) takes it.
++  constexpr uint32_t kFallbackEncodeCalls = 30;
++  ++encode_calls_;
++  const bool can_fall_back =
++      hardware_ && encode_calls_ <= kFallbackEncodeCalls;
++  const auto attempt = [&](bool keyframe, std::string* error) {
++    if (!SubmitFrame(input_frame, *frame_buffer, keyframe, error)) {
++      return false;
++    }
++    return async_ ? PumpAsyncForOutput(error) : ProcessOutputs(error);
++  };
 +
-+  if (async_) {
-+    // No output after an input is normal: the MFT may hold the picture for a
-+    // later frame, or ask for more input first. Encode() then returns OK with
-+    // no EncodedImage; the next call (or the flush in Release) takes it.
-+    if (!PumpAsyncForOutput(&error)) {
++  std::string error;
++  if (!attempt(send_key_frame, &error)) {
++    std::string fallback_error;
++    if (!can_fall_back || !FallBackToSoftware(error, &fallback_error)) {
++      Failed(fallback_error.empty() ? error : fallback_error);
++      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
++    }
++    // The software MFT has no sequence yet: its first picture must be an IDR.
++    error.clear();
++    if (!attempt(/*keyframe=*/true, &error)) {
 +      Failed(error);
 +      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
 +    }
-+  } else if (!ProcessOutputs(&error)) {
-+    Failed(error);
-+    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
 +  }
 +  return WEBRTC_VIDEO_CODEC_OK;
 +}
@@ -3118,10 +3289,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoun
 +}
 +
 +}  // namespace webrtc
-diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
---- a/src/mediafoundation/mediafoundation_h264_encoder.h
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.h
-@@ -0,0 +1,161 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
+--- a/src/mediafoundation/mediafoundation_h264_encoder.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-07 19:12:42.240457381 -0800
+@@ -0,0 +1,171 @@
 +// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
 +//
 +// One IMFTransform encodes one simulcast layer; the SimulcastEncoderAdapter
@@ -3209,6 +3380,14 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafounda
 +  std::string MftDescription() const;
 +
 +  bool InitializeTransform(const VideoCodec& codec, std::string* error);
++  /// Sets the whole pipeline up with one kind of MFT. A hardware failure
++  /// leaves nothing behind for the software attempt that follows.
++  bool TryInitialize(bool hardware, const VideoCodec& codec, std::string* error);
++  /// Hardware failed in InitEncode or within the first frames of Encode:
++  /// tears the pipeline down and starts the software MFT in its place.
++  bool FallBackToSoftware(const std::string& reason, std::string* error);
++  /// Drops the transform, devices and buffers, keeping COM and `codec_`.
++  void ResetPipeline();
 +  bool SubmitFrame(const webrtc::VideoFrame& frame,
 +                   const webrtc::I420BufferInterface& buffer,
 +                   bool keyframe,
@@ -3255,6 +3434,8 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafounda
 +  // sequence, not a continuation of whatever the MFT encoded before.
 +  bool first_sample_ = true;
 +
++  /// Encode calls since InitEncode, for the first-frames fallback.
++  uint32_t encode_calls_ = 0;
 +  bool async_ = false;
 +  bool d3d_ = false;
 +  bool hardware_ = false;
@@ -3283,10 +3464,10 @@ diff -ruN a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafounda
 +}  // namespace webrtc
 +
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
-diff -ruN a/src/mediafoundation.cpp b/src/mediafoundation.cpp
---- a/src/mediafoundation.cpp
-+++ b/src/mediafoundation.cpp
-@@ -0,0 +1,58 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundation.cpp
+--- a/src/mediafoundation.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation.cpp	2026-12-07 19:11:10.506743154 -0800
+@@ -0,0 +1,62 @@
 +// Semaphore patch: the cxx side of src/mediafoundation.rs.
 +
 +#include "livekit/mediafoundation.h"
@@ -3320,6 +3501,10 @@ diff -ruN a/src/mediafoundation.cpp b/src/mediafoundation.cpp
 +  return mediafoundation::Available();
 +}
 +
++bool mediafoundation_exists() {
++  return mediafoundation::Exists();
++}
++
 +rust::String mediafoundation_encoder() {
 +  return rust::String(mediafoundation::EncoderName());
 +}
@@ -3345,10 +3530,10 @@ diff -ruN a/src/mediafoundation.cpp b/src/mediafoundation.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/mediafoundation.rs b/src/mediafoundation.rs
---- a/src/mediafoundation.rs
-+++ b/src/mediafoundation.rs
-@@ -0,0 +1,59 @@
+diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundation.rs
+--- a/src/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/mediafoundation.rs	2026-12-07 19:11:10.506789263 -0800
+@@ -0,0 +1,63 @@
 +// Semaphore patch: the Media Foundation H.264 encoder on Windows, probed only
 +// when asked.
 +//
@@ -3386,6 +3571,10 @@ diff -ruN a/src/mediafoundation.rs b/src/mediafoundation.rs
 +        /// probe, the probe's result after it. Activates nothing.
 +        fn mediafoundation_available() -> bool;
 +
++        /// Whether an H.264 encoder MFT exists, from the registry only: the
++        /// probe is ignored and nothing is activated.
++        fn mediafoundation_exists() -> bool;
++
 +        /// The encoder's friendly name, empty if none.
 +        fn mediafoundation_encoder() -> String;
 +
@@ -3408,9 +3597,9 @@ diff -ruN a/src/mediafoundation.rs b/src/mediafoundation.rs
 +        fn mediafoundation_last_error() -> String;
 +    }
 +}
-diff -ruN a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
---- a/src/openh264/openh264_encoder.cpp
-+++ b/src/openh264/openh264_encoder.cpp
+diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
+--- a/src/openh264/openh264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/openh264_encoder.cpp	2026-12-07 14:17:03.734287908 -0800
 @@ -0,0 +1,361 @@
 +// Semaphore patch: see openh264_encoder.h. Adapted from libwebrtc's
 +// modules/video_coding/codecs/h264/h264_encoder_impl.cc (BSD licence), with
@@ -3773,9 +3962,9 @@ diff -ruN a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cp
 +}
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
---- a/src/openh264/openh264_encoder.h
-+++ b/src/openh264/openh264_encoder.h
+diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
+--- a/src/openh264/openh264_encoder.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/openh264_encoder.h	2026-12-07 14:17:03.737287908 -0800
 @@ -0,0 +1,36 @@
 +// Semaphore patch: an H.264 Constrained Baseline encoder over Cisco's OpenH264
 +// binary, loaded at runtime (openh264_library.h).
@@ -3813,9 +4002,9 @@ diff -ruN a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
 +webrtc::SdpVideoFormat OpenH264Format();
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
---- a/src/openh264/openh264_library.cpp
-+++ b/src/openh264/openh264_library.cpp
+diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
+--- a/src/openh264/openh264_library.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/openh264_library.cpp	2026-12-07 14:17:03.742287908 -0800
 @@ -0,0 +1,140 @@
 +// Semaphore patch: see openh264_library.h.
 +
@@ -3957,9 +4146,9 @@ diff -ruN a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cp
 +}
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
---- a/src/openh264/openh264_library.h
-+++ b/src/openh264/openh264_library.h
+diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
+--- a/src/openh264/openh264_library.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/openh264_library.h	2026-12-07 14:17:03.742287908 -0800
 @@ -0,0 +1,35 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime by full path.
 +//
@@ -3996,9 +4185,9 @@ diff -ruN a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
 +const OpenH264Api* LoadedOpenH264();
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
---- a/src/openh264/wels/LICENSE
-+++ b/src/openh264/wels/LICENSE
+diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
+--- a/src/openh264/wels/LICENSE	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/wels/LICENSE	2026-12-07 14:17:03.742287908 -0800
 @@ -0,0 +1,23 @@
 +Copyright (c) 2013, Cisco Systems
 +All rights reserved.
@@ -4024,9 +4213,9 @@ diff -ruN a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
 +(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 +SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \ No newline at end of file
-diff -ruN a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
---- a/src/openh264/wels/codec_api.h
-+++ b/src/openh264/wels/codec_api.h
+diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
+--- a/src/openh264/wels/codec_api.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/wels/codec_api.h	2026-12-07 14:17:03.743732481 -0800
 @@ -0,0 +1,592 @@
 +/*!
 + *@page License
@@ -4620,9 +4809,9 @@ diff -ruN a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
 +#endif
 +
 +#endif//WELS_VIDEO_CODEC_SVC_API_H__
-diff -ruN a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
---- a/src/openh264/wels/codec_app_def.h
-+++ b/src/openh264/wels/codec_app_def.h
+diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
+--- a/src/openh264/wels/codec_app_def.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/wels/codec_app_def.h	2026-12-07 14:17:03.743732481 -0800
 @@ -0,0 +1,820 @@
 +/*!
 + * \copy
@@ -5444,9 +5633,9 @@ diff -ruN a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.
 +} SVuiSarInfo, *PVuiSarInfo;
 +
 +#endif//WELS_VIDEO_CODEC_APPLICATION_DEFINITION_H__
-diff -ruN a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
---- a/src/openh264/wels/codec_def.h
-+++ b/src/openh264/wels/codec_def.h
+diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
+--- a/src/openh264/wels/codec_def.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/wels/codec_def.h	2026-12-07 14:17:03.743732481 -0800
 @@ -0,0 +1,216 @@
 +/*!
 + * \copy
@@ -5664,9 +5853,9 @@ diff -ruN a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
 +};
 +
 +#endif//WELS_VIDEO_CODEC_DEFINITION_H__
-diff -ruN a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
---- a/src/openh264/wels/codec_ver.h
-+++ b/src/openh264/wels/codec_ver.h
+diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
+--- a/src/openh264/wels/codec_ver.h	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264/wels/codec_ver.h	2026-12-07 14:17:03.744287908 -0800
 @@ -0,0 +1,15 @@
 +//The current file is auto-generated by script: generate_codec_ver.sh
 +#ifndef CODEC_VER_H
@@ -5683,9 +5872,9 @@ diff -ruN a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
 +#define OPENH264_RESERVED (2610)
 +
 +#endif  // CODEC_VER_H
-diff -ruN a/src/openh264.cpp b/src/openh264.cpp
---- a/src/openh264.cpp
-+++ b/src/openh264.cpp
+diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
+--- a/src/openh264.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264.cpp	2026-12-07 14:17:03.734287908 -0800
 @@ -0,0 +1,20 @@
 +// Semaphore patch: the cxx side of src/openh264.rs.
 +
@@ -5707,9 +5896,9 @@ diff -ruN a/src/openh264.cpp b/src/openh264.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/openh264.rs b/src/openh264.rs
---- a/src/openh264.rs
-+++ b/src/openh264.rs
+diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
+--- a/src/openh264.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/openh264.rs	2026-12-07 14:17:03.734287908 -0800
 @@ -0,0 +1,19 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. While one is
 +// loaded, the software encoder backend also produces H264 Constrained
@@ -5730,9 +5919,9 @@ diff -ruN a/src/openh264.rs b/src/openh264.rs
 +        fn openh264_version() -> String;
 +    }
 +}
-diff -ruN a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
---- a/src/vaapi/h264_encoder_impl.cpp
-+++ b/src/vaapi/h264_encoder_impl.cpp
+diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
+--- a/src/vaapi/h264_encoder_impl.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-07 14:17:03.767287910 -0800
 @@ -135,11 +135,11 @@
    configuration_.max_bps = codec_.maxBitrate * 1000;
  
@@ -5750,9 +5939,9 @@ diff -ruN a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
      auto va_profile = GetVAProfile();
      if (va_profile == VAProfileNone) {
        RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "
-diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
---- a/src/vaapi/vaapi_display_drm.cpp
-+++ b/src/vaapi/vaapi_display_drm.cpp
+diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
+--- a/src/vaapi/vaapi_display_drm.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-07 14:17:03.769287911 -0800
 @@ -1,10 +1,17 @@
  #include "vaapi_display_drm.h"
  
@@ -6226,9 +6415,9 @@ diff -ruN a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
      return false;
    }
    return true;
-diff -ruN a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
---- a/src/vaapi/vaapi_display_drm.h
-+++ b/src/vaapi/vaapi_display_drm.h
+diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
+--- a/src/vaapi/vaapi_display_drm.h	2006-07-23 18:21:28.000000000 -0700
++++ b/src/vaapi/vaapi_display_drm.h	2026-12-07 14:17:03.769287911 -0800
 @@ -4,8 +4,52 @@
  #include <stdio.h>
  #include <va/va.h>
@@ -6292,9 +6481,9 @@ diff -ruN a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
    bool Open();
  
    // Check if the VAAPI display is open
-diff -ruN a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
---- a/src/vaapi/vaapi_encoder_factory.cpp
-+++ b/src/vaapi/vaapi_encoder_factory.cpp
+diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
+--- a/src/vaapi/vaapi_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 14:17:03.769287911 -0800
 @@ -2,7 +2,6 @@
  
  #include <memory>
@@ -6386,9 +6575,9 @@ diff -ruN a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factor
  }
  
  }  // namespace webrtc
-diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
---- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
+diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 14:17:03.770287911 -0800
 @@ -37,10 +37,14 @@
  
  #define BITSTREAM_ALLOCATE_STEPPING 4096
@@ -6467,9 +6656,9 @@ diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_enco
    int prevPicOrderCntMsb, prevPicOrderCntLsb;
    int PicOrderCntMsb, TopFieldOrderCnt;
  
-diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
---- a/src/vaapi/vaapi_h264_encoder_wrapper.h
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.h
+diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2006-07-23 18:21:28.000000000 -0700
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 14:17:03.770287911 -0800
 @@ -79,6 +79,11 @@
    int current_frame_type;
    uint64_t current_frame_encoding;
@@ -6482,9 +6671,9 @@ diff -ruN a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encode
    uint64_t current_idr_display;
  
    uint8_t* encoded_buffer;
-diff -ruN a/src/vaapi.cpp b/src/vaapi.cpp
---- a/src/vaapi.cpp
-+++ b/src/vaapi.cpp
+diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
+--- a/src/vaapi.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/vaapi.cpp	2026-12-07 14:17:03.767287910 -0800
 @@ -0,0 +1,96 @@
 +// Semaphore patch: the cxx side of src/vaapi.rs.
 +
@@ -6582,9 +6771,9 @@ diff -ruN a/src/vaapi.cpp b/src/vaapi.cpp
 +#endif
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/vaapi.rs b/src/vaapi.rs
---- a/src/vaapi.rs
-+++ b/src/vaapi.rs
+diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
+--- a/src/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/vaapi.rs	2026-12-07 14:17:03.767287910 -0800
 @@ -0,0 +1,60 @@
 +// Semaphore patch: the VA-API H.264 encoder (src/vaapi), probed only when asked.
 +// The encoder factory lists no VA-API format until `vaapi_probe` has found a
@@ -6646,11 +6835,32 @@ diff -ruN a/src/vaapi.rs b/src/vaapi.rs
 +        ) -> VaapiGuess;
 +    }
 +}
-diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
---- a/src/video_encoder_factory.cpp
-+++ b/src/video_encoder_factory.cpp
-@@ -41,14 +41,12 @@
+diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
+--- a/src/video_encoder_factory.cpp	2006-07-23 18:21:28.000000000 -0700
++++ b/src/video_encoder_factory.cpp	2026-12-07 19:07:26.749075216 -0800
+@@ -21,7 +21,9 @@
+ #include <cctype>
+ #include <cstdlib>
+ #include <deque>
++#include <mutex>
+ #include <optional>
++#include <string>
+ #include <string_view>
+ #include <utility>
+ 
+@@ -31,6 +33,7 @@
+ #include "api/video_codecs/video_encoder.h"
+ #include "api/video_codecs/video_encoder_factory_template.h"
+ #include "livekit/encoded_video_frame_buffer.h"
++#include "livekit/diagnostics.h"
+ #include "livekit/objc_video_factory.h"
+ #include "livekit/passthrough_video_encoder.h"
+ #include "livekit/webrtc.h"
+@@ -39,16 +42,15 @@
+ #include "modules/video_coding/include/video_error_codes.h"
+ #include "rtc_base/logging.h"
  #include "rtc_base/synchronization/mutex.h"
++#include "rtc_base/time_utils.h"
  #include "rust/cxx.h"
  
 -#if defined(RTC_USE_LIBAOM_AV1_ENCODER)
@@ -6669,43 +6879,167 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  
  #ifdef WEBRTC_ANDROID
  #include "livekit/android.h"
-@@ -66,6 +64,10 @@
+@@ -59,6 +61,7 @@
+ #endif
+ 
+ #if defined(USE_VAAPI_VIDEO_CODEC)
++#include "vaapi/vaapi_display_drm.h"
+ #include "vaapi/vaapi_encoder_factory.h"
+ #endif
+ 
+@@ -66,6 +69,11 @@
  #include "jetson/jetson_encoder_factory.h"
  #endif
  
 +#if defined(WEBRTC_WIN)
++#include "mediafoundation/mediafoundation_common.h"
 +#include "mediafoundation/mediafoundation_encoder_factory.h"
 +#endif
 +
  namespace livekit_ffi {
  
  namespace {
-@@ -221,6 +223,24 @@
+@@ -73,6 +81,61 @@
+ constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
+ constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
+ 
++// Semaphore patch: the encoder diagnostic ring (see livekit/diagnostics.h).
++// Bounded so a long call cannot grow it; the oldest lines go first.
++constexpr size_t kMaxDiagnostics = 512;
++std::mutex g_diagnostics_mutex;
++std::deque<std::string> g_diagnostics;
++
++/// A format as "H264(profile-level-id=42e01f;packetization-mode=1;...)".
++std::string DescribeFormat(const webrtc::SdpVideoFormat& format) {
++  if (format.parameters.empty()) {
++    return format.name;
++  }
++  std::string text = format.name + "(";
++  bool first = true;
++  for (const auto& parameter : format.parameters) {
++    if (!first) {
++      text += ";";
++    }
++    first = false;
++    text += parameter.first + "=" + parameter.second;
++  }
++  return text + ")";
++}
++
++std::string DescribeFormats(
++    const std::vector<webrtc::SdpVideoFormat>& formats) {
++  if (formats.empty()) {
++    return "none";
++  }
++  std::string text;
++  for (const auto& format : formats) {
++    if (!text.empty()) {
++      text += ", ";
++    }
++    text += DescribeFormat(format);
++  }
++  return text;
++}
++
++/// One diagnostic line never contains a newline: a probe report is several.
++std::string OneLine(std::string text) {
++  for (char& c : text) {
++    if (c == '\n' || c == '\r') {
++      c = ' ';
++    }
++  }
++  return text;
++}
++
++/// Semaphore patch: one line per backend considered, what it listed and why.
++void RecordBackend(const char* name, bool listed, const std::string& why) {
++  EncoderDiagnostic(std::string("encoder backend ") + name + ": " +
++                    (listed ? "listed" : "not listed") +
++                    (why.empty() ? "" : " (" + OneLine(why) + ")"));
++}
++
+ enum class PreferredHwEncoder {
+   kNvenc,
+   kVaapi,
+@@ -221,6 +284,46 @@
    factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
  }
  
 +// Semaphore patch: the Windows H.264 encoder. Registered as the generic
 +// "hardware" backend: Media Foundation wraps NVENC, AMF and Quick Sync the same
 +// way, and Microsoft's software MFT is the fallback when no GPU encoder is
-+// installed. Nothing is activated here; the factory only enumerates.
++// installed. Registered whenever the encoder is compiled in, not only when an
++// MFT enumerates right now: the backend list is fixed when the
++// PeerConnectionFactory is made, and the formats it lists must follow the
++// machine afterwards (GetSupportedFormats asks MFTEnumEx). Nothing is
++// activated here.
 +void AddMediaFoundationFactory(
 +    std::vector<VideoEncoderBackendFactory>& factories) {
 +#if defined(WEBRTC_WIN)
-+  if (webrtc::MediaFoundationVideoEncoderFactory::IsSupported()) {
-+    AddBackendFactory(
-+        factories,
-+        VideoEncoderBackend::Hardware,
-+        std::make_unique<webrtc::MediaFoundationVideoEncoderFactory>());
++  AddBackendFactory(
++      factories,
++      VideoEncoderBackend::Hardware,
++      std::make_unique<webrtc::MediaFoundationVideoEncoderFactory>());
++
++  const auto enumerated = livekit_ffi::mediafoundation::Enumerated();
++  const auto probe = livekit_ffi::mediafoundation::ProbeState();
++  std::string why;
++  if (enumerated.available) {
++    why = std::string("MFT \"") + enumerated.name + "\" (" +
++          (enumerated.hardware ? "hardware" : "software") +
++          ", registry only: nothing activated)";
++  } else {
++    why = "no H.264 encoder MFT in the registry";
 +  }
++  if (probe.probed) {
++    why += probe.available
++               ? std::string("; probe used ") +
++                     (probe.hardware ? "hardware \"" : "software \"") +
++                     probe.encoder + "\""
++               : std::string("; probe found none: ") + probe.report;
++  }
++  RecordBackend("Media Foundation", enumerated.available, why);
 +#else
 +  (void)factories;
++  RecordBackend("Media Foundation", false, "Windows only");
 +#endif
 +}
 +
  void AddJetsonFactory(
      std::vector<VideoEncoderBackendFactory>& factories) {
  #if defined(USE_JETSON_VIDEO_CODEC)
-@@ -267,19 +287,12 @@
+@@ -229,8 +332,10 @@
+         factories,
+         VideoEncoderBackend::Hardware,
+         std::make_unique<webrtc::JetsonVideoEncoderFactory>());
++    RecordBackend("Jetson", true, "NVIDIA Jetson MMAPI");
+     return;
+   }
++  RecordBackend("Jetson", false, "no MMAPI encoder on this Jetson");
+ #else
+   (void)factories;
+ #endif
+@@ -245,9 +350,11 @@
+         factories,
+         VideoEncoderBackend::Nvenc,
+         std::make_unique<webrtc::NvidiaVideoEncoderFactory>());
++    RecordBackend("NVENC", true, "libnvidia-encode and an NVIDIA GPU");
+     return;
+   }
+ 
++  RecordBackend("NVENC", false, "no usable NVENC encoder (driver or GPU)");
+   if (preferred) {
+     RTC_LOG(LS_WARNING)
+         << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC "
+@@ -255,6 +362,7 @@
+   }
+ #else
+   (void)factories;
++  RecordBackend("NVENC", false, "not compiled into this build");
+   if (preferred) {
+     RTC_LOG(LS_WARNING)
+         << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC support "
+@@ -267,21 +375,31 @@
      std::vector<VideoEncoderBackendFactory>& factories,
      bool preferred) {
  #if defined(USE_VAAPI_VIDEO_CODEC)
@@ -6721,17 +7055,35 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
 -    RTC_LOG(LS_WARNING)
 -        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
 -           "is unavailable; falling back to other encoders.";
--  }
 +  // Semaphore patch: added without probing, so a call's start never opens a
 +  // VA display. The factory lists nothing until `ProbeVaapi` (a screen
 +  // share's start) finds an encoder.
 +  (void)preferred;
 +  AddBackendFactory(factories, VideoEncoderBackend::Vaapi,
 +                    std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
++  const auto formats = factories.back().factory->GetSupportedFormats();
++  std::string reason;
++  const bool likely = livekit_ffi::VaapiLikely(&reason);
++  const auto probe = livekit_ffi::VaapiProbeState();
++  std::string why = formats.empty()
++                        ? std::string("no usable render node: ") + reason
++                        : DescribeFormats(formats);
++  if (probe.state != livekit_ffi::VaapiState::kNotProbed) {
++    why += std::string("; probe ") +
++           (probe.state == livekit_ffi::VaapiState::kAvailable
++                ? "found " + probe.device
++                : "found none: " + probe.report);
++  } else if (!likely) {
++    why += "; files only, nothing opened";
+   }
++  RecordBackend("VA-API", !formats.empty(), why);
  #else
    (void)factories;
++  RecordBackend("VA-API", false, "not compiled into this build");
    if (preferred) {
-@@ -292,15 +305,69 @@
+     RTC_LOG(LS_WARNING)
+         << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI support "
+@@ -292,15 +410,88 @@
  
  }  // namespace
  
@@ -6744,6 +7096,25 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
 -    webrtc::LibaomAv1EncoderTemplateAdapter,
 -#endif
 -    webrtc::LibvpxVp9EncoderTemplateAdapter>;
++// Semaphore patch: the app's encoder diagnostics (see livekit/diagnostics.h).
++void EncoderDiagnostic(const std::string& line) {
++  std::lock_guard<std::mutex> lock(g_diagnostics_mutex);
++  if (g_diagnostics.size() >= kMaxDiagnostics) {
++    g_diagnostics.pop_front();
++  }
++  g_diagnostics.push_back(line);
++}
++
++rust::Vec<rust::String> take_encoder_diagnostics() {
++  std::lock_guard<std::mutex> lock(g_diagnostics_mutex);
++  rust::Vec<rust::String> lines;
++  for (const auto& line : g_diagnostics) {
++    lines.push_back(rust::String(line));
++  }
++  g_diagnostics.clear();
++  return lines;
++}
++
 +// Semaphore patch: the software backend, see the include above. VP8 from libvpx, and H264 from
 +// the runtime OpenH264 while a library is loaded (it lists nothing otherwise).
 +using Vp8Factory =
@@ -6810,7 +7181,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  
  rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
    rust::Vec<VideoEncoderBackend> backends;
-@@ -342,6 +409,14 @@
+@@ -342,6 +533,14 @@
    }
  #endif
  
@@ -6825,7 +7196,19 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    if (has_hardware_backend && !hardware_backend_listed) {
      backends.push_back(VideoEncoderBackend::Hardware);
    }
-@@ -370,6 +445,7 @@
+@@ -360,6 +559,7 @@
+       factories_,
+       VideoEncoderBackend::VideoToolbox,
+       livekit_ffi::CreateObjCVideoEncoderFactory());
++  RecordBackend("VideoToolbox", true, "always available on macOS");
+ #endif
+ 
+ #ifdef WEBRTC_ANDROID
+@@ -367,9 +567,11 @@
+       factories_,
+       VideoEncoderBackend::Hardware,
+       CreateAndroidVideoEncoderFactory());
++  RecordBackend("Android hardware", true, "MediaCodec");
  #endif
  
    AddJetsonFactory(factories_);
@@ -6833,7 +7216,26 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  
    const PreferredHwEncoderConfig preferred_hw_encoder =
        GetPreferredHwEncoderConfig();
-@@ -390,9 +466,14 @@
+@@ -380,6 +582,18 @@
+     AddNvencFactory(factories_, preferred_hw_encoder.explicitly_set);
+     AddVaapiFactory(factories_, false);
+   }
++
++  // Semaphore patch: the software backend, and then everything this factory
++  // will advertise, with full fmtp. The app writes these to its voice log, so
++  // a real machine's negotiation is explainable without another round trip.
++  const auto software = Factory().GetSupportedFormats();
++  RecordBackend("software", true,
++                DescribeFormats(software) +
++                    (OpenH264EncoderFactory().GetSupportedFormats().empty()
++                         ? std::string("; Cisco OpenH264 not loaded")
++                         : std::string("; Cisco OpenH264 loaded")));
++  EncoderDiagnostic("encoder factory formats: " +
++                    DescribeFormats(GetSupportedFormats()));
+ }
+ 
+ std::vector<webrtc::SdpVideoFormat>
+@@ -390,9 +604,14 @@
      if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
        continue;
      }
@@ -6851,7 +7253,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -655,8 +736,17 @@
+@@ -655,8 +874,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -6871,7 +7273,7 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
      }
    }
  
-@@ -674,6 +764,34 @@
+@@ -674,6 +902,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -6906,7 +7308,204 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -828,8 +946,16 @@
+@@ -712,8 +968,9 @@
+ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
+                                   private webrtc::EncodedImageCallback {
+  public:
+-  explicit VideoEncoderWrapper(std::unique_ptr<webrtc::VideoEncoder> encoder)
+-      : encoder_(std::move(encoder)) {}
++  explicit VideoEncoderWrapper(std::unique_ptr<webrtc::VideoEncoder> encoder,
++                               webrtc::SdpVideoFormat format)
++      : format_(std::move(format)), encoder_(std::move(encoder)) {}
+ 
+   ~VideoEncoderWrapper() override { Release(); }
+ 
+@@ -724,7 +981,28 @@
+ 
+   int InitEncode(const webrtc::VideoCodec* codec_settings,
+                  const Settings& settings) override {
+-    return encoder_->InitEncode(codec_settings, settings);
++    const int result = encoder_->InitEncode(codec_settings, settings);
++    if (codec_settings) {
++      EncoderDiagnostic(Name() + ": InitEncode " +
++                        DescribeInit(*codec_settings));
++    }
++    if (result == WEBRTC_VIDEO_CODEC_OK) {
++      const EncoderInfo info = encoder_->GetEncoderInfo();
++      EncoderDiagnostic(Name() + ": created " + info.implementation_name +
++                        (info.is_hardware_accelerated ? " (hardware)"
++                                                      : " (software)"));
++      initialized_ = true;
++    } else {
++      EncoderDiagnostic(Name() + ": InitEncode failed, code " +
++                        std::to_string(result));
++    }
++    frames_in_ = 0;
++    frames_out_ = 0;
++    keyframes_ = 0;
++    dropped_ = 0;
++    bytes_out_ = 0;
++    last_report_ms_ = webrtc::TimeMillis();
++    return result;
+   }
+ 
+   int32_t RegisterEncodeCompleteCallback(
+@@ -737,6 +1015,10 @@
+     // Release and unregister the backend before clearing local state.
+     // The backend holds only a non-owning pointer to this wrapper.
+     const int32_t result = encoder_->Release();
++    if (initialized_) {
++      EncoderDiagnostic(Name() + ": Release");
++      initialized_ = false;
++    }
+     encoder_->RegisterEncodeCompleteCallback(nullptr);
+     callback_ = nullptr;
+     webrtc::MutexLock lock(&timestamps_mutex_);
+@@ -766,10 +1048,22 @@
+         timestamps_.pop_front();
+       }
+     }
+-    return encoder_->Encode(frame, frame_types);
++    ++frames_in_;
++    if (frame_types && !frame_types->empty() &&
++        (*frame_types)[0] == webrtc::VideoFrameType::kVideoFrameKey) {
++      EncoderDiagnostic(Name() + ": keyframe requested");
++    }
++    const int32_t result = encoder_->Encode(frame, frame_types);
++    if (result != WEBRTC_VIDEO_CODEC_OK) {
++      EncoderDiagnostic(Name() + ": Encode failed, code " +
++                        std::to_string(result));
++    }
++    MaybeReport();
++    return result;
+   }
+ 
+   void SetRates(const RateControlParameters& parameters) override {
++    target_bps_ = parameters.bitrate.get_sum_bps();
+     encoder_->SetRates(parameters);
+   }
+ 
+@@ -803,20 +1097,119 @@
+         output.SetPresentationTimestamp(it->second);
+       }
+     }
++    ++frames_out_;
++    bytes_out_ += image.size();
++    if (image._frameType == webrtc::VideoFrameType::kVideoFrameKey) {
++      ++keyframes_;
++      std::string line = Name() + ": keyframe " +
++                         std::to_string(image._encodedWidth) + "x" +
++                         std::to_string(image._encodedHeight);
++      if (EqualsIgnoreAsciiCase(format_.name, "H264")) {
++        line += std::string(" SPS ") +
++                (HasAnnexBNal(image.data(), image.size(), 7) ? "yes" : "no") +
++                " PPS " +
++                (HasAnnexBNal(image.data(), image.size(), 8) ? "yes" : "no");
++      }
++      EncoderDiagnostic(line);
++    }
+     return callback_->OnEncodedImage(output, codec_specific_info);
+   }
+ 
+   void OnFrameDropped(uint32_t rtp_timestamp, int spatial_id,
+                       bool is_end_of_temporal_unit) override {
++    ++dropped_;
+     callback_->OnFrameDropped(rtp_timestamp, spatial_id,
+                               is_end_of_temporal_unit);
+   }
+ 
++  std::string Name() const { return "encoder " + format_.name; }
++
++  static std::string LayerText(int width,
++                               int height,
++                               float fps,
++                               int kbps) {
++    return std::to_string(width) + "x" + std::to_string(height) + "@" +
++           std::to_string(static_cast<int>(fps + 0.5f)) + " " +
++           std::to_string(kbps) + "kbps";
++  }
++
++  std::string DescribeInit(const webrtc::VideoCodec& codec) const {
++    std::string line;
++    auto profile = format_.parameters.find("profile-level-id");
++    if (profile != format_.parameters.end()) {
++      line += "profile " + profile->second + " ";
++    }
++    const int layers =
++        std::max(1, static_cast<int>(codec.numberOfSimulcastStreams));
++    line += std::to_string(layers) + (layers == 1 ? " layer " : " layers ");
++    if (codec.numberOfSimulcastStreams == 0) {
++      line += LayerText(codec.width, codec.height, codec.maxFramerate,
++                        codec.startBitrate);
++    } else {
++      for (int i = 0; i < codec.numberOfSimulcastStreams; ++i) {
++        const auto& stream = codec.simulcastStream[i];
++        if (i > 0) {
++          line += "; ";
++        }
++        line += LayerText(stream.width, stream.height, stream.maxFramerate,
++                          stream.maxBitrate);
++      }
++    }
++    return line;
++  }
++
++  static bool HasAnnexBNal(const uint8_t* data, size_t size, uint8_t type) {
++    for (size_t i = 0; i + 3 < size; ++i) {
++      if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 &&
++          (data[i + 3] & 0x1f) == type) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  /// One line every 10 s: frames in and out, keyframes, target and actual
++  /// bitrate. Bounded because it only runs when a frame is encoded.
++  void MaybeReport() {
++    constexpr int64_t kIntervalMs = 10000;
++    const int64_t now = webrtc::TimeMillis();
++    if (now - last_report_ms_ < kIntervalMs) {
++      return;
++    }
++    const double seconds = static_cast<double>(now - last_report_ms_) / 1000.0;
++    const double actual_kbps =
++        seconds > 0 ? bytes_out_ * 8.0 / 1000.0 / seconds : 0;
++    EncoderDiagnostic(
++        Name() + ": 10s frames in=" + std::to_string(frames_in_) +
++        " out=" + std::to_string(frames_out_) +
++        " keyframes=" + std::to_string(keyframes_) +
++        " dropped=" + std::to_string(dropped_) +
++        " target_bps=" + std::to_string(target_bps_) +
++        " actual_kbps=" +
++        std::to_string(static_cast<int>(actual_kbps + 0.5)));
++    frames_in_ = 0;
++    frames_out_ = 0;
++    keyframes_ = 0;
++    dropped_ = 0;
++    bytes_out_ = 0;
++    last_report_ms_ = now;
++  }
++
++  webrtc::SdpVideoFormat format_;
+   // Non-owning downstream callback registered by WebRTC.
+   webrtc::EncodedImageCallback* callback_ = nullptr;
+   webrtc::Mutex timestamps_mutex_;
+   std::deque<std::pair<uint32_t, webrtc::Timestamp>> timestamps_;
+   static constexpr size_t kMaxTimestampEntries = 300;
++  // Semaphore patch: what the 10 s diagnostic line reports.
++  bool initialized_ = false;
++  uint64_t frames_in_ = 0;
++  uint64_t frames_out_ = 0;
++  uint64_t keyframes_ = 0;
++  uint64_t dropped_ = 0;
++  uint64_t bytes_out_ = 0;
++  uint64_t target_bps_ = 0;
++  int64_t last_report_ms_ = 0;
+   // Destroy the backend before the state its callbacks can access.
+   std::unique_ptr<webrtc::VideoEncoder> encoder_;
+ };
+@@ -828,12 +1221,21 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -6924,9 +7523,15 @@ diff -ruN a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
    }
  
    if (encoder && BackendFromFormat(format) != VideoEncoderBackend::PreEncoded) {
-diff -ruN a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
---- a/src/video_encoder_probe.cpp
-+++ b/src/video_encoder_probe.cpp
+-    encoder = std::make_unique<VideoEncoderWrapper>(std::move(encoder));
++    encoder =
++        std::make_unique<VideoEncoderWrapper>(std::move(encoder), format);
+   }
+ 
+   return encoder;
+diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
+--- a/src/video_encoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
++++ b/src/video_encoder_probe.cpp	2026-12-07 14:17:03.776287911 -0800
 @@ -0,0 +1,282 @@
 +// Semaphore patch: see src/video_encoder_probe.rs.
 +
@@ -7210,9 +7815,9 @@ diff -ruN a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
 +}
 +
 +}  // namespace livekit_ffi
-diff -ruN a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
---- a/src/video_encoder_probe.rs
-+++ b/src/video_encoder_probe.rs
+diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
+--- a/src/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
++++ b/src/video_encoder_probe.rs	2026-12-07 14:17:03.776287911 -0800
 @@ -0,0 +1,62 @@
 +// Semaphore patch: encodes synthetic frames through the same encoder factory
 +// the peer connections use, and returns every encoded frame. Tests check the
@@ -7276,3 +7881,17 @@ diff -ruN a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
 +        fn encode_probe(config: &EncoderProbeConfig) -> Result<EncoderProbeResult>;
 +    }
 +}
+diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
+--- a/src/webrtc.rs	2006-07-23 18:21:28.000000000 -0700
++++ b/src/webrtc.rs	2026-12-07 19:13:15.997639375 -0800
+@@ -74,6 +74,10 @@
+         fn create_random_uuid() -> String;
+         fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;
+         fn new_log_sink(fnc: fn(String, LoggingSeverity)) -> UniquePtr<LogSink>;
++
++        // Semaphore patch: encoder diagnostics recorded since the last call,
++        // one line each (see include/livekit/diagnostics.h).
++        fn take_encoder_diagnostics() -> Vec<String>;
+     }
+ }
+ 

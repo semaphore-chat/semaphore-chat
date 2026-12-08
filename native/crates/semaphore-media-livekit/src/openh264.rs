@@ -237,12 +237,17 @@ pub fn probe_hardware() {
                 let probe = vaapi::probe();
                 if probe.available {
                     log::info!(
+                        target: "voice",
                         "VA-API encodes H.264 on {} ({})",
                         probe.device,
                         probe.vendor
                     );
                 } else {
-                    log::info!("VA-API: no H.264 encoder\n{}", probe.report.trim_end());
+                    log::info!(
+                        target: "voice",
+                        "VA-API: no H.264 encoder\n{}",
+                        probe.report.trim_end()
+                    );
                 }
             }
         }
@@ -251,9 +256,13 @@ pub fn probe_hardware() {
             if nvenc::compiled_in() && !nvenc::state().probed {
                 let probe = nvenc::probe();
                 if probe.available {
-                    log::info!("NVENC encodes H.264 on {}", probe.device);
+                    log::info!(target: "voice", "NVENC encodes H.264 on {}", probe.device);
                 } else {
-                    log::info!("NVENC: no H.264 encoder\n{}", probe.report.trim_end());
+                    log::info!(
+                        target: "voice",
+                        "NVENC: no H.264 encoder\n{}",
+                        probe.report.trim_end()
+                    );
                 }
             }
         }
@@ -274,6 +283,7 @@ pub fn probe_hardware() {
         let probe = mediafoundation::probe();
         if probe.available {
             log::info!(
+                target: "voice",
                 "Media Foundation encodes H.264 with {} ({})",
                 probe.encoder,
                 if probe.hardware {
@@ -284,6 +294,7 @@ pub fn probe_hardware() {
             );
         } else {
             log::info!(
+                target: "voice",
                 "Media Foundation: no H.264 encoder\n{}",
                 probe.report.trim_end()
             );

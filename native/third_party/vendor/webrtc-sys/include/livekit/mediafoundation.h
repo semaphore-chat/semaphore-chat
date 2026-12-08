@@ -17,6 +17,10 @@ bool mediafoundation_compiled_in();
 /// share-start probe, what the probe found after it. No MFT is activated.
 bool mediafoundation_available();
 
+/// Whether an H.264 encoder MFT exists, from the registry only (the probe is
+/// ignored). Activates nothing.
+bool mediafoundation_exists();
+
 /// The encoder's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
 rust::String mediafoundation_encoder();
 

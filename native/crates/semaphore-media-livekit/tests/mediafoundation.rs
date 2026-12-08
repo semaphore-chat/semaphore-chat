@@ -20,6 +20,7 @@ use semaphore_media_livekit::openh264;
 
 mod common;
 use common::h264::{Run, check_layer, layer};
+use common::negotiate;
 
 /// The activation counter and the probe cache are process-wide, and the test
 /// harness runs tests in parallel: one test observes them at a time.
@@ -29,14 +30,14 @@ fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// libwebrtc's RTC_LOG lines, for a failing encoder. The crate's sink forwards
-/// every message at `debug` (it drops the original severity), so the encoder's
-/// own LS_ERROR lines only reach this logger if debug is enabled for it.
+/// libwebrtc's RTC_LOG lines and the voice log, for a failing encoder. Warnings
+/// and errors go to the `voice` target and information about this crate too.
 struct StderrLog;
 
 impl log::Log for StderrLog {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.target().starts_with("libwebrtc")
+            || metadata.target() == "voice"
             || (metadata.target().starts_with("livekit") && metadata.level() <= log::Level::Info)
     }
     fn log(&self, record: &log::Record) {
@@ -88,8 +89,161 @@ fn factory_creation_activates_no_mft() {
     );
     assert_eq!(
         codecs.contains(&VideoCodec::H264),
-        mediafoundation::available(),
-        "{codecs:?}"
+        mediafoundation::exists(),
+        "the codec list follows the MFT registry, not the probe: {codecs:?}"
+    );
+}
+
+/// The whole publish path a screen share takes, negotiated for real: the
+/// factory the app builds, H.264 Constrained Baseline preferred with the VP8
+/// backup after it, an offer, an answer, frames, and the codec the sender's
+/// own stats report. A connection that offers H.264 but whose encoder fails
+/// ends here as VP8, because libwebrtc switches to the next codec.
+#[test]
+fn h264_is_offered_and_negotiated_as_h264() {
+    let _serial = serial();
+    let probe = mediafoundation::probe();
+    if !probe.available {
+        eprintln!(
+            "SKIPPED: no usable Media Foundation H.264 encoder\n{}",
+            probe.report
+        );
+        return;
+    }
+    eprintln!(
+        "Media Foundation on {} ({}):\n{}",
+        probe.encoder,
+        if probe.hardware {
+            "hardware"
+        } else {
+            "software"
+        },
+        probe.report
+    );
+
+    // The same factory path the app's PeerConnectionFactory takes.
+    let factory = PeerConnectionFactory::default();
+    let codecs = factory.video_encoder_codecs(VideoEncoderBackend::Auto);
+    assert!(codecs.contains(&VideoCodec::H264), "{codecs:?}");
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime");
+    let negotiated = runtime
+        .block_on(negotiate::offer_and_loopback("h264", Some("vp8")))
+        .expect("a loopback screen-share publish");
+
+    let (payload_type, codec) =
+        negotiate::first_video_codec(&negotiated.offer).expect("a video codec in the offer");
+    assert!(
+        codec.starts_with("H264/90000"),
+        "the offer's first video codec is {codec}:\n{}",
+        negotiated.offer
+    );
+    let fmtp = negotiate::video_fmtp(&negotiated.offer, payload_type).expect("H.264 fmtp");
+    assert!(
+        fmtp.contains("profile-level-id=42e01f"),
+        "H.264 fmtp {fmtp}"
+    );
+    assert!(fmtp.contains("packetization-mode=1"), "H.264 fmtp {fmtp}");
+    assert!(
+        negotiate::video_codecs(&negotiated.offer)
+            .iter()
+            .any(|(_, codec)| codec.starts_with("VP8/90000")),
+        "no VP8 backup in the offer:\n{}",
+        negotiated.offer
+    );
+
+    // What the sender actually did, not just what it offered.
+    assert!(
+        negotiated.frames_encoded > 0,
+        "the sender encoded no frame (codec {:?}, encoder {:?})",
+        negotiated.codec,
+        negotiated.encoder
+    );
+    assert_eq!(
+        negotiated.codec.as_deref(),
+        Some("video/H264"),
+        "the sender encoded {:?} with {:?}:\n{}",
+        negotiated.codec,
+        negotiated.encoder,
+        negotiated.offer
+    );
+    let encoder = negotiated.encoder.clone().unwrap_or_default();
+    assert!(
+        encoder.contains("Media Foundation"),
+        "the encoder was {encoder:?}, not Media Foundation"
+    );
+}
+
+/// The in-encoder fallback: with the hardware path forced to fail (the seam a
+/// Windows CI runner without a GPU needs), InitEncode starts Microsoft's
+/// software MFT instead, and the sender still negotiates and encodes H.264.
+/// Without that fallback libwebrtc switches the sender to the VP8 backup while
+/// the publication keeps saying H.264, which is the reported bug.
+#[test]
+fn forced_hardware_failure_still_encodes_h264_with_the_software_mft() {
+    let _serial = serial();
+    // Test-only, read by ActivateEncoder: see docs/mediafoundation-hardware-test.md.
+    // SAFETY: the serial lock keeps every Media Foundation test out of this
+    // process window, and the guard clears it before another test runs.
+    unsafe { std::env::set_var("SEMAPHORE_MF_FORCE_HW_FAIL", "1") };
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            unsafe { std::env::remove_var("SEMAPHORE_MF_FORCE_HW_FAIL") };
+        }
+    }
+    let _clear = Clear;
+
+    if !mediafoundation::exists() {
+        eprintln!(
+            "SKIPPED: no H.264 encoder MFT here (an N edition without the Media Feature Pack)"
+        );
+        return;
+    }
+    // Whatever an earlier test recorded is not this one's. The probe is not
+    // run here on purpose: it is cached process-wide, and forcing the hardware
+    // failure during it would make a later SEMAPHORE_MF_HARDWARE_REQUIRED run
+    // see software-only. Create() before the probe uses the registry.
+    let _ = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
+
+    let _factory = PeerConnectionFactory::default();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime");
+    let negotiated = runtime
+        .block_on(negotiate::offer_and_loopback("h264", Some("vp8")))
+        .expect("a loopback screen-share publish");
+    assert_eq!(
+        negotiated.codec.as_deref(),
+        Some("video/H264"),
+        "the forced hardware failure ended in {:?} with {:?}:\n{}",
+        negotiated.codec,
+        negotiated.encoder,
+        negotiated.offer
+    );
+    assert!(
+        negotiated.frames_encoded > 0,
+        "no frame was encoded (codec {:?}, encoder {:?})",
+        negotiated.codec,
+        negotiated.encoder
+    );
+
+    let lines = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("SEMAPHORE_MF_FORCE_HW_FAIL")),
+        "the forced failure is not in the diagnostics: {lines:#?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("encoding with the software MFT")),
+        "no software fallback was recorded: {lines:#?}"
     );
 }
 

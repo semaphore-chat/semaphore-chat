@@ -256,9 +256,9 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --release -p semaphore-media-livekit --test mediafoundation -- --nocapture 2>&1 | tee mf.log
-          grep -q 'test result: ok. 4 passed' mf.log \
-            || { echo "::error title=Media Foundation::expected 4 Media Foundation tests to pass"; exit 1; }
-          # A skipped encode test would still say "4 passed"; demand that the MFT actually encoded.
+          grep -q 'test result: ok. 6 passed' mf.log \
+            || { echo "::error title=Media Foundation::expected 6 Media Foundation tests to pass"; exit 1; }
+          # A skipped encode test would still say "6 passed"; demand that the MFT actually encoded.
           grep -q 'Media Foundation on ' mf.log \
             || { echo "::error title=Media Foundation::no encoder MFT on the runner, so nothing was encoded"; exit 1; }
       # Runs the D3D11 video surface on whatever the hosted runner has. At best that's WARP, which is

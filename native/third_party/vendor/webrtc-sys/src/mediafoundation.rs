@@ -35,6 +35,10 @@ pub mod ffi {
         /// probe, the probe's result after it. Activates nothing.
         fn mediafoundation_available() -> bool;
 
+        /// Whether an H.264 encoder MFT exists, from the registry only: the
+        /// probe is ignored and nothing is activated.
+        fn mediafoundation_exists() -> bool;
+
         /// The encoder's friendly name, empty if none.
         fn mediafoundation_encoder() -> String;
 

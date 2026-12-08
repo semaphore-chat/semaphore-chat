@@ -74,6 +74,10 @@ pub mod ffi {
         fn create_random_uuid() -> String;
         fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;
         fn new_log_sink(fnc: fn(String, LoggingSeverity)) -> UniquePtr<LogSink>;
+
+        // Semaphore patch: encoder diagnostics recorded since the last call,
+        // one line each (see include/livekit/diagnostics.h).
+        fn take_encoder_diagnostics() -> Vec<String>;
     }
 }
 

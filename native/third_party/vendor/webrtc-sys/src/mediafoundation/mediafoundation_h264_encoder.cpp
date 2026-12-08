@@ -10,6 +10,7 @@
 #include "api/video/video_codec_constants.h"
 #include "api/video_codecs/scalability_mode.h"
 #include "common_video/libyuv/include/webrtc_libyuv.h"
+#include "livekit/diagnostics.h"
 #include "mediafoundation_common.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "modules/video_coding/utility/simulcast_rate_allocator.h"
@@ -211,19 +212,40 @@ int32_t MediaFoundationH264Encoder::InitEncode(
 
 bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
                                                      std::string* error) {
-  std::string name;
-  if (!livekit_ffi::mediafoundation::ActivateEncoder(true, &transform_, &name,
-                                                     error)) {
-    const std::string hardware_error = *error;
-    if (!livekit_ffi::mediafoundation::ActivateEncoder(false, &transform_,
-                                                       &name, error)) {
-      *error = hardware_error + "; " + *error;
-      return false;
-    }
-    hardware_ = false;
-  } else {
-    hardware_ = true;
+  std::string hardware_error;
+  if (TryInitialize(true, codec, &hardware_error)) {
+    return true;
   }
+  // A GPU encoder that activates but then cannot be configured (D3D device
+  // manager, media types, CODECAPI) must not cost the share its H.264: the
+  // software MFT is still there, and libwebrtc would otherwise switch the
+  // sender to VP8 without renegotiating (the bug this fallback exists for).
+  livekit_ffi::EncoderDiagnostic(
+      "Media Foundation: hardware path failed (" + hardware_error +
+      "); falling back to the software MFT");
+  RTC_LOG(LS_WARNING) << "Media Foundation: hardware path failed: "
+                      << hardware_error
+                      << "; falling back to the software MFT";
+  ResetPipeline();
+  std::string software_error;
+  if (TryInitialize(false, codec, &software_error)) {
+    livekit_ffi::EncoderDiagnostic(
+        "Media Foundation: encoding with the software MFT");
+    return true;
+  }
+  *error = "hardware: " + hardware_error + "; software: " + software_error;
+  return false;
+}
+
+bool MediaFoundationH264Encoder::TryInitialize(bool want_hardware,
+                                               const VideoCodec& codec,
+                                               std::string* error) {
+  std::string name;
+  if (!livekit_ffi::mediafoundation::ActivateEncoder(want_hardware, &transform_,
+                                                     &name, error)) {
+    return false;
+  }
+  hardware_ = want_hardware;
   mft_name_ = name;
 
   if (!livekit_ffi::mediafoundation::IsAsyncAndUnlock(transform_.Get(), &async_,
@@ -373,13 +395,43 @@ bool MediaFoundationH264Encoder::InitializeTransform(const VideoCodec& codec,
   return true;
 }
 
+bool MediaFoundationH264Encoder::FallBackToSoftware(const std::string& reason,
+                                                    std::string* error) {
+  livekit_ffi::EncoderDiagnostic(
+      "Media Foundation: encode failed within the first frames (" + reason +
+      "); switching to the software MFT");
+  RTC_LOG(LS_WARNING) << "Media Foundation: encode failed within the first "
+                         "frames ("
+                      << reason << "); switching to the software MFT";
+  ResetPipeline();
+  std::string software_error;
+  if (!TryInitialize(false, codec_, &software_error)) {
+    *error = reason + "; software fallback failed: " + software_error;
+    livekit_ffi::EncoderDiagnostic(
+        "Media Foundation: software fallback failed: " + software_error);
+    RTC_LOG(LS_ERROR) << "Media Foundation: the software MFT also failed: "
+                      << software_error;
+    return false;
+  }
+  livekit_ffi::EncoderDiagnostic(
+      "Media Foundation: encoding with the software MFT");
+  // The new MFT starts from the media type's bitrate; the share had already
+  // moved to the current allocation.
+  if (configuration_.target_bps > 0) {
+    VideoBitrateAllocation allocation;
+    allocation.SetBitrate(0, 0, configuration_.target_bps);
+    SetRates(RateControlParameters(allocation, configuration_.max_frame_rate));
+  }
+  return true;
+}
+
 int32_t MediaFoundationH264Encoder::RegisterEncodeCompleteCallback(
     EncodedImageCallback* callback) {
   encoded_image_callback_ = callback;
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
-int32_t MediaFoundationH264Encoder::Release() {
+void MediaFoundationH264Encoder::ResetPipeline() {
   if (transform_ && streaming_) {
     // An encoder (Microsoft's software one included, unless low-latency mode
     // was taken) may hold a few pictures back. Drain them before the types go
@@ -427,7 +479,11 @@ int32_t MediaFoundationH264Encoder::Release() {
   nv12_.clear();
   next_input_ = 0;
   output_buffer_size_ = 0;
+  encode_calls_ = 0;
+}
 
+int32_t MediaFoundationH264Encoder::Release() {
+  ResetPipeline();
   if (com_should_uninitialize_ && GetCurrentThreadId() == com_thread_) {
     CoUninitialize();
   }
@@ -481,23 +537,36 @@ int32_t MediaFoundationH264Encoder::Encode(
     return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
   }
 
-  std::string error;
-  if (!SubmitFrame(input_frame, *frame_buffer, send_key_frame, &error)) {
-    Failed(error);
-    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
-  }
+  // A hardware MFT that failed within the first frames of a share is replaced
+  // by the software one before libwebrtc gives up on H.264 and switches the
+  // sender to VP8 behind the SFU's back. One retry, and only for hardware.
+  // No output after an input is normal: the MFT may hold the picture for a
+  // later frame, or ask for more input first. Encode() then returns OK with no
+  // EncodedImage; the next call (or the flush in Release) takes it.
+  constexpr uint32_t kFallbackEncodeCalls = 30;
+  ++encode_calls_;
+  const bool can_fall_back =
+      hardware_ && encode_calls_ <= kFallbackEncodeCalls;
+  const auto attempt = [&](bool keyframe, std::string* error) {
+    if (!SubmitFrame(input_frame, *frame_buffer, keyframe, error)) {
+      return false;
+    }
+    return async_ ? PumpAsyncForOutput(error) : ProcessOutputs(error);
+  };
 
-  if (async_) {
-    // No output after an input is normal: the MFT may hold the picture for a
-    // later frame, or ask for more input first. Encode() then returns OK with
-    // no EncodedImage; the next call (or the flush in Release) takes it.
-    if (!PumpAsyncForOutput(&error)) {
+  std::string error;
+  if (!attempt(send_key_frame, &error)) {
+    std::string fallback_error;
+    if (!can_fall_back || !FallBackToSoftware(error, &fallback_error)) {
+      Failed(fallback_error.empty() ? error : fallback_error);
+      return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+    }
+    // The software MFT has no sequence yet: its first picture must be an IDR.
+    error.clear();
+    if (!attempt(/*keyframe=*/true, &error)) {
       Failed(error);
       return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
     }
-  } else if (!ProcessOutputs(&error)) {
-    Failed(error);
-    return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
   }
   return WEBRTC_VIDEO_CODEC_OK;
 }

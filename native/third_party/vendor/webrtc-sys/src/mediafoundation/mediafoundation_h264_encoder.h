@@ -85,6 +85,14 @@ class MediaFoundationH264Encoder : public VideoEncoder {
   std::string MftDescription() const;
 
   bool InitializeTransform(const VideoCodec& codec, std::string* error);
+  /// Sets the whole pipeline up with one kind of MFT. A hardware failure
+  /// leaves nothing behind for the software attempt that follows.
+  bool TryInitialize(bool hardware, const VideoCodec& codec, std::string* error);
+  /// Hardware failed in InitEncode or within the first frames of Encode:
+  /// tears the pipeline down and starts the software MFT in its place.
+  bool FallBackToSoftware(const std::string& reason, std::string* error);
+  /// Drops the transform, devices and buffers, keeping COM and `codec_`.
+  void ResetPipeline();
   bool SubmitFrame(const webrtc::VideoFrame& frame,
                    const webrtc::I420BufferInterface& buffer,
                    bool keyframe,
@@ -131,6 +139,8 @@ class MediaFoundationH264Encoder : public VideoEncoder {
   // sequence, not a continuation of whatever the MFT encoded before.
   bool first_sample_ = true;
 
+  /// Encode calls since InitEncode, for the first-frames fallback.
+  uint32_t encode_calls_ = 0;
   bool async_ = false;
   bool d3d_ = false;
   bool hardware_ = false;

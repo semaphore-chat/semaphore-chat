@@ -24,6 +24,12 @@ pub fn available() -> bool {
     sys_mf::mediafoundation_available()
 }
 
+/// Whether an H.264 encoder MFT exists, from the registry only: the probe is
+/// ignored and nothing is activated. This is what the codec list follows.
+pub fn exists() -> bool {
+    sys_mf::mediafoundation_exists()
+}
+
 /// The encoder's friendly name ("NVIDIA H.264 Encoder MFT"), empty if none.
 pub fn encoder() -> String {
     sys_mf::mediafoundation_encoder()

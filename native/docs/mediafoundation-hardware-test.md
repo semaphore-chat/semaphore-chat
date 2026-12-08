@@ -24,7 +24,7 @@ The CI step is:
 cargo test --locked --release -p semaphore-media-livekit --test mediafoundation
 ```
 
-and it must print `test result: ok. 4 passed`. A machine without any H.264 MFT (an N edition
+and it must print `test result: ok. 6 passed`. A machine without any H.264 MFT (an N edition
 without the Media Feature Pack) skips the encode test and says so; every other check still runs.
 
 ## On a real GPU
@@ -52,6 +52,34 @@ appeared, and the stream is Annex B with POC/frame_num that wrap correctly past 
 The probe's `hardware` flag is about the MFT selected for the 1280x720 probe. A hybrid laptop may
 register several; if the encoder ends up on a different MFT than the one the probe chose, look at
 `mediafoundation::state().report` (the test prints it with `--nocapture`).
+
+## Logs from a real session
+
+A packaged Windows build writes `%APPDATA%\semaphorechat\semaphore\data\logs\semaphore.log`
+and `voice.log`. `voice.log` gets the encoder diagnostics at info **whatever `SEMAPHORE_LOG` is
+set to** (development builds default to warn; the voice target bypasses that for these lines), so
+a share can be explained from the files alone. The lines to read, in order:
+
+- `encoder backend ...: listed/not listed (...)` and `encoder factory formats: ...`: what each
+  backend saw when the `PeerConnectionFactory` was made, and the final codec list with its fmtp.
+- `Media Foundation encodes H.264 with ...` or `Media Foundation: no H.264 encoder`: the
+  share-start probe, with the MFT's name and whether it is hardware or software.
+- `screen share: own_encoder=... needed=... pc_had_h264=... -> H264/Vp8`: the codec decision and
+  its inputs.
+- `screen share: source=... at ... fps ... layers=...`: what was captured and requested.
+- `encoder H264: InitEncode ...`, `encoder H264: created ... (hardware|software)`, and
+  `encoder H264: keyframe ... SPS yes PPS yes`: the encoder's lifecycle and keyframes.
+- `Media Foundation: hardware path failed (...); falling back to the software MFT`: a GPU MFT
+  failed while the share kept H.264. `software fallback failed` means both failed; the share
+  then ends as VP8 (the error is also in `semaphore.log`).
+- `libwebrtc: Failed to initialize H264 encoder.` and `libwebrtc: RequestEncoderSwitch.`: libwebrtc
+  gave up on H.264 and switched the sender to the next codec. If these appear, the diagnostics
+  just above say why.
+- `encoder H264: 10s frames in=... out=... keyframes=... target_bps=... actual_kbps=...`: one
+  line per layer per 10 s while sharing.
+
+`SEMAPHORE_MF_FORCE_HW_FAIL=1` (test-only) makes the hardware path fail. The Windows CI test uses
+it to prove that the software MFT keeps the share in H.264; don't set it for a real session.
 
 ## What only a real GPU can prove
 

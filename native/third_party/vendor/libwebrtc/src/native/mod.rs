@@ -25,6 +25,8 @@ pub mod camera_capturer;
 pub mod data_channel;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop_capturer;
+// Semaphore patch: the encoder diagnostics' drained lines.
+pub mod diagnostics;
 pub mod frame_cryptor;
 pub mod ice_candidate;
 pub mod media_stream;

@@ -31,6 +31,10 @@ bool mediafoundation_available() {
   return mediafoundation::Available();
 }
 
+bool mediafoundation_exists() {
+  return mediafoundation::Exists();
+}
+
 rust::String mediafoundation_encoder() {
   return rust::String(mediafoundation::EncoderName());
 }

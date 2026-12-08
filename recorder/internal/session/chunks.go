@@ -57,7 +57,12 @@ type chunkSink struct {
 	epochSync string
 	haveEpoch bool
 	started   bool
+	// Chunks reported to the backend, for the periodic info line.
+	reported int
 }
+
+// reportedChunks is how many chunks this session has reported so far.
+func (s *chunkSink) reportedChunks() int { return s.reported }
 
 func newChunkSink(store Store, spec control.Spec, dir string, log *slog.Logger) *chunkSink {
 	return &chunkSink{store: store, spec: spec, dir: dir, log: log, chunks: map[int]openChunk{}}
@@ -202,6 +207,7 @@ func (s *chunkSink) flush() {
 			return
 		}
 		s.pending = s.pending[1:]
+		s.reported++
 		metrics.Chunks.Inc()
 		metrics.DroppedFrames.Add(float64(pc.droppedFrames))
 		metrics.LayerGapFrames.Add(float64(pc.gapFrames))

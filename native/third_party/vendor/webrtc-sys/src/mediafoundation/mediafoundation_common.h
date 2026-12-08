@@ -78,6 +78,11 @@ EnumeratedChoice Enumerated();
 /// otherwise what enumeration says.
 bool Available();
 
+/// Whether an H.264 encoder MFT exists, from the registry only: the probe is
+/// ignored, so a share that could not start a probe does not hide H.264 from
+/// the codec list. Activates nothing.
+bool Exists();
+
 /// The encoder's friendly name for [`Available`], empty if none.
 std::string EncoderName();
 

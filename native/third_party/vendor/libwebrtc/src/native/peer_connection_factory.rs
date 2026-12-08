@@ -36,12 +36,33 @@ lazy_static! {
     static ref LOG_SINK: Mutex<Option<UniquePtr<sys_rtc::ffi::LogSink>>> = Default::default();
 }
 
+/// Semaphore patch: libwebrtc's severity now reaches the app's logger. Warnings
+/// and errors go to the voice log at their own level (a failed H.264 encoder is
+/// a warning there, followed by "RequestEncoderSwitch", which is an INFO line
+/// and is kept for that reason). Everything else stays a debug line.
+fn log_webrtc(message: &str, severity: sys_rtc::ffi::LoggingSeverity) {
+    let msg = message
+        .strip_suffix("\r\n")
+        .or(message.strip_suffix('\n'))
+        .unwrap_or(message);
+    let encoder_switch = msg.contains("RequestEncoderSwitch")
+        || msg.contains("Encoder failed but")
+        || msg.contains("Failed to switch encoder");
+    match severity {
+        sys_rtc::ffi::LoggingSeverity::Error => log::error!(target: "voice", "libwebrtc: {msg}"),
+        sys_rtc::ffi::LoggingSeverity::Warning => log::warn!(target: "voice", "libwebrtc: {msg}"),
+        sys_rtc::ffi::LoggingSeverity::Info if encoder_switch => {
+            log::info!(target: "voice", "libwebrtc: {msg}")
+        }
+        _ => log::debug!(target: "libwebrtc", "{msg}"),
+    }
+}
+
 fn ensure_log_sink() {
     let mut log_sink = LOG_SINK.lock();
     if log_sink.is_none() {
-        *log_sink = Some(sys_rtc::ffi::new_log_sink(|msg, _| {
-            let msg = msg.strip_suffix("\r\n").or(msg.strip_suffix('\n')).unwrap_or(&msg);
-            log::debug!(target: "libwebrtc", "{}", msg);
+        *log_sink = Some(sys_rtc::ffi::new_log_sink(|msg, severity| {
+            log_webrtc(&msg, severity);
         }));
     }
 }

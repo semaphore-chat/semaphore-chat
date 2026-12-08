@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <initializer_list>
+#include <iterator>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -110,11 +111,16 @@ bool IsMicrosoftSoftwareEncoder(IMFActivate* activate) {
 /// Every H.264 encoder MFT of one kind. Hardware MFTs are filtered out of the
 /// software list and software MFTs out of the hardware list: MFTEnumEx's
 /// HARDWARE flag adds hardware MFTs to the software ones rather than replacing
-/// them.
-std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(bool hardware) {
+/// them. `failed` reports a failure to look at all (COM, MFStartup or
+/// MFTEnumEx), which is not evidence that the machine has no encoder.
+std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(
+    bool hardware, bool* failed = nullptr) {
   std::vector<Microsoft::WRL::ComPtr<IMFActivate>> result;
   ScopedCom com;
   if (!com.ok() || !EnsureStarted()) {
+    if (failed) {
+      *failed = true;
+    }
     RTC_LOG(LS_WARNING) << "Media Foundation: CoInitializeEx/MFStartup failed: "
                         << HresultText(com.result());
     return result;
@@ -132,6 +138,9 @@ std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(bool hardware) {
   const HRESULT hr = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, &input,
                                &output, &activates, &count);
   if (FAILED(hr)) {
+    if (failed) {
+      *failed = true;
+    }
     RTC_LOG(LS_WARNING) << "Media Foundation: MFTEnumEx failed: "
                         << HresultText(hr);
     return result;
@@ -148,10 +157,10 @@ std::vector<Microsoft::WRL::ComPtr<IMFActivate>> Enumerate(bool hardware) {
   return result;
 }
 
-EnumeratedChoice EnumerateChoice() {
+EnumeratedChoice EnumerateChoice(bool* failed) {
   ScopedCom com;
   EnumeratedChoice choice;
-  const auto hardware = Enumerate(true);
+  const auto hardware = Enumerate(true, failed);
   if (!hardware.empty()) {
     choice.available = true;
     choice.hardware = true;
@@ -159,7 +168,7 @@ EnumeratedChoice EnumerateChoice() {
     return choice;
   }
 
-  auto software = Enumerate(false);
+  auto software = Enumerate(false, failed);
   if (software.empty()) {
     return choice;
   }
@@ -178,8 +187,20 @@ EnumeratedChoice EnumerateChoice() {
   return choice;
 }
 
-const EnumeratedChoice& EnumeratedCached() {
-  static const EnumeratedChoice choice = EnumerateChoice();
+/// The enumeration, run once. A failure to look (COM, MFStartup, MFTEnumEx) is
+/// not evidence that no MFT exists, so only a completed enumeration is cached;
+/// a PeerConnectionFactory made before Media Foundation could be queried then
+/// still sees H.264 once it can.
+EnumeratedChoice EnumeratedCached() {
+  static std::mutex mutex;
+  static EnumeratedChoice choice;
+  static bool cached = false;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!cached) {
+    bool failed = false;
+    choice = EnumerateChoice(&failed);
+    cached = choice.available || !failed;
+  }
   return choice;
 }
 
@@ -632,6 +653,10 @@ bool Available() {
   return EnumeratedCached().available;
 }
 
+bool Exists() {
+  return EnumeratedCached().available;
+}
+
 std::string EncoderName() {
   {
     std::lock_guard<std::mutex> lock(g_probe_mutex);
@@ -650,6 +675,24 @@ bool ActivateEncoder(bool hardware,
                      Microsoft::WRL::ComPtr<IMFTransform>* transform,
                      std::string* name,
                      std::string* error) {
+  // Test seam (documented in docs/mediafoundation-hardware-test.md): a Windows
+  // CI runner has no hardware MFT, so this makes the hardware path fail on a
+  // machine that has one too, proving that the encoder falls back to Microsoft's
+  // software MFT and keeps sending H.264. Read on every call so a test can set
+  // and clear it.
+  if (hardware) {
+    // GetEnvironmentVariableW, not getenv: the test sets the variable with
+    // Rust's std::env::set_var, which updates the process environment and the
+    // CRT's copy is not guaranteed to see it.
+    wchar_t value[8] = {};
+    const DWORD length =
+        GetEnvironmentVariableW(L"SEMAPHORE_MF_FORCE_HW_FAIL", value,
+                                static_cast<DWORD>(std::size(value)));
+    if (length > 0 && value[0] != L'0') {
+      *error = "hardware path forced to fail by SEMAPHORE_MF_FORCE_HW_FAIL";
+      return false;
+    }
+  }
   ScopedCom com;
   if (!com.ok()) {
     *error = "CoInitializeEx failed: " + HresultText(com.result());

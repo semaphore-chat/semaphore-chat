@@ -41,7 +41,14 @@ std::unique_ptr<VideoEncoder> MediaFoundationVideoEncoderFactory::Create(
 
 std::vector<SdpVideoFormat>
 MediaFoundationVideoEncoderFactory::GetSupportedFormats() const {
-  if (!IsSupported()) {
+  // Advertise H.264 whenever an encoder MFT exists, checked from the registry
+  // only. A peer connection reads this list when it is made, so gating it on
+  // the share-start probe (or on one successful enumeration at construction)
+  // could leave H.264 out of the offer while the publish path, which asks
+  // again later, believes Media Foundation is available. Create() still
+  // requires a usable encoder (`IsSupported`), so an MFT the probe rejected is
+  // never activated to encode.
+  if (!livekit_ffi::mediafoundation::Exists()) {
     return {};
   }
   return supported_formats_;
