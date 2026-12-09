@@ -472,7 +472,7 @@ impl CaptureReplayDialog {
                     .child(text(Variant::Body2, line).text_color(sem.role.text_secondary))
                     .into_any_element()
             }
-            BufferStatus::Failed { .. } => {
+            BufferStatus::Failed { .. } | BufferStatus::CantRecord { .. } => {
                 Alert::new("replay-capture-alert-1", Severity::Danger, line).into_any_element()
             }
             BufferStatus::WarmingUp | BufferStatus::Starting => {

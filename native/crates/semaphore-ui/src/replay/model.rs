@@ -4,7 +4,7 @@
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplayPreviewKind,
-    ReplaySessionView, ReplayState, ReplayTrim,
+    ReplaySessionView, ReplayState, ReplayTrim, ShareVideoFormat, replay_unsupported_line,
 };
 use std::time::Duration;
 
@@ -45,6 +45,11 @@ pub enum BufferStatus {
     Failed {
         message: String,
     },
+    /// The share's H.264 encoder couldn't encode it and the sender fell back to VP8, so replay
+    /// can't record it. Capture stays disabled; the line says what to lower.
+    CantRecord {
+        format: Option<ShareVideoFormat>,
+    },
 }
 
 /// How far the line counts past the last session view: the server sends one about every 30 s.
@@ -72,6 +77,7 @@ pub fn buffer_status(
         ReplayState::Failed { message } => BufferStatus::Failed {
             message: message.clone(),
         },
+        ReplayState::Unsupported { format } => BufferStatus::CantRecord { format: *format },
         ReplayState::Recording { .. } => match session.state {
             LoadState::Ready if session.total_seconds == 0 => BufferStatus::WarmingUp,
             LoadState::Ready => {
@@ -107,6 +113,7 @@ impl BufferStatus {
             }
             Self::Recording { seconds: None } => "Recording.".into(),
             Self::Failed { message } => format!("The replay buffer stopped: {message}"),
+            Self::CantRecord { format } => replay_unsupported_line(*format),
         }
     }
 }

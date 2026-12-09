@@ -196,6 +196,8 @@ fn nvenc_encodes_constrained_baseline_and_releases_the_gpu() {
         probe.available, probe.av1_supported, probe.device, probe.report
     );
     assert!(probe.probed);
+    // The caps a share's top layer is capped to (NV_ENC_CAPS_WIDTH_MAX/HEIGHT_MAX).
+    eprintln!("probe caps: {}x{}", probe.max_width, probe.max_height);
     if !probe.available {
         assert!(
             !required(),
@@ -205,6 +207,12 @@ fn nvenc_encodes_constrained_baseline_and_releases_the_gpu() {
         eprintln!("SKIPPED: no NVENC H.264 encoder here\n{}", probe.report);
         return;
     }
+    assert!(
+        probe.max_width >= 1920 && probe.max_height >= 1080,
+        "an encoder that takes 1080p reports its caps: {}x{}",
+        probe.max_width,
+        probe.max_height
+    );
     assert!(
         openh264::own_encoder().is_some(),
         "the probe found NVENC but own_encoder() says there is none"

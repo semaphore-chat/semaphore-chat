@@ -11,8 +11,9 @@ use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
     ReplayClipResult, ReplayMinutes, ReplayPreviewKind, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest, ShareTracks, SoundCue,
-    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest, ShareTracks, ShareVideoCodec,
+    ShareVideoFormat, ShareVp8Reason, SoundCue, VoiceModerationCaps, VoiceRoom, VoiceStatus,
+    VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
@@ -803,6 +804,79 @@ async fn sharing_in(rig: &mut Rig) {
         .unwrap();
     rig.core.ingest_media(1, sharing(None, true));
     rig.settle().await;
+}
+
+/// A share whose H.264 encoder failed is sent as VP8: there is nothing the buffer can copy, so
+/// no buffer is started and the replay state says so, with the share's size to lower.
+#[tokio::test]
+async fn a_share_that_fell_back_to_vp8_reaches_the_replay_state() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    sharing_in(&mut rig).await;
+    let format = ShareVideoFormat {
+        width: 5120,
+        height: 1440,
+        fps: 60,
+    };
+    let mut media = sharing(tracks("TR_v", Some("TR_a")), true);
+    media.local.screen_codec = ShareVideoCodec::Vp8;
+    media.local.screen_vp8_reason = Some(ShareVp8Reason::EncoderFailed);
+    media.local.screen_video = Some(format);
+    rig.core.ingest_media(1, media);
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("replay_start"), 0, "nothing to record");
+    assert_eq!(
+        rig.core.voice().replay,
+        ReplayState::Unsupported {
+            format: Some(format)
+        }
+    );
+    let voice = rig.core.voice();
+    assert_eq!(voice.local.screen_codec, ShareVideoCodec::Vp8);
+    assert_eq!(
+        voice.local.screen_vp8_reason,
+        Some(ShareVp8Reason::EncoderFailed)
+    );
+}
+
+/// The engine can find the fallback after the buffer started (its 10 s outbound stats see VP8
+/// under an H.264 publication): the buffer is stopped and the state says replay can't record it.
+#[tokio::test]
+async fn a_share_that_falls_back_while_recording_stops_the_buffer() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.backend.w4.answer(
+        "replay_start",
+        json!({ "sessionId": "sess", "egressId": "eg", "status": "active" }),
+    );
+    rig.backend.w4.answer(
+        "replay_stop",
+        json!({ "sessionId": "sess", "egressId": "eg", "status": "stopped" }),
+    );
+    sharing_in(&mut rig).await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v", Some("TR_a")), true));
+    rig.settle().await;
+    assert_eq!(
+        rig.core.voice().replay,
+        ReplayState::Recording {
+            session_id: "sess".into()
+        }
+    );
+    let mut media = sharing(tracks("TR_v", Some("TR_a")), true);
+    media.local.screen_codec = ShareVideoCodec::Vp8;
+    media.local.screen_vp8_reason = Some(ShareVp8Reason::EncoderFailed);
+    media.local.screen_video = Some(ShareVideoFormat {
+        width: 5120,
+        height: 1440,
+        fps: 60,
+    });
+    rig.core.ingest_media(1, media);
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("replay_stop"), 1);
+    assert!(matches!(
+        rig.core.voice().replay,
+        ReplayState::Unsupported { .. }
+    ));
 }
 
 #[tokio::test]

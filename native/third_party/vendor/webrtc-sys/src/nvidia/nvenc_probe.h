@@ -17,6 +17,11 @@ struct NvencProbeResult {
   bool av1_supported = false;
   // The GPU's name ("NVIDIA GeForce ..."), when the probe found one.
   std::string device;
+  // The largest H.264 frame the GPU encodes (NV_ENC_CAPS_WIDTH_MAX and HEIGHT_MAX), when
+  // available; 0 otherwise. Screen shares are capped to it before publishing, so libwebrtc
+  // never configures the encoder with a frame it refuses.
+  uint32_t max_width = 0;
+  uint32_t max_height = 0;
   // One line per step, or why NVENC can't be used here.
   std::string report;
 };

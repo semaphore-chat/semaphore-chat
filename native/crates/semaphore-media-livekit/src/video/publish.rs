@@ -68,6 +68,128 @@ pub fn fit_capture(width: u32, height: u32, resolution: ShareResolution) -> (u32
     )
 }
 
+/// The ceiling for an H.264 screen share: level 5.2's Table A-1 limits, which cover 4K60 and
+/// little more. An encoder can use a higher level (the previous fix lets it), but replay, browsers
+/// and hardware decoders are not dependable above this, so a bigger share is scaled down instead.
+pub const H264_MAX_LEVEL_IDC: u32 = 52;
+/// Level 5.2's MaxFS, in macroblocks.
+const LEVEL_52_MAX_FS: u64 = 36_864;
+/// Level 5.2's MaxMBPS, in macroblocks per second.
+const LEVEL_52_MAX_MBPS: u64 = 2_073_600;
+
+/// Why a screen share's top layer was capped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopLayerCap {
+    /// The encoder takes at most this many pixels across.
+    EncoderWidth(u32),
+    /// ...or down.
+    EncoderHeight(u32),
+    /// H.264 level 5.2's limits at this frame rate.
+    Level { fps: u32 },
+}
+
+impl TopLayerCap {
+    /// The log line's parenthesis: `encoder max 4096 wide`.
+    pub fn reason(self) -> String {
+        match self {
+            Self::EncoderWidth(width) => format!("encoder max {width} wide"),
+            Self::EncoderHeight(height) => format!("encoder max {height} high"),
+            Self::Level { fps } => format!("H.264 level 5.2 at {fps} fps"),
+        }
+    }
+}
+
+/// A share's top layer after capping: smaller than what was asked for, aspect ratio kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CappedTopLayer {
+    pub width: u32,
+    pub height: u32,
+    pub cap: TopLayerCap,
+}
+
+/// The largest `width` x `height` at `fps` an H.264 encoder that takes at most `max_width` x
+/// `max_height` should be given, or `None` when the frame already fits. The aspect ratio is kept,
+/// both sides are even (I420 needs it), and the frame stays within level 5.2 at `fps`. The cap is
+/// applied where the share's size and layers are chosen, so libwebrtc never configures an encoder
+/// with a frame it refuses, which would make the share fall back to VP8 (and cost replay).
+pub fn cap_h264_top_layer(
+    width: u32,
+    height: u32,
+    fps: u32,
+    max_width: u32,
+    max_height: u32,
+) -> Option<CappedTopLayer> {
+    let (width, height) = (width.max(2), height.max(2));
+    if max_width < 2 || max_height < 2 {
+        return None;
+    }
+    let fps = normalize_fps(fps);
+    let mut scale = 1.0;
+    let mut cap = None;
+    // Each limit offers a scale; the tightest one wins, and names the cap.
+    let mut narrow = |limit: f64, what: TopLayerCap| {
+        if limit < scale {
+            scale = limit;
+            cap = Some(what);
+        }
+    };
+    if width > max_width {
+        narrow(
+            max_width as f64 / width as f64,
+            TopLayerCap::EncoderWidth(max_width),
+        );
+    }
+    if height > max_height {
+        narrow(
+            max_height as f64 / height as f64,
+            TopLayerCap::EncoderHeight(max_height),
+        );
+    }
+    if !fits_level_52(width, height, fps) {
+        // Macroblocks scale with area; start from the exact area ratio and shave until the
+        // rounding (`ceil` per side) fits as well.
+        let budget = level_52_budget(fps);
+        let exact = (budget as f64 * 256.0 / (width as f64 * height as f64)).sqrt();
+        narrow(exact, TopLayerCap::Level { fps });
+    }
+    let cap = cap?;
+    let (mut scaled_width, mut scaled_height) = scale_even(width, height, scale);
+    let mut guard = 0;
+    while !fits_level_52(scaled_width, scaled_height, fps) && guard < 64 {
+        scale *= 0.99;
+        (scaled_width, scaled_height) = scale_even(width, height, scale);
+        guard += 1;
+    }
+    ((scaled_width, scaled_height) != (width, height)).then_some(CappedTopLayer {
+        width: scaled_width,
+        height: scaled_height,
+        cap,
+    })
+}
+
+/// Level 5.2's macroblocks per frame at `fps`: its MaxFS, or what MaxMBPS allows per frame.
+fn level_52_budget(fps: u32) -> u64 {
+    LEVEL_52_MAX_FS.min(LEVEL_52_MAX_MBPS / u64::from(fps.max(1)))
+}
+
+/// Whether a `width` x `height` frame at `fps` stays within level 5.2's Table A-1 limits.
+fn fits_level_52(width: u32, height: u32, fps: u32) -> bool {
+    livekit::webrtc::native::h264_level::required_level_idc(
+        width,
+        height,
+        fps,
+        screen_share_bitrate(width, height, fps).min(u64::from(u32::MAX)) as u32,
+    ) <= H264_MAX_LEVEL_IDC
+}
+
+/// `width` x `height` scaled by `scale`, each side rounded down to an even number (at least 2).
+fn scale_even(width: u32, height: u32, scale: f64) -> (u32, u32) {
+    (
+        even((width as f64 * scale).floor()),
+        even((height as f64 * scale).floor()),
+    )
+}
+
 /// Bitrate for a VP8 stream of `width` x `height` at `fps`: 7.65 x (pixels per second)^0.75,
 /// rounded to 100 kbps, between 150 kbps and 50 Mbps. 1080p30 is about 5.4 Mbps, 1080p60 9 Mbps,
 /// 1440p60 13.9 Mbps, 4K60 25.5 Mbps. These are ceilings: the encoder uses less on static content
@@ -326,6 +448,80 @@ mod tests {
         assert_eq!(bitrate(3840, 2160, 60), 25_500_000);
         assert_eq!(bitrate(1280, 720, 30), 2_900_000);
         assert_eq!(bitrate(960, 540, 15), 1_100_000);
+    }
+
+    // The H.264 top layer's cap.
+
+    /// The machine's NVENC H.264 maximum, and the 4096x2304 the other encoders take.
+    const NVENC_MAX: (u32, u32) = (4096, 4096);
+    const OTHER_MAX: (u32, u32) = (4096, 2304);
+
+    #[test]
+    fn a_super_ultrawide_share_is_capped_to_the_encoders_width() {
+        let capped = cap_h264_top_layer(5120, 1440, 60, NVENC_MAX.0, NVENC_MAX.1).unwrap();
+        assert_eq!((capped.width, capped.height), (4096, 1152));
+        assert_eq!(capped.cap, TopLayerCap::EncoderWidth(4096));
+        assert_eq!(capped.cap.reason(), "encoder max 4096 wide");
+    }
+
+    #[test]
+    fn shares_that_fit_level_5_2_are_left_alone() {
+        // 3440x1440 is 215x90 macroblocks at 60 fps, within level 5.2's limits.
+        assert_eq!(
+            cap_h264_top_layer(3440, 1440, 60, NVENC_MAX.0, NVENC_MAX.1),
+            None
+        );
+        // 4K60 is 240x135 at 60 fps: 1,944,000 macroblocks a second, inside 2,073,600.
+        assert_eq!(
+            cap_h264_top_layer(3840, 2160, 60, NVENC_MAX.0, NVENC_MAX.1),
+            None
+        );
+        assert_eq!(
+            cap_h264_top_layer(3840, 2160, 60, OTHER_MAX.0, OTHER_MAX.1),
+            None
+        );
+    }
+
+    #[test]
+    fn an_8k_share_is_capped_and_stays_within_level_5_2() {
+        let capped = cap_h264_top_layer(7680, 4320, 30, NVENC_MAX.0, NVENC_MAX.1).unwrap();
+        assert_eq!((capped.width, capped.height), (4096, 2304));
+        assert_eq!(capped.cap, TopLayerCap::EncoderWidth(4096));
+        assert!(fits_level_52(capped.width, capped.height, 30));
+        // 4096x2304 exactly is level 5.2's MaxFS (256x144 = 36,864), so at 60 fps it does not
+        // fit: the level caps it instead, and the result is smaller and still even.
+        let at_60 = cap_h264_top_layer(4096, 2304, 60, NVENC_MAX.0, NVENC_MAX.1).unwrap();
+        assert_eq!(at_60.cap, TopLayerCap::Level { fps: 60 });
+        assert!(at_60.width < 4096 && at_60.height < 2304);
+        assert!(fits_level_52(at_60.width, at_60.height, 60));
+        assert_eq!((at_60.width % 2, at_60.height % 2), (0, 0));
+    }
+
+    #[test]
+    fn a_capped_share_keeps_its_aspect_ratio_and_even_sides() {
+        // 5121x1441 is the 5120x1440 share one pixel bigger on each side.
+        let capped = cap_h264_top_layer(5121, 1441, 60, NVENC_MAX.0, NVENC_MAX.1).unwrap();
+        assert_eq!((capped.width, capped.height), (4096, 1152));
+        // An odd capture that fits still sends even sides.
+        let odd = cap_h264_top_layer(4097, 2049, 30, NVENC_MAX.0, NVENC_MAX.1).unwrap();
+        assert_eq!((odd.width, odd.height), (4096, 2048));
+        assert_eq!((odd.width % 2, odd.height % 2), (0, 0));
+    }
+
+    #[test]
+    fn the_lower_layers_keep_their_ratios_to_a_capped_top() {
+        let capped = cap_h264_top_layer(5120, 1440, 60, NVENC_MAX.0, NVENC_MAX.1).unwrap();
+        let publish = ScreenSharePublish::new(capped.width, capped.height, 60);
+        assert_eq!((publish.top.width, publish.top.height), (4096, 1152));
+        // Half and quarter of the capped top, as ever.
+        assert_eq!(
+            publish
+                .lower
+                .iter()
+                .map(|layer| (layer.width, layer.height))
+                .collect::<Vec<_>>(),
+            vec![(1024, 288), (2048, 576)]
+        );
     }
 
     // `computeScreenSharePublishOptions`.

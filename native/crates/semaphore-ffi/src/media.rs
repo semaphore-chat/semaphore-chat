@@ -254,6 +254,7 @@ impl MediaReport {
                 screen: share(self.local.screen_on),
                 screen_codec: semaphore_core::model::ShareVideoCodec::H264,
                 screen_vp8_reason: None,
+                screen_video: None,
                 screen_audio: share_audio(
                     self.local.screen_audio_on,
                     self.local.screen_audio_error,

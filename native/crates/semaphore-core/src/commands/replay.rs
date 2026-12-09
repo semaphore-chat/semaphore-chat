@@ -361,6 +361,12 @@ impl Core {
                             state.w4.replay_live = false;
                             ended_state(error)
                         }
+                        // The share's encoder failed while this ran (the outbound stats caught
+                        // the fallback): the session is real, but it can't record the share, so
+                        // the dialog keeps saying so instead of "Recording".
+                        None if matches!(state.voice.replay, ReplayState::Unsupported { .. }) => {
+                            state.voice.replay.clone()
+                        }
                         None => ReplayState::Recording {
                             session_id: started.session_id,
                         },

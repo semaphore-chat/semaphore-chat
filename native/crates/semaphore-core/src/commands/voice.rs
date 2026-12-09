@@ -5,9 +5,9 @@ use crate::cache::keys;
 use crate::client::{Core, Effect, JoinFailureReport, State};
 use crate::model::{
     JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    ShareVideoCodec, SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded, VoiceJoinMode,
-    VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView,
-    WatchedStream,
+    ShareVideoCodec, ShareVp8Reason, SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded,
+    VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
+    VoiceView, WatchedStream,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -971,6 +971,15 @@ impl Core {
                 state.push_event(CoreEvent::Sound {
                     cue: SoundCue::ScreenShareStopped,
                 });
+            }
+            // The engine's report of a share whose H.264 encoder failed: libwebrtc moved the
+            // sender to the VP8 backup, without renegotiating. Core's copy of what the share sends
+            // follows it; `w4_replay` turns it into the replay state the capture dialog shows.
+            if media.local.screen == LocalShare::On
+                && media.local.screen_vp8_reason == Some(ShareVp8Reason::EncoderFailed)
+            {
+                state.voice.local.screen_codec = ShareVideoCodec::Vp8;
+                state.voice.local.screen_vp8_reason = Some(ShareVp8Reason::EncoderFailed);
             }
             let sound_before = state
                 .media

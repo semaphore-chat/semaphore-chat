@@ -20,6 +20,10 @@ struct VaapiProbeResult {
   std::string device;
   // The driver's vendor string, if a device was found.
   std::string vendor;
+  // The largest H.264 frame the driver takes (VAConfigAttribMaxPictureWidth and
+  // MaxPictureHeight), when it says; 0 otherwise. A screen share's top layer is capped to it.
+  uint32_t max_width = 0;
+  uint32_t max_height = 0;
   // One line per render node: what was found, or why it was skipped.
   std::string report;
 };
