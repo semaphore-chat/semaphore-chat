@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-08
+
 ### Fixed
 
 - **A native screen share too big for its H.264 encoder is scaled to fit instead of falling back to VP8, and when the encoder fails anyway the app says replay can't record the share.** A 5120x1440 share asked NVENC (4096x4096 at most) for a frame it refuses, so the share switched to VP8 and replay was lost. An H.264 screen share's top layer is now scaled down, aspect ratio kept and both sides even, to the encoder's own maximum (NVENC's and VA-API's caps from their probes; 4096x2304 for Media Foundation, OpenH264 and VideoToolbox) and to H.264 level 5.2 at the chosen frame rate: 5120x1440 at 60 fps becomes 4096x1152, while 3440x1440@60 and 4K60 are untouched, and the voice log says `screen share: H.264 top layer capped from 5120x1440 to 4096x1152 (encoder max 4096 wide)`. When an encoder still fails, Capture Replay shows "Replay can't record this share: your video encoder couldn't handle 5120x1440 at 60 fps. Lower the screen share resolution or frame rate in Settings → Voice & video, then share again." with Capture disabled, and a toast says it once during the share.
