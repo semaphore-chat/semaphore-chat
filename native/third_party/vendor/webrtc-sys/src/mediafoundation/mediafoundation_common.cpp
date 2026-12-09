@@ -17,6 +17,7 @@
 #include <dxgi.h>
 
 #include "livekit/diagnostics.h"
+#include "livekit/h264_level.h"
 #include "rtc_base/logging.h"
 
 namespace livekit_ffi {
@@ -592,6 +593,7 @@ HRESULT SetH264OutputType(IMFTransform* transform,
                           uint32_t height,
                           uint32_t fps,
                           uint32_t bitrate_bps,
+                          uint32_t level_idc,
                           std::string* error) {
   // The software MFT documents Base, Main and High; it may accept Constrained
   // Baseline too, so try that first and fall back. The SPS is patched to the
@@ -618,6 +620,10 @@ HRESULT SetH264OutputType(IMFTransform* transform,
                        error) ||
         !SetTypeUInt32(type.Get(), MF_MT_MPEG2_PROFILE, profile,
                        "MF_MT_MPEG2_PROFILE", error) ||
+        // Semaphore patch: the MFT otherwise picks the level itself. Its
+        // eAVEncH264VLevel values are the SPS level_idc (51 is 5.1).
+        !SetTypeUInt32(type.Get(), MF_MT_MPEG2_LEVEL, level_idc,
+                       "MF_MT_MPEG2_LEVEL", error) ||
         !SetTypeGeometry(type.Get(), width, height, fps, error)) {
       return E_FAIL;
     }
@@ -1216,6 +1222,7 @@ bool ConfigureEncoder(IMFTransform* transform,
                       uint32_t fps,
                       uint32_t bitrate_bps,
                       bool d3d,
+                      uint32_t level_idc,
                       std::string* error) {
   // The low-latency mode is an MFT attribute, not a CodecAPI property; ask for
   // it before the media types. Not every MFT has it.
@@ -1244,7 +1251,8 @@ bool ConfigureEncoder(IMFTransform* transform,
   }
   ConfigureCodecApiBeforeTypes(api.Get(), fps);
 
-  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps, error);
+  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps,
+                         level_idc, error);
   if (FAILED(hr)) {
     return false;
   }
@@ -1256,7 +1264,9 @@ bool ConfigureEncoder(IMFTransform* transform,
   return true;
 }
 
-bool RenegotiateOutputType(IMFTransform* transform, std::string* error) {
+bool RenegotiateOutputType(IMFTransform* transform,
+                           uint32_t level_idc,
+                           std::string* error) {
   HRESULT last = E_FAIL;
   for (DWORD index = 0;; ++index) {
     Microsoft::WRL::ComPtr<IMFMediaType> type;
@@ -1283,6 +1293,12 @@ bool RenegotiateOutputType(IMFTransform* transform, std::string* error) {
       continue;
     }
     if (!IsEqualGUID(subtype, MFVideoFormat_H264)) {
+      continue;
+    }
+    // Semaphore patch: keep the level InitEncode chose, not the MFT's default.
+    hr = type->SetUINT32(MF_MT_MPEG2_LEVEL, level_idc);
+    if (FAILED(hr)) {
+      last = hr;
       continue;
     }
     hr = transform->SetOutputType(0, type.Get(), 0);
@@ -1372,7 +1388,10 @@ ProbeResult Probe() {
         // The same type negotiation and low-latency settings the encoder uses,
         // at a size every H.264 MFT accepts.
         if (!ConfigureEncoder(transform.Get(), 1280, 720, 30, 2'000'000,
-                              choice.hardware, &error)) {
+                              choice.hardware,
+                              livekit_ffi::h264_required_level_idc(
+                                  1280, 720, 30, 2'000'000),
+                              &error)) {
           RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
                               << error;
           report += described + ": " + error + "\n";

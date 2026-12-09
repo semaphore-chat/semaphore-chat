@@ -37,6 +37,9 @@ typedef struct {
   int intra_idr_period;
   int ip_period;
   int rc_mode;
+  // Semaphore patch: the SPS level_idc (52 for 5.2), high enough for the
+  // frames' Table A-1 limits even when the SDP negotiated less.
+  int level_idc;
 } VA264Config;
 
 typedef struct {
@@ -106,7 +109,8 @@ class VaapiH264EncoderWrapper {
                   int ip_period,
                   int frame_rate,
                   VAProfile profile,
-                  int rc_mode);
+                  int rc_mode,
+                  int level_idc);
 
   // Encode a frame and return the encoded data.
   bool Encode(int fourcc,

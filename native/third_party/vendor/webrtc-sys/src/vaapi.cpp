@@ -18,6 +18,8 @@ VaapiProbe ToRust(const VaapiProbeResult& result) {
   probe.available = result.state == VaapiState::kAvailable;
   probe.device = rust::String(result.device);
   probe.vendor = rust::String(result.vendor);
+  probe.max_width = result.max_width;
+  probe.max_height = result.max_height;
   probe.report = rust::String(result.report);
   return probe;
 }
@@ -78,6 +80,8 @@ VaapiProbe NotCompiledIn(bool probed) {
   VaapiProbe probe;
   probe.probed = probed;
   probe.available = false;
+  probe.max_width = 0;
+  probe.max_height = 0;
   probe.report = rust::String("this build has no VA-API encoder");
   return probe;
 }

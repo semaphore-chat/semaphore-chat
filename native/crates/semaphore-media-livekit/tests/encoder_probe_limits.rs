@@ -22,6 +22,7 @@ fn probe(layers: Vec<EncoderProbeLayer>) -> EncoderProbe {
         layers,
         frames: 2,
         keyframe_requests: Vec::new(),
+        profile_level_id: String::new(),
     }
 }
 

@@ -21,6 +21,8 @@ NvencProbe ToRust(const NvencProbeResult& result) {
   probe.available = result.state == NvencState::kAvailable;
   probe.av1_supported = result.av1_supported;
   probe.device = rust::String(result.device);
+  probe.max_width = result.max_width;
+  probe.max_height = result.max_height;
   probe.report = rust::String(result.report);
   return probe;
 }
@@ -66,6 +68,8 @@ NvencProbe NotCompiledIn() {
   NvencProbe probe;
   probe.probed = true;
   probe.available = false;
+  probe.max_width = 0;
+  probe.max_height = 0;
   probe.report = rust::String("this build has no NVENC encoder");
   return probe;
 }

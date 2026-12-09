@@ -1,6 +1,6 @@
 diff -ruN --unidirectional-new-file a/build.rs b/build.rs
---- a/build.rs	2026-12-07 23:49:10.968391987 -0800
-+++ b/build.rs	2026-12-07 23:49:10.969569816 -0800
+--- a/build.rs	2026-12-08 16:07:27.645489115 -0800
++++ b/build.rs	2026-12-08 16:07:35.517500968 -0800
 @@ -56,14 +56,37 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
@@ -164,7 +164,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
      }
 diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
 --- a/include/livekit/camera_capturer.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/camera_capturer.h	2026-12-07 23:49:10.969734699 -0800
++++ b/include/livekit/camera_capturer.h	2026-12-08 16:07:35.517882900 -0800
 @@ -0,0 +1,78 @@
 +/*
 + * Semaphore patch: libwebrtc's VideoCaptureModule (cameras) for Rust. PipeWire or V4L2 on
@@ -245,8 +245,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/includ
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
---- a/include/livekit/desktop_capturer.h	2026-12-07 23:49:10.968244276 -0800
-+++ b/include/livekit/desktop_capturer.h	2026-12-07 23:49:10.969774307 -0800
+--- a/include/livekit/desktop_capturer.h	2026-12-08 16:07:27.645680824 -0800
++++ b/include/livekit/desktop_capturer.h	2026-12-08 16:07:35.517975746 -0800
 @@ -43,6 +43,9 @@
    bool select_source(uint64_t id) const { return capturer->SelectSource(id); }
    void start(rust::Box<DesktopCapturerCallbackWrapper> callback);
@@ -259,7 +259,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/inclu
    std::unique_ptr<webrtc::DesktopCapturer> capturer;
 diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/livekit/diagnostics.h
 --- a/include/livekit/diagnostics.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/diagnostics.h	2026-12-07 23:49:10.969787101 -0800
++++ b/include/livekit/diagnostics.h	2026-12-08 16:07:35.518005730 -0800
 @@ -0,0 +1,28 @@
 +// Semaphore patch: encoder diagnostics for the app's voice log.
 +//
@@ -289,9 +289,64 @@ diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/li
 +}  // namespace livekit_ffi
 +
 +#endif  // LIVEKIT_DIAGNOSTICS_H_
+diff -ruN --unidirectional-new-file a/include/livekit/h264_level.h b/include/livekit/h264_level.h
+--- a/include/livekit/h264_level.h	1969-12-31 16:00:00.000000000 -0800
++++ b/include/livekit/h264_level.h	2026-12-08 16:07:35.519265016 -0800
+@@ -0,0 +1,51 @@
++// Semaphore patch: the H.264 level a stream needs (ITU-T H.264 Annex A, Table
++// A-1: MaxFS, MaxMBPS and MaxBR), and the level an encoder must initialize
++// with.
++//
++// An encoder has to use a level high enough for the frames it sends, whatever
++// level the SDP negotiated: NVENC refused 3440x1440 at 60 fps under the
++// negotiated level 5.1 (NV_ENC_ERR_INVALID_PARAM), because 215x90 macroblocks
++// at 60 fps is 1,161,000 MB/s against level 5.1's 983,040. Browsers send above
++// the negotiated level in the same situation, and receivers (the SFU, the
++// recorder) follow the stream's level.
++
++#ifndef LIVEKIT_H264_LEVEL_H_
++#define LIVEKIT_H264_LEVEL_H_
++
++#include <cstdint>
++#include <string>
++
++#include "api/video_codecs/h264_profile_level_id.h"
++
++namespace livekit_ffi {
++
++/// The SPS level_idc of a negotiated SDP level: 9 for level 1b, otherwise the
++/// enum's value, which is ten times the level (51 for 5.1).
++uint32_t h264_level_idc(webrtc::H264Level level);
++
++/// The lowest level, as its level_idc, whose Table A-1 limits cover `width` x
++/// `height` at `fps` (MaxFS and MaxMBPS) and `bitrate_bps` (MaxBR, for
++/// Constrained Baseline), capped at 6.2. A `fps` or `bitrate_bps` of 0 ignores
++/// that limit.
++uint32_t h264_required_level_idc(uint32_t width,
++                                 uint32_t height,
++                                 uint32_t fps,
++                                 uint32_t bitrate_bps);
++
++/// The level an encoder uses: max(`negotiated_level_idc`, the required level),
++/// capped at `max_level_idc` (0 means 6.2). A stream that needs more than the
++/// negotiated level records one
++/// `encoder H264: level raised from 5.1 to 5.2 for 3440x1440@60` diagnostic.
++uint32_t h264_encoder_level_idc(uint32_t negotiated_level_idc,
++                                uint32_t width,
++                                uint32_t height,
++                                uint32_t fps,
++                                uint32_t bitrate_bps,
++                                uint32_t max_level_idc);
++
++/// "5.1" for 51, "1b" for 9, "unknown" for 0.
++std::string h264_level_name(uint32_t level_idc);
++
++}  // namespace livekit_ffi
++
++#endif  // LIVEKIT_H264_LEVEL_H_
 diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
 --- a/include/livekit/mediafoundation.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/mediafoundation.h	2026-12-07 23:49:10.969921273 -0800
++++ b/include/livekit/mediafoundation.h	2026-12-08 16:07:35.518297220 -0800
 @@ -0,0 +1,60 @@
 +// Semaphore patch: the Media Foundation H.264 encoder (Windows only). See
 +// src/mediafoundation.rs.
@@ -355,7 +410,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/includ
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/nvenc.h
 --- a/include/livekit/nvenc.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/nvenc.h	2026-12-07 23:49:10.969934150 -0800
++++ b/include/livekit/nvenc.h	2026-12-08 16:07:35.518328508 -0800
 @@ -0,0 +1,17 @@
 +// Semaphore patch: the NVENC H.264 encoder, probed only when asked. See src/nvenc.rs.
 +
@@ -376,7 +431,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livekit/openh264.h
 --- a/include/livekit/openh264.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/openh264.h	2026-12-07 23:49:10.969960832 -0800
++++ b/include/livekit/openh264.h	2026-12-08 16:07:35.518402998 -0800
 @@ -0,0 +1,17 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. See
 +// src/openh264/openh264_library.h.
@@ -397,7 +452,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livek
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/vaapi.h
 --- a/include/livekit/vaapi.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/vaapi.h	2026-12-07 23:49:10.970135286 -0800
++++ b/include/livekit/vaapi.h	2026-12-08 16:07:35.518886807 -0800
 @@ -0,0 +1,27 @@
 +// Semaphore patch: the VA-API H.264 encoder, probed only when asked. See
 +// src/vaapi.rs.
@@ -427,8 +482,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/
 +void vaapi_set_preferred_device(rust::String device);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_factory.h b/include/livekit/video_decoder_factory.h
---- a/include/livekit/video_decoder_factory.h	2026-12-07 23:49:10.967933757 -0800
-+++ b/include/livekit/video_decoder_factory.h	2026-12-07 23:49:10.970176815 -0800
+--- a/include/livekit/video_decoder_factory.h	2026-12-08 16:07:27.646007218 -0800
++++ b/include/livekit/video_decoder_factory.h	2026-12-08 16:07:35.518923407 -0800
 @@ -20,6 +20,12 @@
  #include "api/video_codecs/video_decoder_factory.h"
  #include "absl/strings/match.h"
@@ -454,7 +509,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_factory.h b/
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/include/livekit/video_decoder_probe.h
 --- a/include/livekit/video_decoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_decoder_probe.h	2026-12-07 23:49:10.970188467 -0800
++++ b/include/livekit/video_decoder_probe.h	2026-12-08 16:07:35.518962240 -0800
 @@ -0,0 +1,14 @@
 +// Semaphore patch: decodes frames through the decoder factory the peer
 +// connections use (NVDEC and its software fallback), and returns every decoded
@@ -471,8 +526,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/in
 +DecoderProbeResult decode_probe(const DecoderProbeConfig& config);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
---- a/include/livekit/video_encoder_factory.h	2026-12-07 23:49:10.967920878 -0800
-+++ b/include/livekit/video_encoder_factory.h	2026-12-07 23:49:10.970199721 -0800
+--- a/include/livekit/video_encoder_factory.h	2026-12-08 16:07:27.646102716 -0800
++++ b/include/livekit/video_encoder_factory.h	2026-12-08 16:07:35.518998469 -0800
 @@ -51,6 +51,9 @@
  
      std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
@@ -493,7 +548,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
 --- a/include/livekit/video_encoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_encoder_probe.h	2026-12-07 23:49:10.970212172 -0800
++++ b/include/livekit/video_encoder_probe.h	2026-12-08 16:07:35.519034457 -0800
 @@ -0,0 +1,15 @@
 +// Semaphore patch: encodes synthetic frames through the encoder factory the
 +// peer connections use (backend selection, SimulcastEncoderAdapter and all),
@@ -511,19 +566,20 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/in
 +EncoderProbeResult encode_probe(const EncoderProbeConfig& config);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit/webrtc.h
---- a/include/livekit/webrtc.h	2026-12-07 23:49:10.967865842 -0800
-+++ b/include/livekit/webrtc.h	2026-12-07 23:49:10.970260526 -0800
-@@ -21,6 +21,7 @@
+--- a/include/livekit/webrtc.h	2026-12-08 16:07:27.646195358 -0800
++++ b/include/livekit/webrtc.h	2026-12-08 16:07:35.519187222 -0800
+@@ -21,6 +21,8 @@
  #include "api/media_stream_interface.h"
  #include "api/rtp_receiver_interface.h"
  #include "api/rtp_sender_interface.h"
 +#include "livekit/diagnostics.h"
++#include "livekit/h264_level.h"
  #include "livekit/helper.h"
  #include "rtc_base/logging.h"
  #include "rtc_base/physical_socket_server.h"
 diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_capturer.cpp
 --- a/src/camera_capturer.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.cpp	2026-12-07 23:49:10.971873470 -0800
++++ b/src/camera_capturer.cpp	2026-12-08 16:07:35.521716568 -0800
 @@ -0,0 +1,173 @@
 +/*
 + * Semaphore patch: see include/livekit/camera_capturer.h.
@@ -700,7 +756,7 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_captu
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_capturer.rs
 --- a/src/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.rs	2026-12-07 23:49:10.971885261 -0800
++++ b/src/camera_capturer.rs	2026-12-08 16:07:35.521756128 -0800
 @@ -0,0 +1,57 @@
 +// Semaphore patch: libwebrtc's VideoCaptureModule (cameras). See include/livekit/camera_capturer.h.
 +// Licensed under the Apache License, Version 2.0, like the rest of this crate.
@@ -760,8 +816,8 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_captur
 +
 +impl_thread_safety!(ffi::CameraCapturer, Send + Sync);
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
---- a/src/desktop_capturer.cpp	2026-12-07 23:49:10.966833468 -0800
-+++ b/src/desktop_capturer.cpp	2026-12-07 23:49:10.971940329 -0800
+--- a/src/desktop_capturer.cpp	2026-12-08 16:07:27.646379392 -0800
++++ b/src/desktop_capturer.cpp	2026-12-08 16:07:35.521940937 -0800
 @@ -33,10 +33,10 @@
  #ifdef _WIN64
    switch (options.source_type) {
@@ -787,8 +843,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_cap
  
    // prefer_cursor_embedded indicate that the capturer should try to include the
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2026-12-07 23:49:10.966810371 -0800
-+++ b/src/desktop_capturer.rs	2026-12-07 23:49:10.971952378 -0800
+--- a/src/desktop_capturer.rs	2026-12-08 16:07:27.646439282 -0800
++++ b/src/desktop_capturer.rs	2026-12-08 16:07:35.521979880 -0800
 @@ -38,6 +38,13 @@
          source_type: SourceType,
          include_cursor: bool,
@@ -814,8 +870,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
  
          fn width(self: &DesktopFrame) -> i32;
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2026-12-07 23:49:10.963327140 -0800
-+++ b/src/lib.rs	2026-12-07 23:49:10.976109387 -0800
+--- a/src/lib.rs	2026-12-08 16:07:27.646496657 -0800
++++ b/src/lib.rs	2026-12-08 16:07:35.526704277 -0800
 @@ -19,6 +19,8 @@
  pub mod audio_mixer;
  pub mod audio_resampler;
@@ -851,8 +907,8 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  pub mod webrtc;
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
 --- a/src/mediafoundation/mediafoundation_common.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-07 23:49:10.976414487 -0800
-@@ -0,0 +1,1421 @@
++++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-08 16:07:35.526897363 -0800
+@@ -0,0 +1,1440 @@
 +// Semaphore patch: see mediafoundation_common.h.
 +
 +#include "mediafoundation_common.h"
@@ -872,6 +928,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +#include <dxgi.h>
 +
 +#include "livekit/diagnostics.h"
++#include "livekit/h264_level.h"
 +#include "rtc_base/logging.h"
 +
 +namespace livekit_ffi {
@@ -1447,6 +1504,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                          uint32_t height,
 +                          uint32_t fps,
 +                          uint32_t bitrate_bps,
++                          uint32_t level_idc,
 +                          std::string* error) {
 +  // The software MFT documents Base, Main and High; it may accept Constrained
 +  // Baseline too, so try that first and fall back. The SPS is patched to the
@@ -1473,6 +1531,10 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                       error) ||
 +        !SetTypeUInt32(type.Get(), MF_MT_MPEG2_PROFILE, profile,
 +                       "MF_MT_MPEG2_PROFILE", error) ||
++        // Semaphore patch: the MFT otherwise picks the level itself. Its
++        // eAVEncH264VLevel values are the SPS level_idc (51 is 5.1).
++        !SetTypeUInt32(type.Get(), MF_MT_MPEG2_LEVEL, level_idc,
++                       "MF_MT_MPEG2_LEVEL", error) ||
 +        !SetTypeGeometry(type.Get(), width, height, fps, error)) {
 +      return E_FAIL;
 +    }
@@ -2071,6 +2133,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                      uint32_t fps,
 +                      uint32_t bitrate_bps,
 +                      bool d3d,
++                      uint32_t level_idc,
 +                      std::string* error) {
 +  // The low-latency mode is an MFT attribute, not a CodecAPI property; ask for
 +  // it before the media types. Not every MFT has it.
@@ -2099,7 +2162,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  }
 +  ConfigureCodecApiBeforeTypes(api.Get(), fps);
 +
-+  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps, error);
++  hr = SetH264OutputType(transform, width, height, fps, bitrate_bps,
++                         level_idc, error);
 +  if (FAILED(hr)) {
 +    return false;
 +  }
@@ -2111,7 +2175,9 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +  return true;
 +}
 +
-+bool RenegotiateOutputType(IMFTransform* transform, std::string* error) {
++bool RenegotiateOutputType(IMFTransform* transform,
++                           uint32_t level_idc,
++                           std::string* error) {
 +  HRESULT last = E_FAIL;
 +  for (DWORD index = 0;; ++index) {
 +    Microsoft::WRL::ComPtr<IMFMediaType> type;
@@ -2138,6 +2204,12 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +      continue;
 +    }
 +    if (!IsEqualGUID(subtype, MFVideoFormat_H264)) {
++      continue;
++    }
++    // Semaphore patch: keep the level InitEncode chose, not the MFT's default.
++    hr = type->SetUINT32(MF_MT_MPEG2_LEVEL, level_idc);
++    if (FAILED(hr)) {
++      last = hr;
 +      continue;
 +    }
 +    hr = transform->SetOutputType(0, type.Get(), 0);
@@ -2227,7 +2299,10 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +        // The same type negotiation and low-latency settings the encoder uses,
 +        // at a size every H.264 MFT accepts.
 +        if (!ConfigureEncoder(transform.Get(), 1280, 720, 30, 2'000'000,
-+                              choice.hardware, &error)) {
++                              choice.hardware,
++                              livekit_ffi::h264_required_level_idc(
++                                  1280, 720, 30, 2'000'000),
++                              &error)) {
 +          RTC_LOG(LS_WARNING) << "Media Foundation: " << described << ": "
 +                              << error;
 +          report += described + ": " + error + "\n";
@@ -2276,8 +2351,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
 --- a/src/mediafoundation/mediafoundation_common.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_common.h	2026-12-07 23:49:10.976602606 -0800
-@@ -0,0 +1,213 @@
++++ b/src/mediafoundation/mediafoundation_common.h	2026-12-08 16:07:35.526937250 -0800
+@@ -0,0 +1,216 @@
 +// Semaphore patch: shared Media Foundation H.264 encoder plumbing (Windows
 +// only).
 +//
@@ -2467,12 +2542,15 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +                      uint32_t fps,
 +                      uint32_t bitrate_bps,
 +                      bool d3d,
++                      uint32_t level_idc,
 +                      std::string* error);
 +
 +/// Re-negotiates the output type after MF_E_TRANSFORM_STREAM_CHANGE: picks an
-+/// H.264 type from GetOutputAvailableType and sets it. `error` says which step
-+/// failed and its HRESULT when false.
-+bool RenegotiateOutputType(IMFTransform* transform, std::string* error);
++/// H.264 type from GetOutputAvailableType, sets its level to `level_idc` and
++/// sets it. `error` says which step failed and its HRESULT when false.
++bool RenegotiateOutputType(IMFTransform* transform,
++                           uint32_t level_idc,
++                           std::string* error);
 +
 +/// Whether the transform is asynchronous, and unlocks it
 +/// (MF_TRANSFORM_ASYNC_UNLOCK) when it is.
@@ -2493,7 +2571,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediafoundation/mediafoundation_encoder_factory.cpp
 --- a/src/mediafoundation/mediafoundation_encoder_factory.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp	2026-12-07 23:49:10.976635452 -0800
++++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp	2026-12-08 16:07:35.526965684 -0800
 @@ -0,0 +1,62 @@
 +// Semaphore patch: see mediafoundation_encoder_factory.h.
 +
@@ -2559,7 +2637,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 +}  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafoundation/mediafoundation_encoder_factory.h
 --- a/src/mediafoundation/mediafoundation_encoder_factory.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.h	2026-12-07 23:49:10.976655965 -0800
++++ b/src/mediafoundation/mediafoundation_encoder_factory.h	2026-12-08 16:07:35.526993688 -0800
 @@ -0,0 +1,38 @@
 +// Semaphore patch: the Media Foundation H.264 encoder's factory (Windows only).
 +// See mediafoundation_common.h.
@@ -2601,21 +2679,24 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
 --- a/src/mediafoundation/mediafoundation_h264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-07 23:49:10.976668597 -0800
-@@ -0,0 +1,1319 @@
++++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-08 16:07:35.527019380 -0800
+@@ -0,0 +1,1337 @@
 +// Semaphore patch: see mediafoundation_h264_encoder.h.
 +
 +#include "mediafoundation_h264_encoder.h"
 +
 +#include <algorithm>
++#include <optional>
 +#include <string>
 +#include <utility>
 +#include <vector>
 +
 +#include "api/video/video_codec_constants.h"
++#include "api/video_codecs/h264_profile_level_id.h"
 +#include "api/video_codecs/scalability_mode.h"
 +#include "common_video/libyuv/include/webrtc_libyuv.h"
 +#include "livekit/diagnostics.h"
++#include "livekit/h264_level.h"
 +#include "mediafoundation_common.h"
 +#include "modules/video_coding/include/video_error_codes.h"
 +#include "modules/video_coding/utility/simulcast_rate_allocator.h"
@@ -2717,7 +2798,17 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +    const SdpVideoFormat& format)
 +    : env_(env),
 +      packetization_mode_(
-+          H264EncoderSettings::Parse(format).packetization_mode) {}
++          H264EncoderSettings::Parse(format).packetization_mode) {
++  const auto level = format.parameters.find("profile-level-id");
++  if (level != format.parameters.end()) {
++    const std::optional<webrtc::H264ProfileLevelId> profile_level_id =
++        webrtc::ParseH264ProfileLevelId(level->second.c_str());
++    if (profile_level_id.has_value()) {
++      negotiated_level_idc_ =
++          livekit_ffi::h264_level_idc(profile_level_id->level);
++    }
++  }
++}
 +
 +MediaFoundationH264Encoder::~MediaFoundationH264Encoder() {
 +  Release();
@@ -2775,6 +2866,11 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +  configuration_.height = codec_.height;
 +  configuration_.max_frame_rate = codec_.maxFramerate;
 +  configuration_.target_bps = codec_.startBitrate * 1000;
++  // Semaphore patch: the output media type names a level high enough for these
++  // frames, whatever the SDP negotiated; the MFT's own choice is not asked for.
++  level_idc_ = livekit_ffi::h264_encoder_level_idc(
++      negotiated_level_idc_, codec_.width, codec_.height, codec_.maxFramerate,
++      configuration_.target_bps, /*max_level_idc=*/0);
 +
 +  // Media Foundation needs COM on the thread that owns the MFT. WebRTC's
 +  // encoder queue is one thread, so initialize here and undo it in Release.
@@ -2919,7 +3015,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +
 +  if (!livekit_ffi::mediafoundation::ConfigureEncoder(
 +          transform_.Get(), codec.width, codec.height, codec.maxFramerate,
-+          codec.startBitrate * 1000, d3d_, error)) {
++          codec.startBitrate * 1000, d3d_, level_idc_, error)) {
 +    return false;
 +  }
 +
@@ -3582,7 +3678,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +      }
 +      std::string renegotiate_error;
 +      if (!livekit_ffi::mediafoundation::RenegotiateOutputType(
-+              transform_.Get(), &renegotiate_error)) {
++              transform_.Get(), level_idc_, &renegotiate_error)) {
 +        *error = renegotiate_error;
 +        return -1;
 +      }
@@ -3924,8 +4020,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +}  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
 --- a/src/mediafoundation/mediafoundation_h264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-07 23:49:10.976754895 -0800
-@@ -0,0 +1,184 @@
++++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-08 16:07:35.527060683 -0800
+@@ -0,0 +1,188 @@
 +// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
 +//
 +// One IMFTransform encodes one simulcast layer; the SimulcastEncoderAdapter
@@ -4093,6 +4189,10 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +
 +  std::string mft_name_;
 +  VideoCodec codec_;
++  // The level the SDP negotiated, as an SPS level_idc, and the one InitEncode
++  // chose for the output media type (Semaphore patch).
++  uint32_t negotiated_level_idc_ = 0;
++  uint32_t level_idc_ = 0;
 +  LayerConfig configuration_;
 +  EncodedImage encoded_image_;
 +  H264PacketizationMode packetization_mode_;
@@ -4112,7 +4212,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundation.cpp
 --- a/src/mediafoundation.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation.cpp	2026-12-07 23:49:10.976178016 -0800
++++ b/src/mediafoundation.cpp	2026-12-08 16:07:35.526829486 -0800
 @@ -0,0 +1,88 @@
 +// Semaphore patch: the cxx side of src/mediafoundation.rs.
 +
@@ -4204,7 +4304,7 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundat
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundation.rs
 --- a/src/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation.rs	2026-12-07 23:49:10.976194867 -0800
++++ b/src/mediafoundation.rs	2026-12-08 16:07:35.526853515 -0800
 @@ -0,0 +1,98 @@
 +// Semaphore patch: the Media Foundation H.264 encoder on Windows, probed only
 +// when asked.
@@ -4306,8 +4406,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundati
 +}
 diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 --- a/src/nvenc.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.cpp	2026-12-07 23:49:10.976795283 -0800
-@@ -0,0 +1,98 @@
++++ b/src/nvenc.cpp	2026-12-08 16:07:35.527116025 -0800
+@@ -0,0 +1,102 @@
 +// Semaphore patch: the cxx side of src/nvenc.rs.
 +
 +#include "livekit/nvenc.h"
@@ -4331,6 +4431,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 +  probe.available = result.state == NvencState::kAvailable;
 +  probe.av1_supported = result.av1_supported;
 +  probe.device = rust::String(result.device);
++  probe.max_width = result.max_width;
++  probe.max_height = result.max_height;
 +  probe.report = rust::String(result.report);
 +  return probe;
 +}
@@ -4376,6 +4478,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 +  NvencProbe probe;
 +  probe.probed = true;
 +  probe.available = false;
++  probe.max_width = 0;
++  probe.max_height = 0;
 +  probe.report = rust::String("this build has no NVENC encoder");
 +  return probe;
 +}
@@ -4408,8 +4512,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
 --- a/src/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.rs	2026-12-07 23:49:10.976806768 -0800
-@@ -0,0 +1,58 @@
++++ b/src/nvenc.rs	2026-12-08 16:07:35.527153750 -0800
+@@ -0,0 +1,62 @@
 +// Semaphore patch: the NVENC H.264 encoder (x86 Linux and Windows), probed only when asked.
 +// The encoder factory lists no NVIDIA format until `nvenc_probe` has found a GPU that encodes
 +// H.264, and nothing initialises CUDA before that, so a process that never shares its screen
@@ -4427,6 +4531,10 @@ diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
 +        pub av1_supported: bool,
 +        /// The GPU's name ("NVIDIA GeForce ...") when available.
 +        pub device: String,
++        /// The largest H.264 frame it encodes (NV_ENC_CAPS_WIDTH_MAX/HEIGHT_MAX), when
++        /// available; 0 otherwise. A screen share's top layer is capped to it.
++        pub max_width: u32,
++        pub max_height: u32,
 +        /// One line per step, or why NVENC can't be used here.
 +        pub report: String,
 +    }
@@ -4469,8 +4577,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvidia/h264_decoder_impl.cpp
---- a/src/nvidia/h264_decoder_impl.cpp	2026-12-07 23:49:10.962378658 -0800
-+++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-07 23:49:10.977221871 -0800
+--- a/src/nvidia/h264_decoder_impl.cpp	2026-12-08 16:07:27.647600204 -0800
++++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-08 16:07:35.527854186 -0800
 @@ -5,6 +5,8 @@
  #include <modules/video_coding/include/video_error_codes.h>
  #include <third_party/libyuv/include/libyuv/convert.h>
@@ -4560,22 +4668,100 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvi
  
    // Pass on color space from input frame if explicitly specified.
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
---- a/src/nvidia/h264_encoder_impl.cpp	2026-12-07 23:49:10.962318650 -0800
-+++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-07 23:49:10.977246778 -0800
-@@ -104,6 +104,12 @@
-     nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
+--- a/src/nvidia/h264_encoder_impl.cpp	2026-12-08 16:07:27.647679705 -0800
++++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-08 16:07:35.527899499 -0800
+@@ -6,6 +6,7 @@
+ #include <string>
+ 
+ #include "i420_buffer_cuda.h"
++#include "livekit/h264_level.h"
+ #include "absl/strings/match.h"
+ #include "absl/types/optional.h"
+ #include "api/video/video_codec_constants.h"
+@@ -34,47 +35,6 @@
+ };
+ 
+ 
+-NV_ENC_LEVEL H264LevelToNvEncLevel(webrtc::H264Level level) {
+-  switch (level) {
+-    case H264Level::kLevel1_b:
+-      return NV_ENC_LEVEL_H264_1b;
+-    case H264Level::kLevel1:
+-      return NV_ENC_LEVEL_H264_1;
+-    case H264Level::kLevel1_1:
+-      return NV_ENC_LEVEL_H264_11;
+-    case H264Level::kLevel1_2:
+-      return NV_ENC_LEVEL_H264_12;
+-    case H264Level::kLevel1_3:
+-      return NV_ENC_LEVEL_H264_13;
+-    case H264Level::kLevel2:
+-      return NV_ENC_LEVEL_H264_2;
+-    case H264Level::kLevel2_1:
+-      return NV_ENC_LEVEL_H264_21;
+-    case H264Level::kLevel2_2:
+-      return NV_ENC_LEVEL_H264_22;
+-    case H264Level::kLevel3:
+-      return NV_ENC_LEVEL_H264_3;
+-    case H264Level::kLevel3_1:
+-      return NV_ENC_LEVEL_H264_31;
+-    case H264Level::kLevel3_2:
+-      return NV_ENC_LEVEL_H264_32;
+-    case H264Level::kLevel4:
+-      return NV_ENC_LEVEL_H264_4;
+-    case H264Level::kLevel4_1:
+-      return NV_ENC_LEVEL_H264_41;
+-    case H264Level::kLevel4_2:
+-      return NV_ENC_LEVEL_H264_42;
+-    case H264Level::kLevel5:
+-      return NV_ENC_LEVEL_H264_5;
+-    case H264Level::kLevel5_1:
+-      return NV_ENC_LEVEL_H264_51;
+-    case H264Level::kLevel5_2:
+-      return NV_ENC_LEVEL_H264_52;
+-  }
+-  return NV_ENC_LEVEL_AUTOSELECT;  // Default value.
+-}
+-
+-
+ NvidiaH264EncoderImpl::NvidiaH264EncoderImpl(
+     const webrtc::Environment& env,
+     CUcontext context,
+@@ -98,11 +58,11 @@
+     level_ = profile_level_id->level;
    }
  
+-  nv_enc_level_ = NV_ENC_LEVEL_AUTOSELECT;
+-  if (level_ != H264Level::kLevel1_b) {
+-    // Convert H264Level to NV_ENC_LEVEL.
+-    nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
+-  }
 +  // Semaphore patch: the factory only offers H.264 Constrained Baseline (42e01f), the profile
 +  // every other encoder here sends. Upstream left this GUID zeroed, so NVENC autoselected
 +  // (High), and the stream did not match the SDP. Baseline is CAVLC, and the config below has
 +  // no B frames and no periodic IDRs.
 +  nv_profile_guid_ = NV_ENC_H264_PROFILE_BASELINE_GUID;
-+
+ 
    RTC_CHECK_NE(cu_memory_type_, CU_MEMORYTYPE_HOST);
  }
+@@ -177,6 +137,17 @@
+   configuration_.target_bps = codec_.startBitrate * 1000;
+   configuration_.max_bps = codec_.maxBitrate * 1000;
  
-@@ -412,6 +418,10 @@
++  // Semaphore patch: a level high enough for these frames, whatever level the
++  // SDP negotiated. NVENC rejects parameters past its level's Table A-1 limits
++  // (3440x1440 at 60 fps under level 5.1 is 1,161,000 MB/s against 983,040),
++  // so a share that needed more used to fail InitEncode and fall back to VP8.
++  // NVENC's H.264 levels are the SPS level_idc values.
++  nv_enc_level_ = static_cast<NV_ENC_LEVEL>(
++      livekit_ffi::h264_encoder_level_idc(
++          livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
++          codec_.maxFramerate, configuration_.target_bps,
++          /*max_level_idc=*/0));
++
+   const CUresult result = cuCtxSetCurrent(cu_context_);
+   if (result != CUDA_SUCCESS) {
+     return WEBRTC_VIDEO_CODEC_ENCODER_FAILURE;
+@@ -412,6 +383,10 @@
    info.supports_native_handle = false;
    info.implementation_name = "NVIDIA H264 Encoder";
    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
@@ -4587,8 +4773,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvi
    info.supports_simulcast = false;
    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
 diff -ruN --unidirectional-new-file a/src/nvidia/h265_decoder_impl.cpp b/src/nvidia/h265_decoder_impl.cpp
---- a/src/nvidia/h265_decoder_impl.cpp	2026-12-07 23:49:10.962257343 -0800
-+++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-07 23:49:10.977273493 -0800
+--- a/src/nvidia/h265_decoder_impl.cpp	2026-12-08 16:07:27.647749539 -0800
++++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-08 16:07:35.527947121 -0800
 @@ -5,6 +5,8 @@
  #include <modules/video_coding/include/video_error_codes.h>
  #include <third_party/libyuv/include/libyuv/convert.h>
@@ -4647,8 +4833,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h265_decoder_impl.cpp b/src/nvi
  
 diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nvenc_probe.cpp
 --- a/src/nvidia/nvenc_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.cpp	2026-12-07 23:49:10.977336193 -0800
-@@ -0,0 +1,385 @@
++++ b/src/nvidia/nvenc_probe.cpp	2026-12-08 16:07:35.528058716 -0800
+@@ -0,0 +1,396 @@
 +// Semaphore patch: NVENC's probe, split out of the encoder factory (see nvenc_probe.h).
 +//
 +// Building an encoder factory is not encoding, and it must not touch the GPU: cuInit and
@@ -4800,46 +4986,56 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nv
 +                     });
 +}
 +
-+bool SupportsPositiveDimensionCaps(NV_ENCODE_API_FUNCTION_LIST& fnList,
-+                                   void* hEncoder,
-+                                   const GUID& encodeGuid) {
++// The largest frame the encoder takes (NV_ENC_CAPS_WIDTH_MAX and HEIGHT_MAX), when it answers.
++bool DimensionCaps(NV_ENCODE_API_FUNCTION_LIST& fnList,
++                   void* hEncoder,
++                   const GUID& encodeGuid,
++                   uint32_t* max_width,
++                   uint32_t* max_height) {
 +  NV_ENC_CAPS_PARAM caps = {NV_ENC_CAPS_PARAM_VER};
-+  int max_width = 0;
++  int width = 0;
 +  caps.capsToQuery = NV_ENC_CAPS_WIDTH_MAX;
-+  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &max_width) !=
++  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &width) !=
 +          NV_ENC_SUCCESS ||
-+      max_width <= 0) {
++      width <= 0) {
 +    return false;
 +  }
-+  int max_height = 0;
++  int height = 0;
 +  caps.capsToQuery = NV_ENC_CAPS_HEIGHT_MAX;
-+  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &max_height) !=
++  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &height) !=
 +          NV_ENC_SUCCESS ||
-+      max_height <= 0) {
++      height <= 0) {
 +    return false;
 +  }
++  *max_width = static_cast<uint32_t>(width);
++  *max_height = static_cast<uint32_t>(height);
 +  return true;
 +}
 +
 +// What the app's encoder needs: an H.264 encoder that takes NV12 (NV_ENC_BUFFER_FORMAT_IYUV),
 +// which is what NvidiaH264EncoderImpl feeds it, and can encode at a positive size. The
 +// Constrained Baseline profile is set on the encoder itself
-+// (NV_ENC_H264_PROFILE_BASELINE_GUID); NVENC has no profile capability query.
++// (NV_ENC_H264_PROFILE_BASELINE_GUID); NVENC has no profile capability query. The caps come
++// back with it: the app caps a screen share's top layer to them.
 +bool SupportsAppH264Encoder(NV_ENCODE_API_FUNCTION_LIST& fnList,
-+                            void* hEncoder) {
++                            void* hEncoder,
++                            uint32_t* max_width,
++                            uint32_t* max_height) {
 +  return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_H264_GUID) &&
 +         SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_H264_GUID,
 +                             NV_ENC_BUFFER_FORMAT_IYUV) &&
-+         SupportsPositiveDimensionCaps(fnList, hEncoder,
-+                                       NV_ENC_CODEC_H264_GUID);
++         DimensionCaps(fnList, hEncoder, NV_ENC_CODEC_H264_GUID, max_width,
++                       max_height);
 +}
 +
 +bool SupportsAv1Encoder(NV_ENCODE_API_FUNCTION_LIST& fnList, void* hEncoder) {
++  uint32_t max_width = 0;
++  uint32_t max_height = 0;
 +  return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID) &&
 +         SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID,
 +                             NV_ENC_BUFFER_FORMAT_IYUV) &&
-+         SupportsPositiveDimensionCaps(fnList, hEncoder,
-+                                       NV_ENC_CODEC_AV1_GUID);
++         DimensionCaps(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID, &max_width,
++                       &max_height);
 +}
 +
 +NvencProbeResult Probe() {
@@ -4934,7 +5130,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nv
 +                      std::to_string(status) + ")";
 +      break;
 +    }
-+    if (!SupportsAppH264Encoder(fnList, h_encoder)) {
++    if (!SupportsAppH264Encoder(fnList, h_encoder, &result.max_width,
++                               &result.max_height)) {
 +      result.report = std::string("\"") + device_name +
 +                      "\" cannot encode H.264 at a positive size from NV12";
 +      break;
@@ -5036,8 +5233,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nv
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nvenc_probe.h
 --- a/src/nvidia/nvenc_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.h	2026-12-07 23:49:10.977351805 -0800
-@@ -0,0 +1,48 @@
++++ b/src/nvidia/nvenc_probe.h	2026-12-08 16:07:35.528081710 -0800
+@@ -0,0 +1,53 @@
 +// Semaphore patch: NVENC's probe, split out of the encoder factory so that building the factory
 +// list never initialises CUDA. See src/nvenc.rs and third_party/PATCHES.md.
 +
@@ -5057,6 +5254,11 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nven
 +  bool av1_supported = false;
 +  // The GPU's name ("NVIDIA GeForce ..."), when the probe found one.
 +  std::string device;
++  // The largest H.264 frame the GPU encodes (NV_ENC_CAPS_WIDTH_MAX and HEIGHT_MAX), when
++  // available; 0 otherwise. Screen shares are capped to it before publishing, so libwebrtc
++  // never configures the encoder with a frame it refuses.
++  uint32_t max_width = 0;
++  uint32_t max_height = 0;
 +  // One line per step, or why NVENC can't be used here.
 +  std::string report;
 +};
@@ -5087,8 +5289,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nven
 +
 +#endif  // WEBRTC_NVIDIA_NVENC_PROBE_H_
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_factory.cpp
---- a/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 23:49:10.962107100 -0800
-+++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-07 23:49:10.977363691 -0800
+--- a/src/nvidia/nvidia_decoder_factory.cpp	2026-12-08 16:07:27.647966063 -0800
++++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-08 16:07:35.528102280 -0800
 @@ -3,11 +3,11 @@
  #include <modules/video_coding/codecs/h264/include/h264.h>
  
@@ -5351,8 +5553,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.cpp b/sr
    }
    return nullptr;
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.h b/src/nvidia/nvidia_decoder_factory.h
---- a/src/nvidia/nvidia_decoder_factory.h	2026-12-07 23:49:10.962078177 -0800
-+++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-07 23:49:10.977375947 -0800
+--- a/src/nvidia/nvidia_decoder_factory.h	2026-12-08 16:07:27.648025554 -0800
++++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-08 16:07:35.528123518 -0800
 @@ -8,14 +8,13 @@
  #include "api/environment/environment.h"
  #include "api/video_codecs/sdp_video_format.h"
@@ -5378,8 +5580,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.h b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.cpp b/src/nvidia/nvidia_encoder_factory.cpp
---- a/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 23:49:10.962046393 -0800
-+++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-07 23:49:10.977387543 -0800
+--- a/src/nvidia/nvidia_encoder_factory.cpp	2026-12-08 16:07:27.648109313 -0800
++++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-08 16:07:35.528143628 -0800
 @@ -5,6 +5,7 @@
  #include <map>
  #include <memory>
@@ -5812,8 +6014,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.cpp b/sr
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/nvidia/nvidia_encoder_factory.h
---- a/src/nvidia/nvidia_encoder_factory.h	2026-12-07 23:49:10.962015748 -0800
-+++ b/src/nvidia/nvidia_encoder_factory.h	2026-12-07 23:49:10.977405866 -0800
+--- a/src/nvidia/nvidia_encoder_factory.h	2026-12-08 16:07:27.648191561 -0800
++++ b/src/nvidia/nvidia_encoder_factory.h	2026-12-08 16:07:35.528164968 -0800
 @@ -8,7 +8,6 @@
  #include "api/environment/environment.h"
  #include "api/video_codecs/sdp_video_format.h"
@@ -5832,8 +6034,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
 --- a/src/openh264/openh264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.cpp	2026-12-07 23:49:10.977483314 -0800
-@@ -0,0 +1,376 @@
++++ b/src/openh264/openh264_encoder.cpp	2026-12-08 16:07:35.528285336 -0800
+@@ -0,0 +1,400 @@
 +// Semaphore patch: see openh264_encoder.h. Adapted from libwebrtc's
 +// modules/video_coding/codecs/h264/h264_encoder_impl.cc (BSD licence), with
 +// the library's functions taken from the runtime-loaded binary and simulcast
@@ -5854,12 +6056,14 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +#include "api/video/video_frame.h"
 +#include "api/video/video_frame_buffer.h"
 +#include "api/video/video_frame_type.h"
++#include "api/video_codecs/h264_profile_level_id.h"
 +#include "api/video_codecs/video_codec.h"
 +#include "common_video/h264/h264_bitstream_parser.h"
 +#include "modules/video_coding/codecs/h264/include/h264_globals.h"
 +#include "modules/video_coding/codecs/interface/common_constants.h"
 +#include "modules/video_coding/include/video_codec_interface.h"
 +#include "modules/video_coding/include/video_error_codes.h"
++#include "livekit/h264_level.h"
 +#include "openh264_library.h"
 +#include "rtc_base/logging.h"
 +
@@ -5874,6 +6078,9 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +constexpr uint8_t kNaluTypeSps = 7;
 +constexpr uint8_t kProfileBaseline = 66;
 +constexpr uint8_t kConstraintSet1Flag = 0x40;
++// Semaphore patch: OpenH264 2.7's ELevelIdc stops at 5.2, so that is the
++// highest level its SPS can say.
++constexpr uint32_t kMaxLevelIdc = 52;
 +
 +// Marks each Baseline SPS as Constrained Baseline (constraint_set1_flag), which
 +// is what the SDP's 42e0 promises. OpenH264's Baseline output never uses FMO,
@@ -5896,7 +6103,18 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +
 +class OpenH264Encoder final : public webrtc::VideoEncoder {
 + public:
-+  explicit OpenH264Encoder(const OpenH264Api* api) : api_(api) {}
++  OpenH264Encoder(const OpenH264Api* api, const webrtc::SdpVideoFormat& format)
++      : api_(api) {
++    const auto level = format.parameters.find("profile-level-id");
++    if (level != format.parameters.end()) {
++      const std::optional<webrtc::H264ProfileLevelId> profile_level_id =
++          webrtc::ParseH264ProfileLevelId(level->second.c_str());
++      if (profile_level_id.has_value()) {
++        negotiated_level_idc_ =
++            livekit_ffi::h264_level_idc(profile_level_id->level);
++      }
++    }
++  }
 +  ~OpenH264Encoder() override { Release(); }
 +
 +  int32_t InitEncode(const webrtc::VideoCodec* codec,
@@ -5968,6 +6186,13 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +    layer.iSpatialBitrate = params.iTargetBitrate;
 +    layer.iMaxSpatialBitrate = params.iMaxBitrate;
 +    layer.uiProfileIdc = PRO_BASELINE;
++    // Semaphore patch: a level high enough for these frames, whatever the SDP
++    // negotiated: an SPS at 3.1 (or without a level) for 3440x1440 at 60 fps
++    // claims less than the stream is, and some receivers check.
++    layer.uiLevelIdc = static_cast<ELevelIdc>(
++        livekit_ffi::h264_encoder_level_idc(
++            negotiated_level_idc_, width_, height_, codec->maxFramerate,
++            target_bps_, kMaxLevelIdc));
 +    // packetization-mode 1, one slice per frame.
 +    layer.sSliceArgument.uiSliceMode = SM_FIXEDSLCNUM_SLICE;
 +    layer.sSliceArgument.uiSliceNum = 1;
@@ -6179,6 +6404,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +  int height_ = 0;
 +  float framerate_ = 0;
 +  uint32_t target_bps_ = 0;
++  uint32_t negotiated_level_idc_ = 0;
 +  bool sending_ = false;
 +  bool key_frame_pending_ = true;
 +};
@@ -6206,13 +6432,13 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +  if (!api || !format.IsSameCodec(OpenH264Format())) {
 +    return nullptr;
 +  }
-+  return std::make_unique<OpenH264Encoder>(api);
++  return std::make_unique<OpenH264Encoder>(api, format);
 +}
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
 --- a/src/openh264/openh264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.h	2026-12-07 23:49:10.977497345 -0800
++++ b/src/openh264/openh264_encoder.h	2026-12-08 16:07:35.528308770 -0800
 @@ -0,0 +1,36 @@
 +// Semaphore patch: an H.264 Constrained Baseline encoder over Cisco's OpenH264
 +// binary, loaded at runtime (openh264_library.h).
@@ -6252,7 +6478,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/open
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
 --- a/src/openh264/openh264_library.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.cpp	2026-12-07 23:49:10.977509039 -0800
++++ b/src/openh264/openh264_library.cpp	2026-12-08 16:07:35.528329022 -0800
 @@ -0,0 +1,140 @@
 +// Semaphore patch: see openh264_library.h.
 +
@@ -6396,7 +6622,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/op
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
 --- a/src/openh264/openh264_library.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.h	2026-12-07 23:49:10.977520772 -0800
++++ b/src/openh264/openh264_library.h	2026-12-08 16:07:35.528353989 -0800
 @@ -0,0 +1,35 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime by full path.
 +//
@@ -6435,7 +6661,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/open
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
 --- a/src/openh264/wels/LICENSE	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/LICENSE	2026-12-07 23:49:10.977543207 -0800
++++ b/src/openh264/wels/LICENSE	2026-12-08 16:07:35.528386364 -0800
 @@ -0,0 +1,23 @@
 +Copyright (c) 2013, Cisco Systems
 +All rights reserved.
@@ -6463,7 +6689,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/w
 \ No newline at end of file
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
 --- a/src/openh264/wels/codec_api.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_api.h	2026-12-07 23:49:10.977555683 -0800
++++ b/src/openh264/wels/codec_api.h	2026-12-08 16:07:35.528408476 -0800
 @@ -0,0 +1,592 @@
 +/*!
 + *@page License
@@ -7059,7 +7285,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh2
 +#endif//WELS_VIDEO_CODEC_SVC_API_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
 --- a/src/openh264/wels/codec_app_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_app_def.h	2026-12-07 23:49:10.977572288 -0800
++++ b/src/openh264/wels/codec_app_def.h	2026-12-08 16:07:35.528437858 -0800
 @@ -0,0 +1,820 @@
 +/*!
 + * \copy
@@ -7883,7 +8109,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/op
 +#endif//WELS_VIDEO_CODEC_APPLICATION_DEFINITION_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
 --- a/src/openh264/wels/codec_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_def.h	2026-12-07 23:49:10.977589805 -0800
++++ b/src/openh264/wels/codec_def.h	2026-12-08 16:07:35.528466499 -0800
 @@ -0,0 +1,216 @@
 +/*!
 + * \copy
@@ -8103,7 +8329,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh2
 +#endif//WELS_VIDEO_CODEC_DEFINITION_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
 --- a/src/openh264/wels/codec_ver.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_ver.h	2026-12-07 23:49:10.977601909 -0800
++++ b/src/openh264/wels/codec_ver.h	2026-12-08 16:07:35.528487492 -0800
 @@ -0,0 +1,15 @@
 +//The current file is auto-generated by script: generate_codec_ver.sh
 +#ifndef CODEC_VER_H
@@ -8122,7 +8348,7 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh2
 +#endif  // CODEC_VER_H
 diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
 --- a/src/openh264.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.cpp	2026-12-07 23:49:10.977452827 -0800
++++ b/src/openh264.cpp	2026-12-08 16:07:35.528233497 -0800
 @@ -0,0 +1,20 @@
 +// Semaphore patch: the cxx side of src/openh264.rs.
 +
@@ -8146,7 +8372,7 @@ diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 --- a/src/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.rs	2026-12-07 23:49:10.977464180 -0800
++++ b/src/openh264.rs	2026-12-08 16:07:35.528252781 -0800
 @@ -0,0 +1,19 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. While one is
 +// loaded, the software encoder backend also produces H264 Constrained
@@ -8168,9 +8394,17 @@ diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
---- a/src/vaapi/h264_encoder_impl.cpp	2026-12-07 23:49:10.961163109 -0800
-+++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-07 23:49:10.977932726 -0800
-@@ -135,11 +135,11 @@
+--- a/src/vaapi/h264_encoder_impl.cpp	2026-12-08 16:07:27.649009600 -0800
++++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-08 16:07:35.529028744 -0800
+@@ -1,5 +1,7 @@
+ #include "h264_encoder_impl.h"
+ 
++#include "livekit/h264_level.h"
++
+ #include <algorithm>
+ #include <limits>
+ #include <string>
+@@ -135,11 +137,11 @@
    configuration_.max_bps = codec_.maxBitrate * 1000;
  
    if (!encoder_->IsInitialized()) {
@@ -8187,7 +8421,26 @@ diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaap
      auto va_profile = GetVAProfile();
      if (va_profile == VAProfileNone) {
        RTC_LOG(LS_ERROR) << "Unsupported H264 profile: "
-@@ -270,6 +270,10 @@
+@@ -147,10 +149,17 @@
+       ReportError();
+       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+     }
++    // Semaphore patch: the SPS level_idc must cover the frames' Table A-1
++    // limits (MaxFS and MaxMBPS), whatever level the SDP negotiated; the SPS
++    // used to say 4.1 for every stream.
++    const int level_idc = static_cast<int>(livekit_ffi::h264_encoder_level_idc(
++        livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
++        codec_.maxFramerate, codec_.startBitrate * 1000,
++        /*max_level_idc=*/0));
+     if (!encoder_->Initialize(codec_.width, codec_.height,
+                               codec_.startBitrate * 1000, keyFrameInterval,
+                               keyFrameInterval, 1, codec_.maxFramerate,
+-                              va_profile, VA_RC_CBR)) {
++                              va_profile, VA_RC_CBR, level_idc)) {
+       RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI H264 encoder";
+       ReportError();
+       return WEBRTC_VIDEO_CODEC_ERROR;
+@@ -270,6 +279,10 @@
    info.supports_native_handle = false;
    info.implementation_name = "VAAPI H264 Encoder";
    info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
@@ -8199,8 +8452,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaap
    info.supports_simulcast = false;
    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
---- a/src/vaapi/vaapi_display_drm.cpp	2026-12-07 23:49:10.961098957 -0800
-+++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-07 23:49:10.977962463 -0800
+--- a/src/vaapi/vaapi_display_drm.cpp	2026-12-08 16:07:27.649166328 -0800
++++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-08 16:07:35.529079307 -0800
 @@ -1,10 +1,17 @@
  #include "vaapi_display_drm.h"
  
@@ -8219,7 +8472,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
  #include <vector>
  
  #ifdef IN_LIBVA
-@@ -15,113 +22,460 @@
+@@ -15,113 +22,488 @@
  
  #include "rtc_base/logging.h"
  
@@ -8241,7 +8494,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +// Semaphore patch: whether the display can encode H.264 Constrained Baseline
 +// (the only profile the app sends). Upstream checked High, Main and CB in turn
 +// but, starting from CB, only ever looked at CB; this says so.
-+bool CanEncodeConstrainedBaseline(VADisplay va_display) {
++// The H.264 Constrained Baseline encoder entrypoint the driver offers, if any.
++bool ConstrainedBaselineEntrypoint(VADisplay va_display, VAEntrypoint* found) {
    const int max_entrypoints = vaMaxNumEntrypoints(va_display);
    if (max_entrypoints <= 0) {
 -    RTC_LOG(LS_ERROR) << "VAAPI reported no entrypoints";
@@ -8257,6 +8511,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  for (int i = 0; i < count; i++) {
 +    if (entrypoints[i] == VAEntrypointEncSlice ||
 +        entrypoints[i] == VAEntrypointEncSliceLP) {
++      *found = entrypoints[i];
 +      return true;
 +    }
 +  }
@@ -8267,6 +8522,43 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 -  for (i = 0; i < sizeof(profile_list) / sizeof(profile_list[0]); i++) {
 -    if ((h264_profile != ~0) && h264_profile != profile_list[i])
 -      continue;
++// The largest frame the H.264 encoder takes (VAConfigAttribMaxPictureWidth and
++// MaxPictureHeight). 0 when the driver doesn't say, which leaves the level as the only cap.
++void H264MaxPictureSize(VADisplay va_display,
++                        VAEntrypoint entrypoint,
++                        uint32_t* max_width,
++                        uint32_t* max_height) {
++  VAConfigAttrib attribs[2] = {};
++  attribs[0].type = VAConfigAttribMaxPictureWidth;
++  attribs[1].type = VAConfigAttribMaxPictureHeight;
++  if (vaGetConfigAttributes(va_display, VAProfileH264ConstrainedBaseline,
++                            entrypoint, attribs, 2) != VA_STATUS_SUCCESS) {
++    return;
++  }
++  if (attribs[0].value != VA_ATTRIB_NOT_SUPPORTED) {
++    *max_width = attribs[0].value;
++  }
++  if (attribs[1].value != VA_ATTRIB_NOT_SUPPORTED) {
++    *max_height = attribs[1].value;
++  }
++}
+ 
+-    h264_profile = profile_list[i];
+-    int num_entrypoints = max_entrypoints;
+-    vaQueryConfigEntrypoints(va_display, h264_profile, entrypoints.data(),
+-                             &num_entrypoints);
+-    for (slice_entrypoint = 0; slice_entrypoint < num_entrypoints;
+-         slice_entrypoint++) {
+-      if ((entrypoints[slice_entrypoint] == VAEntrypointEncSlice) ||
+-          (entrypoints[slice_entrypoint] == VAEntrypointEncSliceLP)) {
+-        support_encode = true;
+-        selected_entrypoint = entrypoints[slice_entrypoint];
+-        break;
+-      }
+-    }
+-    if (support_encode) {
+-      RTC_LOG(LS_INFO) << "Using EntryPoint - " << selected_entrypoint;
+-      break;
 +// The kernel's DRM_IOCTL_VERSION (drm.h), spelled out so no libdrm header or
 +// library is needed. The ABI has not changed since DRM began.
 +struct DrmVersion {
@@ -8294,23 +8586,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  }
 +  return std::string(name, strnlen(name, sizeof(name)));
 +}
- 
--    h264_profile = profile_list[i];
--    int num_entrypoints = max_entrypoints;
--    vaQueryConfigEntrypoints(va_display, h264_profile, entrypoints.data(),
--                             &num_entrypoints);
--    for (slice_entrypoint = 0; slice_entrypoint < num_entrypoints;
--         slice_entrypoint++) {
--      if ((entrypoints[slice_entrypoint] == VAEntrypointEncSlice) ||
--          (entrypoints[slice_entrypoint] == VAEntrypointEncSliceLP)) {
--        support_encode = true;
--        selected_entrypoint = entrypoints[slice_entrypoint];
--        break;
--      }
--    }
--    if (support_encode) {
--      RTC_LOG(LS_INFO) << "Using EntryPoint - " << selected_entrypoint;
--      break;
++
 +// /dev/dri/renderD*, in order.
 +std::vector<std::string> RenderNodes() {
 +  std::vector<std::string> nodes;
@@ -8343,7 +8619,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  dlclose(handle);
 +  return true;
 +}
- 
++
 +// The VA drivers that may serve a kernel driver, by file stem
 +// (<stem>_drv_video.so). Mesa's radeonsi covers amdgpu and radeon.
 +std::vector<std::string> VaDriversFor(const std::string& kernel_driver) {
@@ -8372,7 +8648,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +  return std::find(drivers.begin(), drivers.end(), driver_name) !=
 +         drivers.end();
 +}
-+
+ 
 +std::string DriverNameEnv() {
 +  const char* name = getenv("LIBVA_DRIVER_NAME");
 +  return name ? name : "";
@@ -8558,14 +8834,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +        result.report += "chosen render node " + g_preferred_device +
 +                         " is not present; using /dev/dri order\n";
 +      }
-     }
--    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
--                      << vaErrorStr(va_status);
--    vaTerminate(va_dpy);
--    close(*drm_fd);
--    *drm_fd = -1;
-   }
--  return NULL;
++    }
++  }
 +  for (const std::string& path : nodes) {
 +    int fd = -1;
 +    VADisplay display = nullptr;
@@ -8576,20 +8846,31 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
 +    }
 +    const char* vendor = vaQueryVendorString(display);
 +    const std::string vendor_string = vendor ? vendor : "";
-+    const bool encodes = CanEncodeConstrainedBaseline(display);
++    VAEntrypoint entrypoint = VAEntrypointEncSlice;
++    const bool encodes = ConstrainedBaselineEntrypoint(display, &entrypoint);
++    if (encodes) {
++      H264MaxPictureSize(display, entrypoint, &result.max_width,
++                         &result.max_height);
++    }
 +    vaTerminate(display);
 +    close(fd);
 +    if (!encodes) {
 +      result.report += path + ": " + vendor_string +
 +                       ": no H.264 Constrained Baseline encoder\n";
 +      continue;
-+    }
+     }
+-    RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI with status: "
+-                      << vaErrorStr(va_status);
+-    vaTerminate(va_dpy);
+-    close(*drm_fd);
+-    *drm_fd = -1;
 +    result.report += path + ": " + vendor_string + ": encodes H.264\n";
 +    result.state = livekit_ffi::VaapiState::kAvailable;
 +    result.device = path;
 +    result.vendor = vendor_string;
 +    break;
-+  }
+   }
+-  return NULL;
 +  return result;
  }
  
@@ -8754,9 +9035,9 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
    }
    return true;
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
---- a/src/vaapi/vaapi_display_drm.h	2026-12-07 23:49:10.961066582 -0800
-+++ b/src/vaapi/vaapi_display_drm.h	2026-12-07 23:49:10.977976147 -0800
-@@ -4,8 +4,68 @@
+--- a/src/vaapi/vaapi_display_drm.h	2026-12-08 16:07:27.649238164 -0800
++++ b/src/vaapi/vaapi_display_drm.h	2026-12-08 16:07:35.529102207 -0800
+@@ -4,8 +4,72 @@
  #include <stdio.h>
  #include <va/va.h>
  
@@ -8776,6 +9057,10 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/
 +  std::string device;
 +  // The driver's vendor string, if a device was found.
 +  std::string vendor;
++  // The largest H.264 frame the driver takes (VAConfigAttribMaxPictureWidth and
++  // MaxPictureHeight), when it says; 0 otherwise. A screen share's top layer is capped to it.
++  uint32_t max_width = 0;
++  uint32_t max_height = 0;
 +  // One line per render node: what was found, or why it was skipped.
 +  std::string report;
 +};
@@ -8825,7 +9110,7 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/
  // VAAPI drm display wrapper class
  class VaapiDisplayDrm {
   public:
-@@ -13,7 +73,8 @@
+@@ -13,7 +77,8 @@
    VaapiDisplayDrm(const VaapiDisplayDrm&) = delete;
    ~VaapiDisplayDrm();
  
@@ -8836,8 +9121,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/
  
    // Check if the VAAPI display is open
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
---- a/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 23:49:10.960960297 -0800
-+++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-07 23:49:10.978084962 -0800
+--- a/src/vaapi/vaapi_encoder_factory.cpp	2026-12-08 16:07:27.649312322 -0800
++++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-08 16:07:35.529162760 -0800
 @@ -2,7 +2,6 @@
  
  #include <memory>
@@ -8930,8 +9215,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
---- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 23:49:10.960868760 -0800
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-07 23:49:10.978108785 -0800
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-08 16:07:27.649438761 -0800
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-08 16:07:35.529202828 -0800
 @@ -37,10 +37,14 @@
  
  #define BITSTREAM_ALLOCATE_STEPPING 4096
@@ -9000,6 +9285,15 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b
      context->current_frame_num = 0;
  
    return 0;
+@@ -1261,7 +1276,7 @@
+   VAEncMiscParameterBuffer *misc_param, *misc_param_tmp;
+   VAEncMiscParameterRateControl* misc_rate_ctrl;
+ 
+-  context->seq_param.level_idc = 41 /*SH_LEVEL_3*/;
++  context->seq_param.level_idc = context->config.level_idc;
+   context->seq_param.picture_width_in_mbs = context->frame_width_mbaligned / 16;
+   context->seq_param.picture_height_in_mbs =
+       context->frame_height_mbaligned / 16;
 @@ -1355,7 +1370,8 @@
  }
  
@@ -9010,10 +9304,38 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b
    int prevPicOrderCntMsb, prevPicOrderCntLsb;
    int PicOrderCntMsb, TopFieldOrderCnt;
  
+@@ -1737,7 +1753,8 @@
+                                          int ip_period,
+                                          int frame_rate,
+                                          VAProfile profile,
+-                                         int rc_mode) {
++                                         int rc_mode,
++                                         int level_idc) {
+   // Release any previous or partially initialized encoder before reinitializing.
+   Destroy();
+ 
+@@ -1752,6 +1769,7 @@
+   context_->config.intra_idr_period = idr_period;
+   context_->config.ip_period = ip_period;
+   context_->config.rc_mode = rc_mode;
++  context_->config.level_idc = level_idc;
+   context_->h264_maxref = (1 << 16 | 1);
+   context_->requested_entrypoint = context_->selected_entrypoint = -1;
+ 
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
---- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 23:49:10.960807929 -0800
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-07 23:49:10.978133328 -0800
-@@ -79,6 +79,11 @@
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-08 16:07:27.649555115 -0800
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-08 16:07:35.529240611 -0800
+@@ -37,6 +37,9 @@
+   int intra_idr_period;
+   int ip_period;
+   int rc_mode;
++  // Semaphore patch: the SPS level_idc (52 for 5.2), high enough for the
++  // frames' Table A-1 limits even when the SDP negotiated less.
++  int level_idc;
+ } VA264Config;
+ 
+ typedef struct {
+@@ -79,6 +82,11 @@
    int current_frame_type;
    uint64_t current_frame_encoding;
    uint64_t current_frame_display;
@@ -9025,10 +9347,20 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/s
    uint64_t current_idr_display;
  
    uint8_t* encoded_buffer;
+@@ -101,7 +109,8 @@
+                   int ip_period,
+                   int frame_rate,
+                   VAProfile profile,
+-                  int rc_mode);
++                  int rc_mode,
++                  int level_idc);
+ 
+   // Encode a frame and return the encoded data.
+   bool Encode(int fourcc,
 diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 --- a/src/vaapi.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.cpp	2026-12-07 23:49:10.977900474 -0800
-@@ -0,0 +1,117 @@
++++ b/src/vaapi.cpp	2026-12-08 16:07:35.528974101 -0800
+@@ -0,0 +1,121 @@
 +// Semaphore patch: the cxx side of src/vaapi.rs.
 +
 +#include "livekit/vaapi.h"
@@ -9049,6 +9381,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 +  probe.available = result.state == VaapiState::kAvailable;
 +  probe.device = rust::String(result.device);
 +  probe.vendor = rust::String(result.vendor);
++  probe.max_width = result.max_width;
++  probe.max_height = result.max_height;
 +  probe.report = rust::String(result.report);
 +  return probe;
 +}
@@ -9109,6 +9443,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 +  VaapiProbe probe;
 +  probe.probed = probed;
 +  probe.available = false;
++  probe.max_width = 0;
++  probe.max_height = 0;
 +  probe.report = rust::String("this build has no VA-API encoder");
 +  return probe;
 +}
@@ -9148,8 +9484,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 --- a/src/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.rs	2026-12-07 23:49:10.977912052 -0800
-@@ -0,0 +1,76 @@
++++ b/src/vaapi.rs	2026-12-08 16:07:35.528994535 -0800
+@@ -0,0 +1,80 @@
 +// Semaphore patch: the VA-API H.264 encoder (src/vaapi), probed only when asked.
 +// The encoder factory lists no VA-API format until `vaapi_probe` has found a
 +// render node that encodes H.264 Constrained Baseline; nothing opens a VA
@@ -9177,6 +9513,10 @@ diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 +        pub device: String,
 +        /// Its VA driver's vendor string.
 +        pub vendor: String,
++        /// The largest H.264 frame it takes (VAConfigAttribMaxPictureWidth/Height), when the
++        /// driver says; 0 otherwise. A screen share's top layer is capped to it.
++        pub max_width: u32,
++        pub max_height: u32,
 +        /// One line per render node: what was found, or why it was skipped.
 +        pub report: String,
 +    }
@@ -9227,8 +9567,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/video_decoder_factory.cpp b/src/video_decoder_factory.cpp
---- a/src/video_decoder_factory.cpp	2026-12-07 23:49:10.960747375 -0800
-+++ b/src/video_decoder_factory.cpp	2026-12-07 23:49:10.978147396 -0800
+--- a/src/video_decoder_factory.cpp	2026-12-08 16:07:27.649718850 -0800
++++ b/src/video_decoder_factory.cpp	2026-12-08 16:07:35.529266836 -0800
 @@ -17,9 +17,11 @@
  #include "livekit/video_decoder_factory.h"
  
@@ -9322,7 +9662,7 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_factory.cpp b/src/video_
    }
 diff -ruN --unidirectional-new-file a/src/video_decoder_probe.cpp b/src/video_decoder_probe.cpp
 --- a/src/video_decoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.cpp	2026-12-07 23:49:10.978160281 -0800
++++ b/src/video_decoder_probe.cpp	2026-12-08 16:07:35.529290870 -0800
 @@ -0,0 +1,139 @@
 +// Semaphore patch: see src/video_decoder_probe.rs.
 +
@@ -9465,7 +9805,7 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_probe.cpp b/src/video_de
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_decoder_probe.rs b/src/video_decoder_probe.rs
 --- a/src/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.rs	2026-12-07 23:49:10.978174311 -0800
++++ b/src/video_decoder_probe.rs	2026-12-08 16:07:35.529311659 -0800
 @@ -0,0 +1,49 @@
 +// Semaphore patch: decodes frames through the same decoder factory the peer
 +// connections use (NVDEC and its software fallback), and returns every decoded
@@ -9517,8 +9857,8 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_probe.rs b/src/video_dec
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
---- a/src/video_encoder_factory.cpp	2026-12-07 23:49:10.960698431 -0800
-+++ b/src/video_encoder_factory.cpp	2026-12-07 23:49:10.978186373 -0800
+--- a/src/video_encoder_factory.cpp	2026-12-08 16:07:27.649921990 -0800
++++ b/src/video_encoder_factory.cpp	2026-12-08 16:07:35.529331762 -0800
 @@ -21,7 +21,9 @@
  #include <cctype>
  #include <cstdlib>
@@ -9935,7 +10275,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -597,6 +817,16 @@
+@@ -597,12 +817,24 @@
    auto stripped_format = StripBackendParameter(format);
    bool requested_backend_unavailable = false;
  
@@ -9952,7 +10292,16 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (requested_backend == VideoEncoderBackend::Software) {
      auto original_format =
          webrtc::FuzzyMatchSdpVideoFormat(Factory().GetSupportedFormats(),
-@@ -655,8 +885,17 @@
+                                          stripped_format);
+     if (original_format) {
+-      auto encoder = Factory().Create(env, *original_format);
++      // Semaphore patch: the negotiated format, not the factory's advertised
++      // one, so the encoder sees the SDP's profile-level-id (its H.264 level).
++      auto encoder = Factory().Create(env, stripped_format);
+       if (encoder) {
+         return encoder;
+       }
+@@ -655,8 +887,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -9972,7 +10321,17 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      }
    }
  
-@@ -674,6 +913,34 @@
+@@ -665,7 +906,8 @@
+                                        stripped_format);
+ 
+   if (original_format) {
+-    return Factory().Create(env, *original_format);
++    // Semaphore patch: as above, with the negotiated format.
++    return Factory().Create(env, stripped_format);
+   }
+ 
+   RTC_LOG(LS_ERROR) << "No VideoEncoder found for " << stripped_format.name;
+@@ -674,6 +916,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -10007,7 +10366,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -712,8 +979,9 @@
+@@ -712,8 +982,9 @@
  class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                    private webrtc::EncodedImageCallback {
   public:
@@ -10019,7 +10378,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    ~VideoEncoderWrapper() override { Release(); }
  
-@@ -724,7 +992,28 @@
+@@ -724,7 +995,28 @@
  
    int InitEncode(const webrtc::VideoCodec* codec_settings,
                   const Settings& settings) override {
@@ -10049,7 +10408,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    int32_t RegisterEncodeCompleteCallback(
-@@ -737,6 +1026,10 @@
+@@ -737,6 +1029,10 @@
      // Release and unregister the backend before clearing local state.
      // The backend holds only a non-owning pointer to this wrapper.
      const int32_t result = encoder_->Release();
@@ -10060,7 +10419,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->RegisterEncodeCompleteCallback(nullptr);
      callback_ = nullptr;
      webrtc::MutexLock lock(&timestamps_mutex_);
-@@ -766,10 +1059,22 @@
+@@ -766,10 +1062,22 @@
          timestamps_.pop_front();
        }
      }
@@ -10084,7 +10443,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->SetRates(parameters);
    }
  
-@@ -803,20 +1108,119 @@
+@@ -803,20 +1111,119 @@
          output.SetPresentationTimestamp(it->second);
        }
      }
@@ -10204,7 +10563,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    // Destroy the backend before the state its callbacks can access.
    std::unique_ptr<webrtc::VideoEncoder> encoder_;
  };
-@@ -828,12 +1232,21 @@
+@@ -828,12 +1235,21 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -10230,8 +10589,8 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    return encoder;
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
 --- a/src/video_encoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.cpp	2026-12-07 23:49:10.978206244 -0800
-@@ -0,0 +1,282 @@
++++ b/src/video_encoder_probe.cpp	2026-12-08 16:07:35.529374800 -0800
+@@ -0,0 +1,288 @@
 +// Semaphore patch: see src/video_encoder_probe.rs.
 +
 +#include "livekit/video_encoder_probe.h"
@@ -10415,6 +10774,12 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +  if (const char* tag = BackendTag(config.backend)) {
 +    format->parameters["x-livekit-video-encoder-backend"] = tag;
 +  }
++  // What SDP negotiation would have produced, for a test that needs a level
++  // other than the factory's 3.1.
++  if (!config.profile_level_id.empty()) {
++    format->parameters["profile-level-id"] =
++        std::string(config.profile_level_id);
++  }
 +
 +  webrtc::Environment env = webrtc::CreateEnvironment();
 +  std::unique_ptr<webrtc::VideoEncoder> encoder = factory.Create(env, *format);
@@ -10516,8 +10881,8 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
 --- a/src/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.rs	2026-12-07 23:49:10.978218809 -0800
-@@ -0,0 +1,62 @@
++++ b/src/video_encoder_probe.rs	2026-12-08 16:07:35.529396189 -0800
+@@ -0,0 +1,65 @@
 +// Semaphore patch: encodes synthetic frames through the same encoder factory
 +// the peer connections use, and returns every encoded frame. Tests check the
 +// bitstream with it (profile, frame types, keyframes on request) without a
@@ -10546,6 +10911,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +        /// Frame indices at which every layer is asked for a keyframe, as a
 +        /// PLI does. Frame 0 always asks.
 +        pub keyframe_requests: Vec<u32>,
++        /// The negotiated `profile-level-id` the encoder is given, e.g.
++        /// "42e033" for level 5.1. Empty keeps the factory's own (level 3.1).
++        pub profile_level_id: String,
 +    }
 +
 +    #[derive(Debug, Clone)]
@@ -10580,10 +10948,105 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +        fn encode_probe(config: &EncoderProbeConfig) -> Result<EncoderProbeResult>;
 +    }
 +}
+diff -ruN --unidirectional-new-file a/src/webrtc.cpp b/src/webrtc.cpp
+--- a/src/webrtc.cpp	2026-12-08 16:07:27.650219762 -0800
++++ b/src/webrtc.cpp	2026-12-08 16:07:35.529543655 -0800
+@@ -181,4 +181,91 @@
+   return webrtc::CreateRandomUuid();
+ }
+ 
++// Semaphore patch: the H.264 level helpers (include/livekit/h264_level.h).
++namespace {
++
++struct H264LevelLimit {
++  uint32_t level_idc;
++  uint32_t max_fs;      // MaxFS, macroblocks.
++  uint32_t max_mbps;    // MaxMBPS, macroblocks per second.
++  uint32_t max_br_kbps; // MaxBR for Baseline/Main/Extended, 1000 bits/s.
++};
++
++// ITU-T H.264 Table A-1, the Constrained Baseline columns of MaxBR, in level
++// order. Level 1b is left out: the level an encoder writes is never that low.
++constexpr H264LevelLimit kH264LevelLimits[] = {
++    {10, 99, 1485, 64},        {11, 396, 3000, 192},
++    {12, 396, 6000, 384},      {13, 396, 11880, 768},
++    {20, 396, 11880, 2000},    {21, 792, 19800, 4000},
++    {22, 1620, 30000, 4000},   {30, 1620, 40500, 10000},
++    {31, 3600, 108000, 14000}, {32, 5120, 216000, 20000},
++    {40, 8192, 245760, 20000}, {41, 8192, 245760, 50000},
++    {42, 8192, 522240, 50000}, {50, 22080, 589824, 135000},
++    {51, 36864, 983040, 240000}, {52, 36864, 2073600, 240000},
++    {60, 139264, 4177920, 240000}, {61, 139264, 8355840, 480000},
++    {62, 139264, 16711680, 800000},
++};
++
++constexpr uint32_t kH264MaxLevelIdc = 62;
++
++}  // namespace
++
++uint32_t h264_level_idc(webrtc::H264Level level) {
++  if (level == webrtc::H264Level::kLevel1_b) {
++    return 9;
++  }
++  return static_cast<uint32_t>(level);
++}
++
++uint32_t h264_required_level_idc(uint32_t width,
++                                 uint32_t height,
++                                 uint32_t fps,
++                                 uint32_t bitrate_bps) {
++  const uint64_t frame_mbs =
++      static_cast<uint64_t>((width + 15) / 16) * ((height + 15) / 16);
++  const uint64_t mbps = frame_mbs * fps;
++  const uint64_t kbps = (static_cast<uint64_t>(bitrate_bps) + 999) / 1000;
++  for (const H264LevelLimit& limit : kH264LevelLimits) {
++    if (frame_mbs <= limit.max_fs && mbps <= limit.max_mbps &&
++        kbps <= limit.max_br_kbps) {
++      return limit.level_idc;
++    }
++  }
++  return kH264MaxLevelIdc;
++}
++
++uint32_t h264_encoder_level_idc(uint32_t negotiated_level_idc,
++                                uint32_t width,
++                                uint32_t height,
++                                uint32_t fps,
++                                uint32_t bitrate_bps,
++                                uint32_t max_level_idc) {
++  const uint32_t required =
++      h264_required_level_idc(width, height, fps, bitrate_bps);
++  uint32_t level = std::max(negotiated_level_idc, required);
++  level = std::min(level, max_level_idc == 0 ? kH264MaxLevelIdc : max_level_idc);
++  if (level > kH264MaxLevelIdc) {
++    level = kH264MaxLevelIdc;
++  }
++  if (negotiated_level_idc != 0 && level > negotiated_level_idc) {
++    EncoderDiagnostic("encoder H264: level raised from " +
++                      h264_level_name(negotiated_level_idc) + " to " +
++                      h264_level_name(level) + " for " +
++                      std::to_string(width) + "x" + std::to_string(height) +
++                      "@" + std::to_string(fps));
++  }
++  return level;
++}
++
++std::string h264_level_name(uint32_t level_idc) {
++  if (level_idc == 0) {
++    return "unknown";
++  }
++  if (level_idc == 9) {
++    return "1b";
++  }
++  return std::to_string(level_idc / 10) + "." +
++         std::to_string(level_idc % 10);
++}
++
+ }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
---- a/src/webrtc.rs	2026-12-07 23:49:10.960401048 -0800
-+++ b/src/webrtc.rs	2026-12-07 23:49:10.978323911 -0800
-@@ -74,6 +74,10 @@
+--- a/src/webrtc.rs	2026-12-08 16:07:27.650275356 -0800
++++ b/src/webrtc.rs	2026-12-08 16:07:35.529569403 -0800
+@@ -74,6 +74,27 @@
          fn create_random_uuid() -> String;
          fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;
          fn new_log_sink(fnc: fn(String, LoggingSeverity)) -> UniquePtr<LogSink>;
@@ -10591,6 +11054,23 @@ diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
 +        // Semaphore patch: encoder diagnostics recorded since the last call,
 +        // one line each (see include/livekit/diagnostics.h).
 +        fn take_encoder_diagnostics() -> Vec<String>;
++
++        // Semaphore patch: the H.264 level a stream needs, and the level an
++        // encoder uses (see include/livekit/h264_level.h).
++        fn h264_required_level_idc(
++            width: u32,
++            height: u32,
++            fps: u32,
++            bitrate_bps: u32,
++        ) -> u32;
++        fn h264_encoder_level_idc(
++            negotiated_level_idc: u32,
++            width: u32,
++            height: u32,
++            fps: u32,
++            bitrate_bps: u32,
++            max_level_idc: u32,
++        ) -> u32;
      }
  }
  

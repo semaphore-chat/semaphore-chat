@@ -25,6 +25,10 @@ pub mod ffi {
         pub device: String,
         /// Its VA driver's vendor string.
         pub vendor: String,
+        /// The largest H.264 frame it takes (VAConfigAttribMaxPictureWidth/Height), when the
+        /// driver says; 0 otherwise. A screen share's top layer is capped to it.
+        pub max_width: u32,
+        pub max_height: u32,
         /// One line per render node: what was found, or why it was skipped.
         pub report: String,
     }

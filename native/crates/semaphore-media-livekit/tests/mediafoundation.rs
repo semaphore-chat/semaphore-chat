@@ -326,6 +326,7 @@ fn mediafoundation_encodes_constrained_baseline_simulcast() {
         layers: layers.clone(),
         frames: run.frames,
         keyframe_requests: vec![run.keyframe_request],
+        profile_level_id: String::new(),
     }) {
         Ok(result) => result,
         Err(error) => {
@@ -402,6 +403,7 @@ fn ultrawide_odd_simulcast_layers_encode() {
         layers: layers.clone(),
         frames: run.frames,
         keyframe_requests: vec![run.keyframe_request],
+        profile_level_id: String::new(),
     }) {
         Ok(result) => result,
         Err(error) => {

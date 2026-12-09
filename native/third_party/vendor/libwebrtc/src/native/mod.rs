@@ -27,6 +27,8 @@ pub mod data_channel;
 pub mod desktop_capturer;
 // Semaphore patch: the encoder diagnostics' drained lines.
 pub mod diagnostics;
+// Semaphore patch: the H.264 level a stream needs (Table A-1).
+pub mod h264_level;
 pub mod frame_cryptor;
 pub mod ice_candidate;
 pub mod media_stream;

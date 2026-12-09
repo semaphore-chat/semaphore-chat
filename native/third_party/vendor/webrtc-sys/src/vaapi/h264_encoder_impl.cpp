@@ -1,5 +1,7 @@
 #include "h264_encoder_impl.h"
 
+#include "livekit/h264_level.h"
+
 #include <algorithm>
 #include <limits>
 #include <string>
@@ -147,10 +149,17 @@ int32_t VAAPIH264EncoderWrapper::InitEncode(
       ReportError();
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
+    // Semaphore patch: the SPS level_idc must cover the frames' Table A-1
+    // limits (MaxFS and MaxMBPS), whatever level the SDP negotiated; the SPS
+    // used to say 4.1 for every stream.
+    const int level_idc = static_cast<int>(livekit_ffi::h264_encoder_level_idc(
+        livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
+        codec_.maxFramerate, codec_.startBitrate * 1000,
+        /*max_level_idc=*/0));
     if (!encoder_->Initialize(codec_.width, codec_.height,
                               codec_.startBitrate * 1000, keyFrameInterval,
                               keyFrameInterval, 1, codec_.maxFramerate,
-                              va_profile, VA_RC_CBR)) {
+                              va_profile, VA_RC_CBR, level_idc)) {
       RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI H264 encoder";
       ReportError();
       return WEBRTC_VIDEO_CODEC_ERROR;

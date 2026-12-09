@@ -181,6 +181,12 @@ EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
   if (const char* tag = BackendTag(config.backend)) {
     format->parameters["x-livekit-video-encoder-backend"] = tag;
   }
+  // What SDP negotiation would have produced, for a test that needs a level
+  // other than the factory's 3.1.
+  if (!config.profile_level_id.empty()) {
+    format->parameters["profile-level-id"] =
+        std::string(config.profile_level_id);
+  }
 
   webrtc::Environment env = webrtc::CreateEnvironment();
   std::unique_ptr<webrtc::VideoEncoder> encoder = factory.Create(env, *format);

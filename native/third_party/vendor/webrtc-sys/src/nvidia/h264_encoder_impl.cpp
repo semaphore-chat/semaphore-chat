@@ -6,6 +6,7 @@
 #include <string>
 
 #include "i420_buffer_cuda.h"
+#include "livekit/h264_level.h"
 #include "absl/strings/match.h"
 #include "absl/types/optional.h"
 #include "api/video/video_codec_constants.h"
@@ -34,47 +35,6 @@ enum H264EncoderImplEvent {
 };
 
 
-NV_ENC_LEVEL H264LevelToNvEncLevel(webrtc::H264Level level) {
-  switch (level) {
-    case H264Level::kLevel1_b:
-      return NV_ENC_LEVEL_H264_1b;
-    case H264Level::kLevel1:
-      return NV_ENC_LEVEL_H264_1;
-    case H264Level::kLevel1_1:
-      return NV_ENC_LEVEL_H264_11;
-    case H264Level::kLevel1_2:
-      return NV_ENC_LEVEL_H264_12;
-    case H264Level::kLevel1_3:
-      return NV_ENC_LEVEL_H264_13;
-    case H264Level::kLevel2:
-      return NV_ENC_LEVEL_H264_2;
-    case H264Level::kLevel2_1:
-      return NV_ENC_LEVEL_H264_21;
-    case H264Level::kLevel2_2:
-      return NV_ENC_LEVEL_H264_22;
-    case H264Level::kLevel3:
-      return NV_ENC_LEVEL_H264_3;
-    case H264Level::kLevel3_1:
-      return NV_ENC_LEVEL_H264_31;
-    case H264Level::kLevel3_2:
-      return NV_ENC_LEVEL_H264_32;
-    case H264Level::kLevel4:
-      return NV_ENC_LEVEL_H264_4;
-    case H264Level::kLevel4_1:
-      return NV_ENC_LEVEL_H264_41;
-    case H264Level::kLevel4_2:
-      return NV_ENC_LEVEL_H264_42;
-    case H264Level::kLevel5:
-      return NV_ENC_LEVEL_H264_5;
-    case H264Level::kLevel5_1:
-      return NV_ENC_LEVEL_H264_51;
-    case H264Level::kLevel5_2:
-      return NV_ENC_LEVEL_H264_52;
-  }
-  return NV_ENC_LEVEL_AUTOSELECT;  // Default value.
-}
-
-
 NvidiaH264EncoderImpl::NvidiaH264EncoderImpl(
     const webrtc::Environment& env,
     CUcontext context,
@@ -96,12 +56,6 @@ NvidiaH264EncoderImpl::NvidiaH264EncoderImpl(
   if (profile_level_id.has_value()) {
     profile_ = profile_level_id->profile;
     level_ = profile_level_id->level;
-  }
-
-  nv_enc_level_ = NV_ENC_LEVEL_AUTOSELECT;
-  if (level_ != H264Level::kLevel1_b) {
-    // Convert H264Level to NV_ENC_LEVEL.
-    nv_enc_level_ = webrtc::H264LevelToNvEncLevel(level_);
   }
 
   // Semaphore patch: the factory only offers H.264 Constrained Baseline (42e01f), the profile
@@ -182,6 +136,17 @@ int32_t NvidiaH264EncoderImpl::InitEncode(
   configuration_.max_frame_rate = codec_.maxFramerate;
   configuration_.target_bps = codec_.startBitrate * 1000;
   configuration_.max_bps = codec_.maxBitrate * 1000;
+
+  // Semaphore patch: a level high enough for these frames, whatever level the
+  // SDP negotiated. NVENC rejects parameters past its level's Table A-1 limits
+  // (3440x1440 at 60 fps under level 5.1 is 1,161,000 MB/s against 983,040),
+  // so a share that needed more used to fail InitEncode and fall back to VP8.
+  // NVENC's H.264 levels are the SPS level_idc values.
+  nv_enc_level_ = static_cast<NV_ENC_LEVEL>(
+      livekit_ffi::h264_encoder_level_idc(
+          livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
+          codec_.maxFramerate, configuration_.target_bps,
+          /*max_level_idc=*/0));
 
   const CUresult result = cuCtxSetCurrent(cu_context_);
   if (result != CUDA_SUCCESS) {

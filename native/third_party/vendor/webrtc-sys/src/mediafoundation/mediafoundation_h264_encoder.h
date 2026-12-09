@@ -165,6 +165,10 @@ class MediaFoundationH264Encoder : public VideoEncoder {
 
   std::string mft_name_;
   VideoCodec codec_;
+  // The level the SDP negotiated, as an SPS level_idc, and the one InitEncode
+  // chose for the output media type (Semaphore patch).
+  uint32_t negotiated_level_idc_ = 0;
+  uint32_t level_idc_ = 0;
   LayerConfig configuration_;
   EncodedImage encoded_image_;
   H264PacketizationMode packetization_mode_;

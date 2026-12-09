@@ -27,7 +27,8 @@ namespace {
 // Semaphore patch: whether the display can encode H.264 Constrained Baseline
 // (the only profile the app sends). Upstream checked High, Main and CB in turn
 // but, starting from CB, only ever looked at CB; this says so.
-bool CanEncodeConstrainedBaseline(VADisplay va_display) {
+// The H.264 Constrained Baseline encoder entrypoint the driver offers, if any.
+bool ConstrainedBaselineEntrypoint(VADisplay va_display, VAEntrypoint* found) {
   const int max_entrypoints = vaMaxNumEntrypoints(va_display);
   if (max_entrypoints <= 0) {
     return false;
@@ -42,10 +43,32 @@ bool CanEncodeConstrainedBaseline(VADisplay va_display) {
   for (int i = 0; i < count; i++) {
     if (entrypoints[i] == VAEntrypointEncSlice ||
         entrypoints[i] == VAEntrypointEncSliceLP) {
+      *found = entrypoints[i];
       return true;
     }
   }
   return false;
+}
+
+// The largest frame the H.264 encoder takes (VAConfigAttribMaxPictureWidth and
+// MaxPictureHeight). 0 when the driver doesn't say, which leaves the level as the only cap.
+void H264MaxPictureSize(VADisplay va_display,
+                        VAEntrypoint entrypoint,
+                        uint32_t* max_width,
+                        uint32_t* max_height) {
+  VAConfigAttrib attribs[2] = {};
+  attribs[0].type = VAConfigAttribMaxPictureWidth;
+  attribs[1].type = VAConfigAttribMaxPictureHeight;
+  if (vaGetConfigAttributes(va_display, VAProfileH264ConstrainedBaseline,
+                            entrypoint, attribs, 2) != VA_STATUS_SUCCESS) {
+    return;
+  }
+  if (attribs[0].value != VA_ATTRIB_NOT_SUPPORTED) {
+    *max_width = attribs[0].value;
+  }
+  if (attribs[1].value != VA_ATTRIB_NOT_SUPPORTED) {
+    *max_height = attribs[1].value;
+  }
 }
 
 // The kernel's DRM_IOCTL_VERSION (drm.h), spelled out so no libdrm header or
@@ -306,7 +329,12 @@ livekit_ffi::VaapiProbeResult Probe() {
     }
     const char* vendor = vaQueryVendorString(display);
     const std::string vendor_string = vendor ? vendor : "";
-    const bool encodes = CanEncodeConstrainedBaseline(display);
+    VAEntrypoint entrypoint = VAEntrypointEncSlice;
+    const bool encodes = ConstrainedBaselineEntrypoint(display, &entrypoint);
+    if (encodes) {
+      H264MaxPictureSize(display, entrypoint, &result.max_width,
+                         &result.max_height);
+    }
     vaTerminate(display);
     close(fd);
     if (!encodes) {

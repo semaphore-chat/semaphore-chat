@@ -113,6 +113,41 @@ fn openh264_encodes_constrained_baseline_simulcast_with_keyframes_on_request() {
         .expect("screen content");
     let frames: Vec<&EncoderProbeFrame> = result.frames.iter().collect();
     check_layer(RUN, 0, &detail[0], &frames);
+
+    // An ultrawide share at 60 fps under a negotiated level of 5.1 (42e033):
+    // 3440x1440 is 215x90 macroblocks, 1,161,000 MB/s, past level 5.1's
+    // 983,040, so the SPS has to say 5.2. Software encoding at this size is
+    // slow, so a handful of frames.
+    const WIDE: Run = Run {
+        frames: 6,
+        keyframe_request: 3,
+    };
+    let ultrawide = vec![layer(3440, 1440, 60, 17_300_000)];
+    let _ = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
+    let result = video_encoder_probe::encode(&EncoderProbe {
+        codec: "H264".into(),
+        backend: VideoEncoderBackend::Software,
+        screenshare: true,
+        layers: ultrawide.clone(),
+        frames: WIDE.frames,
+        keyframe_requests: vec![WIDE.keyframe_request],
+        profile_level_id: "42e033".into(),
+    })
+    .expect("an ultrawide 60 fps share");
+    let frames: Vec<&EncoderProbeFrame> = result.frames.iter().collect();
+    assert_eq!(
+        common::h264::sps_level_idc(&frames[0].data),
+        Some(52),
+        "an SPS at level 5.2 for 3440x1440@60"
+    );
+    let lines = livekit::webrtc::native::diagnostics::take_encoder_diagnostics();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == "encoder H264: level raised from 5.1 to 5.2 for 3440x1440@60"),
+        "{lines:?}"
+    );
+    check_layer(WIDE, 0, &ultrawide[0], &frames);
 }
 
 fn probe(screenshare: bool, layers: Vec<EncoderProbeLayer>, frames: u32) -> EncoderProbe {
@@ -123,5 +158,6 @@ fn probe(screenshare: bool, layers: Vec<EncoderProbeLayer>, frames: u32) -> Enco
         layers,
         frames,
         keyframe_requests: vec![RUN.keyframe_request],
+        profile_level_id: String::new(),
     }
 }

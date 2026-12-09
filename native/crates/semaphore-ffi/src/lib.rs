@@ -34,9 +34,9 @@ use semaphore_core::model::{
     LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
     MessageDraft, MessageLink, MessageRow, ParticipantView, PinnedList, PinnedRow, RailCounts,
     ReactionUsers, ReactionView, ReplyToView, ScreenShareRequest, SearchHit, SearchScope, SegKind,
-    SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVp8Reason, TextSeg, TextStyle,
-    ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey,
-    VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
+    SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
+    TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand,
+    VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom};
@@ -467,6 +467,14 @@ pub enum ShareVp8Reason {
     OpenH264Unavailable,
     NextCall,
     NoEncoder,
+    EncoderFailed,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShareVideoFormat {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -478,6 +486,8 @@ pub struct LocalMediaView {
     pub screen_codec: ShareVideoCodec,
     #[uniffi(default = None)]
     pub screen_vp8_reason: Option<ShareVp8Reason>,
+    #[uniffi(default = None)]
+    pub screen_video: Option<ShareVideoFormat>,
     pub screen_audio: LocalShare,
     pub may_camera: bool,
     pub may_share: bool,

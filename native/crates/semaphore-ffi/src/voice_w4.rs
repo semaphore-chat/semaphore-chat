@@ -132,8 +132,15 @@ pub struct SoundboardView {
 pub enum ReplayState {
     Off,
     Starting,
-    Recording { session_id: String },
-    Failed { message: String },
+    Recording {
+        session_id: String,
+    },
+    Failed {
+        message: String,
+    },
+    Unsupported {
+        format: Option<semaphore_core::model::ShareVideoFormat>,
+    },
 }
 
 #[uniffi::remote(Enum)]

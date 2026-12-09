@@ -18,12 +18,14 @@
 #include "api/video/video_frame.h"
 #include "api/video/video_frame_buffer.h"
 #include "api/video/video_frame_type.h"
+#include "api/video_codecs/h264_profile_level_id.h"
 #include "api/video_codecs/video_codec.h"
 #include "common_video/h264/h264_bitstream_parser.h"
 #include "modules/video_coding/codecs/h264/include/h264_globals.h"
 #include "modules/video_coding/codecs/interface/common_constants.h"
 #include "modules/video_coding/include/video_codec_interface.h"
 #include "modules/video_coding/include/video_error_codes.h"
+#include "livekit/h264_level.h"
 #include "openh264_library.h"
 #include "rtc_base/logging.h"
 
@@ -38,6 +40,9 @@ constexpr int kHighH264QpThreshold = 37;
 constexpr uint8_t kNaluTypeSps = 7;
 constexpr uint8_t kProfileBaseline = 66;
 constexpr uint8_t kConstraintSet1Flag = 0x40;
+// Semaphore patch: OpenH264 2.7's ELevelIdc stops at 5.2, so that is the
+// highest level its SPS can say.
+constexpr uint32_t kMaxLevelIdc = 52;
 
 // Marks each Baseline SPS as Constrained Baseline (constraint_set1_flag), which
 // is what the SDP's 42e0 promises. OpenH264's Baseline output never uses FMO,
@@ -60,7 +65,18 @@ void MarkConstrainedBaseline(uint8_t* data, size_t size) {
 
 class OpenH264Encoder final : public webrtc::VideoEncoder {
  public:
-  explicit OpenH264Encoder(const OpenH264Api* api) : api_(api) {}
+  OpenH264Encoder(const OpenH264Api* api, const webrtc::SdpVideoFormat& format)
+      : api_(api) {
+    const auto level = format.parameters.find("profile-level-id");
+    if (level != format.parameters.end()) {
+      const std::optional<webrtc::H264ProfileLevelId> profile_level_id =
+          webrtc::ParseH264ProfileLevelId(level->second.c_str());
+      if (profile_level_id.has_value()) {
+        negotiated_level_idc_ =
+            livekit_ffi::h264_level_idc(profile_level_id->level);
+      }
+    }
+  }
   ~OpenH264Encoder() override { Release(); }
 
   int32_t InitEncode(const webrtc::VideoCodec* codec,
@@ -132,6 +148,13 @@ class OpenH264Encoder final : public webrtc::VideoEncoder {
     layer.iSpatialBitrate = params.iTargetBitrate;
     layer.iMaxSpatialBitrate = params.iMaxBitrate;
     layer.uiProfileIdc = PRO_BASELINE;
+    // Semaphore patch: a level high enough for these frames, whatever the SDP
+    // negotiated: an SPS at 3.1 (or without a level) for 3440x1440 at 60 fps
+    // claims less than the stream is, and some receivers check.
+    layer.uiLevelIdc = static_cast<ELevelIdc>(
+        livekit_ffi::h264_encoder_level_idc(
+            negotiated_level_idc_, width_, height_, codec->maxFramerate,
+            target_bps_, kMaxLevelIdc));
     // packetization-mode 1, one slice per frame.
     layer.sSliceArgument.uiSliceMode = SM_FIXEDSLCNUM_SLICE;
     layer.sSliceArgument.uiSliceNum = 1;
@@ -343,6 +366,7 @@ class OpenH264Encoder final : public webrtc::VideoEncoder {
   int height_ = 0;
   float framerate_ = 0;
   uint32_t target_bps_ = 0;
+  uint32_t negotiated_level_idc_ = 0;
   bool sending_ = false;
   bool key_frame_pending_ = true;
 };
@@ -370,7 +394,7 @@ std::unique_ptr<webrtc::VideoEncoder> OpenH264EncoderFactory::Create(
   if (!api || !format.IsSameCodec(OpenH264Format())) {
     return nullptr;
   }
-  return std::make_unique<OpenH264Encoder>(api);
+  return std::make_unique<OpenH264Encoder>(api, format);
 }
 
 }  // namespace livekit_ffi

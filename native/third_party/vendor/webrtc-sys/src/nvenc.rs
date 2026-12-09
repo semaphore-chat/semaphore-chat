@@ -15,6 +15,10 @@ pub mod ffi {
         pub av1_supported: bool,
         /// The GPU's name ("NVIDIA GeForce ...") when available.
         pub device: String,
+        /// The largest H.264 frame it encodes (NV_ENC_CAPS_WIDTH_MAX/HEIGHT_MAX), when
+        /// available; 0 otherwise. A screen share's top layer is capped to it.
+        pub max_width: u32,
+        pub max_height: u32,
         /// One line per step, or why NVENC can't be used here.
         pub report: String,
     }

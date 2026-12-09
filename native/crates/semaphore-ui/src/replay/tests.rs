@@ -9,7 +9,7 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use semaphore_core::model::{
     Clip, ClipsView, ErrorView, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
-    ReplayTrim,
+    ReplayTrim, ShareVideoFormat,
 };
 use std::time::Duration;
 
@@ -87,6 +87,50 @@ fn the_status_follows_the_buffer_and_only_recording_can_capture() {
         BufferStatus::Recording { seconds: Some(252) }.line(),
         "Recording. 4:12 buffered."
     );
+}
+
+/// A share whose H.264 encoder failed shows a failed status, with the size and frame rate to
+/// lower, and Capture stays disabled whatever the server's buffer says.
+#[test]
+fn a_share_the_encoder_could_not_encode_cannot_be_captured() {
+    let ready = session(42);
+    let format = ShareVideoFormat {
+        width: 5120,
+        height: 1440,
+        fps: 60,
+    };
+    let status = buffer_status(
+        &ReplayState::Unsupported {
+            format: Some(format),
+        },
+        &ready,
+        Duration::ZERO,
+    );
+    assert_eq!(
+        status,
+        BufferStatus::CantRecord {
+            format: Some(format)
+        }
+    );
+    assert_eq!(
+        status.line(),
+        "Replay can't record this share: your video encoder couldn't handle 5120x1440 at 60 fps. \
+         Lower the screen share resolution or frame rate in Settings \u{2192} Voice & video, \
+         then share again."
+    );
+    assert!(!status.can_capture());
+    // No size from the engine: the same sentence without the numbers.
+    let unknown = buffer_status(
+        &ReplayState::Unsupported { format: None },
+        &ready,
+        Duration::ZERO,
+    );
+    assert_eq!(
+        unknown.line(),
+        "Replay can't record this share: your video encoder couldn't handle it. Lower the screen \
+         share resolution or frame rate in Settings \u{2192} Voice & video, then share again."
+    );
+    assert!(!unknown.can_capture());
 }
 
 #[test]

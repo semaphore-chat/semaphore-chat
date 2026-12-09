@@ -21,6 +21,9 @@ pub struct EncoderProbe {
     /// Frame indices at which every layer is asked for a keyframe, as a PLI
     /// does. Frame 0 always asks.
     pub keyframe_requests: Vec<u32>,
+    /// The negotiated `profile-level-id` the encoder is given, e.g. "42e033"
+    /// for level 5.1. Empty keeps the factory's own (level 3.1).
+    pub profile_level_id: String,
 }
 
 /// libwebrtc's `kMaxSimulcastStreams`: `VideoCodec::simulcastStream` holds
@@ -61,6 +64,7 @@ pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
         layers: probe.layers.clone(),
         frames: probe.frames,
         keyframe_requests: probe.keyframe_requests.clone(),
+        profile_level_id: probe.profile_level_id.clone(),
     };
     sys_probe::encode_probe(&config).map_err(|e| {
         let message = e.what().to_owned();
