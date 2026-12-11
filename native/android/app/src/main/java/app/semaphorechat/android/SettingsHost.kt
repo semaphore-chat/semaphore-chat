@@ -74,7 +74,7 @@ fun SettingsHost(
         val session by model.store.session.collectOnMain()
         val me = (session as? SessionState.SignedIn)?.me
         SettingsListScreen(
-            account = me?.let { SettingsAccount(it.id, personName(it), it.username) },
+            account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId) },
             onBack = model::back,
             onOpen = model::openSettingsSection,
             onSignOut = model.signOut::ask,

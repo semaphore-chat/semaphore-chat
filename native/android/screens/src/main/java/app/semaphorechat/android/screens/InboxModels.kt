@@ -46,7 +46,7 @@ object InboxText {
 }
 
 /** Someone in a conversation, for its avatar. */
-data class DmPerson(val id: String, val name: String)
+data class DmPerson(val id: String, val name: String, val avatarFileId: String? = null)
 
 /** A conversation as an inbox row (the web's `DmConversation`). */
 data class DmItem(

@@ -38,6 +38,16 @@ class InboxMappingTest {
         NotificationRow(id, kind, author, MessageLink("c", conversation, "m"), null, channel, preview, 1_000L, read)
 
     @Test
+    fun peoplesAvatarsComeWithTheirRows() {
+        val pictured = ava.copy(avatarFileId = "f-ava")
+        assertEquals(listOf(DmPerson("u-ava", "Ava", "f-ava")), dmItem(dm("a", false, listOf(pictured)), "me").people)
+        assertEquals("f-ava", dmHeader(dm("a", false, listOf(pictured))).people.single().avatarFileId)
+        assertNull(dmItem(dm("b", false, listOf(ben)), "me").people.single().avatarFileId)
+        val channel = Conversation.Channel("ch")
+        assertEquals("f-ava", mentionItem(notification("1", NotificationKind.MENTION, channel, author = pictured)).author?.avatarFileId)
+    }
+
+    @Test
     fun aDmRowIsItsInboxRow() {
         val oneToOne = dmItem(dm("a", false, listOf(ava), DmPreview("u-ava", "see you", 50L), unread = 2u, online = true), "me")
         assertEquals("Ava", oneToOne.name)

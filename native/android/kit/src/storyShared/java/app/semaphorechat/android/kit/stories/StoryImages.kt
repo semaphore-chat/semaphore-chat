@@ -10,7 +10,9 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
+import app.semaphorechat.android.kit.AvatarImages
 import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.chat.AttachmentImages
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
@@ -28,7 +30,11 @@ fun storyImage(width: Int, height: Int, a: Color, b: Color): ImageBitmap {
     return image
 }
 
-/** Pictures by file id: `img-*` and `emoji-*` load, `slow-*` stay loading, anything else fails (the file row). */
+/**
+ * Pictures by file id: `img-*` and `emoji-*` load, `slow-*` stay loading, anything else fails (the
+ * file row). Avatars: `avatar-warm*` and `avatar-*` load (two pictures), `slow-*` stay loading,
+ * anything else fails (the initials).
+ */
 @Composable
 fun WithImages(content: @Composable () -> Unit) {
     val palette = Kit.palette
@@ -49,5 +55,20 @@ fun WithImages(content: @Composable () -> Unit) {
             )
         }
     }
-    CompositionLocalProvider(LocalAttachmentImages provides images, content = content)
+    val avatars = remember(palette) {
+        // Two people's pictures and a community's icon: bands, so the crop to the shape shows.
+        val warm = storyImage(96, 96, palette.warning, palette.accent)
+        val cool = storyImage(96, 96, palette.positive, palette.surface)
+        AvatarImages { id ->
+            MutableStateFlow(
+                when {
+                    id.startsWith("avatar-warm") -> ImageLoad.Ready(warm)
+                    id.startsWith("avatar") -> ImageLoad.Ready(cool)
+                    id.startsWith("slow") -> ImageLoad.Loading
+                    else -> ImageLoad.Failed
+                },
+            )
+        }
+    }
+    CompositionLocalProvider(LocalAttachmentImages provides images, LocalAvatarImages provides avatars, content = content)
 }

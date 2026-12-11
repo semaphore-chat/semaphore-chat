@@ -26,6 +26,8 @@ data class VoiceParticipant(
     val screenTrack: String? = null,
     /** Their screen's frames, once subscribed. Always null for yourself: your share is not drawn. */
     val screenVideo: VideoSurface? = null,
+    /** Their avatar file id: the tile draws it in place of the initials once it has loaded. */
+    val picture: String? = null,
 )
 
 /** The name a share tile shows: "Sharing your screen" for yours, or "Sam's screen". */

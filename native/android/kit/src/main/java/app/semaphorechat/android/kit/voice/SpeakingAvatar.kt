@@ -44,6 +44,8 @@ fun SpeakingAvatar(
     deafened: Boolean = false,
     serverMuted: Boolean = false,
     ring: Boolean = true,
+    /** Their avatar file id ([Avatar]'s `picture`). */
+    picture: String? = null,
 ) {
     val badges = voiceBadges(serverMuted, deafened, muted)
     Box(
@@ -55,6 +57,7 @@ fun SpeakingAvatar(
             size = size,
             presence = if (speaking && ring) Presence.Speaking else null,
             decorative = true,
+            picture = picture,
         )
         if (badges.isNotEmpty()) {
             val small = size.side < Tokens.Avatar.Lg

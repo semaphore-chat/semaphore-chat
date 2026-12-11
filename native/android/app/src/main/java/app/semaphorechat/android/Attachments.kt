@@ -15,6 +15,7 @@ import android.provider.OpenableColumns
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.semaphorechat.android.kit.AvatarImages
 import app.semaphorechat.android.kit.chat.AttachmentImages
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.screens.ComposerCaps
@@ -155,13 +156,15 @@ class AttachmentLoader(
     private val maxSide: Int,
     /** The clock the failure cache reads, in milliseconds: a test's own. */
     private val now: () -> Long = { SystemClock.elapsedRealtime() },
+    /** What the decoded pictures may hold, in bytes: an eighth of the heap unless said otherwise. */
+    budgetBytes: Int = cacheBytes(),
 ) : AttachmentImages {
     private val lock = Any()
     private val flows = HashMap<Pair<String, Boolean>, MutableStateFlow<ImageLoad>>()
     /** When each key last failed: the negative cache, so a broken picture is not refetched. */
     private val failures = HashMap<Pair<String, Boolean>, Long>()
     private val gate = Semaphore(PARALLEL)
-    private val decoded = object : LruCache<Pair<String, Boolean>, ImageBitmap>(cacheBytes()) {
+    private val decoded = object : LruCache<Pair<String, Boolean>, ImageBitmap>(budgetBytes) {
         override fun sizeOf(key: Pair<String, Boolean>, value: ImageBitmap) = value.width * value.height * 4
         override fun entryRemoved(evicted: Boolean, key: Pair<String, Boolean>, old: ImageBitmap, new: ImageBitmap?) {
             // Fetched again the next time a tile asks.
@@ -261,3 +264,14 @@ class AttachmentLoader(
         fun cacheBytes(): Int = (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 }
+
+/**
+ * Avatars and community icons by file id: the whole file, as desktop fetches them (the server keeps
+ * no small copy of an avatar), down-sampled by [loader] to the largest avatar drawn. [loader] is
+ * the avatars' own, with its own budget, so the chat's pictures never push them out (and the
+ * reverse); it is cleared with the session's other pictures.
+ */
+fun avatarImages(loader: AttachmentLoader): AvatarImages = AvatarImages { fileId -> loader.image(fileId, thumbnail = false, sizeBytes = null) }
+
+/** The avatars' cache budget: a thirty-second of the heap, a quarter of the chat's pictures'. */
+fun avatarCacheBytes(): Int = (Runtime.getRuntime().maxMemory() / 32).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()

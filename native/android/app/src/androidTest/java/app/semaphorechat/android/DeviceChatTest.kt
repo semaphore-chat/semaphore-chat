@@ -20,6 +20,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import android.view.View
 import androidx.compose.ui.test.ExperimentalTestApi
+import uniffi.semaphore.ProfilePatch
+import uniffi.semaphore.ImageChange
+import uniffi.semaphore.DraftFile
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOn
@@ -417,6 +424,69 @@ class DeviceChatTest {
         closeAndAwaitDetach(scenario)
     }
 
+    /**
+     * The reader's avatar, set through core, is fetched with the session's auth, decoded and drawn
+     * on their message's row on a real runtime: the picture is solid magenta, a colour no palette
+     * role uses, so finding it on the screen is finding the picture and not the initials.
+     */
+    @Test
+    fun anAvatarIsFetchedFromTheServerAndDrawnOnTheAuthorsRow() {
+        val server = argument("server")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        val session = checkNotNull(SemaphoreHost.current())
+        val core = session.host.core()
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
+        val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val avatar = { change: ImageChange? -> ProfilePatch(displayName = null, bio = null, status = null, avatar = change, banner = null) }
+        runBlocking { core.updateProfile(avatar(ImageChange.Set(DraftFile("me.png", "image/png", png)))) }
+        try {
+            compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+            val field = hasTestTag(ComposerText.FIELD_TAG)
+            val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
+            waitFor(field)
+            compose.onNode(field).performTextInput("my avatar on the device")
+            waitFor(send and isEnabled(), DeviceSignIn.timeoutMs)
+            compose.onNode(send).whenStill(compose).performClick()
+            waitFor(hasText("my avatar on the device") and !field, DeviceSignIn.timeoutMs)
+
+            var shot: android.graphics.Bitmap? = null
+            var pictured = 0
+            until("the avatar drawn on the screen") {
+                compose.waitForIdle()
+                shot = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap()
+                pictured = magentaPixels(shot!!)
+                pictured > MIN_AVATAR_PIXELS
+            }
+            Log.i(AVATAR_TAG, "avatar drawn: $pictured magenta pixels on a ${shot!!.width}x${shot!!.height} screen")
+            saveShot(shot!!, "avatar-on-the-authors-row.png")
+        } finally {
+            runCatching { runBlocking { core.updateProfile(avatar(ImageChange.Remove)) } }
+            closeAndAwaitDetach(scenario)
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
+    }
+
+    private fun magentaPixels(image: Bitmap): Int {
+        val pixels = IntArray(image.width * image.height)
+        image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+        return pixels.count { (it and 0xFFFFFF) == 0xFF00FF }
+    }
+
+    /** Where the run keeps it: the instrumentation's additional output, which Gradle pulls into the build's outputs. */
+    private fun saveShot(image: Bitmap, name: String) {
+        val dir = arguments.getString("additionalTestOutputDir")?.let(::File) ?: File(context.cacheDir, "device-shots")
+        runCatching {
+            dir.mkdirs()
+            File(dir, name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            Log.i(AVATAR_TAG, "screenshot: ${File(dir, name)}")
+        }.onFailure { Log.w(AVATAR_TAG, "screenshot not saved: $it") }
+    }
+
     private class MemorySecrets : SecretStore {
         val values = ConcurrentHashMap<String, String>()
         override fun load(key: String): String? = values[key]
@@ -517,6 +587,9 @@ class DeviceChatTest {
     }
 
     companion object {
+        const val AVATAR_TAG = "SemaphoreAvatar"
+        /** A 40 dp avatar is thousands of pixels on any emulator screen; a stray pixel is not. */
+        const val MIN_AVATAR_PIXELS = 500
         const val TIMING_TAG = "SemaphoreTiming"
     }
 }

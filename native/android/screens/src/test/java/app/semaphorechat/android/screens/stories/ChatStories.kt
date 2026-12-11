@@ -188,6 +188,11 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-chat-failed") { Chat(ChatModel(face = ChatFace.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-chat-empty") { Chat(ready(emptyList(), atStart = true)) },
     Story("screen-chat-list") { Chat(ready(CONVERSATION)) },
+    // Priya and Sam have pictures, Noor's is still loading and Ivan's fails: both keep their initials.
+    Story("screen-chat-avatars") {
+        val pictures = mapOf("u-priya" to "avatar-warm-priya", "u-sam" to "avatar-sam", "u-noor" to "slow-noor", "u-ivan" to "broken-ivan")
+        Chat(ready(CONVERSATION.map { it.copy(authorAvatarFileId = pictures[it.authorId]) }))
+    },
     Story("screen-chat-start") { Chat(ready(CONVERSATION.take(3), atStart = true)) },
     Story("screen-chat-loading-older") { Chat(ready(CONVERSATION.take(3)).copy(loadingOlder = true)) },
     Story("screen-chat-older-failed") {

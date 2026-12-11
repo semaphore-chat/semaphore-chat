@@ -427,6 +427,16 @@ class VoiceStoreTest {
         assertNull(loading.people)
     }
 
+    @Test
+    fun voicePeopleCarryTheirAvatars() {
+        val view = prejoinView().let { it.copy(users = listOf(it.users[0].copy(avatarFileId = "f-priya"), it.users[1])) }
+        assertEquals(listOf("f-priya", null), prejoinModel(view, micDenied = false).people!!.map { it.avatarFileId })
+        // A tile's picture comes from core's participant, which carries the presence user's avatar.
+        val pictured = participant("u-sam", "Sam").let { it.copy(user = it.user.copy(avatarFileId = "f-sam")) }
+        val model = voiceCallModel(connected(participants = listOf(pictured, participant("u-ana", "Ana"))), "Squad Up")!!
+        assertEquals(mapOf("u-sam" to "f-sam", "u-ana" to null), model.participants.associate { it.id to it.picture })
+    }
+
     // ----- the join's permission branches --------------------------------------------------
 
     @Test

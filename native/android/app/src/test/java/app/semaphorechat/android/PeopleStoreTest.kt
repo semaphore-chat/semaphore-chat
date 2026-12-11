@@ -381,4 +381,15 @@ class PeopleStoreTest {
         assertEquals("Sam", one.name)
         assertEquals(true, one.online)
     }
+
+    @Test
+    fun theDetailsCarryEachPersonsAvatar() {
+        val row = uniffi.semaphore.DmRow(
+            id = "dm-1", name = null, isGroup = true,
+            members = listOf(user("u-sam", "sam", "Sam").copy(avatarFileId = "f-sam"), user("u-noor", "noor")),
+            lastMessage = null, unread = 0u, mentions = 0u, online = false,
+        )
+        val details = dmDetails(row, user("u-me", "me", "Alex").copy(avatarFileId = "f-me"))
+        assertEquals(listOf("f-sam", null, "f-me"), details.members.map { it.avatarFileId })
+    }
 }

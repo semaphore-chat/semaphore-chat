@@ -246,6 +246,18 @@ val KIT_STORIES: List<Story> = listOf(
                     }
                 }
             }
+            Section("Pictures: a person, a community, speaking, with presence, loading, failed") {
+                WithImages {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar("Priya Raman", colour = personColour("u-priya"), size = AvatarSize.Lg, picture = "avatar-warm-priya")
+                        Avatar("Club", colour = personColour("c-club"), shape = AvatarShape.Rounded, size = AvatarSize.Lg, picture = "avatar-club")
+                        Avatar("Sam Lee", colour = personColour("u-sam"), presence = Presence.Speaking, picture = "avatar-sam")
+                        Avatar("Sam Lee", colour = personColour("u-sam"), presence = Presence.Online, picture = "avatar-sam")
+                        Avatar("Noor", colour = personColour("u-noor"), picture = "slow-noor")
+                        Avatar("Ivan", colour = personColour("u-ivan"), picture = "broken-ivan")
+                    }
+                }
+            }
             Section("Presence: online, away, offline, speaking") {
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md), verticalAlignment = Alignment.CenterVertically) {
                     Presence.entries.forEach { Avatar("Sam Lee", colour = personColour("u-sam"), presence = it) }

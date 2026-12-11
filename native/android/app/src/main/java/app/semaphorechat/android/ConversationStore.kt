@@ -197,6 +197,7 @@ fun chatMessage(
         reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji), customEmoji) },
         linkCards = if (row.removed) emptyList() else row.linkPreviews.map(::linkCardModel),
         gif = row.gif?.url?.takeIf { !row.removed },
+        authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
     )
 }
 

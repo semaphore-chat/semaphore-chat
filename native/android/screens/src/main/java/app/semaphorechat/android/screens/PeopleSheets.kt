@@ -246,6 +246,7 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
                             colour = personColour(member.id),
                             presence = if (model.isGroup) null else model.online?.let { if (it) Presence.Online else Presence.Offline },
                             decorative = true,
+                            picture = member.avatarFileId,
                         )
                     },
                 )

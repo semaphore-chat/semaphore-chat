@@ -257,6 +257,7 @@ private fun CommunityHome(
                         size = AvatarSize.Lg,
                         shape = AvatarShape.Rounded,
                         decorative = true,
+                        picture = home.community.iconFileId,
                     )
                     Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true, modifier = Modifier.weight(1f))
                     // The way in to the members on a phone (layouts.md): "N online", or
@@ -352,7 +353,7 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            AvatarStack(room.people.map { StackPerson(it.id, it.name, it.speaking) })
+            AvatarStack(room.people.map { StackPerson(it.id, it.name, it.speaking, it.avatarFileId) })
             Text(peopleLine(room.people), variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
         val talking = room.people.filter { it.speaking }.map { it.name }
@@ -406,6 +407,7 @@ private fun CommunityDock(
                 mentions = community.mentions,
                 newMessages = community.unread,
                 onClick = { onOpenCommunity(community.id) },
+                picture = community.iconFileId,
             )
         }
     }
@@ -459,6 +461,7 @@ private fun AllCommunitiesSheet(
                                     colour = personColour(community.id),
                                     shape = AvatarShape.Rounded,
                                     decorative = true,
+                                    picture = community.iconFileId,
                                 )
                             },
                             trailing = if (community.mentions > 0) {

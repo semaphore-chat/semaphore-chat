@@ -684,6 +684,8 @@ class AppFlowJvmTest {
         val community = CommunityRow("c", "Lumen", null, 4u, 0u)
         assertEquals(false, CoreStore.summary(community).mentions > 0)
         assertTrue(CoreStore.summary(community).unread)
+        assertNull("no icon, no picture", CoreStore.summary(community).iconFileId)
+        assertEquals("the icon's file id reaches the dock", "f-icon", CoreStore.summary(community.copy(avatarFileId = "f-icon")).iconFileId)
         fun row(id: String, kind: ChannelKind, private: Boolean = false, preset: ChannelPreset = ChannelPreset.NORMAL) =
             ChannelRow(
                 id = id, communityId = "c", name = id, kind = kind, isPrivate = private, position = 0,

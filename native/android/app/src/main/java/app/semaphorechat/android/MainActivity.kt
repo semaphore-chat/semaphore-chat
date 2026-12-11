@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.KitRoot
@@ -231,7 +232,13 @@ private fun AppRoot() {
     val model = loaded.model
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
-        KitRoot { Screens(model, LinkOpener(launch = { openWeb(context, it) })) { openWeb(context, it) } }
+        // Avatars and community icons everywhere in the app, from the session's own loader.
+        val avatars = remember(loaded) { avatarImages(loaded.avatars) }
+        KitRoot {
+            CompositionLocalProvider(LocalAvatarImages provides avatars) {
+                Screens(model, LinkOpener(launch = { openWeb(context, it) })) { openWeb(context, it) }
+            }
+        }
     }
 }
 

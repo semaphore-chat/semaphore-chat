@@ -168,7 +168,7 @@ fun SettingsListScreen(
         if (account != null) {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
-                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true)
+                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true, picture = account.avatarFileId)
                     Column(Modifier.weight(1f)) {
                         Text(account.name, variant = TextVariant.Name, truncate = true)
                         Text("@${account.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)

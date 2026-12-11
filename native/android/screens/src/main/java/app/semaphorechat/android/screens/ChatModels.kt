@@ -74,6 +74,8 @@ data class ChatMessage(
     val copyText: String = "",
     /** Under the words, in the server's order, those with at least one person. */
     val reactions: List<ReactionModel> = emptyList(),
+    /** The author's avatar file id; null for none, and for a webhook (its avatar is another site's). */
+    val authorAvatarFileId: String? = null,
 )
 
 /**

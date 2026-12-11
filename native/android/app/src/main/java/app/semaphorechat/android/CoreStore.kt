@@ -476,6 +476,7 @@ class CoreStore(
             name = row.name,
             mentions = row.mentionCount.toInt(),
             unread = row.unreadCount > 0u,
+            iconFileId = row.avatarFileId,
         )
 
         /** Text channels, then voice rooms, each in core's order (by position). */
@@ -497,7 +498,7 @@ class CoreStore(
                 VoiceRoomItem(
                     id = row.id,
                     name = row.name,
-                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username) },
+                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username, avatarFileId = it.avatarFileId) },
                 )
             },
         )
