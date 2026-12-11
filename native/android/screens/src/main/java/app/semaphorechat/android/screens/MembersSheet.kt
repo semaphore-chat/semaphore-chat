@@ -111,6 +111,7 @@ private fun MemberRow(member: MemberItem) {
                     colour = personColour(member.id),
                     presence = if (offline) Presence.Offline else Presence.Online,
                     decorative = true,
+                    picture = member.avatarFileId,
                 )
             }
         },

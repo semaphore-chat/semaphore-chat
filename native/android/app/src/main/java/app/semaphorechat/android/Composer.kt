@@ -301,6 +301,7 @@ fun suggestionOf(candidate: MentionCandidate) = MentionSuggestion(
     id = candidate.id,
     label = candidate.label,
     insertText = candidate.insertText,
+    avatarFileId = candidate.avatarFileId,
 )
 
 /** `formatTimeLeft`: "42 s", "12 min", "2 h 5 min". Rounded up, so it never reads "0". */

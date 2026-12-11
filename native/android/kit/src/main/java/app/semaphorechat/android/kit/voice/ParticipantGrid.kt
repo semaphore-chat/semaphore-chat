@@ -71,6 +71,7 @@ fun ParticipantTile(
             deafened = person.deafened,
             serverMuted = person.serverMuted,
             ring = false,
+            picture = person.picture,
             // The badges hang past the avatar's corner; keep them inside the tile.
             modifier = Modifier.padding(end = Tokens.Space.Xs, bottom = Tokens.Space.Xs),
         )

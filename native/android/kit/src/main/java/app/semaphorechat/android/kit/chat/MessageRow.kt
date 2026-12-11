@@ -105,6 +105,8 @@ fun MessageRow(
     onLongPress: (() -> Unit)? = null,
     /** "N replies" opens the thread when given. */
     onOpenThread: (() -> Unit)? = null,
+    /** The author's avatar file id ([Avatar]'s `picture`). */
+    authorPicture: String? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -154,7 +156,7 @@ fun MessageRow(
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
     ) {
         Box(Modifier.width(Tokens.Avatar.Md)) {
-            if (!continued) Avatar(author, colour = personColour(authorColourId), size = AvatarSize.Md, decorative = true)
+            if (!continued) Avatar(author, colour = personColour(authorColourId), size = AvatarSize.Md, decorative = true, picture = authorPicture)
         }
         // A pending row's words are dimmed; its uploads are not: their Retry and Remove work.
         val dim = Modifier.alpha(if (state == RowState.Pending) Tokens.State.Disabled else 1f)

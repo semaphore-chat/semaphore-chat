@@ -223,6 +223,7 @@ private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> 
                 author?.name ?: InboxText.SOMEONE,
                 colour = author?.let { personColour(it.id) },
                 decorative = true,
+                picture = author?.avatarFileId,
             )
         },
         trailing = {

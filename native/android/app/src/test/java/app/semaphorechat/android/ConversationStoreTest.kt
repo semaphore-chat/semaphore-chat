@@ -13,8 +13,10 @@ import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPerson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.AttachmentKind
@@ -181,6 +183,22 @@ class ConversationStoreTest {
         val hook = chatMessage(row(1).copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
         assertEquals("Deploy bot", hook.author)
         assertEquals("w1", hook.authorId)
+    }
+
+    @Test
+    fun someoneUnderAReactionCarriesTheirNameAndAvatar() {
+        assertEquals(ReactionPerson("u-sam", "Sam", "f-sam"), reactionPerson(UserView("u-sam", "sam", "Sam", "f-sam")))
+        assertEquals(ReactionPerson("u-noor", "noor", null), reactionPerson(UserView("u-noor", "noor", " ", null)))
+    }
+
+    @Test
+    fun theAuthorsAvatarComesWithTheRowButAWebhookHasNone() {
+        assertNull(chatMessage(row(1), null, FakeRules).authorAvatarFileId)
+        val pictured = row(1).copy(author = UserView("u-a", "u-a", null, "f-a"))
+        assertEquals("f-a", chatMessage(pictured, null, FakeRules).authorAvatarFileId)
+        // A webhook's avatar is a URL on another site, never the author's file.
+        val hook = pictured.copy(webhook = WebhookView("w1", "Deploy bot", "https://hooks.example/a.png"))
+        assertNull(chatMessage(hook, null, FakeRules).authorAvatarFileId)
     }
 
     /** Counts the rows it maps, so a test can tell a cache hit from a miss. */

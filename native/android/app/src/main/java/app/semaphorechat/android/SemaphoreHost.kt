@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
@@ -52,6 +53,8 @@ object SemaphoreHost {
         private val connectivity: ConnectivityManager?,
         /** The chat's pictures, through core's `file`. */
         val images: AttachmentLoader,
+        /** Avatars and community icons, through core's `file`, in caches of their own by drawn size. */
+        val avatars: AvatarLoaders,
         /** Opens sent files in other apps. */
         val files: FileOpener,
         /** The call's state and controls, and the LiveKit room behind them. */
@@ -278,10 +281,21 @@ object SemaphoreHost {
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
-        val network = connectivity?.let { watchNetwork(it, core) }
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
+        val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
+        val avatars = AvatarLoaders(
+            small = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Md), budgetBytes = smallAvatarCacheBytes(), cover = true),
+            large = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Xl), budgetBytes = largeAvatarCacheBytes(), cover = true),
+        )
+        // The network back: pictures that failed while it was gone, and still on screen, try again.
+        val network = connectivity?.let {
+            watchNetwork(it, core) {
+                images.retryFailed()
+                avatars.retryFailed()
+            }
+        }
         // Pictures from other sites: only ever through the library's gate, off until core's rule
         // says otherwise for the account signed in (RemoteContent).
         val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = imageSide(app))
@@ -327,6 +341,7 @@ object SemaphoreHost {
             remoteContent.sessionEnded()
             pictures.clear()
             images.clear()
+            avatars.clear()
             runCatching { files.clear() }
             // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
             // runs once for the signed-out read every start makes before its restore, which is
@@ -352,7 +367,7 @@ object SemaphoreHost {
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway, incoming)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         val suspend = synchronized(lifecycle) {
@@ -374,15 +389,20 @@ object SemaphoreHost {
     /** Pixels on the longer side of the largest image box (320 dp) on this screen. */
     private fun imageSide(app: Context): Int = (320 * app.resources.displayMetrics.density).toInt().coerceAtLeast(320)
 
+    /** An avatar bucket's largest size, [side], in pixels on this screen: its avatars are decoded no bigger. */
+    private fun avatarSide(app: Context, side: androidx.compose.ui.unit.Dp): Int =
+        (side.value * app.resources.displayMetrics.density).toInt().coerceAtLeast(side.value.toInt())
+
     private object SystemClock : WallClock {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
     }
 
     /** The default network coming and going, as core's `network_changed`. */
-    private fun watchNetwork(connectivity: ConnectivityManager, core: SemaphoreCore): ConnectivityManager.NetworkCallback {
+    private fun watchNetwork(connectivity: ConnectivityManager, core: SemaphoreCore, onAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 core.networkChanged(NetworkState.AVAILABLE)
+                onAvailable()
             }
 
             override fun onLost(network: Network) {

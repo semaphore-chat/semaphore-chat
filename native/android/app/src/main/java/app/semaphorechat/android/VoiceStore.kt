@@ -375,6 +375,7 @@ fun voiceCallModel(
                 screenTrack = participant.screenShare?.trackSid,
                 // Our own share is never drawn: a preview of the screen would only mirror itself.
                 screenVideo = participant.screenShare?.takeIf { !participant.isSelf }?.let { videoSurface(it.trackSid) },
+                picture = participant.user.avatarFileId,
             )
         }
         .sortedBy { if (it.self) 0 else 1 }
@@ -441,7 +442,7 @@ fun prejoinModel(
         LoadState.Ready, is LoadState.Failed -> true
         LoadState.Loading -> false
     }
-    val people = if (loaded) view.users.map { PersonItem(it.id, personName(it.displayName, it.username)) } else null
+    val people = if (loaded) view.users.map { PersonItem(it.id, personName(it.displayName, it.username), avatarFileId = it.avatarFileId) } else null
     return PrejoinModel(
         roomName = view.channelName,
         people = people,

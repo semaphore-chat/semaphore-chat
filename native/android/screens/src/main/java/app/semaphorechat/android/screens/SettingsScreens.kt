@@ -168,7 +168,7 @@ fun SettingsListScreen(
         if (account != null) {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
-                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true)
+                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true, picture = account.avatarFileId)
                     Column(Modifier.weight(1f)) {
                         Text(account.name, variant = TextVariant.Name, truncate = true)
                         Text("@${account.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
@@ -851,7 +851,15 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
         Card {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 val name = form.draft.displayName.trim().ifEmpty { form.username }
-                Avatar(name, colour = personColour(form.id.ifEmpty { form.username }), size = AvatarSize.Lg, decorative = true)
+                // What Save would leave: the saved picture, the picked one (once decoded), or none.
+                Avatar(
+                    name,
+                    colour = personColour(form.id.ifEmpty { form.username }),
+                    size = AvatarSize.Lg,
+                    decorative = true,
+                    picture = form.avatarFileId.takeIf { form.avatar.kind == PictureKind.Keep },
+                    bitmap = form.pickedAvatar.takeIf { form.avatar.kind == PictureKind.Replace },
+                )
                 Column(Modifier.weight(1f)) {
                     Text(name, variant = TextVariant.Name, truncate = true)
                     Text("@${form.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)

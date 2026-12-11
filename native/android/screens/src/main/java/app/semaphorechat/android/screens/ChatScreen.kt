@@ -142,7 +142,7 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
     val first = dm.people.firstOrNull()
     if (dm.isGroup || first == null) {
         // The row and the header show the name as text: the stack keeps it out of the merged row.
-        AvatarStack(dm.people.map { StackPerson(it.id, it.name) }, max = 2, size = AvatarSize.Sm, decorative = true)
+        AvatarStack(dm.people.map { StackPerson(it.id, it.name, picture = it.avatarFileId) }, max = 2, size = AvatarSize.Sm, decorative = true)
     } else {
         Avatar(
             first.name,
@@ -154,6 +154,7 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
                 false -> Presence.Offline
             },
             decorative = true,
+            picture = first.avatarFileId,
         )
     }
 }
@@ -335,6 +336,8 @@ fun ChatScreen(
                         onJoin = { actions.onCall(false) },
                         onDecline = actions.onDeclineCall,
                         elsewhere = call.elsewhere,
+                        // A 1:1's ring: the other person is the caller.
+                        picture = header.dm?.takeIf { !call.isGroup }?.people?.singleOrNull()?.avatarFileId,
                     )
                 }
             }
@@ -530,7 +533,7 @@ internal fun ComposerArea(
                             label = suggestion.label,
                             detail = suggestion.insertText.takeIf { suggestion.kind == SuggestionKind.User },
                             look = when (suggestion.kind) {
-                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id)
+                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id, suggestion.avatarFileId)
                                 SuggestionKind.Channel -> SuggestionLook.Channel
                                 else -> SuggestionLook.Group
                             },
@@ -834,6 +837,7 @@ internal fun MessageItem(
     MessageRow(
         author = message.author,
         authorColourId = message.authorId,
+        authorPicture = message.authorAvatarFileId,
         time = format.time(message.sentAtMs),
         pieces = if (showGif) emptyList() else message.pieces,
         continued = entry.continued,

@@ -273,6 +273,23 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             TypingLine("")
         }
     },
+    Story("kit-suggestions-pictures") {
+        ChatPage {
+            WithImages {
+                SuggestionList(
+                    "Suggestions",
+                    listOf(
+                        SuggestionItem("Priya Raman", "@priya", SuggestionLook.Person("u-priya", "avatar-warm-priya")),
+                        SuggestionItem("Sam", "@sam", SuggestionLook.Person("u-sam", "avatar-sam")),
+                        SuggestionItem("Noor", "@noor", SuggestionLook.Person("u-noor", "slow-noor")),
+                        SuggestionItem("here", null, SuggestionLook.Group),
+                    ),
+                    shown = 6,
+                    onPick = {},
+                )
+            }
+        }
+    },
     Story("kit-composer") {
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {

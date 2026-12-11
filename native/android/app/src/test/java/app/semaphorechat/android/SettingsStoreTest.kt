@@ -16,6 +16,7 @@ import app.semaphorechat.android.screens.SessionConfirm
 import app.semaphorechat.android.screens.SettingsText
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.SoundChoice
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -25,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.AccentColor
@@ -718,6 +720,40 @@ class SettingsStoreTest {
         assertEquals("wide.jpg", set.file.name)
         assertEquals("image/jpeg", set.file.mimeType)
         assertEquals(listOf<Byte>(9, 8), set.file.bytes.toList())
+    }
+
+    @Test
+    fun thePreviewDrawsTheSavedAvatar() = runTest {
+        val backend = FakeBackend().apply { profileView = ProfileView(LoadState.Ready, aProfile(avatar = "f-ava")) }
+        assertEquals("f-ava", profileStore(backend).ready().avatarFileId)
+        val none = FakeBackend().apply { profileView = ProfileView(LoadState.Ready, aProfile(avatar = null)) }
+        assertNull(profileStore(none).ready().avatarFileId)
+    }
+
+    @Test
+    fun aPickedAvatarShowsInThePreviewUntilItIsRemovedOrDiscarded() = runTest {
+        val backend = FakeBackend().apply { profileView = ProfileView(LoadState.Ready, aProfile(avatar = "f-ava")) }
+        val image = java.lang.reflect.Proxy.newProxyInstance(
+            ImageBitmap::class.java.classLoader,
+            arrayOf(ImageBitmap::class.java),
+        ) { _, _, _ -> null } as ImageBitmap
+        val decoded = mutableListOf<String>()
+        val store = ProfileEditStore(backend, this, meId = { "u-me" }, previewOf = { decoded += it.name; image }).also { it.open(); it.read() }
+        store.pick(Picture.Avatar, picked(name = "new.png"))
+        settle("the preview to decode") { store.ready().pickedAvatar != null }
+        assertSame(image, store.ready().pickedAvatar)
+        assertEquals(listOf("new.png"), decoded)
+        // The banner has no preview of its own.
+        store.pick(Picture.Banner, picked(name = "banner.png"))
+        runCurrent()
+        assertEquals(listOf("new.png"), decoded)
+        store.remove(Picture.Avatar)
+        assertNull("removed: the preview shows initials", store.ready().pickedAvatar)
+        store.pick(Picture.Avatar, picked(name = "again.png"))
+        settle("the second preview") { store.ready().pickedAvatar != null }
+        store.discard()
+        assertNull("discarded: back to the saved picture", store.ready().pickedAvatar)
+        assertEquals("f-ava", store.ready().avatarFileId)
     }
 
     @Test

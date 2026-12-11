@@ -247,7 +247,7 @@ fun ComposerNotice(text: String, icon: ImageVector, modifier: Modifier = Modifie
 /** What a suggestion is, for its leading picture. */
 sealed interface SuggestionLook {
     /** A member: their avatar, in their colour. */
-    data class Person(val colourId: String) : SuggestionLook
+    data class Person(val colourId: String, val picture: String? = null) : SuggestionLook
     data object Channel : SuggestionLook
     /** @here, @channel, a mention group. */
     data object Group : SuggestionLook
@@ -289,7 +289,7 @@ fun SuggestionList(
                     secondary = item.detail,
                     leading = {
                         when (val look = item.look) {
-                            is SuggestionLook.Person -> Avatar(item.label, colour = personColour(look.colourId), size = AvatarSize.Sm, decorative = true)
+                            is SuggestionLook.Person -> Avatar(item.label, colour = personColour(look.colourId), size = AvatarSize.Sm, decorative = true, picture = look.picture)
                             SuggestionLook.Channel -> Icon(Icons.Hash, size = IconSize.Md)
                             SuggestionLook.Group -> Icon(Icons.AtSign, size = IconSize.Md)
                         }

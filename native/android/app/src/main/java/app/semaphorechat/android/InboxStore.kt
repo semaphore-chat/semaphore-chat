@@ -42,7 +42,7 @@ fun personName(user: UserView): String = user.displayName?.takeIf { it.isNotBlan
 
 /** A conversation as its inbox row (the web's `toDmConversation`), for the reader [meId]. */
 fun dmItem(row: DmRow, meId: String?): DmItem {
-    val people = row.members.map { DmPerson(it.id, personName(it)) }
+    val people = row.members.map { DmPerson(it.id, personName(it), it.avatarFileId) }
     val last = row.lastMessage
     return DmItem(
         id = row.id,
@@ -59,7 +59,7 @@ fun dmItem(row: DmRow, meId: String?): DmItem {
 /** A conversation's header in its chat, from its row. */
 fun dmHeader(row: DmRow): DmHeaderModel = DmHeaderModel(
     isGroup = row.isGroup,
-    people = row.members.map { DmPerson(it.id, personName(it)) },
+    people = row.members.map { DmPerson(it.id, personName(it), it.avatarFileId) },
     online = if (row.isGroup) null else row.online,
 )
 
@@ -86,7 +86,7 @@ fun mentionItem(row: NotificationRow): MentionItem {
         id = row.id,
         title = mentionTitle(name, row.channelName, kind),
         preview = row.preview.ifBlank { mentionTypeLine(kind) },
-        author = author?.let { DmPerson(it.id, personName(it)) },
+        author = author?.let { DmPerson(it.id, personName(it), it.avatarFileId) },
         atMs = row.createdAtMs,
         read = row.read,
         isMention = kind == MentionKind.Mention,

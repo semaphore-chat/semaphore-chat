@@ -182,7 +182,7 @@ private fun Results(mode: PickerMode, model: PeoplePickerModel, actions: PeopleP
                         person.name,
                         secondary = "@${person.username}",
                         size = ListRowSize.Lg,
-                        leading = { Avatar(person.name, colour = personColour(person.id), decorative = true) },
+                        leading = { Avatar(person.name, colour = personColour(person.id), decorative = true, picture = person.avatarFileId) },
                         trailing = { SelectMark(picked) },
                         trailingLabel = PeopleText.selectedLabel(picked),
                         enabled = !model.submitting,
@@ -246,6 +246,7 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
                             colour = personColour(member.id),
                             presence = if (model.isGroup) null else model.online?.let { if (it) Presence.Online else Presence.Offline },
                             decorative = true,
+                            picture = member.avatarFileId,
                         )
                     },
                 )

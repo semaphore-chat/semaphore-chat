@@ -57,7 +57,7 @@ class CorePeople(private val core: SemaphoreCoreInterface) : PeopleDirectory {
 }
 
 /** A person found by the search, as the picker shows them. */
-fun pickPerson(user: UserView): PickPerson = PickPerson(user.id, personName(user), user.username)
+fun pickPerson(user: UserView): PickPerson = PickPerson(user.id, personName(user), user.username, user.avatarFileId)
 
 /**
  * The New message picker's (or Add people's) state: a debounced search of the instance's people
@@ -162,8 +162,8 @@ class PeoplePickerStore(
 
 /** A conversation's details, from its row and the reader (the web's `DmMembersIsland`): the reader last. */
 fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
-    val others = row.members.map { DmMember(it.id, personName(it), it.username) }
-    val members = others + listOfNotNull(me?.let { DmMember(it.id, personName(it), it.username, you = true) })
+    val others = row.members.map { DmMember(it.id, personName(it), it.username, avatarFileId = it.avatarFileId) }
+    val members = others + listOfNotNull(me?.let { DmMember(it.id, personName(it), it.username, you = true, avatarFileId = it.avatarFileId) })
     return DmDetailsModel(
         name = dmName(row.name, row.isGroup, others.map { it.name }),
         isGroup = row.isGroup,

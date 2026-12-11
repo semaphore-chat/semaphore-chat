@@ -356,4 +356,12 @@ class ComposerRulesTest {
         assertEquals("", replyLine(""))
         assertEquals("", replyLine("  \n "))
     }
+
+    @Test
+    fun aMemberSuggestionCarriesTheirAvatar() {
+        val member = suggestionOf(uniffi.semaphore.MentionCandidate(MentionKind.USER, "u-sam", "Sam", "@sam", "f-sam"))
+        assertEquals(SuggestionKind.User, member.kind)
+        assertEquals("f-sam", member.avatarFileId)
+        assertNull(suggestionOf(uniffi.semaphore.MentionCandidate(MentionKind.SPECIAL, "here", "here", "@here", null)).avatarFileId)
+    }
 }

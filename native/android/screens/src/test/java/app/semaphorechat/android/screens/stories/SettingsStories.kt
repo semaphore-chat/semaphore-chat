@@ -3,6 +3,10 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.AppearanceActions
 import app.semaphorechat.android.screens.PrivacyActions
@@ -223,6 +227,30 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
 
     Story("settings-profile") { Profile(Load.Ready(PROFILE)) },
+    Story("settings-profile-picture") { WithImages { Profile(Load.Ready(PROFILE.copy(avatarFileId = "avatar-warm"))) } },
+    Story("settings-profile-picked-picture") {
+        // A picked, unsaved picture shows in the preview in place of the saved one.
+        val palette = Kit.palette
+        val picked = remember(palette) { storyImage(120, 80, palette.positive, palette.accent) }
+        WithImages {
+            Profile(
+                Load.Ready(
+                    PROFILE.copy(
+                        avatarFileId = "avatar-warm",
+                        dirty = true,
+                        changes = 1,
+                        avatar = PictureState(PictureKind.Replace, true, "IMG_2041.jpg"),
+                        pickedAvatar = picked,
+                    ),
+                ),
+            )
+        }
+    },
+    Story("settings-profile-removed-picture") {
+        WithImages {
+            Profile(Load.Ready(PROFILE.copy(avatarFileId = "avatar-warm", dirty = true, changes = 1, avatar = PictureState(PictureKind.Remove, true))))
+        }
+    },
     Story("settings-profile-loading") { Profile(Load.Loading) },
     Story("settings-profile-error") { Profile(Load.Failed("x")) },
     Story("settings-profile-dirty") {

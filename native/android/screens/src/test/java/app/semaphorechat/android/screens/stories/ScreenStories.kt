@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.screens.VoiceRoomCard
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunityHomeModel
@@ -68,6 +69,20 @@ private val LUMEN_CHANNELS = CommunityChannels(
 )
 
 private val LUMEN = COMMUNITIES[1]
+
+/** The communities with icons (one still loading, one that fails: initials), and voice people with pictures. */
+private val PICTURED_COMMUNITIES = listOf(
+    COMMUNITIES[0].copy(iconFileId = "avatar-warm-couch"),
+    COMMUNITIES[1].copy(iconFileId = "avatar-lumen"),
+    COMMUNITIES[2].copy(iconFileId = "slow-trail"),
+    COMMUNITIES[3].copy(iconFileId = "broken-synth"),
+)
+
+private val PICTURED_CHANNELS = LUMEN_CHANNELS.copy(
+    voice = LUMEN_CHANNELS.voice.map { room ->
+        room.copy(people = room.people.map { if (it.id == "u-priya" || it.id == "u-noor") it.copy(avatarFileId = "avatar-warm-${it.id}") else it })
+    },
+)
 
 @Composable
 private fun Connect(state: ConnectState) =
@@ -153,6 +168,12 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-start-failed") { StartScreen(StartState.StartFailed("the secret store could not be read"), none, none) },
     Story("screen-lounge") { Lounge() },
+    Story("screen-lounge-pictures") {
+        WithImages { Lounge(communities = Load.Ready(PICTURED_COMMUNITIES), home = CommunityHomeModel(PICTURED_COMMUNITIES[1], Load.Ready(PICTURED_CHANNELS))) }
+    },
+    Story("screen-lounge-sheet-pictures") {
+        WithImages { Lounge(communities = Load.Ready(PICTURED_COMMUNITIES), home = CommunityHomeModel(PICTURED_COMMUNITIES[1], Load.Ready(PICTURED_CHANNELS)), allOpen = true) }
+    },
     Story("screen-lounge-loading") { Lounge(communities = Load.Loading, home = null) },
     Story("screen-lounge-error") { Lounge(communities = Load.Failed("Service Unavailable (503)"), home = null) },
     Story("screen-lounge-no-communities") { Lounge(communities = Load.Ready(emptyList()), home = null) },

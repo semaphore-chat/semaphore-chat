@@ -12,7 +12,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.kit.AvatarImages
+import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.LocalAvatarImages
+import app.semaphorechat.android.kit.chat.ImageLoad
+import kotlinx.coroutines.flow.MutableStateFlow
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
@@ -59,6 +65,33 @@ class MembersSheetTest {
         rule.onNodeWithText("Ann", useUnmergedTree = false)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Admin, online"))
         rule.onNodeWithText("Away", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aMemberWithAnAvatarAsksForItsPictureAndOneWithoutDoesNot() {
+        val asked = mutableListOf<Pair<String, AvatarSize>>()
+        val images = AvatarImages { id, size -> asked += id to size; MutableStateFlow(ImageLoad.Loading) }
+        themed {
+            CompositionLocalProvider(LocalAvatarImages provides images) {
+                MembersSheet(
+                    open = true,
+                    model = MembersModel(
+                        Load.Ready(
+                            listOf(
+                                MemberItem("u-a", "Ann", online = true, avatarFileId = "f-ann"),
+                                MemberItem("u-b", "Bo", online = false, avatarFileId = "f-bo"),
+                                MemberItem("u-c", "Cy", online = true),
+                            ),
+                        ),
+                    ),
+                    onRetry = {},
+                    onClose = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+        // Offline members keep their pictures too (dimmed with the row).
+        assertEquals(setOf("f-ann", "f-bo"), asked.map { it.first }.toSet())
     }
 
     @Test

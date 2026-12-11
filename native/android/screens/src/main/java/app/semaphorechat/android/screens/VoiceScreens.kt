@@ -262,7 +262,7 @@ fun ColumnScope.PrejoinContent(
             people.forEach { person ->
                 ListRow(
                     person.name,
-                    leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, speaking = person.speaking) },
+                    leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, speaking = person.speaking, picture = person.avatarFileId) },
                 )
             }
         }

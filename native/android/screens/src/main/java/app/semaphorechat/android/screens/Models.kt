@@ -113,6 +113,8 @@ data class CommunitySummary(
     val name: String,
     val mentions: Int = 0,
     val unread: Boolean = false,
+    /** The community's icon file id, drawn in place of its initials once loaded. */
+    val iconFileId: String? = null,
 )
 
 /** The leading icon of a text channel row. */
@@ -126,7 +128,7 @@ data class TextChannelItem(
     val mentions: Int = 0,
 )
 
-data class PersonItem(val id: String, val name: String, val speaking: Boolean = false)
+data class PersonItem(val id: String, val name: String, val speaking: Boolean = false, val avatarFileId: String? = null)
 
 data class VoiceRoomItem(val id: String, val name: String, val people: List<PersonItem> = emptyList())
 

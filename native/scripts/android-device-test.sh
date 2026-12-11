@@ -378,10 +378,11 @@ if [ "$gradle_status" != 0 ] && ! ran_tests; then
   exit 1
 fi
 
-# DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state, and
-# DeviceNotifyTest's report of whether a mention arrives under forced Doze.
-echo "=== timings and Doze"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreDoze:I 2>/dev/null | grep -E 'SemaphoreTiming|SemaphoreDoze' || true
+# DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state and its avatar
+# check (pixels found, and where the screenshot went), and DeviceNotifyTest's report of whether a
+# mention arrives under forced Doze.
+echo "=== timings, avatar and Doze"
+"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I 2>/dev/null | grep -E 'SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze' || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then
