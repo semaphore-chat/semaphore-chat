@@ -577,9 +577,9 @@ impl Composer {
             FieldEvent::Change => {
                 self.error = None;
                 self.field_changed(window, cx);
-                if !self.value(cx).is_empty() {
-                    cx.emit(ComposerEvent::Typing);
-                }
+                // Clearing the field is a change too: the owner tells its readers nobody is
+                // typing here any more.
+                cx.emit(ComposerEvent::Typing);
             }
             // The kit composer takes Enter before the field sees it.
             FieldEvent::PressEnter { .. } => {}

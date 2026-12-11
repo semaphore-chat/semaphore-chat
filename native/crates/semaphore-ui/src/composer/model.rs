@@ -171,7 +171,8 @@ pub enum ComposerEvent {
         draft: MessageDraft,
         attachments: Vec<PendingAttachment>,
     },
-    /// The text changed through typing. The owner debounces it into typing indicators.
+    /// The text changed through typing (an empty one too). The owner debounces it into typing
+    /// indicators.
     Typing,
     /// The owner shows its picker, then calls `Composer::insert_at_caret` and
     /// `Composer::set_emoji_picker_open(false)`.
