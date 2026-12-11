@@ -4,6 +4,7 @@ package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatFormat
@@ -95,6 +96,26 @@ val MEMBERS_STORIES: List<Story> = listOf(
     Story("screen-members-error") { Members(MembersModel(Load.Failed("Service Unavailable (503)"))) },
     Story("screen-members-long") { Members(MembersModel(Load.Ready(MANY))) },
     Story("screen-members-truncated") { Members(MembersModel(Load.Ready(MANY), truncated = true)) },
+    Story("screen-members-pictures") {
+        // Pictures online and offline (the dimmed row keeps its picture); a loading one and a broken
+        // one keep their initials.
+        WithImages {
+            Members(
+                MembersModel(
+                    Load.Ready(
+                        listOf(
+                            MIXED[0].copy(avatarFileId = "avatar-warm-alex"),
+                            MIXED[1].copy(avatarFileId = "avatar-priya"),
+                            MIXED[2].copy(avatarFileId = "slow-sam"),
+                            MIXED[3].copy(avatarFileId = "broken-noor"),
+                            MIXED[5].copy(avatarFileId = "avatar-mae"),
+                            MIXED[6],
+                        ),
+                    ),
+                ),
+            )
+        }
+    },
     Story("screen-members-long-names") {
         Members(
             MembersModel(
