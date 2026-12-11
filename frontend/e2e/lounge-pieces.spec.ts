@@ -43,6 +43,8 @@ const startsWith = (text: string) => new RegExp(`^${escapeRe(text)}`);
 const dock = (page: Page) => page.getByRole('navigation', { name: 'Communities', exact: true });
 const leftIsland = (page: Page) => page.getByRole('navigation', { name: 'Community', exact: true });
 const membersIsland = (page: Page) => page.getByRole('complementary', { name: 'Members', exact: true });
+/** A voice room's row in the left island, for someone who may join it and isn't in it: a button, "Join <room>". */
+const roomRow = (island: Locator, room: string) => island.getByRole('button', { name: `Join ${room}`, exact: true });
 const allSheet = (page: Page) => page.getByRole('dialog', { name: 'All communities', exact: true });
 const communityLink = (scope: Locator, name: string) => scope.getByRole('link', { name: startsWith(name) });
 const header = (page: Page, name: string) => page.getByRole('heading', { name, level: 2, exact: true });
@@ -190,7 +192,8 @@ test.describe('The Lounge pieces on the community fixture', () => {
     try {
       const left = leftIsland(member.page);
       await expect(left.getByRole('link', { name: startsWith('lobby') })).toBeVisible(EVENTUAL);
-      await expect(left.getByRole('link', { name: 'hangout', exact: true })).toBeVisible();
+      // A voice room is a row that joins on a press (#1111), not a link: N may join, so it says "Join hangout".
+      await expect(roomRow(left, 'hangout')).toBeVisible();
       await expect(left.getByRole('link', { name: startsWith('staff') })).toHaveCount(0);
       await expect(left.getByText(/^\d+ online$/)).toBeVisible(EVENTUAL);
       expect(await aroundCount(member.page)).toBeGreaterThanOrEqual(1);
@@ -523,7 +526,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
         await expect(leftIsland(page)).toBeVisible();
         await expect(header(page, world.c1.name)).toBeVisible();
         await expect(leftIsland(page).getByRole('heading', { name: 'Voice rooms', level: 2 })).toBeVisible();
-        await expect(leftIsland(page).getByRole('link', { name: 'hangout', exact: true })).toBeVisible();
+        await expect(roomRow(leftIsland(page), 'hangout')).toBeVisible();
         if (width === 390) {
           await expect(centre).toBeHidden();
           await expect(card).toBeHidden();
