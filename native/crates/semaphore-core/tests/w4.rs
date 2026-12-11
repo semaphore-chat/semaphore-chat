@@ -1298,16 +1298,19 @@ async fn a_join_reads_the_rooms_presence_again_once_connected() {
     };
     rig.core.join_voice(VOICE.into()).await.unwrap();
     rig.settle().await;
-    assert_eq!(reads(&rig), 1, "read once, after the join");
+    // The read the join started was still out when it connected, so its answer may predate us
+    // too: it is read again when it lands (#1062).
+    assert_eq!(reads(&rig), 2, "the join's own read, then once connected");
     rig.core.leave_voice().await.unwrap();
     rig.core.join_voice(VOICE.into()).await.unwrap();
     rig.settle().await;
-    assert_eq!(reads(&rig), 2, "cached from before: read again");
+    assert_eq!(reads(&rig), 3, "cached from before: read again, once");
     let mut rig = in_dm_call(&["bob"]).await;
     rig.core.leave_voice().await.unwrap();
     rig.core.join_dm_call(DM.into()).await.unwrap();
     rig.settle().await;
-    assert_eq!(rig.backend.w4.count("dm_presence"), 2);
+    // The first call's read and its read once connected, then the second call's once connected.
+    assert_eq!(rig.backend.w4.count("dm_presence"), 3);
 }
 
 #[tokio::test]

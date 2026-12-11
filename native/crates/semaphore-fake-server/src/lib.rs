@@ -216,6 +216,8 @@ pub(crate) struct Inner {
     next_message: std::sync::atomic::AtomicU64,
     next_receipt: std::sync::atomic::AtomicU64,
     inflight: AtomicUsize,
+    /// Responses whose handler has run and that `hold_responses` is holding now.
+    held: AtomicUsize,
     queued: AtomicUsize,
     notify: Notify,
     close: watch::Sender<u64>,
@@ -235,6 +237,18 @@ impl Inner {
     pub fn end(&self) {
         self.inflight.fetch_sub(1, Ordering::SeqCst);
         self.notify.notify_waiters();
+    }
+
+    /// Holds a response whose handler has run for `hold`, counted in [`Inner::held_now`].
+    pub async fn hold_response(&self, hold: Duration) {
+        self.held.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(hold).await;
+        self.held.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// How many responses `hold_responses` is holding now.
+    pub fn held_now(&self) -> usize {
+        self.held.load(Ordering::SeqCst)
     }
 
     pub fn frame_done(&self) {
@@ -600,6 +614,7 @@ impl FakeServer {
             next_message: std::sync::atomic::AtomicU64::new(0),
             next_receipt: std::sync::atomic::AtomicU64::new(0),
             inflight: AtomicUsize::new(0),
+            held: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
             notify: Notify::new(),
             close,
@@ -756,6 +771,12 @@ impl FakeServer {
             Some(delay) => faults.hold_responses.insert(operation.to_owned(), delay),
             None => faults.hold_responses.remove(operation),
         };
+    }
+
+    /// How many answers `hold_responses` is holding now: their handler has run, so they say
+    /// what the server held before anything done from here on.
+    pub fn held_responses(&self) -> usize {
+        self.inner.held_now()
     }
 
     /// Expire every access token handed out so far: calls and socket handshakes carrying one get

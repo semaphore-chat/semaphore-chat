@@ -85,21 +85,17 @@ impl State {
     /// capabilities core holds. A gap hides `channelPermissionsUpdated`, role changes and
     /// `userTimedOut`, all of which invalidate this query on the web; running it on the first
     /// connection too costs one query per community already on screen.
+    /// A first read still on its way counts too: it may have been answered during the gap.
     pub fn refresh_channel_capabilities(&mut self) {
-        let capabilities: Vec<QueryKey> = self.cache.keys_with_op(keys::CAPABILITIES);
-        for key in capabilities {
-            self.invalidate(&key);
-        }
+        self.invalidate(&keys::op(keys::CAPABILITIES));
     }
 
     /// Marks matching queries stale without fetching them, and tells the views that read them.
     /// A fetch already on its way is marked dirty, so it is fetched again when it lands.
     fn mark_stale(&mut self, prefix: &QueryKey) -> Vec<QueryKey> {
+        self.mark_fetches_dirty(prefix);
         let marked = self.cache.invalidate_prefix(prefix);
         for key in &marked {
-            if let Some(dirty) = self.fetching.get_mut(key) {
-                *dirty = true;
-            }
             for view in self.views_reading(key) {
                 self.view_changed(view);
             }

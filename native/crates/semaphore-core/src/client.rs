@@ -325,6 +325,9 @@ impl State {
                 self.effects.push_back(Effect::FetchQuery(key));
             }
         }
+        // A read on its way may have been answered before the change. One whose key has no entry
+        // yet (its first read) has nothing for the cache to mark, so it is marked here (#1062).
+        self.mark_fetches_dirty(prefix);
         let mut marked = self.cache.invalidate_prefix(prefix);
         for key in &marked {
             match self.fetching.get_mut(key) {
@@ -348,6 +351,16 @@ impl State {
         }
         self.note_invalidated(marked.clone());
         marked
+    }
+
+    /// Every read on its way under `prefix`, cached or not, is fetched again when it lands: its
+    /// answer may be from before whatever made the caller invalidate.
+    pub(crate) fn mark_fetches_dirty(&mut self, prefix: &QueryKey) {
+        for (key, dirty) in &mut self.fetching {
+            if key.starts_with(prefix) {
+                *dirty = true;
+            }
+        }
     }
 
     /// A direct update to a query being fetched: the answer on its way is already old.
