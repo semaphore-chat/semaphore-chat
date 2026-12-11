@@ -12,9 +12,11 @@
 //! - Sending: the largest video layer we send (camera or screen), while one is going out.
 //! - Bitrates: transport bytes since the previous call of this, so the first is `None`.
 
-use livekit::webrtc::stats::{IceCandidatePairState, IceCandidateType, RtcStats};
+use livekit::webrtc::stats::{
+    CandidatePairStats, IceCandidatePairState, IceCandidateType, QualityLimitationReason, RtcStats,
+};
 use semaphore_core::model::{MediaDiagnostics, SendingVideo};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 /// Byte totals at a moment, for the next call's bitrates.
@@ -34,8 +36,8 @@ fn candidate_name(kind: IceCandidateType) -> &'static str {
     }
 }
 
-/// The selected pair's (local, remote) candidate types and RTT in ms.
-fn selected(stats: &[RtcStats]) -> (Vec<&'static str>, Option<u32>) {
+/// The transport's selected candidate pair, else a nominated pair that succeeded.
+fn selected_pair(stats: &[RtcStats]) -> Option<&CandidatePairStats> {
     let chosen: Vec<&str> = stats
         .iter()
         .filter_map(|stat| match stat {
@@ -47,7 +49,7 @@ fn selected(stats: &[RtcStats]) -> (Vec<&'static str>, Option<u32>) {
             _ => None,
         })
         .collect();
-    let pair = stats.iter().find_map(|stat| match stat {
+    stats.iter().find_map(|stat| match stat {
         RtcStats::CandidatePair(pair)
             if chosen.contains(&pair.rtc.id.as_str())
                 || (chosen.is_empty()
@@ -57,7 +59,12 @@ fn selected(stats: &[RtcStats]) -> (Vec<&'static str>, Option<u32>) {
             Some(pair)
         }
         _ => None,
-    });
+    })
+}
+
+/// The selected pair's (local, remote) candidate types and RTT in ms.
+fn selected(stats: &[RtcStats]) -> (Vec<&'static str>, Option<u32>) {
+    let pair = selected_pair(stats);
     let Some(pair) = pair else {
         return (Vec::new(), None);
     };
@@ -117,6 +124,121 @@ fn transport_bytes(stats: &[RtcStats]) -> (u64, u64) {
             ),
             _ => (received, sent),
         })
+}
+
+/// Bytes each outbound video stream had sent at a moment, by stats id, for the next share
+/// bitrate line's actual rates.
+#[derive(Debug, Clone)]
+pub(crate) struct LayerBytes {
+    pub at: Instant,
+    pub bytes: HashMap<String, u64>,
+}
+
+fn mbps(bps: f64) -> String {
+    format!("{:.1}M", bps / 1_000_000.0)
+}
+
+fn quality_name(reason: QualityLimitationReason) -> &'static str {
+    match reason {
+        QualityLimitationReason::None => "none",
+        QualityLimitationReason::Cpu => "cpu",
+        QualityLimitationReason::Bandwidth => "bandwidth",
+        QualityLimitationReason::Other => "other",
+    }
+}
+
+/// `type address:port protocol` of a candidate, `?` when the stats lack it.
+fn candidate_text(stats: &[RtcStats], id: &str) -> String {
+    stats
+        .iter()
+        .find_map(|stat| {
+            let candidate = match stat {
+                RtcStats::LocalCandidate(local) if local.rtc.id == id => &local.local_candidate,
+                RtcStats::RemoteCandidate(remote) if remote.rtc.id == id => {
+                    &remote.remote_candidate
+                }
+                _ => return None,
+            };
+            Some(format!(
+                "{} {}:{} {}",
+                candidate.candidate_type.map_or("?", candidate_name),
+                candidate.address,
+                candidate.port,
+                candidate.protocol
+            ))
+        })
+        .unwrap_or_else(|| "?".into())
+}
+
+/// One line for the voice log, every 10 s while a screen share runs: what the bandwidth estimator
+/// allows (`availableOutgoingBitrate` of the publisher's selected pair), each layer's target and
+/// actual send rate and quality limitation, and the selected pair with how often it changed.
+/// `share` is the share's sender stats, `publisher` the publisher connection's. Actual rates come
+/// from the bytes since `previous` (`?` on the first line, or for a stream it didn't have).
+pub(crate) fn share_bitrate_line(
+    share: &[RtcStats],
+    publisher: &[RtcStats],
+    previous: Option<&LayerBytes>,
+    now: Instant,
+) -> (String, LayerBytes) {
+    let pair = selected_pair(publisher);
+    let mut line = format!(
+        "screen share: bwe avail={}",
+        pair.map_or("?".into(), |pair| mbps(
+            pair.candidate_pair.available_outgoing_bitrate
+        ))
+    );
+    let mut layers: Vec<_> = share
+        .iter()
+        .filter_map(|stat| match stat {
+            RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "video" => Some(outbound),
+            _ => None,
+        })
+        .collect();
+    // Top layer first: the one replay and most viewers use.
+    layers.sort_by_key(|outbound| std::cmp::Reverse(outbound.outbound.frame_width));
+    let mut bytes = HashMap::new();
+    for outbound in layers {
+        let sent = outbound.sent.bytes_sent;
+        bytes.insert(outbound.rtc.id.clone(), sent);
+        let actual = previous
+            .and_then(|previous| {
+                let before = *previous.bytes.get(&outbound.rtc.id)?;
+                let seconds = now.checked_duration_since(previous.at)?.as_secs_f64();
+                (seconds > 0.0).then(|| sent.saturating_sub(before) as f64 * 8.0 / seconds)
+            })
+            .map_or("?".into(), mbps);
+        let o = &outbound.outbound;
+        line.push_str(&format!(
+            " | {} {}x{}@{:.0} tgt={} act={actual} ql={}",
+            if o.rid.is_empty() { "-" } else { &o.rid },
+            o.frame_width,
+            o.frame_height,
+            o.frames_per_second,
+            mbps(o.target_bitrate),
+            quality_name(o.quality_limitation_reason),
+        ));
+    }
+    match pair {
+        Some(pair) => {
+            let changes: u32 = publisher
+                .iter()
+                .filter_map(|stat| match stat {
+                    RtcStats::Transport(transport) => {
+                        Some(transport.transport.selected_candidate_pair_changes)
+                    }
+                    _ => None,
+                })
+                .sum();
+            line.push_str(&format!(
+                " | pair {} -> {} changes={changes}",
+                candidate_text(publisher, &pair.candidate_pair.local_candidate_id),
+                candidate_text(publisher, &pair.candidate_pair.remote_candidate_id),
+            ));
+        }
+        None => line.push_str(" | pair ?"),
+    }
+    (line, LayerBytes { at: now, bytes })
 }
 
 pub(crate) fn summarize(
@@ -406,5 +528,100 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(diagnostics.packet_loss_pct, Some(25.0));
+    }
+
+    fn layer(id: &str, rid: &str, width: u32, target_bps: f64, sent: u64) -> RtcStats {
+        let mut outbound = OutboundRtpStats {
+            rtc: rtc(id),
+            ..Default::default()
+        };
+        outbound.stream.kind = "video".into();
+        outbound.outbound.rid = rid.into();
+        outbound.outbound.frame_width = width;
+        outbound.outbound.frame_height = width * 9 / 16;
+        outbound.outbound.frames_per_second = 60.0;
+        outbound.outbound.target_bitrate = target_bps;
+        outbound.sent.bytes_sent = sent;
+        RtcStats::OutboundRtp(outbound)
+    }
+
+    /// The publisher connection of `connection`, with addresses, ports, protocols, an estimate
+    /// and two pair changes.
+    fn publisher_path() -> Vec<RtcStats> {
+        let mut stats = connection(IceCandidateType::Host, IceCandidateType::Host, 0, 0.001);
+        for stat in &mut stats {
+            match stat {
+                RtcStats::Transport(transport) => {
+                    transport.transport.selected_candidate_pair_changes = 2;
+                }
+                RtcStats::CandidatePair(pair) if pair.rtc.id == "CP1" => {
+                    pair.candidate_pair.available_outgoing_bitrate = 47_595_000.0;
+                }
+                RtcStats::LocalCandidate(local) if local.rtc.id == "L1" => {
+                    local.local_candidate.address = "192.168.1.10".into();
+                    local.local_candidate.port = 51000;
+                    local.local_candidate.protocol = "udp".into();
+                }
+                RtcStats::RemoteCandidate(remote) => {
+                    remote.remote_candidate.address = "192.168.1.2".into();
+                    remote.remote_candidate.port = 7882;
+                    remote.remote_candidate.protocol = "udp".into();
+                }
+                _ => {}
+            }
+        }
+        stats
+    }
+
+    #[test]
+    fn the_share_bitrate_line_has_the_estimate_each_layer_and_the_path() {
+        let start = Instant::now();
+        let first = vec![
+            layer("O-q", "q", 860, 692_000.0, 1_000),
+            layer("O-f", "f", 3440, 17_300_000.0, 1_000),
+            layer("O-h", "h", 1720, 2_912_000.0, 1_000),
+        ];
+        let (line, bytes) = share_bitrate_line(&first, &publisher_path(), None, start);
+        // Top layer first; no actual rate before a second sample.
+        assert_eq!(
+            line,
+            "screen share: bwe avail=47.6M \
+             | f 3440x1935@60 tgt=17.3M act=? ql=none \
+             | h 1720x967@60 tgt=2.9M act=? ql=none \
+             | q 860x483@60 tgt=0.7M act=? ql=none \
+             | pair host 192.168.1.10:51000 udp -> host 192.168.1.2:7882 udp changes=2"
+        );
+
+        // Ten seconds on: 21.625 MB more on the top layer is 17.3 Mbps.
+        let later = start + Duration::from_secs(10);
+        let mut second = vec![
+            layer("O-f", "f", 3440, 17_300_000.0, 1_000 + 21_625_000),
+            layer("O-h", "h", 1720, 2_912_000.0, 1_000 + 3_625_000),
+            layer("O-new", "q", 860, 692_000.0, 500),
+        ];
+        if let RtcStats::OutboundRtp(top) = &mut second[0] {
+            top.outbound.quality_limitation_reason = QualityLimitationReason::Bandwidth;
+        }
+        let (line, _) = share_bitrate_line(&second, &publisher_path(), Some(&bytes), later);
+        assert!(
+            line.contains("| f 3440x1935@60 tgt=17.3M act=17.3M ql=bandwidth |"),
+            "{line}"
+        );
+        assert!(
+            line.contains("| h 1720x967@60 tgt=2.9M act=2.9M ql=none |"),
+            "{line}"
+        );
+        // A stream the previous sample didn't have gets no rate.
+        assert!(
+            line.contains("| q 860x483@60 tgt=0.7M act=? ql=none |"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn the_share_bitrate_line_says_when_there_is_no_path_or_layer() {
+        let (line, bytes) = share_bitrate_line(&[], &[], None, Instant::now());
+        assert_eq!(line, "screen share: bwe avail=? | pair ?");
+        assert!(bytes.bytes.is_empty());
     }
 }

@@ -28,6 +28,15 @@ pub const SCREEN_SHARE_FPS_OPTIONS: [u32; 3] = [15, 30, 60];
 const DEFAULT_FPS: u32 = 30;
 /// Floor for any layer: below this VP8 falls apart at any resolution.
 const MIN_LAYER_BITRATE: u64 = 150_000;
+
+/// The cap on the publisher connection's bandwidth estimator (`RoomOptions::
+/// publisher_max_bitrate_bps`, a patch of ours to the vendored SDK). Far above what any share or
+/// camera publishes (a 4K60 share's top layer is 25.5 Mbps), so it never limits a sender. What it
+/// changes: without any maximum, libwebrtc never probes above 5 Mbps, so a high-resolution share
+/// whose encoders sent less than their targets kept an estimate of about 1.5x what it sent and
+/// its top layer stayed near 2 Mbps (#1156). With it, probes reach up to twice what the published
+/// encodings may send (libwebrtc caps them there itself).
+pub const PUBLISHER_MAX_BITRATE_BPS: u64 = 100_000_000;
 /// Ceiling for the top layer (an 8K60 "native" capture would compute more).
 const MAX_TOP_BITRATE: u64 = 50_000_000;
 

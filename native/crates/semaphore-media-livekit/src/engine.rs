@@ -511,6 +511,8 @@ struct Inner {
     /// The codec the 10 s outbound line last found the sender using while an H.264 screen
     /// share asked for H.264: the error is reported once per change, not every 10 s.
     screen_codec_mismatch: Mutex<Option<String>>,
+    /// Each share layer's bytes at the last 10 s bitrate line, for the next line's actual rates.
+    share_layer_bytes: Mutex<Option<diagnostics::LayerBytes>>,
     /// What the running screen share actually sends, as the codec choice and the first frame's
     /// top layer decided it, then as the outbound stats see it. `None` without a share.
     screen_codec: Mutex<Option<ScreenShareCodec>>,
@@ -716,6 +718,7 @@ impl LiveKitEngine {
                 allocator_trims: AtomicU64::new(0),
                 pc_had_h264: AtomicBool::new(false),
                 screen_codec_mismatch: Mutex::new(None),
+                share_layer_bytes: Mutex::new(None),
                 screen_codec: Mutex::new(None),
             }),
         }
@@ -1156,6 +1159,49 @@ impl LiveKitEngine {
         task.await.unwrap_or_default()
     }
 
+    /// The screen share's sending side from WebRTC's stats, so a rig can check what really went
+    /// out: each layer's bytes and target, and the publisher's `availableOutgoingBitrate`. `None`
+    /// without a share.
+    pub async fn share_send_stats(&self) -> Option<ShareSendStats> {
+        let inner = self.inner.clone();
+        let task = self.inner.runtime.handle().spawn(async move {
+            use livekit::webrtc::stats::RtcStats;
+            let (room, track) = inner.share_track()?;
+            let stats = track.get_stats().await.ok()?;
+            let publisher = room.get_stats().await.ok()?.publisher_stats;
+            let available_outgoing_bps = publisher
+                .iter()
+                .filter_map(|stat| match stat {
+                    RtcStats::CandidatePair(pair) => {
+                        Some(pair.candidate_pair.available_outgoing_bitrate)
+                    }
+                    _ => None,
+                })
+                .fold(0.0, f64::max);
+            let layers = stats
+                .iter()
+                .filter_map(|stat| match stat {
+                    RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "video" => {
+                        Some(ShareLayerStats {
+                            rid: outbound.outbound.rid.clone(),
+                            width: outbound.outbound.frame_width,
+                            height: outbound.outbound.frame_height,
+                            bytes_sent: outbound.sent.bytes_sent,
+                            target_bps: outbound.outbound.target_bitrate,
+                            encoder: outbound.outbound.encoder_implementation.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect();
+            Some(ShareSendStats {
+                available_outgoing_bps,
+                layers,
+            })
+        });
+        task.await.ok().flatten()
+    }
+
     /// Inbound bytes per video track from WebRTC's stats, so a rig can check what really arrived.
     pub async fn inbound_video_bytes(&self) -> HashMap<String, u64> {
         let inner = self.inner.clone();
@@ -1303,6 +1349,25 @@ impl MediaEngine for LiveKitEngine {
     }
 }
 
+/// What [`LiveKitEngine::share_send_stats`] reads.
+#[derive(Debug, Clone, Default)]
+pub struct ShareSendStats {
+    /// The publisher's bandwidth estimate (its candidate pairs' highest `availableOutgoingBitrate`).
+    pub available_outgoing_bps: f64,
+    pub layers: Vec<ShareLayerStats>,
+}
+
+/// One simulcast layer of the share, as its outbound RTP stats report it.
+#[derive(Debug, Clone, Default)]
+pub struct ShareLayerStats {
+    pub rid: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes_sent: u64,
+    pub target_bps: f64,
+    pub encoder: String,
+}
+
 fn room_options() -> RoomOptions {
     let mut options = RoomOptions::default();
     // We subscribe by hand (`apply_reception`): mics and the soundboard always; a camera, a screen
@@ -1314,6 +1379,8 @@ fn room_options() -> RoomOptions {
     // Adaptive stream starts video paused and expects sizes from attached elements. We have no
     // elements: `VideoDemand` drives layers and pausing explicitly.
     options.adaptive_stream = false;
+    // Lets libwebrtc's bandwidth probes go above their 5 Mbps default (#1156).
+    options.publisher_max_bitrate_bps = Some(publish::PUBLISHER_MAX_BITRATE_BPS);
     options
 }
 
@@ -3037,36 +3104,34 @@ impl Inner {
         });
     }
 
+    /// The running screen share's track and the room it is published in.
+    fn share_track(&self) -> Option<(Arc<Room>, LocalTrack)> {
+        let room = self.current_room()?;
+        let sid = {
+            let screen = lock(&self.screen);
+            lock(&screen.as_ref()?.sid).clone()?
+        };
+        let track_sid = TrackSid::try_from(sid).ok()?;
+        let track = room
+            .local_participant()
+            .get_track_publication(&track_sid)
+            .and_then(|publication| publication.track())?;
+        Some((room, track))
+    }
+
     /// One line per simulcast layer from the share's outbound RTP stats: the
     /// codec and payload type the SFU sees, frames and bytes sent, why
     /// libwebrtc limits quality, and NACK/PLI/FIR counts. A share whose sender
     /// fell back to VP8 shows it here as `video/VP8` under the H.264
     /// publication.
     async fn log_share_outbound_stats(&self) {
-        let Some(room) = self.current_room() else {
-            return;
-        };
-        let (requested_h264, sid) = {
-            let screen = lock(&self.screen);
-            let Some(video) = screen.as_ref() else {
-                return;
-            };
-            (
-                requested_h264_screenshare(&video.options),
-                lock(&video.sid).clone(),
-            )
-        };
-        let Some(sid) = sid else {
-            return;
-        };
-        let Ok(track_sid) = TrackSid::try_from(sid) else {
-            return;
-        };
-        let Some(track) = room
-            .local_participant()
-            .get_track_publication(&track_sid)
-            .and_then(|publication| publication.track())
+        let Some(requested_h264) = lock(&self.screen)
+            .as_ref()
+            .map(|video| requested_h264_screenshare(&video.options))
         else {
+            return;
+        };
+        let Some((room, track)) = self.share_track() else {
             return;
         };
         let Ok(stats) = track.get_stats().await else {
@@ -3117,6 +3182,18 @@ impl Inner {
                 layers.len(),
                 layers.join("; ")
             );
+        }
+        // The estimate, each layer's target and actual rate and the path, compactly (#1156).
+        if let Ok(room_stats) = room.get_stats().await {
+            let mut previous = lock(&self.share_layer_bytes);
+            let (line, bytes) = diagnostics::share_bitrate_line(
+                &stats,
+                &room_stats.publisher_stats,
+                previous.as_ref(),
+                Instant::now(),
+            );
+            *previous = Some(bytes);
+            log::info!(target: "voice", "{line}");
         }
         // The check at the share's start can be too early: libwebrtc switches to
         // the next codec in the list (our VP8 backup) when the H.264 encoder
@@ -3345,6 +3422,7 @@ impl Inner {
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
         *lock(&self.screen_codec_mismatch) = None;
+        *lock(&self.share_layer_bytes) = None;
         *lock(&self.screen_codec) = None;
         self.stop_video(TrackSource::Screenshare).await;
     }
@@ -3722,6 +3800,15 @@ async fn unpublish_source(room: &Room, source: TrackSource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every call's room caps the publisher's estimator at 100 Mbps, which lifts libwebrtc's
+    /// 5 Mbps probe ceiling (#1156); the rest is what the engine always asked for.
+    #[test]
+    fn room_options_cap_the_publisher_estimator_at_100_mbps() {
+        let options = room_options();
+        assert_eq!(options.publisher_max_bitrate_bps, Some(100_000_000));
+        assert!(!options.auto_subscribe && options.dynacast && !options.adaptive_stream);
+    }
 
     #[test]
     fn our_ring_is_the_servers_word_only_with_no_threshold() {

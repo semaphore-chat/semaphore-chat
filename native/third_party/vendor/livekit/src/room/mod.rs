@@ -451,6 +451,12 @@ pub struct RoomOptions {
     /// Timeout for each individual signal connection attempt
     pub connect_timeout: Duration,
     pub data_stream: RoomDataStreamOptions,
+    /// Semaphore patch: a cap for the publisher connection's bandwidth estimator, set with
+    /// `PeerConnection::set_bitrate` on every publisher connection (a full reconnect's new one
+    /// too). `None` sets nothing, as upstream. Without a maximum, libwebrtc's probe controller
+    /// never probes above 5 Mbps (`kDefaultMaxProbingBitrate`), so a sender whose encoder sends
+    /// less than its target (a high-resolution screen share) stays stuck near 1.5x what it sends.
+    pub publisher_max_bitrate_bps: Option<u64>,
 }
 
 impl Default for RoomOptions {
@@ -469,6 +475,7 @@ impl Default for RoomOptions {
             single_peer_connection: true,
             connect_timeout: SIGNAL_CONNECT_TIMEOUT,
             data_stream: Default::default(),
+            publisher_max_bitrate_bps: None,
         }
     }
 }
@@ -587,6 +594,7 @@ impl Room {
                 signal_options,
                 join_retries: options.join_retries,
                 single_peer_connection: options.single_peer_connection,
+                publisher_max_bitrate_bps: options.publisher_max_bitrate_bps,
             },
             Some(e2ee_manager.clone()),
         )

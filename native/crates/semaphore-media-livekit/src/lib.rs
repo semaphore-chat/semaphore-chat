@@ -17,7 +17,7 @@ mod video;
 pub use camera_test::CameraTest;
 pub use engine::{
     ConnectionQualityView, EngineChoices, EngineOptions, LiveKitEngine, MediaSnapshot, MicPreset,
-    RejoinPolicy, TokenSource,
+    RejoinPolicy, ShareLayerStats, ShareSendStats, TokenSource,
 };
 pub use input_test::InputTest;
 pub use video::encoder_choice::{EncoderOption, Selection};
