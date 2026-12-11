@@ -103,7 +103,7 @@ class AppModel(
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
     /** Create an account, Forgot password and Reset password, over sign-in. */
-    val auth = AuthStore(CoreAuth(core), scope, navigator)
+    val auth = AuthStore(CoreAuth(core), scope, navigator, onCreatedNotSignedIn = ::createdNotSignedIn)
 
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
     private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
@@ -394,6 +394,11 @@ class AppModel(
     /** "Forgot your password?": the username typed goes along when it is an email. */
     fun openForgot() {
         signInState.value?.let { auth.openForgot(it.server, it.username) }
+    }
+
+    /** The account was made but its sign-in failed: sign-in, with the name, saying so. */
+    private fun createdNotSignedIn(username: String) {
+        signInState.update { it?.copy(username = username, password = "", busy = false, error = null, notice = ACCOUNT_CREATED) }
     }
 
     /** Back to sign-in from the account screens, its password field empty. */

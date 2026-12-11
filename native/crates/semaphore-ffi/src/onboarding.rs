@@ -241,6 +241,14 @@ pub fn validate_reset(password: String, confirm: String) -> ResetErrors {
     semaphore_core::auth_forms::validate_reset(&password, &confirm)
 }
 
+/// Whether Reset password can run: a token, a password of 8 to 128 characters (counted as the
+/// server counts them, not in UTF-16 units) and the same one twice.
+/// `semaphore_core::auth_forms::can_submit`, for a form that isn't busy or done.
+#[uniffi::export]
+pub fn can_submit_reset(token: Option<String>, password: String, confirm: String) -> bool {
+    semaphore_core::auth_forms::can_submit(token.as_deref(), &password, &confirm, false, false)
+}
+
 /// What a pasted reset link or token comes to: `semaphore_core::auth_forms::PastedReset`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ResetLink {
@@ -416,6 +424,35 @@ mod tests {
         let errors = validate_reset("short".into(), "shorter".into());
         assert!(errors.too_short && errors.mismatch && !errors.too_long);
         assert!(validate_reset("x".repeat(129), String::new()).too_long);
+    }
+
+    #[test]
+    fn can_submit_reset_counts_characters_not_utf16_units() {
+        let token = Some("t".to_owned());
+        // 70 characters, 140 UTF-16 units: within the server's 128.
+        let emoji = "\u{1F511}".repeat(70);
+        assert!(can_submit_reset(
+            token.clone(),
+            emoji.clone(),
+            emoji.clone()
+        ));
+        let long = "\u{1F511}".repeat(129);
+        assert!(!can_submit_reset(token.clone(), long.clone(), long));
+        assert!(!can_submit_reset(
+            token.clone(),
+            "short".into(),
+            "short".into()
+        ));
+        assert!(!can_submit_reset(
+            token.clone(),
+            "long-enough".into(),
+            "long-enougH".into()
+        ));
+        assert!(!can_submit_reset(
+            None,
+            "long-enough".into(),
+            "long-enough".into()
+        ));
     }
 
     #[test]

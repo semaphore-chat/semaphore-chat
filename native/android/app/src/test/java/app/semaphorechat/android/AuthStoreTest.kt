@@ -83,11 +83,14 @@ class AuthStoreTest {
 
         override fun wrongServer(link: String, server: String) = "for $link, not $server"
         override fun target(server: String) = "on $server"
+        override fun canSubmitReset(token: String?, password: String, confirm: String) =
+            !token.isNullOrEmpty() && password.length in 8..128 && password == confirm
     }
 
     private val backend = FakeBackend()
     private val navigator = Navigator(Route.Connect).also { it.push(Route.SignIn) }
-    private val store = AuthStore(backend, CoroutineScope(Dispatchers.Unconfined), navigator, Rules)
+    private val created = mutableListOf<String>()
+    private val store = AuthStore(backend, CoroutineScope(Dispatchers.Unconfined), navigator, Rules) { created += it }
 
     @Test
     fun registerShowsErrorsOnlyAfterSubmitAndSendsTheForm() {
@@ -129,11 +132,20 @@ class AuthStoreTest {
         store.submitRegister()
         assertEquals(RegisterText.FAILED, store.register.value!!.error)
 
-        backend.registerFailure = null
-        backend.signInAfter = "Invalid username or password"
+    }
+
+    @Test
+    fun anAccountMadeButNotSignedInGoesToSignInWithItsName() {
+        store.openRegister(server)
+        store.onUsernameChange(" alex ")
         store.onRegisterPasswordChange("pw-long")
+        store.onInviteCodeChange("WELCOME")
+        backend.signInAfter = "Can't reach the server. Check your connection and try again."
         store.submitRegister()
-        assertEquals("Invalid username or password", store.register.value!!.error)
+        assertEquals(1, backend.registered.size)
+        assertEquals(listOf("alex"), created)
+        assertEquals(Route.SignIn, navigator.top)
+        assertNull("the form is done with", store.register.value)
     }
 
     @Test
@@ -187,6 +199,33 @@ class AuthStoreTest {
         store.openResetLink()
         assertEquals(Route.ResetPassword, navigator.top)
         assertEquals("on https://chat.example.com", store.reset.value!!.target)
+        assertEquals("the used link isn't kept", "", store.forgot.value!!.resetLink)
+
+        // Back off Reset drops its token: nothing can be sent with it after.
+        navigator.pop()
+        assertNull(store.reset.value)
+        store.onResetPasswordChange("long-enough")
+        store.onResetConfirmChange("long-enough")
+        store.submitReset()
+        assertTrue(backend.resets.isEmpty())
+    }
+
+    /** Core's rule over the library: an emoji passphrase of 70 characters is 140 UTF-16 units. */
+    @Test
+    fun theResetButtonCountsCharactersAsTheServerDoes() {
+        org.junit.Assume.assumeTrue("android.sh passes the host library", System.getProperty("jna.library.path") != null)
+        val core = AuthStore(backend, CoroutineScope(Dispatchers.Unconfined), navigator)
+        core.openForgot(server, "")
+        core.onResetLinkChange("aB3x9Q2w")
+        core.openResetLink()
+        val passphrase = "\uD83D\uDD11".repeat(70)
+        assertEquals(140, passphrase.length)
+        core.onResetPasswordChange(passphrase)
+        core.onResetConfirmChange(passphrase)
+        assertNull(core.reset.value!!.passwordError)
+        assertTrue(core.reset.value!!.canSubmit)
+        core.submitReset()
+        assertEquals(listOf("aB3x9Q2w" to passphrase), backend.resets)
     }
 
     @Test

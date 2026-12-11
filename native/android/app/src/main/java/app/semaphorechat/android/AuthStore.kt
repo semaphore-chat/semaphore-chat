@@ -68,6 +68,9 @@ interface AuthRules {
     fun wrongServer(link: String, server: String): String
     fun target(server: String): String
 
+    /** Reset can run: a token, 8 to 128 characters as the server counts them, the same twice. */
+    fun canSubmitReset(token: String?, password: String, confirm: String): Boolean
+
     /** Core's rules, over UniFFI. */
     object Core : AuthRules {
         override fun validateRegister(form: RegisterForm, inviteRequired: Boolean): Map<RegisterField, String> =
@@ -88,8 +91,14 @@ interface AuthRules {
         override fun wrongServer(link: String, server: String): String = uniffi.semaphore.resetWrongServerMessage(link, server)
 
         override fun target(server: String): String = uniffi.semaphore.resetTargetLine(server)
+
+        override fun canSubmitReset(token: String?, password: String, confirm: String): Boolean =
+            uniffi.semaphore.canSubmitReset(token, password, confirm)
     }
 }
+
+/** Sign-in's notice when the account was made but the sign-in after it failed. */
+const val ACCOUNT_CREATED = "Your account was created. Sign in to continue."
 
 /** Desktop's reset field errors (`semaphore_core::auth_forms`), in the web's words. */
 const val RESET_TOO_SHORT = "Must be at least 8 characters"
@@ -122,6 +131,11 @@ class AuthStore(
     private val scope: CoroutineScope,
     private val navigator: Navigator,
     private val rules: AuthRules = AuthRules.Core,
+    /**
+     * The account was made but the sign-in after it failed: sign-in, with this username and
+     * [ACCOUNT_CREATED], is where to go on. Registering again would find the name taken.
+     */
+    private val onCreatedNotSignedIn: (username: String) -> Unit = {},
 ) {
     private val registerState = MutableStateFlow<RegisterState?>(null)
     private val forgotState = MutableStateFlow<ForgotState?>(null)
@@ -136,6 +150,19 @@ class AuthStore(
 
     /** The token the reset screen redeems; never shown. */
     private var token: String? = null
+
+    init {
+        // Leaving Reset password (Back, or any way off it) drops the token it was for.
+        scope.launch {
+            navigator.stack.collect {
+                // The stack as it is now, not as it was when this value was sent.
+                if (Route.ResetPassword !in navigator.stack.value && (token != null || resetState.value != null)) {
+                    token = null
+                    resetState.value = null
+                }
+            }
+        }
+    }
 
     /** Signed in, or another server: the forms are for nobody now. */
     fun clear() {
@@ -186,13 +213,18 @@ class AuthStore(
         }
         registerState.value = state.copy(fieldErrors = emptyMap(), busy = true, error = null)
         scope.launch {
-            val error = try {
+            val signInError = try {
                 backend.register(state.form())
             } catch (failure: CoreException) {
-                failureText(failure, RegisterText.FAILED)
+                registerState.update { it?.copy(busy = false, password = "", error = failureText(failure, RegisterText.FAILED)) }
+                return@launch
             }
-            // Success: the session opens the Lounge and clears this form.
-            if (error != null) registerState.update { it?.copy(busy = false, password = "", error = error) }
+            // Success: the session opens the Lounge and clears this form. Made but not signed in:
+            // sign-in says so, with the name filled in.
+            if (signInError != null) {
+                backToSignIn()
+                onCreatedNotSignedIn(state.username.trim())
+            }
         }
     }
 
@@ -233,9 +265,11 @@ class AuthStore(
         val state = forgotState.value ?: return
         val linkError = when (val read = rules.readResetLink(state.resetLink, state.server.url)) {
             is ResetLink.Token -> {
-                token = read.token
+                // The link has done its job: only the token is kept, and only while Reset is open.
+                forgotState.update { it?.copy(resetLink = "") }
                 resetState.value = ResetState(state.server, target = rules.target(state.server.url))
                 navigator.push(Route.ResetPassword)
+                token = read.token
                 null
             }
             is ResetLink.WrongServer -> rules.wrongServer(read.link, read.server)
@@ -254,11 +288,10 @@ class AuthStore(
         state ?: return@update null
         val next = change(state)
         val (passwordError, confirmError) = rules.resetErrors(next.password, next.confirm)
-        val length = next.password.length
         next.copy(
             passwordError = passwordError,
             confirmError = confirmError,
-            canSubmit = length in 8..128 && next.password == next.confirm && passwordError == null && !token.isNullOrEmpty(),
+            canSubmit = rules.canSubmitReset(token, next.password, next.confirm),
             error = null,
         )
     }

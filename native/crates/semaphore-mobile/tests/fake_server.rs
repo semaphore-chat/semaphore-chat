@@ -1020,8 +1020,8 @@ fn the_mobile_fetcher_reaches_public_addresses_only() {
 }
 
 /// Joining and resetting a password through the exports, signed out, as the Android account
-/// screens drive them: an invite-only server refuses an account without a code and makes one with
-/// a seeded code (signed in after); a reset token planted for that account changes its password
+/// screens drive them: an invite-only server refuses an account without a code (core, before
+/// asking) and with an unknown code (the server), and makes one with a seeded code (signed in after); a reset token planted for that account changes its password
 /// once, and only once.
 #[test]
 fn registers_with_an_invite_and_resets_a_password_through_the_exports() {
@@ -1043,10 +1043,18 @@ fn registers_with_an_invite_and_resets_a_password_through_the_exports() {
         email: Some("newcomer@example.com".into()),
         invite_code: code.into(),
     };
-    let refused = block_on(joining.core.register(form("")))
+    // Core refuses an empty code itself, in the server's words, without a request.
+    let empty = block_on(joining.core.register(form("")))
         .expect_err("invite-only needs a code")
         .to_string();
-    assert!(refused.to_lowercase().contains("invite"), "{refused}");
+    assert_eq!(empty, "No invite found for the provided code.");
+    assert_eq!(server.answered("UserController_register", 404), 0);
+    // A code the server doesn't know reaches it, and it refuses.
+    let unknown = block_on(joining.core.register(form("NOPE")))
+        .expect_err("an unknown code")
+        .to_string();
+    assert_eq!(unknown, "No invite found for the provided code.");
+    assert_eq!(server.answered("UserController_register", 404), 1);
     block_on(joining.core.register(form("WELCOME1"))).expect("registered");
     wait_signed_in_and_connected(&joining);
     joining.host.shutdown();
@@ -1099,8 +1107,9 @@ fn registers_with_an_invite_and_resets_a_password_through_the_exports() {
         "a-long-password".into(),
     ));
     assert!(
-        !matches!(resetting.core.session(), SessionState::SignedIn { .. }),
-        "the old password no longer signs in"
+        matches!(resetting.core.session(), SessionState::SignInFailed { .. }),
+        "the old password no longer signs in: {:?}",
+        resetting.core.session()
     );
     block_on(
         resetting
