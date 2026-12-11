@@ -30,9 +30,12 @@ class NotificationActionHandlerTest {
     private val message = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d03"
     private val parent = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d04"
 
-    private fun target(conversation: Conversation, parentMessageId: String? = null) = ActionTarget(
+    private val me = PushOwner("https://chat.example", "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d05")
+
+    private fun target(conversation: Conversation, parentMessageId: String? = null, owner: PushOwner? = me) = ActionTarget(
         NotificationActions.tagOf(conversation)!!,
         NotificationTap(MessageLink(null, conversation, message), parentMessageId),
+        owner,
     )
 
     private class FakeCore(
@@ -47,6 +50,7 @@ class NotificationActionHandlerTest {
         val read = mutableListOf<Pair<Conversation, String>>()
 
         override suspend fun signedIn() = signedIn
+        override fun userId(): String? = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d05".takeIf { signedIn }
         override suspend fun connected() = connected
         override suspend fun send(conversation: Conversation, text: String): String {
             if (sendFails) throw IllegalStateException("refused")
@@ -73,6 +77,9 @@ class NotificationActionHandlerTest {
         }
         override fun readUpTo(tag: String, messageId: String) {
             log += "read $tag up to $messageId"
+        }
+        override fun withdraw(tag: String) {
+            log += "withdrew $tag"
         }
     }
 
@@ -185,6 +192,20 @@ class NotificationActionHandlerTest {
         mark.cancel()
         assertTrue(runCatching { mark.await() }.exceptionOrNull() is CancellationException)
         assertTrue(notifier.log.isEmpty())
+    }
+
+    @Test
+    fun anotherAccountsReplyOrReadMarkDoesNothingAndItsNotificationGoes() = runBlocking {
+        val core = FakeCore()
+        val notifier = Recorder()
+        val theirs = PushOwner("https://chat.example", "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d06")
+        assertFalse(handler(core, notifier).reply(target(Conversation.Channel(channel), owner = theirs), "as whom?"))
+        assertFalse(handler(core, notifier).markRead(target(Conversation.Channel(channel), owner = theirs)))
+        // An intent saying nobody's: refused too.
+        assertFalse(handler(core, notifier).reply(target(Conversation.Channel(channel), owner = null), "x"))
+        assertTrue("nothing sent", core.sent.isEmpty())
+        assertTrue("nothing marked", core.read.isEmpty())
+        assertEquals(List(3) { "withdrew channel:$channel" }, notifier.log)
     }
 
     @Test

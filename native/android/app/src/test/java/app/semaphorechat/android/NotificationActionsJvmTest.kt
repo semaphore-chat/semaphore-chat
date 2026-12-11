@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -80,6 +81,9 @@ class NotificationActionsJvmTest {
         }
         override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure) {
             log += "failed $text $why"
+        }
+        override fun withdraw(tag: String) {
+            log += "refused $tag"
         }
         override fun readUpTo(tag: String, messageId: String) {
             log += "withdrew $tag"
@@ -152,7 +156,8 @@ class NotificationActionsJvmTest {
         core.suspend()
         assertEquals(ConnectionState.SUSPENDED, core.connection())
 
-        val target = ActionTarget("channel:$channelId", NotificationTap(MessageLink(null, channel, messageId), null))
+        val me = (core.session() as SessionState.SignedIn).me.id
+        val target = ActionTarget("channel:$channelId", NotificationTap(MessageLink(null, channel, messageId), null), PushOwner(server!!, me))
         val notified = Notified()
         val handler = handlerOver(core, notified)
         assertTrue(runBlocking { handler.reply(target, "on my way") })
@@ -163,6 +168,13 @@ class NotificationActionsJvmTest {
         core.suspend()
         assertTrue(runBlocking { handler.markRead(target) })
         assertEquals(listOf("replied on my way", "withdrew channel:$channelId"), notified.log)
+
+        // A Reply left over from another account's session sends nothing as this one.
+        val stale = target.copy(owner = PushOwner(server!!, "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d77"))
+        assertFalse(runBlocking { handler.reply(stale, "posted as whom?") })
+        assertEquals("refused channel:$channelId", notified.log.last())
+        // A send would have put its pending row in at once.
+        assertTrue("nothing sent", events.rows(channel).none { it.display == "posted as whom?" })
         host.shutdown()
     }
 }

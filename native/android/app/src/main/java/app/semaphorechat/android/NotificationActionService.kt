@@ -35,10 +35,9 @@ import kotlinx.coroutines.launch
 class NotificationActionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val notifier by lazy { AndroidNotifier(this) }
-    private val runs = ActionRuns(hold = { on -> SemaphoreHost.notificationAction(on) }) { startId ->
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf(startId)
-    }
+    // Stopping the service takes its foreground notification with it. stopSelfResult does nothing
+    // when a newer start came in meanwhile, so that start's action keeps the foreground.
+    private val runs = ActionRuns(hold = { on -> SemaphoreHost.notificationAction(on) }) { startId -> stopSelfResult(startId) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 

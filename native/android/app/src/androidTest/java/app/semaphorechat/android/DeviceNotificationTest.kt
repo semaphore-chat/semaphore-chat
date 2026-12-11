@@ -118,19 +118,18 @@ class DeviceNotificationTest {
     private fun alertFor(tag: String): String? =
         shell("logcat -b events -d -s notification_alert").lines().lastOrNull { it.contains("|$tag|") }
 
-    /** When the last post was made: Android alerts at most once a second per app. */
-    private var lastPostNanos = 0L
+    /** When the last alert was seen in the event log: Android alerts at most once a second per app. */
+    private var lastAlertNanos = 0L
 
     /**
      * Posts a fresh DM in the current mode, once the per-app alert window (1 s, AOSP
-     * `AlertRateLimiter`) has passed since the last post, so a missing alert is this mode's doing
+     * `AlertRateLimiter`) has passed since the last alert was seen, so a missing alert is this mode's doing
      * and not the rate limit's. Its `notification_alert` line, and whether it beeped and buzzed.
      */
     private fun postInMode(label: String): Triple<String?, Boolean, Boolean> {
-        until("$label: the alert rate window") { System.nanoTime() - lastPostNanos > RATE_WINDOW_NANOS }
+        until("$label: the alert rate window") { System.nanoTime() - lastAlertNanos > RATE_WINDOW_NANOS }
         shell("logcat -b events -c")
         val group = UUID.randomUUID().toString()
-        lastPostNanos = System.nanoTime()
         AndroidNotifier(context).show(dm(group, "ringer test: $label"))
         val tag = dmNotificationTag(group)
         until("$label: posted") { manager.activeNotifications.any { it.tag == tag } }
@@ -142,6 +141,9 @@ class DeviceNotificationTest {
             if (line != null) break
             Thread.sleep(100)
         }
+        // Seen after the system logged it, so the next post's window is measured from no earlier
+        // than the alert itself.
+        if (line != null) lastAlertNanos = System.nanoTime()
         // notification_alert: key|buzz|beep|blink
         val fields = line?.substringAfter("[")?.substringBefore("]")?.split(",")
         val buzz = fields?.getOrNull(1)?.trim() == "1"

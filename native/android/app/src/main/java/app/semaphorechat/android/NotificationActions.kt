@@ -26,9 +26,10 @@ import uniffi.semaphore.SendState
 
 /**
  * What a notification's action is about: its conversation's tag (so it can update or withdraw
- * it), the tap (so a failure can still open it), and the message it showed.
+ * it), the tap (so a failure can still open it), the message it showed, and whose notification
+ * it was ([owner]: the server and user it was posted for; null from an intent without one).
  */
-data class ActionTarget(val tag: String, val tap: NotificationTap) {
+data class ActionTarget(val tag: String, val tap: NotificationTap, val owner: PushOwner? = null) {
     /** Where a reply goes: the thread for a thread reply, else the conversation. */
     val replyTo: Conversation get() = tap.parentMessageId?.let { Conversation.Thread(it) } ?: tap.link.conversation
 
@@ -61,27 +62,31 @@ object NotificationActions {
     const val ACTION_MARK_READ = "app.semaphorechat.android.action.MARK_READ"
     const val KEY_REPLY = "semaphore.reply"
     const val EXTRA_TAG = "semaphore.action.tag"
+    const val EXTRA_SERVER = "semaphore.action.server"
+    const val EXTRA_USER = "semaphore.action.user"
 
-    /** The intent for [action] on the conversation [tag], with the tap's [extras]. */
-    fun intent(context: Context, action: String, tag: String, extras: Map<String, String>): Intent =
+    /** The intent for [action] on the conversation [tag], with the tap's [extras] and whose it is. */
+    fun intent(context: Context, action: String, tag: String, extras: Map<String, String>, owner: PushOwner): Intent =
         TapExtras.put(
             Intent(context, NotificationActionService::class.java)
                 .setAction(action)
                 // Distinct per conversation and action: `filterEquals` ignores extras.
                 .setData(Uri.Builder().scheme("semaphore-action").authority(action.substringAfterLast('.')).path(tag).build())
-                .putExtra(EXTRA_TAG, tag),
+                .putExtra(EXTRA_TAG, tag)
+                .putExtra(EXTRA_SERVER, owner.server)
+                .putExtra(EXTRA_USER, owner.userId),
             extras,
         )
 
     fun requestCode(action: String, tag: String): Int = "$action/$tag".hashCode()
 
     /** Reply: mutable, which a RemoteInput needs to carry the text back; explicit, so only this app's service gets it. */
-    fun replyAction(context: Context, tag: String, extras: Map<String, String>): NotificationCompat.Action {
+    fun replyAction(context: Context, tag: String, extras: Map<String, String>, owner: PushOwner): NotificationCompat.Action {
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pending = PendingIntent.getForegroundService(
             context,
             requestCode(ACTION_REPLY, tag),
-            intent(context, ACTION_REPLY, tag, extras),
+            intent(context, ACTION_REPLY, tag, extras, owner),
             mutable or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val input = RemoteInput.Builder(KEY_REPLY).setLabel(context.getString(R.string.notify_reply_label)).build()
@@ -94,11 +99,11 @@ object NotificationActions {
             .build()
     }
 
-    fun markReadAction(context: Context, tag: String, extras: Map<String, String>): NotificationCompat.Action {
+    fun markReadAction(context: Context, tag: String, extras: Map<String, String>, owner: PushOwner): NotificationCompat.Action {
         val pending = PendingIntent.getForegroundService(
             context,
             requestCode(ACTION_MARK_READ, tag),
-            intent(context, ACTION_MARK_READ, tag, extras),
+            intent(context, ACTION_MARK_READ, tag, extras, owner),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Action.Builder(R.drawable.ic_stat_semaphore, context.getString(R.string.notify_mark_read), pending)
@@ -112,7 +117,9 @@ object NotificationActions {
         val tag = extras?.getString(EXTRA_TAG) ?: return null
         val tap = TapExtras.tapOf(extras) ?: return null
         if (tagOf(tap.link.conversation) != tag) return null
-        val target = ActionTarget(tag, tap)
+        val server = extras.getString(EXTRA_SERVER)
+        val user = extras.getString(EXTRA_USER)
+        val target = ActionTarget(tag, tap, if (server != null && user != null) PushOwner(server, user) else null)
         return when (action) {
             ACTION_REPLY -> replyText?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { NotificationAction.Reply(target, it) }
             ACTION_MARK_READ -> target.takeIf { it.readMark != null }?.let { NotificationAction.MarkRead(it) }
@@ -135,6 +142,9 @@ object NotificationActions {
 interface ActionCore {
     /** Waits (bounded) for the session; false when there is none to act for. */
     suspend fun signedIn(): Boolean
+
+    /** The signed-in user's id, or null. */
+    fun userId(): String?
 
     /** Waits (bounded) for the socket, which a send and a read mark both go over. */
     suspend fun connected(): Boolean
@@ -161,6 +171,9 @@ interface ActionNotifier {
      * joined it meanwhile, it stays with only those.
      */
     fun readUpTo(tag: String, messageId: String)
+
+    /** Another account's notification: it goes, and nothing is done for it. */
+    fun withdraw(tag: String)
 }
 
 enum class ReplyFailure { NOT_SIGNED_IN, NOT_SENT }
@@ -182,6 +195,23 @@ class NotificationActionHandler(
     }
 
     /**
+     * The signed-in core, if the notification is this session's: posted for the user signed in
+     * now. One posted for another account (a session that never ended here, then a sign-in as
+     * someone else), or with no owner, is withdrawn: acting on it would post or read as the wrong
+     * person. Null also without a session.
+     */
+    private suspend fun coreFor(target: ActionTarget): ActionCore? {
+        val core = core()?.takeIf { it.signedIn() } ?: return null
+        if (target.owner == null || target.owner.userId != core.userId()) {
+            notifier.withdraw(target.tag)
+            throw NotYours()
+        }
+        return core
+    }
+
+    private class NotYours : Exception()
+
+    /**
      * Sends [text] and reports how it ended on the notification. Cancelled before that (the
      * service timed out or was destroyed), it still says "Not sent" with the text, then rethrows.
      */
@@ -193,7 +223,11 @@ class NotificationActionHandler(
     }
 
     private suspend fun sendReply(target: ActionTarget, text: String): Boolean {
-        val core = core()?.takeIf { it.signedIn() }
+        val core = try {
+            coreFor(target)
+        } catch (_: NotYours) {
+            return false
+        }
         if (core == null) {
             notifier.replyFailed(target, text, ReplyFailure.NOT_SIGNED_IN)
             return false
@@ -240,7 +274,11 @@ class NotificationActionHandler(
 
     suspend fun markRead(target: ActionTarget): Boolean {
         val (conversation, message) = target.readMark ?: return false
-        val core = core()?.takeIf { it.signedIn() } ?: return false
+        val core = try {
+            coreFor(target)
+        } catch (_: NotYours) {
+            return false
+        } ?: return false
         if (!core.connected()) return false
         return try {
             core.markRead(conversation, message)
@@ -276,6 +314,8 @@ class SemaphoreActionCore(private val core: uniffi.semaphore.SemaphoreCore) : Ac
             else -> false
         }
     }
+
+    override fun userId(): String? = (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.me?.id
 
     override suspend fun connected(): Boolean = waitFor(SESSION_WAIT_MS) {
         if (core.connection() == uniffi.semaphore.ConnectionState.CONNECTED) true else null

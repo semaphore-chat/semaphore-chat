@@ -329,7 +329,7 @@ object SemaphoreHost {
             foreground = inForeground,
         )
         // Cleared when a session really ends, not on the signed-out read a cold start makes.
-        val notifications = SessionNotifications(AndroidNotifier(app))
+        val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
         val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh) {
             remoteContent.sessionEnded()
@@ -350,7 +350,11 @@ object SemaphoreHost {
             lastCommunity = FileLastCommunity(File(base, "last-community")),
             lastServer = started.lastServer(),
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
-            onSignedIn = { PushController.refresh(app) },
+            onSignedIn = { server ->
+                // First: another account's notifications go before this one's are posted.
+                (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
+                PushController.refresh(app)
+            },
             onSignedOut = {
                 PushController.sessionEnded(app)
                 notifications.sessionEnded()

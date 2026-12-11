@@ -62,12 +62,62 @@ interface Notifier {
  * signed-in session that ended (AppModel's `onSignedOut`) and for a restore that came back
  * signed out (`onRestoredSignedOut`: what a session that ended while the app was gone left).
  */
-class SessionNotifications(private val notifier: Notifier) {
+class SessionNotifications(private val notifier: Notifier, private val owners: NotificationOwnerStore) {
     val forStore: Notifier = object : Notifier by notifier {
         override fun clearAll() = Unit
     }
 
-    fun sessionEnded() = notifier.clearAll()
+    fun sessionEnded() {
+        notifier.clearAll()
+        owners.owner = null
+    }
+
+    /**
+     * A session signed in on [server] as [userId]. Another account's notifications and shortcuts
+     * (left by a session that never ended here: a start whose restore was unreachable, then a
+     * sign-in elsewhere) go before this one's post.
+     */
+    fun signedIn(server: String, userId: String) {
+        val owner = PushOwner(server, userId)
+        val before = owners.owner
+        if (before != null && before != owner) notifier.clearAll()
+        owners.owner = owner
+    }
+}
+
+/**
+ * Whose the posted message notifications and conversation shortcuts are: the server and user
+ * they were posted for. Kept across process starts; the action intents carry it too, so a Reply
+ * can't act for another account ([NotificationActionHandler]).
+ */
+interface NotificationOwnerStore {
+    var owner: PushOwner?
+}
+
+class PrefsNotificationOwner(context: Context) : NotificationOwnerStore {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    override var owner: PushOwner?
+        get() = synchronized(LOCK) {
+            val server = prefs.getString(SERVER, null)
+            val user = prefs.getString(USER, null)
+            if (server != null && user != null) PushOwner(server, user) else null
+        }
+        set(value) {
+            synchronized(LOCK) {
+                val edit = prefs.edit()
+                if (value == null) edit.clear() else edit.putString(SERVER, value.server).putString(USER, value.userId)
+                edit.commit()
+            }
+        }
+
+    private companion object {
+        const val PREFS = "notification-owner"
+        const val SERVER = "server"
+        const val USER = "user"
+        val LOCK = Any()
+    }
 }
 
 /** The app's notification channels, created once ([AndroidNotifier.createChannels]). */
@@ -280,6 +330,8 @@ class NotificationPermission(
 class AndroidNotifier(
     private val context: Context,
     private val avatars: NotificationAvatars = NotificationAvatars.None,
+    /** Whose session these are, for the action intents; none (no actions) before a sign-in. */
+    private val owner: () -> PushOwner? = { PrefsNotificationOwner(context).owner },
 ) : Notifier, ActionNotifier {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -287,7 +339,9 @@ class AndroidNotifier(
         createChannels(context)
     }
 
-    override fun show(notification: OsNotification) {
+    override fun show(notification: OsNotification): Unit = synchronized(LOCK) { post(notification) }
+
+    private fun post(notification: OsNotification) {
         val plan = NotificationPlan.of(notification)
         if (!manager.areNotificationsEnabled()) {
             // Nothing can be shown, so there is nothing to stay connected for either.
@@ -323,8 +377,11 @@ class AndroidNotifier(
             .setContentIntent(tap(plan.tag, plan.extras))
             .setGroup(GROUP)
         if (shortcut) builder.setShortcutId(plan.tag).setLocusId(LocusIdCompat(plan.tag))
-        if (plan.replyable) builder.addAction(NotificationActions.replyAction(context, plan.tag, plan.extras))
-        if (plan.markReadable) builder.addAction(NotificationActions.markReadAction(context, plan.tag, plan.extras))
+        // Actions only for a known account: their intents say whose they are.
+        owner()?.let { whose ->
+            if (plan.replyable) builder.addAction(NotificationActions.replyAction(context, plan.tag, plan.extras, whose))
+            if (plan.markReadable) builder.addAction(NotificationActions.markReadAction(context, plan.tag, plan.extras, whose))
+        }
         val built = builder.build()
         try {
             manager.notify(plan.tag, 0, built)
@@ -337,8 +394,8 @@ class AndroidNotifier(
     }
 
     /** The reply joins the conversation's notification, silently, and its spinner stops. */
-    override fun replied(target: ActionTarget, text: String) {
-        val active = manager.activeNotifications.firstOrNull { it.tag == target.tag && it.id == 0 } ?: return
+    override fun replied(target: ActionTarget, text: String): Unit = synchronized(LOCK) {
+        val active = manager.activeNotifications.firstOrNull { it.tag == target.tag && it.id == 0 } ?: return@synchronized
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
             ?: NotificationCompat.MessagingStyle(me())
         style.addMessage(text, System.currentTimeMillis(), null as Person?)
@@ -347,7 +404,7 @@ class AndroidNotifier(
     }
 
     /** The reply didn't go: the conversation's notification says so with the text, so it isn't lost. */
-    override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure) {
+    override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure): Unit = synchronized(LOCK) {
         val line = context.getString(
             if (why == ReplyFailure.NOT_SIGNED_IN) R.string.notify_reply_sign_in else R.string.notify_reply_not_sent,
             text,
@@ -425,13 +482,13 @@ class AndroidNotifier(
      * Read up to [messageId]: the notification goes, unless messages newer than that one joined it
      * meanwhile; then it stays, silently, with only those (still unread on the server).
      */
-    override fun readUpTo(tag: String, messageId: String) {
+    override fun readUpTo(tag: String, messageId: String): Unit = synchronized(LOCK) {
         val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
         val style = active?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
         val newer = style?.let { newerThan(it.messages, messageId) }.orEmpty()
         if (active == null || style == null || newer.isEmpty()) {
             withdraw(tag)
-            return
+            return@synchronized
         }
         val kept = NotificationCompat.MessagingStyle(me())
             .setConversationTitle(style.conversationTitle)
@@ -441,7 +498,7 @@ class AndroidNotifier(
         Log.i(TAG, "kept ${newer.size} newer in a ${tag.substringBefore(':')} notification")
     }
 
-    override fun withdraw(tag: String) {
+    override fun withdraw(tag: String): Unit = synchronized(LOCK) {
         manager.cancel(tag, 0)
         // The summary goes with the last of its group.
         val left = manager.activeNotifications.count { it.tag != null && it.tag != SUMMARY_TAG && it.notification.group == GROUP && it.tag != tag }
@@ -449,7 +506,7 @@ class AndroidNotifier(
         Log.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
     }
 
-    override fun clearAll() {
+    override fun clearAll(): Unit = synchronized(LOCK) {
         manager.activeNotifications
             .filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
             .forEach { manager.cancel(it.tag, it.id) }
@@ -477,6 +534,13 @@ class AndroidNotifier(
         const val GROUP = "semaphore.messages"
         const val SUMMARY_TAG = "summary"
         const val ME_KEY = "me"
+
+        /**
+         * One for the process, across every instance (core's, the push service's, the action
+         * service's): a conversation's notification is read, changed and posted again, and a
+         * message posted in between would be lost.
+         */
+        private val LOCK = Any()
 
         /** A conversation's notification keeps its last few messages. */
         const val HISTORY = 6

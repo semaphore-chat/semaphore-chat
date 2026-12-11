@@ -49,9 +49,12 @@ class ConversationNotificationRobolectricTest {
 
     private fun id(n: Int) = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d%02d".format(n)
 
+    private val me = PushOwner("https://chat.example", "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d99")
+
     @Before
     fun notificationsOn() {
         shadowOf(manager).setNotificationsEnabled(true)
+        PrefsNotificationOwner(app).owner = me
     }
 
     private val ada = UserView(id(50), "ada", "Ada L", null)
@@ -185,6 +188,37 @@ class ConversationNotificationRobolectricTest {
     }
 
     @Test
+    fun withNoKnownAccountANotificationHasNoActions() {
+        PrefsNotificationOwner(app).owner = null
+        AndroidNotifier(app).show(channelMessage("Ada L: lunch?"))
+        assertNull(posted("channel:${id(1)}").actions)
+    }
+
+    @Test
+    fun aSignInAsAnotherAccountClearsTheLastOnesNotificationsAndTheSameOneKeepsThem() {
+        val store = PrefsNotificationOwner(app)
+        val notifications = SessionNotifications(AndroidNotifier(app), store)
+        val notifier = AndroidNotifier(app)
+        notifier.show(dm("hi"))
+        // The same account again (a restore): nothing goes.
+        notifications.signedIn(me.server, me.userId)
+        assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(app).size)
+        assertTrue(manager.activeNotifications.any { it.tag == "dm:${id(2)}" })
+        // Another user (after a restore that was unreachable, so nothing ended): all of it goes.
+        notifications.signedIn(me.server, id(98))
+        assertTrue(ShortcutManagerCompat.getDynamicShortcuts(app).isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(PushOwner(me.server, id(98)), store.owner)
+        // Another server, same id: also another account.
+        notifier.show(dm("hi"))
+        notifications.signedIn("https://other.example", id(98))
+        assertTrue(manager.activeNotifications.isEmpty())
+        // A session's end forgets the owner.
+        notifications.sessionEnded()
+        assertNull(store.owner)
+    }
+
+    @Test
     fun aThreadReplyCanBeAnsweredButHasNoReadMark() {
         AndroidNotifier(app).show(threadReply())
         val notification = posted("channel:${id(1)}")
@@ -206,6 +240,7 @@ class ConversationNotificationRobolectricTest {
         assertEquals("channel:${id(1)}", parsed.target.tag)
         assertEquals(Conversation.Channel(id(1)), parsed.target.replyTo)
         assertEquals(Conversation.Channel(id(1)) to id(60), parsed.target.readMark)
+        assertEquals("whose notification it is rides in the intent", me, parsed.target.owner)
 
         // A blank reply is no reply.
         RemoteInput.addResultsToIntent(
@@ -256,7 +291,7 @@ class ConversationNotificationRobolectricTest {
 
     @Test
     fun aColdStartsSignedOutReadKeepsEverythingAndOnlyARealSessionEndClears() {
-        val notifications = SessionNotifications(AndroidNotifier(app))
+        val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
         val notifier = AndroidNotifier(app)
         notifier.show(dm("hi"))
         notifier.show(channelMessage("Ada L: yo"))
