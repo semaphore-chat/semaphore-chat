@@ -1411,6 +1411,47 @@ async fn a_send_stops_waiting_after_the_webs_five_seconds() {
 }
 
 #[tokio::test]
+async fn send_state_follows_a_send_with_no_window_to_its_end() {
+    // A notification's reply: no conversation is open, so there is no row to watch.
+    let mut rig = Rig::new().signed_in().await;
+    rig.realtime.ack(Ack::Now(Err(RealtimeError::AckTimedOut)));
+    let nonce = rig.core.send_message(channel(), draft("hi")).await.unwrap();
+    assert_eq!(rig.core.send_state(&nonce), Some(SendState::Pending));
+
+    rig.settle().await;
+    let Some(SendState::Failed { error }) = rig.core.send_state(&nonce) else {
+        panic!("{:?}", rig.core.send_state(&nonce));
+    };
+    assert!(error.retryable);
+
+    rig.realtime.ack_ok("real");
+    rig.core.retry_send(nonce.clone()).await.unwrap();
+    assert_eq!(rig.core.send_state(&nonce), Some(SendState::Pending));
+    rig.settle().await;
+    assert_eq!(rig.core.send_state(&nonce), None, "delivered: nothing left");
+    assert_eq!(
+        rig.realtime.sent_nonces(),
+        vec![nonce.clone(), nonce.clone()]
+    );
+
+    assert_eq!(rig.core.send_state("never-made"), None);
+}
+
+#[tokio::test]
+async fn a_send_the_sessions_end_cleared_is_not_read_as_delivered() {
+    let rig = Rig::new().signed_in().await;
+    // Still waiting for its ack when the session ends.
+    let _release = rig.realtime.ack_later();
+    let nonce = rig.core.send_message(channel(), draft("hi")).await.unwrap();
+    assert_eq!(rig.core.send_state(&nonce), Some(SendState::Pending));
+    rig.core.sign_out().await.unwrap();
+    let Some(SendState::Failed { error }) = rig.core.send_state(&nonce) else {
+        panic!("{:?}", rig.core.send_state(&nonce));
+    };
+    assert_eq!(error.code, "SESSION_ENDED");
+}
+
+#[tokio::test]
 async fn a_send_fails_at_once_when_the_network_is_gone() {
     let mut rig = Rig::new()
         .signed_in()

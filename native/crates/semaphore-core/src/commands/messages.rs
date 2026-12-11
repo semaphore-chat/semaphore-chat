@@ -2,7 +2,7 @@
 
 use super::AROUND_LIMIT;
 use crate::client::Core;
-use crate::model::{Conversation, MessageDraft};
+use crate::model::{Conversation, MessageDraft, SendState};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::send::is_optimistic_id;
@@ -277,6 +277,29 @@ impl Core {
         draft: MessageDraft,
     ) -> Result<String, CoreError> {
         self.begin_send(conversation, draft, true)
+    }
+
+    /// Where a send stands: `Pending` while it waits or is in flight, `Failed` once an attempt
+    /// failed (until a retry) or when the session ended before it settled (`SESSION_ENDED`), and
+    /// `None` once it is gone: delivered, discarded, deleted while sending, or never made here.
+    /// For a send with no row to watch: a notification's reply.
+    pub fn send_state(&self, client_nonce: &str) -> Option<SendState> {
+        self.read(|state| {
+            if state.ended_sends.iter().any(|nonce| nonce == client_nonce) {
+                return Some(SendState::Failed {
+                    error: crate::send::session_ended(),
+                });
+            }
+            state
+                .sends
+                .get(client_nonce)
+                .map(|send| match &send.failed {
+                    Some(error) => SendState::Failed {
+                        error: error.clone(),
+                    },
+                    None => SendState::Pending,
+                })
+        })
     }
 
     /// Retries with the same nonce, so the server can't create a second message.

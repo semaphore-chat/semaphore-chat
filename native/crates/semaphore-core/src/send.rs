@@ -21,6 +21,19 @@ use serde_json::{Value, json};
 pub const SEND_ACK_TIMEOUT_MS: u64 = 10_000;
 /// How long a send waits for the socket to come back: the web's `waitForReconnection`.
 pub const SEND_RECONNECT_WAIT_MS: u64 = 5_000;
+
+/// How many sends a session's end left unsettled `send_state` remembers.
+pub const ENDED_SENDS_KEPT: usize = 64;
+
+/// The error `send_state` gives a send the session's end cleared.
+pub fn session_ended() -> ErrorView {
+    ErrorView {
+        code: "SESSION_ENDED".into(),
+        message: "Not sent: the session ended".into(),
+        retryable: false,
+        retry_after_ms: None,
+    }
+}
 /// The prefix of an optimistic row's id, which the server has never seen.
 pub const OPTIMISTIC_ID_PREFIX: &str = "pending-";
 
@@ -35,6 +48,9 @@ pub struct PendingSend {
     /// The socket was down when this was due. It goes when the socket returns, or fails after
     /// [`SEND_RECONNECT_WAIT_MS`].
     pub parked_since: Option<u64>,
+    /// Why the last attempt failed, until a retry starts another. Kept here as well as on the
+    /// row, so a send made without a loaded window (a notification's reply) can be asked about.
+    pub failed: Option<ErrorView>,
 }
 
 /// True for an id the server has never seen, which must never go over the wire.
@@ -320,6 +336,7 @@ impl State {
             return;
         };
         send.parked_since = None;
+        send.failed = Some(error.clone());
         let conversation = send.conversation.clone();
         let client_id = send.client_id.clone();
         if let Some(window) = self.windows.get_mut(&conversation) {
@@ -452,6 +469,7 @@ impl Core {
                     payload,
                     in_flight: false,
                     parked_since: None,
+                    failed: None,
                 },
             );
             state.push_effect(Effect::Send(nonce.clone()));
@@ -470,6 +488,7 @@ impl Core {
                 return;
             }
             send.parked_since = None;
+            send.failed = None;
             let conversation = send.conversation.clone();
             let client_id = send.client_id.clone();
             if let Some(window) = state.windows.get_mut(&conversation) {

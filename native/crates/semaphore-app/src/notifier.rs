@@ -123,6 +123,9 @@ mod tests {
             },
             parent_message_id: None,
             sound: None,
+            sender: None,
+            conversation_title: None,
+            is_group: false,
         }
     }
 

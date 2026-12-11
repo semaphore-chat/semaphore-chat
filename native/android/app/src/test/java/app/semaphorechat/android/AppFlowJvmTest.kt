@@ -93,11 +93,13 @@ class AppFlowJvmTest {
     }
 
     /** Core with its session restores counted: each is one start or one retry of it. */
-    private class CountingCore(private val core: SemaphoreCore) : SemaphoreCoreInterface by core {
+    private class CountingCore(private val core: SemaphoreCore, private val offline: Boolean = false) : SemaphoreCoreInterface by core {
         val restores = AtomicInteger()
 
         override suspend fun restoreSession(serverUrl: String): RestoreOutcome {
             restores.incrementAndGet()
+            // A start with no network: the session is kept, not ended.
+            if (offline) return RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("NETWORK", "offline", true, null))
             return core.restoreSession(serverUrl)
         }
     }
@@ -237,10 +239,10 @@ class AppFlowJvmTest {
     }
 
     /** Connect and sign in as the screens do, on a plain-http server. */
-    private fun signInThroughModel(model: AppModel, url: String) {
+    private fun signInThroughModel(model: AppModel, url: String, username: String = "me") {
         assertNull(probe(model, url))
         model.continueInsecure()
-        model.onUsernameChange("me")
+        model.onUsernameChange(username)
         model.onPasswordChange("pw")
         model.signIn()
         until("the Lounge", flowTimeoutMs) { (model.navigator.top as? Route.Community)?.id != null }
@@ -252,6 +254,9 @@ class AppFlowJvmTest {
         last: LastCommunity,
         networks: NetworkWatch = NetworkWatch.None,
         onSignedOut: () -> Unit = {},
+        /** As SemaphoreHost wires them: CoreStore's clears ignored, the session's ends clearing. */
+        notifications: SessionNotifications? = null,
+        offline: Boolean = false,
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -264,13 +269,21 @@ class AppFlowJvmTest {
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val store = CoreStore(host.core(), scope, pipe.events)
-        val core = CountingCore(host.core())
+        val store = notifications?.let { CoreStore(host.core(), scope, pipe.events, notifier = it.forStore) }
+            ?: CoreStore(host.core(), scope, pipe.events)
+        val core = CountingCore(host.core(), offline)
         return Run(
             host,
             AppModel(
                 core, store, scope, last, host.lastServer(), networks,
-                onSignedOut = onSignedOut,
+                onSignedIn = { signedOn ->
+                    (host.core().session() as? SessionState.SignedIn)?.let { notifications?.signedIn(signedOn, it.me.id) }
+                },
+                onSignedOut = {
+                    onSignedOut()
+                    notifications?.sessionEnded()
+                },
+                onRestoredSignedOut = { notifications?.sessionEnded() },
                 networkDebounceMs = 100,
             ),
             scope,
@@ -650,6 +663,83 @@ class AppFlowJvmTest {
         } finally {
             run.close()
         }
+    }
+
+    private class MemoryOwner : NotificationOwnerStore {
+        @Volatile override var owner: PushOwner? = null
+    }
+
+    /** Counts the clears that reach the notifications (and their shortcuts). */
+    private class CountingNotifier : Notifier {
+        val cleared = AtomicInteger()
+        override fun show(notification: uniffi.semaphore.OsNotification) = Unit
+        override fun withdraw(tag: String) = Unit
+        override fun clearAll() {
+            cleared.incrementAndGet()
+        }
+    }
+
+    @Test
+    fun notificationsAndShortcutsSurviveAColdStartsRestoreAndGoOnlyWhenTheSessionEnds() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-notifications").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, url)
+        first.close()
+
+        // A cold start (a Reply tapped with the process gone): its signed-out read, then the restore.
+        val notifier = CountingNotifier()
+        val owners = MemoryOwner()
+        val second = launch(dir, secrets, last, notifications = SessionNotifications(notifier, owners))
+        until("the restored Lounge") { (second.model.navigator.top as? Route.Community)?.id != null }
+        assertEquals("nothing cleared by the cold start or its restore", 0, notifier.cleared.get())
+
+        // Signing out does clear.
+        runBlocking { second.host.core().signOut() }
+        until("cleared at sign-out") { notifier.cleared.get() == 1 }
+        until("the signed-out screen") { second.model.navigator.top == Route.SignIn }
+        second.close()
+
+        // A start whose restore comes back with no session clears what the last one left.
+        val stale = CountingNotifier()
+        val third = launch(dir, secrets, last, notifications = SessionNotifications(stale, MemoryOwner()))
+        until("cleared after the empty restore") { stale.cleared.get() == 1 }
+        third.close()
+    }
+
+    @Test
+    fun anOfflineStartThenASignInAsAnotherAccountClearsTheFirstOnesNotifications() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val other = System.getProperty("semaphore.authorId")
+        assumeTrue("android.sh passes another user", other != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-switch").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val owners = MemoryOwner()
+        val notifier = CountingNotifier()
+        val first = launch(dir, secrets, last, notifications = SessionNotifications(notifier, owners))
+        signInThroughModel(first.model, url)
+        until("the first account recorded") { owners.owner != null }
+        val firstOwner = owners.owner!!
+        first.close()
+
+        // The next start is offline: the restore is unreachable, which ends nothing.
+        val second = launch(dir, secrets, last, notifications = SessionNotifications(notifier, owners), offline = true)
+        until("the unreachable start") { second.model.start.value is StartState.Unreachable }
+        assertEquals(0, notifier.cleared.get())
+        assertEquals(firstOwner, owners.owner)
+
+        // "Other server", then a sign-in as someone else: the first account's notifications go.
+        control("sign_in_as", "{\"username\":\"switcher\",\"userId\":\"$other\"}")
+        second.model.useAnotherServer()
+        signInThroughModel(second.model, url, username = "switcher")
+        until("cleared for the other account") { notifier.cleared.get() == 1 }
+        assertEquals(other, owners.owner?.userId)
+        second.close()
     }
 
     @Test

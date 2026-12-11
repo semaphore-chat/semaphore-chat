@@ -202,6 +202,12 @@ object SemaphoreHost {
      */
     fun inCall(on: Boolean) = applyLifecycle { state.inCall(on) }
 
+    /**
+     * A notification's Reply or Mark as read started or ended ([NotificationActionService]):
+     * like [inCall], core stays connected while one runs and suspends after unless kept.
+     */
+    fun notificationAction(on: Boolean) = applyLifecycle { state.notificationAction(on) }
+
     private fun applyLifecycle(change: () -> HostLifecycle.Action) {
         var action = HostLifecycle.Action.None
         val started = synchronized(lifecycle) {
@@ -336,7 +342,9 @@ object SemaphoreHost {
             expire = { core.expireIncomingCall() },
             foreground = inForeground,
         )
-        val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
+        // Cleared when a session really ends, not on the signed-out read a cold start makes.
+        val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
+        val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh) {
             remoteContent.sessionEnded()
             pictures.clear()
@@ -357,8 +365,16 @@ object SemaphoreHost {
             lastCommunity = FileLastCommunity(File(base, "last-community")),
             lastServer = started.lastServer(),
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
-            onSignedIn = { PushController.refresh(app) },
-            onSignedOut = { PushController.sessionEnded(app) },
+            onSignedIn = { server ->
+                // First: another account's notifications go before this one's are posted.
+                (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
+                PushController.refresh(app)
+            },
+            onSignedOut = {
+                PushController.sessionEnded(app)
+                notifications.sessionEnded()
+            },
+            onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
             voiceSettings = voiceSettings,
             ringing = incoming.ring,

@@ -31,8 +31,14 @@ class HostLifecycle {
     /** A call is running: going to the background must not suspend core either. */
     private var callKept = false
 
-    /** Either reason core stays connected in the background ([ConnectionService], a call). */
-    private val kept: Boolean get() = connectedKept || callKept
+    /** Notification actions (Reply, Mark as read) running now: each needs the socket. */
+    private var actionsKept = 0
+
+    /** The window has started at least once in this process (`onStart`). */
+    private var windowStarted = false
+
+    /** Any reason core stays connected in the background ([ConnectionService], a call, an action). */
+    private val kept: Boolean get() = connectedKept || callKept || actionsKept > 0
 
     /**
      * A session was published. One that started while in the background, and not for a running
@@ -56,6 +62,7 @@ class HostLifecycle {
     /** The app came to the foreground (`onStart`). */
     fun foregrounded(): Action {
         val resume = suspended && hasSession
+        windowStarted = true
         backgrounded = false
         suspended = false
         return if (resume) Action.Resume else Action.None
@@ -85,7 +92,7 @@ class HostLifecycle {
             }
             return Action.None
         }
-        if (backgrounded && hasSession && !suspended && !callKept) {
+        if (backgrounded && hasSession && !suspended && !callKept && actionsKept == 0) {
             suspended = true
             return Action.Suspend
         }
@@ -107,7 +114,31 @@ class HostLifecycle {
             }
             return Action.None
         }
-        if (backgrounded && hasSession && !suspended && !connectedKept) {
+        if (backgrounded && hasSession && !suspended && !connectedKept && actionsKept == 0) {
+            suspended = true
+            return Action.Suspend
+        }
+        return Action.None
+    }
+
+    /**
+     * A notification action started ([on] true) or ended. While one runs core stays connected,
+     * and a suspended core resumes for it. When the last ends, core suspends unless something
+     * else keeps it, the app being on screen included. A process the action itself started has
+     * never had a window, so its core suspends then too.
+     */
+    fun notificationAction(on: Boolean): Action {
+        if (on) {
+            actionsKept++
+            if (suspended && hasSession) {
+                suspended = false
+                return Action.Resume
+            }
+            return Action.None
+        }
+        actionsKept = (actionsKept - 1).coerceAtLeast(0)
+        val away = backgrounded || !windowStarted
+        if (away && hasSession && !suspended && !kept) {
             suspended = true
             return Action.Suspend
         }

@@ -1213,6 +1213,11 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Where a send stands; `None` once it is gone (delivered, discarded) or unknown here.
+    pub fn send_state(&self, client_nonce: String) -> Option<SendState> {
+        self.sync(move |core| core.send_state(&client_nonce))
+    }
+
     pub async fn retry_send(&self, client_nonce: String) -> Result<(), CoreError> {
         self.run(move |core| async move { core.retry_send(client_nonce).await })
             .await

@@ -22,7 +22,10 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.content.LocusIdCompat
+import androidx.core.graphics.drawable.IconCompat
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
@@ -50,11 +53,80 @@ interface Notifier {
     }
 }
 
+/**
+ * Clears a session's notifications and conversation shortcuts only when a session really ends.
+ * CoreStore calls `clearAll` on every signed-out stretch, which includes the signed-out read each
+ * cold start makes before its restore: clearing then would cancel the notification a Reply just
+ * started the process for, and removing the shortcuts makes Android delete the per-conversation
+ * settings the user chose. So [forStore] doesn't clear; [sessionEnded] does, called for a
+ * signed-in session that ended (AppModel's `onSignedOut`) and for a restore that came back
+ * signed out (`onRestoredSignedOut`: what a session that ended while the app was gone left).
+ */
+class SessionNotifications(private val notifier: Notifier, private val owners: NotificationOwnerStore) {
+    val forStore: Notifier = object : Notifier by notifier {
+        override fun clearAll() = Unit
+    }
+
+    fun sessionEnded() {
+        notifier.clearAll()
+        owners.owner = null
+    }
+
+    /**
+     * A session signed in on [server] as [userId]. Another account's notifications and shortcuts
+     * (left by a session that never ended here: a start whose restore was unreachable, then a
+     * sign-in elsewhere) go before this one's post.
+     */
+    fun signedIn(server: String, userId: String) {
+        val owner = PushOwner(server, userId)
+        val before = owners.owner
+        if (before != null && before != owner) notifier.clearAll()
+        owners.owner = owner
+    }
+}
+
+/**
+ * Whose the posted message notifications and conversation shortcuts are: the server and user
+ * they were posted for. Kept across process starts; the action intents carry it too, so a Reply
+ * can't act for another account ([NotificationActionHandler]).
+ */
+interface NotificationOwnerStore {
+    var owner: PushOwner?
+}
+
+class PrefsNotificationOwner(context: Context) : NotificationOwnerStore {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    override var owner: PushOwner?
+        get() = synchronized(LOCK) {
+            val server = prefs.getString(SERVER, null)
+            val user = prefs.getString(USER, null)
+            if (server != null && user != null) PushOwner(server, user) else null
+        }
+        set(value) {
+            synchronized(LOCK) {
+                val edit = prefs.edit()
+                if (value == null) edit.clear() else edit.putString(SERVER, value.server).putString(USER, value.userId)
+                edit.commit()
+            }
+        }
+
+    private companion object {
+        const val PREFS = "notification-owner"
+        const val SERVER = "server"
+        const val USER = "user"
+        val LOCK = Any()
+    }
+}
+
 /** The app's notification channels, created once ([AndroidNotifier.createChannels]). */
 object NotifyChannels {
-    const val DIRECT_MESSAGES = "direct_messages"
-    const val MENTIONS = "mentions_replies"
-    const val CHANNEL_MESSAGES = "channel_messages"
+    // `_v2`: the channels with the bundled sounds (#1158), which replaced the plain ones
+    // ([MessageChannels.MIGRATED_FROM]). A channel's sound is fixed once it exists.
+    const val DIRECT_MESSAGES = "direct_messages_v2"
+    const val MENTIONS = "mentions_replies_v2"
+    const val CHANNEL_MESSAGES = "channel_messages_v2"
     const val CONNECTION = "connection"
     const val CALLS = "voice_calls"
 
@@ -154,6 +226,19 @@ data class NotificationPlan(
     val publicTitle: String,
     val publicText: String,
     val extras: Map<String, String>,
+    /** The sender's user id: the conversation notification's person. Null from an older server's push. */
+    val senderKey: String? = null,
+    /** Who wrote it: the sender's name, or the title when the server didn't say. */
+    val senderName: String = title,
+    /** The message itself, without the "Name: " a push body starts with. */
+    val text: String = body,
+    /** The conversation's name when it isn't the sender's (a channel, a named group DM). */
+    val conversationTitle: String? = null,
+    val isGroup: Boolean = false,
+    /** Reply goes to the conversation (or the thread). */
+    val replyable: Boolean = false,
+    /** Mark as read marks the notified message: a channel's or a DM's, not a thread reply's. */
+    val markReadable: Boolean = false,
 ) {
     companion object {
         fun channelOf(kind: NotificationKind): String = when (kind) {
@@ -171,7 +256,20 @@ data class NotificationPlan(
                 NotifyText.NEW_MESSAGE
         }
 
-        fun of(notification: OsNotification): NotificationPlan = NotificationPlan(
+        fun senderNameOf(notification: OsNotification): String =
+            notification.sender?.let { sender ->
+                sender.displayName?.takeIf { it.isNotBlank() } ?: sender.username.takeIf { it.isNotBlank() }
+            } ?: notification.title
+
+        fun of(notification: OsNotification): NotificationPlan {
+            val senderName = senderNameOf(notification)
+            val target = TapExtras.tapOf(TapExtras.of(notification.link, notification.parentMessageId)::get)
+                ?.let { ActionTarget(notification.tag, it) }
+            val tagged = target != null && NotificationActions.tagOf(target.tap.link.conversation) == notification.tag
+            return plan(notification, senderName, target, tagged)
+        }
+
+        private fun plan(notification: OsNotification, senderName: String, target: ActionTarget?, tagged: Boolean) = NotificationPlan(
             tag = notification.tag,
             kind = notification.kind,
             channel = channelOf(notification.kind),
@@ -182,6 +280,14 @@ data class NotificationPlan(
             publicTitle = NotifyText.APP,
             publicText = publicTextOf(notification.kind),
             extras = TapExtras.of(notification.link, notification.parentMessageId),
+            senderKey = notification.sender?.id?.takeIf { it.isNotBlank() },
+            senderName = senderName,
+            // A push's body names the sender first; the person already does.
+            text = if (notification.sender != null) notification.body.removePrefix("$senderName: ") else notification.body,
+            conversationTitle = notification.conversationTitle?.takeIf { it.isNotBlank() },
+            isGroup = notification.isGroup,
+            replyable = tagged && notification.kind != NotificationKind.INCOMING_CALL,
+            markReadable = tagged && target?.readMark != null,
         )
     }
 }
@@ -221,14 +327,21 @@ class NotificationPermission(
  * tag, id 0), so a newer message replaces the older one and a read withdraws it, under one group
  * summary. Logs ids and kinds only: never a title, a body or a name.
  */
-class AndroidNotifier(private val context: Context) : Notifier {
+class AndroidNotifier(
+    private val context: Context,
+    private val avatars: NotificationAvatars = NotificationAvatars.None,
+    /** Whose session these are, for the action intents; none (no actions) before a sign-in. */
+    private val owner: () -> PushOwner? = { PrefsNotificationOwner(context).owner },
+) : Notifier, ActionNotifier {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
         createChannels(context)
     }
 
-    override fun show(notification: OsNotification) {
+    override fun show(notification: OsNotification): Unit = synchronized(LOCK) { post(notification) }
+
+    private fun post(notification: OsNotification) {
         val plan = NotificationPlan.of(notification)
         if (!manager.areNotificationsEnabled()) {
             // Nothing can be shown, so there is nothing to stay connected for either.
@@ -236,39 +349,40 @@ class AndroidNotifier(private val context: Context) : Notifier {
             ConnectionService.stop(context)
             return
         }
-        val tap = PendingIntent.getActivity(
-            context,
-            plan.tag.hashCode(),
-            TapExtras.put(
-                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    // `Intent.filterEquals` ignores extras, so every tap's intent would otherwise be
-                    // the one PendingIntent (the last conversation's link, for all of them): a data
-                    // Uri of the conversation's own makes them distinct.
-                    .setData(Uri.Builder().scheme("semaphore-notify").path(plan.tag).build()),
-                plan.extras,
-            ),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val public = NotificationCompat.Builder(context, plan.channel)
-            .setSmallIcon(R.drawable.ic_stat_semaphore)
-            .setColor(context.getColor(R.color.brand_accent))
-            .setContentTitle(plan.publicTitle)
-            .setContentText(plan.publicText)
-            .build()
-        val built = NotificationCompat.Builder(context, plan.channel)
+        val sender = person(plan, avatars.icon(notification.sender))
+        // The conversation's shortcut first: a notification naming a shortcut that isn't there
+        // is shown as a plain one.
+        val shortcut = runCatching { ConversationShortcuts.push(context, plan, sender, tapIntent(plan.tag, plan.extras)) }
+            .onFailure { Log.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
+            .getOrDefault(false)
+        val message = NotificationCompat.MessagingStyle.Message(plan.text, System.currentTimeMillis(), sender)
+        // Which message it is, so Mark as read can keep the ones newer than the one it marked.
+        plan.extras[TapExtras.MESSAGE]?.let { message.extras.putString(TapExtras.MESSAGE, it) }
+        val style = (previousStyle(plan.tag) ?: NotificationCompat.MessagingStyle(me()))
+            .setConversationTitle(plan.conversationTitle)
+            .setGroupConversation(plan.isGroup)
+            .addMessage(message)
+        trim(style)
+        val builder = NotificationCompat.Builder(context, plan.channel)
             .setSmallIcon(R.drawable.ic_stat_semaphore)
             .setColor(context.getColor(R.color.brand_accent))
             .setContentTitle(plan.title)
             .setContentText(plan.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(plan.body))
+            .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(plan.visibility)
-            .setPublicVersion(public)
+            .setPublicVersion(publicVersion(plan.channel, plan.publicTitle, plan.publicText))
             .setSilent(plan.silent)
             .setAutoCancel(true)
-            .setContentIntent(tap)
+            .setContentIntent(tap(plan.tag, plan.extras))
             .setGroup(GROUP)
-            .build()
+        if (shortcut) builder.setShortcutId(plan.tag).setLocusId(LocusIdCompat(plan.tag))
+        // Actions only for a known account: their intents say whose they are.
+        owner()?.let { whose ->
+            if (plan.replyable) builder.addAction(NotificationActions.replyAction(context, plan.tag, plan.extras, whose))
+            if (plan.markReadable) builder.addAction(NotificationActions.markReadAction(context, plan.tag, plan.extras, whose))
+        }
+        val built = builder.build()
         try {
             manager.notify(plan.tag, 0, built)
             manager.notify(SUMMARY_TAG, 0, summary())
@@ -279,7 +393,112 @@ class AndroidNotifier(private val context: Context) : Notifier {
         }
     }
 
-    override fun withdraw(tag: String) {
+    /** The reply joins the conversation's notification, silently, and its spinner stops. */
+    override fun replied(target: ActionTarget, text: String): Unit = synchronized(LOCK) {
+        val active = manager.activeNotifications.firstOrNull { it.tag == target.tag && it.id == 0 } ?: return@synchronized
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+            ?: NotificationCompat.MessagingStyle(me())
+        style.addMessage(text, System.currentTimeMillis(), null as Person?)
+        trim(style)
+        repost(target.tag, NotificationCompat.Builder(context, active.notification).setStyle(style))
+    }
+
+    /** The reply didn't go: the conversation's notification says so with the text, so it isn't lost. */
+    override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure): Unit = synchronized(LOCK) {
+        val line = context.getString(
+            if (why == ReplyFailure.NOT_SIGNED_IN) R.string.notify_reply_sign_in else R.string.notify_reply_not_sent,
+            text,
+        )
+        val active = manager.activeNotifications.firstOrNull { it.tag == target.tag && it.id == 0 }
+        val builder = if (active != null) {
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+                ?: NotificationCompat.MessagingStyle(me())
+            style.addMessage(line, System.currentTimeMillis(), null as Person?)
+            trim(style)
+            NotificationCompat.Builder(context, active.notification).setStyle(style)
+        } else {
+            val extras = TapExtras.of(target.tap.link, target.tap.parentMessageId)
+            NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
+                .setSmallIcon(R.drawable.ic_stat_semaphore)
+                .setColor(context.getColor(R.color.brand_accent))
+                .setContentTitle(NotifyText.APP)
+                .setContentText(line)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(NotifyChannels.MENTIONS, NotifyText.APP, NotifyText.NEW_MESSAGE))
+                .setAutoCancel(true)
+                .setContentIntent(tap(target.tag, extras))
+                .setGroup(GROUP)
+        }
+        repost(target.tag, builder.setContentText(line))
+    }
+
+    private fun repost(tag: String, builder: NotificationCompat.Builder) {
+        try {
+            manager.notify(tag, 0, builder.setSilent(true).setOnlyAlertOnce(true).build())
+        } catch (refused: SecurityException) {
+            Log.w(TAG, "not updating a ${tag.substringBefore(':')} notification: ${refused.javaClass.simpleName}")
+        }
+    }
+
+    private fun tapIntent(tag: String, extras: Map<String, String>): Intent = TapExtras.put(
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            // `Intent.filterEquals` ignores extras, so every tap's intent would otherwise be
+            // the one PendingIntent (the last conversation's link, for all of them): a data
+            // Uri of the conversation's own makes them distinct.
+            .setData(Uri.Builder().scheme("semaphore-notify").path(tag).build()),
+        extras,
+    )
+
+    private fun tap(tag: String, extras: Map<String, String>): PendingIntent = PendingIntent.getActivity(
+        context,
+        tag.hashCode(),
+        tapIntent(tag, extras),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun publicVersion(channel: String, title: String, text: String) = NotificationCompat.Builder(context, channel)
+        .setSmallIcon(R.drawable.ic_stat_semaphore)
+        .setColor(context.getColor(R.color.brand_accent))
+        .setContentTitle(title)
+        .setContentText(text)
+        .build()
+
+    /** This user, for the replies they send from a notification. */
+    private fun me(): Person = Person.Builder().setName(context.getString(R.string.notify_you)).setKey(ME_KEY).build()
+
+    private fun person(plan: NotificationPlan, icon: IconCompat?): Person = Person.Builder()
+        .setName(plan.senderName)
+        .setKey(plan.senderKey)
+        .setIcon(icon)
+        .build()
+
+    /** The conversation's notification so far, so a new message joins the ones before it. */
+    private fun previousStyle(tag: String): NotificationCompat.MessagingStyle? =
+        manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
+            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+
+    /**
+     * Read up to [messageId]: the notification goes, unless messages newer than that one joined it
+     * meanwhile; then it stays, silently, with only those (still unread on the server).
+     */
+    override fun readUpTo(tag: String, messageId: String): Unit = synchronized(LOCK) {
+        val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
+        val style = active?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+        val newer = style?.let { newerThan(it.messages, messageId) }.orEmpty()
+        if (active == null || style == null || newer.isEmpty()) {
+            withdraw(tag)
+            return@synchronized
+        }
+        val kept = NotificationCompat.MessagingStyle(me())
+            .setConversationTitle(style.conversationTitle)
+            .setGroupConversation(style.isGroupConversation)
+        newer.forEach { kept.addMessage(it) }
+        repost(tag, NotificationCompat.Builder(context, active.notification).setStyle(kept))
+        Log.i(TAG, "kept ${newer.size} newer in a ${tag.substringBefore(':')} notification")
+    }
+
+    override fun withdraw(tag: String): Unit = synchronized(LOCK) {
         manager.cancel(tag, 0)
         // The summary goes with the last of its group.
         val left = manager.activeNotifications.count { it.tag != null && it.tag != SUMMARY_TAG && it.notification.group == GROUP && it.tag != tag }
@@ -287,10 +506,13 @@ class AndroidNotifier(private val context: Context) : Notifier {
         Log.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
     }
 
-    override fun clearAll() {
+    override fun clearAll(): Unit = synchronized(LOCK) {
         manager.activeNotifications
             .filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
             .forEach { manager.cancel(it.tag, it.id) }
+        // The session's conversations leave Android's shortcut and people lists with it.
+        runCatching { ConversationShortcuts.removeAll(context) }
+            .onFailure { Log.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
         Log.i(TAG, "cleared the session's notifications")
     }
 
@@ -311,18 +533,47 @@ class AndroidNotifier(private val context: Context) : Notifier {
         private const val TAG = "SemaphoreNotify"
         const val GROUP = "semaphore.messages"
         const val SUMMARY_TAG = "summary"
+        const val ME_KEY = "me"
 
         /**
-         * The seven channels (API 26+ always has them). Idempotent: the system keeps the user's changes,
+         * One for the process, across every instance (core's, the push service's, the action
+         * service's): a conversation's notification is read, changed and posted again, and a
+         * message posted in between would be lost.
+         */
+        private val LOCK = Any()
+
+        /** A conversation's notification keeps its last few messages. */
+        const val HISTORY = 6
+
+        /**
+         * The others' messages after [messageId], which was read. None when it is the newest or
+         * no message carries an id (a notification from before they did); all of them when the
+         * read one was trimmed off, being older than every message left.
+         */
+        fun newerThan(messages: List<NotificationCompat.MessagingStyle.Message>, messageId: String): List<NotificationCompat.MessagingStyle.Message> {
+            fun idOf(message: NotificationCompat.MessagingStyle.Message) = message.extras.getString(TapExtras.MESSAGE)
+            if (messages.none { idOf(it) != null }) return emptyList()
+            val at = messages.indexOfLast { idOf(it) == messageId }
+            // A reply sent from the notification has no person: it is this user's, never unread.
+            return messages.drop(at + 1).filter { it.person != null && it.person?.key != ME_KEY }
+        }
+
+        fun trim(style: NotificationCompat.MessagingStyle) {
+            val messages = style.messages
+            while (messages.size > HISTORY) messages.removeAt(0)
+        }
+
+        /**
+         * The seven channels (API 26+ always has them): the message ones by [MessageChannels], the
+         * rest here. Idempotent: the system keeps the user's changes,
          * and a renamed channel (names live in strings.xml) keeps its ID, so those changes survive.
          */
         fun createChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
+            // The message channels, with their sounds and the move from the channels before them.
+            MessageChannels.create(context, manager)
             manager.createNotificationChannels(
                 listOf(
-                    NotificationChannel(NotifyChannels.DIRECT_MESSAGES, context.getString(R.string.channel_direct_messages), NotificationManager.IMPORTANCE_HIGH),
-                    NotificationChannel(NotifyChannels.MENTIONS, context.getString(R.string.channel_mentions), NotificationManager.IMPORTANCE_HIGH),
-                    NotificationChannel(NotifyChannels.CHANNEL_MESSAGES, context.getString(R.string.channel_channel_messages), NotificationManager.IMPORTANCE_HIGH),
                     NotificationChannel(NotifyChannels.CONNECTION, context.getString(R.string.channel_connection), NotificationManager.IMPORTANCE_LOW).apply {
                         description = context.getString(R.string.channel_connection_description)
                         setShowBadge(false)

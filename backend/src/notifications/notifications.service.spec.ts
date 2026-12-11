@@ -2086,6 +2086,63 @@ describe('NotificationsService', () => {
       expect(options).toEqual({ urgency: 'high' });
     });
 
+    it('names the sender and the conversation for native conversation notifications', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+
+      const [, payload] = pushNotificationsService.sendToUser.mock.calls[0];
+      expect(payload.data).toEqual(
+        expect.objectContaining({
+          authorId,
+          authorUsername: 'johndoe',
+          authorName: 'John Doe',
+          conversationName: '#general',
+          isGroup: true,
+        }),
+      );
+      // No avatar: the key is left out rather than sent empty.
+      expect(payload.data).not.toHaveProperty('authorAvatarFileId');
+    });
+
+    it('names a DM from its group, and copes with no group', () => {
+      expect(
+        (service as any).pushConversation({
+          channel: null,
+          directMessageGroup: { isGroup: true, name: 'Team \u202Eevil' },
+        }),
+      ).toEqual({ conversationName: 'Team evil', isGroup: true });
+      expect(
+        (service as any).pushConversation({
+          channel: null,
+          directMessageGroup: { isGroup: false, name: null },
+        }),
+      ).toEqual({ isGroup: false });
+      expect(
+        (service as any).pushConversation({
+          channel: null,
+          directMessageGroup: null,
+        }),
+      ).toEqual({ isGroup: false });
+    });
+
+    it('sends no sender fields for a message with no author', () => {
+      expect((service as any).pushSender(null)).toEqual({});
+      expect(
+        (service as any).pushSender({
+          id: 'u1',
+          username: 'ada',
+          displayName: null,
+          avatarUrl: 'file-1',
+        }),
+      ).toEqual({
+        authorId: 'u1',
+        authorUsername: 'ada',
+        authorAvatarFileId: 'file-1',
+      });
+    });
+
     it('should always create notification record and emit WebSocket event regardless of active state', async () => {
       presenceService.isActive.mockResolvedValue(true);
       const message = setupForPushTest();

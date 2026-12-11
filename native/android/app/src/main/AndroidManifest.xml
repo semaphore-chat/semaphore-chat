@@ -120,6 +120,14 @@
             android:exported="false"
             android:foregroundServiceType="camera|microphone|mediaPlayback" />
 
+        <!-- A message notification's Reply and Mark as read: started only by this app's own
+             notification actions, for as long as the send or read mark takes (a short service,
+             which needs no permission of its own). -->
+        <service
+            android:name=".NotificationActionService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
         <!-- The connector's PushService: the distributor binds this (same app only) with the
              PUSH_EVENT action and hands over endpoints and decrypted messages. A push arrives
              without a core and without the socket. -->
