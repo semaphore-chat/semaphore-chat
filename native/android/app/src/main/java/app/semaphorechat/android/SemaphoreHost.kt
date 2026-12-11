@@ -199,6 +199,12 @@ object SemaphoreHost {
      */
     fun inCall(on: Boolean) = applyLifecycle { state.inCall(on) }
 
+    /**
+     * A notification's Reply or Mark as read started or ended ([NotificationActionService]):
+     * like [inCall], core stays connected while one runs and suspends after unless kept.
+     */
+    fun notificationAction(on: Boolean) = applyLifecycle { state.notificationAction(on) }
+
     private fun applyLifecycle(change: () -> HostLifecycle.Action) {
         var action = HostLifecycle.Action.None
         val started = synchronized(lifecycle) {

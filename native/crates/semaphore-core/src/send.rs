@@ -35,6 +35,9 @@ pub struct PendingSend {
     /// The socket was down when this was due. It goes when the socket returns, or fails after
     /// [`SEND_RECONNECT_WAIT_MS`].
     pub parked_since: Option<u64>,
+    /// Why the last attempt failed, until a retry starts another. Kept here as well as on the
+    /// row, so a send made without a loaded window (a notification's reply) can be asked about.
+    pub failed: Option<ErrorView>,
 }
 
 /// True for an id the server has never seen, which must never go over the wire.
@@ -302,6 +305,7 @@ impl State {
             return;
         };
         send.parked_since = None;
+        send.failed = Some(error.clone());
         let conversation = send.conversation.clone();
         let client_id = send.client_id.clone();
         if let Some(window) = self.windows.get_mut(&conversation) {
@@ -424,6 +428,7 @@ impl Core {
                     payload,
                     in_flight: false,
                     parked_since: None,
+                    failed: None,
                 },
             );
             state.push_effect(Effect::Send(nonce.clone()));
@@ -442,6 +447,7 @@ impl Core {
                 return;
             }
             send.parked_since = None;
+            send.failed = None;
             let conversation = send.conversation.clone();
             let client_id = send.client_id.clone();
             if let Some(window) = state.windows.get_mut(&conversation) {

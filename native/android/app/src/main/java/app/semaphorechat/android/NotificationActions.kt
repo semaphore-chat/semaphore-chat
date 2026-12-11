@@ -1,0 +1,271 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.semaphore.Conversation
+import uniffi.semaphore.MessageDraft
+import uniffi.semaphore.SendState
+
+/**
+ * What a notification's action is about: its conversation's tag (so it can update or withdraw
+ * it), the tap (so a failure can still open it), and the message it showed.
+ */
+data class ActionTarget(val tag: String, val tap: NotificationTap) {
+    /** Where a reply goes: the thread for a thread reply, else the conversation. */
+    val replyTo: Conversation get() = tap.parentMessageId?.let { Conversation.Thread(it) } ?: tap.link.conversation
+
+    /** What a read mark marks, with the message: a channel or a DM; a thread has no read state. */
+    val readMark: Pair<Conversation, String>? get() {
+        val message = tap.link.messageId ?: return null
+        if (tap.parentMessageId != null) return null
+        return when (val conversation = tap.link.conversation) {
+            is Conversation.Channel, is Conversation.DirectMessage -> conversation to message
+            is Conversation.Thread -> null
+        }
+    }
+}
+
+/** A notification action as [NotificationActionService] receives it. */
+sealed interface NotificationAction {
+    val target: ActionTarget
+
+    data class Reply(override val target: ActionTarget, val text: String) : NotificationAction
+    data class MarkRead(override val target: ActionTarget) : NotificationAction
+}
+
+/**
+ * The Reply and Mark as read actions' intents, and reading them back. The service is not
+ * exported, so only this app's PendingIntents reach it; even so every id is checked as a tap's
+ * ([TapExtras.tapOf]) and the tag must be the conversation's own.
+ */
+object NotificationActions {
+    const val ACTION_REPLY = "app.semaphorechat.android.action.REPLY"
+    const val ACTION_MARK_READ = "app.semaphorechat.android.action.MARK_READ"
+    const val KEY_REPLY = "semaphore.reply"
+    const val EXTRA_TAG = "semaphore.action.tag"
+
+    /** The intent for [action] on the conversation [tag], with the tap's [extras]. */
+    fun intent(context: Context, action: String, tag: String, extras: Map<String, String>): Intent =
+        TapExtras.put(
+            Intent(context, NotificationActionService::class.java)
+                .setAction(action)
+                // Distinct per conversation and action: `filterEquals` ignores extras.
+                .setData(Uri.Builder().scheme("semaphore-action").authority(action.substringAfterLast('.')).path(tag).build())
+                .putExtra(EXTRA_TAG, tag),
+            extras,
+        )
+
+    fun requestCode(action: String, tag: String): Int = "$action/$tag".hashCode()
+
+    /** Reply: mutable, which a RemoteInput needs to carry the text back; explicit, so only this app's service gets it. */
+    fun replyAction(context: Context, tag: String, extras: Map<String, String>): NotificationCompat.Action {
+        val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val pending = PendingIntent.getForegroundService(
+            context,
+            requestCode(ACTION_REPLY, tag),
+            intent(context, ACTION_REPLY, tag, extras),
+            mutable or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val input = RemoteInput.Builder(KEY_REPLY).setLabel(context.getString(R.string.notify_reply_label)).build()
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_semaphore, context.getString(R.string.notify_reply), pending)
+            .addRemoteInput(input)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            // No suggested replies: the system would read the conversation to make them.
+            .setAllowGeneratedReplies(false)
+            .build()
+    }
+
+    fun markReadAction(context: Context, tag: String, extras: Map<String, String>): NotificationCompat.Action {
+        val pending = PendingIntent.getForegroundService(
+            context,
+            requestCode(ACTION_MARK_READ, tag),
+            intent(context, ACTION_MARK_READ, tag, extras),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_semaphore, context.getString(R.string.notify_mark_read), pending)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    /** The action an intent carries, or null when it isn't one of ours or its ids aren't sound. */
+    fun parse(action: String?, extras: Bundle?, replyText: CharSequence?): NotificationAction? {
+        val tag = extras?.getString(EXTRA_TAG) ?: return null
+        val tap = TapExtras.tapOf(extras) ?: return null
+        if (tagOf(tap.link.conversation) != tag) return null
+        val target = ActionTarget(tag, tap)
+        return when (action) {
+            ACTION_REPLY -> replyText?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { NotificationAction.Reply(target, it) }
+            ACTION_MARK_READ -> target.takeIf { it.readMark != null }?.let { NotificationAction.MarkRead(it) }
+            else -> null
+        }
+    }
+
+    fun parse(intent: Intent): NotificationAction? =
+        parse(intent.action, intent.extras, RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY))
+
+    /** Core's tag for a conversation (`commands/notify.rs::tag_for`). */
+    fun tagOf(conversation: Conversation): String? = when (conversation) {
+        is Conversation.Channel -> "channel:${conversation.id}"
+        is Conversation.DirectMessage -> dmNotificationTag(conversation.id)
+        is Conversation.Thread -> null
+    }
+}
+
+/** What the action handler needs of core: a narrow seam, so the JVM test fakes it. */
+interface ActionCore {
+    /** Waits (bounded) for the session; false when there is none to act for. */
+    suspend fun signedIn(): Boolean
+
+    /** Waits (bounded) for the socket, which a send and a read mark both go over. */
+    suspend fun connected(): Boolean
+
+    suspend fun send(conversation: Conversation, text: String): String
+
+    fun sendState(nonce: String): SendState?
+
+    suspend fun discardFailedSend(nonce: String)
+
+    suspend fun markRead(conversation: Conversation, messageId: String)
+}
+
+/** What becomes of the notification after an action. */
+interface ActionNotifier {
+    /** The reply went: it shows in the conversation's notification, which no longer alerts. */
+    fun replied(target: ActionTarget, text: String)
+
+    /** It didn't: the notification says so and keeps the text, and a tap opens the conversation. */
+    fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure)
+
+    fun withdraw(tag: String)
+}
+
+enum class ReplyFailure { NOT_SIGNED_IN, NOT_SENT }
+
+/**
+ * Carries out a notification's action through core: the reply is a normal send (its nonce, its
+ * retries while the socket comes back, its failure), followed to the end with `send_state`
+ * because no row is on screen to watch; Mark as read marks the notified message read.
+ */
+class NotificationActionHandler(
+    private val core: suspend () -> ActionCore?,
+    private val notifier: ActionNotifier,
+    private val sendTimeoutMs: Long = SEND_TIMEOUT_MS,
+    private val pollMs: Long = POLL_MS,
+) {
+    suspend fun handle(action: NotificationAction): Boolean = when (action) {
+        is NotificationAction.Reply -> reply(action.target, action.text)
+        is NotificationAction.MarkRead -> markRead(action.target)
+    }
+
+    suspend fun reply(target: ActionTarget, text: String): Boolean {
+        val core = core()?.takeIf { it.signedIn() }
+        if (core == null) {
+            notifier.replyFailed(target, text, ReplyFailure.NOT_SIGNED_IN)
+            return false
+        }
+        val nonce = try {
+            core.send(target.replyTo, text)
+        } catch (failed: Exception) {
+            notifier.replyFailed(target, text, ReplyFailure.NOT_SENT)
+            return false
+        }
+        // Pending while it waits for the socket or its ack; gone (null) once delivered; Failed if
+        // not. Wrapped, so a delivered send's null isn't read as the timeout's.
+        val end = withTimeoutOrNull(sendTimeoutMs) {
+            var state = core.sendState(nonce)
+            while (state is SendState.Pending) {
+                delay(pollMs)
+                state = core.sendState(nonce)
+            }
+            Settled(state)
+        }
+        if (end == null || end.state is SendState.Failed) {
+            // Nothing left to retry from: the notification keeps the text instead. Had the failed
+            // attempt reached the server after all, its message still arrives as anyone's would.
+            runCatching { core.discardFailedSend(nonce) }
+            notifier.replyFailed(target, text, ReplyFailure.NOT_SENT)
+            return false
+        }
+        notifier.replied(target, text)
+        return true
+    }
+
+    suspend fun markRead(target: ActionTarget): Boolean {
+        val (conversation, message) = target.readMark ?: return false
+        val core = core()?.takeIf { it.signedIn() } ?: return false
+        if (!core.connected()) return false
+        return try {
+            core.markRead(conversation, message)
+            notifier.withdraw(target.tag)
+            true
+        } catch (failed: Exception) {
+            false
+        }
+    }
+
+    /** Where a send ended: [state] null is delivered. */
+    private class Settled(val state: SendState?)
+
+    companion object {
+        /** A send that hasn't settled by now is reported as not sent. */
+        const val SEND_TIMEOUT_MS = 60_000L
+        const val POLL_MS = 250L
+    }
+}
+
+/** [ActionCore] over the real core, signing in from the saved session if this process just started. */
+class SemaphoreActionCore(private val core: uniffi.semaphore.SemaphoreCore) : ActionCore {
+    override suspend fun signedIn(): Boolean = waitFor(SESSION_WAIT_MS) {
+        when (core.session()) {
+            is uniffi.semaphore.SessionState.SignedIn -> true
+            // The restore that starts with the app is still running.
+            uniffi.semaphore.SessionState.SignedOut, uniffi.semaphore.SessionState.SigningIn -> null
+            else -> false
+        }
+    }
+
+    override suspend fun connected(): Boolean = waitFor(SESSION_WAIT_MS) {
+        if (core.connection() == uniffi.semaphore.ConnectionState.CONNECTED) true else null
+    }
+
+    override suspend fun send(conversation: Conversation, text: String): String =
+        core.sendMessage(conversation, MessageDraft(text, emptyList(), null, emptyList()))
+
+    override fun sendState(nonce: String): SendState? = core.sendState(nonce)
+
+    override suspend fun discardFailedSend(nonce: String) = core.discardFailedSend(nonce)
+
+    override suspend fun markRead(conversation: Conversation, messageId: String) = core.markRead(conversation, messageId)
+
+    /** Polls [check] until it says true or false, or [ms] pass (false). Null: not yet. */
+    private suspend fun waitFor(ms: Long, check: () -> Boolean?): Boolean =
+        withTimeoutOrNull(ms) {
+            var answer = check()
+            while (answer == null) {
+                delay(NotificationActionHandler.POLL_MS)
+                answer = check()
+            }
+            answer
+        } ?: false
+
+    companion object {
+        const val SESSION_WAIT_MS = 30_000L
+    }
+}

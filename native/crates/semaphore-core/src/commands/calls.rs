@@ -387,6 +387,9 @@ impl State {
                 parent_message_id: None,
                 // The ring is its sound.
                 sound: None,
+                sender: None,
+                conversation_title: None,
+                is_group: false,
             },
         });
         self.w4.incoming = Some(IncomingCallView {

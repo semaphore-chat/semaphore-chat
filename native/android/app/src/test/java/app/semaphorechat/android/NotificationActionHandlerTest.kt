@@ -1,0 +1,157 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.semaphore.Conversation
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.MessageLink
+import uniffi.semaphore.SendState
+
+/**
+ * [NotificationActionHandler] over a fake core: a reply is a core send followed to its end, a
+ * failure keeps the text in the notification, Mark as read marks the notified message.
+ */
+class NotificationActionHandlerTest {
+    private val channel = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d01"
+    private val dm = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d02"
+    private val message = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d03"
+    private val parent = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d04"
+
+    private fun target(conversation: Conversation, parentMessageId: String? = null) = ActionTarget(
+        NotificationActions.tagOf(conversation)!!,
+        NotificationTap(MessageLink(null, conversation, message), parentMessageId),
+    )
+
+    private class FakeCore(
+        var signedIn: Boolean = true,
+        var connected: Boolean = true,
+        /** What `send_state` says, one answer per poll; the last repeats. */
+        val states: MutableList<SendState?> = mutableListOf(null),
+        val sendFails: Boolean = false,
+    ) : ActionCore {
+        val sent = mutableListOf<Pair<Conversation, String>>()
+        val discarded = mutableListOf<String>()
+        val read = mutableListOf<Pair<Conversation, String>>()
+
+        override suspend fun signedIn() = signedIn
+        override suspend fun connected() = connected
+        override suspend fun send(conversation: Conversation, text: String): String {
+            if (sendFails) throw IllegalStateException("refused")
+            sent += conversation to text
+            return "nonce-1"
+        }
+        override fun sendState(nonce: String): SendState? =
+            if (states.size > 1) states.removeAt(0) else states.first()
+        override suspend fun discardFailedSend(nonce: String) {
+            discarded += nonce
+        }
+        override suspend fun markRead(conversation: Conversation, messageId: String) {
+            read += conversation to messageId
+        }
+    }
+
+    private class Recorder : ActionNotifier {
+        val log = mutableListOf<String>()
+        override fun replied(target: ActionTarget, text: String) {
+            log += "replied ${target.tag} $text"
+        }
+        override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure) {
+            log += "failed ${target.tag} $text $why"
+        }
+        override fun withdraw(tag: String) {
+            log += "withdrew $tag"
+        }
+    }
+
+    private fun handler(core: ActionCore?, notifier: ActionNotifier, timeout: Long = 5_000) =
+        NotificationActionHandler({ core }, notifier, sendTimeoutMs = timeout, pollMs = 1)
+
+    @Test
+    fun aReplyIsSentFollowedToDeliveryAndShownInTheNotification() = runBlocking {
+        val core = FakeCore(states = mutableListOf(SendState.Pending, SendState.Pending, null))
+        val notifier = Recorder()
+        val target = target(Conversation.Channel(channel))
+        assertTrue(handler(core, notifier).handle(NotificationAction.Reply(target, "on my way")))
+        assertEquals(listOf(Conversation.Channel(channel) to "on my way"), core.sent)
+        assertEquals(listOf("replied channel:$channel on my way"), notifier.log)
+        assertTrue(core.discarded.isEmpty())
+    }
+
+    @Test
+    fun aThreadRepliesReplyGoesToTheThread() = runBlocking {
+        val core = FakeCore()
+        handler(core, Recorder()).reply(target(Conversation.Channel(channel), parent), "agreed")
+        assertEquals(Conversation.Thread(parent), core.sent.single().first)
+    }
+
+    @Test
+    fun aFailedSendIsDiscardedAndTheTextKeptInTheNotification() = runBlocking {
+        val failed = SendState.Failed(ErrorView("FORBIDDEN", "You can't send messages here", false, null))
+        val core = FakeCore(states = mutableListOf(SendState.Pending, failed))
+        val notifier = Recorder()
+        assertFalse(handler(core, notifier).reply(target(Conversation.DirectMessage(dm)), "hello?"))
+        assertEquals(listOf("nonce-1"), core.discarded)
+        assertEquals(listOf("failed dm:$dm hello? NOT_SENT"), notifier.log)
+    }
+
+    @Test
+    fun aSendThatNeverSettlesIsReportedNotSent() = runBlocking {
+        val core = FakeCore(states = mutableListOf(SendState.Pending))
+        val notifier = Recorder()
+        assertFalse(handler(core, notifier, timeout = 50).reply(target(Conversation.DirectMessage(dm)), "anyone?"))
+        assertEquals(listOf("nonce-1"), core.discarded)
+        assertEquals(listOf("failed dm:$dm anyone? NOT_SENT"), notifier.log)
+    }
+
+    @Test
+    fun aRefusedSendAndNoSessionAreFailuresToo() = runBlocking {
+        val refused = Recorder()
+        assertFalse(handler(FakeCore(sendFails = true), refused).reply(target(Conversation.DirectMessage(dm)), "x"))
+        assertEquals(listOf("failed dm:$dm x NOT_SENT"), refused.log)
+
+        val signedOut = Recorder()
+        val core = FakeCore(signedIn = false)
+        assertFalse(handler(core, signedOut).reply(target(Conversation.DirectMessage(dm)), "x"))
+        assertEquals(listOf("failed dm:$dm x NOT_SIGNED_IN"), signedOut.log)
+        assertTrue("nothing sent without a session", core.sent.isEmpty())
+
+        val noCore = Recorder()
+        assertFalse(handler(null, noCore).reply(target(Conversation.DirectMessage(dm)), "x"))
+        assertEquals(listOf("failed dm:$dm x NOT_SIGNED_IN"), noCore.log)
+    }
+
+    @Test
+    fun markAsReadMarksTheNotifiedMessageAndWithdrawsTheNotification() = runBlocking {
+        val core = FakeCore()
+        val notifier = Recorder()
+        assertTrue(handler(core, notifier).handle(NotificationAction.MarkRead(target(Conversation.DirectMessage(dm)))))
+        assertEquals(listOf(Conversation.DirectMessage(dm) to message), core.read)
+        assertEquals(listOf("withdrew dm:$dm"), notifier.log)
+    }
+
+    @Test
+    fun markAsReadNeedsTheSocketAndLeavesTheNotificationOtherwise() = runBlocking {
+        val core = FakeCore(connected = false)
+        val notifier = Recorder()
+        assertFalse(handler(core, notifier).markRead(target(Conversation.Channel(channel))))
+        assertTrue(core.read.isEmpty())
+        assertTrue(notifier.log.isEmpty())
+    }
+
+    @Test
+    fun aThreadReplyHasNoReadMarkToSet() = runBlocking {
+        val core = FakeCore()
+        assertFalse(handler(core, Recorder()).markRead(target(Conversation.Channel(channel), parent)))
+        assertTrue(core.read.isEmpty())
+    }
+}

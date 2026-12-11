@@ -1004,6 +1004,13 @@ async fn a_new_notification_joins_the_centre_and_raises_once() {
     assert_eq!(raised[0].title, "Alice mentioned you in #general");
     assert_eq!(raised[0].kind, NotificationKind::Mention);
     assert_eq!(raised[0].tag, format!("channel:{CHANNEL}"));
+    // For a conversation-style notification: who sent it, and the channel's name.
+    assert_eq!(raised[0].sender.as_ref().map(|sender| sender.id.as_str()), Some(ALICE));
+    assert_eq!(raised[0].conversation_title.as_deref(), Some("#general"));
+    assert!(raised[0].is_group);
+    // The DM's sender too; its group list isn't cached here, so no group name.
+    assert_eq!(shown.sender.as_ref().map(|sender| sender.id.as_str()), Some(ALICE));
+    assert!(!shown.is_group);
 }
 
 #[tokio::test]

@@ -59,6 +59,14 @@ const NOTIFICATION_INCLUDE = {
       communityId: true,
     },
   },
+  // A DM's name and whether it is a group, for native conversation-style
+  // push notifications.
+  directMessageGroup: {
+    select: {
+      isGroup: true,
+      name: true,
+    },
+  },
 } as const;
 
 /** What notifying about a thread reply needs from it. */
@@ -661,8 +669,14 @@ export class NotificationsService {
   private async sendPushNotification(
     userId: string,
     notification: Notification & {
-      author: { username: string; displayName: string | null } | null;
+      author: {
+        id: string;
+        username: string;
+        displayName: string | null;
+        avatarUrl?: string | null;
+      } | null;
       channel: { name: string; communityId: string } | null;
+      directMessageGroup?: { isGroup: boolean; name: string | null } | null;
       message: { spans: { text?: string | null }[] } | null;
     },
   ): Promise<void> {
@@ -703,6 +717,8 @@ export class NotificationsService {
         notification.id,
       );
 
+      const conversation = this.pushConversation(notification);
+
       await this.pushNotificationsService.sendToUser(
         userId,
         {
@@ -710,6 +726,10 @@ export class NotificationsService {
           body,
           tag: notification.id, // Prevents duplicate notifications
           data: {
+            // Who sent it and where, for native conversation-style notifications
+            // (Android's MessagingStyle). Additive: older clients ignore them.
+            ...this.pushSender(notification.author),
+            ...conversation,
             notificationId: notification.id,
             channelId: notification.channelId,
             communityId: notification.channel?.communityId,
@@ -732,6 +752,52 @@ export class NotificationsService {
       );
       // Don't throw - push failures shouldn't break notification creation
     }
+  }
+
+  /**
+   * The sender's fields for a push payload's `data`: none when there is no author
+   * (a webhook's message).
+   */
+  private pushSender(
+    author: {
+      id: string;
+      username: string;
+      displayName: string | null;
+      avatarUrl?: string | null;
+    } | null,
+  ): Record<string, string> {
+    if (!author) return {};
+    return {
+      authorId: author.id,
+      authorUsername: stripBidiControls(author.username),
+      ...(author.displayName
+        ? { authorName: stripBidiControls(author.displayName) }
+        : {}),
+      ...(author.avatarUrl ? { authorAvatarFileId: author.avatarUrl } : {}),
+    };
+  }
+
+  /**
+   * The conversation's name and whether it is a group, for a push payload's
+   * `data`: `#channel` for a channel; a group DM's own name, if it has one.
+   */
+  private pushConversation(notification: {
+    channel: { name: string } | null;
+    directMessageGroup?: { isGroup: boolean; name: string | null } | null;
+  }): { conversationName?: string; isGroup: boolean } {
+    if (notification.channel) {
+      return {
+        conversationName: `#${stripBidiControls(notification.channel.name)}`,
+        isGroup: true,
+      };
+    }
+    const group = notification.directMessageGroup;
+    return {
+      ...(group?.name
+        ? { conversationName: stripBidiControls(group.name) }
+        : {}),
+      isGroup: group?.isGroup ?? false,
+    };
   }
 
   /**

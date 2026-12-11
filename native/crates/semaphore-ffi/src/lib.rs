@@ -1207,6 +1207,11 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Where a send stands; `None` once it is gone (delivered, discarded) or unknown here.
+    pub fn send_state(&self, client_nonce: String) -> Option<SendState> {
+        self.sync(move |core| core.send_state(&client_nonce))
+    }
+
     pub async fn retry_send(&self, client_nonce: String) -> Result<(), CoreError> {
         self.run(move |core| async move { core.retry_send(client_nonce).await })
             .await
@@ -1404,7 +1409,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 145, "async exports found");
-        assert_eq!(syncs, 110, "sync exports found");
+        assert_eq!(syncs, 111, "sync exports found");
     }
 
     #[test]
