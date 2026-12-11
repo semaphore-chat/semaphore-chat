@@ -131,6 +131,9 @@ pub(crate) struct State {
     pub use_counter: u64,
     pub focused: bool,
     pub sends: HashMap<String, PendingSend>,
+    /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
+    /// being delivered, so `send_state` reports them failed rather than gone. Bounded.
+    pub ended_sends: std::collections::VecDeque<String>,
     /// Files on their way to messages this client sent, by the send's nonce.
     pub uploads: HashMap<String, crate::uploads::UploadJob>,
     pub next_upload_id: u64,
@@ -214,6 +217,7 @@ impl State {
             use_counter: 0,
             focused: true,
             sends: HashMap::new(),
+            ended_sends: Default::default(),
             uploads: HashMap::new(),
             next_upload_id: 0,
             typing: HashMap::new(),

@@ -88,6 +88,8 @@ class AppModel(
     private val onSignedIn: (String) -> Unit = {},
     /** A signed-in session ended (not the signed-out read a cold start makes): forget its push. */
     private val onSignedOut: () -> Unit = {},
+    /** A start's restore came back with no session: what the last one left can go. */
+    private val onRestoredSignedOut: () -> Unit = {},
     private val networkDebounceMs: Long = NETWORK_RETRY_DEBOUNCE_MS,
     /** The call's state and controls over core, when the app has a voice engine. */
     val voice: VoiceStore? = null,
@@ -206,10 +208,12 @@ class AppModel(
                 // No session came back: a tap from before it (a notification of the session that
                 // ended) is not for the next one, and the sign-in screen is not a place to keep it.
                 RestoreOutcome.NoSession -> {
+                    onRestoredSignedOut()
                     dropPendingLink()
                     toConnect(server, notice = null)
                 }
                 RestoreOutcome.Refused -> {
+                    onRestoredSignedOut()
                     dropPendingLink()
                     refused(server)
                 }

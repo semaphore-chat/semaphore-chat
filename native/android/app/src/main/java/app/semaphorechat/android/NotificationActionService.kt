@@ -16,6 +16,8 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,8 +35,10 @@ import kotlinx.coroutines.launch
 class NotificationActionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val notifier by lazy { AndroidNotifier(this) }
-    private var running = 0
-    private var lastStartId = 0
+    private val runs = ActionRuns(hold = { on -> SemaphoreHost.notificationAction(on) }) { startId ->
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,38 +50,34 @@ class NotificationActionService : Service() {
             working(),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
         )
-        lastStartId = startId
         val action = intent?.let(NotificationActions::parse)
         if (action == null) {
             Log.i(TAG, "ignored an action intent this build does not understand")
-            finishIfIdle()
+            runs.idle(startId)
             return START_NOT_STICKY
         }
-        running++
-        SemaphoreHost.notificationAction(true)
+        val run = runs.begin(startId)
         scope.launch {
-            val handler = NotificationActionHandler(
-                core = {
-                    // Starting core here also starts its session restore (AppModel).
-                    runCatching { SemaphoreActionCore(SemaphoreHost.get(applicationContext).host.core()) }.getOrNull()
-                },
-                notifier = notifier,
-            )
-            val done = runCatching { handler.handle(action) }.getOrDefault(false)
-            Log.i(TAG, "${action.javaClass.simpleName} on a ${action.target.tag.substringBefore(':')}: ${if (done) "done" else "not done"}")
-            synchronized(this@NotificationActionService) {
-                running--
-                SemaphoreHost.notificationAction(false)
-                finishIfIdle()
+            val what = "${action.javaClass.simpleName} on a ${action.target.tag.substringBefore(':')}"
+            try {
+                val handler = NotificationActionHandler(
+                    core = {
+                        // Starting core here also starts its session restore (AppModel).
+                        runCatching { SemaphoreActionCore(SemaphoreHost.get(applicationContext).host.core()) }.getOrNull()
+                    },
+                    notifier = notifier,
+                )
+                Log.i(TAG, "$what: ${if (handler.handle(action)) "done" else "not done"}")
+            } catch (cancelled: CancellationException) {
+                Log.i(TAG, "$what: cancelled")
+                throw cancelled
+            } catch (failed: Exception) {
+                Log.w(TAG, "$what: ${failed.javaClass.simpleName}")
+            } finally {
+                run.release()
             }
         }
         return START_NOT_STICKY
-    }
-
-    private fun finishIfIdle() {
-        if (running > 0) return
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf(lastStartId)
     }
 
     /** The short service's time is up (about three minutes): it must stop now. */
@@ -93,10 +93,10 @@ class NotificationActionService : Service() {
     }
 
     override fun onDestroy() {
+        // A Reply still running says "Not sent" with its text (NotificationActionHandler.reply).
         scope.cancel()
-        // Whatever was still running no longer holds core connected.
-        repeat(running) { SemaphoreHost.notificationAction(false) }
-        running = 0
+        // Whatever was still running no longer holds core connected: released here, once each.
+        runs.close()
         super.onDestroy()
     }
 
@@ -115,5 +115,58 @@ class NotificationActionService : Service() {
     companion object {
         private const val TAG = "SemaphoreNotifyAction"
         const val NOTIFICATION_ID = 0x5e4d
+    }
+}
+
+/**
+ * The service's running actions. Each holds core connected ([hold] true) from [begin] until its
+ * [Run.release], which releases exactly once however often it is called; the count and the last
+ * start id change under one lock. When the last one ends, [stop] stops the service with the
+ * newest start id, so a start that came in meanwhile isn't stopped under its action. [close] (the
+ * service is gone) releases what is still running and never stops again.
+ */
+class ActionRuns(private val hold: (Boolean) -> Unit, private val stop: (startId: Int) -> Unit) {
+    private val lock = Any()
+    private val running = mutableSetOf<Run>()
+    private var lastStartId = 0
+    private var closed = false
+
+    inner class Run internal constructor() {
+        private val released = AtomicBoolean(false)
+
+        fun release() {
+            if (!released.compareAndSet(false, true)) return
+            val stopId = synchronized(lock) {
+                running.remove(this)
+                hold(false)
+                lastStartId.takeIf { running.isEmpty() && !closed }
+            }
+            stopId?.let(stop)
+        }
+    }
+
+    fun begin(startId: Int): Run = synchronized(lock) {
+        lastStartId = startId
+        hold(true)
+        Run().also { running += it }
+    }
+
+    /** A start with nothing to run: stops the service if nothing else is running. */
+    fun idle(startId: Int) {
+        val stopId = synchronized(lock) {
+            lastStartId = startId
+            startId.takeIf { running.isEmpty() && !closed }
+        }
+        stopId?.let(stop)
+    }
+
+    val count: Int get() = synchronized(lock) { running.size }
+
+    fun close() {
+        val left = synchronized(lock) {
+            closed = true
+            running.toList()
+        }
+        left.forEach { it.release() }
     }
 }

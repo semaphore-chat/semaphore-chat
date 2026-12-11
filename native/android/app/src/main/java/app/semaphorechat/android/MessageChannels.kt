@@ -9,11 +9,14 @@ package app.semaphorechat.android
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
@@ -22,8 +25,9 @@ import androidx.core.app.NotificationCompat
  * `asc-triad`, a channel message `pluck`.
  *
  * Sound only ever goes through the channel, with a notification usage: the system then plays it
- * in Normal ringer mode only, turns it into the vibration on vibrate, drops both on silent, and
- * applies Do Not Disturb. The app plays no message sound of its own.
+ * in Normal ringer mode only, keeps only the channel's vibration on vibrate, drops both on silent,
+ * and applies Do Not Disturb. The app plays no message sound of its own. The channels vibrate, as
+ * Discord's do.
  *
  * A channel's sound can't be changed by the app once it exists, so the channels with sounds have
  * new ids, and [create] moves the user's settings over from the old ones ([MIGRATED_FROM]) and
@@ -57,17 +61,20 @@ object MessageChannels {
 
     /**
      * The new channel, as a fresh install gets it, or with the [old] channel's settings when the
-     * user had one: importance (blocked stays blocked), vibration and its pattern exactly, lights,
-     * badge, lock-screen visibility, Do Not Disturb override, and the sound when the user chose
-     * one (or none) instead of the default. The bundled sound only replaces the default.
+     * user had one: importance (blocked stays blocked), lights, badge, and the sound when the
+     * user chose one (or none) instead of the default. The bundled sound only replaces the
+     * default. Vibration is on either way: the old channels never offered a choice, so theirs was
+     * the old default, not the user's.
+     *
+     * Not moved, because Android resets them on a channel an app creates: Override Do Not
+     * Disturb and the lock-screen visibility. [create] tells the user who had changed them.
      */
     fun channel(context: Context, id: String, name: String, old: NotificationChannel?): NotificationChannel {
         val bundled = soundUri(context, id)
         val fresh = NotificationChannel(id, name, old?.importance ?: NotificationManager.IMPORTANCE_HIGH)
-        fresh.lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+        fresh.enableVibration(true)
         if (old == null) {
             fresh.setSound(bundled, SOUND_ATTRIBUTES)
-            fresh.enableVibration(true)
             return fresh
         }
         val sound = old.sound
@@ -76,15 +83,50 @@ object MessageChannels {
             sound == Settings.System.DEFAULT_NOTIFICATION_URI -> fresh.setSound(bundled, SOUND_ATTRIBUTES)
             else -> fresh.setSound(sound, SOUND_ATTRIBUTES)
         }
-        fresh.enableVibration(old.shouldVibrate())
-        old.vibrationPattern?.let { fresh.vibrationPattern = it }
         fresh.enableLights(old.shouldShowLights())
         fresh.lightColor = old.lightColor
         fresh.setShowBadge(old.canShowBadge())
-        fresh.setBypassDnd(old.canBypassDnd())
-        fresh.lockscreenVisibility = old.lockscreenVisibility
         old.description?.let { fresh.description = it }
         return fresh
+    }
+
+    /** What the user had changed on [old] that the move can't carry: the notice's sentences. */
+    fun lostSettings(context: Context, name: String, old: NotificationChannel): List<String> = buildList {
+        if (old.canBypassDnd()) add(context.getString(R.string.channel_notice_dnd, name))
+        if (old.lockscreenVisibility != NotificationCompat.VISIBILITY_PRIVATE &&
+            old.lockscreenVisibility != VISIBILITY_NO_OVERRIDE
+        ) {
+            add(context.getString(R.string.channel_notice_lock_screen, name))
+        }
+    }
+
+    /**
+     * Once, after the move: the settings it couldn't carry, and a tap to the channel's own
+     * system settings to set them again. Silent.
+     */
+    private fun notice(context: Context, manager: NotificationManager, id: String, lost: List<String>) {
+        val settings = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val text = lost.joinToString(" ")
+        val built = NotificationCompat.Builder(context, id)
+            .setSmallIcon(R.drawable.ic_stat_semaphore)
+            .setColor(context.getColor(R.color.brand_accent))
+            .setContentTitle(context.getString(R.string.channel_notice_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(context, id.hashCode(), settings, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+            )
+            .build()
+        try {
+            manager.notify(NOTICE_TAG_PREFIX + id, 0, built)
+        } catch (refused: SecurityException) {
+            Log.w(TAG, "no channel notice: ${refused.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -98,15 +140,30 @@ object MessageChannels {
             NotifyChannels.CHANNEL_MESSAGES to context.getString(R.string.channel_channel_messages),
         )
         val stale = mutableListOf<String>()
+        val notices = mutableMapOf<String, List<String>>()
         val channels = names.map { (id, name) ->
             val oldId = MIGRATED_FROM.getValue(id)
             val old = manager.getNotificationChannel(oldId)
             if (old != null) stale += oldId
             // Already made: creating it again only refreshes its name, never what the user set.
             val existing = manager.getNotificationChannel(id)
-            if (existing != null) NotificationChannel(id, name, existing.importance) else channel(context, id, name, old)
+            if (existing != null) {
+                NotificationChannel(id, name, existing.importance)
+            } else {
+                old?.let { lostSettings(context, name, it) }?.takeIf { it.isNotEmpty() }?.let { notices[id] = it }
+                channel(context, id, name, old)
+            }
         }
         manager.createNotificationChannels(channels)
         stale.forEach(manager::deleteNotificationChannel)
+        notices.forEach { (id, lost) -> notice(context, manager, id, lost) }
     }
+
+    /** The notices' tags: `channel-notice:<channel id>`. */
+    const val NOTICE_TAG_PREFIX = "channel-notice:"
+
+    /** `NotificationManager.VISIBILITY_NO_OVERRIDE`, a channel's lock-screen default (hidden in the SDK). */
+    const val VISIBILITY_NO_OVERRIDE = -1000
+
+    private const val TAG = "SemaphoreNotify"
 }

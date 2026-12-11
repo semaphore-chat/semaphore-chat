@@ -83,7 +83,10 @@ pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
     let kind = kind_from_push(data);
     let is_group = match &conversation {
         Conversation::Channel { .. } => true,
-        _ => data.get("isGroup").and_then(Value::as_bool).unwrap_or(false),
+        _ => data
+            .get("isGroup")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     let sound = match kind {
         NotificationKind::DirectMessage => NotifySound::Dm,

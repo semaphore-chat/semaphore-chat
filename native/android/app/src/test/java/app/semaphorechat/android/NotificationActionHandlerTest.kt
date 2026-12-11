@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,8 +71,8 @@ class NotificationActionHandlerTest {
         override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure) {
             log += "failed ${target.tag} $text $why"
         }
-        override fun withdraw(tag: String) {
-            log += "withdrew $tag"
+        override fun readUpTo(tag: String, messageId: String) {
+            log += "read $tag up to $messageId"
         }
     }
 
@@ -136,7 +139,52 @@ class NotificationActionHandlerTest {
         val notifier = Recorder()
         assertTrue(handler(core, notifier).handle(NotificationAction.MarkRead(target(Conversation.DirectMessage(dm)))))
         assertEquals(listOf(Conversation.DirectMessage(dm) to message), core.read)
-        assertEquals(listOf("withdrew dm:$dm"), notifier.log)
+        assertEquals(listOf("read dm:$dm up to $message"), notifier.log)
+    }
+
+    @Test
+    fun aReplyTheSessionsEndClearedIsNotShownAsDelivered() = runBlocking {
+        val ended = SendState.Failed(ErrorView(NotificationActionHandler.SESSION_ENDED, "Not sent: the session ended", false, null))
+        val core = FakeCore(states = mutableListOf(SendState.Pending, ended))
+        val notifier = Recorder()
+        assertFalse(handler(core, notifier).reply(target(Conversation.DirectMessage(dm)), "still there?"))
+        assertEquals(listOf("failed dm:$dm still there? NOT_SIGNED_IN"), notifier.log)
+        assertTrue("core already dropped it", core.discarded.isEmpty())
+    }
+
+    @Test
+    fun aCancelledReplyStillSaysNotSentWithItsTextAndStaysCancelled() = runBlocking {
+        val polled = CompletableDeferred<Unit>()
+        val core = object : ActionCore by FakeCore() {
+            override fun sendState(nonce: String): SendState? {
+                polled.complete(Unit)
+                return SendState.Pending
+            }
+        }
+        val notifier = Recorder()
+        val reply = async { handler(core, notifier, timeout = 60_000).reply(target(Conversation.DirectMessage(dm)), "brb") }
+        polled.await()
+        reply.cancel()
+        val outcome = runCatching { reply.await() }
+        assertTrue("the cancellation is rethrown, not swallowed", outcome.exceptionOrNull() is CancellationException)
+        assertEquals(listOf("failed dm:$dm brb NOT_SENT"), notifier.log)
+    }
+
+    @Test
+    fun aCancelledMarkAsReadIsRethrown() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val core = object : ActionCore by FakeCore() {
+            override suspend fun markRead(conversation: Conversation, messageId: String) {
+                started.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
+        }
+        val notifier = Recorder()
+        val mark = async { handler(core, notifier).markRead(target(Conversation.DirectMessage(dm))) }
+        started.await()
+        mark.cancel()
+        assertTrue(runCatching { mark.await() }.exceptionOrNull() is CancellationException)
+        assertTrue(notifier.log.isEmpty())
     }
 
     @Test

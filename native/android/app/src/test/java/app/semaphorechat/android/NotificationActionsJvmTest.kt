@@ -81,7 +81,7 @@ class NotificationActionsJvmTest {
         override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure) {
             log += "failed $text $why"
         }
-        override fun withdraw(tag: String) {
+        override fun readUpTo(tag: String, messageId: String) {
             log += "withdrew $tag"
         }
     }

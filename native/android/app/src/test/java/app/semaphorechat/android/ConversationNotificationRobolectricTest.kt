@@ -255,13 +255,55 @@ class ConversationNotificationRobolectricTest {
     }
 
     @Test
-    fun signOutRemovesTheConversationsShortcuts() {
+    fun aColdStartsSignedOutReadKeepsEverythingAndOnlyARealSessionEndClears() {
+        val notifications = SessionNotifications(AndroidNotifier(app))
         val notifier = AndroidNotifier(app)
         notifier.show(dm("hi"))
         notifier.show(channelMessage("Ada L: yo"))
         assertEquals(2, ShortcutManagerCompat.getDynamicShortcuts(app).size)
-        notifier.clearAll()
+
+        // CoreStore's clear on the signed-out read every cold start makes before its restore.
+        notifications.forStore.clearAll()
+        assertEquals("shortcuts intact", 2, ShortcutManagerCompat.getDynamicShortcuts(app).size)
+        assertTrue("notifications intact", manager.activeNotifications.any { it.tag == "dm:${id(2)}" })
+        // Shows and withdraws still go through.
+        notifications.forStore.withdraw("dm:${id(2)}")
+        assertTrue(manager.activeNotifications.none { it.tag == "dm:${id(2)}" })
+
+        // Signed out (or the restore came back signed out).
+        notifications.sessionEnded()
         assertTrue(ShortcutManagerCompat.getDynamicShortcuts(app).isEmpty())
         assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun markAsReadWithdrawsUpToTheMarkedMessageAndKeepsNewerOnes() {
+        val notifier = AndroidNotifier(app)
+        val tag = "channel:${id(1)}"
+        notifier.show(channelMessage("Ada L: one", message = 61))
+        notifier.show(channelMessage("Ada L: two", message = 62))
+        notifier.replied(ActionTarget(tag, NotificationTap(MessageLink(id(90), Conversation.Channel(id(1)), id(62)), null)), "mine")
+        // Marked as read at 62, but 63 came in while core reconnected.
+        notifier.show(channelMessage("Ada L: three", message = 63))
+        notifier.readUpTo(tag, id(62))
+        val kept = style(tag).messages
+        assertEquals(listOf("three"), kept.map { it.text.toString() })
+        assertEquals(id(63), kept.single().extras.getString(TapExtras.MESSAGE))
+        assertEquals("#general", style(tag).conversationTitle.toString())
+
+        // Read up to the newest: it goes.
+        notifier.readUpTo(tag, id(63))
+        assertTrue(manager.activeNotifications.none { it.tag == tag })
+    }
+
+    @Test
+    fun markAsReadOfAMessageTrimmedOffKeepsWhatIsLeftAndAnIdlessNotificationGoes() {
+        val newer = listOf(
+            NotificationCompat.MessagingStyle.Message("b", 2, androidx.core.app.Person.Builder().setName("Ada").setKey("u").build())
+                .also { it.extras.putString(TapExtras.MESSAGE, id(71)) },
+        )
+        assertEquals("the read one is older than all left", newer, AndroidNotifier.newerThan(newer, id(70)))
+        val idless = listOf(NotificationCompat.MessagingStyle.Message("a", 1, androidx.core.app.Person.Builder().setName("Ada").build()))
+        assertTrue(AndroidNotifier.newerThan(idless, id(70)).isEmpty())
     }
 }

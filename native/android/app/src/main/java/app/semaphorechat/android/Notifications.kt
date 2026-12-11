@@ -53,6 +53,23 @@ interface Notifier {
     }
 }
 
+/**
+ * Clears a session's notifications and conversation shortcuts only when a session really ends.
+ * CoreStore calls `clearAll` on every signed-out stretch, which includes the signed-out read each
+ * cold start makes before its restore: clearing then would cancel the notification a Reply just
+ * started the process for, and removing the shortcuts makes Android delete the per-conversation
+ * settings the user chose. So [forStore] doesn't clear; [sessionEnded] does, called for a
+ * signed-in session that ended (AppModel's `onSignedOut`) and for a restore that came back
+ * signed out (`onRestoredSignedOut`: what a session that ended while the app was gone left).
+ */
+class SessionNotifications(private val notifier: Notifier) {
+    val forStore: Notifier = object : Notifier by notifier {
+        override fun clearAll() = Unit
+    }
+
+    fun sessionEnded() = notifier.clearAll()
+}
+
 /** The app's notification channels, created once ([AndroidNotifier.createChannels]). */
 object NotifyChannels {
     // `_v2`: the channels with the bundled sounds (#1158), which replaced the plain ones
@@ -284,10 +301,13 @@ class AndroidNotifier(
         val shortcut = runCatching { ConversationShortcuts.push(context, plan, sender, tapIntent(plan.tag, plan.extras)) }
             .onFailure { Log.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
             .getOrDefault(false)
+        val message = NotificationCompat.MessagingStyle.Message(plan.text, System.currentTimeMillis(), sender)
+        // Which message it is, so Mark as read can keep the ones newer than the one it marked.
+        plan.extras[TapExtras.MESSAGE]?.let { message.extras.putString(TapExtras.MESSAGE, it) }
         val style = (previousStyle(plan.tag) ?: NotificationCompat.MessagingStyle(me()))
             .setConversationTitle(plan.conversationTitle)
             .setGroupConversation(plan.isGroup)
-            .addMessage(plan.text, System.currentTimeMillis(), sender)
+            .addMessage(message)
         trim(style)
         val builder = NotificationCompat.Builder(context, plan.channel)
             .setSmallIcon(R.drawable.ic_stat_semaphore)
@@ -401,6 +421,26 @@ class AndroidNotifier(
         manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
             ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
 
+    /**
+     * Read up to [messageId]: the notification goes, unless messages newer than that one joined it
+     * meanwhile; then it stays, silently, with only those (still unread on the server).
+     */
+    override fun readUpTo(tag: String, messageId: String) {
+        val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
+        val style = active?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+        val newer = style?.let { newerThan(it.messages, messageId) }.orEmpty()
+        if (active == null || style == null || newer.isEmpty()) {
+            withdraw(tag)
+            return
+        }
+        val kept = NotificationCompat.MessagingStyle(me())
+            .setConversationTitle(style.conversationTitle)
+            .setGroupConversation(style.isGroupConversation)
+        newer.forEach { kept.addMessage(it) }
+        repost(tag, NotificationCompat.Builder(context, active.notification).setStyle(kept))
+        Log.i(TAG, "kept ${newer.size} newer in a ${tag.substringBefore(':')} notification")
+    }
+
     override fun withdraw(tag: String) {
         manager.cancel(tag, 0)
         // The summary goes with the last of its group.
@@ -440,6 +480,19 @@ class AndroidNotifier(
 
         /** A conversation's notification keeps its last few messages. */
         const val HISTORY = 6
+
+        /**
+         * The others' messages after [messageId], which was read. None when it is the newest or
+         * no message carries an id (a notification from before they did); all of them when the
+         * read one was trimmed off, being older than every message left.
+         */
+        fun newerThan(messages: List<NotificationCompat.MessagingStyle.Message>, messageId: String): List<NotificationCompat.MessagingStyle.Message> {
+            fun idOf(message: NotificationCompat.MessagingStyle.Message) = message.extras.getString(TapExtras.MESSAGE)
+            if (messages.none { idOf(it) != null }) return emptyList()
+            val at = messages.indexOfLast { idOf(it) == messageId }
+            // A reply sent from the notification has no person: it is this user's, never unread.
+            return messages.drop(at + 1).filter { it.person != null && it.person?.key != ME_KEY }
+        }
 
         fun trim(style: NotificationCompat.MessagingStyle) {
             val messages = style.messages

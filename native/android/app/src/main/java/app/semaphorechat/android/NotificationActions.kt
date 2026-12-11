@@ -15,7 +15,10 @@ import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageDraft
@@ -153,7 +156,11 @@ interface ActionNotifier {
     /** It didn't: the notification says so and keeps the text, and a tap opens the conversation. */
     fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure)
 
-    fun withdraw(tag: String)
+    /**
+     * The conversation was read up to [messageId]: its notification goes, or, if newer messages
+     * joined it meanwhile, it stays with only those.
+     */
+    fun readUpTo(tag: String, messageId: String)
 }
 
 enum class ReplyFailure { NOT_SIGNED_IN, NOT_SENT }
@@ -174,7 +181,18 @@ class NotificationActionHandler(
         is NotificationAction.MarkRead -> markRead(action.target)
     }
 
-    suspend fun reply(target: ActionTarget, text: String): Boolean {
+    /**
+     * Sends [text] and reports how it ended on the notification. Cancelled before that (the
+     * service timed out or was destroyed), it still says "Not sent" with the text, then rethrows.
+     */
+    suspend fun reply(target: ActionTarget, text: String): Boolean = try {
+        sendReply(target, text)
+    } catch (cancelled: CancellationException) {
+        withContext(NonCancellable) { notifier.replyFailed(target, text, ReplyFailure.NOT_SENT) }
+        throw cancelled
+    }
+
+    private suspend fun sendReply(target: ActionTarget, text: String): Boolean {
         val core = core()?.takeIf { it.signedIn() }
         if (core == null) {
             notifier.replyFailed(target, text, ReplyFailure.NOT_SIGNED_IN)
@@ -182,6 +200,8 @@ class NotificationActionHandler(
         }
         val nonce = try {
             core.send(target.replyTo, text)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failed: Exception) {
             notifier.replyFailed(target, text, ReplyFailure.NOT_SENT)
             return false
@@ -196,10 +216,21 @@ class NotificationActionHandler(
             }
             Settled(state)
         }
-        if (end == null || end.state is SendState.Failed) {
+        val failed = end?.state as? SendState.Failed
+        if (failed?.error?.code == SESSION_ENDED) {
+            // The session ended before it settled: core cleared it, nothing to discard.
+            notifier.replyFailed(target, text, ReplyFailure.NOT_SIGNED_IN)
+            return false
+        }
+        if (end == null || failed != null) {
             // Nothing left to retry from: the notification keeps the text instead. Had the failed
             // attempt reached the server after all, its message still arrives as anyone's would.
-            runCatching { core.discardFailedSend(nonce) }
+            try {
+                core.discardFailedSend(nonce)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
             notifier.replyFailed(target, text, ReplyFailure.NOT_SENT)
             return false
         }
@@ -213,8 +244,10 @@ class NotificationActionHandler(
         if (!core.connected()) return false
         return try {
             core.markRead(conversation, message)
-            notifier.withdraw(target.tag)
+            notifier.readUpTo(target.tag, message)
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failed: Exception) {
             false
         }
@@ -227,6 +260,9 @@ class NotificationActionHandler(
         /** A send that hasn't settled by now is reported as not sent. */
         const val SEND_TIMEOUT_MS = 60_000L
         const val POLL_MS = 250L
+
+        /** Core's code for a send the session's end cleared (`send::session_ended`). */
+        const val SESSION_ENDED = "SESSION_ENDED"
     }
 }
 

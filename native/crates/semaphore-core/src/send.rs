@@ -21,6 +21,19 @@ use serde_json::{Value, json};
 pub const SEND_ACK_TIMEOUT_MS: u64 = 10_000;
 /// How long a send waits for the socket to come back: the web's `waitForReconnection`.
 pub const SEND_RECONNECT_WAIT_MS: u64 = 5_000;
+
+/// How many sends a session's end left unsettled `send_state` remembers.
+pub const ENDED_SENDS_KEPT: usize = 64;
+
+/// The error `send_state` gives a send the session's end cleared.
+pub fn session_ended() -> ErrorView {
+    ErrorView {
+        code: "SESSION_ENDED".into(),
+        message: "Not sent: the session ended".into(),
+        retryable: false,
+        retry_after_ms: None,
+    }
+}
 /// The prefix of an optimistic row's id, which the server has never seen.
 pub const OPTIMISTIC_ID_PREFIX: &str = "pending-";
 

@@ -67,7 +67,8 @@ class MessageChannelsRobolectricTest {
             assertEquals(id, raw(sound), channel.sound)
             assertEquals(id, AudioAttributes.USAGE_NOTIFICATION, channel.audioAttributes.usage)
             assertEquals(id, AudioAttributes.CONTENT_TYPE_SONIFICATION, channel.audioAttributes.contentType)
-            assertTrue("$id vibrates on a fresh install", channel.shouldVibrate())
+            // On, as Discord's: and in vibrate mode the vibration is what's left (DeviceNotificationTest).
+            assertTrue("$id vibrates", channel.shouldVibrate())
             assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
         }
         // No old channel on a fresh install, so none deleted.
@@ -88,9 +89,8 @@ class MessageChannelsRobolectricTest {
     }
 
     @Test
-    fun theOldChannelsSettingsMoveOverExactlyAndTheOldChannelsGo() {
+    fun theOldChannelsSettingsMoveOverAndTheOldChannelsGo() {
         val ringtone = Uri.parse("content://media/internal/audio/media/42")
-        val pattern = longArrayOf(0, 120, 80, 120)
         manager.createNotificationChannels(
             listOf(
                 // A DM channel the user quietened: low, no vibration, their own sound, no badge.
@@ -101,11 +101,9 @@ class MessageChannelsRobolectricTest {
                     enableLights(true)
                     lightColor = 0x00ff00
                 },
-                // Mentions: silent, vibrating with a pattern of the user's.
+                // Mentions: silent.
                 NotificationChannel("mentions_replies", "Mentions and replies", NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(null, null)
-                    enableVibration(true)
-                    vibrationPattern = pattern
                 },
                 // Channel messages: blocked, default sound.
                 NotificationChannel("channel_messages", "Channel messages", NotificationManager.IMPORTANCE_NONE),
@@ -119,7 +117,8 @@ class MessageChannelsRobolectricTest {
         assertEquals(NotificationManager.IMPORTANCE_LOW, dms.importance)
         assertEquals("the user's own sound stays", ringtone, dms.sound)
         assertEquals(AudioAttributes.USAGE_NOTIFICATION, dms.audioAttributes.usage)
-        assertFalse("vibration off stays off", dms.shouldVibrate())
+        // The old channels had no vibration because the app never offered it, not by choice.
+        assertTrue("vibration on, as on a fresh install", dms.shouldVibrate())
         assertFalse(dms.canShowBadge())
         assertTrue(dms.shouldShowLights())
         assertEquals(0x00ff00, dms.lightColor)
@@ -127,18 +126,56 @@ class MessageChannelsRobolectricTest {
         val mentions = manager.getNotificationChannel(NotifyChannels.MENTIONS)
         assertNull("no sound stays no sound", mentions.sound)
         assertTrue(mentions.shouldVibrate())
-        assertArrayEquals(pattern, mentions.vibrationPattern)
 
         val messages = manager.getNotificationChannel(NotifyChannels.CHANNEL_MESSAGES)
         assertEquals("blocked stays blocked", NotificationManager.IMPORTANCE_NONE, messages.importance)
         assertEquals("the default becomes the bundled sound", raw(R.raw.notify_message), messages.sound)
-        assertFalse("its vibration as it was (off by default)", messages.shouldVibrate())
+        // Nothing it couldn't carry over: no notice.
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
 
         // Again: nothing changes, and the old channels don't come back.
         AndroidNotifier.createChannels(app)
         MessageChannels.MIGRATED_FROM.values.forEach { assertNull(manager.getNotificationChannel(it)) }
         assertEquals(7, manager.notificationChannels.size)
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(NotifyChannels.DIRECT_MESSAGES).importance)
+    }
+
+    @Test
+    fun overrideDoNotDisturbAndTheLockScreenCantMoveSoTheUserIsToldOnce() {
+        manager.createNotificationChannels(
+            listOf(
+                NotificationChannel("direct_messages", "Direct messages", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setBypassDnd(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                },
+                // The app's own default (private): nothing the user changed.
+                NotificationChannel("mentions_replies", "Mentions and replies", NotificationManager.IMPORTANCE_HIGH).apply {
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+                },
+            ),
+        )
+
+        AndroidNotifier.createChannels(app)
+
+        val dms = manager.getNotificationChannel(NotifyChannels.DIRECT_MESSAGES)
+        assertFalse("not claimed: Android resets it on an app's new channel", dms.canBypassDnd())
+        val notices = shadowOf(manager).allNotifications
+        assertEquals("one notice, for the DM channel", 1, notices.size)
+        val notice = notices.single()
+        val text = notice.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
+        assertEquals("Notification sounds were updated", notice.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        assertTrue(text, text.contains("Turn \"Override Do Not Disturb\" back on for Direct messages in Settings."))
+        assertTrue(text, text.contains("lock screen"))
+        assertEquals(NotifyChannels.DIRECT_MESSAGES, notice.channelId)
+        val settings = shadowOf(notice.contentIntent).savedIntent
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, settings.action)
+        assertEquals(NotifyChannels.DIRECT_MESSAGES, settings.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        assertEquals(app.packageName, settings.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        // Once: the old channels are gone, so a later start says nothing again.
+        manager.cancelAll()
+        AndroidNotifier.createChannels(app)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
 
     @Test

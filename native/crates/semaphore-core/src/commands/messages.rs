@@ -280,16 +280,25 @@ impl Core {
     }
 
     /// Where a send stands: `Pending` while it waits or is in flight, `Failed` once an attempt
-    /// failed (until a retry), and `None` once it is gone: delivered, discarded, deleted while
-    /// sending, or never made here. For a send with no row to watch: a notification's reply.
+    /// failed (until a retry) or when the session ended before it settled (`SESSION_ENDED`), and
+    /// `None` once it is gone: delivered, discarded, deleted while sending, or never made here.
+    /// For a send with no row to watch: a notification's reply.
     pub fn send_state(&self, client_nonce: &str) -> Option<SendState> {
         self.read(|state| {
-            state.sends.get(client_nonce).map(|send| match &send.failed {
-                Some(error) => SendState::Failed {
-                    error: error.clone(),
-                },
-                None => SendState::Pending,
-            })
+            if state.ended_sends.iter().any(|nonce| nonce == client_nonce) {
+                return Some(SendState::Failed {
+                    error: crate::send::session_ended(),
+                });
+            }
+            state
+                .sends
+                .get(client_nonce)
+                .map(|send| match &send.failed {
+                    Some(error) => SendState::Failed {
+                        error: error.clone(),
+                    },
+                    None => SendState::Pending,
+                })
         })
     }
 

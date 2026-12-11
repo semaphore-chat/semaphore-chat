@@ -118,10 +118,19 @@ class DeviceNotificationTest {
     private fun alertFor(tag: String): String? =
         shell("logcat -b events -d -s notification_alert").lines().lastOrNull { it.contains("|$tag|") }
 
-    /** Posts a fresh DM in the current mode; its alert line, and whether it beeped and buzzed. */
+    /** When the last post was made: Android alerts at most once a second per app. */
+    private var lastPostNanos = 0L
+
+    /**
+     * Posts a fresh DM in the current mode, once the per-app alert window (1 s, AOSP
+     * `AlertRateLimiter`) has passed since the last post, so a missing alert is this mode's doing
+     * and not the rate limit's. Its `notification_alert` line, and whether it beeped and buzzed.
+     */
     private fun postInMode(label: String): Triple<String?, Boolean, Boolean> {
+        until("$label: the alert rate window") { System.nanoTime() - lastPostNanos > RATE_WINDOW_NANOS }
         shell("logcat -b events -c")
         val group = UUID.randomUUID().toString()
+        lastPostNanos = System.nanoTime()
         AndroidNotifier(context).show(dm(group, "ringer test: $label"))
         val tag = dmNotificationTag(group)
         until("$label: posted") { manager.activeNotifications.any { it.tag == tag } }
@@ -142,6 +151,17 @@ class DeviceNotificationTest {
         return Triple(line, beep, buzz)
     }
 
+    private fun ringer(mode: Int) {
+        audio.ringerMode = mode
+        until("ringer mode $mode") { audio.ringerMode == mode }
+    }
+
+    /** A Normal-mode post that must alert: the checks around it aren't passing for want of alerts. */
+    private fun control(label: String) {
+        val (line, beep, _) = postInMode(label)
+        assertTrue("$label: a Normal post alerts with its sound ($line)", beep)
+    }
+
     @Test
     fun aMessageSoundsOnlyInNormalRingerModeAndNeverInDoNotDisturb() {
         AndroidNotifier.createChannels(context)
@@ -149,42 +169,34 @@ class DeviceNotificationTest {
         Log.i(TAG, "DM channel sound=${channel.sound} usage=${channel.audioAttributes?.usage} vibrate=${channel.shouldVibrate()}")
         assertEquals(android.media.AudioAttributes.USAGE_NOTIFICATION, channel.audioAttributes.usage)
 
-        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
-        until("normal") { audio.ringerMode == AudioManager.RINGER_MODE_NORMAL }
-        val (normalLine, normalBeep, _) = postInMode("NORMAL")
+        ringer(AudioManager.RINGER_MODE_NORMAL)
+        val (normalLine, normalBeep, normalBuzz) = postInMode("NORMAL")
         assertTrue("Normal: the channel's sound plays ($normalLine)", normalBeep)
+        assertTrue("Normal: it vibrates too ($normalLine)", normalBuzz)
 
-        audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-        until("vibrate") { audio.ringerMode == AudioManager.RINGER_MODE_VIBRATE }
-        val (vibrateLine, vibrateBeep, _) = postInMode("VIBRATE")
+        ringer(AudioManager.RINGER_MODE_VIBRATE)
+        val (vibrateLine, vibrateBeep, vibrateBuzz) = postInMode("VIBRATE")
         assertTrue("Vibrate: never a sound ($vibrateLine)", !vibrateBeep)
-        // Why a vibrate-mode post buzzes or not, on this device: the ringer modes as the audio
-        // service holds them, the vibrator, and the notification service's own view.
-        val vibrator = context.getSystemService(android.os.Vibrator::class.java)
-        Log.i(TAG, "VIBRATE diagnostics: hasVibrator=${vibrator?.hasVibrator()}")
-        shell("dumpsys audio").lines().filter { it.contains("ringer mode", ignoreCase = true) }.take(6)
-            .forEach { Log.i(TAG, "VIBRATE diagnostics: audio: ${it.trim()}") }
-        shell("dumpsys notification").lines().filter { it.contains("mVibrateNotificationKey") || it.contains("mDisableNotificationEffects") || it.contains("mCallState") }.take(6)
-            .forEach { Log.i(TAG, "VIBRATE diagnostics: notification: ${it.trim()}") }
+        assertTrue("Vibrate: it buzzes ($vibrateLine)", vibrateBuzz)
 
-        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
-        until("silent") { audio.ringerMode == AudioManager.RINGER_MODE_SILENT }
+        ringer(AudioManager.RINGER_MODE_SILENT)
         val (silentLine, silentBeep, silentBuzz) = postInMode("SILENT")
         assertTrue("Silent: no sound ($silentLine)", !silentBeep)
         assertTrue("Silent: no vibration ($silentLine)", !silentBuzz)
 
-        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
-        until("normal again") { audio.ringerMode == AudioManager.RINGER_MODE_NORMAL }
+        ringer(AudioManager.RINGER_MODE_NORMAL)
+        control("NORMAL control after SILENT")
+
         shell("cmd notification set_dnd on")
         until("do not disturb") { manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }
-        val (dndLine, dndBeep, _) = postInMode("NORMAL+DND")
+        val (dndLine, dndBeep, dndBuzz) = postInMode("NORMAL+DND")
         assertTrue("Do Not Disturb: no sound ($dndLine)", !dndBeep)
+        assertTrue("Do Not Disturb: no vibration ($dndLine)", !dndBuzz)
+
+        shell("cmd notification set_dnd off")
+        until("do not disturb off") { manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL }
+        control("NORMAL control after DND")
     }
-
-    private fun active(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }?.notification
-
-    private fun action(notification: Notification, label: String) =
-        checkNotNull(notification.actions?.firstOrNull { it.title.toString() == label }) { "no $label action" }
 
     @Test
     fun replyAndMarkAsReadRunThroughTheServiceAndCore() {
@@ -252,5 +264,8 @@ class DeviceNotificationTest {
 
     companion object {
         const val TAG = "SemaphoreNotifyDevice"
+
+        /** Just over AOSP's per-app alert interval (`AlertRateLimiter.ALLOWED_ALERT_INTERVAL`, 1 s). */
+        const val RATE_WINDOW_NANOS = 1_100_000_000L
     }
 }

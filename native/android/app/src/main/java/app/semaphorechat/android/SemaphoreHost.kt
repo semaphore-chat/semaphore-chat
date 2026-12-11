@@ -328,7 +328,9 @@ object SemaphoreHost {
             expire = { core.expireIncomingCall() },
             foreground = inForeground,
         )
-        val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
+        // Cleared when a session really ends, not on the signed-out read a cold start makes.
+        val notifications = SessionNotifications(AndroidNotifier(app))
+        val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh) {
             remoteContent.sessionEnded()
             pictures.clear()
@@ -349,7 +351,11 @@ object SemaphoreHost {
             lastServer = started.lastServer(),
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
             onSignedIn = { PushController.refresh(app) },
-            onSignedOut = { PushController.sessionEnded(app) },
+            onSignedOut = {
+                PushController.sessionEnded(app)
+                notifications.sessionEnded()
+            },
+            onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
             voiceSettings = voiceSettings,
             ringing = incoming.ring,

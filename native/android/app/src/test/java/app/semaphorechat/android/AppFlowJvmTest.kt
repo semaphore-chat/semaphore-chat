@@ -252,6 +252,8 @@ class AppFlowJvmTest {
         last: LastCommunity,
         networks: NetworkWatch = NetworkWatch.None,
         onSignedOut: () -> Unit = {},
+        /** As SemaphoreHost wires them: CoreStore's clears ignored, the session's ends clearing. */
+        notifications: SessionNotifications? = null,
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -264,13 +266,18 @@ class AppFlowJvmTest {
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val store = CoreStore(host.core(), scope, pipe.events)
+        val store = notifications?.let { CoreStore(host.core(), scope, pipe.events, notifier = it.forStore) }
+            ?: CoreStore(host.core(), scope, pipe.events)
         val core = CountingCore(host.core())
         return Run(
             host,
             AppModel(
                 core, store, scope, last, host.lastServer(), networks,
-                onSignedOut = onSignedOut,
+                onSignedOut = {
+                    onSignedOut()
+                    notifications?.sessionEnded()
+                },
+                onRestoredSignedOut = { notifications?.sessionEnded() },
                 networkDebounceMs = 100,
             ),
             scope,
@@ -650,6 +657,46 @@ class AppFlowJvmTest {
         } finally {
             run.close()
         }
+    }
+
+    /** Counts the clears that reach the notifications (and their shortcuts). */
+    private class CountingNotifier : Notifier {
+        val cleared = AtomicInteger()
+        override fun show(notification: uniffi.semaphore.OsNotification) = Unit
+        override fun withdraw(tag: String) = Unit
+        override fun clearAll() {
+            cleared.incrementAndGet()
+        }
+    }
+
+    @Test
+    fun notificationsAndShortcutsSurviveAColdStartsRestoreAndGoOnlyWhenTheSessionEnds() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-notifications").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, url)
+        first.close()
+
+        // A cold start (a Reply tapped with the process gone): its signed-out read, then the restore.
+        val notifier = CountingNotifier()
+        val second = launch(dir, secrets, last, notifications = SessionNotifications(notifier))
+        until("the restored Lounge") { (second.model.navigator.top as? Route.Community)?.id != null }
+        assertEquals("nothing cleared by the cold start or its restore", 0, notifier.cleared.get())
+
+        // Signing out does clear.
+        runBlocking { second.host.core().signOut() }
+        until("cleared at sign-out") { notifier.cleared.get() == 1 }
+        until("the signed-out screen") { second.model.navigator.top == Route.SignIn }
+        second.close()
+
+        // A start whose restore comes back with no session clears what the last one left.
+        val stale = CountingNotifier()
+        val third = launch(dir, secrets, last, notifications = SessionNotifications(stale))
+        until("cleared after the empty restore") { stale.cleared.get() == 1 }
+        third.close()
     }
 
     @Test
