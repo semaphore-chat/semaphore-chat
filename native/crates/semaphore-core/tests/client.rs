@@ -1018,6 +1018,74 @@ async fn a_failed_reply_keeps_its_quote() {
 }
 
 #[tokio::test]
+async fn a_thread_send_ignores_a_reply_draft() {
+    let rig = Rig::new().signed_in().await;
+    let thread = Conversation::Thread {
+        parent_message_id: "parent".into(),
+    };
+    rig.backend
+        .thread_replies
+        .lock()
+        .unwrap()
+        .insert("parent".into(), vec![message("r-0", "ava", "hello there")]);
+    rig.core.open_conversation(thread.clone()).await.unwrap();
+
+    // A thread reply goes without `replyToId`, so its pending row shows no quote either.
+    rig.core
+        .send_message(thread.clone(), reply_draft("answering", "r-0"))
+        .await
+        .unwrap();
+    let events = rig.events.take();
+    let mut rows = Vec::new();
+    for event in &events {
+        if let CoreEvent::MessagesChanged { conversation, ops } = event
+            && *conversation == thread
+        {
+            apply(&mut rows, ops);
+        }
+    }
+    let row = rows.last().expect("the pending row");
+    assert_eq!(row.send_state, SendState::Pending);
+    assert!(row.reply_to.is_none());
+}
+
+#[tokio::test]
+async fn a_retried_reply_keeps_its_quote() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(vec![message("parent", "ava", "hello there")])
+        .await;
+    rig.realtime.ack(Ack::Now(Err(RealtimeError::AckTimedOut)));
+    let nonce = rig
+        .core
+        .send_message(channel(), reply_draft("answering", "parent"))
+        .await
+        .unwrap();
+    rig.sync();
+    rig.settle().await;
+    let row = rig.rows.last().unwrap();
+    assert!(matches!(row.send_state, SendState::Failed { .. }));
+    assert!(row.reply_to.is_some());
+
+    rig.realtime.ack_ok("real");
+    rig.core.retry_send(nonce.clone()).await.unwrap();
+    rig.sync();
+    let row = rig.rows.last().unwrap();
+    assert_eq!(row.send_state, SendState::Pending);
+    assert!(row.reply_to.is_some());
+    rig.settle().await;
+
+    let row = rig.row("real");
+    assert_eq!(row.send_state, SendState::Sent);
+    let quote = row.reply_to.as_ref().unwrap();
+    assert_eq!(quote.message_id, "parent");
+    assert_eq!(quote.text, "hello there");
+    // The retry reuses the nonce, so the server can't make a second message.
+    assert_eq!(rig.realtime.sent_nonces(), vec![nonce.clone(), nonce]);
+}
+
+#[tokio::test]
 async fn the_ack_settles_first_then_the_echo_only_enriches() {
     let mut rig = Rig::new()
         .signed_in()

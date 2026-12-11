@@ -166,7 +166,12 @@ fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
         id: parent.id.clone(),
         author_id: parent.author_id.clone(),
         sent_at: parent.sent_at,
-        spans: parent.spans.clone(),
+        // A removed message has no words to quote, as the server's `toReplyToPreview` has it.
+        spans: if parent.deleted_at.is_some() {
+            Vec::new()
+        } else {
+            parent.spans.clone()
+        },
         deleted_at: parent.deleted_at,
     }
 }
@@ -408,10 +413,15 @@ impl Core {
                 });
             }
             let me = state.me_id().to_owned();
-            let reply_parent = draft
-                .reply_to_message_id
-                .as_deref()
-                .and_then(|id| state.find_message(id));
+            // A thread reply carries no quote: `wire_send` leaves its `replyToId` out.
+            let reply_parent = if matches!(&conversation, Conversation::Thread { .. }) {
+                None
+            } else {
+                draft
+                    .reply_to_message_id
+                    .as_deref()
+                    .and_then(|id| state.find_message(id))
+            };
             let mut dto =
                 optimistic_dto(&conversation, &client_id, &nonce, &me, &draft, &spans, now)?;
             dto.reply_to = reply_parent.as_ref().map(reply_to_preview);
