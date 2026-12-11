@@ -228,17 +228,13 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
 
     // The idle control waits for every request to finish; the control request
     // itself must not count, or it would wait for itself.
-    let tracked = !path.starts_with("/__control/");
-    if tracked {
-        inner.begin();
-    }
+    // A guard, so a request dropped mid-way (the client gone) isn't counted for ever.
+    let tracked = (!path.starts_with("/__control/")).then(|| inner.track());
     let response = next.run(request).await;
     if let Some(hold) = inner.response_hold(operation) {
         inner.hold_response(hold).await;
     }
-    if tracked {
-        inner.end();
-    }
+    drop(tracked);
     inner.record_http(
         method.as_str(),
         &path,

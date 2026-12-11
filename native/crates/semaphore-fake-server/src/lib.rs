@@ -229,6 +229,21 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Takes one off a counter when dropped (and wakes the idle waiters, for the in-flight count).
+pub struct Counted<'a> {
+    counter: &'a AtomicUsize,
+    notify: Option<&'a Notify>,
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::SeqCst);
+        if let Some(notify) = self.notify {
+            notify.notify_waiters();
+        }
+    }
+}
+
 impl Inner {
     pub fn begin(&self) {
         self.inflight.fetch_add(1, Ordering::SeqCst);
@@ -239,11 +254,24 @@ impl Inner {
         self.notify.notify_waiters();
     }
 
-    /// Holds a response whose handler has run for `hold`, counted in [`Inner::held_now`].
+    /// Counts a request in flight until the guard drops, even if its future is dropped first.
+    pub fn track(&self) -> Counted<'_> {
+        self.begin();
+        Counted {
+            counter: &self.inflight,
+            notify: Some(&self.notify),
+        }
+    }
+
+    /// Holds a response whose handler has run for `hold`, counted in [`Inner::held_now`] until
+    /// the hold ends or the request is dropped.
     pub async fn hold_response(&self, hold: Duration) {
         self.held.fetch_add(1, Ordering::SeqCst);
+        let _held = Counted {
+            counter: &self.held,
+            notify: None,
+        };
         tokio::time::sleep(hold).await;
-        self.held.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// How many responses `hold_responses` is holding now.

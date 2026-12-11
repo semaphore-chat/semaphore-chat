@@ -317,20 +317,24 @@ impl State {
     /// Marks matching queries and windows stale and refetches those in use. Keeps the data, so a
     /// UI can show it meanwhile.
     pub fn invalidate(&mut self, prefix: &QueryKey) -> Vec<QueryKey> {
+        // A read on its way may have been answered before the change. One whose key has no entry
+        // yet (its first read) has nothing for the cache to mark, so it is marked here (#1062).
+        // Before the retries below: a read started now is answered after the change.
+        self.mark_fetches_dirty(prefix);
         // Failures under it may be asked again at once: the data they failed on has changed. One a
         // view shows is fetched now; the rest wait for their next read.
+        let mut retried = Vec::new();
         for key in self.failed_queries.release_prefix(prefix) {
             if self.has_services && self.me.is_some() && !self.fetching.contains_key(&key) {
                 self.fetching.insert(key.clone(), false);
-                self.effects.push_back(Effect::FetchQuery(key));
+                self.effects.push_back(Effect::FetchQuery(key.clone()));
+                retried.push(key);
             }
         }
-        // A read on its way may have been answered before the change. One whose key has no entry
-        // yet (its first read) has nothing for the cache to mark, so it is marked here (#1062).
-        self.mark_fetches_dirty(prefix);
         let mut marked = self.cache.invalidate_prefix(prefix);
         for key in &marked {
             match self.fetching.get_mut(key) {
+                Some(_) if retried.contains(key) => {}
                 Some(dirty) => *dirty = true,
                 None if self.has_services && self.me.is_some() => {
                     self.fetching.insert(key.clone(), false);

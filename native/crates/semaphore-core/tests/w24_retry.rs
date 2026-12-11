@@ -186,6 +186,26 @@ async fn an_invalidation_lets_a_failed_query_be_asked_at_once() {
 }
 
 #[tokio::test]
+async fn an_invalidation_retries_a_failed_view_with_one_request() {
+    // The retry starts after the change, so its answer is current: it isn't read again on landing.
+    let rig = Rig::new().signed_in().await;
+    fail_communities(&rig, rate_limited(Some(3_000))).await;
+    let before = rig.backend.community_requests.load(Ordering::SeqCst);
+    *rig.backend.communities_error.lock().unwrap() = None;
+    rig.core.invalidate(&keys::op(keys::COMMUNITIES));
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.backend.community_requests.load(Ordering::SeqCst),
+        before + 1,
+        "one retry, not a retry read again"
+    );
+    assert!(matches!(
+        rig.core.load_state(ViewKey::Communities),
+        LoadState::Ready
+    ));
+}
+
+#[tokio::test]
 async fn a_new_connection_and_retry_failed_forget_the_waits() {
     let rig = rig().await;
     read(&rig).await;
