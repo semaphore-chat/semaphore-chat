@@ -6847,7 +6847,13 @@
         ],
         "responses": {
           "204": {
-            "description": ""
+            "description": "The caller is no longer a member"
+          },
+          "403": {
+            "description": "The community's owner can't leave; transfer ownership first"
+          },
+          "404": {
+            "description": "The caller is not a member of the community"
           },
           "default": {
             "description": "Error",
@@ -19008,6 +19014,21 @@
         ]
       },
       "MemberAddedToCommunityPayloadDto": {
+        "type": "object",
+        "properties": {
+          "communityId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "communityId",
+          "userId"
+        ]
+      },
+      "MemberLeftCommunityPayloadDto": {
         "type": "object",
         "properties": {
           "communityId": {

@@ -652,6 +652,22 @@ describe('Socket event contract (e2e)', () => {
       (p) => p.userId === account.extra.id,
     );
 
+    // A voluntary leave reaches the leaver's own sessions as its own event,
+    // then they are added again for the kick below
+    await http()
+      .delete(`/api/membership/leave/${communityId}`)
+      .set('Authorization', auth('extra'))
+      .expect(204);
+    await seen(
+      ServerEvents.MEMBER_LEFT_COMMUNITY,
+      (p) => p.userId === account.extra.id,
+    );
+    await http()
+      .post('/api/membership')
+      .set('Authorization', auth('owner'))
+      .send({ userId: account.extra.id, communityId })
+      .expect(201);
+
     await http()
       .post(`/api/moderation/timeout/${communityId}/${account.target.id}`)
       .set('Authorization', auth('owner'))

@@ -14,7 +14,13 @@ import {
   DefaultValuePipe,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiOkResponse, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiForbiddenResponse,
+  ApiOkResponse,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { MembershipService } from './membership.service';
 import { CreateMembershipDto } from './dto/create-membership.dto';
 import {
@@ -146,10 +152,17 @@ export class MembershipController {
 
   @Delete('/leave/:communityId')
   @HttpCode(204)
+  @ApiNoContentResponse({ description: 'The caller is no longer a member' })
+  @ApiForbiddenResponse({
+    description: "The community's owner can't leave; transfer ownership first",
+  })
+  @ApiNotFoundResponse({
+    description: 'The caller is not a member of the community',
+  })
   leaveCommunity(
     @Param('communityId', ParseUUIDPipe) communityId: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<void> {
-    return this.membershipService.remove(req.user.id, communityId);
+    return this.membershipService.leave(req.user.id, communityId);
   }
 }

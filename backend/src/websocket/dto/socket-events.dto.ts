@@ -364,6 +364,12 @@ export class MemberAddedToCommunityPayloadDto {
   userId: string;
 }
 
+/** MEMBER_LEFT_COMMUNITY: the user left on their own; sent to their own sessions. */
+export class MemberLeftCommunityPayloadDto {
+  communityId: string;
+  userId: string;
+}
+
 /** FRIEND_REQUEST_* and FRIEND_REMOVED: the friendship and the two users. */
 export class FriendshipPayloadDto {
   friendshipId: string;

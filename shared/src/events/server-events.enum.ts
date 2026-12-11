@@ -78,6 +78,8 @@ export enum ServerEvents {
 
   // Community Membership
   MEMBER_ADDED_TO_COMMUNITY = 'memberAddedToCommunity',
+  /** The user left a community by their own choice (sent to the leaver's own sessions only). */
+  MEMBER_LEFT_COMMUNITY = 'memberLeftCommunity',
 
   // Friends
   /** Someone sent this user a friend request. */

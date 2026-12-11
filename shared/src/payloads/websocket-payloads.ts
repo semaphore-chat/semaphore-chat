@@ -32,6 +32,7 @@ import type {
   FriendshipPayloadDto,
   InstanceRolesUpdatedPayloadDto,
   MemberAddedToCommunityPayloadDto,
+  MemberLeftCommunityPayloadDto,
   MessagePinnedPayloadDto,
   MessageUnpinnedPayloadDto,
   NewMessagePayloadDto,
@@ -201,6 +202,7 @@ export type ThreadReplyCountUpdatedPayload = ThreadReplyCountUpdatedPayloadDto;
 // =============================================================================
 
 export type MemberAddedToCommunityPayload = MemberAddedToCommunityPayloadDto;
+export type MemberLeftCommunityPayload = MemberLeftCommunityPayloadDto;
 
 // =============================================================================
 // Friend Payloads
@@ -369,6 +371,7 @@ export type ServerEventPayloads = {
 
   // Community Membership
   [ServerEvents.MEMBER_ADDED_TO_COMMUNITY]: MemberAddedToCommunityPayload;
+  [ServerEvents.MEMBER_LEFT_COMMUNITY]: MemberLeftCommunityPayload;
 
   // Friends
   [ServerEvents.FRIEND_REQUEST_SENT]: FriendshipPayload;

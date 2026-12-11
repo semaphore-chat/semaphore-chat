@@ -1,6 +1,9 @@
 import { RbacActions } from '@prisma/client';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { LivekitService } from '@/livekit/livekit.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { RoomName } from '@/common/utils/room-name.util';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
 
 /**
@@ -493,6 +496,156 @@ describe('Removing members and lifting timeouts (e2e)', () => {
           where: { aliasGroupId: group.id, userId: f.id.member },
         }),
       ).toBe(0);
+    });
+  });
+
+  describe('leaving a community', () => {
+    it('removes what a removal removes, and announces it like one', async () => {
+      const c = await scene();
+      const general = await f.db.channel.findFirstOrThrow({
+        where: { communityId: c.id, name: 'general' },
+      });
+      const message = await f.db.message.create({
+        data: {
+          channelId: general.id,
+          authorId: f.id.owner,
+          sentAt: new Date(),
+        },
+      });
+      const privateChannel = await f.db.channel.create({
+        data: {
+          name: unique('private'),
+          communityId: c.id,
+          isPrivate: true,
+        },
+      });
+      await f.db.channelMembership.create({
+        data: { userId: f.id.member, channelId: privateChannel.id },
+      });
+      await f.db.readReceipt.create({
+        data: {
+          userId: f.id.member,
+          channelId: general.id,
+          lastReadMessageId: message.id,
+          lastReadAt: new Date(),
+        },
+      });
+      await f.db.channelNotificationOverride.create({
+        data: {
+          userId: f.id.member,
+          channelId: general.id,
+          level: 'none',
+        },
+      });
+      await f.db.notification.create({
+        data: {
+          userId: f.id.member,
+          type: 'USER_MENTION',
+          messageId: message.id,
+          channelId: general.id,
+          authorId: f.id.owner,
+        },
+      });
+      expect(
+        await f.db.userRoles.count({
+          where: { userId: f.id.member, communityId: c.id },
+        }),
+      ).toBeGreaterThan(0);
+
+      const websocket = f.app.get(WebsocketService);
+      const send = jest.spyOn(websocket, 'sendToRoom').mockReturnValue(true);
+
+      await f
+        .http()
+        .delete(`/api/membership/leave/${c.id}`)
+        .set('Authorization', f.bearer('member'))
+        .expect(204);
+
+      expect(
+        await f.db.membership.count({
+          where: { userId: f.id.member, communityId: c.id },
+        }),
+      ).toBe(0);
+      expect(
+        await f.db.channelMembership.count({
+          where: { userId: f.id.member, channelId: privateChannel.id },
+        }),
+      ).toBe(0);
+      expect(
+        await f.db.userRoles.count({
+          where: { userId: f.id.member, communityId: c.id },
+        }),
+      ).toBe(0);
+      // Read receipts stay (a rejoin keeps its read state); the rest goes
+      expect(
+        await f.db.readReceipt.count({
+          where: { userId: f.id.member, channelId: general.id },
+        }),
+      ).toBe(1);
+      expect(
+        await f.db.channelNotificationOverride.count({
+          where: { userId: f.id.member, channelId: general.id },
+        }),
+      ).toBe(0);
+      expect(
+        await f.db.notification.count({
+          where: { userId: f.id.member, channelId: general.id },
+        }),
+      ).toBe(0);
+      // Messages stay
+      expect(await f.db.message.count({ where: { id: message.id } })).toBe(1);
+
+      // The leaver's own sessions get memberLeftCommunity, never userKicked;
+      // everyone else's member list gets userKicked
+      expect(send).toHaveBeenCalledWith(
+        RoomName.user(f.id.member),
+        ServerEvents.MEMBER_LEFT_COMMUNITY,
+        { communityId: c.id, userId: f.id.member },
+      );
+      expect(send).not.toHaveBeenCalledWith(
+        RoomName.user(f.id.member),
+        ServerEvents.USER_KICKED,
+        expect.anything(),
+      );
+      expect(send).toHaveBeenCalledWith(
+        RoomName.community(c.id),
+        ServerEvents.USER_KICKED,
+        { communityId: c.id, userId: f.id.member },
+      );
+    });
+
+    it("the owner can't leave; ownership must be transferred first", async () => {
+      // A fresh community: its creator is the only holder of its top role
+      const c = await f.community();
+
+      const res = await f
+        .http()
+        .delete(`/api/membership/leave/${c.id}`)
+        .set('Authorization', f.bearer('owner'))
+        .expect(403);
+
+      expect(res.body).toEqual(
+        expect.objectContaining({
+          message:
+            "The owner can't leave the community. Transfer ownership first, or delete the community.",
+        }),
+      );
+      expect(await isMember(f.id.owner, c.id)).toBe(1);
+      expect(
+        await f.db.userRoles.count({
+          where: { userId: f.id.owner, communityId: c.id },
+        }),
+      ).toBe(1);
+    });
+
+    it('a non-member gets 404', async () => {
+      const c = await f.community();
+
+      await f
+        .http()
+        .delete(`/api/membership/leave/${c.id}`)
+        .set('Authorization', f.bearer('member'))
+        .expect(404);
     });
   });
 

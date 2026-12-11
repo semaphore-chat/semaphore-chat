@@ -54,6 +54,7 @@ export const handlerRegistry: {
 
   // Community
   [ServerEvents.MEMBER_ADDED_TO_COMMUNITY]: [communityHandlers.handleMemberAddedToCommunity],
+  [ServerEvents.MEMBER_LEFT_COMMUNITY]: [communityHandlers.handleMemberLeftCommunity],
 
   // Friends (every friendship event has the same payload: ids only)
   [ServerEvents.FRIEND_REQUEST_SENT]: [friendHandlers.handleFriendshipChanged],

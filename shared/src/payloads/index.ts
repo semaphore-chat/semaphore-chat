@@ -34,6 +34,7 @@ export {
   type NewThreadReplyPayload,
   type ThreadReplyCountUpdatedPayload,
   type MemberAddedToCommunityPayload,
+  type MemberLeftCommunityPayload,
   type FriendshipPayload,
   type DmGroupCreatedPayload,
   type DmGroupMemberAddedPayload,
