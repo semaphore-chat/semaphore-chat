@@ -312,9 +312,11 @@ The PR section is spliced between its markers byte-for-byte (CRLF bodies
 included); running it again replaces it in place. A marker only counts on a
 line of its own outside code blocks, so quoting the markers in the
 description is harmless; a start marker without an end marker stops the run
-(fix the description by hand). If the markers are missing the section is
-appended to the end — to put it somewhere else (e.g. above a footer), add the
-two marker lines there first:
+(fix the description by hand). If the markers are missing the section goes
+above a trailing `🤖 Generated with` attribution block (what Claude Code's PR
+descriptions end with), and is appended to the end when there is none — to put
+it somewhere else (e.g. above a custom footer), add the two marker lines there
+first:
 
 ```markdown
 <!-- ui-review:start -->
