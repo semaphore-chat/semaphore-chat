@@ -71,6 +71,14 @@ describe('NotificationsService', () => {
       'subscriber-2',
     ]);
     channelAccessService.isVisibleToWholeCommunity.mockResolvedValue(false);
+    // List access: member of community c1 who can view ch1, and in DM group dm1
+    mockDatabase.membership.findMany.mockResolvedValue([
+      { communityId: 'c1' },
+    ] as never);
+    mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([
+      { groupId: 'dm1' },
+    ] as never);
+    channelAccessService.visibleChannelIds.mockResolvedValue(['ch1']);
     // filterViewers: the candidates that are in the viewer list above
     channelAccessService.filterViewers.mockImplementation(
       async (channelId: string, ids: string[]) => {
@@ -1264,7 +1272,14 @@ describe('NotificationsService', () => {
 
       expect(result).toHaveLength(3);
       expect(mockDatabase.notification.findMany).toHaveBeenCalledWith({
-        where: { userId },
+        where: {
+          userId,
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
         orderBy: { createdAt: 'desc' },
         take: 50,
         skip: 0,
@@ -1336,7 +1351,15 @@ describe('NotificationsService', () => {
       });
 
       expect(mockDatabase.notification.findMany).toHaveBeenCalledWith({
-        where: { userId, read: false },
+        where: {
+          userId,
+          read: false,
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
         orderBy: { createdAt: 'desc' },
         take: 50,
         skip: 0,
@@ -1355,7 +1378,15 @@ describe('NotificationsService', () => {
 
       expect(mockDatabase.notification.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { userId: 'user-1', dismissed: false },
+          where: {
+            userId: 'user-1',
+            dismissed: false,
+            OR: [
+              { channelId: null, directMessageGroupId: null },
+              { channelId: { in: ['ch1'] } },
+              { directMessageGroupId: { in: ['dm1'] } },
+            ],
+          },
         }),
       );
     });
@@ -1369,12 +1400,30 @@ describe('NotificationsService', () => {
         offset: 0,
       });
       expect(mockDatabase.notification.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: { userId: 'user-1' } }),
+        expect.objectContaining({
+          where: {
+            userId: 'user-1',
+            OR: [
+              { channelId: null, directMessageGroupId: null },
+              { channelId: { in: ['ch1'] } },
+              { directMessageGroupId: { in: ['dm1'] } },
+            ],
+          },
+        }),
       );
 
       await service.getUserNotifications('user-1', { limit: 50, offset: 0 });
       expect(mockDatabase.notification.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: { userId: 'user-1' } }),
+        expect.objectContaining({
+          where: {
+            userId: 'user-1',
+            OR: [
+              { channelId: null, directMessageGroupId: null },
+              { channelId: { in: ['ch1'] } },
+              { directMessageGroupId: { in: ['dm1'] } },
+            ],
+          },
+        }),
       );
     });
 
@@ -1419,7 +1468,15 @@ describe('NotificationsService', () => {
 
       expect(total).toBe(137);
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: { userId: 'user-1', read: false },
+        where: {
+          userId: 'user-1',
+          read: false,
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
       });
     });
 
@@ -1433,7 +1490,15 @@ describe('NotificationsService', () => {
       });
 
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: { userId: 'user-1', dismissed: false },
+        where: {
+          userId: 'user-1',
+          dismissed: false,
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
       });
     });
 
@@ -1446,7 +1511,14 @@ describe('NotificationsService', () => {
       });
 
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: { userId: 'user-1' },
+        where: {
+          userId: 'user-1',
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
       });
     });
 
@@ -1460,7 +1532,14 @@ describe('NotificationsService', () => {
       });
 
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: { userId: 'user-1' },
+        where: {
+          userId: 'user-1',
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
       });
     });
   });
@@ -1474,8 +1553,110 @@ describe('NotificationsService', () => {
 
       expect(result).toBe(5);
       expect(mockDatabase.notification.count).toHaveBeenCalledWith({
-        where: { userId, read: false },
+        where: {
+          userId,
+          read: false,
+          OR: [
+            { channelId: null, directMessageGroupId: null },
+            { channelId: { in: ['ch1'] } },
+            { directMessageGroupId: { in: ['dm1'] } },
+          ],
+        },
       });
+    });
+  });
+
+  describe('the list follows what the reader can still see', () => {
+    const accessOr = (channels: string[], groups: string[]) => ({
+      OR: [
+        { channelId: null, directMessageGroupId: null },
+        { channelId: { in: channels } },
+        { directMessageGroupId: { in: groups } },
+      ],
+    });
+
+    it('lists channel notifications for a member who can view the channel', async () => {
+      mockDatabase.notification.findMany.mockResolvedValue([]);
+      await service.getUserNotifications('user-1', { limit: 50, offset: 0 });
+      expect(channelAccessService.visibleChannelIds).toHaveBeenCalledWith(
+        'user-1',
+        ['c1'],
+      );
+      expect(mockDatabase.notification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 'user-1', ...accessOr(['ch1'], ['dm1']) },
+        }),
+      );
+    });
+
+    it('matches no channel once the user is out of every community', async () => {
+      mockDatabase.membership.findMany.mockResolvedValue([]);
+      mockDatabase.notification.findMany.mockResolvedValue([]);
+      await service.getUserNotifications('user-1', { limit: 50, offset: 0 });
+      expect(channelAccessService.visibleChannelIds).not.toHaveBeenCalled();
+      expect(mockDatabase.notification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 'user-1', ...accessOr([], ['dm1']) },
+        }),
+      );
+    });
+
+    it('matches no channel the user lost access to (private channel removal)', async () => {
+      channelAccessService.visibleChannelIds.mockResolvedValue([]);
+      mockDatabase.notification.findMany.mockResolvedValue([]);
+      await service.getUserNotifications('user-1', { limit: 50, offset: 0 });
+      expect(mockDatabase.notification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 'user-1', ...accessOr([], ['dm1']) },
+        }),
+      );
+    });
+
+    it('keeps DM notifications for DM group members only', async () => {
+      mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([
+        { groupId: 'dm1' },
+        { groupId: 'dm2' },
+      ] as never);
+      mockDatabase.notification.findMany.mockResolvedValue([]);
+      await service.getUserNotifications('user-1', { limit: 50, offset: 0 });
+      expect(mockDatabase.notification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 'user-1', ...accessOr(['ch1'], ['dm1', 'dm2']) },
+        }),
+      );
+    });
+
+    it('applies the same filter to the list, the total and the unread count', async () => {
+      mockDatabase.notification.findMany.mockResolvedValue([]);
+      mockDatabase.notification.count.mockResolvedValue(0);
+      await service.getUserNotifications('user-1', {
+        unreadOnly: true,
+        limit: 50,
+        offset: 0,
+      });
+      await service.countUserNotifications('user-1', { unreadOnly: true });
+      await service.getUnreadCount('user-1');
+      const listWhere =
+        mockDatabase.notification.findMany.mock.calls[0][0]?.where;
+      const [totalCall, unreadCall] =
+        mockDatabase.notification.count.mock.calls;
+      expect(totalCall[0]?.where).toEqual(listWhere);
+      expect(unreadCall[0]?.where).toEqual(listWhere);
+    });
+
+    it('does not mark a notification the user can no longer see', async () => {
+      mockDatabase.notification.findFirst.mockResolvedValue(null);
+      await expect(service.markAsRead('notif-1', 'user-1')).rejects.toThrow(
+        'Notification not found',
+      );
+      expect(mockDatabase.notification.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'notif-1',
+          userId: 'user-1',
+          ...accessOr(['ch1'], ['dm1']),
+        },
+      });
+      expect(mockDatabase.notification.update).not.toHaveBeenCalled();
     });
   });
 

@@ -808,10 +808,12 @@ export class NotificationsService {
   }
 
   /**
-   * Filter shared by a notifications page and its total count, so the two
-   * can never drift apart.
+   * Filter shared by a notifications page, its total count and the unread
+   * count, so they can never drift apart. Only notifications the reader can
+   * still see: channels they can view now (ChannelAccessService), DM groups
+   * they belong to, and rows tied to neither.
    */
-  private notificationFilter(
+  private async notificationFilter(
     userId: string,
     unreadOnly?: boolean,
     includeDismissed = true,
@@ -820,6 +822,36 @@ export class NotificationsService {
       userId,
       ...(unreadOnly && { read: false }),
       ...(!includeDismissed && { dismissed: false }),
+      ...(await this.accessFilter(userId)),
+    };
+  }
+
+  /** Where-clause fragment limiting notifications to what the user can see. */
+  private async accessFilter(userId: string) {
+    const [memberships, dmMemberships] = await Promise.all([
+      this.databaseService.membership.findMany({
+        where: { userId },
+        select: { communityId: true },
+      }),
+      this.databaseService.directMessageGroupMember.findMany({
+        where: { userId },
+        select: { groupId: true },
+      }),
+    ]);
+    const communityIds = (memberships ?? []).map((m) => m.communityId);
+    const visibleChannelIds = communityIds.length
+      ? await this.channelAccessService.visibleChannelIds(userId, communityIds)
+      : [];
+    return {
+      OR: [
+        { channelId: null, directMessageGroupId: null },
+        { channelId: { in: visibleChannelIds } },
+        {
+          directMessageGroupId: {
+            in: (dmMemberships ?? []).map((m) => m.groupId),
+          },
+        },
+      ],
     };
   }
 
@@ -839,7 +871,11 @@ export class NotificationsService {
     const cappedLimit = clampLimit(limit, 100);
 
     const notifications = await this.databaseService.notification.findMany({
-      where: this.notificationFilter(userId, unreadOnly, includeDismissed),
+      where: await this.notificationFilter(
+        userId,
+        unreadOnly,
+        includeDismissed,
+      ),
       orderBy: { createdAt: 'desc' },
       take: cappedLimit,
       skip: offset,
@@ -907,7 +943,7 @@ export class NotificationsService {
     query: NotificationQueryDto,
   ): Promise<number> {
     return this.databaseService.notification.count({
-      where: this.notificationFilter(
+      where: await this.notificationFilter(
         userId,
         query.unreadOnly,
         query.includeDismissed ?? true,
@@ -920,10 +956,7 @@ export class NotificationsService {
    */
   async getUnreadCount(userId: string): Promise<number> {
     return this.databaseService.notification.count({
-      where: {
-        userId,
-        read: false,
-      },
+      where: await this.notificationFilter(userId, true),
     });
   }
 
@@ -936,7 +969,11 @@ export class NotificationsService {
   ): Promise<Notification> {
     // Verify notification belongs to user
     const notification = await this.databaseService.notification.findFirst({
-      where: { id: notificationId, userId },
+      where: {
+        id: notificationId,
+        userId,
+        ...(await this.accessFilter(userId)),
+      },
     });
 
     if (!notification) {
