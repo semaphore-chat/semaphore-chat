@@ -1,5 +1,9 @@
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
+import {
+  MAX_MESSAGE_SPANS,
+  SPECIAL_MENTION_KINDS,
+} from '@semaphore-chat/shared';
 import { CreateMessageDto } from './create-message.dto';
 
 describe('CreateMessageDto', () => {
@@ -145,5 +149,73 @@ describe('CreateMessageDto', () => {
     const errors = await validate(dto);
     const spanErrors = errors.filter((e) => e.property === 'spans');
     expect(spanErrors).toHaveLength(0);
+  });
+
+  it('should accept the known special mention kinds', async () => {
+    for (const specialKind of SPECIAL_MENTION_KINDS) {
+      const dto = createDto({
+        channelId: validUUID,
+        spans: [
+          { type: 'SPECIAL_MENTION', specialKind, text: `@${specialKind}` },
+        ] as any,
+        attachments: [],
+      });
+
+      const errors = await validate(dto);
+      expect(errors.filter((e) => e.property === 'spans')).toHaveLength(0);
+    }
+  });
+
+  it('should reject an unknown special kind', async () => {
+    const dto = createDto({
+      channelId: validUUID,
+      spans: [
+        {
+          type: 'SPECIAL_MENTION',
+          specialKind: 'A'.repeat(900000),
+          text: 'x',
+        },
+      ] as any,
+      attachments: [],
+    });
+
+    const errors = await validate(dto);
+    const spanErrors = errors.filter((e) => e.property === 'spans');
+    expect(spanErrors).toHaveLength(1);
+    // Nested validation reports the array index, then the span's field.
+    expect(spanErrors[0].children?.[0]?.children?.[0]?.property).toBe(
+      'specialKind',
+    );
+  });
+
+  it('should refuse more than MAX_MESSAGE_SPANS spans', async () => {
+    const spans = Array.from({ length: MAX_MESSAGE_SPANS + 1 }, () => ({
+      type: 'PLAINTEXT',
+      text: 'x',
+    }));
+    const dto = createDto({
+      channelId: validUUID,
+      spans: spans as any,
+      attachments: [],
+    });
+
+    const errors = await validate(dto);
+    expect(errors.filter((e) => e.property === 'spans')).toHaveLength(1);
+    expect(MAX_MESSAGE_SPANS).toBe(1000);
+  });
+
+  it('should accept MAX_MESSAGE_SPANS spans', async () => {
+    const spans = Array.from({ length: MAX_MESSAGE_SPANS }, () => ({
+      type: 'PLAINTEXT',
+      text: 'x',
+    }));
+    const dto = createDto({
+      channelId: validUUID,
+      spans: spans as any,
+      attachments: [],
+    });
+
+    const errors = await validate(dto);
+    expect(errors.filter((e) => e.property === 'spans')).toHaveLength(0);
   });
 });

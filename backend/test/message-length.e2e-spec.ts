@@ -22,12 +22,13 @@ describe('Message length (e2e)', () => {
       aliasId: null,
     },
   ];
-  const send = (text: string) =>
+  const sendSpans = (bodySpans: unknown[]) =>
     f
       .http()
       .post('/api/messages')
       .set('Authorization', f.bearer('member'))
-      .send({ channelId, spans: spans(text), attachments: [] });
+      .send({ channelId, spans: bodySpans, attachments: [] });
+  const send = (text: string) => sendSpans(spans(text));
 
   beforeAll(async () => {
     f = await authzFixture('msglen', names);
@@ -55,6 +56,23 @@ describe('Message length (e2e)', () => {
 
     expect(res.body).toMatchObject({
       statusCode: 400,
+      message: `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`,
+      errorCode: ErrorCode.MESSAGE_TOO_LONG,
+    });
+  });
+
+  it('counts a hand-made special mention as the text readers see', async () => {
+    // 801 @channel mentions draw 6408 characters. Counting each span's stored
+    // text ('x') would have let this through as 801 characters.
+    const res = await sendSpans(
+      Array.from({ length: 801 }, () => ({
+        type: 'SPECIAL_MENTION',
+        text: 'x',
+        specialKind: 'channel',
+      })),
+    ).expect(400);
+
+    expect(res.body).toMatchObject({
       message: `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`,
       errorCode: ErrorCode.MESSAGE_TOO_LONG,
     });

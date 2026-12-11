@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  CHANNEL_MENTION_TEXT,
   ErrorCode,
   MAX_MESSAGE_LENGTH,
   messageText,
@@ -46,6 +47,23 @@ describe('message length', () => {
         ]),
       ).toBe('@1234@here');
     });
+
+    it('counts a special mention by its kind, not its stored text', () => {
+      // Clients draw `@here`; the sender's span text (`@here` normally, any
+      // string in a hand-crafted payload) is not the mention.
+      expect(
+        messageText([
+          { type: 'SPECIAL_MENTION', text: 'x', specialKind: 'here' },
+        ]),
+      ).toBe('@here');
+    });
+
+    it('counts a channel mention as the 16 characters readers draw', () => {
+      expect(messageText([{ type: 'CHANNEL_MENTION', channelId: 'c' }])).toBe(
+        CHANNEL_MENTION_TEXT,
+      );
+      expect(Array.from(CHANNEL_MENTION_TEXT)).toHaveLength(16);
+    });
   });
 
   describe('assertMessageLength', () => {
@@ -71,6 +89,32 @@ describe('message length', () => {
       expect(MESSAGE_TOO_LONG_MESSAGE).toBe(
         `Message is too long (max ${MAX_MESSAGE_LENGTH} characters)`,
       );
+    });
+
+    it('counts a hand-made special mention by its whole kind', () => {
+      // No valid kind is long, but a span that skipped validation must not
+      // count as 1 while readers draw all of it.
+      expect(() =>
+        assertMessageLength([
+          {
+            type: 'SPECIAL_MENTION',
+            specialKind: 'a'.repeat(MAX_MESSAGE_LENGTH + 1),
+          },
+        ]),
+      ).toThrow(BadRequestException);
+    });
+
+    it('counts a special mention text that a client draws in its place', () => {
+      // The native app draws a non-empty span text for a special mention.
+      expect(() =>
+        assertMessageLength([
+          {
+            type: 'SPECIAL_MENTION',
+            text: 'a'.repeat(MAX_MESSAGE_LENGTH + 1),
+            specialKind: 'here',
+          },
+        ]),
+      ).toThrow(BadRequestException);
     });
 
     it('counts 4000 emoji as the maximum, not 8000', () => {
