@@ -51,6 +51,8 @@ use std::time::{Duration, Instant};
 
 /// How long a share may take to reach its rate.
 const RAMP: Duration = Duration::from_secs(15);
+/// How many 1 s samples in a row the reconnect test wants above 8 Mbps.
+const HELD_SAMPLES: u32 = 3;
 
 macro_rules! server {
     () => {{
@@ -436,9 +438,10 @@ async fn estimate(room: &Room) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Waits up to [`RAMP`] for the estimate to pass 8 Mbps.
+/// Waits up to [`RAMP`] for the estimate to stay above 8 Mbps for [`HELD_SAMPLES`] samples.
 async fn ramps(room: &Room, what: &str) {
     let started = Instant::now();
+    let mut above = 0;
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let estimate = estimate(room).await;
@@ -447,12 +450,17 @@ async fn ramps(room: &Room, what: &str) {
             started.elapsed().as_secs_f64(),
             mbps(estimate)
         );
-        if estimate > 8_000_000.0 {
+        // Several samples in a row, not one: a new connection starts from the SDK's
+        // x-google-start-bitrate hint (0.9x the layers' sum, ~20 Mbps here) until the first probe
+        // result replaces it, so one early sample can pass without a cap on the connection.
+        above = if estimate > 8_000_000.0 { above + 1 } else { 0 };
+        if above >= HELD_SAMPLES {
             return;
         }
         assert!(
             started.elapsed() < RAMP,
-            "{what}: the estimate never passed 8 Mbps within {RAMP:?}"
+            "{what}: the estimate never stayed above 8 Mbps for {HELD_SAMPLES} samples in a row \
+             within {RAMP:?}"
         );
     }
 }

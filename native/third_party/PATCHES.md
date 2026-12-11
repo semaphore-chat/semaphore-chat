@@ -75,9 +75,12 @@ engine sets 100 Mbps (`publish::PUBLISHER_MAX_BITRATE_BPS`).
 | `src/room/mod.rs`, `src/rtc_engine/mod.rs` | `RoomOptions::publisher_max_bitrate_bps`, carried in `EngineOptions` | The API |
 | `src/rtc_engine/rtc_session.rs` | `apply_publisher_max_bitrate` on the publisher connection in `connect`, logged; a failure is a warning, not fatal | Without a maximum on the connection (no `SetBitrate`, no `b=AS`, no `x-google-max-bitrate`), libwebrtc's probe controller never probes above `kDefaultMaxProbingBitrate`, 5 Mbps. A sender whose encoders undershoot their targets then keeps an estimate of 1.5x what it sends (`AimdRateControl`'s throughput limit), and a 3440x1440@60 share's top layer stayed near 2 Mbps ([#1156](https://github.com/semaphore-chat/semaphore-chat/issues/1156)). With a maximum, probes go up to twice the published encodings' total (libwebrtc's own cap), and screen-share ALR probing works |
 
-`tests/share_bitrate.rs` in `semaphore-media-livekit` (run by `proof/test-video.sh`) checks it
-through a real SFU: an NVENC 3440x1440@60 share's top layer passes 10 Mbps within 15 s, a 1080p60
-share's estimate passes 8 Mbps, and the cap comes back after a full reconnect.
+`tests/share_bitrate.rs` in `semaphore-media-livekit` checks it through a real SFU: a 1080p60
+share's estimate passes 8 Mbps, and the cap comes back after a full reconnect (estimate above 8 Mbps
+for 3 samples in a row; with the cap on the first connection only, it stays at 5.6-6.1 Mbps and the
+test fails). `proof/test-share-bitrate.sh` runs those two with OpenH264, also in PR CI; on a rebase
+that loses the `rtc_session.rs` hunk, they fail. `proof/test-video.sh` with `NVENC=1` adds an NVENC
+3440x1440@60 share whose top layer passes 10 Mbps within 15 s.
 
 `tests/backup_codec.rs` in `semaphore-media-livekit` (run by `proof/test-backup-codec.sh`, with the
 pinned OpenH264, and in PR CI after Verify) publishes an H.264 share with a VP8 backup through a

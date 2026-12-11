@@ -17,7 +17,7 @@ use livekit::webrtc::stats::{
 };
 use semaphore_core::model::{MediaDiagnostics, SendingVideo};
 use std::collections::{BTreeSet, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Byte totals at a moment, for the next call's bitrates.
 #[derive(Debug, Clone, Copy)]
@@ -147,7 +147,9 @@ fn quality_name(reason: QualityLimitationReason) -> &'static str {
     }
 }
 
-/// `type address:port protocol` of a candidate, `?` when the stats lack it.
+/// `type protocol` of a candidate (`srflx udp`), `?` when the stats lack it. Never its address or
+/// port: voice.log is a log users attach to reports, and a srflx candidate's address is their
+/// public IP.
 fn candidate_text(stats: &[RtcStats], id: &str) -> String {
     stats
         .iter()
@@ -160,17 +162,85 @@ fn candidate_text(stats: &[RtcStats], id: &str) -> String {
                 _ => return None,
             };
             Some(format!(
-                "{} {}:{} {}",
+                "{} {}",
                 candidate.candidate_type.map_or("?", candidate_name),
-                candidate.address,
-                candidate.port,
                 candidate.protocol
             ))
         })
         .unwrap_or_else(|| "?".into())
 }
 
-/// One line for the voice log, every 10 s while a screen share runs: what the bandwidth estimator
+/// A share bitrate sample: the voice-log line, the bytes for the next sample's rates, and what a
+/// change of should be logged at once (the selected pair and each layer's quality limitation).
+#[derive(Debug, Clone)]
+pub(crate) struct ShareBitrate {
+    pub line: String,
+    pub bytes: LayerBytes,
+    pub signature: String,
+}
+
+/// How often the share bitrate line is written: every sample (10 s) for the first minute of a
+/// share, then once a minute, and at once when the pair or a quality limitation changes. A share
+/// that runs all afternoon must not push the join and reconnect events out of voice.log.
+pub(crate) const SHARE_LINE_FULL_RATE_FOR: Duration = Duration::from_secs(60);
+pub(crate) const SHARE_LINE_EVERY_AFTER: Duration = Duration::from_secs(60);
+
+/// Whether this sample's line is written: `since_start` since the share's first sample,
+/// `since_logged` since the last line written (`None`: none yet), `changed` when the signature
+/// differs from the last line's.
+pub(crate) fn share_line_due(
+    since_start: Duration,
+    since_logged: Option<Duration>,
+    changed: bool,
+) -> bool {
+    let Some(since_logged) = since_logged else {
+        return true;
+    };
+    // The pump ticks every 10 s and a tick can come a little early: 5 s of slack.
+    changed
+        || since_start < SHARE_LINE_FULL_RATE_FOR
+        || since_logged + Duration::from_secs(5) >= SHARE_LINE_EVERY_AFTER
+}
+
+/// The share bitrate line's state between samples: when the share's first sample came, the last
+/// line written and its signature, and the bytes for the next sample's rates.
+#[derive(Debug, Default)]
+pub(crate) struct ShareBitrateLog {
+    started: Option<Instant>,
+    logged: Option<(Instant, String)>,
+    bytes: Option<LayerBytes>,
+}
+
+impl ShareBitrateLog {
+    /// Takes one sample (every 10 s while a share runs) and returns the line when it is due
+    /// ([`share_line_due`]). Rates are always over the last sample, whether it was logged or not.
+    pub(crate) fn sample(
+        &mut self,
+        share: &[RtcStats],
+        publisher: &[RtcStats],
+        now: Instant,
+    ) -> Option<String> {
+        let sample = share_bitrate_line(share, publisher, self.bytes.as_ref(), now);
+        self.bytes = Some(sample.bytes);
+        let started = *self.started.get_or_insert(now);
+        let due = share_line_due(
+            now.saturating_duration_since(started),
+            self.logged
+                .as_ref()
+                .map(|(at, _)| now.saturating_duration_since(*at)),
+            self.logged
+                .as_ref()
+                .is_some_and(|(_, signature)| *signature != sample.signature),
+        );
+        if !due {
+            return None;
+        }
+        self.logged = Some((now, sample.signature));
+        Some(sample.line)
+    }
+}
+
+/// One line for the voice log while a screen share runs (see [`share_line_due`]): what the bandwidth estimator
 /// allows (`availableOutgoingBitrate` of the publisher's selected pair), each layer's target and
 /// actual send rate and quality limitation, and the selected pair with how often it changed.
 /// `share` is the share's sender stats, `publisher` the publisher connection's. Actual rates come
@@ -180,7 +250,7 @@ pub(crate) fn share_bitrate_line(
     publisher: &[RtcStats],
     previous: Option<&LayerBytes>,
     now: Instant,
-) -> (String, LayerBytes) {
+) -> ShareBitrate {
     let pair = selected_pair(publisher);
     let mut line = format!(
         "screen share: bwe avail={}",
@@ -198,6 +268,7 @@ pub(crate) fn share_bitrate_line(
     // Top layer first: the one replay and most viewers use.
     layers.sort_by_key(|outbound| std::cmp::Reverse(outbound.outbound.frame_width));
     let mut bytes = HashMap::new();
+    let mut signature = pair.map_or("?".into(), |pair| pair.rtc.id.clone());
     for outbound in layers {
         let sent = outbound.sent.bytes_sent;
         bytes.insert(outbound.rtc.id.clone(), sent);
@@ -209,6 +280,11 @@ pub(crate) fn share_bitrate_line(
             })
             .map_or("?".into(), mbps);
         let o = &outbound.outbound;
+        signature.push_str(&format!(
+            " {}:{}",
+            o.rid,
+            quality_name(o.quality_limitation_reason)
+        ));
         line.push_str(&format!(
             " | {} {}x{}@{:.0} tgt={} act={actual} ql={}",
             if o.rid.is_empty() { "-" } else { &o.rid },
@@ -238,7 +314,11 @@ pub(crate) fn share_bitrate_line(
         }
         None => line.push_str(" | pair ?"),
     }
-    (line, LayerBytes { at: now, bytes })
+    ShareBitrate {
+        line,
+        bytes: LayerBytes { at: now, bytes },
+        signature,
+    }
 }
 
 pub(crate) fn summarize(
@@ -581,7 +661,8 @@ mod tests {
             layer("O-f", "f", 3440, 17_300_000.0, 1_000),
             layer("O-h", "h", 1720, 2_912_000.0, 1_000),
         ];
-        let (line, bytes) = share_bitrate_line(&first, &publisher_path(), None, start);
+        let ShareBitrate { line, bytes, .. } =
+            share_bitrate_line(&first, &publisher_path(), None, start);
         // Top layer first; no actual rate before a second sample.
         assert_eq!(
             line,
@@ -589,7 +670,7 @@ mod tests {
              | f 3440x1935@60 tgt=17.3M act=? ql=none \
              | h 1720x967@60 tgt=2.9M act=? ql=none \
              | q 860x483@60 tgt=0.7M act=? ql=none \
-             | pair host 192.168.1.10:51000 udp -> host 192.168.1.2:7882 udp changes=2"
+             | pair host udp -> host udp changes=2"
         );
 
         // Ten seconds on: 21.625 MB more on the top layer is 17.3 Mbps.
@@ -602,7 +683,7 @@ mod tests {
         if let RtcStats::OutboundRtp(top) = &mut second[0] {
             top.outbound.quality_limitation_reason = QualityLimitationReason::Bandwidth;
         }
-        let (line, _) = share_bitrate_line(&second, &publisher_path(), Some(&bytes), later);
+        let line = share_bitrate_line(&second, &publisher_path(), Some(&bytes), later).line;
         assert!(
             line.contains("| f 3440x1935@60 tgt=17.3M act=17.3M ql=bandwidth |"),
             "{line}"
@@ -620,8 +701,78 @@ mod tests {
 
     #[test]
     fn the_share_bitrate_line_says_when_there_is_no_path_or_layer() {
-        let (line, bytes) = share_bitrate_line(&[], &[], None, Instant::now());
-        assert_eq!(line, "screen share: bwe avail=? | pair ?");
-        assert!(bytes.bytes.is_empty());
+        let sample = share_bitrate_line(&[], &[], None, Instant::now());
+        assert_eq!(sample.line, "screen share: bwe avail=? | pair ?");
+        assert!(sample.bytes.bytes.is_empty());
+    }
+
+    #[test]
+    fn the_share_bitrate_line_never_has_an_address_or_a_port() {
+        // voice.log gets attached to bug reports, and a srflx candidate's address is the user's
+        // public IP: the pair is named by candidate type and protocol only.
+        let share = vec![layer("O-f", "f", 1920, 8_000_000.0, 1_000)];
+        let line = share_bitrate_line(&share, &publisher_path(), None, Instant::now()).line;
+        for address in ["192.168.1.10", "192.168.1.2", "51000", "7882", "192.168."] {
+            assert!(!line.contains(address), "{address} in {line}");
+        }
+        assert!(
+            line.ends_with("| pair host udp -> host udp changes=2"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn the_share_line_is_due_every_sample_for_a_minute_then_every_minute_or_on_a_change() {
+        let s = Duration::from_secs;
+        // The first sample is always written.
+        assert!(share_line_due(s(0), None, false));
+        // Every 10 s sample in the first minute.
+        assert!(share_line_due(s(10), Some(s(10)), false));
+        assert!(share_line_due(s(50), Some(s(10)), false));
+        // After that, once a minute (a tick a little early still counts).
+        assert!(!share_line_due(s(70), Some(s(10)), false));
+        assert!(!share_line_due(s(110), Some(s(50)), false));
+        assert!(share_line_due(s(120), Some(s(60)), false));
+        assert!(share_line_due(s(119), Some(s(59)), false));
+        // A change of pair or quality limitation is written at once.
+        assert!(share_line_due(s(80), Some(s(10)), true));
+    }
+
+    #[test]
+    fn the_share_log_writes_a_changed_pair_or_limitation_at_once_and_otherwise_once_a_minute() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let share = |reason| {
+            let mut stats = vec![layer("O-f", "f", 1920, 8_000_000.0, 1_000)];
+            if let RtcStats::OutboundRtp(top) = &mut stats[0] {
+                top.outbound.quality_limitation_reason = reason;
+            }
+            stats
+        };
+        let none = share(QualityLimitationReason::None);
+        let mut log = ShareBitrateLog::default();
+        let written: Vec<u64> = (0..=13)
+            .map(|tick| tick * 10)
+            .filter(|&secs| log.sample(&none, &publisher_path(), at(secs)).is_some())
+            .collect();
+        // Every sample in the first minute, then a minute after the last line.
+        assert_eq!(written, vec![0, 10, 20, 30, 40, 50, 110]);
+
+        // A quality limitation appears at 140 s: written at once, and again when it goes.
+        let bandwidth = share(QualityLimitationReason::Bandwidth);
+        let line = log.sample(&bandwidth, &publisher_path(), at(140));
+        assert!(line.is_some_and(|line| line.contains("ql=bandwidth")));
+        assert!(log.sample(&bandwidth, &publisher_path(), at(150)).is_none());
+        assert!(log.sample(&none, &publisher_path(), at(160)).is_some());
+
+        // The selected pair changes: written at once.
+        let mut other_path = publisher_path();
+        for stat in &mut other_path {
+            if let RtcStats::Transport(transport) = stat {
+                transport.transport.selected_candidate_pair_id = "CP-gone".into();
+            }
+        }
+        assert!(log.sample(&none, &other_path, at(170)).is_some());
+        assert!(log.sample(&none, &other_path, at(180)).is_none());
     }
 }

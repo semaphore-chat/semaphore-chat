@@ -511,8 +511,8 @@ struct Inner {
     /// The codec the 10 s outbound line last found the sender using while an H.264 screen
     /// share asked for H.264: the error is reported once per change, not every 10 s.
     screen_codec_mismatch: Mutex<Option<String>>,
-    /// Each share layer's bytes at the last 10 s bitrate line, for the next line's actual rates.
-    share_layer_bytes: Mutex<Option<diagnostics::LayerBytes>>,
+    /// The share bitrate line's state (rates and how often it is written). Reset per share.
+    share_bitrate_log: Mutex<diagnostics::ShareBitrateLog>,
     /// What the running screen share actually sends, as the codec choice and the first frame's
     /// top layer decided it, then as the outbound stats see it. `None` without a share.
     screen_codec: Mutex<Option<ScreenShareCodec>>,
@@ -718,7 +718,7 @@ impl LiveKitEngine {
                 allocator_trims: AtomicU64::new(0),
                 pc_had_h264: AtomicBool::new(false),
                 screen_codec_mismatch: Mutex::new(None),
-                share_layer_bytes: Mutex::new(None),
+                share_bitrate_log: Mutex::default(),
                 screen_codec: Mutex::new(None),
             }),
         }
@@ -3183,17 +3183,17 @@ impl Inner {
                 layers.join("; ")
             );
         }
-        // The estimate, each layer's target and actual rate and the path, compactly (#1156).
+        // The estimate, each layer's target and actual rate and the path, compactly (#1156):
+        // every 10 s for the share's first minute, then once a minute or on a change.
         if let Ok(room_stats) = room.get_stats().await {
-            let mut previous = lock(&self.share_layer_bytes);
-            let (line, bytes) = diagnostics::share_bitrate_line(
+            let line = lock(&self.share_bitrate_log).sample(
                 &stats,
                 &room_stats.publisher_stats,
-                previous.as_ref(),
                 Instant::now(),
             );
-            *previous = Some(bytes);
-            log::info!(target: "voice", "{line}");
+            if let Some(line) = line {
+                log::info!(target: "voice", "{line}");
+            }
         }
         // The check at the share's start can be too early: libwebrtc switches to
         // the next codec in the list (our VP8 backup) when the H.264 encoder
@@ -3422,7 +3422,7 @@ impl Inner {
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
         *lock(&self.screen_codec_mismatch) = None;
-        *lock(&self.share_layer_bytes) = None;
+        *lock(&self.share_bitrate_log) = diagnostics::ShareBitrateLog::default();
         *lock(&self.screen_codec) = None;
         self.stop_video(TrackSource::Screenshare).await;
     }
