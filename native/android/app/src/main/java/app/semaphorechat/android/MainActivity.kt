@@ -98,6 +98,9 @@ import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInScreen
+import app.semaphorechat.android.screens.RegisterScreen
+import app.semaphorechat.android.screens.ForgotPasswordScreen
+import app.semaphorechat.android.screens.ResetPasswordScreen
 import app.semaphorechat.android.screens.UpdateBanner
 import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateState
@@ -396,7 +399,49 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onPasswordChange = model::onPasswordChange,
                         onSignIn = model::signIn,
                         onChangeServer = model::changeServer,
-                        onOpenWeb = openWeb,
+                        onForgot = model::openForgot,
+                        onRegister = model::openRegister,
+                    )
+                }
+            }
+            Route.Register -> {
+                val state by model.auth.register.collectOnMain()
+                state?.let {
+                    RegisterScreen(
+                        it,
+                        onUsernameChange = model.auth::onUsernameChange,
+                        onEmailChange = model.auth::onEmailChange,
+                        onPasswordChange = model.auth::onRegisterPasswordChange,
+                        onInviteCodeChange = model.auth::onInviteCodeChange,
+                        onSubmit = model.auth::submitRegister,
+                        onBack = model::backToSignIn,
+                    )
+                }
+            }
+            Route.ForgotPassword -> {
+                val state by model.auth.forgot.collectOnMain()
+                state?.let {
+                    ForgotPasswordScreen(
+                        it,
+                        onEmailChange = model.auth::onForgotEmailChange,
+                        onSend = model.auth::sendReset,
+                        onHaveLink = model.auth::haveLink,
+                        onResetLinkChange = model.auth::onResetLinkChange,
+                        onOpenLink = model.auth::openResetLink,
+                        onBack = model::backToSignIn,
+                    )
+                }
+            }
+            Route.ResetPassword -> {
+                val state by model.auth.reset.collectOnMain()
+                state?.let {
+                    ResetPasswordScreen(
+                        it,
+                        onPasswordChange = model.auth::onResetPasswordChange,
+                        onConfirmChange = model.auth::onResetConfirmChange,
+                        onSubmit = model.auth::submitReset,
+                        onRequestNew = model.auth::requestNewLink,
+                        onSignIn = model::backToSignIn,
                     )
                 }
             }

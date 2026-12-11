@@ -40,9 +40,9 @@ data class ServerSummary(
     val url: String,
     /** The instance's name, if it has one. */
     val name: String?,
-    /** Registration isn't closed: "Create an account" goes to the web. */
+    /** Registration isn't closed: sign-in offers "Create an account". */
     val canRegister: Boolean,
-    /** The server sends reset mails: "Forgot password?" goes to the web. */
+    /** The server sends reset mails: sign-in offers "Forgot your password?". */
     val passwordReset: Boolean,
 ) {
     /** Plain `http://`: passwords and messages cross the network readable. */

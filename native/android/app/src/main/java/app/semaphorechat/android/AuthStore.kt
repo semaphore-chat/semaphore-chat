@@ -1,0 +1,305 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.ForgotState
+import app.semaphorechat.android.screens.ForgotText
+import app.semaphorechat.android.screens.Navigator
+import app.semaphorechat.android.screens.RegisterField
+import app.semaphorechat.android.screens.RegisterState
+import app.semaphorechat.android.screens.RegisterText
+import app.semaphorechat.android.screens.Registration
+import app.semaphorechat.android.screens.ResetState
+import app.semaphorechat.android.screens.ResetText
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.ServerSummary
+import app.semaphorechat.android.screens.errorText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.RegisterForm
+import uniffi.semaphore.RegisterRequirements
+import uniffi.semaphore.RegistrationMode
+import uniffi.semaphore.ResetLink
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionState
+import uniffi.semaphore.RegisterField as CoreRegisterField
+
+/** What the signed-out account screens ask of core; the JVM test fakes it. */
+interface AuthBackend {
+    /** The probed server's registration mode. */
+    fun registerRequirements(): RegisterRequirements
+
+    /** Creates the account and signs in with it. A sign-in that fails after is the returned text. */
+    suspend fun register(form: RegisterForm): String?
+
+    suspend fun forgotPassword(email: String)
+
+    suspend fun resetPassword(token: String, newPassword: String)
+}
+
+/** [AuthBackend] over the exported core. */
+class CoreAuth(private val core: SemaphoreCoreInterface) : AuthBackend {
+    override fun registerRequirements(): RegisterRequirements = core.registerRequirements()
+
+    override suspend fun register(form: RegisterForm): String? {
+        core.register(form)
+        return (core.session() as? SessionState.SignInFailed)?.error?.let { errorText(it.code, it.message) }
+    }
+
+    override suspend fun forgotPassword(email: String) = core.forgotPassword(email)
+
+    override suspend fun resetPassword(token: String, newPassword: String) = core.resetPassword(token, newPassword)
+}
+
+/** The rules core keeps for the forms, as plain functions so a test can run without the library. */
+interface AuthRules {
+    fun validateRegister(form: RegisterForm, inviteRequired: Boolean): Map<RegisterField, String>
+    fun resetErrors(password: String, confirm: String): Pair<String?, String?>
+    fun readResetLink(input: String, server: String): ResetLink
+    fun wrongServer(link: String, server: String): String
+    fun target(server: String): String
+
+    /** Core's rules, over UniFFI. */
+    object Core : AuthRules {
+        override fun validateRegister(form: RegisterForm, inviteRequired: Boolean): Map<RegisterField, String> =
+            uniffi.semaphore.validateRegister(form, inviteRequired).associate { it.field.toScreen() to it.message }
+
+        override fun resetErrors(password: String, confirm: String): Pair<String?, String?> {
+            val errors = uniffi.semaphore.validateReset(password, confirm)
+            val passwordError = when {
+                errors.tooShort -> RESET_TOO_SHORT
+                errors.tooLong -> RESET_TOO_LONG
+                else -> null
+            }
+            return passwordError to RESET_MISMATCH.takeIf { errors.mismatch }
+        }
+
+        override fun readResetLink(input: String, server: String): ResetLink = uniffi.semaphore.resetFromInput(input, server)
+
+        override fun wrongServer(link: String, server: String): String = uniffi.semaphore.resetWrongServerMessage(link, server)
+
+        override fun target(server: String): String = uniffi.semaphore.resetTargetLine(server)
+    }
+}
+
+/** Desktop's reset field errors (`semaphore_core::auth_forms`), in the web's words. */
+const val RESET_TOO_SHORT = "Must be at least 8 characters"
+const val RESET_TOO_LONG = "Must be at most 128 characters"
+const val RESET_MISMATCH = "Passwords do not match"
+
+private fun CoreRegisterField.toScreen(): RegisterField = when (this) {
+    CoreRegisterField.USERNAME -> RegisterField.Username
+    CoreRegisterField.EMAIL -> RegisterField.Email
+    CoreRegisterField.PASSWORD -> RegisterField.Password
+    CoreRegisterField.INVITE_CODE -> RegisterField.InviteCode
+}
+
+private fun RegistrationMode.toScreen(): Registration = when (this) {
+    RegistrationMode.OPEN -> Registration.Open
+    RegistrationMode.INVITE_ONLY -> Registration.InviteOnly
+    RegistrationMode.CLOSED -> Registration.Closed
+}
+
+/** A failed call's line: core's (the server's words), else [fallback]. */
+private fun failureText(failure: CoreException, fallback: String): String =
+    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
+
+/**
+ * The signed-out account screens over sign-in: Create an account, Forgot password and Reset
+ * password. Registering signs in, and the session takes the app on from there (AppModel).
+ */
+class AuthStore(
+    private val backend: AuthBackend,
+    private val scope: CoroutineScope,
+    private val navigator: Navigator,
+    private val rules: AuthRules = AuthRules.Core,
+) {
+    private val registerState = MutableStateFlow<RegisterState?>(null)
+    private val forgotState = MutableStateFlow<ForgotState?>(null)
+    private val resetState = MutableStateFlow<ResetState?>(null)
+
+    val register: StateFlow<RegisterState?> = registerState
+    val forgot: StateFlow<ForgotState?> = forgotState
+    val reset: StateFlow<ResetState?> = resetState
+
+    /** Register was pressed once: the field errors follow the typing from then on. */
+    private var attempted = false
+
+    /** The token the reset screen redeems; never shown. */
+    private var token: String? = null
+
+    /** Signed in, or another server: the forms are for nobody now. */
+    fun clear() {
+        registerState.value = null
+        forgotState.value = null
+        resetState.value = null
+        attempted = false
+        token = null
+    }
+
+    // ----- register --------------------------------------------------------------------------
+
+    fun openRegister(server: ServerSummary) {
+        attempted = false
+        registerState.value = RegisterState(server, backend.registerRequirements().mode.toScreen())
+        navigator.push(Route.Register)
+    }
+
+    fun onUsernameChange(value: String) = editRegister { it.copy(username = value) }
+    fun onEmailChange(value: String) = editRegister { it.copy(email = value) }
+    fun onRegisterPasswordChange(value: String) = editRegister { it.copy(password = value) }
+    fun onInviteCodeChange(value: String) = editRegister { it.copy(inviteCode = value) }
+
+    private fun editRegister(change: (RegisterState) -> RegisterState) = registerState.update { state ->
+        state ?: return@update null
+        val next = change(state).copy(error = null)
+        if (attempted) next.copy(fieldErrors = fieldErrors(next)) else next
+    }
+
+    private fun RegisterState.form() = RegisterForm(
+        username = username,
+        password = password,
+        email = email.trim().takeIf { it.isNotEmpty() },
+        inviteCode = inviteCode,
+    )
+
+    private fun fieldErrors(state: RegisterState) =
+        rules.validateRegister(state.form(), state.registration == Registration.InviteOnly)
+
+    fun submitRegister() {
+        val state = registerState.value ?: return
+        if (state.busy || state.registration == Registration.Closed) return
+        attempted = true
+        val errors = fieldErrors(state)
+        if (errors.isNotEmpty()) {
+            registerState.value = state.copy(fieldErrors = errors, error = null)
+            return
+        }
+        registerState.value = state.copy(fieldErrors = emptyMap(), busy = true, error = null)
+        scope.launch {
+            val error = try {
+                backend.register(state.form())
+            } catch (failure: CoreException) {
+                failureText(failure, RegisterText.FAILED)
+            }
+            // Success: the session opens the Lounge and clears this form.
+            if (error != null) registerState.update { it?.copy(busy = false, password = "", error = error) }
+        }
+    }
+
+    // ----- forgot ----------------------------------------------------------------------------
+
+    /** Forgot password, with the sign-in field's text when it was an email (Discord does the same). */
+    fun openForgot(server: ServerSummary, typed: String) {
+        val email = typed.trim().takeIf { '@' in it }.orEmpty()
+        forgotState.value = ForgotState(server, email = email)
+        navigator.push(Route.ForgotPassword)
+    }
+
+    fun onForgotEmailChange(value: String) = forgotState.update { it?.copy(email = value, error = null) }
+
+    fun sendReset() {
+        val state = forgotState.value ?: return
+        if (state.busy || state.email.isBlank()) return
+        forgotState.value = state.copy(busy = true, error = null)
+        scope.launch {
+            val error = try {
+                backend.forgotPassword(state.email.trim())
+                null
+            } catch (failure: CoreException) {
+                failureText(failure, ForgotText.FAILED)
+            }
+            forgotState.update {
+                if (error == null) it?.copy(busy = false, sent = true) else it?.copy(busy = false, error = error)
+            }
+        }
+    }
+
+    fun haveLink() = forgotState.update { it?.copy(pasting = true) }
+
+    fun onResetLinkChange(value: String) = forgotState.update { it?.copy(resetLink = value, linkError = null) }
+
+    /** The pasted link or token: the reset screen for this server's, else why not. */
+    fun openResetLink() {
+        val state = forgotState.value ?: return
+        val linkError = when (val read = rules.readResetLink(state.resetLink, state.server.url)) {
+            is ResetLink.Token -> {
+                token = read.token
+                resetState.value = ResetState(state.server, target = rules.target(state.server.url))
+                navigator.push(Route.ResetPassword)
+                null
+            }
+            is ResetLink.WrongServer -> rules.wrongServer(read.link, read.server)
+            ResetLink.NoServer -> ForgotText.NO_SERVER
+            ResetLink.NotALink -> ForgotText.NOT_A_LINK
+        }
+        forgotState.update { it?.copy(linkError = linkError) }
+    }
+
+    // ----- reset -----------------------------------------------------------------------------
+
+    fun onResetPasswordChange(value: String) = editReset { it.copy(password = value) }
+    fun onResetConfirmChange(value: String) = editReset { it.copy(confirm = value) }
+
+    private fun editReset(change: (ResetState) -> ResetState) = resetState.update { state ->
+        state ?: return@update null
+        val next = change(state)
+        val (passwordError, confirmError) = rules.resetErrors(next.password, next.confirm)
+        val length = next.password.length
+        next.copy(
+            passwordError = passwordError,
+            confirmError = confirmError,
+            canSubmit = length in 8..128 && next.password == next.confirm && passwordError == null && !token.isNullOrEmpty(),
+            error = null,
+        )
+    }
+
+    fun submitReset() {
+        val state = resetState.value ?: return
+        val token = token ?: return
+        if (!state.canSubmit || state.busy || state.done) return
+        resetState.value = state.copy(busy = true, error = null)
+        scope.launch {
+            val error = try {
+                backend.resetPassword(token, state.password)
+                null
+            } catch (failure: CoreException) {
+                failureText(failure, ResetText.FAILED)
+            }
+            if (error == null) this@AuthStore.token = null
+            resetState.update {
+                if (error == null) {
+                    it?.copy(busy = false, done = true, password = "", confirm = "", canSubmit = false)
+                } else {
+                    it?.copy(busy = false, error = error)
+                }
+            }
+        }
+    }
+
+    /** "Request a new link": back to Forgot password, ready to send again. */
+    fun requestNewLink() {
+        token = null
+        resetState.value = null
+        forgotState.update { it?.copy(sent = false, pasting = false, resetLink = "", linkError = null, error = null) }
+        while (navigator.top != Route.ForgotPassword && navigator.top != Route.SignIn && navigator.pop()) Unit
+    }
+
+    /** Back to sign-in, from any of these screens. */
+    fun backToSignIn() {
+        while (navigator.top != Route.SignIn && navigator.pop()) Unit
+        token = null
+        registerState.value = null
+        forgotState.value = null
+        resetState.value = null
+    }
+}

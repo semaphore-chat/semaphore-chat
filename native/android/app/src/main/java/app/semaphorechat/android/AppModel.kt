@@ -102,6 +102,9 @@ class AppModel(
 ) {
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
+    /** Create an account, Forgot password and Reset password, over sign-in. */
+    val auth = AuthStore(CoreAuth(core), scope, navigator)
+
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
     private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
     private val signInState = MutableStateFlow<SignInState?>(null)
@@ -263,6 +266,7 @@ class AppModel(
     private fun toConnect(url: String, notice: String?) {
         connectState.value = savedConnectState(url, notice)
         signInState.value = null
+        auth.clear()
         startState.value = StartState.Starting
         navigator.reset(Route.Connect)
     }
@@ -382,6 +386,22 @@ class AppModel(
         }
     }
 
+    /** "Create an account", on the server sign-in is for. */
+    fun openRegister() {
+        signInState.value?.let { auth.openRegister(it.server) }
+    }
+
+    /** "Forgot your password?": the username typed goes along when it is an email. */
+    fun openForgot() {
+        signInState.value?.let { auth.openForgot(it.server, it.username) }
+    }
+
+    /** Back to sign-in from the account screens, its password field empty. */
+    fun backToSignIn() {
+        auth.backToSignIn()
+        signInState.update { it?.copy(password = "", error = null) }
+    }
+
     fun changeServer() {
         if (!navigator.pop()) navigator.reset(Route.Connect)
     }
@@ -394,6 +414,7 @@ class AppModel(
                 server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
                 signInState.value = null
+                auth.clear()
                 startState.value = StartState.Starting
                 navigator.reset(Route.Community(null))
                 onCommunities(store.communities.value)

@@ -6,6 +6,7 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
+use semaphore_core::auth_forms::{RegisterField, ResetErrors};
 use semaphore_core::links::{ServerInput, ServerScheme};
 use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, CreatedCommunity, ErrorView, InviteJoin,
@@ -199,6 +200,94 @@ pub struct CreatedCommunity {
     pub id: String,
 }
 
+/// A registration field, for the error under it: `semaphore_core::auth_forms::RegisterField`.
+#[uniffi::remote(Enum)]
+pub enum RegisterField {
+    Username,
+    Email,
+    Password,
+    InviteCode,
+}
+
+/// What is wrong with one field, in the server's words.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RegisterFieldError {
+    pub field: RegisterField,
+    pub message: String,
+}
+
+/// What registering checks before asking the server, field by field (an empty list is a form to
+/// send): `semaphore_core::auth_forms::validate_register`. An invite-only server needs a code.
+#[uniffi::export]
+pub fn validate_register(form: RegisterForm, invite_required: bool) -> Vec<RegisterFieldError> {
+    semaphore_core::auth_forms::validate_register(&form, invite_required)
+        .into_iter()
+        .map(|(field, message)| RegisterFieldError { field, message })
+        .collect()
+}
+
+/// Which reset field is wrong: `semaphore_core::auth_forms::ResetErrors`.
+#[uniffi::remote(Record)]
+pub struct ResetErrors {
+    pub too_short: bool,
+    pub too_long: bool,
+    pub mismatch: bool,
+}
+
+/// The reset screen's field rules: a short password only once something is typed, the
+/// confirmation only once something is in it. `semaphore_core::auth_forms::validate_reset`.
+#[uniffi::export]
+pub fn validate_reset(password: String, confirm: String) -> ResetErrors {
+    semaphore_core::auth_forms::validate_reset(&password, &confirm)
+}
+
+/// What a pasted reset link or token comes to: `semaphore_core::auth_forms::PastedReset`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ResetLink {
+    /// A token to redeem on this app's server.
+    Token { token: String },
+    /// A web link from another server, named as the message names them. Its token is never sent.
+    WrongServer { link: String, server: String },
+    /// A web link, but there is no server to compare it with.
+    NoServer,
+    /// Not a reset link or token.
+    NotALink,
+}
+
+impl From<semaphore_core::auth_forms::PastedReset> for ResetLink {
+    fn from(pasted: semaphore_core::auth_forms::PastedReset) -> Self {
+        use semaphore_core::auth_forms::PastedReset as Core;
+        match pasted {
+            Core::Token(token) => Self::Token { token },
+            Core::WrongServer { link, server } => Self::WrongServer { link, server },
+            Core::NoServer => Self::NoServer,
+            Core::NotALink => Self::NotALink,
+        }
+    }
+}
+
+/// Reads a pasted reset link (the mail's web link, `semaphore://reset-password?token=`) or a bare
+/// token, checked against `server_url`, the server this app uses: a web link from another origin
+/// is refused, so its token never reaches this one. `semaphore_core::auth_forms::reset_from_input`.
+#[uniffi::export]
+pub fn reset_from_input(input: String, server_url: Option<String>) -> ResetLink {
+    semaphore_core::auth_forms::reset_from_input(&input, server_url.as_deref()).into()
+}
+
+/// Why a link from another server is refused, naming both, as [`ResetLink::WrongServer`] gives
+/// them. `semaphore_core::auth_forms::wrong_server_message`.
+#[uniffi::export]
+pub fn reset_wrong_server_message(link: String, server: String) -> String {
+    semaphore_core::auth_forms::wrong_server_message(&link, &server)
+}
+
+/// "This will reset your password on {host}." for the app's server URL.
+/// `semaphore_core::auth_forms::target_line` over `server_host`.
+#[uniffi::export]
+pub fn reset_target_line(server_url: String) -> String {
+    semaphore_core::auth_forms::target_line(&semaphore_core::auth_forms::server_host(&server_url))
+}
+
 /// `semaphore_core::commands::browser_sign_in::BROWSER_SIGN_IN_TIMEOUT_MS`.
 #[uniffi::export]
 pub fn browser_sign_in_timeout_ms() -> u64 {
@@ -237,6 +326,17 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Redeems a reset token (from [`reset_from_input`]) for a new password: `Core::reset_password`.
+    /// Session-free; a wrong, used or expired token is the server's message.
+    pub async fn reset_password(
+        &self,
+        token: String,
+        new_password: String,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.reset_password(token, new_password).await })
+            .await
+    }
+
     pub fn invite_preview(&self, code: String) -> InvitePreviewView {
         self.sync(move |core| core.invite_preview(code))
     }
@@ -262,5 +362,142 @@ impl SemaphoreCore {
 
     pub fn browser_sign_in(&self) -> BrowserSignInView {
         self.sync(move |core| core.browser_sign_in())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(username: &str, password: &str, email: Option<&str>, code: &str) -> RegisterForm {
+        RegisterForm {
+            username: username.into(),
+            password: password.into(),
+            email: email.map(str::to_owned),
+            invite_code: code.into(),
+        }
+    }
+
+    #[test]
+    fn validate_register_names_each_field_in_the_servers_words() {
+        assert!(validate_register(form("ava", "hunter22", None, ""), false).is_empty());
+        let errors = validate_register(form("a", "short", Some("nope"), " "), true);
+        assert_eq!(
+            errors,
+            vec![
+                RegisterFieldError {
+                    field: RegisterField::Username,
+                    message: "Username must be at least 2 characters".into(),
+                },
+                RegisterFieldError {
+                    field: RegisterField::Email,
+                    message: "Enter a valid email address".into(),
+                },
+                RegisterFieldError {
+                    field: RegisterField::Password,
+                    message: "Password must be at least 8 characters".into(),
+                },
+                RegisterFieldError {
+                    field: RegisterField::InviteCode,
+                    message: "An invite code is required".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_reset_waits_for_typing() {
+        let none = ResetErrors {
+            too_short: false,
+            too_long: false,
+            mismatch: false,
+        };
+        assert_eq!(validate_reset(String::new(), String::new()), none);
+        let errors = validate_reset("short".into(), "shorter".into());
+        assert!(errors.too_short && errors.mismatch && !errors.too_long);
+        assert!(validate_reset("x".repeat(129), String::new()).too_long);
+    }
+
+    #[test]
+    fn reset_from_input_checks_the_links_server() {
+        let server = Some("https://chat.example.com".to_owned());
+        assert_eq!(
+            reset_from_input(
+                "https://chat.example.com/reset-password?token=aB3x".into(),
+                server.clone()
+            ),
+            ResetLink::Token {
+                token: "aB3x".into()
+            }
+        );
+        assert_eq!(
+            reset_from_input("semaphore://reset-password?token=aB%33x".into(), None),
+            ResetLink::Token {
+                token: "aB3x".into()
+            }
+        );
+        assert_eq!(
+            reset_from_input(" aB3x ".into(), None),
+            ResetLink::Token {
+                token: "aB3x".into()
+            }
+        );
+        assert_eq!(
+            reset_from_input(
+                "https://chat.example.org/reset-password?token=aB3x".into(),
+                server.clone()
+            ),
+            ResetLink::WrongServer {
+                link: "chat.example.org".into(),
+                server: "chat.example.com".into(),
+            }
+        );
+        assert_eq!(
+            reset_from_input(
+                "https://chat.example.com/reset-password?token=aB3x".into(),
+                None
+            ),
+            ResetLink::NoServer
+        );
+        assert_eq!(
+            reset_from_input("https://chat.example.com/login".into(), server),
+            ResetLink::NotALink
+        );
+    }
+
+    #[test]
+    fn reset_wording_names_the_servers() {
+        assert_eq!(
+            reset_wrong_server_message("a.example".into(), "b.example".into()),
+            "This reset link is for a.example, but this app is using b.example. Switch the app to a.example first, or open the link in a browser."
+        );
+        assert_eq!(
+            reset_target_line("https://chat.example.com:8443/".into()),
+            "This will reset your password on chat.example.com:8443."
+        );
+    }
+
+    #[test]
+    fn reset_password_without_a_server_is_unavailable() {
+        struct Clock;
+        impl crate::WallClock for Clock {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+        }
+        struct Quiet;
+        impl crate::CoreListener for Quiet {
+            fn on_event(&self, _: crate::CoreEvent) {}
+        }
+        let core = SemaphoreCore::new(std::sync::Arc::new(Clock), std::sync::Arc::new(Quiet));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(core.reset_password("t".into(), "hunter22".into()));
+        assert!(
+            matches!(result, Err(CoreError::Unavailable { .. })),
+            "{result:?}"
+        );
     }
 }

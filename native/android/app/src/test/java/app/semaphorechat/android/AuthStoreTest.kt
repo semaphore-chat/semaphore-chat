@@ -1,0 +1,242 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.ForgotText
+import app.semaphorechat.android.screens.Navigator
+import app.semaphorechat.android.screens.RegisterField
+import app.semaphorechat.android.screens.RegisterText
+import app.semaphorechat.android.screens.Registration
+import app.semaphorechat.android.screens.ResetText
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.ServerSummary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.RegisterForm
+import uniffi.semaphore.RegisterRequirements
+import uniffi.semaphore.RegistrationMode
+import uniffi.semaphore.ResetLink
+
+/** AuthStore's states and routes over a fake core and fake rules: no library needed. */
+class AuthStoreTest {
+    private val server = ServerSummary("https://chat.example.com", "Example", canRegister = true, passwordReset = true)
+
+    private class FakeBackend : AuthBackend {
+        var mode = RegistrationMode.INVITE_ONLY
+        val registered = mutableListOf<RegisterForm>()
+        var registerFailure: CoreException? = null
+        var signInAfter: String? = null
+        val mailed = mutableListOf<String>()
+        var forgotFailure: CoreException? = null
+        val resets = mutableListOf<Pair<String, String>>()
+        var resetFailure: CoreException? = null
+
+        override fun registerRequirements() =
+            RegisterRequirements(mode, mode != RegistrationMode.CLOSED, mode == RegistrationMode.INVITE_ONLY)
+
+        override suspend fun register(form: RegisterForm): String? {
+            registerFailure?.let { throw it }
+            registered += form
+            return signInAfter
+        }
+
+        override suspend fun forgotPassword(email: String) {
+            forgotFailure?.let { throw it }
+            mailed += email
+        }
+
+        override suspend fun resetPassword(token: String, newPassword: String) {
+            resetFailure?.let { throw it }
+            resets += token to newPassword
+        }
+    }
+
+    /** Short rules: a username and password of 3+, a code when required; links are `tok:`. */
+    private object Rules : AuthRules {
+        override fun validateRegister(form: RegisterForm, inviteRequired: Boolean) = buildMap {
+            if (form.username.length < 3) put(RegisterField.Username, "short name")
+            if (form.password.length < 3) put(RegisterField.Password, "short password")
+            if (inviteRequired && form.inviteCode.isBlank()) put(RegisterField.InviteCode, "code")
+        }
+
+        override fun resetErrors(password: String, confirm: String) =
+            (if (password.isNotEmpty() && password.length < 8) RESET_TOO_SHORT else null) to
+                (if (confirm.isNotEmpty() && confirm != password) RESET_MISMATCH else null)
+
+        override fun readResetLink(input: String, server: String): ResetLink = when {
+            input.startsWith("tok:") -> ResetLink.Token(input.removePrefix("tok:"))
+            input.startsWith("other:") -> ResetLink.WrongServer("other.example", "chat.example.com")
+            input == "nowhere" -> ResetLink.NoServer
+            else -> ResetLink.NotALink
+        }
+
+        override fun wrongServer(link: String, server: String) = "for $link, not $server"
+        override fun target(server: String) = "on $server"
+    }
+
+    private val backend = FakeBackend()
+    private val navigator = Navigator(Route.Connect).also { it.push(Route.SignIn) }
+    private val store = AuthStore(backend, CoroutineScope(Dispatchers.Unconfined), navigator, Rules)
+
+    @Test
+    fun registerShowsErrorsOnlyAfterSubmitAndSendsTheForm() {
+        store.openRegister(server)
+        assertEquals(Route.Register, navigator.top)
+        assertEquals(Registration.InviteOnly, store.register.value!!.registration)
+        store.onUsernameChange("a")
+        assertTrue("no errors before Register", store.register.value!!.fieldErrors.isEmpty())
+
+        store.submitRegister()
+        assertEquals(setOf(RegisterField.Username, RegisterField.Password, RegisterField.InviteCode), store.register.value!!.fieldErrors.keys)
+        assertTrue(backend.registered.isEmpty())
+
+        store.onUsernameChange("alex")
+        store.onRegisterPasswordChange("pw-long")
+        assertEquals("errors follow the typing after", setOf(RegisterField.InviteCode), store.register.value!!.fieldErrors.keys)
+        store.onInviteCodeChange("WELCOME")
+        store.onEmailChange("  ")
+        store.submitRegister()
+        assertEquals(listOf(RegisterForm("alex", "pw-long", null, "WELCOME")), backend.registered)
+        assertTrue("busy until the session opens the Lounge", store.register.value!!.busy)
+    }
+
+    @Test
+    fun aRefusedRegistrationSaysWhyAndClearsThePassword() {
+        store.openRegister(server)
+        store.onUsernameChange("alex")
+        store.onRegisterPasswordChange("pw-long")
+        store.onInviteCodeChange("BAD")
+        backend.registerFailure = CoreException.Failed("Invalid invite code")
+        store.submitRegister()
+        val state = store.register.value!!
+        assertEquals("Invalid invite code", state.error)
+        assertFalse(state.busy)
+        assertEquals("", state.password)
+
+        backend.registerFailure = CoreException.Unavailable("registering")
+        store.onRegisterPasswordChange("pw-long")
+        store.submitRegister()
+        assertEquals(RegisterText.FAILED, store.register.value!!.error)
+
+        backend.registerFailure = null
+        backend.signInAfter = "Invalid username or password"
+        store.onRegisterPasswordChange("pw-long")
+        store.submitRegister()
+        assertEquals("Invalid username or password", store.register.value!!.error)
+    }
+
+    @Test
+    fun aClosedServerNeverRegisters() {
+        backend.mode = RegistrationMode.CLOSED
+        store.openRegister(server)
+        assertEquals(Registration.Closed, store.register.value!!.registration)
+        store.submitRegister()
+        assertTrue(backend.registered.isEmpty())
+        store.backToSignIn()
+        assertEquals(Route.SignIn, navigator.top)
+        assertNull(store.register.value)
+    }
+
+    @Test
+    fun forgotTakesAnEmailFromSignInAndSends() {
+        store.openForgot(server, "alexk")
+        assertEquals("", store.forgot.value!!.email)
+        store.openForgot(server, " alex@example.com ")
+        assertEquals("alex@example.com", store.forgot.value!!.email)
+
+        backend.forgotFailure = CoreException.Unavailable("password reset")
+        store.sendReset()
+        assertEquals(ForgotText.FAILED, store.forgot.value!!.error)
+        backend.forgotFailure = null
+        store.onForgotEmailChange("alex@example.com")
+        assertNull(store.forgot.value!!.error)
+        store.sendReset()
+        assertEquals(listOf("alex@example.com"), backend.mailed)
+        assertTrue(store.forgot.value!!.sent)
+    }
+
+    @Test
+    fun aPastedLinkOpensResetOnlyForThisServer() {
+        store.openForgot(server, "")
+        store.haveLink()
+        assertTrue(store.forgot.value!!.pasting)
+
+        for ((input, error) in listOf(
+            "junk" to ForgotText.NOT_A_LINK,
+            "nowhere" to ForgotText.NO_SERVER,
+            "other:x" to "for other.example, not chat.example.com",
+        )) {
+            store.onResetLinkChange(input)
+            store.openResetLink()
+            assertEquals(error, store.forgot.value!!.linkError)
+            assertEquals(Route.ForgotPassword, navigator.top)
+        }
+        store.onResetLinkChange("tok:abc")
+        assertNull("typing clears the error", store.forgot.value!!.linkError)
+        store.openResetLink()
+        assertEquals(Route.ResetPassword, navigator.top)
+        assertEquals("on https://chat.example.com", store.reset.value!!.target)
+    }
+
+    @Test
+    fun resetChecksTheFieldsRedeemsTheTokenAndOffersANewLink() {
+        store.openForgot(server, "")
+        store.onResetLinkChange("tok:abc")
+        store.openResetLink()
+
+        store.onResetPasswordChange("short")
+        assertEquals(RESET_TOO_SHORT, store.reset.value!!.passwordError)
+        assertFalse(store.reset.value!!.canSubmit)
+        store.onResetPasswordChange("long-enough")
+        store.onResetConfirmChange("long-enougH")
+        assertEquals(RESET_MISMATCH, store.reset.value!!.confirmError)
+        store.submitReset()
+        assertTrue("nothing sent while the rules fail", backend.resets.isEmpty())
+
+        backend.resetFailure = CoreException.Failed("Invalid or expired reset token")
+        store.onResetConfirmChange("long-enough")
+        assertTrue(store.reset.value!!.canSubmit)
+        store.submitReset()
+        assertEquals("Invalid or expired reset token", store.reset.value!!.error)
+
+        store.requestNewLink()
+        assertEquals(Route.ForgotPassword, navigator.top)
+        assertNull(store.reset.value)
+        val forgot = store.forgot.value!!
+        assertFalse(forgot.sent || forgot.pasting)
+        assertEquals("", forgot.resetLink)
+
+        backend.resetFailure = CoreException.Unavailable("password reset")
+        store.onResetLinkChange("tok:def")
+        store.openResetLink()
+        store.onResetPasswordChange("long-enough")
+        store.onResetConfirmChange("long-enough")
+        store.submitReset()
+        assertEquals(ResetText.FAILED, store.reset.value!!.error)
+
+        backend.resetFailure = null
+        store.submitReset()
+        assertEquals(listOf("def" to "long-enough"), backend.resets)
+        val done = store.reset.value!!
+        assertTrue(done.done)
+        assertEquals("", done.password)
+        store.submitReset()
+        assertEquals("a done reset never runs twice", 1, backend.resets.size)
+
+        store.backToSignIn()
+        assertEquals(Route.SignIn, navigator.top)
+        assertNull(store.forgot.value)
+        assertNull(store.reset.value)
+    }
+}

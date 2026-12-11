@@ -10,91 +10,10 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{RegisterForm, RegistrationMode};
-
-pub const USERNAME_MIN: usize = 2;
-pub const USERNAME_MAX: usize = 32;
-pub const PASSWORD_MIN: usize = 8;
-pub const PASSWORD_MAX: usize = 128;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RegisterField {
-    Username,
-    Email,
-    Password,
-    InviteCode,
-}
-
-/// A plain check: something, one `@`, and a dot in what follows. The server checks properly.
-fn looks_like_email(email: &str) -> bool {
-    let Some((local, domain)) = email.split_once('@') else {
-        return false;
-    };
-    !local.is_empty()
-        && !domain.contains('@')
-        && domain
-            .split_once('.')
-            .is_some_and(|(name, tld)| !name.is_empty() && !tld.is_empty())
-        && !email.chars().any(char::is_whitespace)
-}
-
-/// What's wrong with each field, in the server's words. An invite-only server needs a code;
-/// an open one takes an empty code.
-pub fn validate_register(
-    form: &RegisterForm,
-    invite_required: bool,
-) -> Vec<(RegisterField, String)> {
-    let mut errors = Vec::new();
-    let username = form.username.trim();
-    let length = username.chars().count();
-    if username.is_empty() {
-        errors.push((RegisterField::Username, "Username is required".to_owned()));
-    } else if length < USERNAME_MIN {
-        errors.push((
-            RegisterField::Username,
-            format!("Username must be at least {USERNAME_MIN} characters"),
-        ));
-    } else if length > USERNAME_MAX {
-        errors.push((
-            RegisterField::Username,
-            format!("Username must be at most {USERNAME_MAX} characters"),
-        ));
-    } else if !username
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        errors.push((
-            RegisterField::Username,
-            "Username can only contain letters, numbers, underscores, and hyphens".to_owned(),
-        ));
-    }
-    if let Some(email) = form.email.as_deref()
-        && !looks_like_email(email.trim())
-    {
-        errors.push((
-            RegisterField::Email,
-            "Enter a valid email address".to_owned(),
-        ));
-    }
-    let password = form.password.chars().count();
-    if password < PASSWORD_MIN {
-        errors.push((
-            RegisterField::Password,
-            format!("Password must be at least {PASSWORD_MIN} characters"),
-        ));
-    } else if password > PASSWORD_MAX {
-        errors.push((
-            RegisterField::Password,
-            format!("Password must be at most {PASSWORD_MAX} characters"),
-        ));
-    }
-    if invite_required && form.invite_code.trim().is_empty() {
-        errors.push((
-            RegisterField::InviteCode,
-            "An invite code is required".to_owned(),
-        ));
-    }
-    errors
-}
+// The form's rules live in core, shared with the mobile apps.
+pub use semaphore_core::auth_forms::{
+    PASSWORD_MAX, PASSWORD_MIN, RegisterField, USERNAME_MAX, USERNAME_MIN, validate_register,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegisterEvent {

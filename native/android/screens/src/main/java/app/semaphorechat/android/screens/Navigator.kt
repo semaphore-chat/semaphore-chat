@@ -16,6 +16,12 @@ sealed interface Route {
     data object Start : Route
     data object Connect : Route
     data object SignIn : Route
+    /** Create an account, over sign-in. */
+    data object Register : Route
+    /** Forgot password: send a reset link, or paste one. Over sign-in. */
+    data object ForgotPassword : Route
+    /** A new password for a pasted reset token, over forgot password. */
+    data object ResetPassword : Route
     /** A community's home, or, with no id, the no-communities state. */
     data class Community(val id: String?) : Route
     data class Channel(val communityId: String, val channelId: String) : Route

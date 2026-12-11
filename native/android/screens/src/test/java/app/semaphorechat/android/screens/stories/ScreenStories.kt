@@ -74,7 +74,7 @@ private fun Connect(state: ConnectState) =
     ConnectScreen(state, onSchemeChange = {}, onUrlChange = ignore, onConnect = none, onContinue = none, onOpenWeb = ignore)
 
 @Composable
-private fun SignIn(state: SignInState) = SignInScreen(state, ignore, ignore, none, none, ignore)
+private fun SignIn(state: SignInState) = SignInScreen(state, ignore, ignore, none, none, none, none)
 
 @Composable
 private fun Lounge(
