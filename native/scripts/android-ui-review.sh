@@ -64,8 +64,10 @@ BASE_DIR="$UIR/base-src"
 SHOTS="$UIR/shots"
 OUT="$UIR/out"
 WORK="$UIR/work"
-STORY_TEST="native/android/kit/src/test/java/app/semaphorechat/android/kit/stories/KitStoryShotsTest.kt"
-SCREEN_STORY_TEST="native/android/screens/src/test/java/app/semaphorechat/android/screens/stories/ScreenStoryShotsTest.kt"
+KIT_STORIES_DIR="native/android/kit/src/test/java/app/semaphorechat/android/kit/stories"
+SCREEN_STORIES_DIR="native/android/screens/src/test/java/app/semaphorechat/android/screens/stories"
+STORY_TEST="$KIT_STORIES_DIR/KitStoryShotsTest.kt"
+SCREEN_STORY_TEST="$SCREEN_STORIES_DIR/ScreenStoryShotsTest.kt"
 # The sizes the stories render at (StoryPalettes.kt's STORY_SIZES), for the report.
 SIZES="phone:360:800,phone-large:412:915"
 
@@ -109,15 +111,46 @@ in_image() { # <dir> <command...>
     "$IMAGE" "$@"
 }
 
+# The story ids one module's tests declare: `Story("kit-text")` or `Story(\n "push-x", …)`.
+story_ids() { # <stories-dir>
+  [[ -d "$1" ]] || return 0
+  grep -rhzoP 'Story\(\s*"\K[^"]+' "$1" 2>/dev/null | tr '\0' '\n' || true
+}
+
+# Whether --stories selects a story in <stories-dir> (no filter selects every story).
+stories_match() { # <stories-dir>
+  local glob id globs
+  [[ -n "$STORIES" ]] || return 0
+  IFS=',' read -ra globs <<<"$STORIES"
+  for id in $(story_ids "$1"); do
+    for glob in "${globs[@]}"; do
+      glob="${glob// /}"
+      [[ -n "$glob" && "$id" == $glob ]] && return 0
+    done
+  done
+  return 1
+}
+
 render() { # <checkout-root> <shots-dir>
   local checkout="$1" dir="$2"
   rm -rf "$dir"
   mkdir -p "$dir"
-  local args=(./gradlew --no-daemon --console=plain --quiet :kit:testDebugUnitTest
-    --tests 'app.semaphorechat.android.kit.stories.KitStoryShotsTest')
+  local args=(./gradlew --no-daemon --console=plain --quiet)
+  local modules=0
+  # Only the modules whose stories the filter selects: a story test with every case filtered
+  # out is a Gradle "No tests found" failure.
+  if stories_match "$checkout/$KIT_STORIES_DIR"; then
+    args+=(:kit:testDebugUnitTest --tests 'app.semaphorechat.android.kit.stories.KitStoryShotsTest')
+    modules=$((modules + 1))
+  fi
   # The screens' stories (native/android/screens), where the checkout has them.
-  if [[ -f "$checkout/$SCREEN_STORY_TEST" ]]; then
+  if [[ -f "$checkout/$SCREEN_STORY_TEST" ]] && stories_match "$checkout/$SCREEN_STORIES_DIR"; then
     args+=(:screens:testDebugUnitTest --tests 'app.semaphorechat.android.screens.stories.ScreenStoryShotsTest')
+    modules=$((modules + 1))
+  fi
+  if (( modules == 0 )); then
+    log "no stories match '$STORIES' in ${checkout#"$REPO_ROOT"/}"
+    return 0
   fi
   args+=("-Psemaphore.shotsDir=$dir")
   [[ -z "$STORIES" ]] || args+=("-Psemaphore.stories=$STORIES")
