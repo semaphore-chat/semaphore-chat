@@ -114,7 +114,8 @@ private fun MemberRow(member: MemberItem) {
                 )
             }
         },
-        // The kit's trailing slot caps a long role, so the name keeps most of the row.
+        // A long role cuts with an ellipsis, so the name keeps most of the row.
         trailing = member.role?.let { role -> { Pill(role, small = true) } },
+        capTrailing = true,
     )
 }

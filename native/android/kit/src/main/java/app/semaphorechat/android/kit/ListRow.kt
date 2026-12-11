@@ -49,7 +49,8 @@ enum class ListRowSize { Md, Lg }
  * [leading] avatar or icon and a [trailing] badge, pill or icon button. [selected] paints it
  * in the accent; [unread] and [strong] embolden the primary text; [muted] dims it. With
  * [onClick] it is one button; [chevron] shows that it goes somewhere. [busy] shows a spinner
- * at the end.
+ * at the end. [capTrailing] keeps a long [trailing] tag (a Pill) to two fifths of the width beside
+ * [leading], cut with an ellipsis, so the primary text keeps most of the row.
  */
 @Composable
 fun ListRow(
@@ -69,6 +70,7 @@ fun ListRow(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
+    capTrailing: Boolean = false,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -158,10 +160,20 @@ fun ListRow(
                 BasicText(text = trailingLabel, style = kitTextStyle(TextVariant.Meta).copy(color = secondaryColour))
             }
             if (busy) Spinner(size = SpinnerSize.Sm, colour = ink)
-            // The slot takes at most two fifths of the width beside the leading slot (so never
-            // more than half the row, design/guide/components.md, ListRow): a long tag (a role
-            // written out in full) cuts with an ellipsis and the name keeps most of the row.
-            if (trailing != null) Box(Modifier.layout { measurable, constraints -> trailingWidth(measurable, constraints) }) { trailing() }
+            // With [capTrailing] the slot takes at most two fifths of the width beside the leading
+            // slot (so never more than half the row, design/guide/components.md, ListRow): a long
+            // tag (a role written out in full) cuts with an ellipsis and the name keeps most of it.
+            if (trailing != null) {
+                if (capTrailing) {
+                    Row(
+                        Modifier.layout { measurable, constraints -> trailingWidth(measurable, constraints) },
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { trailing() }
+                } else {
+                    trailing()
+                }
+            }
             if (chevron) {
                 Icon(Icons.ChevronRight, contentDescription = null, tint = ink, modifier = Modifier.size(Tokens.Icon.Sm))
             }
