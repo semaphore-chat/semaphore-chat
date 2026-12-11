@@ -125,6 +125,12 @@ class EmojiData(
     val search: (String) -> List<EmojiCell>,
     /** Changes when the community's emoji did (they load after the first read): the grid searches again. */
     val version: StateFlow<Int> = MutableStateFlow(0),
+    /**
+     * Given, the sections for a query computed on the composition's thread: the picker draws them on
+     * its first frame instead of searching off the main thread. The stories pass it, so a shot never
+     * races the search; the app's data (core's `search_emoji`) does not.
+     */
+    val sections: ((String) -> List<EmojiSection>)? = null,
 )
 
 /** A titled run of cells: the community's emoji, or one category (or what matched in it). */
@@ -230,12 +236,19 @@ fun EmojiPicker(
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     val version by data.version.collectOnMain()
+    val synchronous = data.sections
     // The search runs over core's FFI (`search_emoji`): off the main thread, and nothing is drawn
-    // until the first result is in, so a new query never flashes "No emoji found".
-    val sections by produceState<List<EmojiSection>?>(null, data, query, version) {
-        value = null
-        val found = withContext(Dispatchers.Default) { emojiSections(data, query) }
-        withContext(UiDispatcher) { value = found }
+    // until the first result is in, so a new query never flashes "No emoji found". Data with its own
+    // sections (the stories') computes them here instead, so its first frame already has the grid.
+    val sections: List<EmojiSection>? = if (synchronous != null) {
+        remember(data, query, version) { synchronous(query) }
+    } else {
+        val searched by produceState<List<EmojiSection>?>(null, data, query, version) {
+            value = null
+            val found = withContext(Dispatchers.Default) { emojiSections(data, query) }
+            withContext(UiDispatcher) { value = found }
+        }
+        searched
     }
     val searching = query.isNotBlank()
     val grid = rememberLazyGridState()
