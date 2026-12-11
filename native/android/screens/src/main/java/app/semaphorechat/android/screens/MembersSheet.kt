@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -79,8 +78,10 @@ private fun MemberList(groups: List<MemberGroup>) {
         Modifier.fillMaxWidth().testTag(MembersText.LIST_TAG),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
+        // Keyed by place, not title: a role may be named "Online" or "Offline" too. A member is
+        // listed once, so their id is key enough.
         groups.forEachIndexed { index, group ->
-            item(key = "group-${group.title}") {
+            item(key = "group-$index") {
                 Box(
                     Modifier
                         .padding(start = Tokens.Space.Sm, top = if (index == 0) Tokens.Space.None else Tokens.Space.Md, bottom = Tokens.Space.Xs)
@@ -89,7 +90,7 @@ private fun MemberList(groups: List<MemberGroup>) {
                     Text(MembersText.groupTitle(group), variant = TextVariant.Section, tone = TextTone.Secondary)
                 }
             }
-            items(group.members, key = { "${group.title}-${it.id}" }) { member -> MemberRow(member) }
+            items(group.members, key = { it.id }) { member -> MemberRow(member) }
         }
     }
 }
@@ -113,8 +114,7 @@ private fun MemberRow(member: MemberItem) {
                 )
             }
         },
-        // At most half the members column (layout.rightColumn): a long role ends in an ellipsis
-        // and leaves the name its room.
-        trailing = member.role?.let { role -> { Pill(role, Modifier.widthIn(max = Tokens.Layout.RightColumn / 2), small = true) } },
+        // The kit's trailing slot caps a long role, so the name keeps most of the row.
+        trailing = member.role?.let { role -> { Pill(role, small = true) } },
     )
 }

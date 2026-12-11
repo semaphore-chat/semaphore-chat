@@ -1087,8 +1087,10 @@ setting). The text lines up in the same place whichever you use. `trailing`
 holds a Badge for an unread count, a Pill for a short tag, or an IconButton for
 a row action such as "More". Put one thing there, or a few small ones. The slot takes at most half
 the row: a long tag (a role written out in full) cuts with an ellipsis instead of
-squeezing the name (`kit-list-row--long-trailing-pill`). Web kit only so far; the
-native kit has not caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
+squeezing the name (`kit-list-row--long-trailing-pill`). The Android kit has it too,
+measured on a phone's narrower row: the slot takes at most two fifths of the width
+beside `leading`, so the name keeps most of it (`screen-members-long-names`). The
+desktop native kit has not caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 `trailing` sits outside the row's link or button, so its meaning is not in the row's
 name. Pass it as words in `trailingLabel` ("2 mentions", "admin"): the row adds them

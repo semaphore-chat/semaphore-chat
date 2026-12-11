@@ -344,6 +344,10 @@ class CoreStore(
                 onSessionEnded()
             }
             synchronized(conversations) { conversations.clear() }
+            // The members are the old account's (and so is who looked online): back to loading,
+            // which the next account's bursts read afresh. Reset, not removed, so a screen still
+            // collecting an entry sees the new account's list in it.
+            memberStates.values.forEach { it.value = MembersModel() }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {

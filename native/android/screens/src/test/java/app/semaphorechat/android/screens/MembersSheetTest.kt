@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -57,6 +59,32 @@ class MembersSheetTest {
         rule.onNodeWithText("Ann", useUnmergedTree = false)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Admin, online"))
         rule.onNodeWithText("Away", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun rolesNamedOnlineAndOfflineSitBesideThePlainGroups() {
+        // Role names are free text: a role called "Online" (or "Offline") makes a second group
+        // with the same title, which must not collide with the plain ones.
+        themed {
+            MembersSheet(
+                open = true,
+                model = MembersModel(
+                    Load.Ready(
+                        listOf(
+                            MemberItem("u-a", "Ann", role = "Online", rolePosition = 1, online = true),
+                            MemberItem("u-b", "Bo", online = true),
+                            MemberItem("u-c", "Cy", role = "Offline", rolePosition = 2, online = true),
+                            MemberItem("u-d", "Di", online = false),
+                        ),
+                    ),
+                ),
+                onRetry = {},
+                onClose = {},
+            )
+        }
+        rule.onAllNodesWithText("Online — 1", useUnmergedTree = true).assertCountEquals(2)
+        rule.onAllNodesWithText("Offline — 1", useUnmergedTree = true).assertCountEquals(2)
+        listOf("Ann", "Bo", "Cy", "Di").forEach { rule.onNodeWithText(it, useUnmergedTree = true).assertExists() }
     }
 
     @Test

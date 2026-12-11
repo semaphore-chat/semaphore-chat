@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -153,10 +158,27 @@ fun ListRow(
                 BasicText(text = trailingLabel, style = kitTextStyle(TextVariant.Meta).copy(color = secondaryColour))
             }
             if (busy) Spinner(size = SpinnerSize.Sm, colour = ink)
-            trailing?.invoke()
+            // The slot takes at most two fifths of the width beside the leading slot (so never
+            // more than half the row, design/guide/components.md, ListRow): a long tag (a role
+            // written out in full) cuts with an ellipsis and the name keeps most of the row.
+            if (trailing != null) Box(Modifier.layout { measurable, constraints -> trailingWidth(measurable, constraints) }) { trailing() }
             if (chevron) {
                 Icon(Icons.ChevronRight, contentDescription = null, tint = ink, modifier = Modifier.size(Tokens.Icon.Sm))
             }
         }
     }
 }
+
+/** Measures a row's trailing slot within its share of the width the row has left for it. */
+private fun MeasureScope.trailingWidth(measurable: Measurable, constraints: Constraints): MeasureResult {
+    val capped = if (constraints.hasBoundedWidth) {
+        constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth * TRAILING_FIFTHS / 5)
+    } else {
+        constraints
+    }
+    val placeable = measurable.measure(capped)
+    return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+}
+
+/** The trailing slot's share of the width beside the leading slot, in fifths. */
+private const val TRAILING_FIFTHS = 2
