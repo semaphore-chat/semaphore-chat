@@ -821,6 +821,10 @@ private fun ConversationChat(
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
     val session = remember { checkNotNull(SemaphoreHost.current()) }
+    // The server's own upload limit, or the web's 10 MB when it sent none: a pick reads at most this.
+    val maxFileBytes = remember(session) {
+        ComposerCaps.maxFileBytes(session.host.core().serverInfo()?.maxFileBytes?.toLong())
+    }
     val scope = rememberCoroutineScope()
     // The system's pickers: no storage permission, a content URI per file, read only when sent.
     val picked: (List<Uri>) -> Unit = { uris ->
@@ -833,7 +837,7 @@ private fun ConversationChat(
                     val refused = mutableListOf<String>()
                     uris.forEach { uri ->
                         try {
-                            readable += pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
+                            readable += pickedFile(context.contentResolver, uri, maxFileBytes)
                         } catch (_: Exception) {
                             refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
                         }

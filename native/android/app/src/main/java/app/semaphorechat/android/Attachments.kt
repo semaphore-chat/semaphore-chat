@@ -50,12 +50,18 @@ class UnreadableFile(val name: String) : IOException("unreadable file")
  * it, or null: attaching turned off here, a file over the size limit, or too many files. The
  * whole pick is refused, as on desktop.
  */
-fun attachProblem(queued: Int, picked: List<PickedFile>, canAttach: Boolean, channelName: String): String? {
+fun attachProblem(
+    queued: Int,
+    picked: List<PickedFile>,
+    canAttach: Boolean,
+    channelName: String,
+    maxFileBytes: Long = ComposerCaps.MAX_FILE_BYTES,
+): String? {
     if (!canAttach) {
         return if (channelName.isEmpty()) "Attaching files is turned off in this channel" else "Attaching files is turned off in #$channelName"
     }
-    picked.firstOrNull { (it.sizeBytes ?: 0) > ComposerCaps.MAX_FILE_BYTES }?.let {
-        return "File \"${it.name}\" exceeds the ${fileSizeText(ComposerCaps.MAX_FILE_BYTES)} size limit"
+    picked.firstOrNull { (it.sizeBytes ?: 0) > maxFileBytes }?.let {
+        return "File \"${it.name}\" exceeds the ${fileSizeText(maxFileBytes)} size limit"
     }
     if (queued + picked.size > ComposerCaps.MAX_FILES) return "Maximum ${ComposerCaps.MAX_FILES} files per message"
     return null

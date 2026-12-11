@@ -274,6 +274,12 @@ impl ConversationPane {
         self.composer.as_ref()
     }
 
+    /// The instance's upload limit (`ServerInfo::max_file_bytes`), for the composers it builds;
+    /// `None` when the server sent none, so they keep the web's 10 MB (`MAX_FILE_BYTES`).
+    fn max_file_bytes(&self) -> Option<u64> {
+        self.core.server_info().and_then(|info| info.max_file_bytes)
+    }
+
     /// Keyboard focus to the composer, for a conversation the shell just landed on or re-selected.
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(composer) = &self.composer {
@@ -524,7 +530,7 @@ impl ConversationPane {
                     source: self.mentions.clone(),
                     drafts: self.drafts.clone(),
                     placeholder: self.placeholder(),
-                    max_file_bytes: None,
+                    max_file_bytes: self.max_file_bytes(),
                     mode: semaphore_ui::composer::ComposerMode::Send,
                 };
                 let composer = cx.new(|cx| {

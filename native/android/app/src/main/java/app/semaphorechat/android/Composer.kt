@@ -14,6 +14,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.ComposerCaps
 import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.MentionSuggestion
@@ -509,11 +510,15 @@ class ComposerStore(
         synchronized(lock) {
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
             if (mode is ComposerMode.Editing) return
-            fileProblem = attachProblem(files.size, picks, canAttach, channelName)
+            fileProblem = attachProblem(files.size, picks, canAttach, channelName, maxFileBytes())
             if (fileProblem == null) files += picks
             publish()
         }
     }
+
+    /** The instance's upload limit, or the web's 10 MB when it sent none (read once, per pick). */
+    private fun maxFileBytes(): Long =
+        ComposerCaps.maxFileBytes(core.serverInfo()?.maxFileBytes?.toLong())
 
     /** A picked file was taken off the tray. */
     fun removeFile(index: Int): Unit = synchronized(lock) {
