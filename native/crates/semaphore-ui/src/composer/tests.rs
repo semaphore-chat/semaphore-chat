@@ -114,13 +114,26 @@ fn open(
     window_size: Size<gpui_kit::Pixels>,
     drafts: Entity<DraftStore>,
 ) -> Rig {
-    open_mode(cx, window_size, drafts, ComposerMode::Send)
+    open_mode(cx, window_size, drafts, ComposerMode::Send, None)
 }
 
 fn rig_mode(cx: &mut TestAppContext, mode: ComposerMode) -> Rig {
     init(cx);
     let drafts = cx.update(|cx| cx.new(|_| DraftStore::default()));
-    open_mode(cx, size(px(900.), px(800.)), drafts, mode)
+    open_mode(cx, size(px(900.), px(800.)), drafts, mode, None)
+}
+
+/// The composer an instance with its own upload limit builds (`ServerInfo::max_file_bytes`).
+fn rig_with_limit(cx: &mut TestAppContext, max_file_bytes: Option<u64>) -> Rig {
+    init(cx);
+    let drafts = cx.update(|cx| cx.new(|_| DraftStore::default()));
+    open_mode(
+        cx,
+        size(px(900.), px(800.)),
+        drafts,
+        ComposerMode::Send,
+        max_file_bytes,
+    )
 }
 
 fn open_mode(
@@ -128,6 +141,7 @@ fn open_mode(
     window_size: Size<gpui_kit::Pixels>,
     drafts: Entity<DraftStore>,
     mode: ComposerMode,
+    max_file_bytes: Option<u64>,
 ) -> Rig {
     let log = Rc::new(RefCell::new(Log::default()));
     let (window, composer) = cx.update(|cx| {
@@ -151,7 +165,7 @@ fn open_mode(
                             source: Rc::new(Fixture),
                             drafts: store,
                             placeholder: "Type a message...".into(),
-                            max_file_bytes: None,
+                            max_file_bytes,
                             mode,
                         },
                         window,
@@ -841,6 +855,56 @@ fn attachment_limits_match_the_web(cx: &mut TestAppContext) {
     add(&rig, cx, vec![big]);
     let copy = "File \"big.bin\" exceeds the 10 MB size limit";
     assert_eq!(toast(&rig, cx).as_deref(), Some(copy));
+}
+
+/// Adds [files] to [rig], as the file dialog or a drop does.
+fn add_files(rig: &Rig, cx: &mut TestAppContext, files: Vec<PendingAttachment>) {
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |c, cx| c.add_attachments(files, window, cx))
+    });
+}
+
+fn sized(name: &str, bytes: u64) -> PendingAttachment {
+    PendingAttachment {
+        size_bytes: Some(bytes),
+        ..file(name)
+    }
+}
+
+/// The instance's limit is the composer's: a server that takes 25 MB accepts a 20 MB file.
+#[gpui_kit::test]
+fn a_servers_upload_limit_replaces_the_web_fallback(cx: &mut TestAppContext) {
+    let rig = rig_with_limit(cx, Some(25 * 1024 * 1024));
+    add_files(&rig, cx, vec![sized("video.mov", 20 * 1024 * 1024)]);
+    assert_eq!(toast(&rig, cx), None);
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find_by_label("Remove video.mov").is_some()
+    }));
+}
+
+/// A server that takes 5 MB refuses 8 MB, and says the limit it used.
+#[gpui_kit::test]
+fn a_server_that_takes_5_megabytes_refuses_an_8_megabyte_file(cx: &mut TestAppContext) {
+    let rig = rig_with_limit(cx, Some(5 * 1024 * 1024));
+    add_files(&rig, cx, vec![sized("big.bin", 8 * 1024 * 1024)]);
+    assert_eq!(
+        toast(&rig, cx).as_deref(),
+        Some("File \"big.bin\" exceeds the 5 MB size limit")
+    );
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find_by_label("Remove big.bin").is_none()
+    }));
+}
+
+/// A server that sends no limit leaves the web's 10 MB in force.
+#[gpui_kit::test]
+fn no_server_limit_keeps_the_webs_10_megabytes(cx: &mut TestAppContext) {
+    let rig = rig_with_limit(cx, None);
+    add_files(&rig, cx, vec![sized("big.bin", 11 * 1024 * 1024)]);
+    assert_eq!(
+        toast(&rig, cx).as_deref(),
+        Some("File \"big.bin\" exceeds the 10 MB size limit")
+    );
 }
 
 #[gpui_kit::test]

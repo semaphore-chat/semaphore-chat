@@ -267,8 +267,14 @@ object ComposerCaps {
     const val SUGGESTIONS_SHOWN = 6
     /** Files one message may carry (`attachment_limits().max_files`). */
     const val MAX_FILES = 10
-    /** The largest file a message may carry (`attachment_limits().max_file_bytes`): 10 MB. */
+    /** The largest file a message may carry when the server names no limit: the web's 10 MB. */
     const val MAX_FILE_BYTES = 10L * 1024 * 1024
+
+    /**
+     * The largest file a message may carry on a server whose own limit is [serverBytes]
+     * (`ServerInfo.maxFileBytes`), or [MAX_FILE_BYTES] when it sent none.
+     */
+    fun maxFileBytes(serverBytes: Long?): Long = serverBytes ?: MAX_FILE_BYTES
 }
 
 /** Why the reader can't post: which picture goes with the line. */

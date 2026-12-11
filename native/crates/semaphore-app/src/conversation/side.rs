@@ -581,7 +581,7 @@ impl ConversationPane {
             source: self.mentions.clone(),
             drafts: self.drafts.clone(),
             placeholder: "Reply in thread...".into(),
-            max_file_bytes: None,
+            max_file_bytes: self.max_file_bytes(),
             mode: ComposerMode::Thread,
         };
         let composer = cx.new(|cx| {

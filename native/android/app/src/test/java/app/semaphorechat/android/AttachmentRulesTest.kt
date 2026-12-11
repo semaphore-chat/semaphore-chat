@@ -45,6 +45,60 @@ class AttachmentRulesTest {
         assertEquals("Attaching files is turned off in this channel", attachProblem(0, listOf(file("a", 1)), false, ""))
     }
 
+    /** The server's upload limit replaces the 10 MB fallback, and the fallback stands when it sends none. */
+    @Test
+    fun theServersUploadLimitReplacesTheTenMegabyteFallback() {
+        val mb = 1024L * 1024
+        // A server that takes 25 MB accepts a 20 MB file.
+        val twentyFive = ComposerCaps.maxFileBytes(25 * mb)
+        assertEquals(25 * mb, twentyFive)
+        assertNull(attachProblem(0, listOf(file("video.mov", 20 * mb)), true, "general", twentyFive))
+        // One that takes 5 MB refuses 8 MB, and says the limit it used.
+        val five = ComposerCaps.maxFileBytes(5 * mb)
+        assertEquals(
+            "File \"big.bin\" exceeds the 5 MB size limit",
+            attachProblem(0, listOf(file("big.bin", 8 * mb)), true, "general", five),
+        )
+        // The server sent no limit: the constant stands in.
+        val fallback = ComposerCaps.maxFileBytes(null)
+        assertEquals(ComposerCaps.MAX_FILE_BYTES, fallback)
+        assertEquals(
+            "File \"big.bin\" exceeds the 10 MB size limit",
+            attachProblem(0, listOf(file("big.bin", 11 * mb)), true, "general", fallback),
+        )
+    }
+
+    /**
+     * Sends read each file whole, so a server past 100 MB is capped for Android (#1222): a file
+     * between the cap and the server's limit is refused with the phone's own message, and one past
+     * the server's limit still names that limit.
+     */
+    @Test
+    fun aServerLimitPastThePhonesOwnIsCappedForAttachments() {
+        val mb = 1024L * 1024
+        val server = ComposerCaps.maxFileBytes(500 * mb)
+        assertEquals(100 * mb, androidAttachmentLimit(server))
+        // No server limit: the 10 MB fallback is tighter than the phone's cap.
+        assertEquals(ComposerCaps.MAX_FILE_BYTES, androidAttachmentLimit(null))
+        assertNull(attachProblem(0, listOf(file("video.mov", 20 * mb)), true, "general", server))
+        assertNull(attachProblem(0, listOf(file("edge.bin", 100 * mb)), true, "general", server))
+        assertEquals(
+            "File \"video.mov\" is too large to send from this phone (max 100 MB)",
+            attachProblem(0, listOf(file("video.mov", 120 * mb)), true, "general", server),
+        )
+        assertEquals(
+            "File \"video.mov\" exceeds the 500 MB size limit",
+            attachProblem(0, listOf(file("video.mov", 501 * mb)), true, "general", server),
+        )
+        // A server under the phone's cap: its own limit stands and the phone's never binds.
+        val small = ComposerCaps.maxFileBytes(50 * mb)
+        assertEquals(50 * mb, androidAttachmentLimit(small))
+        assertEquals(
+            "File \"big.bin\" exceeds the 50 MB size limit",
+            attachProblem(0, listOf(file("big.bin", 60 * mb)), true, "general", small),
+        )
+    }
+
     @Test
     fun readingStopsPastTheLimitWhateverThePickerSaid() {
         val bytes = ByteArray(200_000) { it.toByte() }

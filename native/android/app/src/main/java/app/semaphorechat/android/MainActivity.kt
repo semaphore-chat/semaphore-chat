@@ -846,6 +846,12 @@ private fun ConversationChat(
     val picked: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
             scope.launch(UiDispatcher) {
+                // The limit current at this pick, not when the screen opened: a cold start from a
+                // notification opens the conversation before the server probe answers, so a cap
+                // remembered then would be the 10 MB fallback. One read feeds the picker's cap and
+                // the composer's check (the read is itself capped for this phone's heap).
+                val serverLimit = uploadLimitNow(session.host.core())
+                val readLimit = minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES)
                 // A pick that can't even be read (the provider refuses the query, the grant was
                 // revoked) is named in the tray instead of vanishing from the send.
                 val (files, unreadable) = withContext(Dispatchers.IO) {
@@ -853,14 +859,14 @@ private fun ConversationChat(
                     val refused = mutableListOf<String>()
                     uris.forEach { uri ->
                         try {
-                            readable += pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
+                            readable += pickedFile(context.contentResolver, uri, readLimit)
                         } catch (_: Exception) {
                             refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
                         }
                     }
                     readable to refused
                 }
-                composer.attach(files)
+                composer.attach(files, serverLimit)
                 unreadable.forEach(composer::unreadable)
             }
         }

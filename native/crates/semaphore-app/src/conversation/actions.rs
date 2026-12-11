@@ -392,7 +392,7 @@ impl ConversationPane {
             source: self.mentions.clone(),
             drafts: self.drafts.clone(),
             placeholder: "Edit message".into(),
-            max_file_bytes: None,
+            max_file_bytes: self.max_file_bytes(),
             mode: ComposerMode::Edit {
                 message_id: message_id.clone(),
             },

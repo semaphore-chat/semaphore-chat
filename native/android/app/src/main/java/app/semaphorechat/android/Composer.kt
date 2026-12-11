@@ -14,6 +14,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.ComposerCaps
 import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.MentionSuggestion
@@ -524,15 +525,16 @@ class ComposerStore(
 
     /**
      * Files were picked: they join the tray unless desktop's rules refuse the pick (attaching off
-     * here, a file over 10 MB, more than 10 in all), in which case none of them do and the tray
-     * says why.
+     * here, a file over the server's limit or this phone's, more than 10 in all), in which case
+     * none of them do and the tray says why. [maxFileBytes] is the server's limit the picker read
+     * with the file; when null it is read now.
      */
-    fun attach(picks: List<PickedFile>) {
+    fun attach(picks: List<PickedFile>, maxFileBytes: Long? = null) {
         if (picks.isEmpty()) return
         synchronized(lock) {
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
             if (mode is ComposerMode.Editing) return
-            fileProblem = attachProblem(files.size, picks, canAttach, channelName)
+            fileProblem = attachProblem(files.size, picks, canAttach, channelName, maxFileBytes ?: uploadLimitNow(core))
             if (fileProblem == null) files += picks
             publish()
         }
@@ -598,8 +600,12 @@ class ComposerStore(
                 restore(raw, picks, sending, "Couldn't read \"${unreadable.name}\"", reply = reply)
             } catch (_: OutOfMemoryError) {
                 // Reading the picks ran the device out of memory: the text must come back, and only
-                // as many files as the tray can honestly hold again.
-                restore(raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply)
+                // as many files as the tray can honestly hold again. The tray says why, rather than
+                // "Couldn't bring back", which would blame the pick for a file that is fine.
+                restore(
+                    raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply,
+                    droppedLead = "This phone ran out of memory for",
+                )
             } catch (_: Exception) {
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
                 restore(raw, picks, sending, null, reply = reply)
@@ -610,7 +616,7 @@ class ComposerStore(
     /**
      * Puts an unsent draft back: alone if the field is still empty, else before what was typed since.
      * With a [budget], only files whose sizes fit it come back in order; the rest are named in
-     * [fileProblem] rather than dropped silently.
+     * [fileProblem] rather than dropped silently, after [droppedLead].
      */
     private fun restore(
         text: String,
@@ -619,6 +625,7 @@ class ComposerStore(
         problem: String?,
         budget: Long? = null,
         reply: ComposerMode.Replying? = null,
+        droppedLead: String = "Couldn't bring back",
     ) {
         var kept = sent
         val missing = mutableListOf<PickedFile>()
@@ -656,7 +663,7 @@ class ComposerStore(
             files.addAll(0, kept)
             fileProblem = listOfNotNull(
                 problem,
-                missing.takeIf { it.isNotEmpty() }?.joinToString(", ") { "\"${it.name}\"" }?.let { "Couldn't bring back $it" },
+                missing.takeIf { it.isNotEmpty() }?.joinToString(", ") { "\"${it.name}\"" }?.let { "$droppedLead $it" },
             ).joinToString("; ").ifEmpty { null }
             publish()
         }
