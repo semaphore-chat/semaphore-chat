@@ -129,6 +129,7 @@ fun LoungeScreen(
     onOpenInbox: () -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    onOpenMembers: (() -> Unit)? = null,
 ) {
     LoungeFrame(
         communities = communities,
@@ -145,7 +146,7 @@ fun LoungeScreen(
         onOpenSettings = onOpenSettings,
         onSignOut = onSignOut,
     ) {
-        Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice)
+        Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice, onOpenMembers)
     }
 }
 
@@ -200,10 +201,11 @@ private fun Pane(
     onRetry: () -> Unit,
     onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
+    onOpenMembers: (() -> Unit)?,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
@@ -240,6 +242,7 @@ private fun CommunityHome(
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
+    onOpenMembers: (() -> Unit)?,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -255,7 +258,18 @@ private fun CommunityHome(
                         shape = AvatarShape.Rounded,
                         decorative = true,
                     )
-                    Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true)
+                    Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true, modifier = Modifier.weight(1f))
+                    // The way in to the members on a phone (layouts.md): "N online", or
+                    // "Members" while no count is known.
+                    if (onOpenMembers != null) {
+                        Button(
+                            home.online?.let(MembersText::around) ?: MembersText.OPEN,
+                            onClick = onOpenMembers,
+                            variant = ButtonVariant.Text,
+                            size = ButtonSize.Sm,
+                            startIcon = Icons.Users,
+                        )
+                    }
                 }
             }
         }

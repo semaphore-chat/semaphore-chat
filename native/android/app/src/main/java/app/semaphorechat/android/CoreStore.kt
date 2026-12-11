@@ -11,6 +11,8 @@ import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MemberItem
+import app.semaphorechat.android.screens.MembersModel
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.TextChannelItem
@@ -38,6 +40,7 @@ import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.MemberList
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.RemovalCause
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -108,6 +111,7 @@ class CoreStore(
     private val appearanceState = MutableStateFlow(core.appearance().appearance)
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
+    private val memberStates = ConcurrentHashMap<String, MutableStateFlow<MembersModel>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
      * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS]: core forgets idle
@@ -197,6 +201,21 @@ class CoreStore(
         // the entry is stored: that burst found no entry and skipped it, so the first value would
         // stay stale until a later event. Re-read on the collector, after that burst.
         if (created) onCollector { channelStates[communityId]?.let { it.value = readChannels(communityId) } }
+        return state
+    }
+
+    /**
+     * A community's members with who is online, read now and kept current from here on: presence
+     * changes, joins and leaves, and the voice rooms their "In <room>" line names.
+     */
+    fun watchMembers(communityId: String): StateFlow<MembersModel> {
+        var created = false
+        val state = memberStates.getOrPut(communityId) {
+            created = true
+            MutableStateFlow(readMembers(communityId))
+        }
+        // As [watch]: a change applied before the entry was stored is read again here.
+        if (created) onCollector { memberStates[communityId]?.let { it.value = readMembers(communityId) } }
         return state
     }
 
@@ -325,6 +344,10 @@ class CoreStore(
                 onSessionEnded()
             }
             synchronized(conversations) { conversations.clear() }
+            // The members are the old account's (and so is who looked online): back to loading,
+            // which the next account's bursts read afresh. Reset, not removed, so a screen still
+            // collecting an entry sees the new account's list in it.
+            memberStates.values.forEach { it.value = MembersModel() }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
@@ -370,6 +393,18 @@ class CoreStore(
         val everything = requested || only.any { it == null }
         val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
+        // The members: those whose list or channels (the voice rooms) changed, and any still
+        // loading (the online map's arrival or failure need not name a community).
+        val membersTouched = views.mapNotNull {
+            when (it) {
+                is ViewKey.Members -> it.communityId
+                is ViewKey.Channels -> it.communityId
+                else -> null
+            }
+        }.toSet()
+        memberStates.forEach { (id, state) ->
+            if (requested || id in membersTouched || state.value.members !is Load.Ready) state.value = readMembers(id)
+        }
     }
 
     /** Whether this signed-out stretch's notifications and kept files were already cleared. */
@@ -395,7 +430,47 @@ class CoreStore(
         }
     }
 
+    /**
+     * The members once both they and the online map have loaded: until the map has, everyone but
+     * the reader would read as offline, so the sheet keeps its skeletons.
+     */
+    private fun readMembers(communityId: String): MembersModel {
+        if (core.session() !is SessionState.SignedIn) return MembersModel()
+        val list = core.members(communityId)
+        val state = core.loadState(ViewKey.Members(communityId))
+        val presence = core.membersPresence()
+        return when {
+            list == null && state is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
+            presence is LoadState.Failed -> MembersModel(Load.Failed(errorText(presence.error.code, presence.error.message)))
+            list == null || presence != LoadState.Ready -> MembersModel()
+            else -> membersOf(list, core.channels(communityId))
+        }
+    }
+
     companion object {
+        /** Core's members as the sheet shows them; "In <room>" from the community's voice rooms. */
+        fun membersOf(list: MemberList, channels: List<ChannelRow>): MembersModel {
+            val rooms = channels.filter { it.kind == ChannelKind.VOICE }
+            return MembersModel(
+                Load.Ready(
+                    list.members.map { member ->
+                        val user = member.user
+                        MemberItem(
+                            id = user.id,
+                            name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username,
+                            avatarFileId = user.avatarFileId,
+                            role = member.displayRole?.name,
+                            rolePosition = member.displayRole?.position,
+                            online = member.online,
+                            status = member.status,
+                            inRoom = rooms.firstOrNull { room -> room.voiceUsers.any { it.id == user.id } }?.name,
+                        )
+                    },
+                ),
+                truncated = list.truncated,
+            )
+        }
+
         fun summary(row: CommunityRow) = CommunitySummary(
             id = row.id,
             name = row.name,

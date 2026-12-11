@@ -79,10 +79,10 @@ private fun SignIn(state: SignInState) = SignInScreen(state, ignore, ignore, non
 @Composable
 private fun Lounge(
     communities: Load<List<CommunitySummary>> = Load.Ready(COMMUNITIES),
-    home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS)),
+    home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS), online = 12),
     allOpen: Boolean = false,
     query: String = "",
-) = LoungeScreen(communities, home, allOpen, query, ignore, ignore, none, none, ignore, none, none)
+) = LoungeScreen(communities, home, allOpen, query, ignore, ignore, none, none, ignore, none, none, onOpenMembers = none)
 
 private const val LONG = "The Extremely Long Community Name That Never Ends, Really"
 

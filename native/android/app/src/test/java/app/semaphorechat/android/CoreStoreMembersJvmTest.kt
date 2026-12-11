@@ -1,0 +1,89 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.Load
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.CoreListener
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.MemberList
+import uniffi.semaphore.MemberView
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SessionState
+import uniffi.semaphore.UserView
+import uniffi.semaphore.ViewKey
+import uniffi.semaphore.WallClock
+
+/**
+ * CoreStore.watchMembers across accounts: a list one account loaded is not what the next account
+ * sees after a sign-out, even before any event names that community again.
+ */
+class CoreStoreMembersJvmTest {
+    private object Clock : WallClock {
+        override fun nowMs(): ULong = System.currentTimeMillis().toULong()
+    }
+
+    private object Quiet : CoreListener {
+        override fun onEvent(event: CoreEvent) = Unit
+    }
+
+    private fun until(what: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(10)
+        }
+    }
+
+    private fun member(id: String, online: Boolean) =
+        MemberView(UserView(id, id, null, null), status = null, online = online, displayRole = null, joinedAtMs = null)
+
+    @Test
+    fun theNextAccountNeverSeesThePreviousAccountsMembers() {
+        val community = "c-x"
+        val pipe = EventPipe()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("u-a", "a", null, null)))
+        val list = AtomicReference(MemberList(listOf(member("u-a", true), member("u-friend-of-a", true)), truncated = false))
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun session(): SessionState = session.get()
+            override fun loadState(view: ViewKey): LoadState = LoadState.Ready
+            override fun membersPresence(): LoadState = LoadState.Ready
+            override fun members(communityId: String): MemberList? = if (session.get() is SessionState.SignedIn) list.get() else null
+        }
+        val store = CoreStore(core, scope, pipe.events)
+        fun ids() = (store.watchMembers(community).value.members as? Load.Ready)?.value?.map { it.id }
+        try {
+            // Account A opens community X.
+            until("A's members") { ids() == listOf("u-a", "u-friend-of-a") }
+
+            // A signs out: the session's burst.
+            session.set(SessionState.SignedOut)
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
+            until("the list reset") { store.watchMembers(community).value.members is Load.Loading }
+
+            // B signs in: until a burst reads B's list, the entry is loading, never A's.
+            list.set(MemberList(listOf(member("u-b", true)), truncated = false))
+            session.set(SessionState.SignedIn(UserView("u-b", "b", null, null)))
+            assertNotEquals(listOf("u-a", "u-friend-of-a"), ids())
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
+            until("B's members") { ids() == listOf("u-b") }
+        } finally {
+            pipe.close()
+            scope.cancel()
+        }
+    }
+}

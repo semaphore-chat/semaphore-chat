@@ -175,6 +175,8 @@ class ChatActions(
     val onBack: () -> Unit = {},
     /** A conversation's header was tapped: its details open (members, add people, leave). */
     val onOpenDetails: () -> Unit = {},
+    /** A channel header's Members: the community's members open. */
+    val onOpenMembers: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -663,6 +665,7 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
         }
         header.call?.let { call -> DmCallButtons(call, actions) }
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
+        if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
     }
 }
 
