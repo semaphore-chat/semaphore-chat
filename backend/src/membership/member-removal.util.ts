@@ -5,8 +5,8 @@ import { Prisma } from '@prisma/client';
  *
  * Shared by leaving, DELETE_MEMBER and moderation (kick, ban) so the three
  * paths can't drift: private-channel memberships, thread subscriptions,
- * alias-group entries, read receipts and notification overrides scoped to the
- * community's channels, role assignments, then the membership itself.
+ * alias-group entries, notification overrides and notifications scoped to the
+ * community's channels (read receipts are kept), role assignments, then the membership itself.
  *
  * The caller invalidates the user's cached permissions afterwards (raw
  * `tx.userRoles.deleteMany` bypasses CommunityRolesService, which doesn't
@@ -37,12 +37,14 @@ export async function removeCommunityMemberData(
     where: { userId, aliasGroup: { communityId } },
   });
 
-  // Read state and notification settings are per channel, so they would
-  // otherwise survive the membership and apply to a later rejoin
-  await tx.readReceipt.deleteMany({
+  // Notification settings are per channel, so they would otherwise survive
+  // the membership and apply to a later rejoin. Read receipts are kept on
+  // purpose: a rejoin must not make the whole history unread, and "Seen by"
+  // keeps listing former members.
+  await tx.channelNotificationOverride.deleteMany({
     where: { userId, channel: { communityId } },
   });
-  await tx.channelNotificationOverride.deleteMany({
+  await tx.notification.deleteMany({
     where: { userId, channel: { communityId } },
   });
 

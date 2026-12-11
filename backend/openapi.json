@@ -19028,6 +19028,21 @@
           "userId"
         ]
       },
+      "MemberLeftCommunityPayloadDto": {
+        "type": "object",
+        "properties": {
+          "communityId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "communityId",
+          "userId"
+        ]
+      },
       "FriendshipPayloadDto": {
         "type": "object",
         "properties": {

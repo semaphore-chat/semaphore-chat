@@ -537,6 +537,15 @@ describe('Removing members and lifting timeouts (e2e)', () => {
           level: 'none',
         },
       });
+      await f.db.notification.create({
+        data: {
+          userId: f.id.member,
+          type: 'USER_MENTION',
+          messageId: message.id,
+          channelId: general.id,
+          authorId: f.id.owner,
+        },
+      });
       expect(
         await f.db.userRoles.count({
           where: { userId: f.id.member, communityId: c.id },
@@ -567,23 +576,36 @@ describe('Removing members and lifting timeouts (e2e)', () => {
           where: { userId: f.id.member, communityId: c.id },
         }),
       ).toBe(0);
+      // Read receipts stay (a rejoin keeps its read state); the rest goes
       expect(
         await f.db.readReceipt.count({
           where: { userId: f.id.member, channelId: general.id },
         }),
-      ).toBe(0);
+      ).toBe(1);
       expect(
         await f.db.channelNotificationOverride.count({
           where: { userId: f.id.member, channelId: general.id },
         }),
       ).toBe(0);
+      expect(
+        await f.db.notification.count({
+          where: { userId: f.id.member, channelId: general.id },
+        }),
+      ).toBe(0);
+      // Messages stay
+      expect(await f.db.message.count({ where: { id: message.id } })).toBe(1);
 
-      // The leaver's other sessions drop the community; everyone else
-      // refetches the member list
+      // The leaver's own sessions get memberLeftCommunity, never userKicked;
+      // everyone else's member list gets userKicked
       expect(send).toHaveBeenCalledWith(
         RoomName.user(f.id.member),
-        ServerEvents.USER_KICKED,
+        ServerEvents.MEMBER_LEFT_COMMUNITY,
         { communityId: c.id, userId: f.id.member },
+      );
+      expect(send).not.toHaveBeenCalledWith(
+        RoomName.user(f.id.member),
+        ServerEvents.USER_KICKED,
+        expect.anything(),
       );
       expect(send).toHaveBeenCalledWith(
         RoomName.community(c.id),
@@ -605,7 +627,7 @@ describe('Removing members and lifting timeouts (e2e)', () => {
       expect(res.body).toEqual(
         expect.objectContaining({
           message:
-            "The owner can't leave the community. Transfer ownership first.",
+            "The owner can't leave the community. Transfer ownership first, or delete the community.",
         }),
       );
       expect(await isMember(f.id.owner, c.id)).toBe(1);

@@ -945,6 +945,9 @@ describe('MembershipService', () => {
         readReceipt: {
           deleteMany: jest.fn().mockResolvedValue({ count: 3 }),
         },
+        notification: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
+        },
         channelNotificationOverride: {
           deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
         },
@@ -984,8 +987,9 @@ describe('MembershipService', () => {
           parentMessage: { channel: { communityId: community.id } },
         },
       });
-      // Read state and notification settings are per channel
-      expect(mockTx.readReceipt.deleteMany).toHaveBeenCalledWith({
+      // Read receipts are kept; notification settings and notifications go
+      expect(mockTx.readReceipt.deleteMany).not.toHaveBeenCalled();
+      expect(mockTx.notification.deleteMany).toHaveBeenCalledWith({
         where: {
           userId: user.id,
           channel: { communityId: community.id },
@@ -1025,6 +1029,7 @@ describe('MembershipService', () => {
         channelMembership: { deleteMany: jest.fn() },
         aliasGroupMember: { deleteMany: jest.fn() },
         readReceipt: { deleteMany: jest.fn() },
+        notification: { deleteMany: jest.fn() },
         channelNotificationOverride: { deleteMany: jest.fn() },
         userRoles: { deleteMany: jest.fn() },
         membership: { delete: jest.fn() },
@@ -1046,7 +1051,7 @@ describe('MembershipService', () => {
           'admin-1',
           'community-1',
           undefined,
-          "The owner can't leave the community. Transfer ownership first.",
+          "The owner can't leave the community. Transfer ownership first, or delete the community.",
         );
         expect(tx.membership.delete).not.toHaveBeenCalled();
         expect(tx.userRoles.deleteMany).not.toHaveBeenCalled();
@@ -1087,6 +1092,29 @@ describe('MembershipService', () => {
           communityRolesService.assertKeepsTopHolder,
         ).not.toHaveBeenCalled();
         expect(tx.membership.delete).toHaveBeenCalled();
+      });
+
+      it('announces self-removal like a leave, with no moderation log', async () => {
+        mockDatabase.membership.findUniqueOrThrow.mockResolvedValue({});
+        mockDatabase.$transaction.mockImplementation((cb) => cb(removalTx()));
+
+        await service.removeByActor(
+          { id: 'member-1', role: 'USER' },
+          'member-1',
+          'community-1',
+        );
+
+        expect(websocketServiceMock.sendToRoom).toHaveBeenCalledWith(
+          'user:member-1',
+          ServerEvents.MEMBER_LEFT_COMMUNITY,
+          { communityId: 'community-1', userId: 'member-1' },
+        );
+        expect(websocketServiceMock.sendToRoom).not.toHaveBeenCalledWith(
+          'user:member-1',
+          ServerEvents.USER_KICKED,
+          expect.anything(),
+        );
+        expect(mockDatabase.moderationLog.create).not.toHaveBeenCalled();
       });
 
       // RT-4: who removed them goes to the target only
@@ -1172,6 +1200,9 @@ describe('MembershipService', () => {
         readReceipt: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
+        notification: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
         channelNotificationOverride: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -1214,6 +1245,7 @@ describe('MembershipService', () => {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       readReceipt: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      notification: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       channelNotificationOverride: {
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -1233,7 +1265,8 @@ describe('MembershipService', () => {
       expect(tx.channelMembership.deleteMany).toHaveBeenCalledWith({
         where: { userId: 'member-1', channel: { communityId: 'c-1' } },
       });
-      expect(tx.readReceipt.deleteMany).toHaveBeenCalledWith({
+      expect(tx.readReceipt.deleteMany).not.toHaveBeenCalled();
+      expect(tx.notification.deleteMany).toHaveBeenCalledWith({
         where: { userId: 'member-1', channel: { communityId: 'c-1' } },
       });
       expect(tx.channelNotificationOverride.deleteMany).toHaveBeenCalledWith({
@@ -1248,11 +1281,11 @@ describe('MembershipService', () => {
         RoomEvents.MODERATION_USER_KICKED,
         { userId: 'member-1', communityId: 'c-1' },
       );
-      // The leaver's other sessions drop the community; so does everyone
-      // else's member list get refetched
+      // The leaver's own sessions drop the community (not as a kick); everyone
+      // else's member list gets refetched
       expect(websocketServiceMock.sendToRoom).toHaveBeenCalledWith(
         RoomName.user('member-1'),
-        ServerEvents.USER_KICKED,
+        ServerEvents.MEMBER_LEFT_COMMUNITY,
         { communityId: 'c-1', userId: 'member-1' },
       );
       expect(websocketServiceMock.sendToRoom).toHaveBeenCalledWith(
@@ -1268,12 +1301,12 @@ describe('MembershipService', () => {
       mockDatabase.$transaction.mockImplementation((cb) => cb(tx));
       communityRolesService.assertKeepsTopHolder.mockRejectedValue(
         new ForbiddenException(
-          "The owner can't leave the community. Transfer ownership first.",
+          "The owner can't leave the community. Transfer ownership first, or delete the community.",
         ),
       );
 
       await expect(service.leave('owner-1', 'c-1')).rejects.toThrow(
-        "The owner can't leave the community. Transfer ownership first.",
+        "The owner can't leave the community. Transfer ownership first, or delete the community.",
       );
 
       expect(tx.membership.delete).not.toHaveBeenCalled();

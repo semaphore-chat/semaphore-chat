@@ -640,6 +640,11 @@ export type MemberAddedToCommunityPayloadDto = {
     userId: string;
 };
 
+export type MemberLeftCommunityPayloadDto = {
+    communityId: string;
+    userId: string;
+};
+
 export type FriendshipPayloadDto = {
     friendshipId: string;
     /**

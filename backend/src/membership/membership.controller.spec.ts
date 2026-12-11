@@ -5,6 +5,10 @@ import { MembershipService } from './membership.service';
 import { UserFactory, MembershipFactory } from '@/test-utils';
 import { CreateMembershipDto } from './dto/create-membership.dto';
 import { ForbiddenException } from '@nestjs/common';
+import {
+  RBAC_ACTION_KEY,
+  RBAC_ANY_ACTION_KEY,
+} from '@/auth/rbac-action.decorator';
 
 describe('MembershipController', () => {
   let controller: MembershipController;
@@ -246,6 +250,12 @@ describe('MembershipController', () => {
       await controller.leaveCommunity(communityId, mockRequest);
 
       expect(service.leave).toHaveBeenCalledWith(mockUser.id, communityId);
+    });
+
+    it('requires no RBAC action (any member may leave)', () => {
+      const handler = MembershipController.prototype.leaveCommunity;
+      expect(Reflect.getMetadata(RBAC_ACTION_KEY, handler)).toBeUndefined();
+      expect(Reflect.getMetadata(RBAC_ANY_ACTION_KEY, handler)).toBeUndefined();
     });
 
     it('should use authenticated user ID', async () => {

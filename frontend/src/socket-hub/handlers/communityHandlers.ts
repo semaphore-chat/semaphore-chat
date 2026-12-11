@@ -2,6 +2,16 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 
+/** The current user left a community (from another session): drop it, no toast. */
+export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_LEFT_COMMUNITY> = (
+  _payload,
+  queryClient: QueryClient,
+) => {
+  queryClient.invalidateQueries({
+    queryKey: [{ _id: 'communityControllerFindAllMine' }],
+  });
+};
+
 export const handleMemberAddedToCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_ADDED_TO_COMMUNITY> = (
   _payload,
   queryClient: QueryClient,

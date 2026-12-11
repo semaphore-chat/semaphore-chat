@@ -5,6 +5,7 @@ import {
   handleChannelPermissionsUpdated,
   handleCommunityDeleted,
   handleMemberAddedToCommunity,
+  handleMemberLeftCommunity,
   handlePrivateChannelAdded,
   handlePrivateChannelRemoved,
 } from '../../../socket-hub/handlers/communityHandlers';
@@ -16,6 +17,18 @@ describe('communityHandlers', () => {
 
     handleMemberAddedToCommunity({ communityId: 'c1', userId: 'u1' }, queryClient);
 
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: [{ _id: 'communityControllerFindAllMine' }],
+    });
+  });
+
+  it('drops the community from the list when the user left it, without a toast', () => {
+    const queryClient = new QueryClient();
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient);
+
+    expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({
       queryKey: [{ _id: 'communityControllerFindAllMine' }],
     });

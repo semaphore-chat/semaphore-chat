@@ -124,6 +124,7 @@ describe('ModerationService', () => {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       readReceipt: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      notification: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       channelNotificationOverride: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
@@ -159,6 +160,9 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        notification: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         channelNotificationOverride: {
@@ -486,6 +490,9 @@ describe('ModerationService', () => {
         readReceipt: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
+        notification: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
         channelNotificationOverride: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -613,6 +620,9 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        notification: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         channelNotificationOverride: {
@@ -832,6 +842,9 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        notification: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         channelNotificationOverride: {

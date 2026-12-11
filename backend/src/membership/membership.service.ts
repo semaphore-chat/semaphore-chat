@@ -429,7 +429,7 @@ export class MembershipService {
             userId,
             communityId,
             undefined,
-            "The owner can't leave the community. Transfer ownership first.",
+            "The owner can't leave the community. Transfer ownership first, or delete the community.",
           );
         }
 
@@ -471,13 +471,15 @@ export class MembershipService {
   async leave(userId: string, communityId: string): Promise<void> {
     await this.remove(userId, communityId);
 
-    // A kick tells the target first, then the community. The leaver's other
-    // sessions use this to drop the community; everyone else refetches the
+    // The leaver's own sessions get a distinct event: USER_KICKED naming
+    // yourself reads as a moderator removal on the native clients. Their
+    // sockets already left the community room (the awaited removal event), so
+    // the USER_KICKED below reaches only the other members, who refetch the
     // member list.
     const payload = { communityId, userId };
     this.websocketService.sendToRoom(
       RoomName.user(userId),
-      ServerEvents.USER_KICKED,
+      ServerEvents.MEMBER_LEFT_COMMUNITY,
       payload,
     );
     this.websocketService.sendToRoom(
@@ -498,7 +500,7 @@ export class MembershipService {
     communityId: string,
   ): Promise<void> {
     if (actor.id === userId) {
-      return this.remove(userId, communityId);
+      return this.leave(userId, communityId);
     }
     if (
       actor.role !== InstanceRole.OWNER &&
