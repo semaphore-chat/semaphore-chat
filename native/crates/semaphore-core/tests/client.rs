@@ -909,6 +909,182 @@ async fn a_send_adds_a_pending_row_at_once() {
     assert!(uuid::Uuid::parse_str(&nonce).is_ok());
 }
 
+fn reply_draft(text: &str, parent: &str) -> MessageDraft {
+    MessageDraft {
+        reply_to_message_id: Some(parent.into()),
+        ..draft(text)
+    }
+}
+
+#[tokio::test]
+async fn a_pending_reply_quotes_its_loaded_parent_at_once() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(vec![message("parent", "ava", "hello there")])
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), reply_draft("answering", "parent"))
+        .await
+        .unwrap();
+    rig.sync();
+
+    let row = rig.rows.last().unwrap();
+    assert_eq!(row.send_state, SendState::Pending);
+    assert_eq!(row.client_nonce.as_deref(), Some(nonce.as_str()));
+    let quote = row.reply_to.as_ref().unwrap();
+    assert_eq!(quote.message_id, "parent");
+    assert_eq!(quote.author.id, "ava");
+    assert_eq!(quote.text, "hello there");
+    assert!(!quote.deleted);
+}
+
+#[tokio::test]
+async fn a_pending_reply_to_an_unloaded_parent_has_no_quote() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    rig.realtime.ack_ok("real");
+    rig.core
+        .send_message(channel(), reply_draft("answering", "gone"))
+        .await
+        .unwrap();
+    rig.sync();
+
+    // Nothing to quote: the row goes without one, and settles the same way.
+    let row = rig.rows.last().unwrap();
+    assert_eq!(row.send_state, SendState::Pending);
+    assert!(row.reply_to.is_none());
+    rig.settle().await;
+    assert!(rig.row("real").reply_to.is_none());
+}
+
+#[tokio::test]
+async fn a_settled_reply_keeps_its_quote_once() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(vec![message("parent", "ava", "hello there")])
+        .await;
+    rig.realtime.ack_ok("real");
+    rig.core
+        .send_message(channel(), reply_draft("answering", "parent"))
+        .await
+        .unwrap();
+    rig.sync();
+    assert!(rig.rows.last().unwrap().reply_to.is_some());
+    rig.settle().await;
+
+    let row = rig.row("real");
+    assert_eq!(row.send_state, SendState::Sent);
+    let quote = row.reply_to.as_ref().unwrap();
+    assert_eq!(quote.message_id, "parent");
+    assert_eq!(quote.author.id, "ava");
+    // Fetched while the send settled.
+    assert_eq!(quote.author.username, "ava");
+    assert_eq!(quote.text, "hello there");
+    // One row, one quote: the ack renames the pending row, it doesn't add a second.
+    assert_eq!(rig.rows.len(), 2);
+    assert_eq!(
+        rig.rows.iter().filter(|row| row.reply_to.is_some()).count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_failed_reply_keeps_its_quote() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(vec![message("parent", "ava", "hello there")])
+        .await;
+    rig.realtime.ack(Ack::Now(Err(RealtimeError::AckTimedOut)));
+    rig.core
+        .send_message(channel(), reply_draft("answering", "parent"))
+        .await
+        .unwrap();
+    rig.sync();
+    rig.settle().await;
+
+    let row = rig.rows.last().unwrap();
+    assert!(matches!(row.send_state, SendState::Failed { .. }));
+    let quote = row.reply_to.as_ref().unwrap();
+    assert_eq!(quote.message_id, "parent");
+    assert_eq!(quote.author.id, "ava");
+    assert_eq!(quote.text, "hello there");
+}
+
+#[tokio::test]
+async fn a_thread_send_ignores_a_reply_draft() {
+    let rig = Rig::new().signed_in().await;
+    let thread = Conversation::Thread {
+        parent_message_id: "parent".into(),
+    };
+    rig.backend
+        .thread_replies
+        .lock()
+        .unwrap()
+        .insert("parent".into(), vec![message("r-0", "ava", "hello there")]);
+    rig.core.open_conversation(thread.clone()).await.unwrap();
+
+    // A thread reply goes without `replyToId`, so its pending row shows no quote either.
+    rig.core
+        .send_message(thread.clone(), reply_draft("answering", "r-0"))
+        .await
+        .unwrap();
+    let events = rig.events.take();
+    let mut rows = Vec::new();
+    for event in &events {
+        if let CoreEvent::MessagesChanged { conversation, ops } = event
+            && *conversation == thread
+        {
+            apply(&mut rows, ops);
+        }
+    }
+    let row = rows.last().expect("the pending row");
+    assert_eq!(row.send_state, SendState::Pending);
+    assert!(row.reply_to.is_none());
+}
+
+#[tokio::test]
+async fn a_retried_reply_keeps_its_quote() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(vec![message("parent", "ava", "hello there")])
+        .await;
+    rig.realtime.ack(Ack::Now(Err(RealtimeError::AckTimedOut)));
+    let nonce = rig
+        .core
+        .send_message(channel(), reply_draft("answering", "parent"))
+        .await
+        .unwrap();
+    rig.sync();
+    rig.settle().await;
+    let row = rig.rows.last().unwrap();
+    assert!(matches!(row.send_state, SendState::Failed { .. }));
+    assert!(row.reply_to.is_some());
+
+    rig.realtime.ack_ok("real");
+    rig.core.retry_send(nonce.clone()).await.unwrap();
+    rig.sync();
+    let row = rig.rows.last().unwrap();
+    assert_eq!(row.send_state, SendState::Pending);
+    assert!(row.reply_to.is_some());
+    rig.settle().await;
+
+    let row = rig.row("real");
+    assert_eq!(row.send_state, SendState::Sent);
+    let quote = row.reply_to.as_ref().unwrap();
+    assert_eq!(quote.message_id, "parent");
+    assert_eq!(quote.text, "hello there");
+    // The retry reuses the nonce, so the server can't make a second message.
+    assert_eq!(rig.realtime.sent_nonces(), vec![nonce.clone(), nonce]);
+}
+
 #[tokio::test]
 async fn the_ack_settles_first_then_the_echo_only_enriches() {
     let mut rig = Rig::new()
