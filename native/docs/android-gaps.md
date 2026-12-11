@@ -1,0 +1,388 @@
+# Android gap list
+
+What the native Android app (`native/android`) still needs to be a finished, polished client.
+The reference is everything a user can do on the web (`frontend/src`, mainly the phone-first
+Lounge shell in `frontend/src/shell/lounge`) and on desktop native (`native/crates/semaphore-ui`,
+`semaphore-app`), with `docs/parity-plan.md`'s inventory as the row list. The product rule
+(Mike, 2026-12): every user-facing web/desktop feature is in scope on Android unless it truly
+can't apply on a phone, and where the two differ, do what Discord's mobile app does. The UI bar
+(Mike, 2026-11-30): Discord-dense, no dead space, consistent rounding, plain labels.
+
+Read against the code on `main` at `f4a5ddcb9` (2026-12-11).
+
+States: **done**; **partial** (what's missing is said); **missing**; **in flight** (a PR or
+worktree is building it now); **n/a** (doesn't apply on a phone, with the reason).
+
+Pointers are relative to `native/android/`, with `app/`, `screens/` and `kit/` short for each
+module's `src/main/java/app/semaphorechat/android/` (so `screens/AuthScreens.kt` is
+`screens/src/main/java/app/semaphorechat/android/screens/AuthScreens.kt`). FFI paths are under
+`native/crates/semaphore-ffi/src/`.
+
+**The FFI is mostly there.** Of the ~300 functions `semaphore-ffi` exports, Android calls about
+100. The rest (community settings, roles, moderation, instance admin, friends, search, replay,
+soundboard, diagnostics, read state) are exported and unused: most gaps below are Kotlin and
+Compose work. The few that need Rust first are marked **FFI** in the table and listed under
+"Rust work first".
+
+## 1. Feature table
+
+### Auth and onboarding
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Auth | Server address entry and probe | done | `screens/AuthScreens.kt:123` | |
+| Auth | Password sign-in | done | `screens/AuthScreens.kt:205` | |
+| Auth | Session restore; unreachable and expired handling | done | `screens/AuthScreens.kt:273` | |
+| Auth | Sign out (with confirm) | done | `screens/SettingsScreens.kt:284` | |
+| Auth | Registration (server mode, invite code) | missing: "Create an account" opens the web | `screens/AuthScreens.kt:255` | #1170 |
+| Auth | Forgot / reset password | missing: opens the web. **FFI**: core's `reset_password` isn't exported | `screens/AuthScreens.kt:252` | #1170 |
+| Auth | Sign in with the browser (PKCE) | missing (FFI `start_browser_sign_in` unused; check the loopback redirect from a Custom Tab) | — | #1170 |
+| Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
+| Auth | Join a community by invite link or code | missing: "on the web for now" | `screens/LoungeScreens.kt:231` | #1165 |
+| Auth | Create a community | missing: "on the web for now" | `screens/LoungeScreens.kt:231` | #1165 |
+
+### Communities and channels
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Communities | Community dock with unread and mention marks | done | `screens/LoungeScreens.kt:353` | |
+| Communities | All communities sheet with find | done (its foot lacks the web's Create, Notifications and Your profile rows: #1165, #1157) | `screens/LoungeScreens.kt:402` | |
+| Communities | Community icons and avatars as pictures | in flight (wt-android-images) | `kit/kit/Avatar.kt:95` | |
+| Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
+| Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
+| Communities | Private channels (shown to members, lock icon) | done | `screens/ChatScreen.kt:649` | |
+| Communities | Composer gates: read-only, slowmode, timeout | done | `app/Composer.kt:320` | |
+| Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
+| Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
+| Communities | Member profile sheet (from a member, a name or a mention); your own profile | missing | — | #1157 |
+| Communities | Channel header menu; per-channel notification level; Mark as read | missing (FFI `channel_notify_level`, `mark_conversation_read` unused) | `screens/ChatScreen.kt:636` | #1172 |
+| Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
+| Communities | A #channel mention inside a DM does nothing when tapped | bug | `app/AppModel.kt:670` | #999 |
+
+### Messaging
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Messaging | Message list: older/newer pages, day separators, grouping, Jump to latest | done | `screens/ChatFormat.kt:111`, `app/ConversationStore.kt:572` | |
+| Messaging | Send with nonce, optimistic row, retry/discard a failed send | done | `app/Composer.kt:570`, `app/ConversationStore.kt:636` | |
+| Messaging | Markdown display (bold, italic, strike, code, code blocks, links) | done | `kit/kit/chat/MessageText.kt:166` | |
+| Messaging | Drafts per conversation | done (in memory) | `app/AppModel.kt:526` | |
+| Messaging | Mentions: @user, @here/@everyone, groups, #channel autocomplete | done | `app/Composer.kt:256` | |
+| Messaging | Replies: quote, jump to the original, reply from a message | done | `screens/ChatScreen.kt:845`, `app/ConversationStore.kt:492` | |
+| Messaging | Pending reply shows its quote | in flight (wt-reply-quote) | `native/crates/semaphore-core/src/send.rs` | #1163 |
+| Messaging | Threads: screen, replies, composer, follow | done | `screens/ThreadScreen.kt:83`, `app/ConversationStore.kt:525` | |
+| Messaging | Reactions: toggle, add any, who reacted | done | `app/ConversationStore.kt:675`, `screens/MessageActionSheets.kt:208` | |
+| Messaging | Emoji picker (unicode and custom, search) | done | `kit/kit/chat/EmojiPicker.kt:222` | |
+| Messaging | Recently used emoji | missing | `kit/kit/chat/EmojiPicker.kt:137` | #1164 |
+| Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
+| Messaging | GIF picker | missing (FFI `gifs` unused) | `screens/ChatScreen.kt:419` | #1060 |
+| Messaging | Edit message | done | `app/Composer.kt:740` | |
+| Messaging | Delete message | done (no moderator reason: see moderation) | `app/ConversationStore.kt:695` | #1190 |
+| Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
+| Messaging | Copy message link; this server's links open in the app | missing (FFI `open_message_link` unused) | `app/LinkOpener.kt`, `app/MainActivity.kt:194` | #1177 |
+| Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
+| Messaging | Pinned messages list | missing (FFI `pinned_messages` unused) | — | #1161 |
+| Messaging | Message search | missing. **FFI**: `search_messages` has no paging | — | #1171 |
+| Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/ChatScreen.kt:928` | |
+| Messaging | Attachments: take a photo; share into the app from other apps | missing | `screens/ChatScreen.kt:419`, `app/src/main/AndroidManifest.xml:72` | #1178 |
+| Messaging | Server's `max_file_bytes` in the composer | in flight (wt-max-file-bytes) | — | #1160 |
+| Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
+| Messaging | In-app image and video viewer, video playback | missing: hands the file to another app | `app/FileOpener.kt:167` | #1159 |
+| Messaging | Inline audio player | missing: file card | `screens/ChatScreen.kt:912` | #1176 |
+| Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
+| Messaging | Custom emoji in message text | partial: drawn as `:name:` | `kit/kit/chat/MessageText.kt:68`, `:110` | #1175 |
+| Messaging | Webhook messages | done | `app/ConversationStore.kt:166` | |
+| Messaging | Typing: send and show | done | `app/Composer.kt:423`, `screens/ChatScreen.kt:354` | |
+| Messaging | Typing stops after 5 s idle | partial | `app/Composer.kt:423` | #1162 |
+| Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
+| Messaging | Unread divider and jump to first unread | missing (FFI `unread_marker` unused) | — | #1173 |
+| Messaging | DM "Seen by" | missing (FFI `seen_by`, `dm_peer_reads` unused) | — | #1173 |
+| Messaging | TalkBack announcement of new messages | missing | `screens/ChatScreen.kt:729` | #1193 |
+| Messaging | Message length limit and counter | missing (all clients) | — | #1167 |
+| Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
+
+### DMs, groups and friends
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| DMs | DM and group list in the inbox | done | `screens/InboxScreen.kt:185` | |
+| DMs | DM conversation | done | `screens/ChatScreen.kt:268` | |
+| DMs | New DM / group (people picker) | done | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
+| DMs | Group details: members, add people, leave | done | `screens/PeopleSheets.kt:224` | |
+| DMs | DM unread counts (dock badge) | done | `screens/LoungeScreens.kt:353` | |
+| DMs | Friends: list, requests, add, remove | missing (FFI `friends` etc. unused) | — | #1174 |
+| DMs | Block / unblock | missing (FFI `block_user` unused) | — | #1174 |
+
+### Voice, video, screen share, replay
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Voice | Pre-join sheet, join, leave | done | `screens/VoiceScreens.kt:254`, `app/VoiceStore.kt:101` | |
+| Voice | Mute, deafen | done | `screens/VoiceScreens.kt:185` | |
+| Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
+| Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
+| Voice | Immersive landscape view of a share | missing | `screens/VoiceScreens.kt:94` | #994 |
+| Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
+| Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
+| Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
+| Voice | Connection quality indicator | missing (core's `ParticipantView.quality` not shown) | `native/crates/semaphore-ffi/src/lib.rs:418` | #1183 |
+| Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
+| Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
+| Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
+| Voice | Push to talk (hold-to-talk button); camera flip | missing | `screens/VoiceScreens.kt:185` | #1057 |
+| Voice | Per-user volume, mute for me, stream volume | missing (FFI `set_participant_volume`, `set_screen_share_volume` unused) | — | #1181 |
+| Voice | Server mute shown and enforced | done | `screens/VoiceModels.kt:80` | |
+| Voice | Moderator server mute / remove from call | missing (FFI `server_mute`, `kick_member` unused) | — | #1181 |
+| Voice | DM calls, incoming call ring and screen | done | `app/VoiceStore.kt:107`, `app/IncomingCallActivity.kt:31` | |
+| Voice | DM calls through Telecom (Bluetooth, car) | missing | `app/IncomingCallNotification.kt` | #1008 |
+| Voice | Soundboard playback | missing (FFI `soundboard`, `play_sound` unused) | `screens/VoiceScreens.kt:185` | #1182 |
+| Voice | Join/leave and mute cues | missing: no sounds at all in a call | — | #1183 |
+| Voice | Camera publish | done | `app/CallService.kt:73` | |
+| Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
+| Voice | Share audio as its own track | missing | — | #995 |
+| Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
+| Voice | Voice diagnostics sheet, join-failure report | missing (FFI `voice_diagnostics` unused) | — | #1185 |
+| Voice | Keep awake during a call | done | `app/KeepAwake.kt:24` | |
+| Voice | Call notification with mute / camera / stop share | done (Android only) | `app/CallNotification.kt:101` | |
+| Voice | Screen source picker | n/a: Android's MediaProjection consent picks | `app/voice/ScreenConsent.kt:16` | |
+
+### Presence
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Presence | Online/offline, live | in flight (wt-android-members); DM sheet already shows it | `screens/PeopleSheets.kt:224` | |
+| Presence | Idle/away | missing (FFI `set_idle` unused; nobody's idle is on the wire yet) | — | #1070 |
+| Presence | Status dot on avatars | done | `kit/kit/Avatar.kt:95` | |
+
+### Notifications
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Notifications | Mentions list, open, mark read, mark all read | done | `screens/InboxScreen.kt:214`, `app/InboxStore.kt:193` | |
+| Notifications | Older notifications; dismiss one | missing (FFI `load_more_notifications`, `dismiss_notification` unused) | `app/InboxStore.kt:180` | #1180 |
+| Notifications | System notifications for DMs, mentions and channels; tap opens | done | `app/Notifications.kt:224`, `app/MainActivity.kt:762` | |
+| Notifications | Reply and Mark as read actions; conversation style | missing | `app/Notifications.kt:270` | #1179 |
+| Notifications | Push (UnifiedPush) and the connection service | done | `app/Push.kt:721`, `app/ConnectionService.kt:35` | |
+| Notifications | Push setup and troubleshooting | done (Android only) | `screens/PushHelpScreens.kt:119`, `:216` | |
+| Notifications | Notification settings: sound, quiet hours, defaults | done | `screens/SettingsScreens.kt:301` | |
+| Notifications | Bundled notification sounds | missing | `app/Notifications.kt:321` | #1158 |
+| Notifications | A tap during sign-in can be lost | bug | — | #1052 |
+| Notifications | Auto-mark read on view | done (core) | `app/ConversationStore.kt:622` | |
+| Notifications | Launcher badge | n/a: Android draws it from the notifications | — | |
+
+### Profile and settings
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Settings | Edit profile: name, status, about, avatar, banner | done | `screens/SettingsScreens.kt:807` | |
+| Settings | Profile of another user | missing | — | #1157 |
+| Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
+| Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |
+| Settings | About: version, licence, source, third-party licences | missing | `screens/UpdateModels.kt:99` | #1193 |
+| Settings | Keyboard shortcuts sheet | n/a (phone) | — | |
+| Settings | Desktop app tab (close to tray, backend URL) | n/a (desktop only) | — | |
+
+### Community settings, roles, moderation, invites
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Community admin | Overview: name, description, avatar, banner, delete | missing (FFI `admin_w5a.rs` unused) | — | #1186 |
+| Community admin | Invites: create, copy, delete | missing | — | #1186 |
+| Community admin | Channels: create, edit, delete, reorder | missing | — | #1187 |
+| Community admin | Private channel membership | missing | — | #1187 |
+| Community admin | Webhooks | missing | — | #1187 |
+| Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
+| Community admin | Role assignment | missing | — | #1188 |
+| Community admin | Channel permission overrides | missing | — | #1188 |
+| Community admin | Members tab | missing | — | #1189 |
+| Community admin | Mention groups | missing | — | #1189 |
+| Community admin | Custom emoji management | missing | — | #1189 |
+| Community admin | Soundboard management | missing | — | #1189 |
+| Moderation | Kick, ban, timeout from a member | missing | — | #1190 |
+| Moderation | Ban list, timeout list, moderation log | missing | — | #1190 |
+| Moderation | Reason when removing someone else's message | missing | `screens/MessageActionSheets.kt:185` | #1190 |
+| Moderation | Permission-gated actions | partial: messages only (`MessageRights`) | `screens/MessageActions.kt:40` | #1186–#1190 |
+
+### Instance admin
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Instance admin | Dashboard and attention items | missing (FFI `admin_w6.rs` unused) | — | #1191 |
+| Instance admin | Users (incl. password reset) | missing | — | #1191 |
+| Instance admin | Communities | missing | — | #1191 |
+| Instance admin | Instance invites | missing | — | #1191 |
+| Instance admin | Instance roles | missing | — | #1191 |
+| Instance admin | Storage and quotas | missing | — | #1191 |
+| Instance admin | Instance settings | missing | — | #1191 |
+| Instance admin | Debug page | n/a: not built on desktop either (owner decision) | — | |
+
+### Platform
+
+| Area | Feature | Status | Pointer | Issue |
+|---|---|---|---|---|
+| Platform | Refresh token in the Android keystore | done | `app/KeystoreSecretStore.kt:50` | |
+| Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
+| Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
+| Platform | `semaphore://` links open the app | missing: no `VIEW` intent filter | `app/src/main/AndroidManifest.xml:72` | #1177 |
+| Platform | Invite links open the join flow | missing | `app/src/main/AndroidManifest.xml:72` | #1165 |
+| Platform | Share target (receive from other apps) | missing | `app/src/main/AndroidManifest.xml:72` | #1178 |
+| Platform | Tablet, foldable and landscape layouts | missing: phone layout everywhere | `screens/Navigator.kt` | #1192 |
+| Platform | Single instance, tray, app menu, window state | n/a (desktop only) | — | |
+
+### Counts
+
+Rows are the features above; a row with an issue that is a bug counts as partial.
+
+| Area | Done | Partial | Missing | In flight | n/a |
+|---|---|---|---|---|---|
+| Auth and onboarding | 4 | 0 | 5 | 0 | 1 |
+| Communities and channels | 7 | 1 | 3 | 2 | 0 |
+| Messaging | 20 | 2 | 12 | 2 | 1 |
+| DMs, groups, friends | 5 | 0 | 2 | 0 | 0 |
+| Voice, video, replay | 15 | 0 | 12 | 0 | 1 |
+| Presence | 1 | 0 | 1 | 1 | 0 |
+| Notifications | 6 | 1 | 3 | 0 | 1 |
+| Profile and settings | 3 | 0 | 2 | 0 | 2 |
+| Community settings, moderation | 0 | 1 | 15 | 0 | 0 |
+| Instance admin | 0 | 0 | 7 | 0 | 1 |
+| Platform | 3 | 0 | 4 | 0 | 1 |
+| **Total** | **64** | **5** | **66** | **5** | **8** |
+
+## 2. Polish problems found in the code
+
+All are in #1193 unless another issue is named.
+
+- **"On the web" dead ends.** `screens/LoungeScreens.kt:231-232` ("Creating and joining
+  communities is on the web for now", #1165); `screens/AuthScreens.kt:252`, `:255`, `:260`
+  (register and forgot password open the browser, "Accounts and password resets open in your web
+  browser", #1170). `screens/AuthScreens.kt:181` (finish setup on the web) stays by decision.
+- **UI text outside the shared text objects.** Most screen text lives in `*Text` objects shared
+  with the tests, but these are inline: `screens/AuthScreens.kt:83,133,135,148,215,260,283-304`;
+  `screens/LoungeScreens.kt:229-232,337,346`; `screens/SettingsScreens.kt:355-416,577-599,694,756,874-914`;
+  `screens/VoiceScreens.kt:140,203-241,339-340`; `screens/MessageActionSheets.kt:215`;
+  `screens/UpdateBanner.kt:108`; `app/IncomingCallNotification.kt:239`; kit
+  `Button.kt:114,226`, `TextField.kt:148`, `Alert.kt:112`, `Overlays.kt:91`,
+  `chat/MessageRow.kt:237`, `chat/ReactionChip.kt:124`, `chat/Composer.kt:242`,
+  `voice/CallBar.kt:124`, `voice/AudioOutputSheet.kt:37`.
+- **TODO / FIXME:** none in `native/android/*/src/main`.
+- **Error states with no way on.** The All communities sheet's failure has no Try again
+  (`screens/LoungeScreens.kt:416`); "Semaphore Chat didn't start" has no action
+  (`screens/AuthScreens.kt:289`; its handlers are no-ops at `app/MainActivity.kt:223-224`).
+- **Loading/empty/error states.** The screens have them (Lounge, inbox, chat, thread, settings
+  sections, people picker). The reaction people sheet has an empty line but no loading or error
+  state (`screens/MessageActionSheets.kt:208-215`); it reads core's cache, so this is minor.
+- **Off-system toast.** "Message copied" is a platform `Toast` (`app/MainActivity.kt:913`), not
+  a kit notice.
+- **Settings rows that do nothing:** none found; every row in `SettingsSection` opens a screen.
+- **Back handling.** Back pops the app's stack (`app/MainActivity.kt:269`), overlays take it first
+  (kit `Dialog.kt:62`, `Overlays.kt:56`), the composer's reply/edit mode and emoji panel close on
+  Back (`screens/ChatScreen.kt:490-491`), unsaved settings flag instead of leaving
+  (`screens/SettingsScreens.kt:104`), and a focused share returns to the grid
+  (`screens/VoiceScreens.kt:94`). Gap: predictive back is not enabled
+  (`android:enableOnBackInvokedCallback` missing in `app/src/main/AndroidManifest.xml`; targetSdk
+  35 at `app/build.gradle.kts:22`), so there is no back preview, and a jump to a mention or a
+  notification tap during sign-in can still lose its target (#1052).
+- **No version shown anywhere** (`screens/UpdateModels.kt:99` lists no current version) and no
+  licence or third-party licence screen.
+
+## 3. Rust work first
+
+- **`reset_password`**: core has it (`semaphore-core/src/commands/onboarding.rs:197`);
+  `semaphore-ffi/src/onboarding.rs` doesn't export it. Needed by #1170.
+- **Search paging**: `search_messages(scope, query, limit)` (`semaphore-ffi/src/reading.rs:73`)
+  returns one page; desktop pages through core's `search_results` / `load_more_search`. Needed by
+  #1171.
+- **Browser sign-in redirect**: desktop's PKCE flow redirects to a loopback listener. If that
+  doesn't work from an Android Custom Tab, core needs an app-scheme redirect. Check first in #1170.
+- **Idle on the wire**: backend and core (#1070) before Android can show anyone idle.
+
+Everything else on this list has its FFI calls already.
+
+## 4. Build order
+
+Work units sized for one PR each, in order of user value. "Files" names the hot files each unit
+must touch; two units sharing a hot file can't run at the same time without a rebase. Every UI
+unit adds or updates stories (`screens/src/test/.../stories`) and runs
+`native/scripts/android-ui-review.sh`.
+
+**Hot files.** `app/MainActivity.kt` (routes and every screen's wiring), `screens/Navigator.kt`
+(routes), `app/AppModel.kt`, `app/CoreStore.kt`, `screens/ChatScreen.kt` (chat, header,
+composer), `screens/LoungeScreens.kt` (community home, dock, sheet), `app/VoiceStore.kt` and
+`screens/VoiceScreens.kt` (calls), `app/src/main/AndroidManifest.xml`. Almost every unit adds a
+route or a host in `MainActivity.kt`; keep those edits small (one `when` branch and one host
+call each) so rebases stay trivial, and land units one after another rather than truly in
+parallel where they share a file below.
+
+In flight now: avatar pictures (wt-android-images: `MainActivity`, `CoreStore`, `ChatScreen`,
+`LoungeScreens`, `Models`, kit `Avatar`), the member list (wt-android-members: `MainActivity`,
+`CoreStore`, `PeopleHosts`, `ChatScreen`, `ChatModels`, `LoungeScreens`, `Models`,
+`semaphore-ffi/src/lib.rs`), the pending reply quote (#1163, core), and `max_file_bytes` (#1160).
+Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Android ones merge.
+
+### Wave 1: everyday chat (highest value)
+
+| # | Unit | Issues | Files | Depends / parallel |
+|---|---|---|---|---|
+| 1 | Profile sheet from a member, name or mention; own profile | #1157 | new `ProfileSheet.kt`, `PeopleHosts.kt`, `ChatScreen.kt` (author tap) | after members lands. Units 11, 19, 25 and 30 need it |
+| 2 | Create and join a community; invite links | #1165 | `LoungeScreens.kt`, manifest, `Navigator.kt` | after members/images land. Parallel with 3 |
+| 3 | In-app image and video viewer | #1159 | new viewer screen, `FileOpener.kt`, `ChatScreen.kt` (tile tap) | parallel with 2; the only `ChatScreen` change is the tap |
+| 4 | Channel header menu: notification level, Mark as read | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
+| 5 | Pins list | #1161 | new sheet, header menu | after 4 |
+| 6 | Message search | #1171 | **FFI paging first**, new screen, header menu | after 4; Rust part can start at once |
+| 7 | Unread divider, jump to first unread, DM Seen by | #1173 | `ChatScreen.kt` list, `ConversationStore.kt` | after 3; not with 5/6 in the same week (list vs header: usually rebases cleanly) |
+| 8 | Notification sounds; Reply / Mark as read actions | #1158, #1179 | `Notifications.kt`, `Push.kt`, res/raw | parallel with everything in `screens/` |
+| 9 | GIF picker; recent emoji; custom emoji in text | #1060, #1164, #1175 | composer area of `ChatScreen.kt`, kit `EmojiPicker.kt`, kit `MessageText.kt` | after 7, or split: #1175 (kit only) can run in parallel |
+| 10 | Typing idle; message length limit | #1162, #1167 | `app/Composer.kt` (+ backend/web for #1167) | parallel with screen units |
+
+### Wave 2: people and links
+
+| # | Unit | Issues | Files | Depends / parallel |
+|---|---|---|---|---|
+| 11 | Friends and blocking | #1174 | new Friends screen, `InboxScreen.kt` entry, `Navigator.kt` | needs 1 (Block on the profile). Parallel with 12 |
+| 12 | Links into the app; Copy message link | #1177, #999 | manifest, `LinkOpener.kt`, `AppModel.kt`, `MessageActions.kt` | after 2 (manifest). Parallel with 11 |
+| 13 | Share target; take a photo | #1178 | manifest, new picker sheet, attach sheet | after 12 (manifest) |
+| 14 | Mentions: load older, dismiss | #1180 | `InboxStore.kt`, `InboxScreen.kt` | after 11 (`InboxScreen`) |
+| 15 | Audio player | #1176 | kit `Attachment.kt`, `ChatScreen.kt` attachments | after 3 |
+| 16 | Register, reset password, browser sign-in | #1170 | **FFI `reset_password` first**, `AuthScreens.kt`, `AppModel.kt` | parallel with all in-app units |
+
+### Wave 3: calls
+
+All call units touch `VoiceScreens.kt` and `VoiceStore.kt`: run them one after another.
+
+| # | Unit | Issues | Depends |
+|---|---|---|---|
+| 17 | Hold-to-talk, camera flip | #1057 | — |
+| 18 | Watch / Stop watching | #1125 | — |
+| 19 | Participant sheet: volumes, mute for me, moderator mute/remove | #1181 | after 1 (profile from the sheet) |
+| 20 | Cues and connection quality | #1183 | — |
+| 21 | Soundboard | #1182 | — |
+| 22 | Immersive landscape share; share audio track | #994, #995 | — |
+| 23 | Telecom for DM calls | #1008 | `IncomingCall*.kt`, `CallService.kt`; parallel with 17–22 |
+| 24 | Diagnostics sheet | #1185 | — |
+| 25 | Replay capture and clip library | #1184 | after 3 (player) and 1 (clips on the profile) |
+
+### Wave 4: running a community
+
+A settings shell first, then one section per PR. Sections are separate files once the shell
+exists, so 27–30 can run in parallel with each other (each adds one section and one entry to the
+shell's list).
+
+| # | Unit | Issues | Depends |
+|---|---|---|---|
+| 26 | Community menu, Invite people, settings shell, Overview, Invites | #1186 | after 4 (menu) and 2 |
+| 27 | Channels, private channels, webhooks | #1187 | after 26 |
+| 28 | Roles, assignment, channel overrides | #1188 | after 26 |
+| 29 | Members, mention groups, emoji, sounds | #1189 | after 26 |
+| 30 | Moderation | #1190 | after 26 and 1 (actions on the profile) |
+
+### Wave 5: the rest
+
+| # | Unit | Issues | Depends |
+|---|---|---|---|
+| 31 | Polish sweep (inline text, About, error states, toast, predictive back, TalkBack) | #1193 | after waves 1–2 settle; split per item if needed |
+| 32 | Idle presence | #1070 | backend and core first |
+| 33 | Tablet and foldable layouts | #1192 | after the wave 1 screens exist; touches the frame of every screen, so run alone |
+| 34 | Instance administration | #1191 | after 26 (reuses the settings shell's patterns) |
+
+Bugs and CI flakes already filed (#1040, #1044, #1052, #1053, #1062, #1063, #875) are outside
+these units; #1052 belongs with unit 12 (links and taps open the right place).
