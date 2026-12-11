@@ -198,6 +198,11 @@ class DeviceNotificationTest {
         control("NORMAL control after DND")
     }
 
+    private fun active(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }?.notification
+
+    private fun action(notification: Notification, label: String) =
+        checkNotNull(notification.actions?.firstOrNull { it.title.toString() == label }) { "no $label action" }
+
     @Test
     fun replyAndMarkAsReadRunThroughTheServiceAndCore() {
         val server = argument("server")
