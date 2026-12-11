@@ -21,29 +21,35 @@ describe('Notifications list follows channel access (e2e)', () => {
   const users = {
     owner: { username: 'na-owner', password: 'Password123!' },
     member: { username: 'na-member', password: 'Password123!' },
+    priv: { username: 'na-priv', password: 'Password123!' },
+    dm: { username: 'na-dm', password: 'Password123!' },
   };
   const token: Record<keyof typeof users, string> = {} as never;
   const id: Record<keyof typeof users, string> = {} as never;
   let communityId: string;
   let channelId: string;
   let notificationId: string;
+  let privateChannelId: string;
+  let privateNotificationId: string;
+  let groupId: string;
+  let dmNotificationId: string;
 
   const http = () => request(app.getHttpServer());
   const auth = (who: keyof typeof users) => `Bearer ${token[who]}`;
 
-  const listIds = async () => {
+  const listIds = async (who: keyof typeof users = 'member') => {
     const res = await http()
       .get('/api/notifications')
-      .set('Authorization', auth('member'))
+      .set('Authorization', auth(who))
       .expect(200);
     return (res.body as { notifications: { id: string }[] }).notifications.map(
       (n) => n.id,
     );
   };
-  const unread = async () => {
+  const unread = async (who: keyof typeof users = 'member') => {
     const res = await http()
       .get('/api/notifications/unread-count')
-      .set('Authorization', auth('member'))
+      .set('Authorization', auth(who))
       .expect(200);
     return (res.body as { count: number }).count;
   };
@@ -66,11 +72,13 @@ describe('Notifications list follows channel access (e2e)', () => {
       .send({ name: 'Notif access', description: 'e2e' })
       .expect(201);
     communityId = (community.body as { id: string }).id;
-    await http()
-      .post('/api/membership')
-      .set('Authorization', auth('owner'))
-      .send({ userId: id.member, communityId })
-      .expect(201);
+    for (const who of ['member', 'priv', 'dm'] as const) {
+      await http()
+        .post('/api/membership')
+        .set('Authorization', auth('owner'))
+        .send({ userId: id[who], communityId })
+        .expect(201);
+    }
 
     const channel = await http()
       .post('/api/channels')
@@ -107,6 +115,43 @@ describe('Notifications list follows channel access (e2e)', () => {
       },
     });
     notificationId = notification.id;
+
+    // A private channel the reader belongs to
+    const privateChannel = await db.channel.create({
+      data: { name: 'secret', communityId, type: 'TEXT', isPrivate: true },
+    });
+    privateChannelId = privateChannel.id;
+    await db.channelMembership.create({
+      data: { userId: id.priv, channelId: privateChannelId },
+    });
+    privateNotificationId = (
+      await db.notification.create({
+        data: {
+          userId: id.priv,
+          type: NotificationType.USER_MENTION,
+          channelId: privateChannelId,
+          authorId: id.owner,
+        },
+      })
+    ).id;
+
+    // A group DM the reader belongs to
+    const dmGroup = await http()
+      .post('/api/direct-messages')
+      .set('Authorization', auth('owner'))
+      .send({ userIds: [id.dm, id.member] })
+      .expect(201);
+    groupId = (dmGroup.body as { id: string }).id;
+    dmNotificationId = (
+      await db.notification.create({
+        data: {
+          userId: id.dm,
+          type: NotificationType.DIRECT_MESSAGE,
+          directMessageGroupId: groupId,
+          authorId: id.owner,
+        },
+      })
+    ).id;
   });
 
   afterAll(async () => {
@@ -130,5 +175,33 @@ describe('Notifications list follows channel access (e2e)', () => {
       .post(`/api/notifications/${notificationId}/read`)
       .set('Authorization', auth('member'))
       .expect(404);
+  });
+
+  it('drops a private-channel notification after removal from the channel', async () => {
+    expect(await listIds('priv')).toContain(privateNotificationId);
+    expect(await unread('priv')).toBe(1);
+
+    await http()
+      .delete(
+        `/api/channel-membership/channel/${privateChannelId}/user/${id.priv}`,
+      )
+      .set('Authorization', auth('owner'))
+      .expect(204);
+
+    expect(await listIds('priv')).not.toContain(privateNotificationId);
+    expect(await unread('priv')).toBe(0);
+  });
+
+  it('drops a group DM notification after leaving the group', async () => {
+    expect(await listIds('dm')).toContain(dmNotificationId);
+    expect(await unread('dm')).toBe(1);
+
+    await http()
+      .delete(`/api/direct-messages/${groupId}/members/me`)
+      .set('Authorization', auth('dm'))
+      .expect(204);
+
+    expect(await listIds('dm')).not.toContain(dmNotificationId);
+    expect(await unread('dm')).toBe(0);
   });
 });

@@ -1275,7 +1275,7 @@ describe('NotificationsService', () => {
         where: {
           userId,
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1355,7 +1355,7 @@ describe('NotificationsService', () => {
           userId,
           read: false,
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1382,7 +1382,7 @@ describe('NotificationsService', () => {
             userId: 'user-1',
             dismissed: false,
             OR: [
-              { channelId: null, directMessageGroupId: null },
+              { channelId: null, directMessageGroupId: null, messageId: null },
               { channelId: { in: ['ch1'] } },
               { directMessageGroupId: { in: ['dm1'] } },
             ],
@@ -1404,7 +1404,7 @@ describe('NotificationsService', () => {
           where: {
             userId: 'user-1',
             OR: [
-              { channelId: null, directMessageGroupId: null },
+              { channelId: null, directMessageGroupId: null, messageId: null },
               { channelId: { in: ['ch1'] } },
               { directMessageGroupId: { in: ['dm1'] } },
             ],
@@ -1418,7 +1418,7 @@ describe('NotificationsService', () => {
           where: {
             userId: 'user-1',
             OR: [
-              { channelId: null, directMessageGroupId: null },
+              { channelId: null, directMessageGroupId: null, messageId: null },
               { channelId: { in: ['ch1'] } },
               { directMessageGroupId: { in: ['dm1'] } },
             ],
@@ -1472,7 +1472,7 @@ describe('NotificationsService', () => {
           userId: 'user-1',
           read: false,
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1494,7 +1494,7 @@ describe('NotificationsService', () => {
           userId: 'user-1',
           dismissed: false,
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1514,7 +1514,7 @@ describe('NotificationsService', () => {
         where: {
           userId: 'user-1',
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1535,7 +1535,7 @@ describe('NotificationsService', () => {
         where: {
           userId: 'user-1',
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1557,7 +1557,7 @@ describe('NotificationsService', () => {
           userId,
           read: false,
           OR: [
-            { channelId: null, directMessageGroupId: null },
+            { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
             { directMessageGroupId: { in: ['dm1'] } },
           ],
@@ -1569,7 +1569,7 @@ describe('NotificationsService', () => {
   describe('the list follows what the reader can still see', () => {
     const accessOr = (channels: string[], groups: string[]) => ({
       OR: [
-        { channelId: null, directMessageGroupId: null },
+        { channelId: null, directMessageGroupId: null, messageId: null },
         { channelId: { in: channels } },
         { directMessageGroupId: { in: groups } },
       ],

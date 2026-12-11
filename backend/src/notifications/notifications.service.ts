@@ -76,6 +76,11 @@ export function pushUrgency(type: NotificationType): PushUrgency {
   return type === NotificationType.CHANNEL_MESSAGE ? 'normal' : 'high';
 }
 
+/** The where-clause fragment from NotificationsService.accessFilter. */
+export type NotificationAccess = Awaited<
+  ReturnType<NotificationsService['accessFilter']>
+>;
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -817,17 +822,18 @@ export class NotificationsService {
     userId: string,
     unreadOnly?: boolean,
     includeDismissed = true,
+    access?: NotificationAccess,
   ) {
     return {
       userId,
       ...(unreadOnly && { read: false }),
       ...(!includeDismissed && { dismissed: false }),
-      ...(await this.accessFilter(userId)),
+      ...(access ?? (await this.accessFilter(userId))),
     };
   }
 
   /** Where-clause fragment limiting notifications to what the user can see. */
-  private async accessFilter(userId: string) {
+  async accessFilter(userId: string) {
     const [memberships, dmMemberships] = await Promise.all([
       this.databaseService.membership.findMany({
         where: { userId },
@@ -844,7 +850,7 @@ export class NotificationsService {
       : [];
     return {
       OR: [
-        { channelId: null, directMessageGroupId: null },
+        { channelId: null, directMessageGroupId: null, messageId: null },
         { channelId: { in: visibleChannelIds } },
         {
           directMessageGroupId: {
@@ -858,7 +864,11 @@ export class NotificationsService {
   /**
    * Get notifications for a user with pagination
    */
-  async getUserNotifications(userId: string, query: NotificationQueryDto) {
+  async getUserNotifications(
+    userId: string,
+    query: NotificationQueryDto,
+    access?: NotificationAccess,
+  ) {
     const {
       unreadOnly,
       includeDismissed = true,
@@ -875,6 +885,7 @@ export class NotificationsService {
         userId,
         unreadOnly,
         includeDismissed,
+        access,
       ),
       orderBy: { createdAt: 'desc' },
       take: cappedLimit,
@@ -941,12 +952,14 @@ export class NotificationsService {
   async countUserNotifications(
     userId: string,
     query: NotificationQueryDto,
+    access?: NotificationAccess,
   ): Promise<number> {
     return this.databaseService.notification.count({
       where: await this.notificationFilter(
         userId,
         query.unreadOnly,
         query.includeDismissed ?? true,
+        access,
       ),
     });
   }
@@ -954,9 +967,12 @@ export class NotificationsService {
   /**
    * Get unread notification count for user
    */
-  async getUnreadCount(userId: string): Promise<number> {
+  async getUnreadCount(
+    userId: string,
+    access?: NotificationAccess,
+  ): Promise<number> {
     return this.databaseService.notification.count({
-      where: await this.notificationFilter(userId, true),
+      where: await this.notificationFilter(userId, true, true, access),
     });
   }
 
