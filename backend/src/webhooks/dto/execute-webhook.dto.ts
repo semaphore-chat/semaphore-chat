@@ -1,13 +1,13 @@
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsString } from 'class-validator';
 
-/** No max length constant exists elsewhere in the codebase for message
- * content — 4000 mirrors common chat-app conventions (Discord uses 2000-4000
- * depending on tier) and is applied here per the webhooks brief. */
-export const WEBHOOK_CONTENT_MAX_LENGTH = 4000;
-
+/**
+ * Webhook content becomes one PLAINTEXT span, so its length is the shared
+ * message limit (MAX_MESSAGE_LENGTH, counted in code points) enforced by
+ * MessagesService.create. Counting it here with class-validator's MaxLength
+ * would use UTF-16 units and disagree with every other write path.
+ */
 export class ExecuteWebhookDto {
   @IsString()
   @IsNotEmpty()
-  @MaxLength(WEBHOOK_CONTENT_MAX_LENGTH)
   content: string;
 }

@@ -5,6 +5,7 @@ import { InstanceController } from './instance.controller';
 import { InstanceService } from './instance.service';
 import { MailerService } from '@/mailer/mailer.service';
 import { RegistrationMode } from '@prisma/client';
+import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 
 describe('InstanceController', () => {
   let controller: InstanceController;
@@ -61,6 +62,7 @@ describe('InstanceController', () => {
         name: 'Test Instance',
         registrationMode: RegistrationMode.OPEN,
         maxFileSizeBytes: 524288000,
+        maxMessageLength: MAX_MESSAGE_LENGTH,
         gifSearchEnabled: false,
         passwordResetEnabled: false,
         desktopBrowserLogin: true,
