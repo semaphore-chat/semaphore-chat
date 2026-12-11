@@ -216,6 +216,8 @@ data class ChatHeaderModel(
     val dm: DmHeaderModel? = null,
     /** A DM's call, for the header's call buttons and the prompt under it; null for a channel. */
     val call: DmCallModel? = null,
+    /** A community channel's header: Members opens the community's members. */
+    val members: Boolean = false,
 )
 
 /**

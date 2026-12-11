@@ -89,6 +89,7 @@ import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.InboxActions
 import app.semaphorechat.android.screens.InboxScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MicSettingsSheet
@@ -366,6 +367,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val sheetRoute = stack.last()
     var composing by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
+    var membersOpen by rememberSaveable(sheetRoute) { mutableStateOf(false) }
 
     Box {
         val route = stack.last()
@@ -405,7 +407,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 val community = route.id?.let { id -> (communities as? Load.Ready)?.value?.firstOrNull { it.id == id } }
                 val home = community?.let {
                     val channels by remember(it.id) { model.store.watch(it.id) }.collectOnMain()
-                    CommunityHomeModel(it, channels)
+                    val members by remember(it.id) { model.store.watchMembers(it.id) }.collectOnMain()
+                    CommunityHomeModel(it, channels, onlineCount(members))
                 }
                 LoungeScreen(
                     communities = communities,
@@ -426,6 +429,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenInbox = model::openInbox,
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
+                    onOpenMembers = { membersOpen = true },
                 )
             }
             Route.Inbox -> {
@@ -528,7 +532,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         links,
                         remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
-                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName),
+                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true),
+                        onOpenMembers = { membersOpen = true },
                         onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
                     )
                 }
@@ -666,6 +671,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // After the sheets above and the screens: over everything the conversation or the inbox draws.
     NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
     if (sheetRoute is Route.Dm) DmSheetsHost(model, sheetRoute.id, dmSheet) { dmSheet = it }
+    // A community's members, over its home or one of its channels.
+    val membersCommunity = when (sheetRoute) {
+        is Route.Community -> sheetRoute.id
+        is Route.Channel -> sheetRoute.communityId
+        else -> null
+    }
+    if (membersOpen && membersCommunity != null) MembersSheetHost(model, membersCommunity) { membersOpen = false }
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
     SignOutHost(model)
 }
@@ -814,6 +826,7 @@ private fun ConversationChat(
     composer: ComposerStore,
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
+    onOpenMembers: () -> Unit = {},
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
     thread: ThreadScreenConfig? = null,
@@ -868,12 +881,14 @@ private fun ConversationChat(
     }
     val format = rememberChatFormat(context)
     val openDetails by rememberUpdatedState(onOpenDetails)
+    val openMembers by rememberUpdatedState(onOpenMembers)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
     val actions = remember(chat) {
         ChatActions(
             onBack = { model.back() },
             onOpenDetails = { openDetails() },
+            onOpenMembers = { openMembers() },
             onRetry = chat::open,
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,

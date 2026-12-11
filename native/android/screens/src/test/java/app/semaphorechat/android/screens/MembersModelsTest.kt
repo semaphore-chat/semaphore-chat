@@ -1,0 +1,91 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** Discord's grouping, as the native shell's `group_summaries` and its tests. */
+class MembersModelsTest {
+    private fun m(
+        id: String,
+        name: String = id,
+        online: Boolean = true,
+        role: String? = null,
+        position: Int? = null,
+        status: String? = null,
+        inRoom: String? = null,
+    ) = MemberItem(id, name, role = role, rolePosition = position, online = online, status = status, inRoom = inRoom)
+
+    private fun titles(groups: List<MemberGroup>) = groups.map { MembersText.groupTitle(it) }
+    private fun names(group: MemberGroup) = group.members.map { it.name }
+
+    @Test
+    fun rolesComeFirstByPositionThenOnlineThenOffline() {
+        val groups = groupMembers(
+            listOf(
+                m("a", "Ann", role = "Mod", position = 5),
+                m("b", "Bo", role = "Admin", position = 1),
+                m("c", "Cy"),
+                m("d", "Di", online = false),
+            ),
+        )
+        assertEquals(listOf("Admin — 1", "Mod — 1", "Online — 1", "Offline — 1"), titles(groups))
+    }
+
+    @Test
+    fun anOfflineMemberWithARoleIsUnderOfflineNotTheRole() {
+        val groups = groupMembers(listOf(m("a", "Ann", online = false, role = "Admin", position = 1), m("b", "Bo")))
+        assertEquals(listOf("Online — 1", "Offline — 1"), titles(groups))
+        assertEquals("Admin", groups[1].members.single().role)
+    }
+
+    @Test
+    fun rolesWithTheSamePositionSplitByName() {
+        val groups = groupMembers(listOf(m("a", role = "Zeta", position = 1), m("b", role = "Alpha", position = 1)))
+        assertEquals(listOf("Alpha", "Zeta"), groups.map { it.title })
+    }
+
+    @Test
+    fun aRoleWithNoPositionCountsAsNoRole() {
+        val groups = groupMembers(listOf(m("a", role = "Ghost", position = null)))
+        assertEquals(listOf("Online — 1"), titles(groups))
+    }
+
+    @Test
+    fun eachGroupIsByNameIgnoringCase() {
+        val groups = groupMembers(listOf(m("1", "bea"), m("2", "Al"), m("3", "Cid"), m("4", "zed", online = false), m("5", "Ada", online = false)))
+        assertEquals(listOf("Al", "bea", "Cid"), names(groups[0]))
+        assertEquals(listOf("Ada", "zed"), names(groups[1]))
+    }
+
+    @Test
+    fun emptyGroupsAreLeftOutAndNoMembersIsNoGroups() {
+        assertEquals(listOf("Offline — 1"), titles(groupMembers(listOf(m("a", online = false)))))
+        assertEquals(emptyList<MemberGroup>(), groupMembers(emptyList()))
+    }
+
+    @Test
+    fun theLineIsTheStatusElseTheRoomAndABlankStatusIsNone() {
+        assertEquals("Busy", memberLine(m("a", status = "Busy", inRoom = "Lounge")))
+        assertEquals("In Lounge", memberLine(m("a", status = "  ", inRoom = "Lounge")))
+        assertNull(memberLine(m("a")))
+    }
+
+    @Test
+    fun theSpokenStateCarriesTheRole() {
+        assertEquals("Admin, online", memberStateLabel(m("a", role = "Admin", position = 1)))
+        assertEquals("offline", memberStateLabel(m("a", online = false)))
+    }
+
+    @Test
+    fun theOnlineCountNeedsTheWholeLoadedList() {
+        val list = listOf(m("a"), m("b"), m("c", online = false))
+        assertEquals(2, onlineCount(MembersModel(Load.Ready(list))))
+        assertNull(onlineCount(MembersModel(Load.Ready(list), truncated = true)))
+        assertNull(onlineCount(MembersModel(Load.Loading)))
+        assertNull(onlineCount(MembersModel(Load.Failed("x"))))
+        assertEquals("2 online", MembersText.around(2))
+    }
+}

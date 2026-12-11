@@ -133,8 +133,15 @@ data class VoiceRoomItem(val id: String, val name: String, val people: List<Pers
 /** A community's channels, in the two sections the web's community home shows. */
 data class CommunityChannels(val text: List<TextChannelItem>, val voice: List<VoiceRoomItem>)
 
-/** The community home: the community, and its channels as far as they've loaded. */
-data class CommunityHomeModel(val community: CommunitySummary, val channels: Load<CommunityChannels>)
+/**
+ * The community home: the community, its channels as far as they've loaded, and its members
+ * online ([onlineCount]: null while unknown).
+ */
+data class CommunityHomeModel(
+    val community: CommunitySummary,
+    val channels: Load<CommunityChannels>,
+    val online: Int? = null,
+)
 
 /** The second line of a community in the "All communities" sheet (the web's `communitiesModel`). */
 fun communityStateLine(community: CommunitySummary): String = when {

@@ -1056,6 +1056,12 @@ impl SemaphoreCore {
         self.sync(move |core| core.members(community_id))
     }
 
+    /// Whether the online map `members` reads has loaded: until it has, everyone but the reader
+    /// reads as offline, so a member list waits for it. `Failed` once its fetch failed.
+    pub fn members_presence(&self) -> LoadState {
+        self.sync(|core| core.members_presence())
+    }
+
     pub fn rail_counts(&self) -> RailCounts {
         self.sync(move |core| core.rail_counts())
     }
@@ -1404,7 +1410,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 145, "async exports found");
-        assert_eq!(syncs, 110, "sync exports found");
+        assert_eq!(syncs, 111, "sync exports found");
     }
 
     #[test]
@@ -1426,6 +1432,14 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn members_presence_passes_core_through() {
+        let core = SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Listener::default()));
+        let state = core.members_presence();
+        assert_ne!(state, LoadState::Ready, "no presence map has loaded");
+        assert_eq!(state, core.core().members_presence());
     }
 
     #[test]

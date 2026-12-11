@@ -1,0 +1,114 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens.stories
+
+import androidx.compose.runtime.Composable
+import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.ChatActions
+import app.semaphorechat.android.screens.ChatFace
+import app.semaphorechat.android.screens.ChatFormat
+import app.semaphorechat.android.screens.ChatHeaderModel
+import app.semaphorechat.android.screens.ChatModel
+import app.semaphorechat.android.screens.ChatScreen
+import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.MemberItem
+import app.semaphorechat.android.screens.MembersModel
+import app.semaphorechat.android.screens.MembersSheet
+import app.semaphorechat.android.screens.TextChannelItem
+
+/** Friday 18 September 2026, 20:30 UTC. */
+private const val NOW = 1_789_763_400_000L
+private val FORMAT = ChatFormat.fixed(NOW)
+private val none: () -> Unit = {}
+private val ignore: (String) -> Unit = {}
+
+private val LUMEN = CommunitySummary("c-lumen", "Lumen Studio")
+
+private val MIXED = listOf(
+    MemberItem("u-alex", "Alex", role = "Admin", rolePosition = 1, online = true, status = "Shipping the beta"),
+    MemberItem("u-priya", "Priya Raman", role = "Admin", rolePosition = 1, online = true, inRoom = "Lounge"),
+    MemberItem("u-sam", "Sam", role = "Moderator", rolePosition = 2, online = true),
+    MemberItem("u-noor", "Noor", online = true, inRoom = "Lounge"),
+    MemberItem("u-diego", "Diego", online = true, status = "On a plane until Monday"),
+    MemberItem("u-mae", "Mae", online = false),
+    MemberItem("u-ivan", "Ivan", role = "Moderator", rolePosition = 2, online = false),
+    MemberItem("u-kai", "kai", online = false, status = "Back next week"),
+)
+
+private const val LONG_NAME = "Someone With A Display Name Long Enough To Never Fit On One Phone Row"
+private const val LONG_ROLE = "Community Events Coordinator"
+
+private val FIRST = listOf("Ava", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hana", "Ines", "Jon", "Kit", "Lia")
+private val LAST = listOf("Park", "Okafor", "Silva", "Novak", "Haddad")
+
+/** Sixty members: a page of online, more offline, a few with roles. */
+private val MANY = FIRST.flatMapIndexed { i, first ->
+    LAST.mapIndexed { j, last ->
+        val n = i * LAST.size + j
+        MemberItem(
+            "u-$n",
+            "$first $last",
+            role = if (n % 11 == 0) "Moderator" else null,
+            rolePosition = if (n % 11 == 0) 2 else null,
+            online = n % 3 == 0,
+            status = if (n % 7 == 0) "Around in the evenings" else null,
+        )
+    }
+}
+
+@Composable
+private fun UnderChannel() = ChatScreen(
+    ChatHeaderModel("general", community = "Lumen Studio", members = true),
+    ChatModel(face = ChatFace.Ready, atStart = true),
+    FORMAT,
+    ChatActions(),
+)
+
+@Composable
+private fun Members(model: MembersModel) {
+    UnderChannel()
+    MembersSheet(open = true, model = model, onRetry = none, onClose = none)
+}
+
+@Composable
+private fun Home(online: Int?) = LoungeScreen(
+    Load.Ready(listOf(LUMEN)),
+    CommunityHomeModel(
+        LUMEN,
+        Load.Ready(CommunityChannels(listOf(TextChannelItem("ch-general", "general"), TextChannelItem("ch-dev", "dev")), emptyList())),
+        online = online,
+    ),
+    false, "", ignore, ignore, none, none, ignore, none, none,
+    onOpenMembers = none,
+)
+
+/** The community's members sheet (`screen-members-*`) and its two ways in. */
+val MEMBERS_STORIES: List<Story> = listOf(
+    Story("screen-members-mixed") { Members(MembersModel(Load.Ready(MIXED))) },
+    Story("screen-members-all-offline") { Members(MembersModel(Load.Ready(MIXED.map { it.copy(online = false) }))) },
+    Story("screen-members-empty") { Members(MembersModel(Load.Ready(emptyList()))) },
+    Story("screen-members-loading") { Members(MembersModel(Load.Loading)) },
+    Story("screen-members-error") { Members(MembersModel(Load.Failed("Service Unavailable (503)"))) },
+    Story("screen-members-long") { Members(MembersModel(Load.Ready(MANY))) },
+    Story("screen-members-truncated") { Members(MembersModel(Load.Ready(MANY), truncated = true)) },
+    Story("screen-members-long-names") {
+        Members(
+            MembersModel(
+                Load.Ready(
+                    listOf(
+                        MemberItem("u-long", LONG_NAME, role = LONG_ROLE, rolePosition = 1, online = true, status = "A status line that runs well past the edge of a phone screen"),
+                        MemberItem("u-long2", LONG_NAME + " Again", online = true, inRoom = "A voice room with a name too long to fit"),
+                        MemberItem("u-long3", "An Offline Person With A Very Long Name Indeed", role = LONG_ROLE, rolePosition = 1, online = false),
+                    ) + MIXED.take(3),
+                ),
+            ),
+        )
+    },
+    Story("screen-chat-header-members") { UnderChannel() },
+    Story("screen-community-home-online") { Home(online = 12) },
+    Story("screen-community-home-members") { Home(online = null) },
+)

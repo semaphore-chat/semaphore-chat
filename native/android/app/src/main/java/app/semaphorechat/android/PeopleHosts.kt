@@ -17,6 +17,7 @@ import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.DmDetailsActions
 import app.semaphorechat.android.screens.DmDetailsSheet
 import app.semaphorechat.android.screens.LeaveGroupDialog
+import app.semaphorechat.android.screens.MembersSheet
 import app.semaphorechat.android.screens.PeoplePickerActions
 import app.semaphorechat.android.screens.PeoplePickerSheet
 import kotlinx.coroutines.launch
@@ -99,4 +100,11 @@ fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmShee
             onCancel = leave::cancel,
         )
     }
+}
+
+/** A community's members sheet, over its home or one of its channels, kept current while open. */
+@Composable
+fun MembersSheetHost(model: AppModel, communityId: String, onClose: () -> Unit) {
+    val members by remember(communityId) { model.store.watchMembers(communityId) }.collectOnMain()
+    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose)
 }
