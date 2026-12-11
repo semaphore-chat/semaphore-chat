@@ -57,7 +57,7 @@ class CorePeople(private val core: SemaphoreCoreInterface) : PeopleDirectory {
 }
 
 /** A person found by the search, as the picker shows them. */
-fun pickPerson(user: UserView): PickPerson = PickPerson(user.id, personName(user), user.username)
+fun pickPerson(user: UserView): PickPerson = PickPerson(user.id, personName(user), user.username, user.avatarFileId)
 
 /**
  * The New message picker's (or Add people's) state: a debounced search of the instance's people

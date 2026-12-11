@@ -70,7 +70,7 @@ object PeopleText {
 }
 
 /** Someone the search found, or one picked. */
-data class PickPerson(val id: String, val name: String, val username: String)
+data class PickPerson(val id: String, val name: String, val username: String, val avatarFileId: String? = null)
 
 /** How the search is going (the web's `NewDmSearchStatus`). */
 enum class SearchStatus { Idle, Loading, Ready, Error }

@@ -214,6 +214,16 @@ class IncomingCallControllerTest {
     }
 
     @Test
+    fun aOneToOneRingShowsTheCallersPictureAndAGroupRingNone() {
+        val caller = UserView("u-priya", "priya", "Priya R", "f-priya")
+        fun view(group: Boolean) = IncomingCallView("dm-1", "Launch crew", caller, group, 1_000uL, 31_000uL)
+        assertEquals("f-priya", Ring.of(view(group = false), null).picture)
+        assertEquals("f-priya", Ring.of(view(group = true), null).callerAvatarFileId)
+        assertNull("a group shows its name, not one caller", Ring.of(view(group = true), null).picture)
+        assertNull("a push ring has no picture", Ring.of(PushedCallRing("dm-1", "u-priya", "Priya", false, 1_000uL, 31_000uL, null)).picture)
+    }
+
+    @Test
     fun theDmCallModeFollowsTheWebsOrder() {
         assertEquals(DmCallMode.Joining, dmCallMode(inHere = true, joiningHere = true, ringingHere = true))
         assertEquals(DmCallMode.InCall, dmCallMode(inHere = true, joiningHere = false, ringingHere = true))

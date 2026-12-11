@@ -13,10 +13,13 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.lifecycleScope
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
 import kotlinx.coroutines.delay
@@ -54,12 +57,18 @@ class IncomingCallActivity : ComponentActivity() {
                     val shown by ActiveRings.shown.collectOnMain()
                     // The ring stopped (answered elsewhere, declined, cancelled, timed out).
                     LaunchedEffect(shown) { if (ring.dmGroupId !in shown) finish() }
-                    IncomingCallScreen(
-                        name = ring.name,
-                        isGroup = ring.isGroup,
-                        onAnswer = { answer(ring) },
-                        onDecline = { decline(ring) },
-                    )
+                    // The caller's picture through the running session's loader, if there is one:
+                    // the ring never starts a core of its own, so a cold start shows initials.
+                    val avatars = remember { SemaphoreHost.current()?.let { avatarImages(it.avatars) } }
+                    CompositionLocalProvider(LocalAvatarImages provides (avatars ?: LocalAvatarImages.current)) {
+                        IncomingCallScreen(
+                            name = ring.name,
+                            isGroup = ring.isGroup,
+                            onAnswer = { answer(ring) },
+                            onDecline = { decline(ring) },
+                            picture = ring.picture,
+                        )
+                    }
                 }
             }
         }

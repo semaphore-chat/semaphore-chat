@@ -336,6 +336,8 @@ fun ChatScreen(
                         onJoin = { actions.onCall(false) },
                         onDecline = actions.onDeclineCall,
                         elsewhere = call.elsewhere,
+                        // A 1:1's ring: the other person is the caller.
+                        picture = header.dm?.takeIf { !call.isGroup }?.people?.singleOrNull()?.avatarFileId,
                     )
                 }
             }
@@ -531,7 +533,7 @@ internal fun ComposerArea(
                             label = suggestion.label,
                             detail = suggestion.insertText.takeIf { suggestion.kind == SuggestionKind.User },
                             look = when (suggestion.kind) {
-                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id)
+                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id, suggestion.avatarFileId)
                                 SuggestionKind.Channel -> SuggestionLook.Channel
                                 else -> SuggestionLook.Group
                             },

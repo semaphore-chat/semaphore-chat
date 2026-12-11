@@ -39,6 +39,7 @@ object RingExtras {
     private const val STARTED = "ring.started"
     private const val EXPIRES = "ring.expires"
     private const val TOKEN = "ring.token"
+    private const val AVATAR = "ring.avatar"
 
     fun put(intent: Intent, ring: Ring): Intent = intent.apply {
         putExtra(DM, ring.dmGroupId)
@@ -49,6 +50,7 @@ object RingExtras {
         putExtra(STARTED, ring.startedAtMs)
         putExtra(EXPIRES, ring.expiresAtMs)
         ring.declineToken?.let { putExtra(TOKEN, it) }
+        ring.callerAvatarFileId?.let { putExtra(AVATAR, it) }
     }
 
     fun of(extras: Bundle?): Ring? {
@@ -63,6 +65,7 @@ object RingExtras {
             startedAtMs = extras.getLong(STARTED),
             expiresAtMs = extras.getLong(EXPIRES),
             declineToken = extras.getString(TOKEN),
+            callerAvatarFileId = extras.getString(AVATAR),
         )
     }
 }

@@ -383,6 +383,12 @@ class PeopleStoreTest {
     }
 
     @Test
+    fun aPickedPersonCarriesTheirAvatar() {
+        assertEquals("f-sam", pickPerson(user("u-sam", "sam", "Sam").copy(avatarFileId = "f-sam")).avatarFileId)
+        assertNull(pickPerson(user("u-noor", "noor")).avatarFileId)
+    }
+
+    @Test
     fun theDetailsCarryEachPersonsAvatar() {
         val row = uniffi.semaphore.DmRow(
             id = "dm-1", name = null, isGroup = true,

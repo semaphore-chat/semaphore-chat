@@ -13,6 +13,7 @@ import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPerson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -182,6 +183,12 @@ class ConversationStoreTest {
         val hook = chatMessage(row(1).copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
         assertEquals("Deploy bot", hook.author)
         assertEquals("w1", hook.authorId)
+    }
+
+    @Test
+    fun someoneUnderAReactionCarriesTheirNameAndAvatar() {
+        assertEquals(ReactionPerson("u-sam", "Sam", "f-sam"), reactionPerson(UserView("u-sam", "sam", "Sam", "f-sam")))
+        assertEquals(ReactionPerson("u-noor", "noor", null), reactionPerson(UserView("u-noor", "noor", " ", null)))
     }
 
     @Test

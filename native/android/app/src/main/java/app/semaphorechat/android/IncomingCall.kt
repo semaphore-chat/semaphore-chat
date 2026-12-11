@@ -55,7 +55,12 @@ data class Ring(
     val startedAtMs: Long,
     val expiresAtMs: Long,
     val declineToken: String? = null,
+    /** The caller's avatar file id, for a 1:1 ring core knows of; a push ring has none. */
+    val callerAvatarFileId: String? = null,
 ) {
+    /** The picture the ring shows: the caller's in a 1:1, none for a group (its name is shown). */
+    val picture: String? get() = callerAvatarFileId.takeIf { !isGroup }
+
     /** The push ring core takes in, for a ring the app learned of without core (a cold start). */
     fun toPushed(): PushedCallRing = PushedCallRing(
         dmGroupId = dmGroupId,
@@ -77,6 +82,7 @@ data class Ring(
             startedAtMs = view.startedAtMs.toLong(),
             expiresAtMs = view.expiresAtMs.toLong(),
             declineToken = declineToken,
+            callerAvatarFileId = view.caller.avatarFileId,
         )
 
         fun of(push: PushedCallRing): Ring = Ring(

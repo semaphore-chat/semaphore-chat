@@ -464,6 +464,35 @@ class DeviceChatTest {
             }
             Log.i(AVATAR_TAG, "avatar drawn: $pictured magenta pixels on a ${shot!!.width}x${shot!!.height} screen")
             saveShot(shot!!, "avatar-on-the-authors-row.png")
+
+            // The space under the composer in that shot: the soft keyboard's inset (the field has
+            // focus; the keyboard's own window isn't in a capture of the app's), or the chat not
+            // filling the screen? With the keyboard put away, the composer sits at the bottom.
+            fun imeShown(): Boolean {
+                var shown = false
+                scenario.onActivity { activity ->
+                    shown = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                        ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+                }
+                return shown
+            }
+            Log.i(AVATAR_TAG, "keyboard shown while the composer has focus: ${imeShown()}")
+            scenario.onActivity { activity ->
+                activity.currentFocus?.clearFocus()
+                androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+            }
+            until("the keyboard put away") { !imeShown() }
+            compose.waitForIdle()
+            val root = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
+            val composerBottom = compose.onNode(hasTestTag(ComposerText.FIELD_TAG)).fetchSemanticsNode().boundsInRoot.bottom
+            val closed = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap()
+            saveShot(closed, "chat-keyboard-closed.png")
+            Log.i(AVATAR_TAG, "keyboard closed: composer bottom at ${composerBottom.toInt()} of ${root.height.toInt()} px")
+            assertTrue(
+                "with the keyboard away the composer sits at the bottom (${composerBottom.toInt()} of ${root.height.toInt()} px)",
+                composerBottom > root.height * 0.85f,
+            )
         } finally {
             runCatching { runBlocking { core.updateProfile(avatar(ImageChange.Remove)) } }
             closeAndAwaitDetach(scenario)

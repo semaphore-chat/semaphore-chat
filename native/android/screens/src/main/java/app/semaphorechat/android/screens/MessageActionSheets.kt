@@ -232,7 +232,7 @@ internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Un
                         Text("${group.emoji} · ${group.count}", variant = TextVariant.Section, heading = true)
                     }
                     group.people.forEach { person ->
-                        ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true) })
+                        ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true, picture = person.avatarFileId) })
                     }
                     if (group.more > 0) Text(MessageActionText.more(group.more), tone = TextTone.Secondary)
                 }

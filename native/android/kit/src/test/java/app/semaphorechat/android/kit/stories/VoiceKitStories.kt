@@ -106,6 +106,21 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         }
     },
     Story("kit-incoming-call-screen") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) },
+    Story("kit-incoming-call-pictures") {
+        WithImages {
+            Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Labelled("A 1:1 call, the caller's picture") {
+                    IncomingCallBanner("Priya Raman", isGroup = false, onJoin = none, onDecline = none, picture = "avatar-warm-priya")
+                }
+                Labelled("Still loading: initials") {
+                    IncomingCallBanner("Sam", isGroup = false, onJoin = none, onDecline = none, picture = "slow-sam")
+                }
+            }
+        }
+    },
+    Story("kit-incoming-call-screen-picture") {
+        WithImages { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none, picture = "avatar-warm-priya") }
+    },
     Story("kit-incoming-call-screen-group-long") {
         IncomingCallScreen("Launch crew 🚀 and the late-night design review group", isGroup = true, onAnswer = none, onDecline = none)
     },

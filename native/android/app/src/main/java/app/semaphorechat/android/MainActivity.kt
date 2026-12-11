@@ -630,6 +630,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onJoin = { onDmCall(ringing.dmGroupId, ringing.name, false) },
                         onDecline = model::declineRing,
                         elsewhere = current?.roomName?.takeIf { callRoom != DmCallRef(ringing.dmGroupId) },
+                        picture = ringing.picture,
                     )
                 }
             }

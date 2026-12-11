@@ -4,6 +4,7 @@ package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatFormat
@@ -131,6 +132,11 @@ val PEOPLE_STORIES: List<Story> = listOf(
     },
     Story("screen-addpeople-idle") { Picker(PeoplePickerModel(), PickerMode.AddPeople) },
     Story("screen-addpeople-picked") { Picker(ready("a", selected = listOf(FOUND[3])), PickerMode.AddPeople) },
+    // Priya and Sam have pictures, Noor's is loading and Diego's fails: both keep their initials.
+    Story("screen-addpeople-pictures") {
+        val pictures = mapOf("u-priya" to "avatar-warm-priya", "u-sam" to "avatar-sam", "u-noor" to "slow-noor", "u-diego" to "broken-diego")
+        WithImages { Picker(ready("a", people = FOUND.map { it.copy(avatarFileId = pictures[it.id]) }), PickerMode.AddPeople) }
+    },
     Story("screen-dm-details-group") { Details(GROUP) },
     Story("screen-dm-details-group-long") {
         Details(

@@ -95,7 +95,7 @@ data class ReactionModel(
 )
 
 /** One person in the "who reacted" list. */
-data class ReactionPerson(val id: String, val name: String)
+data class ReactionPerson(val id: String, val name: String, val avatarFileId: String? = null)
 
 /** The people who used one reaction: the first few by name, then how many more. */
 data class ReactionPeopleGroup(
@@ -290,6 +290,8 @@ data class MentionSuggestion(
     val id: String,
     val label: String,
     val insertText: String,
+    /** A member's avatar file id, for their row in the list. */
+    val avatarFileId: String? = null,
 )
 
 /** What Send does: send a new message, send one as a reply, or save an edit. */

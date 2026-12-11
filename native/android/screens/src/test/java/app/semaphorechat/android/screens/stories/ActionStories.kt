@@ -180,6 +180,10 @@ val ACTION_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-reaction-people") { Chat(ready(THREAD, people = PEOPLE)) },
+    Story("screen-reaction-people-pictures") {
+        val pictures = mapOf("u-me" to "avatar-warm-me", "u-sam" to "avatar-sam", "u-noor" to "slow-noor")
+        Chat(ready(THREAD, people = PEOPLE.copy(groups = PEOPLE.groups.map { g -> g.copy(people = g.people.map { it.copy(avatarFileId = pictures[it.id]) }) })))
+    },
     Story("screen-actions-problem") { Chat(ready(THREAD, problem = "Couldn't delete the message. Try again.")) },
     // Reply and Edit (PR 3b): the composer's bar, Save for an edit, and the panel open over a mode.
     Story("screen-composer-reply") {

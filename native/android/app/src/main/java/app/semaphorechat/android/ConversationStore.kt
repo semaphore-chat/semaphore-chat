@@ -118,6 +118,9 @@ fun applyOps(rows: MutableList<MessageRow>, ops: List<ListOp>): Int {
 
 private fun nameOf(user: UserView): String = user.displayName?.takeIf { it.isNotBlank() } ?: user.username
 
+/** Someone under a reaction, for the people sheet: their name and their avatar. */
+fun reactionPerson(user: UserView) = ReactionPerson(user.id, nameOf(user), user.avatarFileId)
+
 /** A core run as the kit draws it. A link's address is already `check_link`'s (`message_pieces`). */
 fun chatPiece(piece: MessagePiece, meId: String?): ChatPiece {
     val style = PieceStyle(piece.style.bold, piece.style.italic, piece.style.strikethrough, piece.style.code)
@@ -820,7 +823,7 @@ class ConversationStore(
                     emoji = shown.emoji,
                     label = shown.label,
                     count = shown.count,
-                    people = users.users.map { ReactionPerson(it.id, nameOf(it)) },
+                    people = users.users.map(::reactionPerson),
                     more = users.more.toInt(),
                     customFileId = shown.customFileId,
                 )
