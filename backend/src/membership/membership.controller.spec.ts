@@ -238,24 +238,24 @@ describe('MembershipController', () => {
   });
 
   describe('leaveCommunity', () => {
-    it('should allow user to leave community', async () => {
+    it('should let the caller leave with their own id and no RBAC action', async () => {
       const communityId = 'community-123';
 
-      service.remove.mockResolvedValue(undefined);
+      service.leave.mockResolvedValue(undefined);
 
       await controller.leaveCommunity(communityId, mockRequest);
 
-      expect(service.remove).toHaveBeenCalledWith(mockUser.id, communityId);
+      expect(service.leave).toHaveBeenCalledWith(mockUser.id, communityId);
     });
 
     it('should use authenticated user ID', async () => {
       const communityId = 'community-456';
 
-      service.remove.mockResolvedValue(undefined);
+      service.leave.mockResolvedValue(undefined);
 
       await controller.leaveCommunity(communityId, mockRequest);
 
-      const callArgs = (service.remove as jest.Mock).mock.calls[0];
+      const callArgs = (service.leave as jest.Mock).mock.calls[0];
       expect(callArgs[0]).toBe(mockUser.id);
       expect(callArgs[1]).toBe(communityId);
     });

@@ -190,12 +190,16 @@ export class CommunityRolesService {
    * so two co-admins leaving or demoting each other at once go one at a time
    * and the second sees it would leave nobody. Call it inside the transaction
    * that does the removal.
+   *
+   * `message` lets a caller say what to do instead (leaving: transfer
+   * ownership), while role changes keep the default advice.
    */
   async assertKeepsTopHolder(
     tx: Prisma.TransactionClient,
     userId: string,
     communityId: string,
     roleIds?: string[],
+    message = 'This would leave the community without anyone holding its top role. Give that role to another member first, or delete the community.',
   ): Promise<void> {
     const holders = await tx.$queryRaw<{ userId: string; roleId: string }[]>`
       SELECT ur."userId", ur."roleId"
@@ -210,9 +214,7 @@ export class CommunityRolesService {
     const removed = (h: { userId: string; roleId: string }) =>
       h.userId === userId && (!roleIds || roleIds.includes(h.roleId));
     if (!holders.some(removed) || holders.some((h) => !removed(h))) return;
-    throw new ForbiddenException(
-      'This would leave the community without anyone holding its top role. Give that role to another member first, or delete the community.',
-    );
+    throw new ForbiddenException(message);
   }
 
   /** Removal on behalf of a user, with the rank rules. */

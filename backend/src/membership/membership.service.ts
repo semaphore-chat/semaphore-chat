@@ -31,6 +31,7 @@ import {
 } from '@/invite/dto/accept-invite-response.dto';
 import { RoomName } from '@/common/utils/room-name.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { removeCommunityMemberData } from './member-removal.util';
 
 @Injectable()
 export class MembershipService {
@@ -427,46 +428,12 @@ export class MembershipService {
             tx,
             userId,
             communityId,
+            undefined,
+            "The owner can't leave the community. Transfer ownership first.",
           );
         }
 
-        // Remove user from all channels in the community
-        await tx.channelMembership.deleteMany({
-          where: {
-            userId,
-            channel: {
-              communityId,
-            },
-          },
-        });
-
-        // Thread subscriptions must not outlive access
-        await tx.threadSubscriber.deleteMany({
-          where: { userId, parentMessage: { channel: { communityId } } },
-        });
-
-        // Alias groups list the community's members
-        await tx.aliasGroupMember.deleteMany({
-          where: { userId, aliasGroup: { communityId } },
-        });
-
-        // Remove user roles in the community
-        await tx.userRoles.deleteMany({
-          where: {
-            userId,
-            communityId,
-          },
-        });
-
-        // Remove the membership
-        await tx.membership.delete({
-          where: {
-            userId_communityId: {
-              userId,
-              communityId,
-            },
-          },
-        });
+        await removeCommunityMemberData(tx, userId, communityId);
       });
 
       // Role assignments were removed via the raw tx.userRoles.deleteMany
@@ -476,7 +443,7 @@ export class MembershipService {
 
       // Domain event, as for a kick: the RoomSubscriptionHandler removes the
       // user's sockets and disconnects them from the community's voice channels
-      this.eventEmitter.emit(RoomEvents.MODERATION_USER_KICKED, {
+      await this.eventEmitter.emitAsync(RoomEvents.MODERATION_USER_KICKED, {
         userId,
         communityId,
       });
@@ -494,6 +461,30 @@ export class MembershipService {
 
       throw error;
     }
+  }
+
+  /**
+   * Leaving: the same removal (and the same clean-up) as a kick, announced
+   * like one. The owner can't leave until they hand the top role to someone
+   * else; a non-member gets 404.
+   */
+  async leave(userId: string, communityId: string): Promise<void> {
+    await this.remove(userId, communityId);
+
+    // A kick tells the target first, then the community. The leaver's other
+    // sessions use this to drop the community; everyone else refetches the
+    // member list.
+    const payload = { communityId, userId };
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.USER_KICKED,
+      payload,
+    );
+    this.websocketService.sendToRoom(
+      RoomName.community(communityId),
+      ServerEvents.USER_KICKED,
+      payload,
+    );
   }
 
   /**

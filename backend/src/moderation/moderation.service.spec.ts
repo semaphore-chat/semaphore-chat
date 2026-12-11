@@ -123,6 +123,10 @@ describe('ModerationService', () => {
       aliasGroupMember: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
+      readReceipt: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      channelNotificationOverride: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
       userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       membership: { delete: jest.fn().mockResolvedValue({}) },
       moderationLog: { create: jest.fn().mockResolvedValue({}) },
@@ -152,6 +156,12 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         aliasGroupMember: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        channelNotificationOverride: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -473,6 +483,12 @@ describe('ModerationService', () => {
         aliasGroupMember: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
+        readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        channelNotificationOverride: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
         membership: { delete: jest.fn().mockResolvedValue({}) },
         moderationLog: { create: jest.fn().mockResolvedValue({}) },
@@ -594,6 +610,12 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         aliasGroupMember: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        channelNotificationOverride: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -807,6 +829,12 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         aliasGroupMember: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        readReceipt: {
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        channelNotificationOverride: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
