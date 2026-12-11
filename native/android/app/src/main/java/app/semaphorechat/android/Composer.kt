@@ -47,6 +47,12 @@ import uniffi.semaphore.SemaphoreCoreInterface
 const val TYPING_EVERY_MS = 3_000L
 
 /**
+ * "Stopped typing" goes out once keys have stopped arriving this long: the web's `TYPING_IDLE_MS`.
+ * Every keystroke starts the countdown again.
+ */
+const val TYPING_IDLE_MS = 5_000L
+
+/**
  * After an edit is saved, Send ignores taps this long (Android's double-tap timeout): the field
  * holds the draft put aside for the edit by then, and a second tap on Save mustn't send it.
  */
@@ -374,6 +380,8 @@ class ComposerStore(
     private var query: String? = null
     private var access: ComposerAccess = ComposerAccess.Open
     private var lastStartedMs: Long? = null
+    /** Sends "stopped typing" once [TYPING_IDLE_MS] passes with no keystroke; null when none is counting. */
+    private var typingIdle: Job? = null
     private var tick: Job? = null
     /** On screen with the app resumed: only then does a timeout count down. */
     private var shown = false
@@ -465,17 +473,31 @@ class ComposerStore(
             return
         }
         val now = nowMs()
-        val last = lastStartedMs
-        if (last == null || now - last >= TYPING_EVERY_MS) {
-            lastStartedMs = now
-            typingOut.trySend(true)
+        // Under the lock, as stopTyping sends: a start and the stop of a countdown that was already
+        // due can never reach the sender in the wrong order.
+        synchronized(lock) {
+            val last = lastStartedMs
+            if (last == null || now - last >= TYPING_EVERY_MS) {
+                lastStartedMs = now
+                typingOut.trySend(true)
+            }
+            // Every keystroke restarts the idle countdown, whether or not this one sent a start.
+            typingIdle?.cancel()
+            typingIdle = scope.launch {
+                delay(TYPING_IDLE_MS)
+                stopTyping()
+            }
         }
     }
 
-    private fun stopTyping() {
-        if (lastStartedMs == null) return
-        lastStartedMs = null
-        typingOut.trySend(false)
+    /** Sends "stopped typing" once, if a start is outstanding, and ends the idle countdown. */
+    private fun stopTyping(): Unit = synchronized(lock) {
+        typingIdle?.cancel()
+        typingIdle = null
+        if (lastStartedMs != null) {
+            lastStartedMs = null
+            typingOut.trySend(false)
+        }
     }
 
     /** A suggestion was tapped: its text replaces the mention typed, and it is recorded for sending. */
@@ -763,7 +785,14 @@ class ComposerStore(
     /** On screen with the app resumed, or not: a timeout's countdown runs only while shown. */
     fun setShown(shown: Boolean) {
         synchronized(lock) { this.shown = shown }
-        if (shown) refresh() else synchronized(lock) { tick?.cancel(); tick = null }
+        if (shown) {
+            refresh()
+        } else {
+            synchronized(lock) { tick?.cancel(); tick = null }
+            // Off the screen (another conversation, or the app in the background): no one can keep
+            // typing here, so the reader stops for everyone else now rather than at the idle timeout.
+            stopTyping()
+        }
     }
 
     /** A timeout's countdown is running (for the tests). */
@@ -774,6 +803,8 @@ class ComposerStore(
         closed = true
         tick?.cancel()
         tick = null
+        typingIdle?.cancel()
+        typingIdle = null
         typingOut.close()
         Unit
     }
