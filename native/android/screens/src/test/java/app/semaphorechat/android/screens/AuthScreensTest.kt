@@ -7,7 +7,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -145,5 +150,42 @@ class AuthScreensTest {
         rule.onNodeWithText(ResetText.DONE).assertExists()
         rule.onNodeWithText(ResetText.SIGN_IN).performClick()
         assertEquals(listOf("submit", "new", "sign-in"), taps)
+    }
+
+    private fun holds(label: String, type: ContentType) =
+        rule.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, type))
+
+    @Test
+    fun signInFieldsTellAutofillWhatTheyHold() {
+        show { SignInScreen(SignInState(server), {}, {}, {}, {}, {}, {}) }
+        holds(SignInText.USERNAME, ContentType.Username)
+        holds(SignInText.PASSWORD, ContentType.Password)
+    }
+
+    @Test
+    fun registerFieldsTellAutofillANewPasswordIsBeingChosen() {
+        show { RegisterScreen(RegisterState(server, Registration.InviteOnly), {}, {}, {}, {}, {}, {}) }
+        holds(RegisterText.USERNAME, ContentType.Username)
+        holds(RegisterText.EMAIL, ContentType.EmailAddress)
+        holds(RegisterText.PASSWORD, ContentType.NewPassword)
+        rule.onNodeWithContentDescription(RegisterText.CODE)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentType))
+    }
+
+    @Test
+    fun forgotAndResetFieldsTellAutofillWhatTheyHold() {
+        var reset by mutableStateOf(false)
+        show {
+            if (reset) {
+                ResetPasswordScreen(ResetState(server, "target"), {}, {}, {}, {}, {})
+            } else {
+                ForgotPasswordScreen(ForgotState(server), {}, {}, {}, {}, {}, {})
+            }
+        }
+        holds(ForgotText.EMAIL, ContentType.EmailAddress)
+        reset = true
+        rule.waitForIdle()
+        holds(ResetText.PASSWORD, ContentType.NewPassword)
+        holds(ResetText.CONFIRM, ContentType.NewPassword)
     }
 }
