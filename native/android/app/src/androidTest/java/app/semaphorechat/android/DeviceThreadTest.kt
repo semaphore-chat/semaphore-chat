@@ -18,8 +18,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -87,13 +88,17 @@ class DeviceThreadTest {
         compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
         waitFor(hasTestTag(ChatText.LIST_TAG))
 
-        // The showcase's parent is a few rows above the live edge.
+        // The showcase's parent is above the rows the earlier device tests sent (thirty fillers and
+        // more). A slow swipe of a third of the list, so no fling carries the parent past between
+        // two looks: a fast swipeDown() could skip it when the older pages arrived quickly.
         val parent = hasText("are we doing friday or not")
         var swipes = 0
         while (compose.onAllNodes(parent).fetchSemanticsNodes().isEmpty()) {
-            compose.onNode(hasTestTag(ChatText.LIST_TAG)).whenStill(compose).performTouchInput { swipeDown() }
+            compose.onNode(hasTestTag(ChatText.LIST_TAG)).whenStill(compose).performTouchInput {
+                swipe(Offset(centerX, centerY - height / 6f), Offset(centerX, centerY + height / 6f), durationMillis = 400)
+            }
             compose.waitForIdle()
-            check(++swipes < 40) { "never reached the parent message" }
+            check(++swipes < 120) { "never reached the parent message" }
         }
         compose.onNode(hasTestTag(ChatKitText.REPLIES_TAG)).whenStill(compose).performClick()
 
