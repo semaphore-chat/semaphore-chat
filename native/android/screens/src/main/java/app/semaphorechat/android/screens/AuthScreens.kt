@@ -61,7 +61,6 @@ object SignInText {
     const val SIGN_IN = "Sign in"
     const val CHANGE_SERVER = "Use another server"
     const val FORGOT = "Forgot your password?"
-    const val NEED_ACCOUNT = "Need an account?"
     const val REGISTER = "Create an account"
 }
 
@@ -250,7 +249,7 @@ fun SignInScreen(
         )
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             if (state.server.canRegister) {
-                AuthFootLink(SignInText.NEED_ACCOUNT, SignInText.REGISTER, onRegister, enabled = !state.busy)
+                Button(SignInText.REGISTER, onClick = onRegister, variant = ButtonVariant.Text, enabled = !state.busy)
             }
             Button(SignInText.CHANGE_SERVER, onClick = onChangeServer, variant = ButtonVariant.Text, enabled = !state.busy)
         }
@@ -272,18 +271,6 @@ private fun AuthHeading(title: String, server: ServerSummary?) {
     }
 }
 
-/** "Already have an account? Sign in": a plain question with its link beside it. */
-@Composable
-private fun AuthFootLink(question: String, link: String, onClick: () -> Unit, enabled: Boolean = true) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-    ) {
-        Text(question, tone = TextTone.Secondary)
-        Button(link, onClick = onClick, variant = ButtonVariant.Text, enabled = enabled)
-    }
-}
-
 /** Create an account's texts, as desktop's register screen words them; shared with the tests. */
 object RegisterText {
     const val TITLE = "Create an account"
@@ -299,8 +286,6 @@ object RegisterText {
     const val CODE_REQUIRED_HELP = "This server is invite-only: enter the code you were given"
     const val SUBMIT = "Register"
     const val FAILED = "Registration failed. Please try again."
-    const val HAVE_ACCOUNT = "Already have an account?"
-    const val SIGN_IN = "Sign in"
     const val CLOSED_TITLE = "Registration is closed"
     const val CLOSED = "Registration is closed on this server. Ask an administrator for an account."
     const val BACK = "Back to sign in"
@@ -384,7 +369,7 @@ fun RegisterScreen(
             loading = state.busy,
             enabled = !state.busy,
         )
-        AuthFootLink(RegisterText.HAVE_ACCOUNT, RegisterText.SIGN_IN, onBack, enabled = !state.busy)
+        Row { Button(RegisterText.BACK, onClick = onBack, variant = ButtonVariant.Text, enabled = !state.busy) }
     }
 }
 
