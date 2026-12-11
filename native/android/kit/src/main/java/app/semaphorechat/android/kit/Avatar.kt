@@ -89,23 +89,24 @@ internal fun initialsOf(name: String): String {
 
 /**
  * Where avatars get their pictures, by file id: the app's loader over core's `file`, or a story's
- * fixtures. A picture that is loading or won't load leaves the initials in place.
+ * fixtures. [size] is the size it is drawn at, so the picture is decoded no bigger. A picture that
+ * is loading or won't load leaves the initials in place.
  */
 fun interface AvatarImages {
-    fun avatar(fileId: String): StateFlow<ImageLoad>
+    fun avatar(fileId: String, size: AvatarSize): StateFlow<ImageLoad>
 }
 
-private val NO_AVATARS = AvatarImages { MutableStateFlow(ImageLoad.Failed) }
+private val NO_AVATARS = AvatarImages { _, _ -> MutableStateFlow(ImageLoad.Failed) }
 
 /** The avatars' pictures, provided around the app. Without one every avatar is its initials. */
 val LocalAvatarImages = staticCompositionLocalOf { NO_AVATARS }
 
 /** The picture for [fileId] once it has loaded, else null (no picture, loading, or failed). */
 @Composable
-private fun avatarPicture(fileId: String?): ImageBitmap? {
+private fun avatarPicture(fileId: String?, size: AvatarSize): ImageBitmap? {
     if (fileId == null) return null
     val images = LocalAvatarImages.current
-    val flow = remember(images, fileId) { images.avatar(fileId) }
+    val flow = remember(images, fileId, size) { images.avatar(fileId, size) }
     // On the main thread: the loader sets the value from a worker (see collectOnMain).
     return (flow.collectOnMain().value as? ImageLoad.Ready)?.image
 }
@@ -135,9 +136,11 @@ fun Avatar(
     presence: Presence? = null,
     decorative: Boolean = false,
     picture: String? = null,
+    /** A picture already at hand, drawn in place of [picture]: the profile editor's unsaved pick. */
+    bitmap: ImageBitmap? = null,
 ) {
     val palette = Kit.palette
-    val loaded = avatarPicture(picture)
+    val loaded = bitmap ?: avatarPicture(picture, size)
     val behind = palette.tintBase(Kit.surface)
     // null: a circle.
     val corner = when {

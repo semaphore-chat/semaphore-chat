@@ -56,15 +56,16 @@ class AvatarPictureTest {
 
     private class Recording(val answer: MutableStateFlow<ImageLoad>) : AvatarImages {
         val asked = mutableListOf<String>()
-        override fun avatar(fileId: String) = answer.also { asked += fileId }
+        val sizes = mutableListOf<AvatarSize>()
+        override fun avatar(fileId: String, size: AvatarSize) = answer.also { asked += fileId; sizes += size }
     }
 
-    private fun show(images: AvatarImages, picture: String?, shape: AvatarShape = AvatarShape.Circle) {
+    private fun show(images: AvatarImages, picture: String?, shape: AvatarShape = AvatarShape.Circle, bitmap: ImageBitmap? = null) {
         rule.setContent {
             SemaphoreTheme(palette) {
                 CompositionLocalProvider(LocalAvatarImages provides images) {
                     Box(Modifier.testTag(TAG)) {
-                        Avatar("Priya Raman", colour = personColour("u-priya"), size = AvatarSize.Xl, shape = shape, picture = picture)
+                        Avatar("Priya Raman", colour = personColour("u-priya"), size = AvatarSize.Xl, shape = shape, picture = picture, bitmap = bitmap)
                     }
                 }
             }
@@ -90,6 +91,7 @@ class AvatarPictureTest {
         val images = Recording(MutableStateFlow(ImageLoad.Ready(solid(magenta))))
         show(images, "f-avatar")
         assertEquals(listOf("f-avatar"), images.asked)
+        assertEquals("asked at the size it is drawn", listOf(AvatarSize.Xl), images.sizes)
         val share = pictureShare("ready-circle")
         // A circle covers pi/4 of its square: the corners stay clear.
         assertTrue("the picture fills the circle ($share)", share > 0.70 && share < 0.82)
@@ -124,6 +126,15 @@ class AvatarPictureTest {
         show(images, null)
         assertFalse(images.asked.isNotEmpty())
         assertEquals(0.0, pictureShare("none"), 0.0)
+    }
+
+    @Test
+    fun aPictureAtHandIsDrawnWithoutAskingTheLoader() {
+        // The profile editor's just-picked picture: decoded already, not on the server yet.
+        val images = Recording(MutableStateFlow(ImageLoad.Failed))
+        show(images, null, bitmap = solid(magenta))
+        assertTrue(images.asked.isEmpty())
+        assertTrue(pictureShare("at-hand") > 0.70)
     }
 
     private companion object {

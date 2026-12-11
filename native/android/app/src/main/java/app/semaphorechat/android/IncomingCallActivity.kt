@@ -59,7 +59,7 @@ class IncomingCallActivity : ComponentActivity() {
                     LaunchedEffect(shown) { if (ring.dmGroupId !in shown) finish() }
                     // The caller's picture through the running session's loader, if there is one:
                     // the ring never starts a core of its own, so a cold start shows initials.
-                    val avatars = remember { SemaphoreHost.current()?.let { avatarImages(it.avatars) } }
+                    val avatars = remember { SemaphoreHost.current()?.avatars }
                     CompositionLocalProvider(LocalAvatarImages provides (avatars ?: LocalAvatarImages.current)) {
                         IncomingCallScreen(
                             name = ring.name,

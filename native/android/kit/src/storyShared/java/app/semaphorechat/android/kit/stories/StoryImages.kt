@@ -59,7 +59,7 @@ fun WithImages(content: @Composable () -> Unit) {
         // Two people's pictures and a community's icon: bands, so the crop to the shape shows.
         val warm = storyImage(96, 96, palette.warning, palette.accent)
         val cool = storyImage(96, 96, palette.positive, palette.surface)
-        AvatarImages { id ->
+        AvatarImages { id, _ ->
             MutableStateFlow(
                 when {
                     id.startsWith("avatar-warm") -> ImageLoad.Ready(warm)

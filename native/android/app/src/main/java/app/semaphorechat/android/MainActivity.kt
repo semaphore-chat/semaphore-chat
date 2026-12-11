@@ -233,9 +233,8 @@ private fun AppRoot() {
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
         // Avatars and community icons everywhere in the app, from the session's own loader.
-        val avatars = remember(loaded) { avatarImages(loaded.avatars) }
         KitRoot {
-            CompositionLocalProvider(LocalAvatarImages provides avatars) {
+            CompositionLocalProvider(LocalAvatarImages provides loaded.avatars) {
                 Screens(model, LinkOpener(launch = { openWeb(context, it) })) { openWeb(context, it) }
             }
         }

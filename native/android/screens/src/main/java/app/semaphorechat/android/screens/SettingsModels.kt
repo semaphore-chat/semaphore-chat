@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.ui.graphics.ImageBitmap
+
 /**
  * What the settings screens draw, as plain Kotlin (the web's `screens/settings/`): the app's
  * stores build these from core's views, and the stories build them by hand. The words, limits and
@@ -270,6 +272,10 @@ data class ProfileForm(
     val errors: Map<ProfileField, String> = emptyMap(),
     val avatar: PictureState = PictureState(),
     val banner: PictureState = PictureState(),
+    /** The saved avatar's file id: the preview draws it while it is kept. */
+    val avatarFileId: String? = null,
+    /** The picked, unsaved avatar, once decoded: the preview draws it while it is the pick. */
+    val pickedAvatar: ImageBitmap? = null,
     val dirty: Boolean = false,
     val changes: Int = 0,
     val saving: Boolean = false,
