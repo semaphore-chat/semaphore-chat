@@ -12766,7 +12766,12 @@
           },
           "specialKind": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "For SPECIAL_MENTION: the known @here / @channel kinds only.",
+            "enum": [
+              "here",
+              "channel"
+            ]
           },
           "communityId": {
             "type": "string",
