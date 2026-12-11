@@ -94,6 +94,13 @@ jobs:
         env:
           LK_STACK_NAME: ci-backup-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-backup-codec.sh
+      # A share's estimate has to climb past libwebrtc's 5 Mbps probe ceiling, on the first
+      # publisher connection and after a full reconnect (#1156). Without this a rebase of
+      # livekit.patch that drops the cap still compiles and passes every other test.
+      - name: Share bitrate against a real LiveKit
+        env:
+          LK_STACK_NAME: ci-sharebr-${{ github.run_id }}
+        run: native/crates/semaphore-media-livekit/proof/test-share-bitrate.sh
       # Right after Verify, which has fetched every crate the workspace builds.
       - name: Save the cargo registry
         if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}

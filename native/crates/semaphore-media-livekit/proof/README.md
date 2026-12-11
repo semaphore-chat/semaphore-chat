@@ -6,6 +6,7 @@ Everything here runs in Docker and on `semaphore-test`, against `scripts/lk-stac
 |---|---|
 | Voice by tone against a real SFU | `crates/semaphore-media-livekit/proof/test-voice.sh` |
 | An H.264 share with a VP8 backup: viewers with and without H.264, unpublish, full reconnect, pause (fetches the pinned OpenH264; also in PR CI) | `crates/semaphore-media-livekit/proof/test-backup-codec.sh` |
+| A share's bitrate climbs past the 5 Mbps probe ceiling: a 1080p60 share, and again after a full reconnect (#1156; fetches the pinned OpenH264; also in PR CI). The NVENC 3440x1440@60 test: `NVENC=1 .../test-video.sh` | `crates/semaphore-media-livekit/proof/test-share-bitrate.sh` |
 | Calls surviving a server freeze (10/45/90 s) and a restart behind 503s, by tone | `crates/semaphore-media-livekit/proof/test-blip.sh` |
 | Real device path, real sound server | `crates/semaphore-media-livekit/proof/proof.py real-audio --server pipewire` (or `pulseaudio`) |
 | Reconnect by tone and video | `.../proof.py rejoin netkill --outage-s 90`, `--outage-s 20`, `.../proof.py rejoin lkrestart` |
