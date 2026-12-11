@@ -821,15 +821,17 @@ private fun ConversationChat(
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
     val session = remember { checkNotNull(SemaphoreHost.current()) }
-    // The server's own upload limit, or the web's 10 MB when it sent none: a pick reads at most this.
-    val maxFileBytes = remember(session) {
-        ComposerCaps.maxFileBytes(session.host.core().serverInfo()?.maxFileBytes?.toLong())
-    }
     val scope = rememberCoroutineScope()
     // The system's pickers: no storage permission, a content URI per file, read only when sent.
     val picked: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
             scope.launch(UiDispatcher) {
+                // The limit current at this pick, not when the screen opened: a cold start from a
+                // notification opens the conversation before the server probe answers, so a cap
+                // remembered then would be the 10 MB fallback. One read feeds the picker's cap and
+                // the composer's check (the read is itself capped for this phone's heap).
+                val serverLimit = uploadLimitNow(session.host.core())
+                val readLimit = minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES)
                 // A pick that can't even be read (the provider refuses the query, the grant was
                 // revoked) is named in the tray instead of vanishing from the send.
                 val (files, unreadable) = withContext(Dispatchers.IO) {
@@ -837,14 +839,14 @@ private fun ConversationChat(
                     val refused = mutableListOf<String>()
                     uris.forEach { uri ->
                         try {
-                            readable += pickedFile(context.contentResolver, uri, maxFileBytes)
+                            readable += pickedFile(context.contentResolver, uri, readLimit)
                         } catch (_: Exception) {
                             refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
                         }
                     }
                     readable to refused
                 }
-                composer.attach(files)
+                composer.attach(files, serverLimit)
                 unreadable.forEach(composer::unreadable)
             }
         }
