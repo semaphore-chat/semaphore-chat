@@ -14,7 +14,7 @@ use crate::store::{SendStatus, StoredMessage};
 use crate::text::{SpanInput, draft_to_spans};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::events::{SEND_DIRECT_MESSAGE, SEND_MESSAGE, SEND_THREAD_REPLY};
-use semaphore_wire::types::{MessageDto, SendAckDto};
+use semaphore_wire::types::{MessageDto, ReplyToPreviewDto, SendAckDto};
 use serde_json::{Value, json};
 
 /// How long the server gets to answer: the web's `SEND_ACK_TIMEOUT_MS`.
@@ -156,6 +156,19 @@ fn optimistic_dto(
     .map_err(|error| CoreError::Failed {
         message: format!("building the pending row: {error}"),
     })
+}
+
+/// The quote a pending row shows for the message it replies to, when that message is loaded: the
+/// same preview the server sends back as `replyTo` once it settles. Without it the quote is absent
+/// until then.
+fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
+    ReplyToPreviewDto {
+        id: parent.id.clone(),
+        author_id: parent.author_id.clone(),
+        sent_at: parent.sent_at,
+        spans: parent.spans.clone(),
+        deleted_at: parent.deleted_at,
+    }
 }
 
 /// What a send's outcome means, in the words of `readSendAck`.
@@ -395,8 +408,13 @@ impl Core {
                 });
             }
             let me = state.me_id().to_owned();
+            let reply_parent = draft
+                .reply_to_message_id
+                .as_deref()
+                .and_then(|id| state.find_message(id));
             let mut dto =
                 optimistic_dto(&conversation, &client_id, &nonce, &me, &draft, &spans, now)?;
+            dto.reply_to = reply_parent.as_ref().map(reply_to_preview);
             dto.pending_attachments = Some(file_count as i64);
             if file_count > 0 {
                 let job = crate::uploads::UploadJob::new(
