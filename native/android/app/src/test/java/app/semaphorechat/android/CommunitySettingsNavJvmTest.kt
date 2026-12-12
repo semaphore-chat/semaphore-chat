@@ -57,8 +57,9 @@ class CommunitySettingsNavJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val rows = AtomicReference(listOf(row("c-lumen"), row("c-trail")))
         val listState = AtomicReference<LoadState>(LoadState.Ready)
+        val session = AtomicReference<SessionState>(SessionState.SignedOut)
         val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
-            override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+            override fun session(): SessionState = session.get()
             override fun loadState(view: ViewKey): LoadState = if (view == ViewKey.Communities) listState.get() else LoadState.Ready
             override fun communities(): List<CommunityRow> = rows.get()
         }
@@ -67,7 +68,11 @@ class CommunitySettingsNavJvmTest {
 
         /** Lumen's settings, at its Invites page, over its home. */
         fun inLumensInvites() {
-            until("the list") { model.store.communities.value is Load.Ready }
+            // Signed in only now, after AppModel's init has put up its first screen (Connect: no
+            // server was saved): its reset can't land after the Lounge's.
+            session.set(SessionState.SignedIn(UserView("u-me", "me", null, null)))
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
+            until("the Lounge's pick") { navigator.top == Route.Community("c-lumen") }
             model.openCommunity("c-lumen")
             navigator.openCommunitySettings("c-lumen")
             navigator.openCommunitySection("c-lumen", CommunitySection.Invites)
