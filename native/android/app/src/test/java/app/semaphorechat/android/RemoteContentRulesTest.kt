@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.chat.gifBox
 import app.semaphorechat.android.screens.PrivacyModel
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ErrorView
@@ -94,6 +95,9 @@ class RemoteContentRulesTest {
      * feed signed, after semaphore-update verified the feed's Ed25519 signature, and the
      * controller checks its exact size and SHA-256 before Android installs it. It never carries a
      * session, a picture or a private-address allowance.
+     *
+     * `VideoPlayback.kt` may call `setDataSource`, but only with its own [RangeDataSource]: the
+     * player reads the bytes core fetched (`file_range`, the session's server), never a URL.
      */
     @Test
     fun noMainSourceFetchesOnItsOwnOrLetsTheFetcherReachPrivateAddresses() {
@@ -109,7 +113,18 @@ class RemoteContentRulesTest {
         val sources = roots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" || it.extension == "java" }.toList() }
         assertTrue("found the sources: ${roots.map { it.absolutePath }}", sources.size > 20)
         val found = sources.filter { it.name !in updater }.flatMap { file ->
-            val text = file.readText()
+            var text = file.readText()
+            if (file.name == "VideoPlayback.kt") {
+                // The one player, fed from memory: `setDataSource(source)` where source is a MediaDataSource.
+                assertTrue(text.contains("class MediaPlayerEngine(private val source: MediaDataSource)"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("player.setDataSource(source)", "")
+                // Nothing in it may hand the player a location: no create from a URI, no timed
+                // text from a path or URL, no URI or file descriptor at all.
+                listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("VideoPlayback.kt must not use $found") }
+            }
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }
         assertEquals(emptyList<String>(), found)

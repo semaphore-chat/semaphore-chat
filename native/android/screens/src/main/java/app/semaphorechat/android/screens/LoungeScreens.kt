@@ -150,6 +150,8 @@ fun LoungeScreen(
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onOpenMembers: (() -> Unit)? = null,
+    /** A long press on a channel row: the channel sheet. */
+    onChannelOptions: ((String) -> Unit)? = null,
     leave: CommunityLeaveModel = CommunityLeaveModel(),
     leaveActions: CommunityLeaveActions? = null,
     menuOpenAtStart: Boolean = false,
@@ -172,7 +174,7 @@ fun LoungeScreen(
             onSignOut = onSignOut,
         ) {
             Pane(
-                communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice, onOpenMembers,
+                communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice, onOpenMembers, onChannelOptions,
                 onOpenMenu = if (home != null && leaveActions != null) ({ menuOpen = true }) else null,
                 menuOpen = menuOpen,
             )
@@ -259,12 +261,13 @@ private fun Pane(
     onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
     onOpenMembers: (() -> Unit)?,
+    onChannelOptions: ((String) -> Unit)?,
     onOpenMenu: (() -> Unit)?,
     menuOpen: Boolean,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onOpenMenu, menuOpen)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, onOpenMenu, menuOpen)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
@@ -302,6 +305,7 @@ private fun CommunityHome(
     onRetry: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
     onOpenMembers: (() -> Unit)?,
+    onChannelOptions: ((String) -> Unit)?,
     onOpenMenu: (() -> Unit)?,
     menuOpen: Boolean,
 ) {
@@ -369,7 +373,7 @@ private fun CommunityHome(
                         )
                     }
                 }
-                items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel) }
+                items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel, onChannelOptions) }
                 if (voice.isNotEmpty()) {
                     sectionTitle(LoungeText.VOICE)
                     items(voice, key = { "v-${it.id}" }) { room ->
@@ -390,7 +394,7 @@ private fun LazyListScope.sectionTitle(title: String) {
 }
 
 @Composable
-private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit) {
+private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit, onChannelOptions: ((String) -> Unit)?) {
     val icon = when (channel.icon) {
         ChannelIcon.Hash -> Icons.Hash
         ChannelIcon.Lock -> Icons.Lock
@@ -406,6 +410,8 @@ private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit
             },
             unread = channel.unread || channel.mentions > 0,
             onClick = { onOpenChannel(channel.id) },
+            onLongClick = onChannelOptions?.let { options -> { options(channel.id) } },
+            longClickLabel = ChannelMenuText.OPEN,
         )
 }
 

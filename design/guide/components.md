@@ -1083,6 +1083,7 @@ used.
 |`chevron`|true, false|false|A chevron (`ChevronRight`, `icon.sm`) at the end of the link or button, before `trailing`: a visible sign, on touch too, that the row goes somewhere. It takes `icon.sm` + `space.sm` from the text. Hidden from screen readers. Ignored on a plain row. Web kit only so far.|
 |`busy`|true, false|false|The link or button is working: what it opens is still loading (a tapped channel whose screen is a chunk on its way). It sets `aria-busy`, shows a small Spinner (`icon.sm`) at the end of the link or button in place of the chevron, and stays focusable. A busy button ignores presses. Ignored on a plain or disabled row. Stories: `kit-list-row--busy`, `kit-list-row--busy-light`, `kit-list-row--busy-tinted`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list. See below.|
+|`onLongClick`, `longClickLabel`|a function; text|none|A touch long press on a button row opens the row's actions (a channel row's channel sheet). `longClickLabel` names it in TalkBack's actions menu ("Channel options"). It is never the only way to those actions: the screen also gives a visible button (the chat header's "Channel options"). Android kit only so far; the web and desktop counterpart is a right-click (#1236).|
 
 `leading` holds an Avatar (a person or a community) or an Icon (a channel, a
 setting). The text lines up in the same place whichever you use. `trailing`
@@ -1092,7 +1093,9 @@ the row: a long tag (a role written out in full) cuts with an ellipsis instead o
 squeezing the name (`kit-list-row--long-trailing-pill`). The Android kit has it as
 `capTrailing`, for a row whose trailing slot is a tag: on a phone's narrower row the
 slot takes at most two fifths of the width beside `leading`, so the name keeps most of
-it (`screen-members-long-names`). The desktop native kit has not caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
+it (`screen-members-long-names`). The desktop native kit has it as
+`ListRow::cap_trailing(true)`: the slot takes at most two fifths of the row, cut with an
+ellipsis (`kit-list-row-capped-trailing`); the members island uses it for role pills.
 
 `trailing` sits outside the row's link or button, so its meaning is not in the row's
 name. Pass it as words in `trailingLabel` ("2 mentions", "admin"): the row adds them
@@ -2144,7 +2147,45 @@ Stories: `kit-media-viewer--single`, `kit-media-viewer--single-light`,
 `kit-media-viewer--loading`, `kit-media-viewer--long-name`,
 `kit-media-viewer--failed`.
 
-Web kit only so far; the native kit has not caught up (see
+**Touch variant (Android).** The Android kit has it as `MediaViewer`
+(`native/android/kit`, `kit/chat/MediaViewer.kt`), shaped for a phone as
+Discord's is:
+
+- There are no Previous and Next buttons. A sideways swipe steps, and so do
+  the accessibility actions "Next picture" and "Previous picture", so a screen
+  reader never needs the gesture.
+- A pinch zooms a picture, up to four times its fitted size, about the
+  fingers. A double tap zooms in at the point tapped, and another goes back to
+  fitted. A drag pans a zoomed picture, and while it is zoomed the swipe
+  doesn't step.
+- A drag up or down on a fitted picture moves it and lets the chat show
+  through. Let go far enough, or flung, it closes. The system Back and Close
+  close it too.
+- A tap hides the bar and shows it again. It stays while a screen reader
+  explores by touch.
+- Share (the system share sheet) and Save sit beside Close, in place of
+  Download. Save puts the file in the gallery (`Pictures/Semaphore Chat`,
+  `Movies/Semaphore Chat`) on Android 10 and later, and asks where on 8 and 9.
+  Neither asks for a storage permission.
+- While the full picture loads, the tile's copy shows under the spinner. A
+  GIF or an animated WebP plays (Android 9 and later, with animations on).
+- A video plays in the viewer, by itself when its page shows, with Play or
+  Pause, the position (a Slider), the times and Mute along the bottom. While
+  it plays aloud it holds the sound (transient audio focus). It pauses when
+  another app or a call takes the sound, when headphones come out, or when a
+  call starts. One opened during a call starts muted. It stops (its player
+  released) when the page, the viewer or the app is left. The viewer, its
+  page and a save in progress survive a rotation.
+
+Stories: `kit-media-viewer`, `kit-media-viewer-several`,
+`kit-media-viewer-loading`, `kit-media-viewer-loading-bare`,
+`kit-media-viewer-failed`, `kit-media-viewer-failed-over-tile`,
+`kit-media-viewer-very-tall`, `kit-media-viewer-very-wide`,
+`kit-media-viewer-long-name`, `kit-media-viewer-video`,
+`kit-media-viewer-video-playing-muted`, `kit-media-viewer-video-loading`,
+`kit-media-viewer-video-failed`, `kit-media-viewer-video-still`.
+
+The desktop native kit has not caught up (see
 [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 ## Island
@@ -2440,6 +2481,7 @@ a request.
 |`top`|content|none|Content fixed under the title, above the scrolling body, such as a heading and a search field that filters the body. It never scrolls out of view. Web kit only so far.|
 |`size`|`md`, `lg`|`md`|The width. `md` is 560 pixels and `lg` is 800.|
 |`opener`|element|what had focus|Where focus returns when it closes. For a sheet opened from a layer that closes at the same moment (a "See reactions" row in another sheet), so focus does not return into the gone layer. Web kit only so far.|
+|`onBack`|a function|none|The sheet is on a second page (the channel sheet's Notifications levels): a Back arrow (`ArrowLeft`, "Back") before the title, and the system Back, return to the first page. Close and a press on the dimmed page still close the whole sheet. Android kit only so far.|
 
 When there are no `actions`, focus starts on the Close button (the panel is not
 a control). With actions, focus lands on the sheet itself, so Close is the first

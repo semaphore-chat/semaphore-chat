@@ -2,8 +2,10 @@
 
 package app.semaphorechat.android.kit
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,9 +51,12 @@ enum class ListRowSize { Md, Lg }
  * [leading] avatar or icon and a [trailing] badge, pill or icon button. [selected] paints it
  * in the accent; [unread] and [strong] embolden the primary text; [muted] dims it. With
  * [onClick] it is one button; [chevron] shows that it goes somewhere. [busy] shows a spinner
- * at the end. [capTrailing] keeps a long [trailing] tag (a Pill) to two fifths of the width beside
+ * at the end. [onLongClick] is the touch path to a row's actions (Android's long press, the web's
+ * right-click), named [longClickLabel] for TalkBack's actions menu; give the screen a visible way
+ * to the same actions too. [capTrailing] keeps a long [trailing] tag (a Pill) to two fifths of the width beside
  * [leading], cut with an ellipsis, so the primary text keeps most of the row.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListRow(
     primary: String,
@@ -71,6 +76,8 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
     capTrailing: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -96,7 +103,18 @@ fun ListRow(
         else -> palette.textSecondary
     }
     val secondaryColour = if (selected) palette.onAccent else if (muted) palette.textDim else palette.textDim
-    val clickable = if (onClick != null) {
+    val clickable = if (onLongClick != null && onClick != null) {
+        // combinedClickable names the long press for TalkBack (its actions menu) by [longClickLabel].
+        Modifier.combinedClickable(
+                interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onLongClickLabel = longClickLabel,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+    } else if (onClick != null) {
         Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
     } else {
         Modifier

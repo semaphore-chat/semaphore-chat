@@ -497,6 +497,15 @@ val KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-sheet-second-page") {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) {
+            Text("The screen under the sheet")
+        }
+        Sheet(open = true, onClose = none, title = "Notifications", onBack = none) {
+            ListRow("All messages")
+            ListRow("Only @mentions")
+        }
+    },
     Story("kit-sheet") {
         Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) {
             Text("The screen under the sheet")

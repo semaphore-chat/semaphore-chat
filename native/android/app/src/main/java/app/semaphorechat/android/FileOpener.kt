@@ -130,7 +130,8 @@ fun interface FileRanges {
  */
 class FileOpener(
     private val context: Context,
-    private val ranges: FileRanges,
+    /** Where the bytes come from: also the viewer's video and Save. */
+    val ranges: FileRanges,
     /** Most bytes one file may take in the cache. */
     private val maxBytes: Long = MAX_OPEN_BYTES,
     /** Where the Intent is started: the main thread, or a test's. */
@@ -207,28 +208,25 @@ class FileOpener(
     }
 
     /** Streams the file's bytes into [file]; false when the session ended before the last one. */
-    private suspend fun write(fileId: String, file: File, started: Int): Boolean {
-        var start = 0L
-        var total: Long? = null
+    private suspend fun write(fileId: String, file: File, started: Int): Boolean =
         java.io.BufferedOutputStream(file.outputStream(), OPEN_CHUNK.toInt()).use { out ->
-            while (total == null || start < total!!) {
-                if (synchronized(lock) { generation != started }) return false
-                val range = ranges.read(fileId, start, start + OPEN_CHUNK - 1)
-                val size = range.size?.toLong()
-                // The server's own count: refused before more than the first piece is written.
-                if (size != null && size > maxBytes) throw TooLargeFile(size)
-                if (size != null) total = size
-                val bytes = range.bytes
-                if (bytes.isEmpty()) {
-                    // No more bytes and no size: the file ended at what was written.
-                    break
-                }
-                out.write(bytes)
-                start += bytes.size
-                if (start > maxBytes) throw TooLargeFile(start)
-            }
+            streamFile(ranges, fileId, out, maxBytes) { synchronized(lock) { generation != started } }
         }
-        return true
+
+    /**
+     * Stages the file and offers it to another app through the share sheet (the viewer's Share).
+     * Says whether the sheet opened.
+     */
+    suspend fun share(fileId: String, name: String, mimeType: String): Boolean {
+        val uri = try {
+            stage(fileId, name) ?: return false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            return false
+        }
+        val type = mimeType.ifBlank { "application/octet-stream" }
+        return withContext(main) { share(uri, type) }
     }
 
     private fun share(uri: Uri, type: String): Boolean {
@@ -247,6 +245,40 @@ class FileOpener(
         synchronized(lock) { generation++ }
         root.deleteRecursively()
     }
+}
+
+/**
+ * Copies a sent file's bytes into [out] through core's `file_range`, [OPEN_CHUNK] at a time, so
+ * memory stays one piece whatever the file's size. Refuses a file over [maxBytes] ([TooLargeFile]),
+ * before more than the first piece is written when the server says its size. Returns false when
+ * [stopped] says the session ended before the last piece (the caller throws the copy away).
+ */
+suspend fun streamFile(
+    ranges: FileRanges,
+    fileId: String,
+    out: java.io.OutputStream,
+    maxBytes: Long,
+    stopped: () -> Boolean = { false },
+): Boolean {
+    var start = 0L
+    var total: Long? = null
+    while (total == null || start < total) {
+        if (stopped()) return false
+        val range = ranges.read(fileId, start, start + OPEN_CHUNK - 1)
+        val size = range.size?.toLong()
+        // The server's own count: refused before more than the first piece is written.
+        if (size != null && size > maxBytes) throw TooLargeFile(size)
+        if (size != null) total = size
+        val bytes = range.bytes
+        if (bytes.isEmpty()) {
+            // No more bytes and no size: the file ended at what was written.
+            break
+        }
+        out.write(bytes)
+        start += bytes.size
+        if (start > maxBytes) throw TooLargeFile(start)
+    }
+    return true
 }
 
 /** A file the server says is bigger than one [FileOpener] stages. */

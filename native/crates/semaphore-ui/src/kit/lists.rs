@@ -151,6 +151,7 @@ pub struct ListRow {
     label: Option<SharedString>,
     chevron: bool,
     busy: bool,
+    cap_trailing: bool,
     focus: Option<FocusHandle>,
     tab_stop: Option<bool>,
     on_click: Option<Action>,
@@ -174,6 +175,7 @@ impl ListRow {
             label: None,
             chevron: false,
             busy: false,
+            cap_trailing: false,
             focus: None,
             tab_stop: None,
             on_click: None,
@@ -257,6 +259,14 @@ impl ListRow {
         self
     }
 
+    /// The trailing slot is a tag (a Pill): it takes at most two fifths of the row
+    /// ([`TRAILING_CAP`]), cut with an ellipsis, so the primary text keeps most of the row.
+    /// Without it the slot may take up to half. As the Android kit's `capTrailing`.
+    pub fn cap_trailing(mut self, cap: bool) -> Self {
+        self.cap_trailing = cap;
+        self
+    }
+
     /// Joins a keyboard list: the list's focus handle for this row and whether it is the list's
     /// one Tab stop. The list-focus host moves focus; the row only takes it.
     pub fn focus(mut self, handle: &FocusHandle, tab_stop: bool) -> Self {
@@ -295,6 +305,7 @@ impl RenderOnce for ListRow {
             t::TEXT_BODY
         };
         let has_trailing = self.trailing.is_some();
+        let trailing_share = trailing_share(self.cap_trailing);
         let end = if working {
             Some(
                 Spinner::new(ElementId::Name(format!("{}-busy", self.id).into()))
@@ -416,9 +427,11 @@ impl RenderOnce for ListRow {
             .child(main)
             .children(self.trailing.map(|trailing| {
                 div()
+                    .id(ElementId::Name(format!("{}-trailing", self.id).into()))
+                    .test_support()
                     .flex_none()
                     .min_w_0()
-                    .max_w(relative(0.5))
+                    .max_w(relative(trailing_share))
                     .pr(px(SPACE_MD))
                     .flex()
                     .items_center()
@@ -428,6 +441,15 @@ impl RenderOnce for ListRow {
         SurfaceScope::new(layer, row)
     }
 }
+
+/// The share of a row's width its trailing slot may take: at most half, or with `cap_trailing`
+/// two fifths ([`TRAILING_CAP`]).
+pub(crate) fn trailing_share(cap: bool) -> f32 {
+    if cap { TRAILING_CAP } else { 0.5 }
+}
+
+/// What `cap_trailing` leaves the trailing slot: two fifths of the row, as the Android kit.
+pub(crate) const TRAILING_CAP: f32 = 2. / 5.;
 
 /// The row's main part: the link or button (or plain content) beside the trailing slot. Its
 /// padding is the row's, so a press on it counts.
