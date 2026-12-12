@@ -539,14 +539,37 @@ class ComposerStore(
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
             if (mode is ComposerMode.Editing) return
             fileProblem = attachProblem(files.size, picks, canAttach, channelName, maxFileBytes ?: uploadLimitNow(core))
-            if (fileProblem == null) files += picks
+            if (fileProblem == null) files += picks else picks.forEach { runCatching { it.discard() } }
             publish()
+        }
+    }
+
+    /**
+     * What another app shared (#1178): [text] added to the draft (after what is there, on a line of
+     * its own) and [picks] to the tray, unsent, with [problem] under it. An open edit ends first: shared content is a new
+     * message's. A reply stays open, as it would for typing.
+     */
+    fun share(text: String?, picks: List<PickedFile>, maxFileBytes: Long? = null, problem: String? = null) {
+        if (synchronized(lock) { mode is ComposerMode.Editing }) cancelMode()
+        if (!text.isNullOrEmpty()) {
+            val current = draft.text
+            val joined = if (current.isBlank()) text else current.trimEnd() + "\n" + text
+            setField(TextFieldValue(joined, TextRange(joined.length)), signal = false, suggest = false)
+        }
+        attach(picks, maxFileBytes)
+        // Why some of the share didn't come along (a file too large, unreadable), unless the tray
+        // already says something about this pick.
+        if (problem != null) {
+            synchronized(lock) {
+                if (fileProblem == null) fileProblem = problem
+                publish()
+            }
         }
     }
 
     /** A picked file was taken off the tray. */
     fun removeFile(index: Int): Unit = synchronized(lock) {
-        if (index in files.indices) files.removeAt(index)
+        if (index in files.indices) runCatching { files.removeAt(index).discard() }
         fileProblem = null
         publish()
     }
@@ -597,6 +620,8 @@ class ComposerStore(
                 val drafts = withContext(Dispatchers.IO) { sending.map { DraftFile(it.name, it.mimeType, it.read()) } }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
                 core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
+                // Sent: a shared file's or a photo's copy in the cache isn't needed any more.
+                sending.forEach { runCatching { it.discard() } }
             } catch (cancelled: CancellationException) {
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled

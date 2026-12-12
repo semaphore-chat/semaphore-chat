@@ -143,6 +143,8 @@ object ChatText {
     const val ATTACH_TITLE = "Attach"
     const val ATTACH_MEDIA = "Photos and videos"
     const val ATTACH_FILES = "Files"
+    const val ATTACH_PHOTO = "Take a photo"
+    const val ATTACH_VIDEO = "Record a video"
     const val BACK_TO_INBOX = "Back to the inbox"
     fun start(name: String) = "This is the start of #$name."
     /** The unread divider's label (the guide's `ListSeparator` "New"). */
@@ -239,6 +241,10 @@ class ChatActions(
     val onAttachMedia: () -> Unit = {},
     /** Pick any files (the system's document picker). */
     val onAttachFiles: () -> Unit = {},
+    /** Take a photo with the phone's camera app; null: no camera app, the row is hidden. */
+    val onTakePhoto: (() -> Unit)? = null,
+    /** Record a video with the phone's camera app; null: no camera app, the row is hidden. */
+    val onRecordVideo: (() -> Unit)? = null,
     /** Remove a picked file from the composer, by its place in the tray. */
     val onRemoveFile: (Int) -> Unit = {},
     /** Open a sent file in another app. */
@@ -492,7 +498,7 @@ internal fun ReactionPickerSheet(emoji: EmojiData?, message: ChatMessage?, onClo
     }
 }
 
-/** What to attach: photos and videos through the photo picker, or any file. */
+/** What to attach: photos and videos through the photo picker, any file, or a new photo or video from the camera app. */
 @Composable
 internal fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatActions) {
     Sheet(open = open, onClose = onClose, title = ChatText.ATTACH_TITLE) {
@@ -504,6 +510,18 @@ internal fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatAction
             onClose()
             actions.onAttachFiles()
         })
+        actions.onTakePhoto?.let { take ->
+            ListRow(ChatText.ATTACH_PHOTO, leading = { Icon(Icons.Camera, size = IconSize.Md) }, onClick = {
+                onClose()
+                take()
+            })
+        }
+        actions.onRecordVideo?.let { record ->
+            ListRow(ChatText.ATTACH_VIDEO, leading = { Icon(Icons.Video, size = IconSize.Md) }, onClick = {
+                onClose()
+                record()
+            })
+        }
     }
 }
 
