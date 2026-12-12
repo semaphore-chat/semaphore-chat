@@ -210,6 +210,11 @@ class ChatActions(
     val onRemoveFile: (Int) -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
+    /**
+     * A picture or video tapped: the viewer over the message's [media] (its pictures and videos,
+     * in order) at [index]. Without one, the tap opens the file like any other.
+     */
+    val onOpenMedia: ((media: List<AttachmentModel>, index: Int) -> Unit)? = null,
     /** Retry a failed upload: the send's client nonce and core's upload id. */
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
@@ -914,9 +919,14 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
 private fun Attachments(message: ChatMessage, actions: ChatActions) {
+    val media = message.attachments.filter { it.look != AttachmentLook.File }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         message.attachments.forEach { file ->
-            val open = { actions.onOpenAttachment(file) }
+            val viewer = actions.onOpenMedia
+            val open = {
+                val at = media.indexOf(file)
+                if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
+            }
             val size = fileSizeText(file.sizeBytes)
             when (file.look) {
                 AttachmentLook.File -> FileTile(file.name, size, if (file.mimeType.startsWith("audio/")) Icons.Music else Icons.Paperclip, open)

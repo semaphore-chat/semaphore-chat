@@ -87,7 +87,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Attachments: take a photo; share into the app from other apps | missing | `screens/ChatScreen.kt:419`, `app/src/main/AndroidManifest.xml:72` | #1178 |
 | Messaging | Server's `max_file_bytes` in the composer | in flight (wt-max-file-bytes) | — | #1160 |
 | Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
-| Messaging | In-app image and video viewer, video playback | missing: hands the file to another app | `app/FileOpener.kt:167` | #1159 |
+| Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
 | Messaging | Inline audio player | missing: file card | `screens/ChatScreen.kt:912` | #1176 |
 | Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
 | Messaging | Custom emoji in message text | partial: drawn as `:name:` | `kit/kit/chat/MessageText.kt:68`, `:110` | #1175 |
