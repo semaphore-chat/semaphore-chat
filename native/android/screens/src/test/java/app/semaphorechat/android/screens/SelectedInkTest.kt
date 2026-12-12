@@ -58,7 +58,7 @@ class SelectedInkTest {
                         allOpen = true,
                         sheetQuery = "",
                         onSheetQuery = {}, onOpenCommunity = {}, onOpenAll = {}, onCloseAll = {},
-                        onOpenChannel = {}, onRetry = {}, onOpenWeb = {},
+                        onOpenChannel = {}, onRetry = {},
                     )
                 }
             }

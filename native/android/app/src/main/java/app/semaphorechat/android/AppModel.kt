@@ -16,6 +16,7 @@ import app.semaphorechat.android.screens.InboxTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.PickerMode
+import app.semaphorechat.android.screens.CommunityAddStart
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.ServerSummary
@@ -41,6 +42,7 @@ import uniffi.semaphore.ServerInfo
 import uniffi.semaphore.ServerInput
 import uniffi.semaphore.ServerInputException
 import uniffi.semaphore.ServerScheme as CoreServerScheme
+import uniffi.semaphore.InviteLink
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.canonicalServerUrl
 import uniffi.semaphore.serverInputFromSaved
@@ -101,6 +103,8 @@ class AppModel(
     val remoteContent: RemoteContent? = null,
     /** The link cards' and GIFs' pictures, provided to the chat only while [remoteContent] allows. */
     val pictures: RemotePictures? = null,
+    /** Reads an opened invite link (core's, or a test's). */
+    private val communityRules: CommunityAddRules = CommunityAddRules.Core,
 ) {
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
@@ -149,6 +153,12 @@ class AppModel(
     /** A tap's link, and the thread's parent when it was a thread reply. */
     private data class PendingTap(val link: MessageLink, val parentMessageId: String?)
 
+    /**
+     * An invite link opened while signed out (or before the restore finished): its join sheet
+     * opens once signed in. Kept across sign-in and Create an account, never written anywhere.
+     */
+    private var pendingInvite: String? = null
+
     /** A ring's notification (or its Answer) tapped before the session was signed in. */
     private var pendingCall: CallTap? = null
 
@@ -169,6 +179,11 @@ class AppModel(
         scope.launch { startState.collect { watchNetwork(it is StartState.Unreachable) } }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
+        // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
+        store.communityAdd.onOpenCommunity = { id ->
+            allOpenState.value = false
+            openCommunity(id)
+        }
         scope.launch {
             store.notices.collect { notice ->
                 if (notice is CoreNotice.ChannelRemoved) {
@@ -392,7 +407,8 @@ class AppModel(
 
     /** "Create an account", on the server sign-in is for. */
     fun openRegister() {
-        signInState.value?.let { auth.openRegister(it.server) }
+        val invite = synchronized(linkLock) { pendingInvite }
+        signInState.value?.let { auth.openRegister(it.server, invite.orEmpty()) }
     }
 
     /** "Forgot your password?": the username typed goes along when it is an email. */
@@ -422,23 +438,35 @@ class AppModel(
             is SessionState.SignedIn -> if (!wasSignedIn) {
                 server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
+                store.communityAdd.server = server
+                // This sign-in is Create an account's, with the link's code: it joined already.
+                val registeredWith = auth.register.value?.takeIf { it.busy }?.inviteCode?.trim()
                 signInState.value = null
                 auth.clear()
                 startState.value = StartState.Starting
+                // The held invite link is decided before the Lounge shows, so its sheet is there with it.
+                synchronized(linkLock) { pendingInvite.also { pendingInvite = null } }
+                    ?.takeIf { it != registeredWith }
+                    ?.let(store.communityAdd::openInvite)
                 navigator.reset(Route.Community(null))
                 onCommunities(store.communities.value)
                 // After `server` is set: the push decision needs the origin the subscription
                 // belongs to, and the UI's effect may run before this collector.
                 server?.let(onSignedIn)
                 var call: CallTap? = null
+                var invite: String? = null
                 val tapped = synchronized(linkLock) {
                     wasSignedIn = true
                     call = pendingCall
                     pendingCall = null
+                    // One that came during the steps above.
+                    invite = pendingInvite
+                    pendingInvite = null
                     pendingLink.also { pendingLink = null }
                 }
                 tapped?.let { go(it.link, it.parentMessageId) }
                 call?.let(::goCall)
+                invite?.takeIf { it != registeredWith }?.let(store.communityAdd::openInvite)
                 // A ring a push posted with no session to hand it to: core rings it now, if it is
                 // still going.
                 LastPushedRing.take()?.let { held ->
@@ -457,6 +485,7 @@ class AppModel(
                 answerState.value = null
                 val url = server
                 server = null
+                store.communityAdd.server = null
                 remoteContent?.serverChanged(null)
                 onSignedOut()
                 allOpenState.value = false
@@ -732,6 +761,32 @@ class AppModel(
 
     fun onSheetQuery(query: String) {
         sheetQueryState.value = query
+    }
+
+    /** "Add a community": the dock's "+", the sheet's foot, or the empty state's buttons. */
+    fun addCommunity(start: CommunityAddStart) {
+        allOpenState.value = false
+        store.communityAdd.open(start)
+    }
+
+    /**
+     * An invite link opened the app (`semaphore://join/CODE`): its join sheet now, or once signed
+     * in. Anything else is not this one's to open (#1177).
+     */
+    fun openInviteLink(link: String) {
+        val code = (communityRules.readInvite(link, null) as? InviteLink.Code)?.code ?: return
+        if (!link.trim().startsWith("semaphore://", ignoreCase = true)) return
+        val now = synchronized(linkLock) {
+            if (!wasSignedIn) pendingInvite = code
+            wasSignedIn
+        }
+        if (now) {
+            allOpenState.value = false
+            store.communityAdd.openInvite(code)
+        } else {
+            // On Create an account already: the code goes in its field.
+            auth.inviteCodeIfEmpty(code)
+        }
     }
 
     /**

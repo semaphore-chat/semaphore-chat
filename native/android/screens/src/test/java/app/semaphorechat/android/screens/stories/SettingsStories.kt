@@ -135,13 +135,12 @@ val SETTINGS_STORIES: List<Story> = listOf(
             onCloseAll = none,
             onOpenChannel = {},
             onRetry = none,
-            onOpenWeb = none,
             onOpenSettings = none,
             onSignOut = none,
         )
     },
     Story("settings-lounge-sheet-foot-no-communities") {
-        LoungeScreen(Load.Ready(emptyList()), null, true, "", {}, {}, none, none, {}, none, none, onOpenSettings = none, onSignOut = none)
+        LoungeScreen(Load.Ready(emptyList()), null, true, "", {}, {}, none, none, {}, none, onOpenSettings = none, onSignOut = none)
     },
 
     Story("settings-notifications") { Notifications(notifications()) },

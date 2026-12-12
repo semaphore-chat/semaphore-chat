@@ -153,7 +153,7 @@ val INBOX_STORIES: List<Story> = listOf(
     Story("screen-inbox-mentions-marking") { Inbox(ready(InboxTab.Mentions).copy(markingAll = true)) },
     Story("screen-inbox-long") { Inbox(ready(InboxTab.All, LONG_DMS, MENTIONS, InboxCounts(directMessages = 124, mentions = 1))) },
     Story("screen-lounge-inbox-badge") {
-        LoungeScreen(COMMUNITIES, null, false, "", ignore, ignore, none, none, ignore, none, none, inboxCount = 7)
+        LoungeScreen(COMMUNITIES, null, false, "", ignore, ignore, none, none, ignore, none, inboxCount = 7)
     },
     Story("screen-dm-chat") { DmChat(ONE_TO_ONE, ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true)) },
     Story("screen-dm-group-chat") { DmChat(GROUP, ChatModel(face = ChatFace.Ready, messages = GROUP_CONVERSATION, atStart = true)) },

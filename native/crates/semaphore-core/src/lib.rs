@@ -10,6 +10,7 @@ pub mod backend;
 pub mod cache;
 pub mod client;
 pub mod commands;
+pub mod community_forms;
 pub mod emoji;
 pub mod events;
 pub mod lifecycle;

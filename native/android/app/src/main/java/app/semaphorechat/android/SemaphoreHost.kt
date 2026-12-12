@@ -109,6 +109,9 @@ object SemaphoreHost {
     /** A notification tapped before the core had started: opened once it has. */
     private var pendingTap: NotificationTap? = null
 
+    /** An invite link opened before the core had started: handed on once it has. */
+    private var pendingInvite: String? = null
+
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
 
@@ -116,6 +119,15 @@ object SemaphoreHost {
     internal fun pendingCallForTest(): CallTap? = synchronized(lifecycle) { pendingCall }
 
     internal fun clearPendingCallForTest() = synchronized(lifecycle) { pendingCall = null }
+
+    /** An invite link opened the app (MainActivity's `VIEW` intent): its join sheet, now or once started. */
+    fun openInviteLink(link: String) {
+        val started = synchronized(lifecycle) {
+            if (session == null) pendingInvite = link
+            session
+        } ?: return
+        started.model.openInviteLink(link)
+    }
 
     /** A ring's notification, its Answer or the full-screen ring's Answer (CallIntentActivity's intent). */
     fun callTapped(tap: CallTap) {
@@ -390,10 +402,13 @@ object SemaphoreHost {
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
+        var invite: String? = null
         val suspend = synchronized(lifecycle) {
             session = startedSession
             tapped = pendingTap
             pendingTap = null
+            invite = pendingInvite
+            pendingInvite = null
             call = pendingCall
             pendingCall = null
             state.started() == HostLifecycle.Action.Suspend
@@ -401,6 +416,7 @@ object SemaphoreHost {
         if (suspend) core.suspend()
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
+        invite?.let(model::openInviteLink)
         // The foreground as it is now: the activity may have come and gone during the start.
         incoming.setForeground(inForeground)
         return startedSession

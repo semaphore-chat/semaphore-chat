@@ -231,7 +231,6 @@ class ChannelMenuSheetTest {
                 onCloseAll = {},
                 onOpenChannel = { entered = it },
                 onRetry = {},
-                onOpenWeb = {},
                 onChannelOptions = { opened = it },
             )
         }

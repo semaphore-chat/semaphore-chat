@@ -175,7 +175,7 @@ class SettingsScreensTest {
         var signOut = 0
         themed {
             LoungeScreen(
-                Load.Ready(emptyList()), null, true, "", {}, {}, {}, {}, {}, {}, {},
+                Load.Ready(emptyList()), null, true, "", {}, {}, {}, {}, {}, {},
                 onOpenSettings = { settings++ },
                 onSignOut = { signOut++ },
             )
