@@ -401,9 +401,10 @@ fi
 
 # DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state and its avatar
 # check (pixels found, and where the screenshot went), and DeviceNotifyTest's report of whether a
-# mention arrives under forced Doze.
-echo "=== timings, avatar and Doze"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I 2>/dev/null | grep -E 'SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze' || true
+# mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed.
+echo "=== timings, avatar, Doze and teardown"
+"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I 2>/dev/null \
+  | grep -E 'SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown' || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then
@@ -433,7 +434,13 @@ print(f"\ninstrumented tests: {tests} run, {failures} failed, {skipped} skipped"
 sys.exit(1 if failures or skipped or not tests else 0)
 PY
 
-# The reason, not only the symptom: the saved per-test logcat has the verifier's own verdict.
+# The reason, not only the symptom: the saved per-test logcat has the verifier's own verdict. A run
+# narrowed to other tests (ANDROID_TEST_CLASS) has no TLS tests to read.
+if [ -n "${ANDROID_TEST_CLASS:-}" ]; then
+  echo "TLS reasons: not checked (ANDROID_TEST_CLASS=$ANDROID_TEST_CLASS)"
+  [ "$gradle_status" = 0 ] || { echo "android-device-test: gradle exited $gradle_status" >&2; exit 1; }
+  exit 0
+fi
 logcat_of() { find "$results" -name "logcat-*$1.txt" | head -1; }
 refused="$(logcat_of tlsVerifierRefusesACertificateTheDeviceDoesNotTrust)"
 accepted="$(logcat_of tlsVerifierAcceptsACertificateThePlatformStoreTrusts)"
