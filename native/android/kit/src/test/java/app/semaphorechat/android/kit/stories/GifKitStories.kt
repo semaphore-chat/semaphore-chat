@@ -67,6 +67,8 @@ val GIF_KIT_STORIES: List<Story> = listOf(
     Story("kit-gif-picker-search") { Picker(GifPanel.Results(gifs(3)), query = "cat") },
     // The next page on its way: the spinner over the attribution.
     Story("kit-gif-picker-loading-more") { Picker(GifPanel.Results(gifs(4), more = true, loadingMore = true)) },
+    // The next page failed: said in the footer, with Try again; nothing asks again by itself.
+    Story("kit-gif-picker-more-failed") { Picker(GifPanel.Results(gifs(4), more = true, moreFailed = true)) },
     Story("kit-gif-picker-loading") { Picker(GifPanel.Loading) },
     Story("kit-gif-picker-empty") { Picker(GifPanel.Results(emptyList()), query = "qqqq") },
     Story("kit-gif-picker-failed") { Picker(GifPanel.Failed("The server couldn't be reached.")) },

@@ -31,7 +31,10 @@ import uniffi.semaphore.SemaphoreCoreInterface
  * from other sites are off (`needs_permission`): the tab then shows desktop's notice.
  *
  * The search waits [debounceMs] after the last keystroke, as the web's and desktop's do; the field
- * shows what was typed at once. [refresh] runs on CoreStore's collector after each burst.
+ * shows what was typed at once. Closing the tab clears the search, as Discord's phone app does, so
+ * the field and the results always agree and a search never follows the reader to another
+ * conversation. A page of more results that fails is remembered ([GifPanel.Results.moreFailed]):
+ * it is asked for again only by the grid's Try again, never in a loop. [refresh] runs on CoreStore's collector after each burst.
  * Thread: the lock guards core's reads too, so a read never lands after a newer one.
  */
 class GifStore(
@@ -51,6 +54,8 @@ class GifStore(
     private var active = ""
     private var typed = ""
     private var waiting: Job? = null
+    /** The query whose next page failed to load, until a retry, a new query or a close. */
+    private var moreFailedFor: String? = null
     /** The last view read, for [pick]. Under [lock]. */
     private var view: GifResultsView? = null
     private val stateFlow = MutableStateFlow(Model())
@@ -62,10 +67,13 @@ class GifStore(
         read()
     }
 
-    /** The tab closed (or the panel did): nothing more is read. */
+    /** The tab closed (or the panel did): nothing more is read, and the search starts afresh. */
     fun hide() = synchronized(lock) {
         shown = false
         waiting?.cancel()
+        typed = ""
+        active = ""
+        moreFailedFor = null
         publish(null)
     }
 
@@ -79,19 +87,27 @@ class GifStore(
                 delay(debounceMs)
                 synchronized(lock) {
                     active = typed.trim()
+                    if (moreFailedFor != active) moreFailedFor = null
                     if (shown) read() else publish(null)
                 }
             }
         }
     }
 
-    /** The grid's end came into view. */
+    /** The grid's end came into view, or its Try again was tapped after a failed page. */
     fun loadMore() {
-        val query = synchronized(lock) { active.takeIf { shown && view?.more == true && view?.loadingMore == false } } ?: return
+        val query = synchronized(lock) {
+            active.takeIf { shown && view?.more == true && view?.loadingMore == false }?.also {
+                moreFailedFor = null
+                read()
+            }
+        } ?: return
         scope.launch {
-            // A failed page shows as the list's state on the next read; nothing more to do here.
-            runCatching { core.loadMoreGifs(query) }
-            synchronized(lock) { if (shown) read() }
+            val failed = runCatching { core.loadMoreGifs(query) }.isFailure
+            synchronized(lock) {
+                if (failed && active == query) moreFailedFor = query
+                if (shown) read()
+            }
         }
     }
 
@@ -116,6 +132,7 @@ class GifStore(
         waiting?.cancel()
         active = ""
         typed = ""
+        moreFailedFor = null
         view = null
         stateFlow.value = Model()
     }
@@ -124,7 +141,7 @@ class GifStore(
     private fun read() {
         val read = runCatching { core.gifs(active) }.getOrNull()
         view = read
-        publish(read?.let(::panelOf) ?: GifPanel.Failed(null))
+        publish(read?.let { panelOf(it, moreFailed = moreFailedFor == active) } ?: GifPanel.Failed(null))
     }
 
     private fun publish(panel: GifPanel?) {
@@ -147,13 +164,17 @@ fun gifAllow(privacy: PrivacyModel): GifAllow = when {
     else -> GifAllow.Ready
 }
 
-/** Core's view as the picker draws it; the notice's Allow is set by the screen ([gifAllow]). */
-fun panelOf(view: GifResultsView): GifPanel = when {
+/**
+ * Core's view as the picker draws it; the notice's Allow is set by the screen ([gifAllow]).
+ * [moreFailed]: the last page asked for didn't load (core keeps no such state).
+ */
+fun panelOf(view: GifResultsView, moreFailed: Boolean = false): GifPanel = when {
     view.needsPermission -> GifPanel.Notice(GifAllow.Ready)
     view.results.isNotEmpty() -> GifPanel.Results(
         view.results.map { GifItem(it.id, it.title, it.previewUrl) },
         more = view.more,
         loadingMore = view.loadingMore,
+        moreFailed = moreFailed && !view.loadingMore && view.more,
     )
     else -> when (val state = view.state) {
         is LoadState.Loading -> GifPanel.Loading

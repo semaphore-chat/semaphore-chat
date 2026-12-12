@@ -3,6 +3,9 @@
 package app.semaphorechat.android.kit.chat
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -112,5 +115,54 @@ class GifPickerTest {
         show(GifPanel.Results(items(4), more = true, loadingMore = true))
         compose.waitForIdle()
         assertEquals(0, more)
+    }
+
+    @Test
+    fun aFailedPageIsAskedForOnceAndThenOnlyByTryAgain() {
+        var panel by mutableStateOf<GifPanel>(GifPanel.Results(items(4), more = true))
+        showLive { panel }
+        compose.waitForIdle()
+        assertEquals(1, more)
+        // The page on its way, then failed: the flag going back asks for nothing.
+        panel = GifPanel.Results(items(4), more = true, loadingMore = true)
+        compose.waitForIdle()
+        panel = GifPanel.Results(items(4), more = true, moreFailed = true)
+        compose.waitForIdle()
+        assertEquals(1, more)
+        compose.onNodeWithText(GifPickerText.MORE_FAILED).assertExists()
+        compose.onNodeWithText(GifPickerText.TRY_AGAIN).performClick()
+        compose.waitForIdle()
+        assertEquals(2, more)
+    }
+
+    @Test
+    fun aVeryFastFailureNeitherLoopsNorStalls() {
+        var panel by mutableStateOf<GifPanel>(GifPanel.Results(items(4), more = true))
+        showLive { panel }
+        compose.waitForIdle()
+        assertEquals(1, more)
+        // The loading flag never showed: the list is the same but for the failure.
+        panel = GifPanel.Results(items(4), more = true, moreFailed = true)
+        compose.waitForIdle()
+        assertEquals(1, more)
+        compose.onNodeWithText(GifPickerText.TRY_AGAIN).assertExists()
+        // And a page that came and went with no change asks nothing more either.
+        panel = GifPanel.Results(items(4), more = true, loadingMore = true)
+        compose.waitForIdle()
+        panel = GifPanel.Results(items(4), more = true)
+        compose.waitForIdle()
+        assertEquals(1, more)
+    }
+
+    private fun showLive(panel: () -> GifPanel) {
+        compose.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    CompositionLocalProvider(LocalRemotePictures provides RemotePictures { _, _ -> MutableStateFlow(RemotePicture.Loading) }) {
+                        GifPicker(panel(), "", {}, { picked += it }, { more++ }, { retried++ }, { allowed++ })
+                    }
+                }
+            }
+        }
     }
 }

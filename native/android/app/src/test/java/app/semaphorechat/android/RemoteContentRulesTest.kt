@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.GifAllow
+import app.semaphorechat.android.kit.chat.GifItem
+import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.kit.chat.gifBox
 import app.semaphorechat.android.screens.PrivacyModel
 import java.io.File
@@ -15,6 +18,8 @@ import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ErrorView
+import uniffi.semaphore.GifView
+import uniffi.semaphore.GifResultsView
 import uniffi.semaphore.LinkPreviewView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.PrivacyView
@@ -128,5 +133,25 @@ class RemoteContentRulesTest {
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }
         assertEquals(emptyList<String>(), found)
+    }
+
+    /**
+     * The GIF tab's privacy rules (#1060): core's `needs_permission` is the notice, whatever results
+     * it holds; the notice's Allow follows the Privacy setting; a failed page shows only while more
+     * wait and none is on its way.
+     */
+    @Test
+    fun theGifTabFollowsThePrivacySetting() {
+        val gif = GifView("g1", "Fixture GIF 1", "https://media.example/g1.gif", null, "https://media.example/g1-preview.gif", 200u, 150u)
+        fun gifs(needsPermission: Boolean = false, more: Boolean = true, loadingMore: Boolean = false) =
+            GifResultsView(LoadState.Ready, "", listOf(gif), more, loadingMore, true, needsPermission)
+        assertEquals(GifPanel.Notice(GifAllow.Ready), panelOf(gifs(needsPermission = true), moreFailed = true))
+        assertEquals(GifPanel.Results(listOf(GifItem("g1", "Fixture GIF 1", "https://media.example/g1-preview.gif")), more = true, moreFailed = true), panelOf(gifs(), moreFailed = true))
+        assertEquals(false, (panelOf(gifs(loadingMore = true), moreFailed = true) as GifPanel.Results).moreFailed)
+        assertEquals(false, (panelOf(gifs(more = false), moreFailed = true) as GifPanel.Results).moreFailed)
+        assertEquals(GifAllow.Ready, gifAllow(PrivacyModel(ready = true)))
+        assertEquals(GifAllow.Waiting, gifAllow(PrivacyModel(ready = false)))
+        assertEquals(GifAllow.Saving, gifAllow(PrivacyModel(ready = true, saving = true)))
+        assertEquals(GifAllow.ReadFailed, gifAllow(PrivacyModel(failedRead = true)))
     }
 }

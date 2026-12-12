@@ -19,6 +19,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.MessageDraft
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -81,7 +85,7 @@ class GifFlowJvmTest {
     }
 
     /** One running app, wired as SemaphoreHost wires it: core's store, the Privacy gate, the pictures' loader. */
-    private inner class App(dir: File) {
+    private inner class App(dir: File, wrap: (SemaphoreCoreInterface) -> SemaphoreCoreInterface = { it }) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val pipe = EventPipe()
         val host: MobileHost = runBlocking {
@@ -90,7 +94,7 @@ class GifFlowJvmTest {
         val core = host.core()
         val pictures = RemotePictureLoader({ url, kind -> host.thirdPartyImage(url, kind.ffi()) }, scope, maxSide = 320)
         val remote = RemoteContent(CoreRemoteContent(core), HostThirdPartySwitch(host, core), MemoryPrefs(), scope, session = { core.session() }, onOff = pictures::clear)
-        val store = CoreStore(core, scope, pipe.events, onRefreshed = remote::refresh) {
+        val store = CoreStore(wrap(core), scope, pipe.events, onRefreshed = remote::refresh) {
             remote.sessionEnded()
             pictures.clear()
         }
@@ -242,6 +246,107 @@ class GifFlowJvmTest {
             app.store.refresh()
             assertNull(gifs.state.value.panel)
             assertEquals("nothing read while the tab is hidden", hidden, requests("GifsController_featured") + requests("GifsController_search"))
+        } finally {
+            control("public_settings", """{"gifSearchEnabled":false}""")
+            app.close()
+        }
+    }
+
+    /**
+     * Review of #1245: a failed page is said and not asked again by itself; pictures going off while
+     * results show bring the notice and stop every request; closing the tab clears a search still
+     * waiting; a GIF core can't send says so.
+     */
+    @Test
+    fun aFailedPageWaitsForTryAgainPicturesGoingOffStopEverythingAndAnUnsentGifIsSaid() {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null)
+        control("public_settings", """{"gifSearchEnabled":true}""")
+        val failMore = java.util.concurrent.atomic.AtomicBoolean(false)
+        val failSend = java.util.concurrent.atomic.AtomicBoolean(false)
+        val moreCalls = AtomicInteger()
+        val app = App(Files.createTempDirectory("semaphore-gifs-review").toFile()) { core ->
+            object : SemaphoreCoreInterface by core {
+                override suspend fun loadMoreGifs(query: String) {
+                    moreCalls.incrementAndGet()
+                    if (failMore.get()) throw CoreException.Failed("the GIF service failed")
+                    core.loadMoreGifs(query)
+                }
+                override suspend fun sendMessageWithRow(conversation: Conversation, draft: MessageDraft): String {
+                    if (failSend.get()) throw CoreException.Failed("no row")
+                    return core.sendMessageWithRow(conversation, draft)
+                }
+            }
+        }
+        try {
+            signIn(app)
+            until("the server offers GIFs") { app.core.serverInfo()?.gifSearch == true }
+            app.remote.set(true)
+            until("pictures on") { app.remote.allowed.value && app.core.privacy().let { it.loadRemoteContent && !it.saving } }
+            app.store.refresh()
+            val gifs = app.store.gifs
+            gifs.show()
+            until("the featured list") { results(app).size == 20 }
+            fun panel() = gifs.state.value.panel as? GifPanel.Results
+
+            // The next page fails: the panel says so, and nothing asks again by itself.
+            failMore.set(true)
+            gifs.loadMore()
+            until("the failed page said") { panel()?.moreFailed == true }
+            app.store.refresh()
+            app.store.refresh()
+            assertEquals(1, moreCalls.get())
+            assertTrue(panel()!!.more)
+            assertFalse(panel()!!.loadingMore)
+
+            // Pictures go off while the results show: the notice, and no request of any kind.
+            app.remote.set(false)
+            until("pictures off") { !app.remote.allowed.value && app.core.privacy().let { !it.saving && !it.loadRemoteContent } }
+            app.store.refresh()
+            until("the notice") { gifs.state.value.panel is GifPanel.Notice }
+            val before = remoteRequests()
+            gifs.loadMore()
+            app.store.refresh()
+            assertEquals("no page asked while pictures are off", 1, moreCalls.get())
+            val refused = runBlocking {
+                withTimeout(timeoutMs) { app.pictures.picture("$server/__fixtures/gif-3-preview.gif", RemoteKind.Gif).first { it != RemotePicture.Loading } }
+            }
+            assertEquals(RemotePicture.Failed, refused)
+            assertEquals("no GIF or picture request after pictures went off", before, remoteRequests())
+
+            // Back on: Try again (the grid's button calls loadMore) loads the page.
+            failMore.set(false)
+            app.remote.set(true)
+            until("pictures on again") { app.remote.allowed.value && app.core.privacy().let { it.loadRemoteContent && !it.saving } }
+            app.store.refresh()
+            until("the list again") { panel()?.items?.size == 20 }
+            gifs.loadMore()
+            until("the second page") { results(app).size == 30 }
+            assertFalse(panel()!!.moreFailed)
+
+            // A search still waiting when the tab closes: reopened, the field and the list agree.
+            gifs.setQuery("cats")
+            gifs.hide()
+            gifs.show()
+            until("the list") { gifs.state.value.panel is GifPanel.Results }
+            assertEquals("", gifs.state.value.query)
+            assertEquals("", gifs.state.value.searched)
+
+            // A GIF core can't send (no pending row): the composer says so.
+            val communityId = app.core.communities().first { c -> app.core.channels(c.id).any { it.id == channelId } }.id
+            val chat = app.store.conversation(Conversation.Channel(channelId!!), communityId)
+            chat.open()
+            until("the channel") { chat.state.value.face == ChatFace.Ready }
+            val composer = app.store.composer(communityId, channelId)
+            failSend.set(true)
+            composer.sendGif("$server/__fixtures/gif-1-medium.gif")
+            until("the failure said") { composer.state.value.fileProblem == GIF_NOT_SENT }
+            // The next GIF clears it, and is sent.
+            failSend.set(false)
+            composer.sendGif("$server/__fixtures/gif-4-medium.gif")
+            until("the GIF sent") { chat.state.value.messages.any { m -> m.mine && m.gif == "$server/__fixtures/gif-4-medium.gif" } }
+            assertNull(composer.state.value.fileProblem)
+            chat.leave()
+            gifs.hide()
         } finally {
             control("public_settings", """{"gifSearchEnabled":false}""")
             app.close()

@@ -76,6 +76,7 @@ object GifPickerText {
     const val ALLOW_READ_FAILED = "Couldn't load your settings"
     const val FAILED = "Couldn't load GIFs"
     const val TRY_AGAIN = "Try again"
+    const val MORE_FAILED = "Couldn't load more GIFs"
     const val EMPTY = "No GIFs found"
     const val ATTRIBUTION = "Powered by GIPHY"
     const val GRID_TAG = "gif-grid"
@@ -94,8 +95,16 @@ sealed interface GifPanel {
     data class Notice(val allow: GifAllow) : GifPanel
     data object Loading : GifPanel
     data class Failed(val message: String?) : GifPanel
-    /** The results (empty: "No GIFs found"); [more] pages wait, [loadingMore] one is on its way. */
-    data class Results(val items: List<GifItem>, val more: Boolean = false, val loadingMore: Boolean = false) : GifPanel
+    /**
+     * The results (empty: "No GIFs found"); [more] pages wait, [loadingMore] one is on its way, and
+     * [moreFailed] the last one didn't load: the footer offers Try again, and nothing asks by itself.
+     */
+    data class Results(
+        val items: List<GifItem>,
+        val more: Boolean = false,
+        val loadingMore: Boolean = false,
+        val moreFailed: Boolean = false,
+    ) : GifPanel
 }
 
 /** A cell's shape: wide, the previews cropped to fit (PickerGrid's `media` variant). */
@@ -188,10 +197,12 @@ private fun GifGrid(panel: GifPanel.Results, onPick: (GifItem) -> Unit, onLoadMo
     val grid = rememberLazyGridState()
     val count by rememberUpdatedState(panel.items.size)
     val nearEnd by remember(grid) { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= count - LOAD_AHEAD } }
+    val busy by rememberUpdatedState(panel.loadingMore || panel.moreFailed)
     // The end coming into view asks for the next page; so does a page landing while it already is
-    // (a short first page). Core ignores a second ask while one is on its way.
-    LaunchedEffect(nearEnd, panel.items.size, panel.more, panel.loadingMore) {
-        if (nearEnd && panel.more && !panel.loadingMore) onLoadMore()
+    // (a short first page). The loading flag going back is not a reason: a page that failed is asked
+    // for again only by the footer's Try again, never in a loop.
+    LaunchedEffect(nearEnd, panel.items.size, panel.more) {
+        if (nearEnd && panel.more && !busy) onLoadMore()
     }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(CELL_MIN),
@@ -203,7 +214,12 @@ private fun GifGrid(panel: GifPanel.Results, onPick: (GifItem) -> Unit, onLoadMo
         items(panel.items, key = { it.id }) { item -> GifCell(item) { onPick(item) } }
         item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.fillMaxWidth().padding(vertical = Tokens.Space.Sm), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-                if (panel.loadingMore) Spinner()
+                if (panel.loadingMore) {
+                    Spinner()
+                } else if (panel.moreFailed) {
+                    Text(GifPickerText.MORE_FAILED, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Button(GifPickerText.TRY_AGAIN, onClick = onLoadMore, variant = ButtonVariant.Soft)
+                }
                 Text(GifPickerText.ATTRIBUTION, variant = TextVariant.Small, tone = TextTone.Secondary)
             }
         }
