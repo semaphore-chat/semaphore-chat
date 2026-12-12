@@ -1093,7 +1093,9 @@ the row: a long tag (a role written out in full) cuts with an ellipsis instead o
 squeezing the name (`kit-list-row--long-trailing-pill`). The Android kit has it as
 `capTrailing`, for a row whose trailing slot is a tag: on a phone's narrower row the
 slot takes at most two fifths of the width beside `leading`, so the name keeps most of
-it (`screen-members-long-names`). The desktop native kit has not caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
+it (`screen-members-long-names`). The desktop native kit has it as
+`ListRow::cap_trailing(true)`: the slot takes at most two fifths of the row, cut with an
+ellipsis (`kit-list-row-capped-trailing`); the members island uses it for role pills.
 
 `trailing` sits outside the row's link or button, so its meaning is not in the row's
 name. Pass it as words in `trailingLabel` ("2 mentions", "admin"): the row adds them
