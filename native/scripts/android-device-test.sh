@@ -29,6 +29,15 @@
 #     `scripts/test-stack.sh ls`, so one left by a SIGKILL shows up there and the next run in this
 #     checkout removes it. No network is created or removed; no other container is touched.
 #
+# Two optional variables narrow a run, for a developer's loop (CI sets neither):
+#   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
+#                           app.semaphorechat.android.DeviceCallTeardownTest
+#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport, without
+#                           native/android/livekit-patch (README.md, "LiveKit patch"), to see a
+#                           test fail without it. The build's JVM tests still run on the patched SDK.
+#   ANDROID_TEST_ARGS       more `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`
+#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest.
+#
 # Why the servers share the emulator's container: inside an emulator, 10.0.2.2 is QEMU's user-mode
 # network's alias for the *emulator process's* own loopback. A server in a second container is a
 # different host, reachable only as that container's bridge address, with the guest routing out
@@ -160,6 +169,9 @@ if [ "${1:-}" != --inner ]; then
     -e "SEMAPHORE_LK_SECRET=$lk_secret" \
     -e "SEMAPHORE_VOICE_ROOM=$voice_room" \
     -e "SEMAPHORE_DEMO_SIGNAL=$signal_dir" \
+    -e "ANDROID_TEST_CLASS=${ANDROID_TEST_CLASS:-}" \
+    -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
+    -e "ANDROID_TEST_ARGS=${ANDROID_TEST_ARGS:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
 
@@ -328,6 +340,13 @@ for _ in $(seq 1 240); do
 done
 [ -e "$DEMO_SIGNAL/joined" ] || { echo "android-device-test: the demo participant never joined" >&2; exit 1; }
 
+# The narrowing a developer asked for (the header's ANDROID_TEST_CLASS, SEMAPHORE_LIVEKIT_PATCH and
+# ANDROID_TEST_ARGS); none in CI.
+narrow_args=()
+[ -n "${ANDROID_TEST_CLASS:-}" ] && narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$ANDROID_TEST_CLASS")
+[ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && narrow_args+=(-Psemaphore.livekitPatch=off)
+for arg in ${ANDROID_TEST_ARGS:-}; do narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.$arg"); done
+
 echo "=== gradle connectedDebugAndroidTest"
 results="$APP/build/outputs/androidTest-results"
 cd "$ANDROID_DIR"
@@ -361,6 +380,7 @@ for attempt in 1 2 3; do
     -Pandroid.testInstrumentationRunnerArguments.livekitKey="$LK_KEY" \
     -Pandroid.testInstrumentationRunnerArguments.livekitSecret="$LK_SECRET" \
     -Pandroid.testInstrumentationRunnerArguments.ci="${CI:-false}" \
+    "${narrow_args[@]}" \
     2>&1 | tee "$gradle_log" || gradle_status=$?
   if [ "$gradle_status" = 0 ] || ran_tests || [ "$attempt" = 3 ]; then break; fi
   grep -qE 'Could not (resolve|GET|HEAD|download) |status code (429|5[0-9][0-9])|Too Many Requests|Read timed out|Connection (reset|refused|timed out)' "$gradle_log" \
