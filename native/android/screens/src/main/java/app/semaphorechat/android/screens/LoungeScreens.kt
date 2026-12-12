@@ -70,6 +70,7 @@ object LoungeText {
     const val CHANNELS = "Channels"
     const val VOICE = "Voice rooms"
     const val NO_COMMUNITIES = "You're not in any community yet. Create one, or join one with an invite link."
+    const val NO_COMMUNITIES_JOIN = "You're not in any community yet. Join one with an invite link."
     const val NO_CHANNELS = "No channels yet. They show here once someone creates one."
     const val NO_TEXT_CHANNELS = "No text channels yet."
     const val CHANNELS_FAILED = "Couldn't load channels"
@@ -123,13 +124,16 @@ fun LoungeScreen(
     onCloseAll: () -> Unit,
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
-    onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)? = null,
     inboxCount: Int = 0,
     onOpenInbox: () -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onOpenMembers: (() -> Unit)? = null,
+    /** "Add a community": the dock's "+", the sheet's foot and the empty state. Null hides them. */
+    onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
+    /** The instance lets this account create communities: the empty state offers Create. */
+    canCreateCommunity: Boolean = false,
 ) {
     LoungeFrame(
         communities = communities,
@@ -145,8 +149,9 @@ fun LoungeScreen(
         onCloseAll = onCloseAll,
         onOpenSettings = onOpenSettings,
         onSignOut = onSignOut,
+        onAddCommunity = onAddCommunity,
     ) {
-        Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice, onOpenMembers)
+        Pane(communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onAddCommunity, canCreateCommunity)
     }
 }
 
@@ -169,6 +174,7 @@ internal fun LoungeFrame(
     onCloseAll: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
     pane: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -177,7 +183,16 @@ internal fun LoungeFrame(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         ) {
             Box(Modifier.weight(1f).fillMaxWidth()) { pane() }
-            CommunityDock(communities, current, inboxCurrent, inboxCount, onOpenCommunity, onOpenInbox, onOpenAll)
+            CommunityDock(
+                communities,
+                current,
+                inboxCurrent,
+                inboxCount,
+                onOpenCommunity,
+                onOpenInbox,
+                onOpenAll,
+                onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+            )
         }
         AllCommunitiesSheet(
             open = allOpen,
@@ -189,6 +204,7 @@ internal fun LoungeFrame(
             onClose = onCloseAll,
             onOpenSettings = onOpenSettings,
             onSignOut = onSignOut,
+            onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
         )
     }
 }
@@ -199,9 +215,10 @@ private fun Pane(
     home: CommunityHomeModel?,
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
-    onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
     onOpenMembers: (() -> Unit)?,
+    onAddCommunity: ((CommunityAddStart) -> Unit)?,
+    canCreateCommunity: Boolean,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
@@ -212,7 +229,7 @@ private fun Pane(
                 message = communities.message,
                 action = AlertAction("Try again", onRetry),
             )
-            communities is Load.Ready && communities.value.isEmpty() -> NoCommunities(onOpenWeb)
+            communities is Load.Ready && communities.value.isEmpty() -> NoCommunities(onAddCommunity, canCreateCommunity)
             else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 Skeleton(SkeletonShape.Rect(Tokens.Avatar.Lg + Tokens.Space.Lg * 2))
                 repeat(SKELETON_ROWS) { Skeleton(SkeletonShape.TextLines()) }
@@ -222,16 +239,36 @@ private fun Pane(
 }
 
 @Composable
-private fun NoCommunities(onOpenWeb: () -> Unit) {
+private fun NoCommunities(onAdd: ((CommunityAddStart) -> Unit)?, canCreate: Boolean) {
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("No communities yet", variant = TextVariant.Title, heading = true)
-        Text(LoungeText.NO_COMMUNITIES, tone = TextTone.Secondary)
-        Text("Creating and joining communities is on the web for now.", variant = TextVariant.Meta, tone = TextTone.Dim)
-        Button("Open on the web", onClick = onOpenWeb, startIcon = Icons.ExternalLink)
+        Text(if (canCreate) LoungeText.NO_COMMUNITIES else LoungeText.NO_COMMUNITIES_JOIN, tone = TextTone.Secondary)
+        if (onAdd != null) {
+            // Stacked: side by side, the two labels don't fit a phone's width.
+            Column(
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (canCreate) {
+                    Button(
+                        CommunityAddText.CREATE,
+                        onClick = { onAdd(CommunityAddStart.Create) },
+                        variant = ButtonVariant.Primary,
+                        startIcon = Icons.Plus,
+                    )
+                }
+                Button(
+                    CommunityAddText.JOIN,
+                    onClick = { onAdd(CommunityAddStart.Join) },
+                    variant = if (canCreate) ButtonVariant.Soft else ButtonVariant.Primary,
+                    startIcon = Icons.Link,
+                )
+            }
+        }
     }
 }
 
@@ -373,6 +410,8 @@ private fun CommunityDock(
     onOpenCommunity: (String) -> Unit,
     onOpenInbox: () -> Unit,
     onOpenAll: () -> Unit,
+    /** Discord's "+" after the last community: "Add a community". */
+    onAdd: (() -> Unit)? = null,
 ) {
     val shown = (communities as? Load.Ready)?.value.orEmpty()
     val hasItems = shown.isNotEmpty() || communities == Load.Loading
@@ -410,6 +449,17 @@ private fun CommunityDock(
                 picture = community.iconFileId,
             )
         }
+        if (onAdd != null) {
+            Box(Modifier.padding(Tokens.Space.Xs)) {
+                IconButton(
+                    Icons.Plus,
+                    label = CommunityAddText.ADD,
+                    onClick = onAdd,
+                    variant = IconButtonVariant.Soft,
+                    modifier = Modifier.testTag(LoungeTags.ADD),
+                )
+            }
+        }
     }
 }
 
@@ -425,6 +475,7 @@ private fun AllCommunitiesSheet(
     onClose: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    onAdd: (() -> Unit)? = null,
 ) {
     Sheet(open = open, onClose = onClose, title = LoungeText.ALL) {
         val all = (communities as? Load.Ready)?.value
@@ -486,8 +537,19 @@ private fun AllCommunitiesSheet(
         }
         // The account's places at the foot (the web's phone sheet: Settings, then Sign out…), in
         // every state of the list: someone with no communities can still sign out.
-        if (onOpenSettings != null || onSignOut != null) {
+        if (onAdd != null || onOpenSettings != null || onSignOut != null) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                if (onAdd != null) {
+                    ListRow(
+                        CommunityAddText.ADD,
+                        leading = { Icon(Icons.Plus, size = IconSize.Md) },
+                        onClick = {
+                            onClose()
+                            onAdd()
+                        },
+                        modifier = Modifier.testTag(LoungeTags.SHEET_ADD),
+                    )
+                }
                 if (onOpenSettings != null) {
                     ListRow(
                         SettingsText.TITLE,
@@ -514,6 +576,8 @@ private fun AllCommunitiesSheet(
 
 /** Test tags of the sheet's foot rows. */
 object LoungeTags {
+    const val ADD = "dock-add"
+    const val SHEET_ADD = "sheet-add"
     const val SETTINGS = "sheet-settings"
     const val SIGN_OUT = "sheet-sign-out"
 }

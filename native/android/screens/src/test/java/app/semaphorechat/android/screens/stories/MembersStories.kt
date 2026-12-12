@@ -83,7 +83,7 @@ private fun Home(online: Int?) = LoungeScreen(
         Load.Ready(CommunityChannels(listOf(TextChannelItem("ch-general", "general"), TextChannelItem("ch-dev", "dev")), emptyList())),
         online = online,
     ),
-    false, "", ignore, ignore, none, none, ignore, none, none,
+    false, "", ignore, ignore, none, none, ignore, none,
     onOpenMembers = none,
 )
 

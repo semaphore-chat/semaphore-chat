@@ -179,7 +179,6 @@ class MembersSheetTest {
                 onCloseAll = {},
                 onOpenChannel = {},
                 onRetry = {},
-                onOpenWeb = {},
                 onOpenMembers = { opened++ },
             )
         }

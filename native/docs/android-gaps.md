@@ -38,15 +38,15 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Forgot / reset password | missing: opens the web. **FFI**: core's `reset_password` isn't exported | `screens/AuthScreens.kt:252` | #1170 |
 | Auth | Sign in with the browser (PKCE) | missing (FFI `start_browser_sign_in` unused; check the loopback redirect from a Custom Tab) | — | #1170 |
 | Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
-| Auth | Join a community by invite link or code | missing: "on the web for now" | `screens/LoungeScreens.kt:231` | #1165 |
-| Auth | Create a community | missing: "on the web for now" | `screens/LoungeScreens.kt:231` | #1165 |
+| Auth | Join a community by invite link or code | done: "Add a community" sheet (dock "+", sheet foot, empty state); core reads the link and refuses another server's | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
+| Auth | Create a community | done: same sheet, core's field rules, shown only with the permission | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
 
 ### Communities and channels
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Communities | Community dock with unread and mention marks | done | `screens/LoungeScreens.kt:353` | |
-| Communities | All communities sheet with find | done (its foot lacks the web's Create, Notifications and Your profile rows: #1165, #1157) | `screens/LoungeScreens.kt:402` | |
+| Communities | All communities sheet with find | done (its foot has "Add a community"; it lacks the web's Notifications and Your profile rows: #1157) | `screens/LoungeScreens.kt:402` | |
 | Communities | Community icons and avatars as pictures | in flight (wt-android-images) | `kit/kit/Avatar.kt:95` | |
 | Communities | Channel list with unread and mention marks | done | `screens/LoungeScreens.kt:305` | |
 | Communities | Voice room cards with who's in and who's talking | done | `screens/LoungeScreens.kt:331` | |
@@ -224,7 +224,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
 | Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
 | Platform | `semaphore://` links open the app | missing: no `VIEW` intent filter | `app/src/main/AndroidManifest.xml:72` | #1177 |
-| Platform | Invite links open the join flow | missing | `app/src/main/AndroidManifest.xml:72` | #1165 |
+| Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
 | Platform | Share target (receive from other apps) | missing | `app/src/main/AndroidManifest.xml:72` | #1178 |
 | Platform | Tablet, foldable and landscape layouts | missing: phone layout everywhere | `screens/Navigator.kt` | #1192 |
 | Platform | Single instance, tray, app menu, window state | n/a (desktop only) | — | |
@@ -235,7 +235,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
-| Auth and onboarding | 4 | 0 | 5 | 0 | 1 |
+| Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
 | Communities and channels | 7 | 1 | 3 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 5 | 0 | 2 | 0 | 0 |
@@ -245,15 +245,15 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Profile and settings | 3 | 0 | 2 | 0 | 2 |
 | Community settings, moderation | 0 | 1 | 15 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
-| Platform | 3 | 0 | 4 | 0 | 1 |
-| **Total** | **64** | **5** | **66** | **5** | **8** |
+| Platform | 4 | 0 | 3 | 0 | 1 |
+| **Total** | **67** | **5** | **63** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
 All are in #1193 unless another issue is named.
 
-- **"On the web" dead ends.** `screens/LoungeScreens.kt:231-232` ("Creating and joining
-  communities is on the web for now", #1165); `screens/AuthScreens.kt:252`, `:255`, `:260`
+- **"On the web" dead ends.** (Creating and joining communities: done, #1165.)
+  `screens/AuthScreens.kt:252`, `:255`, `:260`
   (register and forgot password open the browser, "Accounts and password resets open in your web
   browser", #1170). `screens/AuthScreens.kt:181` (finish setup on the web) stays by decision.
 - **UI text outside the shared text objects.** Most screen text lives in `*Text` objects shared
@@ -324,7 +324,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 | # | Unit | Issues | Files | Depends / parallel |
 |---|---|---|---|---|
 | 1 | Profile sheet from a member, name or mention; own profile | #1157 | new `ProfileSheet.kt`, `PeopleHosts.kt`, `ChatScreen.kt` (author tap) | after members lands. Units 11, 19, 25 and 30 need it |
-| 2 | Create and join a community; invite links | #1165 | `LoungeScreens.kt`, manifest, `Navigator.kt` | after members/images land. Parallel with 3 |
+| 2 | Create and join a community; invite links | #1165 | `LoungeScreens.kt`, manifest, `Navigator.kt` | done |
 | 3 | In-app image and video viewer | #1159 | new viewer screen, `FileOpener.kt`, `ChatScreen.kt` (tile tap) | parallel with 2; the only `ChatScreen` change is the tap |
 | 4 | Channel header menu: notification level, Mark as read | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
 | 5 | Pins list | #1161 | new sheet, header menu | after 4 |

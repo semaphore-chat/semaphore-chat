@@ -10,6 +10,11 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.CommunityAddStart
+import app.semaphorechat.android.screens.CommunityAddState
+import app.semaphorechat.android.screens.CommunityAddText
+import app.semaphorechat.android.screens.InviteCheck
+import app.semaphorechat.android.screens.JoinOutcome
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import app.semaphorechat.android.screens.ServerScheme
@@ -433,6 +438,66 @@ class AppFlowJvmTest {
         assertEquals(SESSION_ENDED, third.model.signIn.value?.notice)
         assertEquals(url, third.model.signIn.value?.server?.url)
         third.close()
+    }
+
+    @Test
+    fun anInviteLinkOpenedSignedOutOpensItsJoinSheetAfterSignInAndCreateOpensTheNewCommunity() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val suffix = java.util.UUID.randomUUID().toString().take(8)
+        val code = "LINK$suffix"
+        val account = "ACCT$suffix"
+        control("public_settings", """{"registrationMode":"INVITE_ONLY"}""")
+        control("seed_invite", """{"code":"$code"}""")
+        control("seed_invite", """{"code":"$account"}""")
+        val run = launch(Files.createTempDirectory("semaphore-flow-invite").toFile(), MemorySecrets(), MemoryLastCommunity())
+        try {
+            val model = run.model
+            val add = model.store.communityAdd
+            // A web link is #1177's (and could be another server's); only semaphore://join waits.
+            model.openInviteLink("https://elsewhere.example/#/join/$code")
+            model.openInviteLink("semaphore://join/$code")
+            // A new account of its own (the shared server's "me" keeps its communities as they are),
+            // made with another invite: Create an account starts with the link's code in its field.
+            assertNull(probe(model, url))
+            model.continueInsecure()
+            model.openRegister()
+            val auth = model.auth
+            assertEquals(code, auth.register.value!!.inviteCode)
+            auth.onUsernameChange("flow-$suffix")
+            auth.onEmailChange("flow-$suffix@example.com")
+            auth.onRegisterPasswordChange("first-password")
+            auth.onInviteCodeChange(account)
+            auth.submitRegister()
+            until("the invite's check") {
+                ((add.state.value as? CommunityAddState.Preview)?.check) is InviteCheck.Ready
+            }
+            val preview = add.state.value as CommunityAddState.Preview
+            assertEquals(code, preview.code)
+            assertEquals(InviteCheck.Ready("inviter", null), preview.check)
+            // An invite with no communities of its own joins nothing, and says so.
+            add.join()
+            until("the join's answer") { (add.state.value as? CommunityAddState.Preview)?.outcome != null }
+            assertEquals(
+                JoinOutcome.Refused(CommunityAddText.NOTHING_TO_JOIN),
+                (add.state.value as CommunityAddState.Preview).outcome,
+            )
+
+            // Create, from the dock's "+": the new community opens, and the dock lists it.
+            until("the permission to create") { add.canCreate.value }
+            model.addCommunity(CommunityAddStart.Choose)
+            assertEquals(CommunityAddState.Choose(canCreate = true), add.state.value)
+            add.chooseCreate()
+            add.onName("Flow Club")
+            add.create()
+            until("the new community") { add.state.value == null && (model.navigator.top as? Route.Community)?.id != null }
+            val id = (model.navigator.top as Route.Community).id!!
+            until("the dock's new community") {
+                (model.store.communities.value as? Load.Ready)?.value?.any { it.id == id && it.name == "Flow Club" } == true
+            }
+        } finally {
+            run.close()
+        }
     }
 
     @Test

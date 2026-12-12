@@ -89,6 +89,8 @@ import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.InboxActions
 import app.semaphorechat.android.screens.InboxScreen
+import app.semaphorechat.android.screens.CommunityAddActions
+import app.semaphorechat.android.screens.CommunityAddSheet
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
@@ -147,6 +149,8 @@ class MainActivity : ComponentActivity() {
         // was doing since: its extras are the tap of that launch, not a new one.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         TapExtras.tapOf(intent.extras)?.let(SemaphoreHost::openTapped)
+        // `semaphore://join/CODE` (the manifest's filter): the invite's join sheet.
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(SemaphoreHost::openInviteLink)
     }
 
     override fun onStart() {
@@ -453,6 +457,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             is Route.Community -> {
                 val communities by model.store.communities.collectOnMain()
+                val canCreateCommunity by model.store.communityAdd.canCreate.collectOnMain()
                 val allOpen by model.allOpen.collectOnMain()
                 val query by model.sheetQuery.collectOnMain()
                 val community = route.id?.let { id -> (communities as? Load.Ready)?.value?.firstOrNull { it.id == id } }
@@ -472,7 +477,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onCloseAll = model::closeAll,
                     onOpenChannel = model::openChannel,
                     onRetry = model.store::retry,
-                    onOpenWeb = { model.server?.let(openWeb) },
                     onJoinVoice = { communityId, channelId ->
                         model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
                     },
@@ -481,6 +485,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
                     onOpenMembers = { membersOpen = true },
+                    onAddCommunity = model::addCommunity,
+                    canCreateCommunity = canCreateCommunity,
                 )
             }
             Route.Inbox -> {
@@ -514,6 +520,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onCloseAll = model::closeAll,
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
+                    onAddCommunity = model::addCommunity,
                 )
             }
             is Route.Settings -> SettingsHost(model, route, updates)
@@ -730,8 +737,32 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         else -> null
     }
     if (membersOpen && membersCommunity != null) MembersSheetHost(model, membersCommunity) { membersOpen = false }
+    // "Add a community", from the dock's "+", the sheet's foot, the empty state or an invite link.
+    CommunityAddHost(model.store.communityAdd)
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
     SignOutHost(model)
+}
+
+@Composable
+private fun CommunityAddHost(store: CommunityAddStore) {
+    val state by store.state.collectOnMain()
+    val actions = remember(store) {
+        CommunityAddActions(
+            onClose = store::close,
+            onBack = store::back,
+            onChooseCreate = store::chooseCreate,
+            onChooseJoin = store::chooseJoin,
+            onName = store::onName,
+            onDescription = store::onDescription,
+            onCreate = store::create,
+            onInvite = store::onInvite,
+            onContinue = store::submitInvite,
+            onRetry = store::retry,
+            onJoin = store::join,
+            onOpenCommunity = store::openCommunity,
+        )
+    }
+    CommunityAddSheet(state, actions)
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */

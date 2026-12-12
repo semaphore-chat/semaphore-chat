@@ -73,6 +73,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Invite links, semaphore://join/CODE: the join sheet (never a join by itself). The
+                 other semaphore:// links are #1177's. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="semaphore" android:host="join" />
+            </intent-filter>
         </activity>
 
         <!-- The call notification's Answer and tap land here, not on the launcher activity: it is

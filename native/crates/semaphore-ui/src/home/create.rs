@@ -1,5 +1,5 @@
 //! `CreateCommunityForm`: the web's `useCommunityForm` rules and the server's limits
-//! (`CreateCommunityDto`), in a dialog.
+//! (`CreateCommunityDto`, `semaphore_core::community_forms`), in a dialog.
 
 use super::{CreateCommunityEvent, CreateCommunityForm};
 use crate::kit::{Alert, Button, Dialog, Severity, TextField, spacing, text_state};
@@ -9,47 +9,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::NewCommunity;
 
-/// "Community name must be at least 2 characters".
-pub const COMMUNITY_NAME_MIN: usize = 2;
-/// `@MaxLength(100)`.
-pub const COMMUNITY_NAME_MAX: usize = 100;
-/// `@MaxLength(500)`.
-pub const COMMUNITY_DESCRIPTION_MAX: usize = 500;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CommunityField {
-    Name,
-    Description,
-}
-
-/// What's wrong with each field, in the web's words where it has them.
-pub fn validate_community(name: &str, description: &str) -> Vec<(CommunityField, String)> {
-    let mut errors = Vec::new();
-    let name = name.trim();
-    if name.is_empty() {
-        errors.push((
-            CommunityField::Name,
-            "Community name is required".to_owned(),
-        ));
-    } else if name.chars().count() < COMMUNITY_NAME_MIN {
-        errors.push((
-            CommunityField::Name,
-            format!("Community name must be at least {COMMUNITY_NAME_MIN} characters"),
-        ));
-    } else if name.chars().count() > COMMUNITY_NAME_MAX {
-        errors.push((
-            CommunityField::Name,
-            format!("Community name must be {COMMUNITY_NAME_MAX} characters or less"),
-        ));
-    }
-    if description.trim().chars().count() > COMMUNITY_DESCRIPTION_MAX {
-        errors.push((
-            CommunityField::Description,
-            format!("Description must be {COMMUNITY_DESCRIPTION_MAX} characters or less"),
-        ));
-    }
-    errors
-}
+pub use semaphore_core::community_forms::{
+    COMMUNITY_DESCRIPTION_MAX, COMMUNITY_NAME_MAX, COMMUNITY_NAME_MIN, CommunityField,
+    validate_community,
+};
 
 impl CreateCommunityForm {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

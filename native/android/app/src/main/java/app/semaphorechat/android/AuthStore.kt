@@ -175,10 +175,16 @@ class AuthStore(
 
     // ----- register --------------------------------------------------------------------------
 
-    fun openRegister(server: ServerSummary) {
+    /** Create an account on [server], its invite code field holding [inviteCode] (an opened invite link's). */
+    fun openRegister(server: ServerSummary, inviteCode: String = "") {
         attempted = false
-        registerState.value = RegisterState(server, backend.registerRequirements().mode.toScreen())
+        registerState.value = RegisterState(server, backend.registerRequirements().mode.toScreen(), inviteCode = inviteCode)
         navigator.push(Route.Register)
+    }
+
+    /** An invite link opened on Create an account: its code in the field, unless one is typed. */
+    fun inviteCodeIfEmpty(code: String) = registerState.update { state ->
+        if (state == null || state.inviteCode.isNotBlank() || state.busy) state else state.copy(inviteCode = code)
     }
 
     fun onUsernameChange(value: String) = editRegister { it.copy(username = value) }
