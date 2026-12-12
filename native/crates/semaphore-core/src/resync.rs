@@ -33,6 +33,8 @@ const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
     // A channel's readers advance with no event (its receipts stay private), so a gap may have
     // missed them. A DM's are in the web's table above.
     keys::MESSAGE_READERS,
+    // Friendship events missed during the gap: nothing else reads the list again.
+    keys::FRIENDS,
 ];
 
 /// Fetched again at once on reconnect, used or not: no view's read asks for these (the call bar
@@ -139,6 +141,7 @@ impl State {
             }
             keys::NOTIFICATION_COUNT => vec![ViewKey::Badge, ViewKey::Rail],
             keys::NOTIFICATIONS => vec![ViewKey::Notifications],
+            keys::FRIENDS => vec![ViewKey::Friends],
             keys::MEMBERS => key
                 .segments
                 .get(1)

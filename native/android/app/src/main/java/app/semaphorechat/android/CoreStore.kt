@@ -171,6 +171,9 @@ class CoreStore(
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
     val inbox = InboxStore(core, scope)
 
+    /** Friends, requests and blocked people: read once [watchFriends] was called (#1174). */
+    val friends = FriendsStore(CoreFriends(core), scope)
+
     /**
      * The settings sections (notifications, sessions, profile), each read only while it is shown:
      * [openSettings] and [closeSettings] say which.
@@ -381,6 +384,11 @@ class CoreStore(
         if (inbox.watch()) refresh()
     }
 
+    /** Friends are shown (the inbox's entry, the Friends screen, a profile): read them from now on. */
+    fun watchFriends() {
+        if (friends.watch()) refresh()
+    }
+
     /** The conversation was left: its OS notification goes with it. */
     fun withdrawDmNotifications(dmId: String) = notifier.withdraw(dmNotificationTag(dmId))
 
@@ -493,6 +501,10 @@ class CoreStore(
             counts = requested || ViewKey.Rail in views || ViewKey.Session in views,
             dms = requested || ViewKey.DirectMessages in views,
             notifications = requested || ViewKey.Notifications in views,
+        )
+        friends.refresh(
+            signedIn = session is SessionState.SignedIn,
+            changed = requested || ViewKey.Friends in views || ViewKey.Session in views,
         )
         // Only some communities' channels changed: re-read those; anything else, all of them.
         val only = events.map { event ->

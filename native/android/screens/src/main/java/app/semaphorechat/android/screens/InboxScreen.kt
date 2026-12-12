@@ -63,6 +63,8 @@ class InboxActions(
     val onRetry: () -> Unit = {},
     /** The header's "New message": the people picker opens. */
     val onNewMessage: () -> Unit = {},
+    /** The Friends entry: the Friends screen opens. */
+    val onOpenFriends: () -> Unit = {},
 )
 
 /**
@@ -86,6 +88,8 @@ fun InboxScreen(
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
+    /** The Friends entry above the tabs (online friends, requests waiting); absent: none. */
+    friends: FriendsSummary? = null,
 ) {
     LoungeFrame(
         communities = communities,
@@ -104,18 +108,19 @@ fun InboxScreen(
         onAddCommunity = onAddCommunity,
     ) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            InboxPane(inbox, format, actions)
+            InboxPane(inbox, format, actions, friends)
         }
     }
 }
 
 @Composable
-private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions) {
+private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions, friends: FriendsSummary?) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Text(InboxText.TITLE, variant = TextVariant.Title, heading = true) }
             IconButton(Icons.Pencil, label = PeopleText.NEW_MESSAGE, onClick = actions.onNewMessage)
         }
+        friends?.let { FriendsEntry(it, actions.onOpenFriends) }
         Tabs(
             tabs = InboxTab.entries.map { tab ->
                 TabItem(tab.name, tab.label, count = inbox.counts.of(tab).takeIf { it > 0 })

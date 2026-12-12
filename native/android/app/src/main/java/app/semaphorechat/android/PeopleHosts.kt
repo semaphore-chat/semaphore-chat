@@ -26,6 +26,7 @@ import app.semaphorechat.android.screens.PeoplePickerActions
 import app.semaphorechat.android.screens.PeoplePickerSheet
 import app.semaphorechat.android.screens.ProfileSheet
 import app.semaphorechat.android.screens.ProfileSheetActions
+import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.profileModel
 import kotlinx.coroutines.launch
 
@@ -171,8 +172,15 @@ fun ProfileSheetHost(
     // The banner is a full picture, through the attachments' loader (the chat provides it only
     // around itself).
     val images = remember { SemaphoreHost.current()?.images }
+    val name = (profile as? ProfileState.Ready)?.card?.name
+    val friendSlot = profileFriendSlot(model, userId, name)
     val sheet = @Composable {
-        ProfileSheet(open = true, model = profileModel(profile, member, dmOnline, phase, format), actions = actions)
+        ProfileSheet(
+            open = true,
+            model = profileModel(profile, member, dmOnline, phase, format),
+            actions = actions,
+            moreActions = friendSlot,
+        )
     }
     if (images != null) CompositionLocalProvider(LocalAttachmentImages provides images) { sheet() } else sheet()
 }
