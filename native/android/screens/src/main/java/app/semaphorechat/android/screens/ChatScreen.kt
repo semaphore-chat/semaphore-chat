@@ -160,13 +160,16 @@ object ChatText {
 fun chatStartLine(header: ChatHeaderModel): String =
     header.dm?.let { dmStartLine(header.name, it.isGroup) } ?: ChatText.start(header.name)
 
-/** A conversation's avatar in its header: the other person's (with presence), or the group's stack. */
+/**
+ * A conversation's avatar: the other person's (with presence), or the group's stack of at most
+ * [max] faces and a count of the rest.
+ */
 @Composable
-internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
+internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md, max: Int = 2) {
     val first = dm.people.firstOrNull()
     if (dm.isGroup || first == null) {
         // The row and the header show the name as text: the stack keeps it out of the merged row.
-        AvatarStack(dm.people.map { StackPerson(it.id, it.name, picture = it.avatarFileId) }, max = 2, size = AvatarSize.Sm, decorative = true)
+        AvatarStack(dm.people.map { StackPerson(it.id, it.name, picture = it.avatarFileId) }, max = max, size = AvatarSize.Sm, decorative = true)
     } else {
         Avatar(
             first.name,
@@ -204,8 +207,6 @@ class ChatActions(
     val onOpenMembers: () -> Unit = {},
     /** A channel header's title or "Channel options": the channel sheet opens. */
     val onOpenChannelMenu: () -> Unit = {},
-    /** A DM header's Search: the conversation's message search opens. */
-    val onOpenSearch: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -774,7 +775,8 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
                 size = IconSize.Md,
             )
         } else {
-            DmLeading(dm)
+            // One face and the count: the header's call buttons and Info leave a phone's group name little room.
+            DmLeading(dm, max = 1)
         }
         val subtitle = if (dm != null) dmSubtitle(dm).orEmpty() else header.community
         // A channel's title opens its sheet, as Discord's; "Channel options" below is the visible way.
@@ -790,7 +792,6 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
             }
         }
         header.call?.let { call -> DmCallButtons(call, actions) }
-        if (dm != null && header.search) IconButton(Icons.Search, label = SearchText.OPEN, onClick = actions.onOpenSearch)
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
         if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
         if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)

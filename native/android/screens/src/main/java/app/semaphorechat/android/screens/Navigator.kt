@@ -106,6 +106,17 @@ class Navigator(
         return true
     }
 
+    /**
+     * A channel went away: its search and then its chat, when they are what's on top, leave the
+     * stack (Back's place is what was under them).
+     */
+    fun closeChannel(channelId: String) {
+        val search = top
+        if (search is Route.Search && search.channelId == channelId) pop()
+        val chat = top
+        if (chat is Route.Channel && chat.channelId == channelId) pop()
+    }
+
     /** Replaces the stack: the session changed, or another community was picked. */
     fun reset(route: Route) {
         setRoutes(listOf(route))
@@ -160,6 +171,8 @@ class Navigator(
             is Route.Voice -> route.communityId
             // A thread in a channel is that community's screen; one in a DM is no community's.
             is Route.Thread -> route.communityId
+            // A channel's search is its community's; a DM's is none.
+            is Route.Search -> route.communityId
             else -> null
         }
 }

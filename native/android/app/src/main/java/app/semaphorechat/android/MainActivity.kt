@@ -637,8 +637,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     elsewhere = call?.roomName?.takeIf { !here },
                 )
                 val name = row?.let { dmItem(it, null).name }.orEmpty()
-                val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel, search = true) }
-                    ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel, search = true)
+                val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel) }
+                    ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel)
                 val callActions = DmCallActions(
                     onCall = { video -> onDmCall(route.id, name.ifBlank { ringHere?.name.orEmpty() }, video) },
                     onOpenCall = model::openCurrentCall,
@@ -653,7 +653,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.id) { model.dmComposer(route.id) },
                         header,
                         onOpenDetails = { dmSheet = DmSheet.Details },
-                        onOpenSearch = { model.openSearch(dmId = route.id) },
                         onOpenProfile = openProfile,
                         call = callActions,
                         onOpenThread = { message -> message.id?.let { model.openThreadInDm(route.id, it) } },
@@ -1073,7 +1072,6 @@ private fun ConversationChat(
     onOpenDetails: () -> Unit = {},
     onOpenMembers: () -> Unit = {},
     onOpenChannelMenu: () -> Unit = {},
-    onOpenSearch: () -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
@@ -1186,7 +1184,6 @@ private fun ConversationChat(
     val openDetails by rememberUpdatedState(onOpenDetails)
     val openMembers by rememberUpdatedState(onOpenMembers)
     val openChannelMenu by rememberUpdatedState(onOpenChannelMenu)
-    val openSearch by rememberUpdatedState(onOpenSearch)
     val openProfile by rememberUpdatedState(onOpenProfile)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
@@ -1197,7 +1194,6 @@ private fun ConversationChat(
             onOpenDetails = { openDetails() },
             onOpenMembers = { openMembers() },
             onOpenChannelMenu = { openChannelMenu() },
-            onOpenSearch = { openSearch() },
             onRetry = chat::open,
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,

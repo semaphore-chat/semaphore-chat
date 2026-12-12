@@ -237,8 +237,6 @@ data class ChatHeaderModel(
     val members: Boolean = false,
     /** A community channel's header: the title and "Channel options" open the channel sheet. */
     val menu: Boolean = false,
-    /** A DM's header: Search opens the conversation's message search. */
-    val search: Boolean = false,
 )
 
 /**

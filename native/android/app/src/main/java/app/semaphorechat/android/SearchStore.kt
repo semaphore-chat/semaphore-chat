@@ -111,6 +111,10 @@ class SearchStore(
                 delay(debounceMs)
                 ask()
             }
+        } else {
+            // Back to the search last asked (another one typed and undone inside the pause): its
+            // pages again, not the "Searching" the other one showed.
+            read()
         }
     }
 
@@ -138,13 +142,23 @@ class SearchStore(
         read()
     }
 
+    /** Numbers the reads (the UI's and the collector's can overlap). Under [lock]. */
+    private var reads = 0L
+    /** The newest read written. Under [lock]. */
+    private var written = 0L
+
     /** Reads the asked search's pages from core (and asks core for the first, the first time). */
     fun read() {
-        val (target, query) = synchronized(lock) { asked } ?: return
+        val (ticket, searched) = synchronized(lock) { asked?.let { ++reads to it } } ?: return
+        val (target, query) = searched
         val view = backend.results(target, query)
         synchronized(lock) {
             // A search the user has moved on from writes nothing.
-            if (asked != target to query) return
+            if (asked != searched) return
+            // A read that finished after a newer one is older news: it never puts a search the
+            // newer one showed finished back to loading.
+            if (ticket < written) return
+            written = ticket
             val withChannel = target is SearchScope.Community
             val face = when (val load = view.state) {
                 LoadState.Loading -> SearchFace.Searching

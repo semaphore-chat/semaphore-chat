@@ -10,6 +10,39 @@ import org.junit.Test
 
 class NavigatorTest {
     @Test
+    fun aSearchIsItsCommunitysScreenAndADmsIsNone() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.push(Route.Search("c1", "general"))
+        assertEquals("c1", navigator.community)
+        navigator.reset(Route.Inbox)
+        navigator.push(Route.Dm("g1"))
+        navigator.push(Route.Search(dmId = "g1"))
+        assertNull(navigator.community)
+    }
+
+    @Test
+    fun aRemovedChannelTakesItsSearchAndItsChatAway() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.push(Route.Search("c1", "general"))
+        navigator.closeChannel("design")
+        assertEquals("another channel's removal leaves it", Route.Search("c1", "general"), navigator.top)
+        navigator.closeChannel("general")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        // Its chat alone, as before.
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.closeChannel("general")
+        assertEquals(Route.Community("c1"), navigator.top)
+        // A DM's search stays.
+        navigator.reset(Route.Inbox)
+        navigator.push(Route.Dm("g1"))
+        navigator.push(Route.Search(dmId = "g1"))
+        navigator.closeChannel("general")
+        assertEquals(Route.Search(dmId = "g1"), navigator.top)
+    }
+
+    @Test
     fun backPopsToTheRootAndThenLeavesItToThePlatform() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.push(Route.Channel("c1", "general"))

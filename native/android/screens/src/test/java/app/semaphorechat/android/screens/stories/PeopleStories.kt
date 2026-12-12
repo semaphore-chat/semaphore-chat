@@ -112,7 +112,8 @@ private val GROUP = DmDetailsModel("Launch crew 🚀", isGroup = true, members =
 @Composable
 private fun Details(model: DmDetailsModel, phase: LeavePhase = LeavePhase.Idle) {
     UnderGroupChat()
-    DmDetailsSheet(open = true, model = model, actions = DmDetailsActions())
+    // As the app opens it: with Search messages (#1171).
+    DmDetailsSheet(open = true, model = model, actions = DmDetailsActions(onSearch = {}))
     LeaveGroupDialog(phase, model.name, onConfirm = none, onCancel = none)
 }
 

@@ -226,10 +226,7 @@ class AppModel(
         scope.launch {
             store.notices.collect { notice ->
                 if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
-                if (notice is CoreNotice.ChannelRemoved) {
-                    val top = navigator.top
-                    if (top is Route.Channel && top.channelId == notice.channelId) navigator.pop()
-                }
+                if (notice is CoreNotice.ChannelRemoved) navigator.closeChannel(notice.channelId)
             }
         }
         voice?.let { voice ->

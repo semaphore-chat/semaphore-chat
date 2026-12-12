@@ -145,9 +145,11 @@ object SearchText {
         else -> PLACEHOLDER_DM
     }
 
-    /** A result's first line: who, where (for "All channels"), when. */
-    fun primary(item: SearchItem, time: String) =
-        listOfNotNull(item.author, item.channelName?.let { "#$it" }, time).joinToString(" · ")
+    /**
+     * A result's second line: where (for "All channels") and its words. The first line is the
+     * author alone, its time beside it, so a long name is cut and never the channel or the time.
+     */
+    fun secondary(item: SearchItem) = listOfNotNull(item.channelName?.let { "#$it" }, words(item)).joinToString(" · ")
 
     /** A result's second line: its words, else "Files", else "No text" (desktop's `result_words`). */
     fun words(item: SearchItem) = when {
@@ -176,6 +178,11 @@ fun SearchScreen(
     focusOnOpen: Boolean = true,
 ) {
     LaunchedEffect(Unit) { if (focusOnOpen) runCatching { focusRequester.requestFocus() } }
+    // A new search starts at its newest result, not where the last one was scrolled to.
+    val searched = model.query.trim() to model.where
+    LaunchedEffect(searched) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0)
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(Tokens.Space.Sm)) {
         Row(
             Modifier.fillMaxWidth().padding(bottom = Tokens.Space.Sm),
@@ -260,9 +267,10 @@ private fun Results(items: List<SearchItem>, model: SearchModel, format: ChatFor
     ) {
         items(items, key = { it.messageId }) { item ->
             ListRow(
-                SearchText.primary(item, format.listTime(item.sentAtMs)),
+                item.author,
                 modifier = Modifier.semantics { contentDescription = SearchText.label(item) },
-                secondary = SearchText.words(item),
+                secondary = SearchText.secondary(item),
+                trailingLabel = format.listTime(item.sentAtMs),
                 size = ListRowSize.Lg,
                 leading = {
                     Avatar(item.author, colour = personColour(item.authorId), decorative = true, picture = item.authorAvatarFileId)

@@ -41,9 +41,17 @@ class SearchStoreTest {
         var moreFails = false
         var moreGate: CompletableDeferred<Unit>? = null
 
+        /** Runs inside the next read, before it answers: another read overtaking it. */
+        var during: (() -> Unit)? = null
+
         override fun results(scope: SearchScope, query: String): SearchResultsView {
             asked += scope to query
-            return answers[scope to query] ?: SearchResultsView(LoadState.Loading, scope, query, emptyList(), false, false)
+            val answer = answers[scope to query] ?: SearchResultsView(LoadState.Loading, scope, query, emptyList(), false, false)
+            during?.let { overtake ->
+                during = null
+                overtake()
+            }
+            return answer
         }
         override suspend fun loadMore(scope: SearchScope, query: String) {
             more += scope to query
@@ -206,6 +214,37 @@ class SearchStoreTest {
         store.onQueryChange("friday")
         advanceUntilIdle()
         store.onQueryChange("friday ")
+        assertEquals(listOf("m1"), items(store).map { it.messageId })
+    }
+
+    @Test
+    fun undoingATypoInsideThePauseShowsTheSearchAgain() = runTest {
+        val core = FakeBackend().apply { answers[here to "friday"] = ready(here, "friday", hit("m1")) }
+        val store = store(core)
+        store.onQueryChange("friday")
+        advanceUntilIdle()
+        store.onQueryChange("fridayy")
+        assertEquals(SearchFace.Searching, store.model.value.face)
+        advanceTimeBy(100)
+        store.onQueryChange("friday")
+        assertEquals("not stuck loading", listOf("m1"), items(store).map { it.messageId })
+        advanceUntilIdle()
+        assertTrue("the typo was never asked", core.asked.none { it.second == "fridayy" })
+        assertEquals(listOf("m1"), items(store).map { it.messageId })
+    }
+
+    @Test
+    fun aReadOvertakenByANewerOneNeverPutsTheSearchBackToLoading() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.onQueryChange("friday")
+        // The first read sees core still loading; before it writes, the page lands and the
+        // collector's read writes it.
+        core.during = {
+            core.answers[here to "friday"] = ready(here, "friday", hit("m1"))
+            store.refresh(setOf(ViewKey.Search(here, "friday")), requested = false)
+        }
+        advanceUntilIdle()
         assertEquals(listOf("m1"), items(store).map { it.messageId })
     }
 }

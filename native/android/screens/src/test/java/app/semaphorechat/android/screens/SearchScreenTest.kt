@@ -3,6 +3,12 @@
 package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -61,7 +67,10 @@ class SearchScreenTest {
         rule.onNodeWithContentDescription(SearchText.label(hit)).performClick()
         assertEquals(listOf(hit), opened)
         assertEquals("Show the message from Ana in #design, from a thread: friday plans", SearchText.label(hit))
-        assertEquals("Ana · #design · 7:30 PM", SearchText.primary(hit, "7:30 PM"))
+        assertEquals("#design · friday plans", SearchText.secondary(hit))
+        assertEquals("friday plans", SearchText.secondary(hit.copy(channelName = null)))
+        rule.onNodeWithText("Ana", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText(format.listTime(hit.sentAtMs), useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -107,21 +116,46 @@ class SearchScreenTest {
     }
 
     @Test
-    fun aDmHeaderOpensSearch() {
+    fun aDmsDetailsOpenSearch() {
         var opened = 0
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
-                    ChatScreen(
-                        ChatHeaderModel("Priya", dm = DmHeaderModel(isGroup = false, people = emptyList()), search = true),
-                        ChatModel(face = ChatFace.Ready, atStart = true),
-                        format,
-                        ChatActions(onOpenSearch = { opened++ }),
+                    DmDetailsSheet(
+                        open = true,
+                        model = DmDetailsModel(name = "Priya", isGroup = false, members = emptyList()),
+                        actions = DmDetailsActions(onSearch = { opened++ }),
                     )
                 }
             }
         }
-        rule.onNodeWithContentDescription(SearchText.OPEN).performClick()
+        rule.onNodeWithText(SearchText.OPEN).performClick()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun aNewQueryOrScopeStartsAtTheTop() {
+        val many = (1..40).map { hit.copy(messageId = "m$it") }
+        var model by mutableStateOf(SearchModel(query = "friday", face = SearchFace.Results(many)))
+        lateinit var list: LazyListState
+        rule.setContent {
+            list = rememberLazyListState()
+            SemaphoreTheme(STORY_THEMES.first().palette) { KitRoot { SearchScreen(model, format, SearchActions(), listState = list, focusOnOpen = false) } }
+        }
+        rule.runOnIdle { runBlocking { list.scrollToItem(30) } }
+        rule.waitForIdle()
+        assertTrue(list.firstVisibleItemIndex > 0)
+        model = model.copy(query = "friday plans")
+        rule.waitForIdle()
+        assertEquals("a new query", 0, list.firstVisibleItemIndex)
+        rule.runOnIdle { runBlocking { list.scrollToItem(30) } }
+        model = model.copy(where = SearchWhere.AllChannels)
+        rule.waitForIdle()
+        assertEquals("a new scope", 0, list.firstVisibleItemIndex)
+        // The same search, its next page landing: where it was.
+        rule.runOnIdle { runBlocking { list.scrollToItem(30) } }
+        model = model.copy(face = SearchFace.Results(many + hit.copy(messageId = "m41")))
+        rule.waitForIdle()
+        assertEquals(30, list.firstVisibleItemIndex)
     }
 }
