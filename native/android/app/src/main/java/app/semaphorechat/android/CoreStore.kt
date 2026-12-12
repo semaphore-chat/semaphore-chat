@@ -132,6 +132,9 @@ class CoreStore(
      */
     private val composers = HashMap<Conversation, ComposerStore>()
 
+    /** The open channel sheets' stores (one at a time in practice), re-read on core's bursts. Guarded by itself. */
+    private val channelMenus = LinkedHashSet<ChannelMenuStore>()
+
     val session: StateFlow<SessionState> = sessionState
     val connection: StateFlow<ConnectionState> = connectionState
     val appearance: StateFlow<Appearance> = appearanceState
@@ -263,6 +266,18 @@ class CoreStore(
         onCollector {
             synchronized(conversations) { conversations[conversation] }?.showProblem(MessageActionText.COULDNT_EDIT)
         }
+    }
+
+    /** A channel sheet's store, read now and on every burst until [closeChannelMenu]. */
+    fun channelMenu(channelId: String): ChannelMenuStore {
+        val store = ChannelMenuStore(channelId, CoreChannelMenu(core), scope)
+        synchronized(channelMenus) { channelMenus += store }
+        store.read()
+        return store
+    }
+
+    fun closeChannelMenu(store: ChannelMenuStore) {
+        synchronized(channelMenus) { channelMenus -= store }
     }
 
     /** A channel's composer, with the draft left in it. */
@@ -400,6 +415,7 @@ class CoreStore(
         appearanceState.value = core.appearance().appearance
         onRefreshed()
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
+        if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each

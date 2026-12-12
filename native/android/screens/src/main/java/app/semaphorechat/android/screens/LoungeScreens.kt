@@ -134,6 +134,8 @@ fun LoungeScreen(
     onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
     /** The instance lets this account create communities: the empty state offers Create. */
     canCreateCommunity: Boolean = false,
+    /** A long press on a channel row: the channel sheet. */
+    onChannelOptions: ((String) -> Unit)? = null,
 ) {
     LoungeFrame(
         communities = communities,
@@ -151,7 +153,7 @@ fun LoungeScreen(
         onSignOut = onSignOut,
         onAddCommunity = onAddCommunity,
     ) {
-        Pane(communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onAddCommunity, canCreateCommunity)
+        Pane(communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onAddCommunity, canCreateCommunity, onChannelOptions)
     }
 }
 
@@ -219,10 +221,11 @@ private fun Pane(
     onOpenMembers: (() -> Unit)?,
     onAddCommunity: ((CommunityAddStart) -> Unit)?,
     canCreateCommunity: Boolean,
+    onChannelOptions: ((String) -> Unit)?,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
@@ -280,6 +283,7 @@ private fun CommunityHome(
     onRetry: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
     onOpenMembers: (() -> Unit)?,
+    onChannelOptions: ((String) -> Unit)?,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -333,7 +337,7 @@ private fun CommunityHome(
                         )
                     }
                 }
-                items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel) }
+                items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel, onChannelOptions) }
                 if (voice.isNotEmpty()) {
                     sectionTitle(LoungeText.VOICE)
                     items(voice, key = { "v-${it.id}" }) { room ->
@@ -354,7 +358,7 @@ private fun LazyListScope.sectionTitle(title: String) {
 }
 
 @Composable
-private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit) {
+private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit, onChannelOptions: ((String) -> Unit)?) {
     val icon = when (channel.icon) {
         ChannelIcon.Hash -> Icons.Hash
         ChannelIcon.Lock -> Icons.Lock
@@ -370,6 +374,8 @@ private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit
             },
             unread = channel.unread || channel.mentions > 0,
             onClick = { onOpenChannel(channel.id) },
+            onLongClick = onChannelOptions?.let { options -> { options(channel.id) } },
+            longClickLabel = ChannelMenuText.OPEN,
         )
 }
 

@@ -8,7 +8,6 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.AppearanceModel
-import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.IntensityChoice
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.ModeChoice
@@ -53,7 +52,6 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.NotificationSettings
 import uniffi.semaphore.NotificationSettingsPatch
 import uniffi.semaphore.NotificationSettingsView
-import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.NotifySound
 import uniffi.semaphore.ProfileEditView
 import uniffi.semaphore.ProfilePatch
@@ -99,11 +97,7 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
 fun notificationValues(settings: NotificationSettings): NotificationValues = NotificationValues(
     enabled = settings.desktopEnabled,
     dmNotifications = settings.dmNotifications,
-    channelLevel = when (settings.defaultLevel) {
-        NotifyLevel.ALL -> ChannelLevel.All
-        NotifyLevel.MENTIONS -> ChannelLevel.Mentions
-        NotifyLevel.MUTED -> ChannelLevel.Nothing
-    },
+    channelLevel = channelLevel(settings.defaultLevel),
     playSound = settings.playSound,
     sound = when (settings.sound) {
         NotifySound.DEFAULT -> SoundChoice.Default
@@ -134,11 +128,7 @@ fun notificationPatch(values: NotificationValues, timezone: String): Notificatio
         dndStart = if (times) values.dndStart else null,
         dndEnd = if (times) values.dndEnd else null,
         dndTimezone = timezone,
-        defaultLevel = when (values.channelLevel) {
-            ChannelLevel.All -> NotifyLevel.ALL
-            ChannelLevel.Mentions -> NotifyLevel.MENTIONS
-            ChannelLevel.Nothing -> NotifyLevel.MUTED
-        },
+        defaultLevel = notifyLevel(values.channelLevel),
         dmNotifications = values.dmNotifications,
     )
 }

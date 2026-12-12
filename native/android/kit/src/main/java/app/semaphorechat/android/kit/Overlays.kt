@@ -42,7 +42,8 @@ import app.semaphorechat.android.design.Tokens
  * then a surface panel with rounded top corners, a title and a close button. While [open], the
  * system Back closes it before anything under it (design/behaviour/overlay-stack, rule 20); so
  * do a tap on the scrim and the close button. Draw it last inside the screen's root box, so it
- * covers the rest.
+ * covers the rest. With [onBack] the sheet is on a second page: a Back arrow before the title and
+ * the system Back go to the previous page, while Close and the scrim still close the sheet.
  */
 @Composable
 fun Sheet(
@@ -50,10 +51,11 @@ fun Sheet(
     onClose: () -> Unit,
     title: String,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Registered while open, after the screen's own handlers: the topmost layer takes the Back.
-    BackHandler(enabled = open, onBack = onClose)
+    BackHandler(enabled = open, onBack = onBack ?: onClose)
     if (!open) return
     val palette = Kit.palette
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -86,7 +88,8 @@ fun Sheet(
                 LocalKitSurface provides KitSurface.Surface,
                 LocalContentColor provides palette.text,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                    if (onBack != null) IconButton(Icons.ArrowLeft, label = "Back", onClick = onBack)
                     Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
                     IconButton(Icons.X, label = "Close", onClick = onClose)
                 }

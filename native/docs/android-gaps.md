@@ -55,7 +55,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; moderation, friends and Block go in its action slot: #1190, #1174) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
-| Communities | Channel header menu; per-channel notification level; Mark as read | missing (FFI `channel_notify_level`, `mark_conversation_read` unused) | `screens/ChatScreen.kt:636` | #1172 |
+| Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; slots for Search #1171 and Pins #1161) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
 | Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
 | Communities | A #channel mention inside a DM does nothing when tapped | bug | `app/AppModel.kt:670` | #999 |
 
@@ -87,7 +87,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Attachments: take a photo; share into the app from other apps | missing | `screens/ChatScreen.kt:419`, `app/src/main/AndroidManifest.xml:72` | #1178 |
 | Messaging | Server's `max_file_bytes` in the composer | in flight (wt-max-file-bytes) | — | #1160 |
 | Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
-| Messaging | In-app image and video viewer, video playback | missing: hands the file to another app | `app/FileOpener.kt:167` | #1159 |
+| Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
 | Messaging | Inline audio player | missing: file card | `screens/ChatScreen.kt:912` | #1176 |
 | Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
 | Messaging | Custom emoji in message text | partial: drawn as `:name:` | `kit/kit/chat/MessageText.kt:68`, `:110` | #1175 |
@@ -326,7 +326,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 | 1 | Profile sheet from a member, name or mention; own profile | #1157 | new `ProfileSheet.kt`, `PeopleHosts.kt`, `ChatScreen.kt` (author tap) | after members lands. Units 11, 19, 25 and 30 need it |
 | 2 | Create and join a community; invite links | #1165 | `LoungeScreens.kt`, manifest, `Navigator.kt` | done |
 | 3 | In-app image and video viewer | #1159 | new viewer screen, `FileOpener.kt`, `ChatScreen.kt` (tile tap) | parallel with 2; the only `ChatScreen` change is the tap |
-| 4 | Channel header menu: notification level, Mark as read | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
+| 4 | Channel header menu: notification level, Mark as read (**done**: `ChannelMenuSheet`; pass `onSearch` / `onPins` in `ChannelMenuHost`) | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
 | 5 | Pins list | #1161 | new sheet, header menu | after 4 |
 | 6 | Message search | #1171 | **FFI paging first**, new screen, header menu | after 4; Rust part can start at once |
 | 7 | Unread divider, jump to first unread, DM Seen by | #1173 | `ChatScreen.kt` list, `ConversationStore.kt` | after 3; not with 5/6 in the same week (list vs header: usually rebases cleanly) |

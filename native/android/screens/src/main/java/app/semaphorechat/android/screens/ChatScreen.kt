@@ -13,6 +13,8 @@ import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.LinkCard
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.chat.GifEmbed
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -178,6 +180,8 @@ class ChatActions(
     val onOpenDetails: () -> Unit = {},
     /** A channel header's Members: the community's members open. */
     val onOpenMembers: () -> Unit = {},
+    /** A channel header's title or "Channel options": the channel sheet opens. */
+    val onOpenChannelMenu: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -210,6 +214,11 @@ class ChatActions(
     val onRemoveFile: (Int) -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
+    /**
+     * A picture or video tapped: the viewer over the message's [media] (its pictures and videos,
+     * in order) at [index]. Without one, the tap opens the file like any other.
+     */
+    val onOpenMedia: ((media: List<AttachmentModel>, index: Int) -> Unit)? = null,
     /** Retry a failed upload: the send's client nonce and core's upload id. */
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
@@ -662,7 +671,13 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
             DmLeading(dm)
         }
         val subtitle = if (dm != null) dmSubtitle(dm).orEmpty() else header.community
-        Column(Modifier.weight(1f)) {
+        // A channel's title opens its sheet, as Discord's; "Channel options" below is the visible way.
+        val titleTap = if (dm == null && header.menu) {
+            Modifier.clickable(onClickLabel = ChannelMenuText.OPEN, role = Role.Button, onClick = actions.onOpenChannelMenu)
+        } else {
+            Modifier
+        }
+        Column(Modifier.weight(1f).then(titleTap)) {
             Text(header.name, variant = TextVariant.Name, heading = true, truncate = true)
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
@@ -671,6 +686,7 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
         header.call?.let { call -> DmCallButtons(call, actions) }
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
         if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
+        if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)
     }
 }
 
@@ -914,9 +930,14 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
 private fun Attachments(message: ChatMessage, actions: ChatActions) {
+    val media = message.attachments.filter { it.look != AttachmentLook.File }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         message.attachments.forEach { file ->
-            val open = { actions.onOpenAttachment(file) }
+            val viewer = actions.onOpenMedia
+            val open = {
+                val at = media.indexOf(file)
+                if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
+            }
             val size = fileSizeText(file.sizeBytes)
             when (file.look) {
                 AttachmentLook.File -> FileTile(file.name, size, if (file.mimeType.startsWith("audio/")) Icons.Music else Icons.Paperclip, open)

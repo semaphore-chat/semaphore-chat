@@ -118,6 +118,11 @@ import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.SessionState
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
+import app.semaphorechat.android.kit.chat.MediaItem
+import app.semaphorechat.android.kit.chat.LocalViewerPictures
+import androidx.compose.foundation.layout.fillMaxSize
 
 /**
  * The app's one activity. The screens come from the `screens` module, fed by [AppModel] over the
@@ -385,6 +390,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     var composing by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
     var membersOpen by rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    var channelMenuFor by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
@@ -495,6 +501,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenMembers = { membersOpen = true },
                     onAddCommunity = model::addCommunity,
                     canCreateCommunity = canCreateCommunity,
+                    onChannelOptions = { channelMenuFor = it },
                 )
             }
             Route.Inbox -> {
@@ -599,8 +606,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         links,
                         remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
-                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true),
+                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true),
                         onOpenMembers = { membersOpen = true },
+                        onOpenChannelMenu = { channelMenuFor = route.channelId },
                         onOpenProfile = openProfile,
                         onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
                     )
@@ -749,6 +757,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         is Route.Community -> sheetRoute.id
         is Route.Channel -> sheetRoute.communityId
         else -> null
+    }
+    // A channel's sheet, over its community's home (a long press) or the channel (its header).
+    val menuChannel = channelMenuFor
+    if (menuChannel != null && membersCommunity != null) {
+        ChannelMenuHost(model, membersCommunity, menuChannel) { channelMenuFor = null }
     }
     if (membersOpen && membersCommunity != null && profileShown == null) {
         MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }
@@ -944,6 +957,7 @@ private fun ConversationChat(
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
     onOpenMembers: () -> Unit = {},
+    onOpenChannelMenu: () -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
@@ -984,6 +998,53 @@ private fun ConversationChat(
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
+    // The image and video viewer over a message's media, and its Save and Share.
+    // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
+    val viewerState = rememberMediaViewerState()
+    var saving by remember { mutableStateOf(false) }
+    val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
+    val savedOrNot: (Boolean, MediaItem) -> Unit = { saved, item ->
+        val text = if (saved) "Saved" else "Couldn't save ${displayName(item.name)}"
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+    val saveTarget = rememberLauncherForActivityResult(SaveDocument()) { uri ->
+        val item = viewerState.pendingSave
+        viewerState.pendingSave = null
+        if (uri != null && item == null) {
+            // Nothing to write into it (should not happen now the item is kept): no empty file left.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        }
+        if (uri != null && item != null) {
+            scope.launch(UiDispatcher) {
+                saving = true
+                val saved = try { saver.saveTo(uri, item.fileId) } finally { saving = false }
+                savedOrNot(saved, item)
+            }
+        }
+    }
+    val saveMedia: (MediaItem) -> Unit = { item ->
+        if (!saving) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                scope.launch(UiDispatcher) {
+                    saving = true
+                    val saved = try { saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video) } finally { saving = false }
+                    savedOrNot(saved, item)
+                }
+            } else {
+                viewerState.pendingSave = item
+                saveTarget.launch(item.name to item.mimeType)
+            }
+        }
+    }
+    val shareMedia: (MediaItem) -> Unit = { item ->
+        scope.launch(UiDispatcher) {
+            if (!session.files.share(item.fileId, item.name, item.mimeType)) {
+                Toast.makeText(context, "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
+    val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
@@ -1006,6 +1067,7 @@ private fun ConversationChat(
     val format = rememberChatFormat(context)
     val openDetails by rememberUpdatedState(onOpenDetails)
     val openMembers by rememberUpdatedState(onOpenMembers)
+    val openChannelMenu by rememberUpdatedState(onOpenChannelMenu)
     val openProfile by rememberUpdatedState(onOpenProfile)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
@@ -1014,6 +1076,7 @@ private fun ConversationChat(
             onBack = { model.back() },
             onOpenDetails = { openDetails() },
             onOpenMembers = { openMembers() },
+            onOpenChannelMenu = { openChannelMenu() },
             onRetry = chat::open,
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,
@@ -1040,6 +1103,7 @@ private fun ConversationChat(
                     }
                 }
             },
+            onOpenMedia = { media, index -> viewerState.open = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
             onRemoveUpload = chat::removeUpload,
             onCall = { video -> latestCall?.onCall?.invoke(video) },
@@ -1078,7 +1142,12 @@ private fun ConversationChat(
     // the cards keep their words, GIFs show as links, and nothing is asked for.
     val remoteAllowed by (session.model.remoteContent?.allowed ?: NO_REMOTE).collectOnMain()
     val remotePictures = session.model.pictures.takeIf { remoteAllowed }
-    CompositionLocalProvider(LocalAttachmentImages provides session.images, LocalRemotePictures provides remotePictures) {
+    CompositionLocalProvider(
+        LocalAttachmentImages provides session.images,
+        LocalRemotePictures provides remotePictures,
+        LocalViewerPictures provides session.viewerPictures,
+    ) {
+      Box(Modifier.fillMaxSize()) {
         if (thread != null) {
             ThreadScreen(
                 thread = state.thread ?: ThreadHeaderModel(),
@@ -1098,5 +1167,28 @@ private fun ConversationChat(
         } else {
             ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
         }
+        viewerState.open?.let { (media, index) ->
+            MediaViewerHost(
+                items = media,
+                start = index,
+                onClose = { viewerState.open = null },
+                engines = engines,
+                onShare = shareMedia,
+                onSave = saveMedia,
+                saving = saving,
+                audio = playbackAudio,
+            )
+        }
+      }
     }
 }
+
+/** A sent picture or video as the viewer takes it. */
+private fun mediaItem(file: AttachmentModel) = MediaItem(
+    fileId = file.fileId,
+    name = file.name,
+    mimeType = file.mimeType,
+    video = file.look == AttachmentLook.Video,
+    thumbnail = file.thumbnail,
+    sizeBytes = file.sizeBytes,
+)

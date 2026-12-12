@@ -220,6 +220,8 @@ data class ChatHeaderModel(
     val call: DmCallModel? = null,
     /** A community channel's header: Members opens the community's members. */
     val members: Boolean = false,
+    /** A community channel's header: the title and "Channel options" open the channel sheet. */
+    val menu: Boolean = false,
 )
 
 /**
