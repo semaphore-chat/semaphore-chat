@@ -2165,9 +2165,12 @@ Discord's is:
 - While the full picture loads, the tile's copy shows under the spinner. A
   GIF or an animated WebP plays (Android 9 and later, with animations on).
 - A video plays in the viewer, by itself when its page shows, with Play or
-  Pause, the position (a Slider), the times and Mute along the bottom. It
-  starts muted when a call is up, and stops (its player released) when the
-  page, the viewer or the app is left.
+  Pause, the position (a Slider), the times and Mute along the bottom. While
+  it plays aloud it holds the sound (transient audio focus). It pauses when
+  another app or a call takes the sound, when headphones come out, or when a
+  call starts. One opened during a call starts muted. It stops (its player
+  released) when the page, the viewer or the app is left. The viewer, its
+  page and a save in progress survive a rotation.
 
 Stories: `kit-media-viewer`, `kit-media-viewer-several`,
 `kit-media-viewer-loading`, `kit-media-viewer-loading-bare`,

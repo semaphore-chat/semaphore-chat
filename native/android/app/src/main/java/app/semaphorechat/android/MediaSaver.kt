@@ -15,6 +15,7 @@ import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /** The gallery folder a saved picture or video goes to (Android 10 and up: no permission asked). */
@@ -51,7 +52,13 @@ class MediaSaver(
             } catch (_: RuntimeException) {
                 null
             } ?: return@withContext false
-            val done = copyInto(uri, fileId)
+            val done = try {
+                copyInto(uri, fileId)
+            } catch (cancelled: CancellationException) {
+                // Left the chat mid-save: the half-written entry goes, not a pending one for a week.
+                withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
+                throw cancelled
+            }
             if (done) {
                 runCatching { resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) }
             } else {
@@ -62,9 +69,23 @@ class MediaSaver(
 
     /** Saves into [target], a document the save picker made; says whether it did. */
     suspend fun saveTo(target: Uri, fileId: String): Boolean = withContext(Dispatchers.IO) {
-        val done = copyInto(target, fileId)
-        if (!done) runCatching { android.provider.DocumentsContract.deleteDocument(resolver, target) }
+        val done = try {
+            copyInto(target, fileId)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { deleteDocument(target) }
+            throw cancelled
+        }
+        if (!done) deleteDocument(target)
         done
+    }
+
+    /** The picked document, gone: a picker's document, or (tests) a plain file. */
+    private fun deleteDocument(target: Uri) {
+        if (target.scheme == "file") {
+            target.path?.let { java.io.File(it).delete() }
+        } else {
+            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, target) }
+        }
     }
 
     private suspend fun copyInto(uri: Uri, fileId: String): Boolean = try {

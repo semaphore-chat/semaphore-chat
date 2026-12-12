@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.chat.gifBox
 import app.semaphorechat.android.screens.PrivacyModel
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ErrorView
@@ -118,6 +119,11 @@ class RemoteContentRulesTest {
                 assertTrue(text.contains("class MediaPlayerEngine(private val source: MediaDataSource)"))
                 assertEquals(1, Regex("setDataSource").findAll(text).count())
                 text = text.replace("player.setDataSource(source)", "")
+                // Nothing in it may hand the player a location: no create from a URI, no timed
+                // text from a path or URL, no URI or file descriptor at all.
+                listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("VideoPlayback.kt must not use $found") }
             }
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }

@@ -12,7 +12,11 @@ import android.media.AudioManager
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.view.Surface
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /** Pieces of a video kept in memory while it plays: the moov box at the end and the part playing. */
 const val VIDEO_CHUNKS = 8
@@ -23,7 +27,8 @@ const val VIDEO_CHUNKS = 8
  * the last [keep] kept, so seeking back and the index at a file's end cost no second fetch.
  * [readAt] runs on the player's own thread, so blocking it on the fetch is what the platform
  * expects. A failed fetch or a closed source reads as the end (-1), which the player reports as
- * an error, never a crash.
+ * an error, never a crash. [close] cancels a fetch on its way, so the player's thread (which the
+ * platform joins when the player is released) is never left waiting on the network.
  */
 class RangeDataSource(
     private val ranges: FileRanges,
@@ -43,6 +48,10 @@ class RangeDataSource(
 
     @Volatile
     private var closed = false
+
+    /** The fetch on its way, cancelled by [close]. */
+    @Volatile
+    private var inflight: Job? = null
 
     /** How many fetches went to the server (the tests count them). */
     @Volatile
@@ -73,6 +82,7 @@ class RangeDataSource(
 
     override fun close() {
         closed = true
+        inflight?.cancel()
         synchronized(lock) { pieces.clear() }
     }
 
@@ -80,11 +90,18 @@ class RangeDataSource(
     private fun piece(start: Long): ByteArray? {
         synchronized(lock) { pieces[start] }?.let { return it }
         if (closed) return null
+        val job = Job()
+        inflight = job
+        // Closed between the check and the job: nothing to wait for.
+        if (closed) return null
         val range = try {
             fetches++
-            runBlocking { ranges.read(fileId, start, start + chunk - 1) }
+            // The job is the read's parent: close() cancels it, and the suspended fetch with it.
+            runBlocking { withContext(job) { ranges.read(fileId, start, start + chunk - 1) } }
         } catch (_: Throwable) {
             return null
+        } finally {
+            job.complete()
         }
         synchronized(lock) {
             if (closed) return null
@@ -125,15 +142,23 @@ fun interface VideoEngines {
     fun create(fileId: String): VideoEngine
 }
 
-/** The platform player over a [RangeDataSource]: media audio, prepared off the main thread. */
+/** Where players are released: off the main thread, one at a time. */
+private val releaser = Executors.newSingleThreadExecutor { r -> Thread(r, "video-release").apply { isDaemon = true } }
+
+/**
+ * The platform player over a [RangeDataSource]: media audio, prepared off the main thread, and
+ * released off it too ([release] closes the source first, so the release never waits on a fetch).
+ */
 class MediaPlayerEngine(private val source: MediaDataSource) : VideoEngine {
     private val player = MediaPlayer()
     private var released = false
 
+    init {
+        alive.incrementAndGet()
+    }
+
     override fun open(listener: PlayerListener) {
-        player.setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build(),
-        )
+        player.setAudioAttributes(VIDEO_AUDIO)
         player.setOnPreparedListener { listener.prepared(it.duration.toLong().coerceAtLeast(0)) }
         player.setOnVideoSizeChangedListener { _, w, h -> if (w > 0 && h > 0) listener.videoSize(w, h) }
         player.setOnInfoListener { _, what, _ ->
@@ -181,10 +206,76 @@ class MediaPlayerEngine(private val source: MediaDataSource) : VideoEngine {
     override fun release() {
         if (released) return
         released = true
-        runCatching { player.release() }
+        // The source first: a read the player's thread is blocked in returns at once.
         runCatching { source.close() }
+        releaser.execute {
+            runCatching { player.release() }
+            alive.decrementAndGet()
+        }
+    }
+
+    companion object {
+        /** Players made and not yet released (the device test checks none outlives the viewer). */
+        val alive = AtomicInteger()
     }
 }
+
+/**
+ * The audio side of playing a video: transient focus while it plays aloud, and what stops it.
+ * [acquire] asks for focus; [onInterrupt] is called on the main thread when another app or a call
+ * takes it, or the output turns noisy (headphones out), until [abandon]. Says whether focus was
+ * granted (a refusal pauses). [inCall] says whether a call is up now.
+ */
+interface PlaybackAudio {
+    fun acquire(onInterrupt: () -> Unit): Boolean
+    fun abandon()
+    fun inCall(): Boolean
+}
+
+/** [PlaybackAudio] over the platform: `AUDIOFOCUS_GAIN_TRANSIENT` for media, and the noisy broadcast. */
+class AndroidPlaybackAudio(private val context: android.content.Context) : PlaybackAudio {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private var request: android.media.AudioFocusRequest? = null
+    private var noisy: android.content.BroadcastReceiver? = null
+
+    override fun acquire(onInterrupt: () -> Unit): Boolean {
+        abandon()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(VIDEO_AUDIO)
+            .setOnAudioFocusChangeListener({ change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) onInterrupt()
+            }, main)
+            .build()
+        request = focus
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) onInterrupt()
+            }
+        }
+        noisy = receiver
+        androidx.core.content.ContextCompat.registerReceiver(
+            context,
+            receiver,
+            android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        return audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    override fun abandon() {
+        request?.let { audio?.abandonAudioFocusRequest(it) }
+        request = null
+        noisy?.let { runCatching { context.unregisterReceiver(it) } }
+        noisy = null
+    }
+
+    override fun inCall(): Boolean = inCall(audio)
+}
+
+/** A video's sound: media, a film. */
+val VIDEO_AUDIO: AudioAttributes =
+    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
 
 /**
  * Whether a call is up on this phone (ours over LiveKit, or a phone call): the audio mode is the

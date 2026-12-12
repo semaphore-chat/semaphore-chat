@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
@@ -201,11 +202,31 @@ class MediaViewerJvmTest {
         override val lifecycle: Lifecycle get() = registry
     }
 
+    /** Audio focus as the tests drive it: granted unless [grant] is false, a call when [call]. */
+    private class FakeAudio(var call: Boolean = false, var grant: Boolean = true) : PlaybackAudio {
+        var acquired = 0
+        var abandoned = 0
+        var interrupt: (() -> Unit)? = null
+
+        override fun acquire(onInterrupt: () -> Unit): Boolean {
+            acquired++
+            interrupt = onInterrupt
+            return grant
+        }
+
+        override fun abandon() {
+            abandoned++
+            interrupt = null
+        }
+
+        override fun inCall(): Boolean = call
+    }
+
     private fun show(
         engines: Engines,
         items: List<MediaItem> = listOf(clip, clip2),
         owner: Owner = Owner(),
-        startMuted: Boolean = false,
+        audio: FakeAudio = FakeAudio(),
         open: () -> Boolean = { true },
     ) {
         rule.setContent {
@@ -213,7 +234,7 @@ class MediaViewerJvmTest {
                 SemaphoreTheme(palette) {
                     KitRoot {
                         if (open()) {
-                            MediaViewerHost(items, 0, onClose = {}, engines = engines, onShare = {}, onSave = {}, startMuted = { startMuted })
+                            MediaViewerHost(items, 0, onClose = {}, engines = engines, onShare = {}, onSave = {}, audio = audio)
                         }
                     }
                 }
@@ -265,9 +286,9 @@ class MediaViewerJvmTest {
     }
 
     @Test
-    fun theSessionEndingTakesTheScreenAndReleasesThePlayer() {
-        // Sign-out removes the conversation, and the viewer with it: the same leave as a close,
-        // with the viewer still open.
+    fun theScreenGoingWithTheViewerOpenReleasesThePlayer() {
+        // The conversation leaving the composition with the viewer open (sign-out does this; the
+        // real sign-out path is DeviceChatTest's aSentVideoPlaysInTheViewerAndSignOutReleasesIt).
         val engines = Engines()
         var session by mutableStateOf(true)
         show(engines, open = { session })
@@ -279,15 +300,139 @@ class MediaViewerJvmTest {
     @Test
     fun aVideoOpenedDuringACallStartsMutedAndMuteTurnsItBackOn() {
         val engines = Engines()
-        show(engines, startMuted = true)
+        val audio = FakeAudio(call = true)
+        show(engines, audio = audio)
         val player = engines.made.single()
         assertEquals(true, player.muted)
+        assertEquals("muted, it leaves the call its audio", 0, audio.acquired)
         rule.onNodeWithContentDescription(MediaViewerText.UNMUTE).performClick()
         rule.waitForIdle()
         assertEquals(false, player.muted)
         rule.onNodeWithContentDescription(MediaViewerText.PAUSE).performClick()
         rule.waitForIdle()
         assertFalse(player.playing)
+    }
+
+    @Test
+    fun playingAloudHoldsFocusAndPauseOrCloseGivesItBack() {
+        val engines = Engines()
+        val audio = FakeAudio()
+        var open by mutableStateOf(true)
+        show(engines, audio = audio, open = { open })
+        assertEquals(1, audio.acquired)
+        rule.onNodeWithContentDescription(MediaViewerText.PAUSE).performClick()
+        rule.waitForIdle()
+        assertTrue(audio.abandoned >= 1)
+        assertEquals(null, audio.interrupt)
+        rule.onNodeWithContentDescription(MediaViewerText.PLAY).performClick()
+        rule.waitForIdle()
+        assertEquals(2, audio.acquired)
+        val before = audio.abandoned
+        open = false
+        rule.waitForIdle()
+        assertTrue("closing gives focus back", audio.abandoned > before)
+    }
+
+    @Test
+    fun losingFocusOrHeadphonesComingOutPausesIt() {
+        val engines = Engines()
+        val audio = FakeAudio()
+        show(engines, audio = audio)
+        val player = engines.made.single()
+        assertTrue(player.playing)
+        rule.runOnIdle { audio.interrupt!!.invoke() }
+        rule.waitForIdle()
+        assertFalse(player.playing)
+        rule.onNodeWithContentDescription(MediaViewerText.PLAY).assertExists()
+    }
+
+    @Test
+    fun focusRefusedPausesIt() {
+        val engines = Engines()
+        show(engines, audio = FakeAudio(grant = false))
+        rule.waitForIdle()
+        assertFalse(engines.made.single().playing)
+    }
+
+    @Test
+    fun aCallStartingMidVideoPausesIt() {
+        val engines = Engines()
+        val audio = FakeAudio()
+        show(engines, audio = audio)
+        val player = engines.made.single()
+        assertTrue(player.playing)
+        audio.call = true
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertFalse("a call that starts while it plays aloud pauses it", player.playing)
+    }
+
+    @Test
+    fun closingTheSourceEndsAStalledReadAtOnce() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        val stalled = FileRanges { _, _, _ ->
+            started.countDown()
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                cancelled.set(true)
+            }
+        }
+        val source = RangeDataSource(stalled, "v")
+        val result = java.util.concurrent.atomic.AtomicInteger(Int.MIN_VALUE)
+        val reader = Thread { result.set(source.readAt(0, ByteArray(16), 0, 16)) }.apply { start() }
+        assertTrue("the read started", started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val closedAt = System.nanoTime()
+        source.close()
+        reader.join(2_000)
+        val tookMs = (System.nanoTime() - closedAt) / 1_000_000
+        assertFalse("the reader is not left waiting", reader.isAlive)
+        assertEquals(-1, result.get())
+        assertTrue("the fetch was cancelled", cancelled.get())
+        assertTrue("returned promptly: ${tookMs} ms", tookMs < 1_000)
+    }
+
+    @Test
+    fun theSystemsFocusIsTransientMediaAndTheNoisyBroadcastInterrupts() {
+        val app = RuntimeEnvironment.getApplication()
+        val audio = AndroidPlaybackAudio(app)
+        var interrupted = 0
+        assertTrue(audio.acquire { interrupted++ })
+        val shadow = org.robolectric.Shadows.shadowOf(app.getSystemService(android.media.AudioManager::class.java))
+        val request = shadow.lastAudioFocusRequest.audioFocusRequest!!
+        assertEquals(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, request.focusGain)
+        assertEquals(android.media.AudioAttributes.USAGE_MEDIA, request.audioAttributes.usage)
+        app.sendBroadcast(android.content.Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY).setPackage(app.packageName))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(1, interrupted)
+        audio.abandon()
+        assertEquals(request, shadow.lastAbandonedAudioFocusRequest)
+        app.sendBroadcast(android.content.Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY).setPackage(app.packageName))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals("unregistered once abandoned", 1, interrupted)
+    }
+
+    @Test
+    fun aCancelledSaveLeavesNoPartialDocument() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val target = File(app.cacheDir, "partial.png").apply { delete() }
+        val first = java.util.concurrent.CountDownLatch(1)
+        val stallAfterFirst = FileRanges { _, start, _ ->
+            if (start == 0L) {
+                first.countDown()
+                FileRange(ByteArray(OPEN_CHUNK.toInt()) { 1 }, (OPEN_CHUNK * 4).toULong())
+            } else {
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val saver = MediaSaver(app.contentResolver, stallAfterFirst)
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch { saver.saveTo(Uri.fromFile(target), "f") }
+        assertTrue(first.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        withTimeout(5_000) { while (!target.exists() || target.length() == 0L) kotlinx.coroutines.delay(10) }
+        job.cancel()
+        job.join()
+        assertFalse("the partial file is gone", target.exists())
     }
 
     // --- Save -------------------------------------------------------------------------------

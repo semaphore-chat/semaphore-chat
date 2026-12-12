@@ -121,7 +121,6 @@ import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.kit.chat.MediaItem
 import app.semaphorechat.android.kit.chat.LocalViewerPictures
 import androidx.compose.foundation.layout.fillMaxSize
-import android.media.AudioManager
 
 /**
  * The app's one activity. The screens come from the `screens` module, fed by [AppModel] over the
@@ -925,17 +924,21 @@ private fun ConversationChat(
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     // The image and video viewer over a message's media, and its Save and Share.
-    var viewer by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
+    // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
+    val viewerState = rememberMediaViewerState()
     var saving by remember { mutableStateOf(false) }
     val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
     val savedOrNot: (Boolean, MediaItem) -> Unit = { saved, item ->
         val text = if (saved) "Saved" else "Couldn't save ${displayName(item.name)}"
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
-    var pendingSave by remember { mutableStateOf<MediaItem?>(null) }
     val saveTarget = rememberLauncherForActivityResult(SaveDocument()) { uri ->
-        val item = pendingSave
-        pendingSave = null
+        val item = viewerState.pendingSave
+        viewerState.pendingSave = null
+        if (uri != null && item == null) {
+            // Nothing to write into it (should not happen now the item is kept): no empty file left.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        }
         if (uri != null && item != null) {
             scope.launch(UiDispatcher) {
                 saving = true
@@ -953,7 +956,7 @@ private fun ConversationChat(
                     savedOrNot(saved, item)
                 }
             } else {
-                pendingSave = item
+                viewerState.pendingSave = item
                 saveTarget.launch(item.name to item.mimeType)
             }
         }
@@ -965,6 +968,7 @@ private fun ConversationChat(
             }
         }
     }
+    val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
     val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
@@ -1020,7 +1024,7 @@ private fun ConversationChat(
                     }
                 }
             },
-            onOpenMedia = { media, index -> viewer = media.map(::mediaItem) to index },
+            onOpenMedia = { media, index -> viewerState.open = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
             onRemoveUpload = chat::removeUpload,
             onCall = { video -> latestCall?.onCall?.invoke(video) },
@@ -1084,16 +1088,16 @@ private fun ConversationChat(
         } else {
             ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
         }
-        viewer?.let { (media, index) ->
+        viewerState.open?.let { (media, index) ->
             MediaViewerHost(
                 items = media,
                 start = index,
-                onClose = { viewer = null },
+                onClose = { viewerState.open = null },
                 engines = engines,
                 onShare = shareMedia,
                 onSave = saveMedia,
                 saving = saving,
-                startMuted = { inCall(context.getSystemService(AudioManager::class.java)) },
+                audio = playbackAudio,
             )
         }
       }
