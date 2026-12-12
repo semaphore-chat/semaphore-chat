@@ -412,8 +412,10 @@ class CoreStore(
 
     private fun readCommunities(): Load<List<CommunitySummary>> {
         if (core.session() !is SessionState.SignedIn) return Load.Loading
+        // The load state first, as in readChannels: the list can land between the two reads.
+        val state = core.loadState(ViewKey.Communities)
         val rows = core.communities()
-        return when (val state = core.loadState(ViewKey.Communities)) {
+        return when (state) {
             is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows.map(::summary))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows.map(::summary))
             LoadState.Ready -> Load.Ready(rows.map(::summary))
@@ -422,8 +424,11 @@ class CoreStore(
 
     private fun readChannels(communityId: String): Load<CommunityChannels> {
         if (core.session() !is SessionState.SignedIn) return Load.Loading
+        // The load state first: the list can land between the two reads, and rows read before it
+        // with Ready read after would be an empty list called Ready (#1053).
+        val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
-        return when (val state = core.loadState(ViewKey.Channels(communityId))) {
+        return when (state) {
             is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows))
             LoadState.Ready -> Load.Ready(channelsOf(rows))
