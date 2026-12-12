@@ -511,7 +511,8 @@ fun BoxScope.VideoView(
                 .semantics { contentDescription = displayName(item.name) },
         ) {
             surface(Modifier.fillMaxSize())
-            if (!face.rendered && image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            // The still until the first frame; gone when it can't play, so the failure reads on the ground.
+            if (!face.rendered && !face.failed && image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
     }
     when {
