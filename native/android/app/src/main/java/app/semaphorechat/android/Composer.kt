@@ -614,6 +614,37 @@ class ComposerStore(
     }
 
     /**
+     * Sends a picked GIF's [url] as a message of its own (desktop's `pick_draft`), as a reply when a
+     * reply is open (Discord's), leaving the draft as it is. Nothing while an edit is open. A send
+     * core refuses puts the reply back.
+     */
+    fun sendGif(url: String) {
+        val reply = synchronized(lock) {
+            val current = mode
+            if (current is ComposerMode.Editing) return
+            (current as? ComposerMode.Replying)?.also {
+                mode = ComposerMode.Normal
+                publish()
+            }
+        }
+        scope.launch {
+            try {
+                if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
+                core.sendMessageWithRow(conversation, MessageDraft(url, emptyList(), reply?.messageId, emptyList()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                synchronized(lock) {
+                    if (reply != null && mode == ComposerMode.Normal) {
+                        mode = reply
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Puts an unsent draft back: alone if the field is still empty, else before what was typed since.
      * With a [budget], only files whose sizes fit it come back in order; the rest are named in
      * [fileProblem] rather than dropped silently, after [droppedLead].

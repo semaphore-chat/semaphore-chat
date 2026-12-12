@@ -1595,7 +1595,7 @@ drag events belong to the conversation (ChatPane's `dropZone`).
 |`onAttach`|function|none|Shows the attach button.|
 |`attachUnavailable`|true, false|false|The attach button is `aria-disabled` and does not call `onAttach`.|
 |`onAttachUnavailablePress`|function|none|The unavailable attach button was pressed: say why.|
-|`emoji`|IconButtons|none|The emoji (and GIF) buttons.|
+|`emoji`|IconButtons|none|The emoji (and GIF) buttons. On Android it is one emoji button: its panel has Emoji and GIFs tabs (segmented Tabs, GIFs only when the server offers GIF search and not while editing), as Discord's phone app does.|
 |`onCancel`|function|none|Inline save mode: the hint's "cancel".|
 |`onPasteFiles`|function|none|Files pasted into the field.|
 |`dropTarget`|`active`, `label`|none|Files are dragged over the conversation: the drop look.|

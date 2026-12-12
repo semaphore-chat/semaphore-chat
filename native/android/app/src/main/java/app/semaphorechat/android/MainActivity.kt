@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.screens.PrivacyModel
+import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -187,6 +190,7 @@ class MainActivity : ComponentActivity() {
  */
 /** No Privacy gate (a session without one): pictures from other sites stay off. */
 private val NO_REMOTE: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
+private val NO_PRIVACY: kotlinx.coroutines.flow.StateFlow<PrivacyModel> = kotlinx.coroutines.flow.MutableStateFlow(PrivacyModel())
 
 internal val DEFAULT_APPEARANCE = Appearance(
     mode = uniffi.semaphore.ThemeMode.DARK,
@@ -1036,6 +1040,7 @@ private fun ConversationChat(
     val openProfile by rememberUpdatedState(onOpenProfile)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
+    val gifStore = model.store.gifs
     val actions = remember(chat) {
         ChatActions(
             onBack = { model.back() },
@@ -1102,7 +1107,20 @@ private fun ConversationChat(
             onOpenThread = { message -> onOpenThread?.invoke(message) },
             onFollowThread = chat::toggleFollow,
             onFocusShown = chat::clearFocus,
+            onGifShown = { shown -> if (shown) gifStore.show() else gifStore.hide() },
+            onGifQuery = gifStore::setQuery,
+            onGifPick = { item -> gifStore.urlOf(item)?.let(composer::sendGif) },
+            onGifMore = gifStore::loadMore,
+            onGifRetry = { model.store.retry() },
+            onGifAllow = { session.model.remoteContent?.set(true) },
         )
+    }
+    // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
+    // the Privacy setting (off while the settings aren't read, or a save is on its way).
+    val gifModel by gifStore.state.collectOnMain()
+    val privacy by (session.model.remoteContent?.privacy ?: NO_PRIVACY).collectOnMain()
+    val gifTab = gifModel.takeIf { it.enabled }?.let { gif ->
+        GifTab(gif.query, gif.panel?.let { panel -> if (panel is GifPanel.Notice) GifPanel.Notice(gifAllow(privacy)) else panel })
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
     // Pictures from other sites reach the chat only while the Privacy setting allows them: off,
@@ -1130,9 +1148,10 @@ private fun ConversationChat(
                 attaching = attaching,
                 onAttachingChange = { attaching = it },
                 emoji = chat.emoji,
+                gifs = gifTab,
             )
         } else {
-            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
+            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab)
         }
         viewerState.open?.let { (media, index) ->
             MediaViewerHost(
