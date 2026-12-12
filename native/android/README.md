@@ -311,6 +311,11 @@ count, a live DM landing in the list, its row opening the conversation, a reply 
 Back to the inbox with the conversation read, and, sent home, a DM posted to the shade whose tap
 opens that conversation over the inbox.
 
+`DeviceFriendsTest` covers friends over the fake server's friends routes: the inbox's Friends
+entry with the scenario's incoming request on its badge, Accept on Pending, Add friend by
+username, and Block (confirmed) then Unblock on a friend's profile. The other side of each request
+is the scenario's: the fake server serves one signed-in user, not a second live client.
+
 `DeviceCallTeardownTest` joins the LiveKit stack's room 12 times (`teardownRuns=<n>` in
 `ANDROID_TEST_ARGS` for more) and closes the room from another thread at the first ICE candidate
 after the server's answer or offer, with 0 to 1.5 ms of jitter, then leaves through core: a call

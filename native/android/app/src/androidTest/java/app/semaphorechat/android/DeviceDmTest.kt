@@ -16,9 +16,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
@@ -260,6 +262,10 @@ class DeviceDmTest {
             assertTrue("the conversation is still open", model.navigator.top is Route.Dm)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             until("the inbox again") { model.navigator.top == Route.Inbox }
+            // On the All tab a conversation with no messages yet sorts after everything dated, below
+            // the fold under the Friends entry: scrolled to, not assumed on screen.
+            waitFor(hasTestTag(InboxText.LIST_TAG))
+            compose.onNode(hasTestTag(InboxText.LIST_TAG)).performScrollToNode(hasText("noahbody"))
             waitFor(hasText("noahbody") and hasClickAction())
         }
     }

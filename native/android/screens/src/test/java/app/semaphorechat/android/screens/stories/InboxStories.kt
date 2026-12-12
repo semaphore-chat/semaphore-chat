@@ -24,6 +24,7 @@ import app.semaphorechat.android.screens.DmCallModel
 import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.DmItem
 import app.semaphorechat.android.screens.DmPerson
+import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.InboxActions
 import app.semaphorechat.android.screens.InboxCounts
 import app.semaphorechat.android.screens.InboxModel
@@ -81,7 +82,7 @@ private val none: () -> Unit = {}
 private val ignore: (String) -> Unit = {}
 
 @Composable
-private fun Inbox(model: InboxModel) = InboxScreen(
+private fun Inbox(model: InboxModel, friends: FriendsSummary? = null) = InboxScreen(
     communities = COMMUNITIES,
     inbox = model,
     format = FORMAT,
@@ -92,6 +93,7 @@ private fun Inbox(model: InboxModel) = InboxScreen(
     onOpenCommunity = ignore,
     onOpenAll = none,
     onCloseAll = none,
+    friends = friends,
 )
 
 private fun ready(tab: InboxTab, dms: List<DmItem> = DMS, mentions: List<MentionItem> = MENTIONS, counts: InboxCounts = COUNTS) =
@@ -143,6 +145,9 @@ private val GROUP = ChatHeaderModel("Launch crew 🚀", dm = DmHeaderModel(isGro
 val INBOX_STORIES: List<Story> = listOf(
     Story("screen-inbox-all") { Inbox(ready(InboxTab.All)) },
     Story("screen-inbox-messages") { Inbox(ready(InboxTab.Messages)) },
+    // The Friends entry above the tabs: online friends, and a badge for requests waiting on you.
+    Story("screen-inbox-friends") { Inbox(ready(InboxTab.All), FriendsSummary(online = 3)) },
+    Story("screen-inbox-friends-requests") { Inbox(ready(InboxTab.All), FriendsSummary(online = 0, incoming = 2)) },
     Story("screen-inbox-mentions") { Inbox(ready(InboxTab.Mentions)) },
     Story("screen-inbox-loading") { Inbox(InboxModel(counts = COUNTS)) },
     Story("screen-inbox-failed") {

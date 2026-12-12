@@ -215,6 +215,25 @@ class NavigatorTest {
     }
 
     @Test
+    fun friendsSitOverTheInboxAndAMessageFromThereReturnsToFriends() {
+        val navigator = Navigator(Route.Inbox)
+        navigator.openFriends()
+        navigator.openFriends()
+        assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+        assertTrue(navigator.inInbox)
+        navigator.openDm("dm-ava")
+        assertEquals(listOf(Route.Inbox, Route.Friends, Route.Dm("dm-ava")), navigator.stack.value)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Friends, navigator.top)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Inbox, navigator.top)
+        // From a community, Friends still sits over the inbox.
+        navigator.openCommunity("c1")
+        navigator.openFriends()
+        assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+    }
+
+    @Test
     fun resetIfAndPopIfDecideOnTheTopTheyChange() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.push(Route.CommunitySettings("c1"))

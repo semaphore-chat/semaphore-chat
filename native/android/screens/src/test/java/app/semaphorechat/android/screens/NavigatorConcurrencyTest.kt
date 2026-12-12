@@ -56,4 +56,17 @@ class NavigatorConcurrencyTest {
         b = { push(Route.Settings()) },
         check = { assertEquals(3, it.stack.value.size) },
     )
+
+    @Test
+    fun friendsOpenedAsTheirConversationGoesBothLand() = race(
+        rounds = 20_000,
+        setUp = {
+            reset(Route.Inbox)
+            openDm("dm-ava")
+        },
+        // The inbox's Friends entry, and a removal notice closing the conversation it was over.
+        a = { openFriends() },
+        b = { closeDm("dm-ava") },
+        check = { assertEquals(listOf(Route.Inbox, Route.Friends), it.stack.value) },
+    )
 }
