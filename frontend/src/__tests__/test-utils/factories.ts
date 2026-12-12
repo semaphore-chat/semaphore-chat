@@ -207,7 +207,7 @@ export function createSpan(overrides: Partial<{
   type: SpanType;
   text: string;
   userId: string;
-  specialKind: string;
+  specialKind: 'here' | 'channel';
   communityId: string;
   aliasId: string;
 }> = {}): Span {

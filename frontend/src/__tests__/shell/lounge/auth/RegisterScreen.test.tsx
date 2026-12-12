@@ -9,6 +9,7 @@ import type { UserEvent } from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { PublicSettingsResponseDto } from '../../../../api-client/types.gen';
+import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import { server } from '../../../msw/server';
 import { renderWithProviders } from '../../../test-utils';
 import { KitProvider } from '../../../../kit';
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   name: 'Semaphore Chat',
   registrationMode: 'OPEN',
   maxFileSizeBytes: 524288000,
+  maxMessageLength: MAX_MESSAGE_LENGTH,
   gifSearchEnabled: false,
   passwordResetEnabled: true,
   desktopBrowserLogin: true,

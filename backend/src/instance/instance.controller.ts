@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
+import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import { InstanceService } from './instance.service';
 import { RbacActions } from '@prisma/client';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
@@ -45,6 +46,7 @@ export class InstanceController {
       name: settings.name,
       registrationMode: settings.registrationMode,
       maxFileSizeBytes: Number(settings.maxFileSizeBytes),
+      maxMessageLength: MAX_MESSAGE_LENGTH,
       gifSearchEnabled: Boolean(this.configService.get('GIPHY_API_KEY')),
       passwordResetEnabled: this.mailerService.isEnabled,
       desktopBrowserLogin: true,

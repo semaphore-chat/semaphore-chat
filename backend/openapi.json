@@ -12392,6 +12392,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "maxMessageLength": {
+            "type": "integer",
+            "description": "The longest message text a client may send, in Unicode code points.",
+            "example": 4000
+          },
           "gifSearchEnabled": {
             "type": "boolean",
             "description": "Whether the Giphy GIF picker is available (GIPHY_API_KEY configured)."
@@ -12408,6 +12413,7 @@
           "name",
           "registrationMode",
           "maxFileSizeBytes",
+          "maxMessageLength",
           "gifSearchEnabled",
           "passwordResetEnabled",
           "desktopBrowserLogin"
@@ -12760,7 +12766,12 @@
           },
           "specialKind": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "For SPECIAL_MENTION: the known @here / @channel kinds only.",
+            "enum": [
+              "here",
+              "channel"
+            ]
           },
           "communityId": {
             "type": "string",
@@ -17898,8 +17909,7 @@
         "type": "object",
         "properties": {
           "content": {
-            "type": "string",
-            "maxLength": 4000
+            "type": "string"
           }
         },
         "required": [
@@ -19366,6 +19376,7 @@
           "NONCE_CONFLICT",
           "MESSAGE_DELETED",
           "DM_BLOCKED",
+          "MESSAGE_TOO_LONG",
           "CURRENT_SESSION_UNKNOWN",
           "ATTACH_NOT_ALLOWED",
           "FILE_NOT_OWNED",

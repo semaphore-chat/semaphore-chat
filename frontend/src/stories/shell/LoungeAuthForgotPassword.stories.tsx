@@ -4,6 +4,7 @@
  * reset off, and the light theme.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import type { PublicSettingsResponseDto } from '../../api-client/types.gen';
 import { ForgotPasswordScreen } from '../../shell/lounge/auth/ForgotPasswordScreen';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -18,6 +19,7 @@ const SETTINGS: PublicSettingsResponseDto = {
   name: bigCommunityScenario.instanceName,
   registrationMode: 'INVITE_ONLY',
   maxFileSizeBytes: 25 * 1024 * 1024,
+  maxMessageLength: MAX_MESSAGE_LENGTH,
   gifSearchEnabled: false,
   passwordResetEnabled: true,
   desktopBrowserLogin: true,

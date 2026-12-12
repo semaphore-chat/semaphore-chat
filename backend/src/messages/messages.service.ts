@@ -16,6 +16,7 @@ import { flattenSpansToText } from '@/common/utils/text.utils';
 import { sanitizeEmojiSpans } from '@/common/utils/emoji-span.utils';
 import { sanitizeChannelMentionSpans } from '@/common/utils/channel-mention-span.utils';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
+import { assertMessageLength } from '@/common/utils/message-length.utils';
 import { Prisma, SpanType } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { ErrorCode } from '@semaphore-chat/shared';
@@ -138,6 +139,9 @@ export class MessagesService {
       (userId, channelId) =>
         this.channelAccessService.canViewChannel(userId, channelId),
     );
+
+    // After sanitizing: a downgraded channel mention can change the text.
+    assertMessageLength(spans);
 
     const searchText = flattenSpansToText(spans);
     const message = await this.databaseService.message.create({
@@ -393,6 +397,10 @@ export class MessagesService {
         const dataToUpdate: Record<string, unknown> = {};
 
         if (sanitizedSpans) {
+          // An edit must also fit the limit, even if the message was longer
+          // when the limit was introduced.
+          assertMessageLength(sanitizedSpans);
+
           dataToUpdate.searchText = flattenSpansToText(sanitizedSpans);
           dataToUpdate.editedAt = new Date();
 

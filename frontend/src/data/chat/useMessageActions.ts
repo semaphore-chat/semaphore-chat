@@ -236,12 +236,17 @@ export function useMessageActions(
         path: { id: message.id },
         body: {
           // The API DTO requires every span field to be present (null when
-          // unused); local Span uses optional fields instead.
+          // unused); local Span uses optional fields instead. `specialKind`
+          // is the one exception: the API accepts only the known @here /
+          // @channel kinds, so an absent kind stays absent.
           spans: parsedSpans.map((span) => ({
             type: span.type,
             text: span.text ?? null,
             userId: span.userId ?? null,
-            specialKind: span.specialKind ?? null,
+            specialKind:
+              span.specialKind === 'here' || span.specialKind === 'channel'
+                ? span.specialKind
+                : undefined,
             communityId: span.communityId ?? null,
             aliasId: span.aliasId ?? null,
             emojiId: span.emojiId ?? null,
