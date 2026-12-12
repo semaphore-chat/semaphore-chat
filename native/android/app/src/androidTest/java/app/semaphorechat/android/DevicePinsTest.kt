@@ -42,12 +42,18 @@ import org.junit.runner.RunWith
 /**
  * A channel's pinned messages on the emulator (#1161), against the fake server
  * android-device-test.sh runs: a message pinned from its actions shows in the sheet the channel
- * sheet's "Pinned messages" opens; tapping it closes the sheet onto the message; Unpin from the
- * sheet takes it away, leaving the empty state.
+ * sheet's "Pinned messages" opens; once newer messages have pushed it off the screen, tapping it
+ * closes the sheet and scrolls the chat back to it; Unpin from the sheet takes it away, leaving
+ * the empty state.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class DevicePinsTest {
+    private companion object {
+        /** Enough newer messages to push the pinned one off a phone screen. */
+        const val FILLER = 30
+    }
+
     @get:Rule
     val compose = createEmptyComposeRule()
 
@@ -136,7 +142,15 @@ class DevicePinsTest {
         compose.onNode(hasText(MessageActionText.PIN) and hasClickAction()).whenStill(compose).performClick()
         DeviceUi.waitUntilDoesNotExist(compose, hasText(MessageActionText.PIN), DeviceSignIn.timeoutMs)
 
-        // The sheet lists it; a tap closes the sheet onto the message.
+        // Newer messages push it off the screen: only the jump can bring it back.
+        repeat(FILLER) { index ->
+            control(server, "advance_clock", """{"ms":1}""")
+            control(server, "post_as", """{"channelId":"$channel","authorId":"$author","text":"filler $index","broadcast":true}""")
+        }
+        waitFor(hasText("filler ${FILLER - 1}"))
+        DeviceUi.waitUntilDoesNotExist(compose, hasText("pin this on the device"), DeviceSignIn.timeoutMs)
+
+        // The sheet lists it; a tap closes the sheet and scrolls the chat back to the message.
         openPins()
         val row = hasText("pin this on the device") and hasClickAction() and hasAnyAncestor(hasTestTag(PinsText.SHEET_TAG))
         waitFor(row)
@@ -150,6 +164,7 @@ class DevicePinsTest {
         val unpin = hasContentDescription("Unpin the message from", substring = true)
         compose.onNode(unpin).whenStill(compose).performClick()
         DeviceUi.waitUntilDoesNotExist(compose, row, DeviceSignIn.timeoutMs)
+        waitFor(hasText(PinsText.EMPTY))
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
     }

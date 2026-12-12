@@ -1026,26 +1026,21 @@ class AppModel(
             return
         }
         messageId?.let { chat(channelId, communityId).focus(it) }
+        // The channel already on screen only scrolls: its stack (and what Back does) stays.
+        val top = navigator.top
+        if (top is Route.Channel && top.communityId == communityId && top.channelId == channelId) return
         openChannelOver(communityId, channelId)
     }
 
     /**
      * A message chosen in a list (a pin, a search result): its conversation scrolled to it, or its
-     * thread ([parentMessageId]) over the conversation. The channel already on screen only
-     * scrolls; another opens over its community's home (as a link does: a channel this account
-     * can no longer see says so), a DM over the inbox.
+     * thread ([parentMessageId]) over the conversation. A channel goes as a link does
+     * ([openChannelLink]: the one on screen only scrolls, another opens over its community's home,
+     * one this account can no longer see says so); a DM opens over the inbox.
      */
     fun openMessage(communityId: String?, conversation: Conversation, messageId: String, parentMessageId: String? = null) {
         when (conversation) {
-            is Conversation.Channel -> {
-                val community = communityId ?: return
-                val top = navigator.top
-                if (parentMessageId == null && top is Route.Channel && top.communityId == community && top.channelId == conversation.id) {
-                    chat(conversation.id, community).focus(messageId)
-                } else {
-                    openChannelLink(community, conversation.id, messageId, parentMessageId)
-                }
-            }
+            is Conversation.Channel -> communityId?.let { openChannelLink(it, conversation.id, messageId, parentMessageId) }
             is Conversation.DirectMessage -> if (parentMessageId != null) {
                 openThreadInDm(conversation.id, parentMessageId, messageId)
             } else {

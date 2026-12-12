@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Route
 import java.net.HttpURLConnection
@@ -201,6 +202,59 @@ class PinsFlowJvmTest {
             runBlocking { core.unpinMessage(parent, null) }
             until("the other unpinned row, gone") { (pins.model.value.pins as Load.Ready).value.none { it.messageId == parent } }
             run.store.closePins(pins)
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun aJumpOpensAnotherChannelOverItsHomeAndADmOverTheInbox() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val run = launch()
+        try {
+            val place = signIn(run, server!!)
+            val model = run.model
+
+            // Another channel's message, from the community home: that channel, over the home.
+            val channels = (run.store.watch(place.community).value as Load.Ready).value.text
+            val other = channels.first { it.id != place.general }
+            val otherChat = model.chat(other.id, place.community)
+            otherChat.open()
+            until("#${other.name}'s first page") { otherChat.state.value.messages.any { it.id != null } }
+            val target = otherChat.state.value.messages.first { it.id != null }.id!!
+            otherChat.leave()
+            model.openCommunity(place.community)
+            assertEquals(listOf(Route.Community(place.community)), model.navigator.stack.value)
+            model.openMessage(place.community, Conversation.Channel(other.id), target)
+            assertEquals(
+                listOf(Route.Community(place.community), Route.Channel(place.community, other.id)),
+                model.navigator.stack.value,
+            )
+            until("the message in #${other.name}, focused") {
+                val state = otherChat.state.value
+                state.focusKey != null && state.messages.any { it.key == state.focusKey && it.id == target }
+            }
+            otherChat.clearFocus()
+
+            // A DM's message, from the community: its conversation over the inbox.
+            run.store.watchInbox()
+            until("the DMs") { (run.store.inbox.state.value.dms as? Load.Ready)?.value?.isNotEmpty() == true }
+            // The first DM with a message in it (the showcase has empty ones too).
+            val (dm, dmChat) = (run.store.inbox.state.value.dms as Load.Ready).value.asSequence().map { row ->
+                val chat = model.dmChat(row.id)
+                chat.open()
+                until("${row.id}'s first page") { chat.state.value.face == ChatFace.Ready }
+                row to chat
+            }.first { (_, chat) -> chat.state.value.messages.any { it.id != null } }
+            val dmTarget = dmChat.state.value.messages.first { it.id != null }.id!!
+            dmChat.leave()
+            model.openCommunity(place.community)
+            model.openMessage(null, Conversation.DirectMessage(dm.id), dmTarget)
+            until("the DM, over the inbox") { model.navigator.stack.value == listOf(Route.Inbox, Route.Dm(dm.id)) }
+            until("the DM's message, focused") {
+                val state = dmChat.state.value
+                state.focusKey != null && state.messages.any { it.key == state.focusKey && it.id == dmTarget }
+            }
         } finally {
             run.close()
         }
