@@ -150,6 +150,13 @@ class CoreStore(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Route.Search, SearchStore>) = size > KEPT_SEARCHES
     }
 
+    /**
+     * The communities' menu-and-settings stores open now (the home's menu, the settings pages),
+     * re-read on core's bursts. Guarded by itself.
+     */
+    private val communityAdmins = LinkedHashSet<CommunityAdminStore>()
+    private val overviews = HashMap<String, CommunityOverviewStore>()
+
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
 
@@ -303,6 +310,40 @@ class CoreStore(
 
     fun closeChannelMenu(store: ChannelMenuStore) {
         synchronized(channelMenus) { channelMenus -= store }
+    }
+
+    /** A community's rights, invites and Invite people sheet, read now and on every burst until [closeCommunityAdmin]. */
+    fun communityAdmin(communityId: String): CommunityAdminStore {
+        val store = CommunityAdminStore(communityId, CoreCommunityAdmin(core), scope)
+        synchronized(communityAdmins) { communityAdmins += store }
+        store.read()
+        return store
+    }
+
+    fun closeCommunityAdmin(store: CommunityAdminStore) {
+        synchronized(communityAdmins) { communityAdmins -= store }
+    }
+
+    /**
+     * A community's Settings > Overview form, one per community while its settings are open: it
+     * outlives the activity (a rotation keeps the draft, a save on its way and the delete
+     * question), as Settings > Profile's does. [keepOverviews] drops the rest.
+     */
+    fun communityOverview(communityId: String): CommunityOverviewStore = synchronized(overviews) {
+        overviews.getOrPut(communityId) {
+            // Deleted from Overview: said as any removal is, and the settings close with it.
+            CommunityOverviewStore(communityId, CoreCommunityAdmin(core), scope, onDeleted = { message ->
+                noticeFlow.tryEmit(CoreNotice.CommunityRemoved(communityId, message))
+            })
+        }
+    }
+
+    /**
+     * Only the communities whose settings are still open ([open], read under the same lock as
+     * [communityOverview], so a form made after its route was pushed is never dropped) keep theirs.
+     */
+    fun keepOverviews(open: () -> Set<String>) {
+        synchronized(overviews) { overviews.keys.retainAll(open()) }
     }
 
     /** A channel's pins list, read now and on every burst until [closePins]. */
@@ -470,6 +511,8 @@ class CoreStore(
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()

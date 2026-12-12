@@ -28,9 +28,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 
@@ -102,11 +104,36 @@ fun Dialog(
 enum class ConfirmTone { Neutral, Destructive }
 
 /**
+ * A typed confirmation for a [ConfirmDialog] whose loss is large (delete a community): the user
+ * types [phrase] (the thing's name) into a field labelled [label] before the confirm button
+ * works. The caller holds what is typed ([typed], [onTyped]) and clears it when the dialog closes.
+ */
+class ConfirmPhrase(
+    val phrase: String,
+    val typed: String,
+    val onTyped: (String) -> Unit,
+    val label: String,
+)
+
+/**
+ * [typed] confirms [phrase]: the same text, case and accents included; spaces around either
+ * don't count. An empty phrase is never confirmed (desktop's `confirms_name`).
+ */
+fun confirmsPhrase(typed: String, phrase: String): Boolean {
+    val wanted = phrase.trim()
+    return wanted.isNotEmpty() && typed.trim() == wanted
+}
+
+/** The typed confirmation's field, for tests. */
+const val CONFIRM_PHRASE_TAG = "confirm-dialog-phrase"
+
+/**
  * The dialog that asks before something that can't be undone (the web kit's `ConfirmDialog`):
  * Cancel first, then the [confirmLabel] button, which stays the same on retry. While [busy] the
  * confirm button spins and Cancel, Back and the scrim do nothing, so the answer can't be
  * withdrawn halfway. A failure stays in the dialog as [error], for the same button to try again.
  * Name what is lost in [title] or [description] ("Leave Launch crew?"), never a bare "Are you sure?".
+ * With [phrase], the confirm button waits until the phrase is typed (see [ConfirmPhrase]).
  */
 @Composable
 fun ConfirmDialog(
@@ -121,22 +148,44 @@ fun ConfirmDialog(
     error: String? = null,
     tone: ConfirmTone = ConfirmTone.Destructive,
     cancelLabel: String = "Cancel",
+    phrase: ConfirmPhrase? = null,
 ) {
+    val confirmed = phrase == null || confirmsPhrase(phrase.typed, phrase.phrase)
+    val content: (@Composable ColumnScope.() -> Unit)? = if (error == null && phrase == null) {
+        null
+    } else {
+        {
+            error?.let { Alert(AlertSeverity.Danger, it) }
+            if (phrase != null) {
+                Text("Type \u201c${phrase.phrase.trim()}\u201d to confirm.")
+                TextField(
+                    phrase.typed,
+                    phrase.onTyped,
+                    label = phrase.label,
+                    enabled = !busy,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (confirmed && !busy) onConfirm() },
+                    modifier = Modifier.testTag(CONFIRM_PHRASE_TAG),
+                )
+            }
+        }
+    }
     Dialog(
         open = open,
         onClose = { if (!busy) onCancel() },
         title = title,
         description = description,
         modifier = modifier,
-        content = error?.let { message -> { Alert(AlertSeverity.Danger, message) } },
+        content = content,
     ) {
         Button(cancelLabel, onClick = { if (!busy) onCancel() }, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !busy)
         Button(
             confirmLabel,
-            onClick = onConfirm,
+            onClick = { if (confirmed) onConfirm() },
             variant = if (tone == ConfirmTone.Destructive) ButtonVariant.Danger else ButtonVariant.Primary,
             fullWidth = true,
             loading = busy,
+            enabled = confirmed || busy,
         )
     }
 }

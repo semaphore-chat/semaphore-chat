@@ -56,7 +56,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; friends and Block in its action slot, #1174; moderation goes there too: #1190) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
 | Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; Search messages (#1171) and Pinned messages (#1161)) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
-| Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
+| Communities | Community menu; Invite people | done: Invite people (reuses my newest good 7-day, 10-use link, else makes one; other options offer "Create new link"; Copy, Share) and Community settings, by the user's rights there, above Leave community; community notification settings and mark all read are #1261 | `screens/CommunitySettingsScreens.kt`, `app/CommunityAdminStore.kt` | #1186 |
 | Communities | A #channel mention inside a DM does nothing when tapped | done: looked up across the loaded communities, opened over its home | `app/AppModel.kt` (`openMentionedChannel`) | #999 |
 
 ### Messaging
@@ -186,8 +186,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Community admin | Overview: name, description, avatar, banner, delete | missing (FFI `admin_w5a.rs` unused) | — | #1186 |
-| Community admin | Invites: create, copy, delete | missing | — | #1186 |
+| Community admin | Overview: name, description, avatar, banner, delete | done: the draft with the unsaved-changes bar (as Profile), icon and banner pickers with upload progress, fields disabled without UPDATE_COMMUNITY, Delete community with the name typed (the kit ConfirmDialog's `phrase`) | `screens/CommunitySettingsScreens.kt`, `app/CommunityOverviewStore.kt` | #1186 |
+| Community admin | Invites: create, copy, delete | done: the settings shell (a section per right, closed when the right goes) and Invites (every invite of the community's the user may see, status, uses, expiry, creator; Delete where the server allows it) | `screens/CommunitySettingsScreens.kt`, `app/CommunitySettingsHost.kt` | #1186 |
 | Community admin | Channels: create, edit, delete, reorder | missing | — | #1187 |
 | Community admin | Private channel membership | missing | — | #1187 |
 | Community admin | Webhooks | missing | — | #1187 |
@@ -236,17 +236,17 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
 | Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
-| Communities and channels | 8 | 1 | 2 | 2 | 0 |
+| Communities and channels | 9 | 1 | 1 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 15 | 0 | 12 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 0 | 1 | 15 | 0 | 0 |
+| Community settings, moderation | 2 | 1 | 13 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **71** | **5** | **59** | **5** | **8** |
+| **Total** | **72** | **5** | **58** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
@@ -368,7 +368,7 @@ shell's list).
 
 | # | Unit | Issues | Depends |
 |---|---|---|---|
-| 26 | Community menu, Invite people, settings shell, Overview, Invites | #1186 | after 4 (menu) and 2 |
+| 26 | Community menu, Invite people, settings shell, Overview, Invites | #1186 | after 4 (menu) and 2; done |
 | 27 | Channels, private channels, webhooks | #1187 | after 26 |
 | 28 | Roles, assignment, channel overrides | #1188 | after 26 |
 | 29 | Members, mention groups, emoji, sounds | #1189 | after 26 |
