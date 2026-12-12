@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
@@ -68,11 +69,17 @@ class DeviceFriendsTest {
 
     private fun waitFor(matcher: SemanticsMatcher) = DeviceUi.waitUntilAtLeastOneExists(compose, matcher, DeviceSignIn.timeoutMs)
 
+    /**
+     * Waits for state the screens drive: the inbox's Friends entry starts the friends read from a
+     * LaunchedEffect, which runs only when a frame does. The compose rule's clock moves only while
+     * the test waits through it, so this pumps frames; a Thread.sleep loop would leave the new
+     * screen's effects unlaunched and the read never started.
+     */
     private fun until(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + DeviceSignIn.timeoutMs * 1_000_000
-        while (!condition()) {
-            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
-            Thread.sleep(50)
+        try {
+            compose.waitUntil(DeviceSignIn.timeoutMs) { condition() }
+        } catch (timeout: ComposeTimeoutException) {
+            throw DeviceUi.timedOut(compose, "timed out waiting for $what", timeout)
         }
     }
 
@@ -100,17 +107,17 @@ class DeviceFriendsTest {
             click(hasTestTag(FriendsText.ENTRY_TAG))
             until("Friends on top") { model.navigator.top == Route.Friends }
 
-            // Pending: chlo's request, accepted.
-            click(hasContentDescription("${FriendsText.tab(FriendsTab.Pending)}, 1") and hasClickAction())
+            // Pending (no count on the tab: the Incoming header carries it): chlo's request, accepted.
+            click(hasContentDescription(FriendsText.tab(FriendsTab.Pending)) and hasClickAction())
             click(hasContentDescription("${FriendsText.ACCEPT} chlo"))
-            until("chlo a friend") { friends(model)?.let { data -> data.incoming.isEmpty() && data.friends.any { it.person.id == "u-chloe" } } == true }
+            until("chlo a friend") { friends(model)?.let { data -> data.incoming.isEmpty() && data.friends.any { it.person.username == "chlo" } } == true }
 
             // Add friend: mateo by username.
             click(hasContentDescription(FriendsText.ADD_FRIEND) and hasClickAction())
             waitFor(hasSetTextAction())
             compose.onNode(hasSetTextAction()).performTextInput("mateo")
             click(hasText(FriendsText.ADD) and hasClickAction())
-            until("the request to mateo") { friends(model)?.outgoing?.any { it.person.id == "u-mateo" } == true }
+            until("the request to mateo") { friends(model)?.outgoing?.any { it.person.username == "mateo" } == true }
             waitFor(hasText(FriendsText.SENT))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             assertEquals(Route.Friends, model.navigator.top)
@@ -120,13 +127,13 @@ class DeviceFriendsTest {
             click(hasText("dropbear") and hasClickAction())
             click(hasText(FriendsText.BLOCK) and hasClickAction())
             waitFor(hasText(FriendsText.blockTitle("dropbear")))
-            compose.onAllNodes(hasText(FriendsText.BLOCK) and hasClickAction()).onLast().performClick()
+            compose.onAllNodes(hasText(FriendsText.BLOCK) and hasClickAction()).onLast().whenStill(compose).performClick()
             until("dropbear blocked") {
-                friends(model)?.let { data -> data.blocked.any { it.person.id == "u-marcus" } && data.friends.none { it.person.id == "u-marcus" } } == true
+                friends(model)?.let { data -> data.blocked.any { it.person.username == "dropbear" } && data.friends.none { it.person.username == "dropbear" } } == true
             }
             // Unblock, on the same profile.
             click(hasText(FriendsText.UNBLOCK) and hasClickAction())
-            until("dropbear unblocked") { friends(model)?.blocked?.none { it.person.id == "u-marcus" } == true }
+            until("dropbear unblocked") { friends(model)?.blocked?.none { it.person.username == "dropbear" } == true }
         } finally {
             runCatching { scenario.close() }
             runBlocking { SemaphoreHost.shutdownForTest() }
