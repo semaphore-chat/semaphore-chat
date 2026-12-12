@@ -92,6 +92,14 @@ fun quickReactions(recent: List<EmojiCell>): List<QuickReaction> =
         .distinctBy { it.emoji }
         .take(QUICK_REACTIONS.size)
 
+/**
+ * The quick reactions straight from the recent list's [tokens] (newest first), before the
+ * catalogue's names are read: built-in emoji only, each labelled with itself. A `custom:<id>`
+ * entry is left out, so the row never shows that raw key.
+ */
+fun quickReactionsFromTokens(tokens: List<String>): List<QuickReaction> =
+    quickReactions(tokens.filterNot { it.startsWith("custom:") }.map { EmojiCell.Unicode(it, it) })
+
 /** The actions sheet's texts, shared with the tests (the web's labels). */
 object MessageActionText {
     const val TITLE = "Message"

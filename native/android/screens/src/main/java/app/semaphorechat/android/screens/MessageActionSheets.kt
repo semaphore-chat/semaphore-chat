@@ -45,7 +45,6 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.UiDispatcher
-import app.semaphorechat.android.kit.chat.EmojiCell
 import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiImage
 import app.semaphorechat.android.kit.chat.recentEmojiCells
@@ -77,10 +76,12 @@ internal fun MessageActionsSheet(
     emoji: EmojiData? = null,
 ) {
     val open = message != null && model != null
-    // The order is known at once from the recent list; the spoken names come from the catalogue,
-    // read off the main thread while the sheet slides in.
+    // The order is known at once from the recent list (built-in emoji only), on every opening;
+    // the spoken names and the community's custom emoji come from the catalogue, read off the main
+    // thread while the sheet slides in.
     val recentTokens = remember(emoji, open) { emoji?.recent?.value.orEmpty() }
-    val quick by produceState(quickReactions(recentTokens.map { EmojiCell.Unicode(it, it) }), emoji, recentTokens) {
+    val quick by produceState(quickReactionsFromTokens(recentTokens), emoji, recentTokens) {
+        value = quickReactionsFromTokens(recentTokens)
         if (emoji == null || recentTokens.isEmpty()) return@produceState
         val cells = withContext(Dispatchers.Default) { runCatching { recentEmojiCells(recentTokens, emoji.search("")) }.getOrNull() }
         if (cells != null) withContext(UiDispatcher) { value = quickReactions(cells) }

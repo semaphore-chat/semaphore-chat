@@ -49,6 +49,10 @@ class PrefsRecentEmoji(private val prefs: SharedPreferences) : RecentEmojiStorag
  * no repeats, at most 16, a pick's character or `custom:<id>`), but per account on this device
  * rather than per browser. [account] is the signed-in user's id, null while signed out (nothing is
  * read or kept). Every conversation's picker shares one instance, so a pick shows everywhere.
+ *
+ * Signing out keeps the list on purpose: it stays under that account's key, so signing in again
+ * brings the same recents back, and another account on the phone never sees it. The file stays on
+ * the device: the app's backup is off (`allowBackup="false"`).
  */
 class RecentEmoji(private val storage: RecentEmojiStorage, private val account: () -> String?) {
     private val lock = Any()

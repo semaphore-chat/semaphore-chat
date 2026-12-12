@@ -161,4 +161,13 @@ class MessageActionsTest {
         val many = quickReactions((0 until 10).map { EmojiCell.Unicode("e$it", "e$it") })
         assertEquals((0 until 6).map { "e$it" }, many.map { it.emoji })
     }
+
+    @Test
+    fun theFirstRowFromTheRecentListLeavesCustomEmojiOut() {
+        val row = quickReactionsFromTokens(listOf("custom:e1", "🔥", "custom:e2", "👍"))
+        assertEquals(listOf("🔥", "👍", "❤️", "😂", "😮", "😢"), row.map { it.emoji })
+        assertEquals("🔥", row.first().name)
+        assertTrue(row.none { it.emoji.startsWith("custom:") || it.name.startsWith("custom:") })
+        assertEquals("only custom picks: the defaults", QUICK_REACTIONS, quickReactionsFromTokens(listOf("custom:e1")))
+    }
 }
