@@ -51,6 +51,7 @@ class ComposerCounterTest {
     @Test
     fun theWordsSayWhatIsLeftOrOver() {
         assertEquals("212 characters left", ComposerText.counterSpoken(212))
+        assertEquals("1 character left", ComposerText.counterSpoken(1))
         assertEquals("0 characters left", ComposerText.counterSpoken(0))
         assertEquals("1 character over the limit", ComposerText.counterSpoken(-1))
         assertEquals("1204 characters over the limit", ComposerText.counterSpoken(-1204))

@@ -48,6 +48,10 @@ impl MentionSource for Fixture {
         )
         .collect()
     }
+
+    fn max_message_length(&self) -> u32 {
+        4000
+    }
 }
 
 struct Host {

@@ -84,6 +84,7 @@ object ComposerText {
     const val COUNTER_TAG = "composer-counter"
     /** The counter's spoken words, as the desktop's `ComposerCounter::spoken`. */
     fun counterSpoken(remaining: Int) = when {
+        remaining == 1 -> "1 character left"
         remaining >= 0 -> "$remaining characters left"
         remaining == -1 -> "1 character over the limit"
         else -> "${-remaining} characters over the limit"

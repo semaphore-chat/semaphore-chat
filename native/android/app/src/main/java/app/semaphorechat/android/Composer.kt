@@ -607,9 +607,10 @@ class ComposerStore(
                     raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply,
                     droppedLead = "This phone ran out of memory for",
                 )
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
-                restore(raw, picks, sending, null, reply = reply)
+                // A refusal (core's "Messages can be at most ...") says why under the field.
+                restore(raw, picks, sending, coreErrorText(error), reply = reply)
             }
         }
     }
@@ -864,7 +865,9 @@ class ComposerStore(
         }
         // Core counts as the server does (spans, mentions as their text) against its limit.
         val text = wellFormed(draft.text).trim()
-        val length = if (text.isEmpty()) null else core.draftLength(MessageDraft(text, draftMentions(text, picked.toList()), null, emptyList()))
+        // The same mentions send and save resolve (typed #channel names too), so the counter and
+        // core's own refusal agree.
+        val length = if (text.isEmpty()) null else core.draftLength(MessageDraft(text, draftMentions(text, picked.toList(), ::lookup), null, emptyList()))
         stateFlow.value = ComposerModel(
             access,
             suggestions,

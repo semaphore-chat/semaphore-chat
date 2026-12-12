@@ -374,15 +374,21 @@ impl Core {
     /// there), and sends `CoreEvent::CommunityRemoved { cause: Left }`, which closes what's open
     /// there without a notice. The `memberLeftCommunity` that follows changes nothing more. The
     /// owner is refused: `CoreError::Refused` with the server's message, and their call stays.
+    /// A 404 (not a member any more: left or removed while this client didn't hear it) is the
+    /// same as leaving.
     pub async fn leave_community(&self, community_id: String) -> Result<(), CoreError> {
         let services = self
             .services()
             .ok_or_else(|| crate::resync::unavailable("leaving a community"))?;
-        services
+        match services
             .backend
             .membership_controller_leave_community(community_id.clone())
             .await
-            .map_err(|error| self.backend_refused(error))?;
+        {
+            Ok(()) => {}
+            Err(error) if error.status == 404 => {}
+            Err(error) => return Err(self.backend_refused(error)),
+        }
         self.write(|state, _| state.w5b_removed(&community_id, RemovalCause::Left));
         Ok(())
     }
@@ -393,7 +399,7 @@ impl Core {
         crate::text::draft_length(draft, self.max_message_length())
     }
 
-    /// The server's `maxMessageLength`, or the default before a probe and from an older server.
+    /// The server's `maxMessageLength`; 0 (no limit) before a probe and from an older server.
     pub fn max_message_length(&self) -> u32 {
         self.read(|state| {
             state

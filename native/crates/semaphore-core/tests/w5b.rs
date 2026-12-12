@@ -711,6 +711,26 @@ async fn leaving_drops_the_community_and_its_call_once_without_a_moderators_caus
 }
 
 #[tokio::test]
+async fn a_leave_the_server_answers_not_a_member_drops_the_community_as_left() {
+    // Left or removed while this client didn't hear it: the 404 is the same as leaving.
+    let mut rig = in_call().await;
+    rig.events.take();
+    rig.backend
+        .w4
+        .fail_next("leave_community", refusal(404, "Membership not found"));
+    rig.core.leave_community(COMMUNITY.into()).await.unwrap();
+    assert_eq!(
+        removed(&rig.settle().await),
+        [(
+            COMMUNITY.to_owned(),
+            "Community".to_owned(),
+            RemovalCause::Left
+        )]
+    );
+    assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
+}
+
+#[tokio::test]
 async fn the_owner_is_refused_in_the_servers_words_and_keeps_the_call() {
     let mut rig = in_call().await;
     rig.events.take();

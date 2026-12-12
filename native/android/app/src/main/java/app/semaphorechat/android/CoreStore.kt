@@ -527,9 +527,9 @@ class CoreStore(
 /** What leaving a community says when the server gave no reason. */
 const val LEAVE_COMMUNITY_FAILED = "Couldn't leave the community. Try again."
 
-/** A failed core call's words fit to show (a refusal's, the server's), or null to use a fallback. */
-fun coreErrorText(error: Throwable): String? = when (error) {
-    is CoreException.Refused -> error.refusalMessage
-    is CoreException.Failed -> error.failureMessage
-    else -> null
-}?.takeIf { it.isNotBlank() }
+/**
+ * A refusal's words, the server's ("The owner can't leave..."), or null: anything else (offline,
+ * a 5xx, a technical failure) reads as the caller's own friendly line.
+ */
+fun coreErrorText(error: Throwable): String? =
+    (error as? CoreException.Refused)?.refusalMessage?.takeIf { it.isNotBlank() }

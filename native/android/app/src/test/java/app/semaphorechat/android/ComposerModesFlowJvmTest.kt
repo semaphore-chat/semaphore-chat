@@ -33,6 +33,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
@@ -120,7 +121,11 @@ class ComposerModesFlowJvmTest {
                 }
             }
             val store = CoreStore(gated, scope, pipe.events)
-            runBlocking { core.signIn(server!!, "me", "pw") }
+            // As the sign-in screen does: the probe brings the server's settings (its message limit).
+            runBlocking {
+                core.probeServer(server!!)
+                core.signIn(server!!, "me", "pw")
+            }
             until("sign-in and the socket") { core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED }
             until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channelId } } }
             val communityId = core.communities().first { c -> core.channels(c.id).any { it.id == channelId } }.id
@@ -296,6 +301,21 @@ class ComposerModesFlowJvmTest {
             assertEquals(true, composer.state.value.overLimit)
             composer.onDraftChange(TextFieldValue(""))
             assertEquals(null, composer.state.value.counter)
+
+            // A typed (not picked) #channel counts as the channel mention send makes of it (16,
+            // `#unknown-channel`), not as its letters: the counter agrees with core's refusal.
+            val named = core.channels(communityId).first { it.kind == ChannelKind.TEXT }.name
+            val typed = "a".repeat(3990) + " #$named"
+            composer.onDraftChange(TextFieldValue(typed))
+            assertEquals(4000 - (3991 + 16), composer.state.value.counter)
+            assertTrue("over as a mention", composer.state.value.overLimit)
+            // Sent anyway (a keyboard's Enter), past the last save's quiet window: core refuses
+            // it here, and the reason shows.
+            now += 60_000
+            composer.sendAndDraw()
+            until("the reason") { composer.state.value.fileProblem?.startsWith("Messages can be at most 4000 characters") == true }
+            until("the words back") { composer.draft.text == typed }
+            composer.onDraftChange(TextFieldValue(""))
 
             // A send that can't go (its file unreadable) puts the words back, and that ends the wait for
             // the field: what is typed next counts, before any frame.

@@ -141,6 +141,21 @@ async fn an_edit_the_server_finds_too_long_shows_its_message() {
 async fn an_edit_over_the_limit_is_refused_before_anything_changes() {
     let id = uuid(1);
     let mut rig = rig_with(vec![message(&id, ME, "before")]).await;
+    // Before the server's limit is known (or from a server older than it) there is none.
+    rig.core
+        .edit_message(id.clone(), draft(&"a".repeat(5000)), None)
+        .await
+        .unwrap();
+    rig.backend.w3.answer(
+        "public_settings",
+        serde_json::json!({
+            "name": "Test", "registrationMode": "OPEN", "maxFileSizeBytes": 1000,
+            "gifSearchEnabled": false, "passwordResetEnabled": true,
+            "desktopBrowserLogin": false, "maxMessageLength": 4000,
+        }),
+    );
+    rig.core.probe_server("http://server".into()).await.unwrap();
+    let calls = rig.backend.action_calls().len();
     let error = rig
         .core
         .edit_message(id.clone(), draft(&"a".repeat(4001)), None)
@@ -151,9 +166,13 @@ async fn an_edit_over_the_limit_is_refused_before_anything_changes() {
         "{error:?}"
     );
     rig.sync();
-    assert_eq!(rig.row(&id).display, "before");
+    assert_eq!(
+        rig.row(&id).display,
+        "a".repeat(5000),
+        "the refused edit changed nothing"
+    );
     assert!(!rig.row(&id).edit_pending);
-    assert!(rig.backend.action_calls().is_empty());
+    assert_eq!(rig.backend.action_calls().len(), calls, "nothing sent");
     // At the limit is fine.
     rig.core
         .edit_message(id.clone(), draft(&"a".repeat(4000)), None)

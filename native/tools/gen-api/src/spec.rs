@@ -8,10 +8,12 @@ use anyhow::Context;
 ///
 /// 1. `multipart/form-data` request bodies. Progenitor rejects them; `POST /api/file-upload`
 ///    is hand-written in `semaphore-api/src/upload.rs`.
-/// 2. Every `default` response, and every non-2xx response that carries content. Progenitor
-///    turns those into one error type per operation, so `Error<T>` would differ between
-///    methods for no gain: the client reads `ErrorResponseDto` out of the body itself (see
-///    `semaphore_api::error`). After this, every operation returns `Error<()>`.
+/// 2. Every response but the successes: non-2xx codes with or without content, range keys
+///    (`4XX`, `5XX`) and `default`. Progenitor would make a declared error
+///    `Error::ErrorResponse`, which drops the body and with it the server's message; stripped,
+///    every error arrives as `UnexpectedResponse` with its body, and the client reads
+///    `ErrorResponseDto` out of it itself (see `semaphore_api::error`). After this, every
+///    operation returns `Error<()>`.
 pub fn load(path: &Path) -> anyhow::Result<serde_json::Value> {
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -53,19 +55,20 @@ pub fn load(path: &Path) -> anyhow::Result<serde_json::Value> {
             // generated client return `Error::ErrorResponse`, which drops the body and with it the
             // server's message (`semaphore_api::error::from_progenitor`); stripped, it arrives as
             // `UnexpectedResponse` with its body unread.
-            responses.retain(|status, _| {
-                if status == "default" {
-                    return false;
-                }
-                match status.parse::<u16>() {
-                    Ok(code) => (200..300).contains(&code),
-                    Err(_) => true,
-                }
-            });
+            responses.retain(|status, _| is_success(status));
         }
     }
 
     Ok(spec)
+}
+
+/// A response key that stays: a 2xx code, or the `2XX` range. Everything else (other codes,
+/// `4XX`/`5XX`, `default`, anything unparsable) is stripped.
+fn is_success(status: &str) -> bool {
+    status.eq_ignore_ascii_case("2XX")
+        || status
+            .parse::<u16>()
+            .is_ok_and(|code| (200..300).contains(&code))
 }
 
 /// One named enum in the contract.
@@ -183,4 +186,21 @@ pub fn snake_case(name: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_success;
+
+    #[test]
+    fn only_successes_stay() {
+        for kept in ["200", "201", "204", "299", "2XX", "2xx"] {
+            assert!(is_success(kept), "{kept}");
+        }
+        for stripped in [
+            "199", "300", "403", "404", "503", "4XX", "5XX", "default", "x",
+        ] {
+            assert!(!is_success(stripped), "{stripped}");
+        }
+    }
 }

@@ -5,9 +5,6 @@
 use super::{SpanInput, draft_to_spans};
 use crate::model::{DraftLength, MessageDraft};
 
-/// The limit a server older than `maxMessageLength` still enforces (`MAX_MESSAGE_LENGTH`).
-pub const DEFAULT_MAX_MESSAGE_LENGTH: u32 = 4000;
-
 /// What a channel mention counts as: readers fall back to `#unknown-channel` for a channel they
 /// can't see, and the server has no name of its own to count (`CHANNEL_MENTION_TEXT`).
 const CHANNEL_MENTION_TEXT: &str = "#unknown-channel";
@@ -56,12 +53,14 @@ pub fn message_text_length(spans: &[SpanInput]) -> u32 {
 /// The draft's length against `limit` (0: the default), and whether the composer shows a counter:
 /// only in the last tenth of the limit, as Discord does, and always once over it.
 pub fn draft_length(draft: &MessageDraft, limit: u32) -> DraftLength {
-    let limit = if limit == 0 {
-        DEFAULT_MAX_MESSAGE_LENGTH
-    } else {
-        limit
-    };
     let count = message_text_length(&draft_to_spans(draft));
+    // No limit: a server older than `maxMessageLength` (#1215) enforces none, so neither do we.
+    if limit == 0 {
+        return DraftLength {
+            count,
+            ..DraftLength::default()
+        };
+    }
     let remaining = i64::from(limit) - i64::from(count);
     DraftLength {
         count,
@@ -183,9 +182,10 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_limit_means_the_default() {
-        let length = draft_length(&plain("abc"), 0);
-        assert_eq!((length.limit, length.remaining), (4000, 3997));
+    fn no_limit_means_no_counter_and_never_over() {
+        let length = draft_length(&plain(&"a".repeat(100_000)), 0);
+        assert_eq!(length.count, 100_000);
+        assert!(!length.show_counter && !length.over);
         assert_eq!(draft_length(&plain("abc"), 10).remaining, 7);
     }
 }
