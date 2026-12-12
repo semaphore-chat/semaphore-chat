@@ -496,6 +496,9 @@ struct Inner {
     /// When the last join-failure report was booked, in Unix ms; 0 for never. The web's one a
     /// minute, kept outside the session so a sign-out doesn't reset it.
     last_join_failure_report_ms: AtomicU64,
+    /// Woken whenever a read of the unread counts ends, landed or failed: what
+    /// [`Core::open_conversation_unread`] waits on.
+    counts_read_ended: tokio::sync::Notify,
 }
 
 /// Cheap to clone: clones share one core.
@@ -538,6 +541,7 @@ impl Core {
                 events,
                 services,
                 app_version: OnceLock::new(),
+                counts_read_ended: tokio::sync::Notify::new(),
                 last_join_failure_report_ms: AtomicU64::new(0),
             }),
         }
@@ -576,6 +580,11 @@ impl Core {
 
     pub(crate) fn services(&self) -> Option<&Services> {
         self.inner.services.as_ref()
+    }
+
+    /// Woken whenever a read of the unread counts ends (`fetch_query`).
+    pub(crate) fn counts_read_ended(&self) -> &tokio::sync::Notify {
+        &self.inner.counts_read_ended
     }
 
     pub(crate) fn now_ms(&self) -> u64 {

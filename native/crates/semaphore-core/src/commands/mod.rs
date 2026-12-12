@@ -460,6 +460,7 @@ impl State {
                 self.hide_if_replaced(previous, conversation);
             }
             _ => {
+                self.reading.opens += 1;
                 let previous = self.main_conversation.replace(conversation.clone());
                 self.hide_if_replaced(previous, conversation);
             }

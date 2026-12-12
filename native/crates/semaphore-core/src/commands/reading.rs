@@ -33,6 +33,12 @@ pub(crate) struct ReadingState {
     markers: HashMap<Conversation, Option<Snapshot>>,
     /// Opened before the unread counts arrived: their snapshot waits for them.
     awaiting_counts: HashSet<Conversation>,
+    /// Every channel or DM open so far, counted as it starts (and as `State::open` takes it): an
+    /// unread open that waited for the counts goes ahead only if no other has started since.
+    pub opens: u64,
+    /// An unread open has waited for the counts this session and timed out: later ones don't
+    /// wait, so a slow counts read costs one open its wait, not every open.
+    pub counts_wait_spent: bool,
     /// A subscription change on its way, by parent: the value shown meanwhile, and which change.
     optimistic: HashMap<String, (bool, u64)>,
     /// The server signed in to, which message links must point at.

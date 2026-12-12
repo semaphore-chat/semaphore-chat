@@ -520,14 +520,17 @@ impl CommunitiesBackend for FakeBackend {
         &self,
     ) -> BackendResult<Vec<wire::UnreadCountDto>> {
         self.unread_requests.fetch_add(1, Ordering::SeqCst);
+        // Answered from the counts as they were when the read came in, even if it's held.
+        let counts = self.unread.lock().unwrap().clone();
+        let error = self.unread_error.lock().unwrap().clone();
         let gate = self.unread_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
         }
-        if let Some(error) = self.unread_error.lock().unwrap().clone() {
+        if let Some(error) = error {
             return Err(error);
         }
-        decoded(Value::Array(self.unread.lock().unwrap().clone()))
+        decoded(Value::Array(counts))
     }
 
     async fn membership_controller_find_all_for_community(

@@ -81,6 +81,9 @@ impl Core {
                 }
             }
         });
+        if key.op() == keys::UNREAD {
+            self.counts_read_ended().notify_waiters();
+        }
     }
 
     async fn fetch_value(&self, key: &QueryKey) -> Result<CacheValue, CoreError> {
