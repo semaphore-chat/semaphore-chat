@@ -138,6 +138,9 @@ class LiveKitRoomGateway(
      */
     fun release() = lifetime.release()
 
+    /** Whether [release] has run (for the device tests). */
+    internal val released: Boolean get() = lifetime.isReleased
+
     /** Subscribed audio, by publication sid: the participant it belongs to and how to drive it. */
     private val tracks = ConcurrentHashMap<String, Pair<String, RoomGateway.AudioTrack>>()
 
@@ -636,7 +639,11 @@ private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
  * through [whileLive] (a read lock), and [release] takes the write lock before it releases the
  * room, so a call on another thread either finishes first or finds the gateway released; it never
  * runs on a released room. A suspending use calls [check] at its start: it cannot hold the lock
- * across a suspension, but [release] disconnects first, which ends what is in flight.
+ * across a suspension. [release] disconnects first, which ends a connect in flight (the room's
+ * disconnect cancels the scope that owns it). A mic, camera or screen-share enable is not
+ * cancelled: it runs in its caller's coroutine and carries on after the release; what makes it
+ * harmless is LiveKit's own guard, which turns work on the RTC thread into a no-op once the
+ * factory is disposed, so it ends with an exception that the engine logs.
  */
 internal class GatewayLifetime(
     private val disconnect: () -> Unit,

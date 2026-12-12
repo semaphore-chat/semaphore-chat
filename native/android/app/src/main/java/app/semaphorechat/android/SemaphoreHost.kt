@@ -87,35 +87,21 @@ object SemaphoreHost {
          */
         internal fun disconnectRoomForTest() = gateway.disconnect()
 
-        internal fun close() = closeSession(
-            unregisterNetwork = { network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } } },
-            disconnectGateway = gateway::disconnect,
-            releaseGateway = gateway::release,
-            closeEvents = events::close,
-            cancelScope = scope::cancel,
-            shutdownHost = host::shutdown,
-        )
-    }
+        /** Whether the gateway's LiveKit room was released (for the device tests). */
+        internal val gatewayReleased: Boolean get() = gateway.released
 
-    /**
-     * What closing a [Session] does, in order: the gateway disconnects, then its room, scope and
-     * network callback are released (its LiveKit room owns a PeerConnectionFactory and an audio
-     * device module, #1260), then the events, scope and core go.
-     */
-    internal fun closeSession(
-        unregisterNetwork: () -> Unit,
-        disconnectGateway: () -> Unit,
-        releaseGateway: () -> Unit,
-        closeEvents: () -> Unit,
-        cancelScope: () -> Unit,
-        shutdownHost: () -> Unit,
-    ) {
-        unregisterNetwork()
-        runCatching(disconnectGateway)
-        runCatching(releaseGateway)
-        closeEvents()
-        cancelScope()
-        shutdownHost()
+        /**
+         * Only the device tests close a session ([shutdownForTest]); in the app one session lasts
+         * the process, and signing out keeps it. Releases the gateway's room after the disconnect.
+         */
+        internal fun close() {
+            network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
+            runCatching { gateway.disconnect() }
+            gateway.release()
+            events.close()
+            scope.cancel()
+            host.shutdown()
+        }
     }
 
     @Volatile
@@ -415,6 +401,8 @@ object SemaphoreHost {
             // belongs to a restore, and a restore that comes back signed out drops it).
             ConnectionService.stop(app)
             voice.sessionEnded()
+            // The engine outlives the account: its per-user volumes were this account's.
+            engine.sessionEnded()
         }
         val model = AppModel(
             core = core,

@@ -333,6 +333,15 @@ class LiveKitMediaEngine(
         }
     }
 
+    /** The account signed out: the volumes it set (per user, and per share) do not carry to the next. */
+    fun sessionEnded() {
+        launchEngine("the volumes could not be cleared") {
+            volumes.clear()
+            screenShareVolumes.clear()
+            applyAudio()
+        }
+    }
+
     override fun setParticipantVolume(identity: String, percent: UInt) {
         launchEngine("the volume of $identity could not be set") {
             volumes[identity] = percent.coerceAtMost(200u)
