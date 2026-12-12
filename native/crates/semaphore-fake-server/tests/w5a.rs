@@ -583,6 +583,53 @@ async fn adding_a_member_lists_them_tells_them_and_takes_them_out_of_the_search(
     assert!(found.as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn leaving_tells_the_leaver_apart_and_the_owner_is_refused() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let path = format!("/api/membership/leave/{couch}");
+    // Samira holds the top role alone: `assertKeepsTopHolder` refuses her.
+    server.sign_in_as("sam", &id("u-samira"));
+    let (status, body) = request(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/auth/login",
+        Some(json!({ "username": "sam", "password": "pw" })),
+        false,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let token = format!("Bearer {}", body["accessToken"].as_str().unwrap());
+    let response = client
+        .delete(format!("{base}{path}"))
+        .header("Authorization", token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body["message"],
+        "The owner can't leave the community. Transfer ownership first, or delete the community."
+    );
+
+    // The scenario's user is a plain member: they go, and hear it as leaving, not a kick.
+    let mut mine = connect_as(&base, &id("me")).await;
+    let (status, body) = del(&client, &base, &path).await;
+    assert_eq!(status, 204, "{body}");
+    let heard = settle(&server, &mut [&mut mine]).await;
+    assert!(
+        names(&heard[0]).contains(&"memberLeftCommunity"),
+        "{:?}",
+        names(&heard[0])
+    );
+    assert!(!names(&heard[0]).contains(&"userKicked"));
+    decoded(&heard[0]);
+    // Not a member any more.
+    assert_eq!(del(&client, &base, &path).await.0, 404);
+}
+
 // ----- mention groups -------------------------------------------------------------------------
 
 #[tokio::test]

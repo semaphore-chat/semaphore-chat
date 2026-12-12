@@ -126,6 +126,7 @@ fn error_view(error: &CoreError) -> ErrorView {
             CoreError::Failed { message } => message.clone(),
             CoreError::Unavailable { what } => what.clone(),
             CoreError::Cancelled { what } => what.clone(),
+            CoreError::Refused { message, .. } => message.clone(),
         },
         retryable: false,
         retry_after_ms: None,

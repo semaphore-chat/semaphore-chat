@@ -99,6 +99,7 @@ pub struct ServerInfo {
     pub url: String,
     pub name: Option<String>,
     pub max_file_bytes: Option<u64>,
+    pub max_message_length: u32,
     pub password_reset: bool,
     pub registration: RegistrationMode,
     pub browser_sign_in: bool,

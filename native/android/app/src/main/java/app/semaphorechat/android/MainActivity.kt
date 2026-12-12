@@ -96,9 +96,13 @@ import app.semaphorechat.android.screens.InboxScreen
 import app.semaphorechat.android.screens.CommunityAddActions
 import app.semaphorechat.android.screens.CommunityAddSheet
 import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.CommunityLeaveActions
+import app.semaphorechat.android.screens.CommunityLeaveModel
 import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
+import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.PrejoinContent
@@ -502,6 +506,20 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     val members by remember(it.id) { model.store.watchMembers(it.id) }.collectOnMain()
                     CommunityHomeModel(it, channels, onlineCount(members))
                 }
+                val leave by model.communityLeave.collectOnMain()
+                // Only this community's question: another's never shows here.
+                val leavePhase = leave?.takeIf { it.communityId == route.id }?.phase ?: LeavePhase.Idle
+                val leaveActions = remember(model, route.id) {
+                    route.id?.let { id ->
+                        CommunityLeaveActions(
+                            onAsk = { model.askLeaveCommunity(id) },
+                            onConfirm = { model.confirmLeaveCommunity(id) },
+                            onCancel = model::cancelLeaveCommunity,
+                        )
+                    }
+                }
+                // Read when the question opens: a call there is ended by leaving.
+                val inCall = route.id?.let { id -> remember(id, leavePhase.open) { model.inCallIn(id) } } ?: false
                 LoungeScreen(
                     communities = communities,
                     home = home,
@@ -524,6 +542,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onAddCommunity = model::addCommunity,
                     canCreateCommunity = canCreateCommunity,
                     onChannelOptions = { channelMenuFor = it },
+                    leave = CommunityLeaveModel(leavePhase, inCall),
+                    leaveActions = leaveActions,
                 )
             }
             Route.Inbox -> {

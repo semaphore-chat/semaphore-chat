@@ -40,6 +40,7 @@ import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberList
@@ -267,9 +268,10 @@ class CoreStore(
     }
 
     /** A refused edit, said on the conversation's problem line (on the collector, after core put the row back). */
-    private fun editFailed(conversation: Conversation): () -> Unit = {
+    /** A refused edit: the server's words when it gave some ("Messages can be at most..."). */
+    private fun editFailed(conversation: Conversation): (String?) -> Unit = { reason ->
         onCollector {
-            synchronized(conversations) { conversations[conversation] }?.showProblem(MessageActionText.COULDNT_EDIT)
+            synchronized(conversations) { conversations[conversation] }?.showProblem(reason ?: MessageActionText.COULDNT_EDIT)
         }
     }
 
@@ -357,9 +359,10 @@ class CoreStore(
             }
             val event = (input as? Input.Event)?.event ?: return@forEach
             when (event) {
-                is CoreEvent.CommunityRemoved -> noticeFlow.tryEmit(
-                    CoreNotice.CommunityRemoved(event.communityId, removalMessage(event.name, event.cause)),
-                )
+                // Leaving is the user's own doing: no notice (the list change takes them home).
+                is CoreEvent.CommunityRemoved -> removalMessage(event.name, event.cause)?.let { message ->
+                    noticeFlow.tryEmit(CoreNotice.CommunityRemoved(event.communityId, message))
+                }
                 is CoreEvent.ChannelRemoved -> noticeFlow.tryEmit(
                     CoreNotice.ChannelRemoved(event.communityId, event.channelId),
                 )
@@ -600,14 +603,25 @@ class CoreStore(
             },
         )
 
-        /** "You were removed from Lumen Studio", as core's event asks a UI to say. */
-        fun removalMessage(name: String, cause: RemovalCause): String {
+        /** "You were removed from Lumen Studio", as core's event asks a UI to say; null after leaving. */
+        fun removalMessage(name: String, cause: RemovalCause): String? {
             val community = name.ifBlank { "a community" }
             return when (cause) {
                 is RemovalCause.Banned -> "You were banned from $community."
                 is RemovalCause.Deleted -> if (name.isBlank()) "A community you were in was deleted." else "$name was deleted."
-                else -> "You were removed from $community."
+                is RemovalCause.Left -> null
+                is RemovalCause.Kicked -> "You were removed from $community."
             }
         }
     }
 }
+
+/** What leaving a community says when the server gave no reason. */
+const val LEAVE_COMMUNITY_FAILED = "Couldn't leave the community. Try again."
+
+/**
+ * A refusal's words, the server's ("The owner can't leave..."), or null: anything else (offline,
+ * a 5xx, a technical failure) reads as the caller's own friendly line.
+ */
+fun coreErrorText(error: Throwable): String? =
+    (error as? CoreException.Refused)?.refusalMessage?.takeIf { it.isNotBlank() }

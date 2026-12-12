@@ -232,6 +232,22 @@ pub struct DraftMention {
     pub id: String,
 }
 
+/// How long a draft is against the server's limit (`Core::draft_length`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DraftLength {
+    /// Code points as the server counts them (`text::message_text_length`).
+    pub count: u32,
+    /// The server's `maxMessageLength`, or the default.
+    pub limit: u32,
+    /// `limit - count`: negative once over.
+    pub remaining: i64,
+    /// Show `remaining` by the Send button: in the last tenth of the limit, and over it.
+    pub show_counter: bool,
+    /// Over the limit: the counter is red and Send (or Save) is off.
+    pub over: bool,
+}
+
+/// What the user typed, ready to send or save.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MessageDraft {
     pub text: String,

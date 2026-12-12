@@ -83,6 +83,13 @@ pub trait CommunityAdminBackend: Send + Sync {
     ) -> BackendResult<wire::MembershipResponseDto> {
         Err(unsupported("adding a member"))
     }
+    /// This user leaves the community. 403 for its owner, 404 when not a member.
+    async fn membership_controller_leave_community(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<()> {
+        Err(unsupported("leaving a community"))
+    }
     async fn alias_groups_controller_get_community_alias_groups(
         &self,
         _community_id: String,

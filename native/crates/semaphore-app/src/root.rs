@@ -1373,6 +1373,20 @@ impl AppRoot {
             },
         );
         let connection = core.connection();
+        // Leave community: core's call on the net runtime, its refusal back to the question.
+        let leave = self.services.as_ref().map(|services| {
+            let (exec, leave_core) = (services.exec.clone(), core.clone());
+            let slot: semaphore_ui::shell::LeaveCommunitySlot =
+                Rc::new(move |community_id, _, cx| {
+                    let core = leave_core.clone();
+                    exec.task(cx, async move {
+                        core.leave_community(community_id)
+                            .await
+                            .map_err(|error| error.to_string())
+                    })
+                });
+            slot
+        });
         let route_sidebar = self.build_inbox(window, cx);
         // B14: a conversation's own right island (the other person, or the group's members).
         let aside_root = cx.entity().downgrade();
@@ -1403,7 +1417,7 @@ impl AppRoot {
                 let stage_shown = card_showing.get();
                 root.update(cx, |root, cx| root.call_card(stage_shown, window, cx))
             });
-            Shell::new(
+            let shell = Shell::new(
                 Rc::new(CoreSource(core.clone())),
                 Route::Home,
                 content,
@@ -1416,7 +1430,11 @@ impl AppRoot {
             .with_call_card(card)
             .with_route_sidebar(route_sidebar)
             .with_route_aside(route_aside)
-            .with_update_banner(root_update_banner)
+            .with_update_banner(root_update_banner);
+            match leave {
+                Some(leave) => shell.with_leave_community(leave),
+                None => shell,
+            }
         });
         self._subscriptions
             .push(cx.subscribe_in(&shell, window, Self::on_shell_event));

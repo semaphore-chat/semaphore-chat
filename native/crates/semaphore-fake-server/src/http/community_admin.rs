@@ -52,6 +52,10 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         )
         .route("/api/membership", post(add_member))
         .route(
+            "/api/membership/leave/{communityId}",
+            axum::routing::delete(leave_community),
+        )
+        .route(
             "/api/alias-groups/community/{communityId}",
             get(list_groups).post(create_group),
         )
@@ -105,6 +109,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
             "ChannelMembershipController_remove"
         }
         ("POST", "/api/membership") => "MembershipController_create",
+        ("DELETE", "/api/membership/leave/{communityId}") => "MembershipController_leaveCommunity",
         ("GET", "/api/alias-groups/community/{communityId}") => {
             "AliasGroupsController_getCommunityAliasGroups"
         }
@@ -808,6 +813,49 @@ async fn add_member(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: B
         json!({ "communityId": community_id, "userId": user_id }),
     );
     created(MembershipResponseDto { user: None, ..row })
+}
+
+/// `MembershipService.remove` for the caller (`DELETE /membership/leave/:communityId`): 404 off
+/// the community, 403 for its last top-role holder (`assertKeepsTopHolder`), else the removal a
+/// kick makes, and `memberLeftCommunity` to the leaver's sessions in place of `userKicked`.
+async fn leave_community(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    let user = me(&inner, &headers);
+    if !admin::is_member(&inner, &community_id, &user) {
+        return not_found(&inner, "Membership not found");
+    }
+    let last_owner = crate::rbac::community(&inner, &community_id, |state, _| {
+        state.is_top(&user)
+            && state
+                .holders
+                .keys()
+                .filter(|holder| state.is_top(holder))
+                .count()
+                <= 1
+    })
+    .unwrap_or(false);
+    if last_owner {
+        return forbidden(
+            &inner,
+            "The owner can't leave the community. Transfer ownership first, or delete the community.",
+        );
+    }
+    inner.emit_to_user(
+        &user,
+        "memberLeftCommunity",
+        json!({ "communityId": community_id, "userId": user }),
+    );
+    crate::calls::remove_from_community(&inner, &community_id, &user);
+    // The other members hear it as a kick (`MembershipService.leave`), and read their lists again.
+    inner.emit_to_others(
+        &user,
+        "userKicked",
+        json!({ "communityId": community_id, "userId": user }),
+    );
+    no_content()
 }
 
 // ----- mention groups -------------------------------------------------------------------------

@@ -339,6 +339,10 @@ data class ComposerModel(
     /** Why the last pick was refused ("Maximum 10 files per message"), until the next pick or send. */
     val fileProblem: String? = null,
     val mode: ComposerMode = ComposerMode.Normal,
+    /** Characters left, shown in the last tenth of the server's limit; negative over it. */
+    val counter: Int? = null,
+    /** The draft is over the server's limit: Send (or Save) stays off. */
+    val overLimit: Boolean = false,
 )
 
 /** The suggestion list's heading (`MentionDropdown`): what all of them are, or "Suggestions". */

@@ -659,7 +659,8 @@ internal fun ComposerArea(
                     // The keyboard is up when it takes room at the bottom (`isImeVisible` reads true
                     // where no insets are dispatched at all, as under Robolectric).
                     maxLines = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) ComposerCaps.KEYBOARD_ROWS else ComposerCaps.PHONE_ROWS,
-                    canSend = ready && when (mode) {
+                    counter = composer.counter,
+                    canSend = ready && !composer.overLimit && when (mode) {
                         is ComposerMode.Editing -> draft.text.isNotBlank() || mode.allowBlank
                         else -> draft.text.isNotBlank() || composer.files.isNotEmpty()
                     },

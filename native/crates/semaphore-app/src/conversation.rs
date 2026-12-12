@@ -127,6 +127,10 @@ impl MentionSource for CoreMentions {
         );
         candidates
     }
+
+    fn max_message_length(&self) -> u32 {
+        self.core.max_message_length()
+    }
 }
 
 pub struct ConversationPane {
