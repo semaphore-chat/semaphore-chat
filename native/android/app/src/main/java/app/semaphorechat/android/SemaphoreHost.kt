@@ -110,8 +110,8 @@ object SemaphoreHost {
     /** A notification tapped before the core had started: opened once it has. */
     private var pendingTap: NotificationTap? = null
 
-    /** An invite link opened before the core had started: handed on once it has. */
-    private var pendingInvite: String? = null
+    /** A `semaphore://` link opened before the core had started: handed on once it has. */
+    private var pendingAppLink: String? = null
 
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
@@ -121,14 +121,22 @@ object SemaphoreHost {
 
     internal fun clearPendingCallForTest() = synchronized(lifecycle) { pendingCall = null }
 
-    /** An invite link opened the app (MainActivity's `VIEW` intent): its join sheet, now or once started. */
-    fun openInviteLink(link: String) {
+    /**
+     * A `semaphore://` link opened the app (MainActivity's `VIEW` intent): its screen or sheet, now
+     * or once started (and signed in). Only that scheme: the activity is exported, so another app
+     * can name it with any address, and a web address from outside is not ours to read.
+     */
+    fun openAppLink(link: String) {
+        if (!isDeepLink(link)) return
         val started = synchronized(lifecycle) {
-            if (session == null) pendingInvite = link
+            if (session == null) pendingAppLink = link
             session
         } ?: return
-        started.model.openInviteLink(link)
+        started.model.openAppLink(link)
     }
+
+    /** A `semaphore://` address, the only kind another app may hand us. */
+    internal fun isDeepLink(link: String): Boolean = link.startsWith("semaphore://", ignoreCase = true)
 
     /** A ring's notification, its Answer or the full-screen ring's Answer (CallIntentActivity's intent). */
     fun callTapped(tap: CallTap) {
@@ -405,13 +413,13 @@ object SemaphoreHost {
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
-        var invite: String? = null
+        var appLink: String? = null
         val suspend = synchronized(lifecycle) {
             session = startedSession
             tapped = pendingTap
             pendingTap = null
-            invite = pendingInvite
-            pendingInvite = null
+            appLink = pendingAppLink
+            pendingAppLink = null
             call = pendingCall
             pendingCall = null
             state.started() == HostLifecycle.Action.Suspend
@@ -419,7 +427,7 @@ object SemaphoreHost {
         if (suspend) core.suspend()
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
-        invite?.let(model::openInviteLink)
+        appLink?.let(model::openAppLink)
         // The foreground as it is now: the activity may have come and gone during the start.
         incoming.setForeground(inForeground)
         return startedSession

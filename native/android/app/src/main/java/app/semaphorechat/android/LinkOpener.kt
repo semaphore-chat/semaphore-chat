@@ -8,18 +8,22 @@
 package app.semaphorechat.android
 
 /**
- * Opens a message's web links. Every address goes through `check_link` again here, whatever drew
- * it, and only the address `check_link` returns is ever handed to [launch]: never the text the
- * link was written with, and nothing at all for a link it refuses (any scheme but http and https,
- * a user name or password). A refused link is never drawn as pressable either (`message_pieces`
- * turns it into plain text), so this is the second of two checks.
+ * Opens a message's links. One to this server's channel, DM or message (or a `semaphore://` link)
+ * opens in the app ([inApp]: `AppModel.openAppLink`, core's `parse_app_link`), as Discord's do.
+ * Anything else goes through `check_link` again here, whatever drew it, and only the address
+ * `check_link` returns is ever handed to [launch]: never the text the link was written with, and
+ * nothing at all for a link it refuses (any scheme but http and https, a user name or password).
+ * A refused link is never drawn as pressable either (`message_pieces` turns it into plain text),
+ * so this is the second of two checks.
  */
 class LinkOpener(
     private val launch: (String) -> Unit,
     private val check: (String) -> String? = { uniffi.semaphore.checkLink(it)?.href },
+    private val inApp: (String) -> Boolean = { false },
 ) {
-    /** Opens [href] if `check_link` allows it, and says whether it did. */
+    /** Opens [href] in the app, or in the browser if `check_link` allows it; says whether it did. */
     fun open(href: String): Boolean {
+        if (inApp(href)) return true
         val safe = check(href) ?: return false
         launch(safe)
         return true

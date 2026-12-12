@@ -57,6 +57,15 @@ class ChannelMenuSheetTest {
         rule.onNodeWithText("Only @mentions (default)").assertExists()
         rule.onNodeWithText("Search messages").assertDoesNotExist()
         rule.onNodeWithText("Pinned messages").assertDoesNotExist()
+        rule.onNodeWithText(ChannelMenuText.COPY_LINK).assertDoesNotExist()
+    }
+
+    @Test
+    fun copyLinkRunsWhenGiven() {
+        var copied = 0
+        sheet(ChannelMenuModel("general", level = default), ChannelMenuActions(onCopyLink = { copied++ }))
+        rule.onNodeWithText(ChannelMenuText.COPY_LINK).performClick()
+        assertEquals(1, copied)
     }
 
     @Test

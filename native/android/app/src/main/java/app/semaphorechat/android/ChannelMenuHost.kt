@@ -16,11 +16,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.ChannelMenuActions
 import app.semaphorechat.android.screens.ChannelMenuModel
 import app.semaphorechat.android.screens.ChannelMenuSheet
+import app.semaphorechat.android.screens.ChannelMenuText
 import app.semaphorechat.android.screens.Load
 import kotlinx.coroutines.launch
 
@@ -39,6 +41,7 @@ fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onC
     var levelsOpen by rememberSaveable(channelId) { mutableStateOf(false) }
     val ui = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
+    val context = LocalContext.current
     val actions = remember(store) {
         ChannelMenuActions(
             // The callback runs on the store's scope: hop to the UI before closing.
@@ -47,6 +50,12 @@ fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onC
             // Core retries what failed; the refresh after it reads the level again.
             onRetryLevel = model.store::retry,
             onDismissError = store::dismissError,
+            onCopyLink = model.channelLink(communityId, channelId)?.let { url ->
+                {
+                    copyToClipboard(context, "link", url, ChannelMenuText.LINK_COPIED)
+                    close()
+                }
+            },
         )
     }
     ChannelMenuSheet(

@@ -2,6 +2,7 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
+use semaphore_core::deep_links::AppLink;
 use semaphore_core::model::{
     Conversation, DmPeerReadsView, MessageLink, PeerReadView, SearchHit, SearchScope, SeenByView,
     ThreadInfo, UnreadMarker, UserView,
@@ -33,6 +34,73 @@ pub struct SeenByView {
 #[uniffi::export]
 pub fn parse_message_link(server_url: String, link: String) -> Option<MessageLink> {
     semaphore_core::links::parse_message_link(&server_url, &link)
+}
+
+/// Where a link into the app goes (`semaphore_core::deep_links::AppLink`).
+#[uniffi::remote(Enum)]
+pub enum AppLink {
+    Community {
+        community_id: String,
+    },
+    Channel {
+        community_id: String,
+        channel_id: String,
+    },
+    DmInbox,
+    Dm {
+        dm_group_id: String,
+    },
+    Invite {
+        invite_code: String,
+    },
+    ResetPassword {
+        token: Option<String>,
+    },
+    Message {
+        link: MessageLink,
+        thread_parent_id: Option<String>,
+    },
+}
+
+/// `semaphore_core::deep_links::parse_app_link`: a `semaphore://` link, or one of this server's
+/// web links (`server_url`, none while signed out); `None` for anything else.
+#[uniffi::export]
+pub fn parse_app_link(server_url: Option<String>, raw: String) -> Option<AppLink> {
+    semaphore_core::deep_links::parse_app_link(server_url.as_deref(), &raw)
+}
+
+/// What kind of link it is, for a log line: never its ids, invite code or token.
+#[uniffi::export]
+pub fn app_link_kind(link: AppLink) -> String {
+    link.kind().to_owned()
+}
+
+/// `semaphore_core::deep_links::message_link_url`: the web's link to a message ("Copy link").
+#[uniffi::export]
+pub fn message_link_url(
+    server_url: String,
+    community_id: Option<String>,
+    conversation: Conversation,
+    message_id: String,
+    thread_parent_id: Option<String>,
+) -> Option<String> {
+    semaphore_core::deep_links::message_link_url(
+        &server_url,
+        community_id.as_deref(),
+        &conversation,
+        &message_id,
+        thread_parent_id.as_deref(),
+    )
+}
+
+/// `semaphore_core::deep_links::channel_link_url`: the web's link to a channel ("Copy link").
+#[uniffi::export]
+pub fn channel_link_url(
+    server_url: String,
+    community_id: String,
+    channel_id: String,
+) -> Option<String> {
+    semaphore_core::deep_links::channel_link_url(&server_url, &community_id, &channel_id)
 }
 
 #[uniffi::export]

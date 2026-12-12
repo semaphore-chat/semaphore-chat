@@ -142,6 +142,13 @@ internal fun MessageActionsSheet(
                         actions.onCopy(message.copyText)
                     }
                 }
+                val copyLink = actions.onCopyLink
+                if (model.canCopyLink && copyLink != null) {
+                    ActionRow(MessageActionText.COPY_LINK, Icons.Link) {
+                        onClose()
+                        copyLink(message)
+                    }
+                }
                 when (model.pin) {
                     PinAction.Pin -> ActionRow(MessageActionText.PIN, Icons.Pin) {
                         onClose()

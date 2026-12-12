@@ -330,110 +330,40 @@ pub enum DeepLink {
     },
 }
 
-const MAX_URL_LENGTH: usize = 2048;
-const MAX_SEGMENT_LENGTH: usize = 200;
-
-/// What `URL#hostname` calls the authority's name, lowercased. This parser has no `URL` to lean on,
-/// so a link with credentials or a port fails closed rather than being normalised.
-fn deep_link_host(authority: &str) -> Option<String> {
-    if authority.is_empty() || authority.contains(['@', ':', '[', ']', '%', '\\']) {
-        return None;
-    }
-    Some(authority.to_ascii_lowercase())
-}
-
-fn percent_decode(segment: &str) -> Option<String> {
-    let bytes = segment.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = segment.get(index + 1..index + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-fn is_safe_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment.len() <= MAX_SEGMENT_LENGTH
-        && !segment.contains(['/', '\\'])
-        && segment != "."
-        && segment != ".."
-        && !segment
-            .chars()
-            .any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
-}
-
+#[cfg(test)]
 fn is_uuid(value: &str) -> bool {
-    const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
-    let parts: Vec<&str> = value.split('-').collect();
-    parts.len() == GROUPS.len()
-        && parts.iter().zip(GROUPS).all(|(part, length)| {
-            part.len() == length && part.chars().all(|c| c.is_ascii_hexdigit())
-        })
+    semaphore_core::deep_links::is_uuid(value)
 }
 
+#[cfg(test)]
 fn is_invite_code(value: &str) -> bool {
     semaphore_core::community_forms::is_invite_code(value)
 }
 
 /// A typed route for an exact, well-formed link, and `None` for anything else. Drop `None` with a
-/// log and do nothing further. Never panics.
+/// log and do nothing further. Never panics. The parser is core's (`deep_links`), shared with the
+/// mobile clients.
 pub fn parse_deep_link(raw: &str) -> Option<DeepLink> {
-    if raw.is_empty() || raw.len() > MAX_URL_LENGTH {
-        return None;
-    }
-    let (scheme, rest) = raw.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("semaphore") {
-        return None;
-    }
-    let without_fragment = rest.split('#').next().unwrap_or(rest);
-    let (rest, query) = without_fragment
-        .split_once('?')
-        .unwrap_or((without_fragment, ""));
-    let (authority, path) = match rest.find('/') {
-        Some(slash) => rest.split_at(slash),
-        None => (rest, ""),
-    };
-    let host = deep_link_host(authority)?;
-    let parts = path
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(percent_decode)
-        .collect::<Option<Vec<String>>>()?;
-    if !parts.iter().all(|part| is_safe_segment(part)) {
-        return None;
-    }
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    match (host.as_str(), parts.as_slice()) {
-        ("community", [community]) if is_uuid(community) => Some(DeepLink::Community {
-            community_id: (*community).to_owned(),
-        }),
-        ("community", [community, "channel", channel])
-            if is_uuid(community) && is_uuid(channel) =>
-        {
-            Some(DeepLink::Channel {
-                community_id: (*community).to_owned(),
-                channel_id: (*channel).to_owned(),
-            })
+    semaphore_core::deep_links::parse_deep_link(raw).map(DeepLink::from)
+}
+
+impl From<semaphore_core::deep_links::DeepLink> for DeepLink {
+    fn from(link: semaphore_core::deep_links::DeepLink) -> Self {
+        use semaphore_core::deep_links::DeepLink as Core;
+        match link {
+            Core::Community { community_id } => DeepLink::Community { community_id },
+            Core::Channel {
+                community_id,
+                channel_id,
+            } => DeepLink::Channel {
+                community_id,
+                channel_id,
+            },
+            Core::DmInbox => DeepLink::DmInbox,
+            Core::Dm { dm_group_id } => DeepLink::Dm { dm_group_id },
+            Core::Invite { invite_code } => DeepLink::Invite { invite_code },
+            Core::ResetPassword { token } => DeepLink::ResetPassword { token },
         }
-        ("direct-messages", []) => Some(DeepLink::DmInbox),
-        ("direct-messages", [group]) if is_uuid(group) => Some(DeepLink::Dm {
-            dm_group_id: (*group).to_owned(),
-        }),
-        ("join", [code]) if is_invite_code(code) => Some(DeepLink::Invite {
-            invite_code: (*code).to_owned(),
-        }),
-        ("reset-password", []) => Some(DeepLink::ResetPassword {
-            token: query_token(query),
-        }),
-        _ => None,
     }
 }
 
@@ -469,21 +399,8 @@ impl DeepLink {
     }
 }
 
-/// `?token=` from a query string: percent-decoded, and only when it looks like a reset token (a
-/// graphic, slash-free string of at most 128 characters). Anything else reads as no token, which
-/// the screen reports as a missing or invalid link.
 fn query_token(query: &str) -> Option<String> {
-    let raw = query.split('&').find_map(|pair| {
-        pair.strip_prefix("token=")
-            .or_else(|| pair.strip_prefix("amp;token="))
-    })?;
-    let token = percent_decode(raw)?;
-    let length = token.chars().count();
-    (length > 0
-        && length <= 128
-        && !token.contains(['/', '\\'])
-        && token.chars().all(|c| c.is_ascii_graphic()))
-    .then_some(token)
+    semaphore_core::deep_links::reset_query_token(query)
 }
 
 /// The client's position. A plain value, so any UI can hold it: back and forward like a browser's,

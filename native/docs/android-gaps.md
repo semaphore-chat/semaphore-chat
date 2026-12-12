@@ -57,7 +57,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; moderation, friends and Block go in its action slot: #1190, #1174) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
 | Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; slots for Search #1171 and Pins #1161) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
 | Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
-| Communities | A #channel mention inside a DM does nothing when tapped | bug | `app/AppModel.kt:670` | #999 |
+| Communities | A #channel mention inside a DM does nothing when tapped | done: looked up across the loaded communities, opened over its home | `app/AppModel.kt` (`openMentionedChannel`) | #999 |
 
 ### Messaging
 
@@ -79,7 +79,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Edit message | done | `app/Composer.kt:740` | |
 | Messaging | Delete message | done (no moderator reason: see moderation) | `app/ConversationStore.kt:695` | #1190 |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
-| Messaging | Copy message link; this server's links open in the app | missing (FFI `open_message_link` unused) | `app/LinkOpener.kt`, `app/MainActivity.kt:194` | #1177 |
+| Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
 | Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
 | Messaging | Pinned messages list | missing (FFI `pinned_messages` unused) | — | #1161 |
 | Messaging | Message search | missing. **FFI**: `search_messages` has no paging | — | #1171 |
@@ -166,7 +166,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Notifications | Push setup and troubleshooting | done (Android only) | `screens/PushHelpScreens.kt:119`, `:216` | |
 | Notifications | Notification settings: sound, quiet hours, defaults | done | `screens/SettingsScreens.kt:301` | |
 | Notifications | Bundled notification sounds | missing | `app/Notifications.kt:321` | #1158 |
-| Notifications | A tap during sign-in can be lost | bug | — | #1052 |
+| Notifications | A tap during sign-in can be lost | done: kept while the session is signed in but not yet marked | `app/AppModel.kt` (`openLink`) | #1052 |
 | Notifications | Auto-mark read on view | done (core) | `app/ConversationStore.kt:622` | |
 | Notifications | Launcher badge | n/a: Android draws it from the notifications | — | |
 
@@ -223,7 +223,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Platform | Refresh token in the Android keystore | done | `app/KeystoreSecretStore.kt:50` | |
 | Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
 | Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
-| Platform | `semaphore://` links open the app | missing: no `VIEW` intent filter | `app/src/main/AndroidManifest.xml:72` | #1177 |
+| Platform | `semaphore://` links open the app | done: community, channel, DM list, DM, invite and reset-password (signed out); after sign-in when signed out; a place this account can't see says so; a link never joins, sends or calls | `app/src/main/AndroidManifest.xml`, `app/SemaphoreHost.kt` (`openAppLink`), `app/AppModel.kt` | #1177 |
 | Platform | Invite links open the join flow | done: `semaphore://join/CODE` opens the invite's check (after sign-in when signed out; Create an account gets the code); https links can't be App Links on self-hosted servers, so they are pasted | `app/src/main/AndroidManifest.xml`, `app/AppModel.kt` (`openInviteLink`) | |
 | Platform | Share target (receive from other apps) | missing | `app/src/main/AndroidManifest.xml:72` | #1178 |
 | Platform | Tablet, foldable and landscape layouts | missing: phone layout everywhere | `screens/Navigator.kt` | #1192 |
@@ -281,7 +281,7 @@ All are in #1193 unless another issue is named.
   (`screens/VoiceScreens.kt:94`). Gap: predictive back is not enabled
   (`android:enableOnBackInvokedCallback` missing in `app/src/main/AndroidManifest.xml`; targetSdk
   35 at `app/build.gradle.kts:22`), so there is no back preview, and a jump to a mention or a
-  notification tap during sign-in can still lose its target (#1052).
+  notification tap during sign-in no longer loses its target (#1052, fixed with #1177).
 - **No version shown anywhere** (`screens/UpdateModels.kt:99` lists no current version) and no
   licence or third-party licence screen.
 
@@ -339,7 +339,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 | # | Unit | Issues | Files | Depends / parallel |
 |---|---|---|---|---|
 | 11 | Friends and blocking | #1174 | new Friends screen, `InboxScreen.kt` entry, `Navigator.kt` | needs 1 (Block on the profile). Parallel with 12 |
-| 12 | Links into the app; Copy message link | #1177, #999 | manifest, `LinkOpener.kt`, `AppModel.kt`, `MessageActions.kt` | after 2 (manifest). Parallel with 11 |
+| 12 | Links into the app; Copy message link | #1177, #999 | manifest, `LinkOpener.kt`, `AppModel.kt`, `MessageActions.kt` | done (with #1052) |
 | 13 | Share target; take a photo | #1178 | manifest, new picker sheet, attach sheet | after 12 (manifest) |
 | 14 | Mentions: load older, dismiss | #1180 | `InboxStore.kt`, `InboxScreen.kt` | after 11 (`InboxScreen`) |
 | 15 | Audio player | #1176 | kit `Attachment.kt`, `ChatScreen.kt` attachments | after 3 |

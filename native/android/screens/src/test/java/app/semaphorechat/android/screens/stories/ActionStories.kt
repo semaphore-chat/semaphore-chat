@@ -93,7 +93,8 @@ private fun Chat(
             header,
             chat,
             FORMAT,
-            ChatActions(),
+            // The app offers "Copy message link" on every sent message (#1177).
+            ChatActions(onCopyLink = {}),
             draft = TextFieldValue(draft, TextRange(draft.length)),
             composer = ComposerModel(mode = mode),
             initialActionsFor = actionsFor,

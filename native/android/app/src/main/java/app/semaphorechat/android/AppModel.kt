@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AppLink
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.MessageLink
@@ -59,6 +60,9 @@ interface LastCommunity {
 
 /** The notice a refused or ended session leaves on the sign-in screen. */
 const val SESSION_ENDED = "Your session ended. Sign in again."
+
+/** A link to a community or channel this account is not in (or that is gone). */
+const val LINK_NO_ACCESS = "You don't have access to that, or it no longer exists."
 
 /**
  * Tells the model when the device gets a network, for as long as the handle it returns is open.
@@ -164,6 +168,35 @@ class AppModel(
 
     /** A ring's notification (or its Answer) tapped before the session was signed in. */
     private var pendingCall: CallTap? = null
+
+    /**
+     * A link into the app (`semaphore://`, #1177) opened while signed out or before the restore
+     * finished: it opens once signed in. The newest replaces an older one; a sign-out drops it.
+     */
+    private var pendingAppLink: AppLink? = null
+
+    /**
+     * A link signed in to whose community the list hasn't confirmed yet (it hadn't loaded): decided
+     * by [onCommunities] once it has, so nothing is opened or remembered for a community this
+     * account isn't in.
+     */
+    private var awaitingList: AppLink? = null
+
+    /**
+     * A `semaphore://reset-password` link opened with no server known yet (restoring, or on
+     * Connect): Forgot password opens with it once sign-in has a server ([toSignIn]). In memory
+     * only, used once, dropped when signed in.
+     */
+    private var pendingReset: String? = null
+
+    private val linkNoticeState = MutableStateFlow<String?>(null)
+
+    /** Why a link opened nothing ([LINK_NO_ACCESS]): shown once, then [linkNoticeShown]. */
+    val linkNotice: StateFlow<String?> = linkNoticeState
+
+    fun linkNoticeShown() {
+        linkNoticeState.value = null
+    }
 
     private val answerState = MutableStateFlow<AnswerRequest?>(null)
 
@@ -388,6 +421,8 @@ class AppModel(
         )
         navigator.reset(Route.Connect)
         navigator.push(Route.SignIn)
+        // A reset link that came before any server was known: Forgot password, with it, now.
+        synchronized(linkLock) { pendingReset.also { pendingReset = null } }?.let { auth.openResetFromLink(server, it) }
     }
 
     // ----- sign in -------------------------------------------------------------------------
@@ -462,6 +497,7 @@ class AppModel(
                 server?.let(onSignedIn)
                 var call: CallTap? = null
                 var invite: String? = null
+                var appLink: AppLink? = null
                 val tapped = synchronized(linkLock) {
                     wasSignedIn = true
                     call = pendingCall
@@ -469,9 +505,13 @@ class AppModel(
                     // One that came during the steps above.
                     invite = pendingInvite
                     pendingInvite = null
+                    appLink = pendingAppLink
+                    pendingAppLink = null
+                    pendingReset = null
                     pendingLink.also { pendingLink = null }
                 }
                 tapped?.let { go(it.link, it.parentMessageId) }
+                appLink?.let(::goApp)
                 call?.let(::goCall)
                 invite?.takeIf { it != registeredWith }?.let(store.communityAdd::openInvite)
                 // A ring a push posted with no session to hand it to: core rings it now, if it is
@@ -488,6 +528,9 @@ class AppModel(
                     wasSignedIn = false
                     pendingLink = null
                     pendingCall = null
+                    pendingAppLink = null
+                    awaitingList = null
+                    pendingReset = null
                 }
                 answerState.value = null
                 val url = server
@@ -519,6 +562,8 @@ class AppModel(
             val pick = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
             navigator.reset(Route.Community(pick?.id))
         }
+        // A link that waited for this list: opened now, or the no-access notice.
+        synchronized(linkLock) { awaitingList.also { awaitingList = null } }?.let(::goApp)
     }
 
     // ----- the Lounge ----------------------------------------------------------------------
@@ -790,11 +835,34 @@ class AppModel(
     /** A conversation's composer, with its unsent draft. */
     fun dmComposer(id: String): ComposerStore = store.dmComposer(id)
 
-    /** A tapped #channel mention: opens it when it is a text channel of the community shown. */
+    /**
+     * A tapped #channel mention: opens it when it is a text channel of the community shown, or,
+     * where no community is shown (a DM, #999), of any community loaded here, over its home.
+     */
     fun openMentionedChannel(channelId: String) {
-        val community = navigator.community ?: return
-        val channels = (store.watch(community).value as? Load.Ready)?.value ?: return
-        if (channels.text.any { it.id == channelId }) openChannel(channelId)
+        val shown = navigator.community
+        if (shown != null) {
+            val channels = (store.watch(shown).value as? Load.Ready)?.value ?: return
+            if (channels.text.any { it.id == channelId }) openChannel(channelId)
+            return
+        }
+        val owner = communityOfTextChannel(channelId) ?: return
+        openChannelOver(owner, channelId)
+    }
+
+    /** The loaded community whose text channels include [channelId], if one does. */
+    private fun communityOfTextChannel(channelId: String): String? {
+        val communities = (store.communities.value as? Load.Ready)?.value ?: return null
+        return communities.firstOrNull { community ->
+            (store.watch(community.id).value as? Load.Ready)?.value?.text?.any { it.id == channelId } == true
+        }?.id
+    }
+
+    /** [channelId] over its community's home, as a notification opens it: Back goes home. */
+    private fun openChannelOver(communityId: String, channelId: String) {
+        navigator.reset(Route.Community(communityId))
+        server?.let { lastCommunity.set(it, communityId) }
+        navigator.push(Route.Channel(communityId, channelId))
     }
 
     /** Settings from the "All communities" sheet: the list, over the screen it was opened from. */
@@ -848,6 +916,132 @@ class AppModel(
     }
 
     /**
+     * A link into the app (#1177): a `semaphore://` link from another app, or a link tapped in a
+     * message. Says whether it was one: `false` leaves it to the browser (another server's link, or
+     * any web link while signed out). Nothing is done by a link alone: it opens a screen or a sheet,
+     * never a join, a send or a call. Signed out, it waits for the sign-in.
+     */
+    fun openAppLink(raw: String): Boolean {
+        val link = uniffi.semaphore.parseAppLink(server, raw) ?: return false
+        when (link) {
+            // #1165's path: the join sheet, now or after the sign-in, the code kept for Create an account.
+            is AppLink.Invite -> openInviteLink(raw)
+            // The signed-out reset screen, for the server chosen; nothing while signed in.
+            is AppLink.ResetPassword -> {
+                val server = synchronized(linkLock) {
+                    if (wasSignedIn) return true
+                    val known = signInState.value?.server
+                    if (known == null) pendingReset = raw
+                    known
+                }
+                server?.let { auth.openResetFromLink(it, raw) }
+            }
+            else -> {
+                val now = synchronized(linkLock) {
+                    if (!wasSignedIn) pendingAppLink = link
+                    wasSignedIn
+                }
+                if (now) goApp(link)
+            }
+        }
+        return true
+    }
+
+    /** Where a link goes, signed in. A place this account can't see says so and stays put. */
+    private fun goApp(link: AppLink) {
+        // Before the community list has loaded, a link into a community waits for it: whether
+        // this account is in it decides between opening it and saying it can't.
+        val community = when (link) {
+            is AppLink.Community -> link.communityId
+            is AppLink.Channel -> link.communityId
+            is AppLink.Message -> link.link.communityId
+            else -> null
+        }
+        if (community != null && knownCommunity(community) == null) {
+            synchronized(linkLock) { awaitingList = link }
+            // The list may have landed in between: its collector found nothing waiting then.
+            if (knownCommunity(community) != null) {
+                synchronized(linkLock) { awaitingList.also { awaitingList = null } }?.let(::goApp)
+            }
+            return
+        }
+        allOpenState.value = false
+        when (link) {
+            is AppLink.Community -> if (knownCommunity(link.communityId) != false) {
+                openCommunity(link.communityId)
+            } else {
+                linkNoticeState.value = LINK_NO_ACCESS
+            }
+            is AppLink.Channel -> openChannelLink(link.communityId, link.channelId, null, null)
+            AppLink.DmInbox -> openInbox()
+            is AppLink.Dm -> go(MessageLink(null, Conversation.DirectMessage(link.dmGroupId), null))
+            is AppLink.Message -> {
+                val target = link.link
+                when (val conversation = target.conversation) {
+                    is Conversation.Channel -> {
+                        val community = target.communityId ?: return
+                        openChannelLink(community, conversation.id, target.messageId, link.threadParentId)
+                    }
+                    is Conversation.DirectMessage -> {
+                        val thread = link.threadParentId
+                        when {
+                            thread != null -> openThreadInDm(conversation.id, thread, target.messageId)
+                            else -> {
+                                target.messageId?.let { dmChat(conversation.id).focus(it) }
+                                go(target)
+                            }
+                        }
+                    }
+                    // The web's links never name a thread as the conversation.
+                    is Conversation.Thread -> Unit
+                }
+            }
+            is AppLink.Invite, is AppLink.ResetPassword -> Unit
+        }
+    }
+
+    /** Whether [id] is one of this account's communities: null while the list hasn't loaded. */
+    private fun knownCommunity(id: String): Boolean? =
+        (store.communities.value as? Load.Ready)?.value?.any { it.id == id }
+
+    /**
+     * A channel link, at [messageId] and in the thread [threadParentId] when it names them. A
+     * community or channel this account can't see opens nothing and says so; a voice channel
+     * opens its community, where its room is one tap from Join (a link never joins a call).
+     * Before the lists have loaded, it opens as asked: the chat reports what can't load.
+     */
+    private fun openChannelLink(communityId: String, channelId: String, messageId: String?, threadParentId: String?) {
+        if (knownCommunity(communityId) == false) {
+            linkNoticeState.value = LINK_NO_ACCESS
+            return
+        }
+        val channels = (store.watch(communityId).value as? Load.Ready)?.value
+        if (channels != null && channels.text.none { it.id == channelId }) {
+            if (channels.voice.none { it.id == channelId }) linkNoticeState.value = LINK_NO_ACCESS
+            openCommunity(communityId)
+            return
+        }
+        if (threadParentId != null) {
+            openThread(communityId, channelId, threadParentId, messageId)
+            return
+        }
+        messageId?.let { chat(channelId, communityId).focus(it) }
+        openChannelOver(communityId, channelId)
+    }
+
+    /** "Copy link" on a message: the web's link to it, or to its thread for [threadParentId]. */
+    fun messageLink(conversation: Conversation, communityId: String?, messageId: String, threadParentId: String? = null): String? {
+        val server = server ?: return null
+        return uniffi.semaphore.messageLinkUrl(server, communityId, conversation, messageId, threadParentId)
+    }
+
+    /** "Copy link" on a channel: the web's link to it. */
+    fun channelLink(communityId: String, channelId: String): String? {
+        val server = server ?: return null
+        return uniffi.semaphore.channelLinkUrl(server, communityId, channelId)
+    }
+
+    /**
      * A tapped notification: its channel, over its community's home (Back goes there). A DM opens
      * its conversation over the inbox; a thread reply opens its thread ([parentMessageId]). A tap
      * that started the app waits for the restore it started — and only that one: signed out, or on
@@ -855,7 +1049,10 @@ class AppModel(
      */
     fun openLink(link: MessageLink, parentMessageId: String? = null) {
         val now = synchronized(linkLock) {
-            if (!wasSignedIn && startState.value is StartState.Restoring) pendingLink = PendingTap(link, parentMessageId)
+            // Restoring, or signed in with the Lounge on its way (onSession hasn't marked it yet,
+            // #1052): kept, and opened by onSession's hand-over.
+            val signingIn = startState.value is StartState.Restoring || store.session.value is SessionState.SignedIn
+            if (!wasSignedIn && signingIn) pendingLink = PendingTap(link, parentMessageId)
             wasSignedIn
         }
         if (now) go(link, parentMessageId)
