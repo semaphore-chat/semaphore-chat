@@ -10,12 +10,14 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.DmDetailsModel
 import app.semaphorechat.android.screens.DmMember
 import app.semaphorechat.android.screens.LeavePhase
+import app.semaphorechat.android.screens.MessagePhase
 import app.semaphorechat.android.screens.PeoplePickerModel
 import app.semaphorechat.android.screens.PeopleText
 import app.semaphorechat.android.screens.PickPerson
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.SearchStatus
 import app.semaphorechat.android.screens.dmName
+import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -197,6 +199,32 @@ class LeaveStore(private val directory: PeopleDirectory, private val scope: Coro
             }
             state.value = LeavePhase.Idle
             onLeft()
+        }
+    }
+}
+
+/**
+ * A profile's Message: opens the 1:1 with that person, made first when there is none (the server
+ * hands back the one that exists). Busy while it runs; a failure says so on the sheet.
+ */
+class MessagePersonStore(private val directory: PeopleDirectory, private val scope: CoroutineScope) {
+    private val state = MutableStateFlow<MessagePhase>(MessagePhase.Idle)
+
+    val phase: StateFlow<MessagePhase> = state
+
+    /** [onOpen] gets the conversation's id once the server has answered. */
+    fun message(userId: String, onOpen: (String) -> Unit) {
+        if (state.value is MessagePhase.Working) return
+        state.value = MessagePhase.Working
+        scope.launch {
+            val id = try {
+                directory.createDm(listOf(userId))
+            } catch (error: CoreException) {
+                state.value = MessagePhase.Failed(errorText("", error.message.orEmpty()))
+                return@launch
+            }
+            state.value = MessagePhase.Idle
+            onOpen(id)
         }
     }
 }

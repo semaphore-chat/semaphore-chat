@@ -3,6 +3,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.LeavePhase
+import app.semaphorechat.android.screens.MessagePhase
 import app.semaphorechat.android.screens.PeopleText
 import app.semaphorechat.android.screens.PickPerson
 import app.semaphorechat.android.screens.PickerMode
@@ -397,5 +398,38 @@ class PeopleStoreTest {
         )
         val details = dmDetails(row, user("u-me", "me", "Alex").copy(avatarFileId = "f-me"))
         assertEquals(listOf("f-sam", null, "f-me"), details.members.map { it.avatarFileId })
+    }
+
+    @Test
+    fun messageOpensTheOneToOneOnceTheServerAnswers() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred(); createdId = "dm-ann" }
+        val store = MessagePersonStore(directory, this)
+        val opened = mutableListOf<String>()
+        store.message("u-ann") { opened += it }
+        runCurrent()
+        assertEquals(MessagePhase.Working, store.phase.value)
+        // A second press while it runs asks nothing more.
+        store.message("u-ann") { opened += it }
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("u-ann")), directory.created)
+        assertEquals(listOf("dm-ann"), opened)
+        assertEquals(MessagePhase.Idle, store.phase.value)
+    }
+
+    @Test
+    fun aFailedMessageSaysWhyAndTheButtonTriesAgain() = runTest {
+        val directory = FakeDirectory().apply { createFails = true }
+        val store = MessagePersonStore(directory, this)
+        val opened = mutableListOf<String>()
+        store.message("u-ann") { opened += it }
+        advanceUntilIdle()
+        assertTrue(store.phase.value is MessagePhase.Failed)
+        assertTrue(opened.isEmpty())
+        directory.createFails = false
+        store.message("u-ann") { opened += it }
+        advanceUntilIdle()
+        assertEquals(listOf("dm-new"), opened)
+        assertEquals(MessagePhase.Idle, store.phase.value)
     }
 }

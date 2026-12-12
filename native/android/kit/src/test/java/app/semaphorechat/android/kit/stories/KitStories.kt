@@ -28,6 +28,7 @@ import app.semaphorechat.android.kit.Dock
 import app.semaphorechat.android.kit.DockDivider
 import app.semaphorechat.android.kit.DockItem
 import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.ProfileCover
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
@@ -503,6 +504,23 @@ val KIT_STORIES: List<Story> = listOf(
             ListRow("Lumen Studio", secondary = "1 mention", selected = true)
             ListRow("Trailheads", secondary = "New messages", unread = true)
             ListRow("Synth Club", secondary = "Quiet")
+        }
+    },
+    Story("kit-profile-cover") {
+        Page {
+            Section("Banner and avatar pictures, online") {
+                WithImages {
+                    ProfileCover("Priya Raman", colour = personColour("u-priya"), avatarFileId = "avatar-warm-priya", bannerFileId = "img-banner", presence = Presence.Online)
+                }
+            }
+            Section("No banner: their colour; offline") {
+                ProfileCover("Sam Lee", colour = personColour("u-sam"), presence = Presence.Offline)
+            }
+            Section("No colour: the neutral fill; banner loading, picture broken") {
+                WithImages {
+                    ProfileCover("Noor", avatarFileId = "broken-noor", bannerFileId = "slow-banner")
+                }
+            }
         }
     },
 )

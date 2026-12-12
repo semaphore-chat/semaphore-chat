@@ -377,6 +377,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     var composing by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
     var membersOpen by rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    // A person's profile (their user id), over the screen or over the members or details sheet it
+    // was opened from, which shows again when it closes.
+    var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    val openProfile: (String) -> Unit = { profileUser = it }
 
     Box {
         val route = stack.last()
@@ -552,6 +556,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.id) { model.dmComposer(route.id) },
                         header,
                         onOpenDetails = { dmSheet = DmSheet.Details },
+                        onOpenProfile = openProfile,
                         call = callActions,
                         onOpenThread = { message -> message.id?.let { model.openThreadInDm(route.id, it) } },
                     )
@@ -585,6 +590,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
                         ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true),
                         onOpenMembers = { membersOpen = true },
+                        onOpenProfile = openProfile,
                         onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
                     )
                 }
@@ -620,6 +626,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.parentMessageId, communityId, channelId) { model.threadComposer(route.parentMessageId, communityId, channelId) },
                         ChatHeaderModel(channelName),
                         thread = ThreadScreenConfig(parent, channelName, backLabel),
+                        onOpenProfile = openProfile,
                     )
                 }
             }
@@ -722,14 +729,34 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     )
     // After the sheets above and the screens: over everything the conversation or the inbox draws.
     NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
-    if (sheetRoute is Route.Dm) DmSheetsHost(model, sheetRoute.id, dmSheet) { dmSheet = it }
+    val profileShown = profileUser
+    if (sheetRoute is Route.Dm && profileShown == null) {
+        DmSheetsHost(model, sheetRoute.id, dmSheet, onSheet = { dmSheet = it }, onOpenPerson = openProfile)
+    }
     // A community's members, over its home or one of its channels.
     val membersCommunity = when (sheetRoute) {
         is Route.Community -> sheetRoute.id
         is Route.Channel -> sheetRoute.communityId
         else -> null
     }
-    if (membersOpen && membersCommunity != null) MembersSheetHost(model, membersCommunity) { membersOpen = false }
+    if (membersOpen && membersCommunity != null && profileShown == null) {
+        MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }
+    }
+    if (profileShown != null) {
+        val profileCommunity = membersCommunity ?: (sheetRoute as? Route.Thread)?.communityId
+        val profileDm = (sheetRoute as? Route.Dm)?.id ?: (sheetRoute as? Route.Thread)?.dmId
+        val dms by model.store.inbox.dms.collectOnMain()
+        // A 1:1's presence is the other person's: only theirs, never a group's.
+        val dmOnline = profileDm?.let { dms[it] }?.takeIf { row -> !row.isGroup && row.members.any { it.id == profileShown } }?.online
+        ProfileSheetHost(
+            model,
+            profileShown,
+            communityId = profileCommunity,
+            dmOnline = dmOnline,
+            format = rememberChatFormat(context),
+            onClose = { profileUser = null },
+        )
+    }
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
     SignOutHost(model)
 }
@@ -879,6 +906,7 @@ private fun ConversationChat(
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
     onOpenMembers: () -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
     thread: ThreadScreenConfig? = null,
@@ -940,6 +968,7 @@ private fun ConversationChat(
     val format = rememberChatFormat(context)
     val openDetails by rememberUpdatedState(onOpenDetails)
     val openMembers by rememberUpdatedState(onOpenMembers)
+    val openProfile by rememberUpdatedState(onOpenProfile)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
     val actions = remember(chat) {
@@ -956,6 +985,7 @@ private fun ConversationChat(
             onSeenNewest = chat::markSeen,
             onOpenLink = { links.open(it) },
             onOpenChannel = model::openMentionedChannel,
+            onOpenProfile = { openProfile(it) },
             onDraftChange = composer::onDraftChange,
             onDraftShown = composer::fieldShows,
             onSend = composer::send,
