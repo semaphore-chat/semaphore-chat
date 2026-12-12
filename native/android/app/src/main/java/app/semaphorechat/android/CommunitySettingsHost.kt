@@ -75,7 +75,7 @@ fun InviteSheetHost(store: CommunityAdminStore, community: String) {
 
 /**
  * Route.CommunitySettings: the list, or a section's page. A page the user can no longer open
- * leaves the stack; with no section left, or the community gone, the settings close.
+ * leaves the stack; with no section left the settings close (a community gone: AppModel's).
  */
 @Composable
 fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
@@ -85,9 +85,10 @@ fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
     val community = (communities as? Load.Ready)?.value?.firstOrNull { it.id == route.communityId }
     val name = community?.name.orEmpty()
     val sections = state.rights?.sections()
-    LaunchedEffect(communities, sections, route) {
+    // A community that goes away is AppModel.onCommunities' to leave (a Ready list without it,
+    // which takes these pages with it), not this screen's: a frame without the row closes nothing.
+    LaunchedEffect(sections, route) {
         when {
-            communities is Load.Ready && community == null -> model.navigator.closeCommunitySettings(route.communityId)
             sections == null -> Unit
             sections.isEmpty() -> model.navigator.closeCommunitySettings(route.communityId)
             route.section != null && route.section !in sections ->

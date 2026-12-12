@@ -569,8 +569,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 // Read when the question opens: a call there is ended by leaving.
                 val inCall = route.id?.let { id -> remember(id, leavePhase.open) { model.inCallIn(id) } } ?: false
                 // The menu's Invite people and Community settings, by the user's rights here.
-                // Keyed on the route, not on the community's row: a list re-read that drops the
-                // row for a frame must not drop an open Invite people with it.
+                // Keyed on the route, not on the community's row: the row is missing while the
+                // list isn't Ready, and that must not drop an open Invite people with it.
                 val admin = route.id?.let { rememberCommunityAdmin(model, it) }
                 val adminState = admin?.let { store -> store.model.collectOnMain().value }
                 val menuActions = remember(admin, home?.community?.name) {

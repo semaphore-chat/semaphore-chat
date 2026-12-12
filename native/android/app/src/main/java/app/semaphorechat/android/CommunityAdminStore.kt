@@ -16,7 +16,7 @@ import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.reusableInvite
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +86,8 @@ data class CommunityAdminState(
     val sheet: InviteSheetModel? = null,
     val deleting: String? = null,
     val deleteError: String? = null,
+    /** Which opening of Invite people [sheet] is: a link made for an earlier one never lands here. */
+    internal val sheetOpen: Long = 0,
 )
 
 /**
@@ -125,30 +127,41 @@ class CommunityAdminStore(
 
     /** Opens Invite people: the newest good default link once the list is known, else a new one. */
     fun openSheet(community: String) {
-        state.update { it.copy(sheet = InviteSheetModel(community)) }
+        val open = opens.incrementAndGet()
+        state.update { it.copy(sheet = InviteSheetModel(community), sheetOpen = open) }
         decideSheet()
     }
 
-    fun closeSheet() = state.update { it.copy(sheet = null) }
+    fun closeSheet() = state.update { it.copy(sheet = null, sheetOpen = 0) }
 
     fun setOptions(options: InviteOptions) = state.update { it.copy(sheet = it.sheet?.copy(options = options, error = null)) }
 
     /** Try again after the first link failed. */
     fun retrySheet() {
         state.update { it.copy(sheet = it.sheet?.copy(link = InviteLinkState.Making, error = null)) }
-        create(state.value.sheet?.options ?: InviteOptions(), replacing = false)
+        val current = state.value
+        val sheet = current.sheet ?: return
+        deciding.set(current.sheetOpen)
+        create(current.sheetOpen, sheet.options, replacing = false)
     }
 
     /** "Create new link": a link with the changed options; the shown one stays until it lands. */
     fun createNew() {
-        val sheet = state.value.sheet ?: return
+        val current = state.value
+        val sheet = current.sheet ?: return
         if (sheet.making) return
         state.update { it.copy(sheet = it.sheet?.copy(making = true, error = null)) }
-        create(sheet.options, replacing = true)
+        create(current.sheetOpen, sheet.options, replacing = true)
     }
 
-    /** A link is being found or made for the sheet: [read] on another thread doesn't start a second. */
-    private val deciding = AtomicBoolean(false)
+    /** Numbers each opening of Invite people. */
+    private val opens = AtomicLong(0)
+
+    /**
+     * The opening whose first link is being found or made (0: none): [read] on another thread
+     * doesn't start a second for it, and a reopened sheet starts its own.
+     */
+    private val deciding = AtomicLong(0)
 
     private fun decideSheet() {
         val current = state.value
@@ -157,18 +170,19 @@ class CommunityAdminStore(
         val invites = current.invites
         // The list read is the server's own: wait for it (or its failure, then just make one).
         if (current.rights?.createInvite == true && invites is Load.Loading) return
-        if (!deciding.compareAndSet(false, true)) return
+        val open = current.sheetOpen
+        val before = deciding.get()
+        if (before == open || !deciding.compareAndSet(before, open)) return
         val reuse = (invites as? Load.Ready)?.value?.let { reusableInvite(it, backend.now()) }
         if (reuse != null) {
-            state.update { it.copy(sheet = it.sheet?.copy(link = InviteLinkState.Ready(reuse.code, backend.inviteLink(reuse.code), InviteOptions()))) }
-            deciding.set(false)
+            publish(open, InviteLinkState.Ready(reuse.code, backend.inviteLink(reuse.code), InviteOptions()), replacing = false)
         } else {
-            create(InviteOptions(), replacing = false)
+            create(open, InviteOptions(), replacing = false)
         }
     }
 
-    private fun create(options: InviteOptions, replacing: Boolean) {
-        deciding.set(true)
+    /** Makes a link for opening [open]; the result lands only if that opening is still the sheet. */
+    private fun create(open: Long, options: InviteOptions, replacing: Boolean) {
         val draft = InviteDraft(maxUses = options.maxUses.count?.toUInt(), validUntilMs = options.validUntil(backend.now()))
         scope.launch {
             val outcome = try {
@@ -177,18 +191,24 @@ class CommunityAdminStore(
             } catch (failure: CoreException) {
                 InviteLinkState.Failed(failureText(failure, InviteText.CREATE_FAILED))
             }
-            deciding.set(false)
-            state.update { current ->
-                val sheet = current.sheet ?: return@update current
-                val next = when {
-                    outcome is InviteLinkState.Ready -> sheet.copy(link = outcome, making = false, error = null)
-                    // A new link failed: the shown one still works.
-                    replacing -> sheet.copy(making = false, error = (outcome as InviteLinkState.Failed).message)
-                    else -> sheet.copy(link = outcome, making = false)
-                }
-                current.copy(sheet = next)
-            }
+            publish(open, outcome, replacing)
         }
+    }
+
+    /** [outcome] into opening [open]'s sheet (dropped if it was closed or reopened), then frees it. */
+    private fun publish(open: Long, outcome: InviteLinkState, replacing: Boolean) {
+        state.update { current ->
+            val sheet = current.sheet?.takeIf { current.sheetOpen == open } ?: return@update current
+            val next = when {
+                outcome is InviteLinkState.Ready -> sheet.copy(link = outcome, making = false, error = null)
+                // A new link failed: the shown one still works.
+                replacing -> sheet.copy(making = false, error = (outcome as InviteLinkState.Failed).message)
+                else -> sheet.copy(link = outcome, making = false)
+            }
+            current.copy(sheet = next)
+        }
+        // Only after the link is in: a read between the two would find Making and start another.
+        deciding.compareAndSet(open, 0)
     }
 
     // ----- delete --------------------------------------------------------------------------------

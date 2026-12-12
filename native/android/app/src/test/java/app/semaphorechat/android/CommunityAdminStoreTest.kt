@@ -10,6 +10,7 @@ import app.semaphorechat.android.screens.InviteOptions
 import app.semaphorechat.android.screens.Load
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -34,6 +35,8 @@ class CommunityAdminStoreTest {
         val created = mutableListOf<InviteDraft>()
         var createFails = false
         var createGate: CompletableDeferred<Unit>? = null
+        /** While set, each create waits for its own answer here: true fails it. */
+        var answers: MutableList<CompletableDeferred<Boolean>>? = null
         val deleted = mutableListOf<String>()
         var deleteFails = false
 
@@ -44,7 +47,8 @@ class CommunityAdminStoreTest {
         }
         override suspend fun createInvite(communityId: String, draft: InviteDraft): String {
             createGate?.await()
-            if (createFails) throw CoreException.Failed("FORBIDDEN (403): Missing permissions")
+            val fails = answers?.let { CompletableDeferred<Boolean>().also(it::add).await() } ?: false
+            if (createFails || fails) throw CoreException.Failed("FORBIDDEN (403): Missing permissions")
             created += draft
             return "new${created.size}"
         }
@@ -185,6 +189,62 @@ class CommunityAdminStoreTest {
         core.createGate!!.complete(Unit)
         advanceUntilIdle()
         assertNull(store.model.value.sheet)
+    }
+
+    /** A link shown, then Create new link left on its way, the sheet closed and opened again. */
+    private fun TestScope.reopenedWhileANewLinkIsOnItsWay(core: FakeBackend): CommunityAdminStore {
+        val store = CommunityAdminStore("c1", core, this)
+        store.read()
+        store.openSheet("Lumen")
+        advanceUntilIdle()
+        store.setOptions(InviteOptions(maxUses = InviteMaxUses.NoLimit))
+        core.answers = mutableListOf()
+        store.createNew()
+        runCurrent()
+        store.closeSheet()
+        store.openSheet("Lumen")
+        runCurrent()
+        // The reopened sheet asked for its own link; the old request doesn't hold it up.
+        assertEquals(2, core.answers!!.size)
+        assertEquals(InviteLinkState.Making, store.model.value.sheet?.link)
+        return store
+    }
+
+    @Test
+    fun aReopenedSheetIgnoresTheOldRequestsFailure() = runTest {
+        val core = FakeBackend()
+        val store = reopenedWhileANewLinkIsOnItsWay(core)
+        core.answers!![0].complete(true)
+        runCurrent()
+        assertEquals(InviteLinkState.Making, store.model.value.sheet?.link)
+        assertNull(store.model.value.sheet?.error)
+        core.answers!![1].complete(false)
+        advanceUntilIdle()
+        val ready = store.model.value.sheet?.link as InviteLinkState.Ready
+        assertEquals(InviteOptions(), ready.options)
+        assertTrue(!store.model.value.sheet!!.making)
+        assertTrue(!store.model.value.sheet!!.changed)
+    }
+
+    @Test
+    fun aReopenedSheetIgnoresTheOldRequestsLink() = runTest {
+        val core = FakeBackend()
+        val store = reopenedWhileANewLinkIsOnItsWay(core)
+        core.answers!![0].complete(false)
+        runCurrent()
+        // The old request's no-limit link doesn't land in the reopened sheet.
+        assertEquals(InviteLinkState.Making, store.model.value.sheet?.link)
+        assertEquals(InviteDraft(null, now + 7 * day), core.created.last())
+        core.answers!![1].complete(false)
+        advanceUntilIdle()
+        val ready = store.model.value.sheet?.link as InviteLinkState.Ready
+        assertEquals("new3", ready.code)
+        assertEquals(InviteOptions(), ready.options)
+        assertEquals(InviteDraft(10u, now + 7 * day), core.created.last())
+        // A burst after it lands makes nothing more.
+        store.read()
+        advanceUntilIdle()
+        assertEquals(3, core.created.size)
     }
 
     @Test

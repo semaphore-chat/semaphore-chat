@@ -196,6 +196,8 @@ class Navigator(
             is Route.Thread -> route.communityId
             // A channel's search is its community's; a DM's is none.
             is Route.Search -> route.communityId
+            // Its settings too: a community that goes away takes them with it (AppModel.onCommunities).
+            is Route.CommunitySettings -> route.communityId
             else -> null
         }
 }

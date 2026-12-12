@@ -197,4 +197,20 @@ class NavigatorTest {
         navigator.reset(Route.Connect)
         assertEquals(listOf<Route>(Route.Connect), navigator.stack.value)
     }
+
+    @Test
+    fun communitySettingsAreTheirCommunitysAndCloseToItsHome() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Invites)
+        assertEquals("a community's settings are that community's", "c1", navigator.community)
+        navigator.closeCommunitySettings("c1", CommunitySection.Invites)
+        assertEquals(Route.CommunitySettings("c1"), navigator.top)
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1")), navigator.stack.value)
+        // Closed with nothing under them: the community's home.
+        navigator.reset(Route.CommunitySettings("c2"))
+        navigator.closeCommunitySettings("c2")
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+    }
 }
