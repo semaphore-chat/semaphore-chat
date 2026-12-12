@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.ChannelLevelModel
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,8 @@ class CoreChannelMenu(private val core: SemaphoreCoreInterface) : ChannelMenuBac
 /** What the sheet's store holds: the level (null while it loads) and the two requests' state. */
 data class ChannelMenuState(
     val level: ChannelLevelModel? = null,
+    /** The level couldn't be loaded (core's retry, then a refresh, reads it again). */
+    val levelLoadFailed: Boolean = false,
     val levelFailed: Boolean = false,
     val markingRead: Boolean = false,
     val markFailed: Boolean = false,
@@ -79,12 +82,12 @@ class ChannelMenuStore(
     /** Reads the level now (and asks core to load it, the first time). */
     fun read() {
         val view = backend.level(channelId)
+        // A failed load is said, not guessed: without a load, core's level is the default's.
         val level = when (view.state) {
-            LoadState.Loading -> null
-            // Ready, or failed: core's best knowledge (its default when it never loaded).
-            else -> ChannelLevelModel(view.level?.let(::channelLevel), channelLevel(backend.defaultLevel()))
+            LoadState.Ready -> ChannelLevelModel(view.level?.let(::channelLevel), channelLevel(backend.defaultLevel()))
+            else -> null
         }
-        state.update { it.copy(level = level) }
+        state.update { it.copy(level = level, levelLoadFailed = view.state is LoadState.Failed) }
     }
 
     /** Core's burst named [views] ([requested]: a refresh asks for everything). */
@@ -93,14 +96,21 @@ class ChannelMenuStore(
         if (requested || mine || ViewKey.NotificationSettings in views) read()
     }
 
-    /** A level for the channel, or null: follow the default. */
+    /** Numbers the level changes: only the newest one's refusal is reported. */
+    private val changes = AtomicLong()
+
+    /**
+     * A level for the channel, or null: follow the default. Picks can overlap; core keeps the
+     * newest, and a refusal of an older one (already replaced) says nothing.
+     */
     fun setLevel(level: ChannelLevel?) {
+        val change = changes.incrementAndGet()
         state.update { it.copy(levelFailed = false) }
         scope.launch {
             try {
                 backend.setLevel(channelId, level?.let(::notifyLevel))
             } catch (_: CoreException) {
-                state.update { it.copy(levelFailed = true) }
+                if (changes.get() == change) state.update { it.copy(levelFailed = true) }
             }
             read()
         }

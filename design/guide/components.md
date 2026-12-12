@@ -2439,6 +2439,7 @@ a request.
 |`top`|content|none|Content fixed under the title, above the scrolling body, such as a heading and a search field that filters the body. It never scrolls out of view. Web kit only so far.|
 |`size`|`md`, `lg`|`md`|The width. `md` is 560 pixels and `lg` is 800.|
 |`opener`|element|what had focus|Where focus returns when it closes. For a sheet opened from a layer that closes at the same moment (a "See reactions" row in another sheet), so focus does not return into the gone layer. Web kit only so far.|
+|`onBack`|a function|none|The sheet is on a second page (the channel sheet's Notifications levels): a Back arrow (`ArrowLeft`, "Back") before the title, and the system Back, return to the first page. Close and a press on the dimmed page still close the whole sheet. Android kit only so far.|
 
 When there are no `actions`, focus starts on the Close button (the panel is not
 a control). With actions, focus lands on the sheet itself, so Close is the first

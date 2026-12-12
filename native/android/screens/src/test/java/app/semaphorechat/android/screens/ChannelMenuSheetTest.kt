@@ -135,6 +135,48 @@ class ChannelMenuSheetTest {
     }
 
     @Test
+    fun onTheLevelsPageCloseClosesAndTheBackArrowReturns() {
+        var closed = 0
+        sheet(ChannelMenuModel("general", level = default), onClose = { closed++ })
+        rule.onNodeWithText("Notifications").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Mark as read").assertExists()
+        assertEquals(0, closed)
+        rule.onNodeWithText("Notifications").performClick()
+        rule.onNodeWithContentDescription("Close").performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aFailedLoadSaysSoWithTryAgainNotADefault() {
+        var retried = 0
+        sheet(ChannelMenuModel("general", level = null, levelLoadFailed = true), ChannelMenuActions(onRetryLevel = { retried++ }))
+        rule.onNodeWithText(ChannelMenuText.LOAD_FAILED).assertExists()
+        rule.onNodeWithText("(default)", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(ChannelMenuText.TRY_AGAIN).performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun theLevelsPageSaysAFailedLoadWithTryAgain() {
+        var retried = 0
+        themed {
+            ChannelMenuSheet(
+                open = true,
+                model = ChannelMenuModel("general", level = null, levelLoadFailed = true),
+                levelsOpen = true,
+                onLevelsOpenChange = {},
+                actions = ChannelMenuActions(onRetryLevel = { retried++ }),
+                onClose = {},
+            )
+        }
+        rule.onNodeWithText(ChannelMenuText.LOAD_FAILED_LONG).assertExists()
+        rule.onNodeWithText("Default", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(ChannelMenuText.TRY_AGAIN).performClick()
+        assertEquals(1, retried)
+    }
+
+    @Test
     fun aRefusedLevelShowsUnderTheChoices() {
         sheet(ChannelMenuModel("general", level = default, levelFailed = true))
         rule.onNodeWithText("Notifications").performClick()

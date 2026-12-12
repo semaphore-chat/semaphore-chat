@@ -44,6 +44,8 @@ fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onC
             // The callback runs on the store's scope: hop to the UI before closing.
             onMarkRead = { store.markRead { ui.launch(UiDispatcher) { close() } } },
             onSetLevel = store::setLevel,
+            // Core retries what failed; the refresh after it reads the level again.
+            onRetryLevel = model.store::retry,
             onDismissError = store::dismissError,
         )
     }
@@ -53,6 +55,7 @@ fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onC
             name = channel?.name.orEmpty(),
             unread = channel != null && (channel.unread || channel.mentions > 0),
             level = state.level,
+            levelLoadFailed = state.levelLoadFailed,
             levelFailed = state.levelFailed,
             markingRead = state.markingRead,
             markFailed = state.markFailed,

@@ -55,5 +55,7 @@ val CHANNEL_MENU_STORIES: List<Story> = listOf(
     },
     Story("screen-channel-menu-levels") { Menu(READY, levels = true) },
     Story("screen-channel-menu-levels-own") { Menu(READY.copy(level = MUTED), levels = true) },
+    Story("screen-channel-menu-load-failed") { Menu(READY.copy(level = null, levelLoadFailed = true)) },
+    Story("screen-channel-menu-levels-load-failed") { Menu(READY.copy(level = null, levelLoadFailed = true), levels = true) },
     Story("screen-channel-menu-levels-failed") { Menu(READY.copy(levelFailed = true), levels = true) },
 )

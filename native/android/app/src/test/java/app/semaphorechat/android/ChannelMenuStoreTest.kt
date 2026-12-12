@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ChannelNotifyLevelView
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.ErrorView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.ViewKey
@@ -30,6 +31,8 @@ class ChannelMenuStoreTest {
         var reads = 0
         val set = mutableListOf<NotifyLevel?>()
         var setFails = false
+        /** Levels whose change waits on a gate, and is then refused. */
+        val refusedAfter = HashMap<NotifyLevel?, CompletableDeferred<Unit>>()
         var markFails = false
         var gate: CompletableDeferred<Unit>? = null
         var marked = 0
@@ -41,6 +44,10 @@ class ChannelMenuStoreTest {
         override fun defaultLevel() = default
         override suspend fun setLevel(channelId: String, level: NotifyLevel?) {
             set += level
+            refusedAfter[level]?.let { gate ->
+                gate.await()
+                throw CoreException.Failed("FORBIDDEN (403): no")
+            }
             if (setFails) throw CoreException.Failed("FORBIDDEN (403): no")
             own = level
         }
@@ -111,6 +118,48 @@ class ChannelMenuStoreTest {
         assertFalse(store.model.value.levelFailed)
         advanceUntilIdle()
         assertEquals(ChannelLevel.All, store.model.value.level?.own)
+    }
+
+    @Test
+    fun anOlderRefusalAfterANewerPickSaysNothing() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val core = FakeBackend().apply { refusedAfter[NotifyLevel.MUTED] = gate }
+        val store = ChannelMenuStore("ch-1", core, this)
+        store.setLevel(ChannelLevel.Nothing)
+        runCurrent()
+        store.setLevel(ChannelLevel.All)
+        advanceUntilIdle()
+        assertEquals(ChannelLevel.All, store.model.value.level?.own)
+        // The older pick's refusal lands after the newer pick went through.
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(NotifyLevel.MUTED, NotifyLevel.ALL), core.set)
+        assertFalse(store.model.value.levelFailed)
+    }
+
+    @Test
+    fun theNewestRefusalIsReportedEvenAfterAnOlderSuccess() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val core = FakeBackend().apply { refusedAfter[NotifyLevel.ALL] = gate }
+        val store = ChannelMenuStore("ch-1", core, this)
+        store.setLevel(ChannelLevel.Nothing)
+        store.setLevel(ChannelLevel.All)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(store.model.value.levelFailed)
+    }
+
+    @Test
+    fun aFailedLoadIsSaidNotGuessedAndAReadAfterRetryClearsIt() = runTest {
+        val core = FakeBackend().apply { state = LoadState.Failed(ErrorView("CLIENT_UNREACHABLE", "x", true, null)) }
+        val store = ChannelMenuStore("ch-1", core, this)
+        store.read()
+        assertNull(store.model.value.level)
+        assertTrue(store.model.value.levelLoadFailed)
+        core.state = LoadState.Ready
+        store.refresh(emptySet(), requested = true)
+        assertFalse(store.model.value.levelLoadFailed)
+        assertEquals(ChannelLevelModel(null, ChannelLevel.Mentions), store.model.value.level)
     }
 
     @Test

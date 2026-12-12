@@ -17,7 +17,11 @@ import androidx.compose.ui.platform.testTag
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.ListRow
@@ -44,6 +48,8 @@ data class ChannelMenuModel(
     val unread: Boolean = false,
     /** The level; null while it loads (the Notifications row waits). */
     val level: ChannelLevelModel? = null,
+    /** The level couldn't be loaded: "Couldn't load" and Try again, in place of a guess. */
+    val levelLoadFailed: Boolean = false,
     /** The server refused the last level change (core has put the old one back). */
     val levelFailed: Boolean = false,
     /** Mark as read is on its way. */
@@ -59,6 +65,8 @@ class ChannelMenuActions(
     val onMarkRead: () -> Unit = {},
     /** A level for this channel, or null: follow the default. */
     val onSetLevel: (ChannelLevel?) -> Unit = {},
+    /** Try loading the level again after it failed. */
+    val onRetryLevel: () -> Unit = {},
     /** Close the error alert. */
     val onDismissError: () -> Unit = {},
     /** "Search messages" (#1171); null: no row. */
@@ -75,6 +83,9 @@ object ChannelMenuText {
     const val MARK_READ = "Mark as read"
     const val NOTIFICATIONS = "Notifications"
     const val LOADING = "Loading"
+    const val LOAD_FAILED = "Couldn't load"
+    const val LOAD_FAILED_LONG = "Couldn't load this channel's notification level."
+    const val TRY_AGAIN = "Try again"
     fun title(name: String) = "#$name"
     fun levelLine(level: ChannelLevelModel): String =
         if (level.own == null) "${level.effective.label} (default)" else level.effective.label
@@ -87,7 +98,7 @@ object ChannelMenuText {
 
 /**
  * The channel sheet: the actions, and with [levelsOpen] the notification levels as its second
- * page (Back there returns to the actions). A level applies at once and the page stays, as
+ * page (its Back arrow and the system Back return to the actions; Close closes the sheet). A level applies at once and the page stays, as
  * Discord's; a refusal shows under the choices. Mark as read closes the sheet once it is done
  * (the host's job), or says it failed.
  */
@@ -101,13 +112,18 @@ fun ChannelMenuSheet(
     onClose: () -> Unit,
 ) {
     val shown = open && model != null
-    val close = if (levelsOpen) ({ onLevelsOpenChange(false) }) else onClose
     val title = when {
         model == null -> ChannelMenuText.OPEN
         levelsOpen -> ChannelMenuText.NOTIFICATIONS
         else -> ChannelMenuText.title(model.name)
     }
-    Sheet(open = shown, onClose = close, title = title, modifier = Modifier.testTag(ChannelMenuText.SHEET_TAG)) {
+    Sheet(
+        open = shown,
+        onClose = onClose,
+        title = title,
+        modifier = Modifier.testTag(ChannelMenuText.SHEET_TAG),
+        onBack = if (levelsOpen) ({ onLevelsOpenChange(false) }) else null,
+    ) {
         if (model == null) return@Sheet
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -138,14 +154,25 @@ private fun Actions(model: ChannelMenuModel, actions: ChannelMenuActions, onOpen
             onClick = { if (model.unread && !model.markingRead) actions.onMarkRead() },
         )
         val level = model.level
+        val failed = model.levelLoadFailed && level == null
         ListRow(
             ChannelMenuText.NOTIFICATIONS,
-            secondary = level?.let(ChannelMenuText::levelLine) ?: ChannelMenuText.LOADING,
+            secondary = when {
+                level != null -> ChannelMenuText.levelLine(level)
+                failed -> ChannelMenuText.LOAD_FAILED
+                else -> ChannelMenuText.LOADING
+            },
             leading = { Icon(if (level?.effective == ChannelLevel.Nothing) Icons.BellOff else Icons.Bell, size = IconSize.Md) },
-            enabled = level != null,
-            busy = level == null,
+            trailing = if (failed) {
+                { Button(ChannelMenuText.TRY_AGAIN, onClick = actions.onRetryLevel, variant = ButtonVariant.Soft, size = ButtonSize.Sm) }
+            } else {
+                null
+            },
+            enabled = level != null || failed,
+            busy = level == null && !failed,
             chevron = level != null,
-            onClick = { if (level != null) onOpenLevels() },
+            // A button (disabled while it loads); after a failed load the row only says so, beside Try again.
+            onClick = if (failed) null else ({ if (level != null) onOpenLevels() }),
         )
     }
 }
@@ -153,6 +180,15 @@ private fun Actions(model: ChannelMenuModel, actions: ChannelMenuActions, onOpen
 @Composable
 private fun Levels(model: ChannelMenuModel, actions: ChannelMenuActions) {
     val level = model.level
+    if (level == null && model.levelLoadFailed) {
+        Alert(
+            AlertSeverity.Danger,
+            ChannelMenuText.LOAD_FAILED_LONG,
+            title = ChannelMenuText.LOAD_FAILED,
+            action = AlertAction(ChannelMenuText.TRY_AGAIN, actions.onRetryLevel),
+        )
+        return
+    }
     val options = buildList {
         add(RadioOption(ChannelMenuText.DEFAULT_VALUE, ChannelMenuText.defaultOption(level?.defaultLevel ?: ChannelLevel.Mentions)))
         ChannelLevel.entries.forEach { add(RadioOption(it.name, it.label)) }
