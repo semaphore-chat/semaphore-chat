@@ -125,11 +125,9 @@ fun FriendsScreen(model: FriendsModel, actions: FriendsActions) {
                     Box(Modifier.weight(1f)) { Text(FriendsText.TITLE, variant = TextVariant.Title, heading = true, truncate = true) }
                     IconButton(Icons.UserPlus, label = FriendsText.ADD_FRIEND, onClick = actions.onAddFriend, variant = IconButtonVariant.Soft)
                 }
-                val data = (model.data as? Load.Ready)?.value
                 Tabs(
                     tabs = FriendsTab.entries.map { tab ->
-                        val count = if (tab == FriendsTab.Pending) data?.incoming?.size?.takeIf { it > 0 } else null
-                        TabItem(tab.name, FriendsText.tab(tab), count = count)
+                        TabItem(tab.name, FriendsText.tab(tab))
                     },
                     value = model.tab.name,
                     onChange = { id -> actions.onTab(FriendsTab.valueOf(id)) },
