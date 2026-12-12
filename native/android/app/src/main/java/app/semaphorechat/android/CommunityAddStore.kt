@@ -20,7 +20,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -132,6 +134,22 @@ class CommunityAddStore(
     @Volatile
     var onOpenCommunity: (String) -> Unit = {}
 
+    private val noticeFlow = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /**
+     * A Create or Join that failed after its form left the screen (closed, or Back): its error,
+     * for the app's notice, never another form's.
+     */
+    val notices: SharedFlow<String> = noticeFlow
+
+    /** The newest Create and Join sent: an older one's result is dropped only once a newer one went. */
+    private var createSeq = 0L
+    private var joinSeq = 0L
+
+    /** An invite link that came while the sheet held work (a request, typed text): shown once it doesn't. */
+    @Volatile
+    private var queuedInvite: String? = null
+
     fun open(start: CommunityAddStart) {
         val canCreate = readCanCreate()
         sheet.value = when (start) {
@@ -142,17 +160,35 @@ class CommunityAddStore(
         }
     }
 
-    /** An invite link was opened: its check, with Join to press. Not joined by the link itself. */
+    /**
+     * An invite link was opened: its check, with Join to press. Not joined by the link itself, and
+     * never over a request in flight or a Create form with text: it waits for those.
+     */
     fun openInvite(code: String) {
-        sheet.value = check(CommunityAddState.Preview(code))
+        if (holdsWork(sheet.value)) {
+            queuedInvite = code
+            return
+        }
+        queuedInvite = null
+        showPreview(CommunityAddState.Preview(code))
     }
 
+    /** The sheet's close (its X, the scrim, Back at its root). A request in flight still lands. */
     fun close() {
         sheet.value = null
+        showQueued()
     }
 
-    /** Back inside the sheet: a form to the choice, a check to the field. */
+    /**
+     * Back inside the sheet: a form to the choice, a check to the field. While a request is in
+     * flight, Back closes the sheet instead (the gesture as the X), and the result still lands:
+     * it opens the community, or its error is a notice.
+     */
     fun back() {
+        if (holdsRequest(sheet.value)) {
+            close()
+            return
+        }
         sheet.update { state ->
             when (state) {
                 is CommunityAddState.Preview -> CommunityAddState.Join(state.input, canGoBack = state.joinCanGoBack)
@@ -161,6 +197,7 @@ class CommunityAddStore(
                 else -> state
             }
         }
+        showQueued()
     }
 
     fun chooseCreate() = sheet.update { if (it is CommunityAddState.Choose && it.canCreate) CommunityAddState.Create(canGoBack = true) else it }
@@ -191,7 +228,8 @@ class CommunityAddStore(
             sheet.value = form.copy(errors = errors, error = null)
             return
         }
-        sheet.value = form.copy(errors = emptyMap(), busy = true, error = null)
+        val request = ++createSeq
+        sheet.value = form.copy(errors = emptyMap(), busy = true, error = null, request = request)
         scope.launch {
             val result = try {
                 Result.success(backend.createCommunity(form.name.trim(), form.description.trim().ifEmpty { null }))
@@ -199,17 +237,21 @@ class CommunityAddStore(
                 Result.failure(failure)
             }
             onCollector {
-                val now = sheet.value as? CommunityAddState.Create ?: return@onCollector
+                // A newer Create replaced this one's form: its answer is that one's to give.
+                if (request != createSeq) return@onCollector
+                val own = (sheet.value as? CommunityAddState.Create)?.takeIf { it.request == request }
                 result.fold(
                     onSuccess = { id ->
                         attempted = false
-                        sheet.value = null
+                        if (own != null) sheet.value = null
                         onOpenCommunity(id)
                     },
                     onFailure = { failure ->
-                        sheet.value = now.copy(busy = false, error = failureText(failure as CoreException, CommunityAddText.CREATE_FAILED))
+                        val message = failureText(failure as CoreException, CommunityAddText.CREATE_FAILED)
+                        if (own != null) sheet.value = own.copy(busy = false, error = message) else noticeFlow.tryEmit("${CommunityAddText.CREATE_FAILED}: $message")
                     },
                 )
+                showQueued()
             }
         }
     }
@@ -221,10 +263,10 @@ class CommunityAddStore(
     /** Continue: the field read as a link or a code, then its check. */
     fun submitInvite() {
         val form = sheet.value as? CommunityAddState.Join ?: return
-        sheet.value = when (val link = rules.readInvite(form.input, server)) {
-            is InviteLink.Code -> check(CommunityAddState.Preview(link.code, input = form.input, joinCanGoBack = form.canGoBack))
-            is InviteLink.WrongServer -> form.copy(error = rules.wrongServer(link.link, link.server))
-            InviteLink.NoServer, InviteLink.NotALink -> form.copy(error = CommunityAddText.NOT_A_LINK)
+        when (val link = rules.readInvite(form.input, server)) {
+            is InviteLink.Code -> showPreview(CommunityAddState.Preview(link.code, input = form.input, joinCanGoBack = form.canGoBack))
+            is InviteLink.WrongServer -> sheet.value = form.copy(error = rules.wrongServer(link.link, link.server))
+            InviteLink.NoServer, InviteLink.NotALink -> sheet.value = form.copy(error = CommunityAddText.NOT_A_LINK)
         }
     }
 
@@ -232,13 +274,14 @@ class CommunityAddStore(
     fun retry() {
         val preview = sheet.value as? CommunityAddState.Preview ?: return
         backend.retryFailed()
-        sheet.value = check(preview.copy(check = InviteCheck.Loading))
+        showPreview(preview.copy(check = InviteCheck.Loading))
     }
 
     fun join() {
         val preview = sheet.value as? CommunityAddState.Preview ?: return
         if (preview.busy || preview.check !is InviteCheck.Ready || preview.outcome != null) return
-        sheet.value = preview.copy(busy = true, error = null)
+        val request = ++joinSeq
+        sheet.value = preview.copy(busy = true, error = null, request = request)
         scope.launch {
             val result = try {
                 Result.success(backend.acceptInvite(preview.code))
@@ -246,22 +289,25 @@ class CommunityAddStore(
                 Result.failure(failure)
             }
             onCollector {
-                val now = sheet.value as? CommunityAddState.Preview ?: return@onCollector
-                if (now.code != preview.code) return@onCollector
+                if (request != joinSeq) return@onCollector
+                val own = (sheet.value as? CommunityAddState.Preview)?.takeIf { it.request == request }
                 result.fold(
-                    onSuccess = { joined -> joined(now, joined) },
+                    onSuccess = { joined -> joined(own, joined) },
                     onFailure = { failure ->
-                        sheet.value = now.copy(busy = false, error = failureText(failure as CoreException, CommunityAddText.JOIN_FAILED))
+                        val message = failureText(failure as CoreException, CommunityAddText.JOIN_FAILED)
+                        if (own != null) sheet.value = own.copy(busy = false, error = message) else noticeFlow.tryEmit("${CommunityAddText.JOIN_FAILED}: $message")
                     },
                 )
+                showQueued()
             }
         }
     }
 
-    private fun joined(preview: CommunityAddState.Preview, result: InviteJoin) {
+    /** A join's answer: [own] is its check still on screen, or null when the sheet moved on. */
+    private fun joined(own: CommunityAddState.Preview?, result: InviteJoin) {
         val first = result.joined.firstOrNull()
         if (first != null) {
-            sheet.value = null
+            if (own != null) sheet.value = null
             onOpenCommunity(first.id)
             return
         }
@@ -273,13 +319,54 @@ class CommunityAddStore(
             refused != null -> JoinOutcome.Refused(CommunityAddText.refused(refused.name))
             else -> JoinOutcome.Refused(CommunityAddText.NOTHING_TO_JOIN)
         }
-        sheet.value = preview.copy(busy = false, outcome = outcome)
+        if (own != null) {
+            sheet.value = own.copy(busy = false, outcome = outcome)
+        } else {
+            noticeFlow.tryEmit(
+                when (outcome) {
+                    is JoinOutcome.AlreadyMember -> CommunityAddText.alreadyIn(outcome.name)
+                    is JoinOutcome.Refused -> outcome.message
+                },
+            )
+        }
     }
 
     /** "Open" on a community you're already in. */
     fun openCommunity(id: String) {
         sheet.value = null
         onOpenCommunity(id)
+        showQueued()
+    }
+
+    /** A request in flight, or a Create form with text: a link doesn't replace it. */
+    private fun holdsWork(state: CommunityAddState?): Boolean = holdsRequest(state) ||
+        (state is CommunityAddState.Create && (state.name.isNotBlank() || state.description.isNotBlank()))
+
+    private fun holdsRequest(state: CommunityAddState?): Boolean =
+        (state as? CommunityAddState.Create)?.busy == true || (state as? CommunityAddState.Preview)?.busy == true
+
+    /** The link that waited, now that nothing holds the sheet. */
+    private fun showQueued() {
+        val code = queuedInvite ?: return
+        if (holdsWork(sheet.value)) return
+        queuedInvite = null
+        showPreview(CommunityAddState.Preview(code))
+    }
+
+    /**
+     * Shows [preview] with core's check, then reads the check again on the collector: core's answer
+     * can be applied between this read and the write, and then no later event says to (#1053).
+     */
+    private fun showPreview(preview: CommunityAddState.Preview) {
+        sheet.value = check(preview)
+        onCollector { refreshPreview(force = true) }
+    }
+
+    private fun refreshPreview(force: Boolean) {
+        val preview = sheet.value as? CommunityAddState.Preview ?: return
+        if (!force && preview.check !is InviteCheck.Loading) return
+        val checked = check(preview)
+        sheet.update { if (it is CommunityAddState.Preview && it.code == preview.code) it.copy(check = checked.check) else it }
     }
 
     // ----- core's views --------------------------------------------------------------------------
@@ -292,6 +379,7 @@ class CommunityAddStore(
         if (!signedIn) {
             canCreateState.value = false
             attempted = false
+            queuedInvite = null
             sheet.value = null
             return
         }

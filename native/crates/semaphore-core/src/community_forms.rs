@@ -116,11 +116,27 @@ pub fn invite_from_input(input: &str, server_url: Option<&str>) -> PastedInvite 
             code
         }
     } else if input.contains('/') {
-        // A link without its scheme (`host/#/join/CODE`): only its code can be read.
         let Some(code) = code_after_join(input) else {
             return PastedInvite::NotALink;
         };
-        code
+        // A path only (`/#/join/CODE`): it names no server.
+        if input.starts_with('/') {
+            code
+        } else {
+            // A link without its scheme (`host/#/join/CODE`): its host is checked like a web
+            // link's, read with the server's own scheme (so its default port is the server's).
+            let Some(server) = server_url.and_then(Origin::parse) else {
+                return PastedInvite::NoServer;
+            };
+            let Some(origin) = Origin::parse(&format!("{}://{input}", server.scheme())) else {
+                return PastedInvite::NotALink;
+            };
+            if origin != server {
+                let (link, server) = name_both(&origin, &server);
+                return PastedInvite::WrongServer { link, server };
+            }
+            code
+        }
     } else {
         input
     };
@@ -298,6 +314,37 @@ mod tests {
         assert_eq!(
             invite_from_input("chat.example.com/x", SERVER),
             PastedInvite::NotALink
+        );
+        assert_eq!(invite_from_input("/#/join/inv-1", SERVER), code("inv-1"));
+        assert_eq!(
+            invite_from_input("chat.example.com:443/#/join/inv-1", SERVER),
+            code("inv-1")
+        );
+    }
+
+    #[test]
+    fn a_link_without_its_scheme_from_another_server_is_refused() {
+        assert_eq!(
+            invite_from_input("other.example.org/#/join/inv-1", SERVER),
+            PastedInvite::WrongServer {
+                link: "other.example.org".to_owned(),
+                server: "chat.example.com".to_owned(),
+            }
+        );
+        assert_eq!(
+            invite_from_input("chat.example.com:8443/#/join/inv-1", SERVER),
+            PastedInvite::WrongServer {
+                link: "chat.example.com:8443".to_owned(),
+                server: "chat.example.com".to_owned(),
+            }
+        );
+        assert_eq!(
+            invite_from_input("evil@chat.example.com/#/join/inv-1", SERVER),
+            PastedInvite::NotALink
+        );
+        assert_eq!(
+            invite_from_input("other.example.org/#/join/inv-1", None),
+            PastedInvite::NoServer
         );
     }
 

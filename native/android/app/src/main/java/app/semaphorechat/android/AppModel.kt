@@ -179,9 +179,10 @@ class AppModel(
         scope.launch { startState.collect { watchNetwork(it is StartState.Unreachable) } }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
+        // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
         store.communityAdd.onOpenCommunity = { id ->
             allOpenState.value = false
-            navigator.openCommunity(id)
+            openCommunity(id)
         }
         scope.launch {
             store.notices.collect { notice ->
@@ -443,6 +444,10 @@ class AppModel(
                 signInState.value = null
                 auth.clear()
                 startState.value = StartState.Starting
+                // The held invite link is decided before the Lounge shows, so its sheet is there with it.
+                synchronized(linkLock) { pendingInvite.also { pendingInvite = null } }
+                    ?.takeIf { it != registeredWith }
+                    ?.let(store.communityAdd::openInvite)
                 navigator.reset(Route.Community(null))
                 onCommunities(store.communities.value)
                 // After `server` is set: the push decision needs the origin the subscription
@@ -454,6 +459,7 @@ class AppModel(
                     wasSignedIn = true
                     call = pendingCall
                     pendingCall = null
+                    // One that came during the steps above.
                     invite = pendingInvite
                     pendingInvite = null
                     pendingLink.also { pendingLink = null }

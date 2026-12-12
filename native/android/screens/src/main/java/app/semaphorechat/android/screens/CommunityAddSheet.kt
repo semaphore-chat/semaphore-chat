@@ -73,7 +73,8 @@ object CommunityAddTags {
 @Composable
 fun CommunityAddSheet(state: CommunityAddState?, actions: CommunityAddActions) {
     Sheet(open = state != null, onClose = actions.onClose, title = CommunityAddText.TITLE) {
-        // After the sheet's own Back: a form opened from the choice goes back to it first.
+        // After the sheet's own Back: a form opened from the choice goes back to it first. While a
+        // request is in flight the store's Back closes the sheet, as the X does; the result lands.
         BackHandler(enabled = state?.canGoBack == true, onBack = actions.onBack)
         Column(
             modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -200,6 +201,7 @@ private fun Preview(state: CommunityAddState.Preview, actions: CommunityAddActio
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                 Text(CommunityAddText.INVITED, variant = TextVariant.Section, heading = true)
                 check.invitedBy?.let { Text("Invited by $it", tone = TextTone.Secondary) }
+                Text(CommunityAddText.code(state.code), variant = TextVariant.Meta, tone = TextTone.Dim)
                 check.details?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Dim) }
             }
         }

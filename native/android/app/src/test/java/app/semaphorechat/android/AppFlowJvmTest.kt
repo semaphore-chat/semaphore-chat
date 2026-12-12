@@ -488,13 +488,43 @@ class AppFlowJvmTest {
             model.addCommunity(CommunityAddStart.Choose)
             assertEquals(CommunityAddState.Choose(canCreate = true), add.state.value)
             add.chooseCreate()
-            add.onName("Flow Club")
+            val name = "Flow Club $suffix"
+            add.onName(name)
             add.create()
             until("the new community") { add.state.value == null && (model.navigator.top as? Route.Community)?.id != null }
             val id = (model.navigator.top as Route.Community).id!!
             until("the dock's new community") {
-                (model.store.communities.value as? Load.Ready)?.value?.any { it.id == id && it.name == "Flow Club" } == true
+                (model.store.communities.value as? Load.Ready)?.value?.any { it.id == id && it.name == name } == true
             }
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun anAccountCreatedWithTheLinksOwnCodeOpensNoJoinSheet() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val suffix = java.util.UUID.randomUUID().toString().take(8)
+        val code = "SAME$suffix"
+        control("public_settings", """{"registrationMode":"INVITE_ONLY"}""")
+        control("seed_invite", """{"code":"$code"}""")
+        val run = launch(Files.createTempDirectory("semaphore-flow-same-invite").toFile(), MemorySecrets(), MemoryLastCommunity())
+        try {
+            val model = run.model
+            model.openInviteLink("semaphore://join/$code")
+            assertNull(probe(model, url))
+            model.continueInsecure()
+            model.openRegister()
+            val auth = model.auth
+            assertEquals(code, auth.register.value!!.inviteCode)
+            auth.onUsernameChange("same-$suffix")
+            auth.onEmailChange("same-$suffix@example.com")
+            auth.onRegisterPasswordChange("first-password")
+            auth.submitRegister()
+            // The session's arrival opens the Lounge and decides the held link in the same step.
+            until("the Lounge") { model.navigator.top is Route.Community }
+            assertNull("registering redeemed the code: no join sheet for it", model.store.communityAdd.state.value)
         } finally {
             run.close()
         }

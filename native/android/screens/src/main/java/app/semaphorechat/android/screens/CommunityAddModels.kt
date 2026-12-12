@@ -35,6 +35,9 @@ object CommunityAddText {
     const val JOIN_FAILED = "Couldn't join with this invite"
     const val NOTHING_TO_JOIN = "This invite doesn't add you to any community."
 
+    /** The code on the check: a link swapped for another shows a different one before Join. */
+    fun code(code: String) = "Invite code $code"
+
     fun alreadyIn(name: String) = "You're already in $name."
     fun open(name: String) = "Open $name"
     fun banned(name: String) = "You can't join $name: you're banned from it."
@@ -84,6 +87,8 @@ sealed interface CommunityAddState {
         val busy: Boolean = false,
         val error: String? = null,
         override val canGoBack: Boolean = false,
+        /** The Create request this form sent last: its answer lands here only while this is shown. */
+        val request: Long = 0,
     ) : CommunityAddState
 
     /** The invite link or code field. */
@@ -105,6 +110,8 @@ sealed interface CommunityAddState {
         val error: String? = null,
         val input: String = "",
         val joinCanGoBack: Boolean = false,
+        /** The Join request this check sent: its answer lands here only while this is shown. */
+        val request: Long = 0,
     ) : CommunityAddState {
         override val canGoBack: Boolean get() = true
     }

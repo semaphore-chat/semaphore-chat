@@ -13,8 +13,10 @@ import app.semaphorechat.android.screens.CommunityAddState
 import app.semaphorechat.android.screens.CommunityAddText
 import app.semaphorechat.android.screens.InviteCheck
 import app.semaphorechat.android.screens.JoinOutcome
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -42,20 +44,30 @@ class CommunityAddStoreTest {
         val accepted = mutableListOf<String>()
         var acceptResult = InviteJoin(emptyList(), emptyList())
         var acceptFailure: CoreException? = null
+        /** Set, a request waits on it: the test answers it when it chooses. */
+        var createGate: CompletableDeferred<Unit>? = null
+        var acceptGate: CompletableDeferred<Unit>? = null
+        /** Reads of each code's check, in order. */
+        val reads = mutableListOf<String>()
 
         override fun canCreateCommunity() = canCreate
-        override fun invitePreview(code: String) = previews[code] ?: InvitePreviewView(LoadState.Loading, null, null)
+        override fun invitePreview(code: String): InvitePreviewView {
+            reads += code
+            return previews[code] ?: InvitePreviewView(LoadState.Loading, null, null)
+        }
         override fun retryFailed() {
             retries++
         }
 
         override suspend fun createCommunity(name: String, description: String?): String {
+            createGate?.await()
             createFailure?.let { throw it }
             created += name to description
-            return "c-new"
+            return if (name == "Synth Club") "c-new" else "c-$name"
         }
 
         override suspend fun acceptInvite(code: String): InviteJoin {
+            acceptGate?.await()
             acceptFailure?.let { throw it }
             accepted += code
             return acceptResult
@@ -81,9 +93,19 @@ class CommunityAddStoreTest {
 
     private val backend = FakeBackend()
     private val opened = mutableListOf<String>()
-    private val store = CommunityAddStore(backend, CoroutineScope(Dispatchers.Unconfined), Rules).also {
+    private val notices = mutableListOf<String>()
+    /** The collector's queue: inline unless a test holds it ([held]). */
+    private var holding = false
+    private val held = mutableListOf<() -> Unit>()
+    private val store = CommunityAddStore(backend, CoroutineScope(Dispatchers.Unconfined), Rules) { block ->
+        if (holding) held += block else block()
+    }.also {
         it.onOpenCommunity = { id -> opened += id }
         it.server = "chat.example.com"
+    }
+
+    init {
+        CoroutineScope(Dispatchers.Unconfined).launch { store.notices.collect { notices += it } }
     }
 
     private fun ready(code: String, maxUses: UInt? = 10u) {
@@ -247,5 +269,109 @@ class CommunityAddStoreTest {
         store.refresh(emptySet(), requested = false, signedIn = false)
         assertNull(store.state.value)
         assertEquals(false, store.canCreate.value)
+    }
+
+    @Test
+    fun aLinkWaitsForAJoinInFlightWhoseResultStillLands() {
+        ready("aaa")
+        ready("bbb")
+        store.openInvite("aaa")
+        backend.acceptGate = CompletableDeferred()
+        backend.acceptResult = InviteJoin(listOf(JoinedCommunity("c-a", "A")), emptyList())
+        store.join()
+        store.openInvite("bbb")
+        assertEquals("the link doesn't replace a join in flight", "aaa", (store.state.value as CommunityAddState.Preview).code)
+        backend.acceptGate!!.complete(Unit)
+        assertEquals(listOf("c-a"), opened)
+        assertEquals("then the link that waited", "bbb", (store.state.value as CommunityAddState.Preview).code)
+    }
+
+    @Test
+    fun aLinkWaitsForTypedCreateTextUntilTheSheetCloses() {
+        ready("bbb")
+        store.open(CommunityAddStart.Create)
+        store.onName("Half typ")
+        store.openInvite("bbb")
+        assertEquals("Half typ", (store.state.value as CommunityAddState.Create).name)
+        store.close()
+        assertEquals("bbb", (store.state.value as CommunityAddState.Preview).code)
+
+        store.open(CommunityAddStart.Create)
+        store.openInvite("bbb")
+        assertEquals("an empty form holds nothing: the link shows at once", "bbb", (store.state.value as CommunityAddState.Preview).code)
+    }
+
+    @Test
+    fun aCreateClosedInFlightStillOpensItsCommunity() {
+        store.open(CommunityAddStart.Create)
+        store.onName("Alpha")
+        backend.createGate = CompletableDeferred()
+        store.create()
+        store.back()
+        assertNull("Back in flight closes the sheet", store.state.value)
+        backend.createGate!!.complete(Unit)
+        assertEquals(listOf("c-Alpha"), opened)
+        assertNull(store.state.value)
+    }
+
+    @Test
+    fun aLateCreateFailureIsANoticeNotAnotherFormsError() {
+        store.open(CommunityAddStart.Create)
+        store.onName("Alpha")
+        backend.createGate = CompletableDeferred()
+        backend.createFailure = CoreException.Failed("Name taken")
+        store.create()
+        store.close()
+        store.open(CommunityAddStart.Create)
+        store.onName("Beta")
+        backend.createGate!!.complete(Unit)
+        val form = store.state.value as CommunityAddState.Create
+        assertEquals("Beta", form.name)
+        assertNull("not on the other form", form.error)
+        assertEquals(listOf("${CommunityAddText.CREATE_FAILED}: Name taken"), notices)
+    }
+
+    @Test
+    fun onlyANewerCreateDropsAnOlderOnesResult() {
+        store.open(CommunityAddStart.Create)
+        store.onName("Alpha")
+        val first = CompletableDeferred<Unit>()
+        backend.createGate = first
+        store.create()
+        store.close()
+        store.open(CommunityAddStart.Create)
+        store.onName("Beta")
+        val second = CompletableDeferred<Unit>()
+        backend.createGate = second
+        store.create()
+        first.complete(Unit)
+        assertTrue("the newer request replaced it", opened.isEmpty())
+        assertTrue((store.state.value as CommunityAddState.Create).busy)
+        second.complete(Unit)
+        assertEquals(listOf("c-Beta"), opened)
+    }
+
+    @Test
+    fun aLateJoinOutcomeIsANotice() {
+        ready("aaa")
+        store.openInvite("aaa")
+        backend.acceptGate = CompletableDeferred()
+        backend.acceptResult = InviteJoin(emptyList(), listOf(SkippedInviteCommunity("c-1", "Lumen", InviteSkipReason.ALREADY_MEMBER)))
+        store.join()
+        store.close()
+        backend.acceptGate!!.complete(Unit)
+        assertNull(store.state.value)
+        assertEquals(listOf(CommunityAddText.alreadyIn("Lumen")), notices)
+    }
+
+    @Test
+    fun theCheckIsReadAgainOnTheCollectorSoAnEarlyAnswerIsntMissed() {
+        holding = true
+        store.openInvite("abc")
+        assertEquals(InviteCheck.Loading, (store.state.value as CommunityAddState.Preview).check)
+        // Core's answer landed between the first read and the sheet's write: no event will follow.
+        ready("abc")
+        held.toList().also { held.clear() }.forEach { it() }
+        assertTrue((store.state.value as CommunityAddState.Preview).check is InviteCheck.Ready)
     }
 }

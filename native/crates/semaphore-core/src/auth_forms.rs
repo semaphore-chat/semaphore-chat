@@ -228,6 +228,11 @@ impl Origin {
         Some(Self { scheme, host, port })
     }
 
+    /// `http` or `https`.
+    pub(crate) fn scheme(&self) -> &str {
+        &self.scheme
+    }
+
     /// The host as a person reads it: with the port only when it isn't the scheme's default.
     pub fn display_host(&self) -> String {
         let default = if self.scheme == "https" { 443 } else { 80 };

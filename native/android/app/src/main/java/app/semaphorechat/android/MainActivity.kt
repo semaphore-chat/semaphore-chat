@@ -288,6 +288,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             model.store.notices.collect { if (it is CoreNotice.CommunityRemoved) notice = it.message }
         }
     }
+    // A Create or Join that failed after its sheet closed: said here, not on another form.
+    LaunchedEffect(model) {
+        withContext(UiDispatcher) { model.store.communityAdd.notices.collect { notice = it } }
+    }
     SignedInNotifications(model)
     // The permission dialog. The join (or mic) it was asked for is kept in `voice`, which outlives
     // this activity: a rotation during the dialog still joins as the button said.
