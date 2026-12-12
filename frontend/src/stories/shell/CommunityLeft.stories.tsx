@@ -283,21 +283,26 @@ function LeaveQuestion({
   inCall = false,
   ...props
 }: Partial<ConfirmDialogProps> & { name?: string; inCall?: boolean }): JSX.Element {
+  // Inside the page (the island's dialog slot), so it has the page's kit theme and overlay host.
   return (
-    <>
-      <Left view={{ header: { ...HEADER, name } }} />
-      <ConfirmDialog
-        phase="confirming"
-        error={null}
-        title={leaveTitle(name)}
-        description={leaveDescription(inCall)}
-        confirmLabel={LEAVE_LABEL}
-        onConfirm={noop}
-        onCancel={noop}
-        onPresence={noop}
-        {...props}
-      />
-    </>
+    <Left
+      view={{
+        header: { ...HEADER, name },
+        dialogs: (
+          <ConfirmDialog
+            phase="confirming"
+            error={null}
+            title={leaveTitle(name)}
+            description={leaveDescription(inCall)}
+            confirmLabel={LEAVE_LABEL}
+            onConfirm={noop}
+            onCancel={noop}
+            onPresence={noop}
+            {...props}
+          />
+        ),
+      }}
+    />
   );
 }
 
