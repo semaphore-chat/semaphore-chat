@@ -41,6 +41,15 @@ sealed interface Route {
         val channelId: String? = null,
         val dmId: String? = null,
     ) : Route
+    /**
+     * Message search, over the channel [channelId] of the community [communityId] (which "All
+     * channels" searches) or over the DM [dmId]. Back returns to the conversation.
+     */
+    data class Search(
+        val communityId: String? = null,
+        val channelId: String? = null,
+        val dmId: String? = null,
+    ) : Route
     /** A DM's call, while you are in it (or joining it): full screen on a phone, as the web opens it. Back returns to the DM. */
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */

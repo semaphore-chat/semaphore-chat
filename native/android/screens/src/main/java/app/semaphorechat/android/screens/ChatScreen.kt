@@ -204,6 +204,8 @@ class ChatActions(
     val onOpenMembers: () -> Unit = {},
     /** A channel header's title or "Channel options": the channel sheet opens. */
     val onOpenChannelMenu: () -> Unit = {},
+    /** A DM header's Search: the conversation's message search opens. */
+    val onOpenSearch: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -788,6 +790,7 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
             }
         }
         header.call?.let { call -> DmCallButtons(call, actions) }
+        if (dm != null && header.search) IconButton(Icons.Search, label = SearchText.OPEN, onClick = actions.onOpenSearch)
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
         if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
         if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)

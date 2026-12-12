@@ -55,7 +55,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; moderation, friends and Block go in its action slot: #1190, #1174) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
-| Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; Pinned messages (#1161) and a slot for Search #1171) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
+| Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; Search messages (#1171) and Pinned messages (#1161)) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
 | Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
 | Communities | A #channel mention inside a DM does nothing when tapped | done: looked up across the loaded communities, opened over its home | `app/AppModel.kt` (`openMentionedChannel`) | #999 |
 
@@ -82,7 +82,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
 | Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
 | Messaging | Pinned messages list | done (a sheet from the channel sheet's "Pinned messages (n)": newest pin first, Unpin for those who may, live as pins change; a pin jumps to its message or thread through `AppModel.openMessage`) | `screens/PinsSheet.kt`, `app/PinsStore.kt`, `app/PinsHost.kt` | #1161 |
-| Messaging | Message search | missing. **FFI**: `search_messages` has no paging | — | #1171 |
+| Messaging | Message search | done (a screen from the channel sheet's "Search messages" and the DM header's Search: "This channel" / "All channels", results a page at a time, kept per conversation for the session; a result jumps through `AppModel.openMessage`) | `screens/SearchScreen.kt`, `app/SearchStore.kt`, `app/SearchHost.kt` | #1171 |
 | Messaging | Attachments: send photos/videos and files, progress, retry, remove | done | `screens/ChatScreen.kt:419`, `screens/ChatScreen.kt:928` | |
 | Messaging | Attachments: take a photo; share into the app from other apps | missing | `screens/ChatScreen.kt:419`, `app/src/main/AndroidManifest.xml:72` | #1178 |
 | Messaging | Server's `max_file_bytes` in the composer | in flight (wt-max-file-bytes) | — | #1160 |
@@ -289,9 +289,8 @@ All are in #1193 unless another issue is named.
 
 - **`reset_password`**: core has it (`semaphore-core/src/commands/onboarding.rs:197`);
   `semaphore-ffi/src/onboarding.rs` doesn't export it. Needed by #1170.
-- **Search paging**: `search_messages(scope, query, limit)` (`semaphore-ffi/src/reading.rs:73`)
-  returns one page; desktop pages through core's `search_results` / `load_more_search`. Needed by
-  #1171.
+- **Search paging** (**done**, #1171): `semaphore-ffi/src/reading.rs` exports core's cached, paged
+  `search_results` / `load_more_search`, as desktop reads them.
 - **Browser sign-in redirect**: desktop's PKCE flow redirects to a loopback listener. If that
   doesn't work from an Android Custom Tab, core needs an app-scheme redirect. Check first in #1170.
 - **Idle on the wire**: backend and core (#1070) before Android can show anyone idle.
@@ -328,7 +327,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 | 3 | In-app image and video viewer | #1159 | new viewer screen, `FileOpener.kt`, `ChatScreen.kt` (tile tap) | parallel with 2; the only `ChatScreen` change is the tap |
 | 4 | Channel header menu: notification level, Mark as read (**done**: `ChannelMenuSheet`; pass `onSearch` / `onPins` in `ChannelMenuHost`) | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
 | 5 | Pins list (**done**: `PinsSheet`, `PinsStore`; jumps through `AppModel.openMessage`, which search reuses) | #1161 | new sheet, header menu | after 4 |
-| 6 | Message search | #1171 | **FFI paging first**, new screen, header menu | after 4; Rust part can start at once |
+| 6 | Message search (**done**: FFI paging, `SearchScreen`, `SearchStore`) | #1171 | **FFI paging first**, new screen, header menu | after 4; Rust part can start at once |
 | 7 | Unread divider, jump to first unread, DM Seen by | #1173 | `ChatScreen.kt` list, `ConversationStore.kt` | after 3; not with 5/6 in the same week (list vs header: usually rebases cleanly) |
 | 8 | Notification sounds; Reply / Mark as read actions | #1158, #1179 | `Notifications.kt`, `Push.kt`, res/raw | parallel with everything in `screens/` |
 | 9 | GIF picker; recent emoji; custom emoji in text | #1060, #1164, #1175 | composer area of `ChatScreen.kt`, kit `EmojiPicker.kt`, kit `MessageText.kt` | after 7, or split: #1175 (kit only) can run in parallel |

@@ -4,9 +4,19 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::deep_links::AppLink;
 use semaphore_core::model::{
-    Conversation, DmPeerReadsView, MessageLink, PeerReadView, SearchHit, SearchScope, SeenByView,
-    ThreadInfo, UnreadMarker, UserView,
+    Conversation, DmPeerReadsView, MessageLink, PeerReadView, SearchHit, SearchResultsView,
+    SearchScope, SeenByView, ThreadInfo, UnreadMarker, UserView,
 };
+
+#[uniffi::remote(Record)]
+pub struct SearchResultsView {
+    pub state: semaphore_core::model::LoadState,
+    pub scope: SearchScope,
+    pub query: String,
+    pub hits: Vec<SearchHit>,
+    pub more: bool,
+    pub loading_more: bool,
+}
 
 #[uniffi::remote(Record)]
 pub struct PeerReadView {
@@ -148,6 +158,21 @@ impl SemaphoreCore {
             .await
     }
 
+    /// The first page of a search, cached; read again after `ViewChanged(Search)`.
+    pub fn search_results(&self, scope: SearchScope, query: String) -> SearchResultsView {
+        self.sync(move |core| core.search_results(scope, query))
+    }
+
+    /// The next page of `search_results`, when it says `more`.
+    pub async fn load_more_search(
+        &self,
+        scope: SearchScope,
+        query: String,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.load_more_search(scope, query).await })
+            .await
+    }
+
     pub fn dm_peer_reads(&self, dm_group_id: String) -> DmPeerReadsView {
         self.sync(move |core| core.dm_peer_reads(dm_group_id))
     }
@@ -173,5 +198,72 @@ impl SemaphoreCore {
     ) -> Result<Conversation, CoreError> {
         self.run(move |core| async move { core.open_message_link(link, parent_message_id).await })
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{CoreListener, SemaphoreCore, WallClock};
+    use semaphore_core::CoreEvent;
+    use semaphore_core::model::{LoadState, SearchScope};
+    use std::sync::Arc;
+
+    struct FixedClock;
+    impl WallClock for FixedClock {
+        fn now_ms(&self) -> u64 {
+            1_000
+        }
+    }
+
+    struct Listener;
+    impl CoreListener for Listener {
+        fn on_event(&self, _event: CoreEvent) {}
+    }
+
+    fn core() -> Arc<SemaphoreCore> {
+        SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Listener))
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    fn channel() -> SearchScope {
+        SearchScope::Channel { id: "ch-1".into() }
+    }
+
+    #[test]
+    fn a_blank_query_is_ready_with_nothing_and_no_more() {
+        let view = core().search_results(channel(), "   ".into());
+        assert_eq!(view.state, LoadState::Ready);
+        assert_eq!(view.query, "");
+        assert!(view.hits.is_empty());
+        assert!(!view.more);
+        assert!(!view.loading_more);
+    }
+
+    #[test]
+    fn a_query_is_trimmed_and_kept_with_its_scope() {
+        let view = core().search_results(channel(), "  friday ".into());
+        assert_eq!(view.query, "friday");
+        assert_eq!(view.scope, channel());
+        assert!(view.hits.is_empty(), "nothing has answered yet");
+        assert!(!view.more);
+    }
+
+    #[test]
+    fn more_of_a_blank_query_asks_nothing() {
+        let result = block_on(core().load_more_search(channel(), " ".into()));
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn more_signed_out_fails() {
+        let result = block_on(core().load_more_search(channel(), "friday".into()));
+        assert!(result.is_err());
     }
 }
