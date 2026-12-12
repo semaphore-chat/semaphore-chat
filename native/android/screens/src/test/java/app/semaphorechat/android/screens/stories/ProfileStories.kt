@@ -2,6 +2,12 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.screens.FriendConfirm
+import app.semaphorechat.android.screens.FriendConfirmDialog
+import app.semaphorechat.android.screens.ProfileFriendActions
+import app.semaphorechat.android.screens.ProfileFriendButtons
+import app.semaphorechat.android.screens.ProfileFriendModel
+import app.semaphorechat.android.screens.Relation
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
@@ -73,6 +79,7 @@ private fun Profile(
     message: MessagePhase = MessagePhase.Idle,
     images: Boolean = false,
     moreActions: Boolean = false,
+    friend: ProfileFriendModel? = null,
 ) {
     val sheet = @Composable {
         UnderChannel()
@@ -80,10 +87,10 @@ private fun Profile(
             open = true,
             model = profileModel(state, member, dmOnline, message, FORMAT),
             actions = ProfileSheetActions(),
-            moreActions = if (moreActions) {
-                { Button("Add friend", onClick = {}, variant = ButtonVariant.Soft, fullWidth = true) }
-            } else {
-                null
+            moreActions = when {
+                friend != null -> { { ProfileFriendButtons(friend, ProfileFriendActions()) } }
+                moreActions -> { { Button("Add friend", onClick = {}, variant = ButtonVariant.Soft, fullWidth = true) } }
+                else -> null
             },
         )
     }
@@ -124,4 +131,22 @@ val PROFILE_STORIES: List<Story> = listOf(
     },
     Story("screen-profile-many-roles") { Profile(ProfileState.Ready(PRIYA.copy(bio = null)), PRIYA_MEMBER.copy(roles = MANY_ROLES)) },
     Story("screen-profile-more-actions") { Profile(ProfileState.Ready(PRIYA), PRIYA_MEMBER, moreActions = true) },
+    // The friend and block actions in the slot (#1174), for each place you can stand.
+    Story("screen-profile-friend-none") { Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.None)) },
+    Story("screen-profile-friend-sent") { Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.Sent("f1"))) },
+    Story("screen-profile-friend-received") { Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.Received("f1"))) },
+    Story("screen-profile-friend-friends") { Profile(ProfileState.Ready(PRIYA), PRIYA_MEMBER, friend = ProfileFriendModel(Relation.Friends("f1"))) },
+    Story("screen-profile-friend-blocked") { Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.Blocked)) },
+    Story("screen-profile-friend-busy") { Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.None, busy = true)) },
+    Story("screen-profile-friend-failed") {
+        Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.None, error = "The server answered with an error. Try again in a moment."))
+    },
+    Story("screen-profile-block-confirm") {
+        Profile(ProfileState.Ready(PLAIN), friend = ProfileFriendModel(Relation.Friends("f1")))
+        FriendConfirmDialog(FriendConfirm.Block("u-sam", "sam"), busy = false, error = null, onConfirm = {}, onCancel = {})
+    },
+    Story("screen-profile-remove-failed") {
+        Profile(ProfileState.Ready(PRIYA), PRIYA_MEMBER, friend = ProfileFriendModel(Relation.Friends("f1")))
+        FriendConfirmDialog(FriendConfirm.Remove("f1", "Priya Raman"), busy = false, error = "Can't reach the server.", onConfirm = {}, onCancel = {})
+    },
 )

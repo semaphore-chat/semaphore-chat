@@ -197,4 +197,23 @@ class NavigatorTest {
         navigator.reset(Route.Connect)
         assertEquals(listOf<Route>(Route.Connect), navigator.stack.value)
     }
+
+    @Test
+    fun friendsSitOverTheInboxAndAMessageFromThereReturnsToFriends() {
+        val navigator = Navigator(Route.Inbox)
+        navigator.openFriends()
+        navigator.openFriends()
+        assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+        assertTrue(navigator.inInbox)
+        navigator.openDm("dm-ava")
+        assertEquals(listOf(Route.Inbox, Route.Friends, Route.Dm("dm-ava")), navigator.stack.value)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Friends, navigator.top)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Inbox, navigator.top)
+        // From a community, Friends still sits over the inbox.
+        navigator.openCommunity("c1")
+        navigator.openFriends()
+        assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+    }
 }

@@ -1,10 +1,12 @@
 //! Friends, friend requests, blocking and idle presence. Unit W2-core.
 //!
-//! The server sends no event for any friendship change, so the list is read again after each
-//! change made here, on reconnect, and when read while older than [`FRIENDS_STALE_MS`]. A change
-//! isn't shown before the server agrees: its row shows `busy` meanwhile, and the server's answer
-//! settles it. One busy mark per friendship, numbered, so an earlier change finishing doesn't
-//! clear a later one's.
+//! The list is read again when the server says a friendship changed (`friendRequestSent`,
+//! `…Accepted`, `…Declined`, `…Cancelled`, `friendRemoved`: to both people, this user's own
+//! changes included), after each change made here (block and unblock have no event), and after a
+//! gap in the connection. Nothing else reads it: presence only changes who shows online, which comes
+//! from the presence map over the cached list. A change isn't shown before the server agrees: its
+//! row shows `busy` meanwhile, and the server's answer settles it. One busy mark per friendship,
+//! numbered, so an earlier change finishing doesn't clear a later one's.
 
 use crate::cache::{CacheValue, FriendsData, keys};
 use crate::client::{Core, State, user_view};
@@ -19,9 +21,6 @@ use semaphore_wire::types as wire;
 /// No input for this long makes the user idle, as the web's `useActivityDetector`. A hidden or
 /// minimised window is idle at once. The app watches input and calls [`Core::set_idle`].
 pub const IDLE_AFTER_MS: u64 = 5 * 60 * 1000;
-
-/// Friends read longer ago than this are read again when shown: nothing else says they changed.
-pub const FRIENDS_STALE_MS: u64 = 30_000;
 
 #[derive(Clone, Copy)]
 enum FriendChange {
@@ -58,7 +57,8 @@ impl State {
             .unwrap_or(false)
     }
 
-    /// Presence changed: friends show it.
+    /// Presence changed: friends show it. Their view is told to read again, which lays the new
+    /// presence over the cached list: no fetch.
     pub(crate) fn w2_presence_changed(&mut self) {
         // The map just arrived: what was heard while it was on its way goes on top.
         if !self.w2.pending_presence.is_empty()
@@ -134,16 +134,11 @@ impl Core {
         }))
     }
 
-    /// Friends and pending requests. `ViewKey::Friends` says when to read again.
+    /// Friends and pending requests. `ViewKey::Friends` says when to read again. A read fetches
+    /// only the first time, or after something marked the list stale (see the module doc).
     pub fn friends(&self) -> FriendsView {
-        self.write(|state, now| {
+        self.write(|state, _| {
             let key = keys::op(keys::FRIENDS);
-            let old = state.cache.get(&key).is_some_and(|entry| {
-                !entry.stale && now.saturating_sub(entry.fetched_at_ms) > FRIENDS_STALE_MS
-            });
-            if old {
-                state.invalidate(&key);
-            }
             state.ensure_query(key.clone());
             state.ensure_query(keys::op(keys::PRESENCE));
             let load = state.query_load_state(&key);
@@ -289,6 +284,10 @@ impl Core {
             if result.is_ok() {
                 state.apply_friend_change(change, &id);
             }
+            // Read again even though the server echoes the change to this user too (that event
+            // reads it as well, so an own change reads it twice): the echo is not guaranteed (a
+            // socket that is up in name only, a server or fake that sends none), and a list that
+            // waits on it would show a stale row. Block and unblock have no event at all.
             let key = keys::op(keys::FRIENDS);
             state.failed_queries.remove(&key);
             if state.invalidate(&key).is_empty() {

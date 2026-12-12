@@ -54,7 +54,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Composer gates: read-only, slowmode, timeout | done | `app/Composer.kt:320` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
-| Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; moderation, friends and Block go in its action slot: #1190, #1174) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
+| Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; friends and Block in its action slot, #1174; moderation goes there too: #1190) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
 | Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; Search messages (#1171) and Pinned messages (#1161)) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
 | Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
 | Communities | A #channel mention inside a DM does nothing when tapped | done: looked up across the loaded communities, opened over its home | `app/AppModel.kt` (`openMentionedChannel`) | #999 |
@@ -110,8 +110,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | DMs | New DM / group (people picker) | done | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
 | DMs | Group details: members, add people, leave | done | `screens/PeopleSheets.kt:224` | |
 | DMs | DM unread counts (dock badge) | done | `screens/LoungeScreens.kt:353` | |
-| DMs | Friends: list, requests, add, remove | missing (FFI `friends` etc. unused) | — | #1174 |
-| DMs | Block / unblock | missing (FFI `block_user` unused) | — | #1174 |
+| DMs | Friends: list, requests, add, remove | done (the inbox's Friends entry with a requests badge; Online / All / Pending / Blocked; Add friend by username; Remove on the profile. No OS notification for a request, as on web and desktop: #1251) | `screens/FriendsScreen.kt`, `app/FriendsStore.kt`, `app/FriendsHosts.kt` | #1174 |
+| DMs | Block / unblock | done (Block on the profile, behind a confirm; Unblock there and on the Blocked tab) | `screens/FriendsScreen.kt` (`ProfileFriendButtons`), `app/FriendsHosts.kt` | #1174 |
 
 ### Voice, video, screen share, replay
 
@@ -238,7 +238,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
 | Communities and channels | 8 | 1 | 2 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
-| DMs, groups, friends | 5 | 0 | 2 | 0 | 0 |
+| DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 15 | 0 | 12 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
@@ -246,7 +246,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Community settings, moderation | 0 | 1 | 15 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **69** | **5** | **61** | **5** | **8** |
+| **Total** | **71** | **5** | **59** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
@@ -337,7 +337,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 
 | # | Unit | Issues | Files | Depends / parallel |
 |---|---|---|---|---|
-| 11 | Friends and blocking | #1174 | new Friends screen, `InboxScreen.kt` entry, `Navigator.kt` | needs 1 (Block on the profile). Parallel with 12 |
+| 11 | Friends and blocking | #1174 | new Friends screen, `InboxScreen.kt` entry, `Navigator.kt` | done |
 | 12 | Links into the app; Copy message link | #1177, #999 | manifest, `LinkOpener.kt`, `AppModel.kt`, `MessageActions.kt` | done (with #1052) |
 | 13 | Share target; take a photo | #1178 | manifest, new picker sheet, attach sheet | done |
 | 14 | Mentions: load older, dismiss | #1180 | `InboxStore.kt`, `InboxScreen.kt` | after 11 (`InboxScreen`) |
