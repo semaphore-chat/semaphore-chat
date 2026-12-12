@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
@@ -98,6 +99,8 @@ import app.semaphorechat.android.screens.CommunityAddSheet
 import app.semaphorechat.android.screens.CommunityHomeModel
 import app.semaphorechat.android.screens.CommunityLeaveActions
 import app.semaphorechat.android.screens.CommunityLeaveModel
+import app.semaphorechat.android.screens.CommunityMenuActions
+import app.semaphorechat.android.screens.CommunityMenuModel
 import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.LeavePhase
@@ -466,6 +469,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    // Friends' Add friend search, over the Friends screen.
+    var addingFriend by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     val openProfile: (String) -> Unit = { profileUser = it }
 
     Box {
@@ -566,6 +571,17 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 }
                 // Read when the question opens: a call there is ended by leaving.
                 val inCall = route.id?.let { id -> remember(id, leavePhase.open) { model.inCallIn(id) } } ?: false
+                // The menu's Invite people and Community settings, by the user's rights here.
+                // Keyed on the route, not on the community's row: the row is missing while the
+                // list isn't Ready, and that must not drop an open Invite people with it.
+                val admin = route.id?.let { rememberCommunityAdmin(model, it) }
+                val adminState = admin?.let { store -> store.model.collectOnMain().value }
+                val menuActions = remember(admin, home?.community?.name) {
+                    CommunityMenuActions(
+                        onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
+                        onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
+                    )
+                }
                 LoungeScreen(
                     communities = communities,
                     home = home,
@@ -590,7 +606,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onChannelOptions = { channelMenuFor = it },
                     leave = CommunityLeaveModel(leavePhase, inCall),
                     leaveActions = leaveActions,
+                    menu = CommunityMenuModel.of(adminState?.rights),
+                    menuActions = menuActions,
                 )
+                if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
             }
             Route.Inbox -> {
                 val communities by model.store.communities.collectOnMain()
@@ -599,6 +618,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 val inbox by model.store.inbox.state.collectOnMain()
                 // Shown after a cold start too (a tapped DM notification): its lists load from here.
                 LaunchedEffect(Unit) { model.store.watchInbox() }
+                // The Friends entry's line and badge (#1174): read from here on.
+                LaunchedEffect(Unit) { model.store.watchFriends() }
+                val friends by model.store.friends.model.collectOnMain()
                 val format = rememberChatFormat(context)
                 val actions = remember(model) {
                     InboxActions(
@@ -608,6 +630,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onMarkAllRead = model.store.inbox::markAllRead,
                         onRetry = model.store::retry,
                         onNewMessage = { composing = true },
+                        onOpenFriends = model::openFriends,
                     )
                 }
                 InboxScreen(
@@ -624,9 +647,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
                     onAddCommunity = model::addCommunity,
+                    friends = (friends.data as? Load.Ready)?.value?.summary ?: FriendsSummary(),
                 )
             }
+            Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
             is Route.Settings -> SettingsHost(model, route, updates)
+            is Route.CommunitySettings -> CommunitySettingsHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {
@@ -907,6 +933,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             inTheirDm = theirDm != null && sheetRoute is Route.Dm,
         )
     }
+    if (addingFriend && sheetRoute == Route.Friends && profileShown == null) {
+        AddFriendHost(model) { addingFriend = false }
+    }
+    // Remove friend and Block ask first, from a profile.
+    FriendConfirmHost(model)
     // "Add a community", from the dock's "+", the sheet's foot, the empty state or an invite link.
     CommunityAddHost(model.store.communityAdd)
     // Another app's share waiting for its conversation (#1178), over whatever is shown.

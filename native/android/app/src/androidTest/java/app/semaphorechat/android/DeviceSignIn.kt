@@ -7,7 +7,6 @@
 
 package app.semaphorechat.android
 
-import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
@@ -61,13 +60,13 @@ object DeviceSignIn {
         // Whichever screen comes after Connect: the plain-http notice, the sign-in form (an https
         // server goes on by itself), or the target (already signed in).
         waitFor(compose, "the plain-http Continue step, the sign-in form or $FIRST_COMMUNITY", warning or form or target)
-        if (compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
+        if (DeviceUi.exists(compose, target) &&
+            !DeviceUi.exists(compose, form)
         ) {
             return
         }
-        if (compose.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
+        if (DeviceUi.exists(compose, warning) &&
+            !DeviceUi.exists(compose, form)
         ) {
             compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(compose, "the sign-in form after Continue", form)
@@ -87,8 +86,8 @@ object DeviceSignIn {
      */
     private fun waitFor(compose: ComposeTestRule, what: String, matcher: SemanticsMatcher) {
         try {
-            compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
-        } catch (timeout: ComposeTimeoutException) {
+            DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
+        } catch (timeout: AssertionError) {
             throw DeviceUi.timedOut(compose, "Sign-in: waited ${timeoutMs / 1000}s for $what", timeout)
         }
     }

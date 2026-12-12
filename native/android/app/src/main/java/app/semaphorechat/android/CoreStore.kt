@@ -150,6 +150,13 @@ class CoreStore(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Route.Search, SearchStore>) = size > KEPT_SEARCHES
     }
 
+    /**
+     * The communities' menu-and-settings stores open now (the home's menu, the settings pages),
+     * re-read on core's bursts. Guarded by itself.
+     */
+    private val communityAdmins = LinkedHashSet<CommunityAdminStore>()
+    private val overviews = HashMap<String, CommunityOverviewStore>()
+
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
 
@@ -164,6 +171,9 @@ class CoreStore(
 
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
     val inbox = InboxStore(core, scope)
+
+    /** Friends, requests and blocked people: read once [watchFriends] was called (#1174). */
+    val friends = FriendsStore(CoreFriends(core), scope)
 
     /**
      * The settings sections (notifications, sessions, profile), each read only while it is shown:
@@ -302,6 +312,40 @@ class CoreStore(
         synchronized(channelMenus) { channelMenus -= store }
     }
 
+    /** A community's rights, invites and Invite people sheet, read now and on every burst until [closeCommunityAdmin]. */
+    fun communityAdmin(communityId: String): CommunityAdminStore {
+        val store = CommunityAdminStore(communityId, CoreCommunityAdmin(core), scope)
+        synchronized(communityAdmins) { communityAdmins += store }
+        store.read()
+        return store
+    }
+
+    fun closeCommunityAdmin(store: CommunityAdminStore) {
+        synchronized(communityAdmins) { communityAdmins -= store }
+    }
+
+    /**
+     * A community's Settings > Overview form, one per community while its settings are open: it
+     * outlives the activity (a rotation keeps the draft, a save on its way and the delete
+     * question), as Settings > Profile's does. [keepOverviews] drops the rest.
+     */
+    fun communityOverview(communityId: String): CommunityOverviewStore = synchronized(overviews) {
+        overviews.getOrPut(communityId) {
+            // Deleted from Overview: said as any removal is, and the settings close with it.
+            CommunityOverviewStore(communityId, CoreCommunityAdmin(core), scope, onDeleted = { message ->
+                noticeFlow.tryEmit(CoreNotice.CommunityRemoved(communityId, message))
+            })
+        }
+    }
+
+    /**
+     * Only the communities whose settings are still open ([open], read under the same lock as
+     * [communityOverview], so a form made after its route was pushed is never dropped) keep theirs.
+     */
+    fun keepOverviews(open: () -> Set<String>) {
+        synchronized(overviews) { overviews.keys.retainAll(open()) }
+    }
+
     /** A channel's pins list, read now and on every burst until [closePins]. */
     fun pins(channelId: String): PinsStore {
         val store = PinsStore(channelId, CorePins(core), scope)
@@ -361,6 +405,11 @@ class CoreStore(
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
     fun watchInbox() {
         if (inbox.watch()) refresh()
+    }
+
+    /** Friends are shown (the inbox's entry, the Friends screen, a profile): read them from now on. */
+    fun watchFriends() {
+        if (friends.watch()) refresh()
     }
 
     /** The conversation was left: its OS notification goes with it. */
@@ -462,6 +511,8 @@ class CoreStore(
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
@@ -474,6 +525,10 @@ class CoreStore(
             counts = requested || ViewKey.Rail in views || ViewKey.Session in views,
             dms = requested || ViewKey.DirectMessages in views,
             notifications = requested || ViewKey.Notifications in views,
+        )
+        friends.refresh(
+            signedIn = session is SessionState.SignedIn,
+            changed = requested || ViewKey.Friends in views || ViewKey.Session in views,
         )
         // Only some communities' channels changed: re-read those; anything else, all of them.
         val only = events.map { event ->

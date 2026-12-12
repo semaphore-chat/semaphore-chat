@@ -2132,6 +2132,7 @@ the dialog asks for more than a yes (use Dialog).
 |`onConfirm`|a function|none (required)|The confirm button.|
 |`onCancel`|a function, given `'button'`, `'escape'` or `'scrim'`|none (required)|Cancel, Escape or a press on the dimmed page.|
 |`onPresence`|a function, given `true` or `false`|none (required)|`false`: the dialog went away without an answer (the layer it was opened from closed, or it left the page). `true`: it is on the page again.|
+|`phrase`|`{ phrase, typed, onTyped, label }` or none|none|A typed confirmation, for a loss too large for one tap (delete a community): a line "Type “Lumen Studio” to confirm." and a field labelled `label` sit above the buttons, and the danger button works only once `typed` is `phrase`. The caller holds `typed` and clears it when the dialog closes. Android kit only so far (`ConfirmPhrase`); the web and GPUI kits are #1268.|
 
 - Cancel comes first and takes focus; the danger button is second.
 - While working, the danger button is busy (it keeps focus and its name) and
@@ -2144,6 +2145,11 @@ the dialog asks for more than a yes (use Dialog).
   action works, a failure after that close shows only as a danger toast: the
   screen must render the toast region (`AppFrame` always does; a story or test
   outside it renders `<ToastRegion />`).
+- With `phrase`, the typed text matches when it is the same text, case and
+  accents included; spaces around either do not count, and an empty phrase never
+  matches (desktop's `confirms_name`). The field is disabled while working, and
+  Done on the keyboard confirms once it matches. Use it only where the loss is
+  the whole of something many people share; a channel or a message is one tap.
 - Words: [Writing](writing.md#confirm-a-destructive-action-by-naming-what-is-lost).
 
 Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light`,
@@ -2152,6 +2158,9 @@ Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light
 `kit-confirm-dialog--timed-out`, `kit-confirm-dialog--failed-long-text`,
 `kit-confirm-dialog--from-menu`,
 `kit-confirm-dialog--from-menu-never-ends`, `kit-confirm-dialog--parent-closes-then-fails`.
+Android: `kit-dialog-confirm-typed`, `kit-dialog-confirm-typed-wrong`,
+`kit-dialog-confirm-typed-matched`, `kit-dialog-confirm-typed-busy`,
+`kit-dialog-confirm-typed-failed`, `kit-dialog-confirm-typed-long`.
 
 ## MediaViewer
 

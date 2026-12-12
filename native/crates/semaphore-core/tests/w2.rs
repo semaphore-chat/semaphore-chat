@@ -669,18 +669,49 @@ async fn a_refused_decline_keeps_the_request() {
 }
 
 #[tokio::test]
-async fn friends_older_than_thirty_seconds_are_read_again() {
+async fn neither_time_nor_presence_reads_the_friends_again() {
     let rig = w2_rig().await;
     script_friends(&rig);
     rig.core.friends();
     rig.core.run_until_idle().await;
-    rig.core.friends();
+    let reads = rig.backend.w2.calls().len();
+    rig.clock.advance(10 * 60 * 1000);
+    rig.events.take();
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": ALICE })));
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    let view = rig.core.friends();
     rig.core.run_until_idle().await;
+    assert!(view.friends[0].online, "presence laid over the cached list");
+    rig.core
+        .ingest(event("userOffline", json!({ "userId": ALICE })));
+    assert!(!rig.core.friends().friends[0].online);
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.backend.w2.calls()[reads..],
+        [] as [String; 0],
+        "a presence event makes no request"
+    );
     assert_eq!(rig.backend.w2.count("friends"), 1);
-    rig.clock.advance(31_000);
+}
+
+#[tokio::test]
+async fn a_reconnect_reads_the_friends_again() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
     rig.core.friends();
     rig.core.run_until_idle().await;
-    assert_eq!(rig.backend.w2.count("friends"), 2);
+    rig.core.ingest(dropped());
+    rig.events.take();
+    rig.core.ingest(connected());
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.backend.w2.count("friends"),
+        2,
+        "a gap may have hidden a friend event"
+    );
 }
 
 #[tokio::test]
@@ -1627,4 +1658,57 @@ async fn going_idle_tells_the_transport_and_the_server_once() {
         rig.realtime.emitted.lock().unwrap().last().unwrap().1,
         json!({ "idle": false })
     );
+}
+
+#[tokio::test]
+async fn a_friend_request_from_someone_else_reads_the_list_again_at_once() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("requests"), 1);
+    rig.backend.w2.answer(
+        "requests",
+        json!({
+            "sent": [request("r-out", ME, CAROL)],
+            "received": [request("r-in", BOB, ME), request("r-dave", DAVE, ME)],
+        }),
+    );
+    rig.events.take();
+    for name in [
+        "friendRequestSent",
+        "friendRequestAccepted",
+        "friendRequestDeclined",
+        "friendRequestCancelled",
+        "friendRemoved",
+    ] {
+        rig.core.ingest(event(
+            name,
+            json!({ "friendshipId": "r-dave", "userAId": DAVE, "userBId": ME }),
+        ));
+        rig.core.run_until_idle().await;
+    }
+    assert_eq!(
+        rig.backend.w2.count("requests"),
+        6,
+        "each friend event reads the requests again, without the list being shown"
+    );
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(rig.core.friends().incoming.len(), 2);
+}
+
+#[tokio::test]
+async fn a_friend_event_reads_nothing_while_no_list_was_read() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    for name in ["friendRequestSent", "friendRemoved"] {
+        rig.core.ingest(event(
+            name,
+            json!({ "friendshipId": "r-dave", "userAId": DAVE, "userBId": ME }),
+        ));
+        rig.core.run_until_idle().await;
+    }
+    assert_eq!(rig.backend.w2.count("friends"), 0);
+    assert_eq!(rig.backend.w2.count("requests"), 0);
+    assert_eq!(rig.backend.w2.count("blocked"), 0);
 }

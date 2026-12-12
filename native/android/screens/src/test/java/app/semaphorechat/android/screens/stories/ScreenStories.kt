@@ -21,6 +21,9 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.CommunityLeaveActions
 import app.semaphorechat.android.screens.CommunityLeaveModel
+import app.semaphorechat.android.screens.CommunityMenuActions
+import app.semaphorechat.android.screens.CommunityMenuModel
+import app.semaphorechat.android.screens.CommunityRights
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ServerSummary
@@ -103,6 +106,7 @@ private fun Lounge(
     canCreate: Boolean = true,
     leave: CommunityLeaveModel = CommunityLeaveModel(),
     menuOpen: Boolean = false,
+    menu: CommunityMenuModel = CommunityMenuModel(),
 ) = LoungeScreen(
     communities, home, allOpen, query, ignore, ignore, none, none, ignore, none,
     onOpenMembers = none,
@@ -111,6 +115,8 @@ private fun Lounge(
     leave = leave,
     leaveActions = CommunityLeaveActions(none, none, none),
     menuOpenAtStart = menuOpen,
+    menu = menu,
+    menuActions = CommunityMenuActions(onInvite = none, onSettings = none),
 )
 
 /** The server's refusal when the owner leaves (`MembershipService.remove`). */
@@ -253,6 +259,9 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-lounge-sheet") { Lounge(allOpen = true) },
     // The community menu and Leave community's question.
     Story("screen-lounge-community-menu") { Lounge(menuOpen = true) },
+    // #1186: an inviter (Invite people and Community settings > Invites), and the rights still loading.
+    Story("screen-lounge-community-menu-inviter") { Lounge(menuOpen = true, menu = CommunityMenuModel.of(CommunityRights(createInvite = true))) },
+    Story("screen-lounge-community-menu-loading") { Lounge(menuOpen = true, menu = CommunityMenuModel.of(null)) },
     Story("screen-lounge-leave") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming)) },
     Story("screen-lounge-leave-in-call") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming, inCall = true)) },
     Story("screen-lounge-leave-working") { Lounge(leave = CommunityLeaveModel(LeavePhase.Working)) },

@@ -82,7 +82,11 @@ class PickedFile(
 )
 
 /** A file couldn't be read, or turned out bigger than its size said. Never carries its contents. */
-class UnreadableFile(val name: String) : IOException("unreadable file")
+class UnreadableFile(
+    val name: String,
+    /** It was bigger than the limit it was read under (its size wasn't known before). */
+    val tooLarge: Boolean = false,
+) : IOException("unreadable file")
 
 /**
  * Why picking [picked] on top of [queued] files is refused, as desktop's `attachment_problem` says
@@ -127,7 +131,7 @@ fun readCapped(input: InputStream, limit: Long, name: String, expected: Long? = 
         val read = input.read(buffer)
         if (read < 0) break
         total += read
-        if (total > limit) throw UnreadableFile(name)
+        if (total > limit) throw UnreadableFile(name, tooLarge = true)
         out.write(buffer, 0, read)
     }
     return out.toByteArray()
