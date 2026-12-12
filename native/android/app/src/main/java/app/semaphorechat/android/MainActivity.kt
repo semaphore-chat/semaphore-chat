@@ -116,6 +116,12 @@ import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.SessionState
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
+import app.semaphorechat.android.kit.chat.MediaItem
+import app.semaphorechat.android.kit.chat.LocalViewerPictures
+import androidx.compose.foundation.layout.fillMaxSize
+import android.media.AudioManager
 
 /**
  * The app's one activity. The screens come from the `screens` module, fed by [AppModel] over the
@@ -918,6 +924,48 @@ private fun ConversationChat(
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
+    // The image and video viewer over a message's media, and its Save and Share.
+    var viewer by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
+    val savedOrNot: (Boolean, MediaItem) -> Unit = { saved, item ->
+        val text = if (saved) "Saved" else "Couldn't save ${displayName(item.name)}"
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+    var pendingSave by remember { mutableStateOf<MediaItem?>(null) }
+    val saveTarget = rememberLauncherForActivityResult(SaveDocument()) { uri ->
+        val item = pendingSave
+        pendingSave = null
+        if (uri != null && item != null) {
+            scope.launch(UiDispatcher) {
+                saving = true
+                val saved = try { saver.saveTo(uri, item.fileId) } finally { saving = false }
+                savedOrNot(saved, item)
+            }
+        }
+    }
+    val saveMedia: (MediaItem) -> Unit = { item ->
+        if (!saving) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                scope.launch(UiDispatcher) {
+                    saving = true
+                    val saved = try { saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video) } finally { saving = false }
+                    savedOrNot(saved, item)
+                }
+            } else {
+                pendingSave = item
+                saveTarget.launch(item.name to item.mimeType)
+            }
+        }
+    }
+    val shareMedia: (MediaItem) -> Unit = { item ->
+        scope.launch(UiDispatcher) {
+            if (!session.files.share(item.fileId, item.name, item.mimeType)) {
+                Toast.makeText(context, "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
@@ -972,6 +1020,7 @@ private fun ConversationChat(
                     }
                 }
             },
+            onOpenMedia = { media, index -> viewer = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
             onRemoveUpload = chat::removeUpload,
             onCall = { video -> latestCall?.onCall?.invoke(video) },
@@ -1010,7 +1059,12 @@ private fun ConversationChat(
     // the cards keep their words, GIFs show as links, and nothing is asked for.
     val remoteAllowed by (session.model.remoteContent?.allowed ?: NO_REMOTE).collectOnMain()
     val remotePictures = session.model.pictures.takeIf { remoteAllowed }
-    CompositionLocalProvider(LocalAttachmentImages provides session.images, LocalRemotePictures provides remotePictures) {
+    CompositionLocalProvider(
+        LocalAttachmentImages provides session.images,
+        LocalRemotePictures provides remotePictures,
+        LocalViewerPictures provides session.viewerPictures,
+    ) {
+      Box(Modifier.fillMaxSize()) {
         if (thread != null) {
             ThreadScreen(
                 thread = state.thread ?: ThreadHeaderModel(),
@@ -1030,5 +1084,28 @@ private fun ConversationChat(
         } else {
             ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
         }
+        viewer?.let { (media, index) ->
+            MediaViewerHost(
+                items = media,
+                start = index,
+                onClose = { viewer = null },
+                engines = engines,
+                onShare = shareMedia,
+                onSave = saveMedia,
+                saving = saving,
+                startMuted = { inCall(context.getSystemService(AudioManager::class.java)) },
+            )
+        }
+      }
     }
 }
+
+/** A sent picture or video as the viewer takes it. */
+private fun mediaItem(file: AttachmentModel) = MediaItem(
+    fileId = file.fileId,
+    name = file.name,
+    mimeType = file.mimeType,
+    video = file.look == AttachmentLook.Video,
+    thumbnail = file.thumbnail,
+    sizeBytes = file.sizeBytes,
+)

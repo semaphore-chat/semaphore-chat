@@ -2142,7 +2142,42 @@ Stories: `kit-media-viewer--single`, `kit-media-viewer--single-light`,
 `kit-media-viewer--loading`, `kit-media-viewer--long-name`,
 `kit-media-viewer--failed`.
 
-Web kit only so far; the native kit has not caught up (see
+**Touch variant (Android).** The Android kit has it as `MediaViewer`
+(`native/android/kit`, `kit/chat/MediaViewer.kt`), shaped for a phone as
+Discord's is:
+
+- There are no Previous and Next buttons. A sideways swipe steps, and so do
+  the accessibility actions "Next picture" and "Previous picture", so a screen
+  reader never needs the gesture.
+- A pinch zooms a picture, up to four times its fitted size, about the
+  fingers. A double tap zooms in at the point tapped, and another goes back to
+  fitted. A drag pans a zoomed picture, and while it is zoomed the swipe
+  doesn't step.
+- A drag up or down on a fitted picture moves it and lets the chat show
+  through. Let go far enough, or flung, it closes. The system Back and Close
+  close it too.
+- A tap hides the bar and shows it again. It stays while a screen reader
+  explores by touch.
+- Share (the system share sheet) and Save sit beside Close, in place of
+  Download. Save puts the file in the gallery (`Pictures/Semaphore Chat`,
+  `Movies/Semaphore Chat`) on Android 10 and later, and asks where on 8 and 9.
+  Neither asks for a storage permission.
+- While the full picture loads, the tile's copy shows under the spinner. A
+  GIF or an animated WebP plays (Android 9 and later, with animations on).
+- A video plays in the viewer, by itself when its page shows, with Play or
+  Pause, the position (a Slider), the times and Mute along the bottom. It
+  starts muted when a call is up, and stops (its player released) when the
+  page, the viewer or the app is left.
+
+Stories: `kit-media-viewer`, `kit-media-viewer-several`,
+`kit-media-viewer-loading`, `kit-media-viewer-loading-bare`,
+`kit-media-viewer-failed`, `kit-media-viewer-failed-over-tile`,
+`kit-media-viewer-very-tall`, `kit-media-viewer-very-wide`,
+`kit-media-viewer-long-name`, `kit-media-viewer-video`,
+`kit-media-viewer-video-playing-muted`, `kit-media-viewer-video-loading`,
+`kit-media-viewer-video-failed`, `kit-media-viewer-video-still`.
+
+The desktop native kit has not caught up (see
 [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 ## Island

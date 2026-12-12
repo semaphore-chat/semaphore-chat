@@ -94,6 +94,9 @@ class RemoteContentRulesTest {
      * feed signed, after semaphore-update verified the feed's Ed25519 signature, and the
      * controller checks its exact size and SHA-256 before Android installs it. It never carries a
      * session, a picture or a private-address allowance.
+     *
+     * `VideoPlayback.kt` may call `setDataSource`, but only with its own [RangeDataSource]: the
+     * player reads the bytes core fetched (`file_range`, the session's server), never a URL.
      */
     @Test
     fun noMainSourceFetchesOnItsOwnOrLetsTheFetcherReachPrivateAddresses() {
@@ -109,7 +112,13 @@ class RemoteContentRulesTest {
         val sources = roots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" || it.extension == "java" }.toList() }
         assertTrue("found the sources: ${roots.map { it.absolutePath }}", sources.size > 20)
         val found = sources.filter { it.name !in updater }.flatMap { file ->
-            val text = file.readText()
+            var text = file.readText()
+            if (file.name == "VideoPlayback.kt") {
+                // The one player, fed from memory: `setDataSource(source)` where source is a MediaDataSource.
+                assertTrue(text.contains("class MediaPlayerEngine(private val source: MediaDataSource)"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("player.setDataSource(source)", "")
+            }
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }
         assertEquals(emptyList<String>(), found)

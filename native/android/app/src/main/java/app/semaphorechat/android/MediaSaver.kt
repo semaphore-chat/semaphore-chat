@@ -1,0 +1,93 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The gallery folder a saved picture or video goes to (Android 10 and up: no permission asked). */
+fun galleryFolder(video: Boolean): String = if (video) "Movies/Semaphore Chat" else "Pictures/Semaphore Chat"
+
+/**
+ * The viewer's Save: a sent picture or video copied through core's `file_range` straight into
+ * the gallery ([saveToGallery], Android 10 and up, as Discord does), or into a file the system's
+ * save picker gave ([saveTo], Android 8 and 9: no storage permission either way). The bytes
+ * stream in [OPEN_CHUNK] pieces; a file over [maxBytes] or a failed read leaves nothing behind.
+ */
+class MediaSaver(
+    private val resolver: ContentResolver,
+    private val ranges: FileRanges,
+    private val maxBytes: Long = MAX_OPEN_BYTES,
+) {
+    /** Saves to the gallery; says whether it did. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    suspend fun saveToGallery(fileId: String, name: String, mimeType: String, video: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            val collection = if (video) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName(name))
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType.substringBefore(';').trim().ifBlank { if (video) "video/mp4" else "image/png" })
+                put(MediaStore.MediaColumns.RELATIVE_PATH, galleryFolder(video))
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = try {
+                resolver.insert(collection, values)
+            } catch (_: RuntimeException) {
+                null
+            } ?: return@withContext false
+            val done = copyInto(uri, fileId)
+            if (done) {
+                runCatching { resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) }
+            } else {
+                runCatching { resolver.delete(uri, null, null) }
+            }
+            done
+        }
+
+    /** Saves into [target], a document the save picker made; says whether it did. */
+    suspend fun saveTo(target: Uri, fileId: String): Boolean = withContext(Dispatchers.IO) {
+        val done = copyInto(target, fileId)
+        if (!done) runCatching { android.provider.DocumentsContract.deleteDocument(resolver, target) }
+        done
+    }
+
+    private suspend fun copyInto(uri: Uri, fileId: String): Boolean = try {
+        val out = resolver.openOutputStream(uri, "w") ?: return false
+        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { streamFile(ranges, fileId, it, maxBytes) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+/**
+ * The system's save picker for one file, given its name and type (Android 8 and 9's Save): the
+ * document it makes, or null when the user backed out.
+ */
+class SaveDocument : androidx.activity.result.contract.ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: android.content.Context, input: Pair<String, String>): android.content.Intent =
+        android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .setType(input.second.substringBefore(';').trim().ifBlank { "application/octet-stream" })
+            .putExtra(android.content.Intent.EXTRA_TITLE, safeFileName(input.first))
+
+    override fun parseResult(resultCode: Int, intent: android.content.Intent?): Uri? =
+        intent?.data.takeIf { resultCode == android.app.Activity.RESULT_OK }
+}
