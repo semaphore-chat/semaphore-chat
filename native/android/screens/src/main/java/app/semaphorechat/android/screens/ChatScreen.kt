@@ -259,6 +259,8 @@ class ChatActions(
     val onReact: (String, String) -> Unit = { _, _ -> },
     /** Copy puts a message's words on the clipboard. */
     val onCopy: (String) -> Unit = {},
+    /** "Copy message link" (#1177): the message's web link to the clipboard; null: no row. */
+    val onCopyLink: ((ChatMessage) -> Unit)? = null,
     /** Deletes a message, once the sheet's question was answered. */
     val onDelete: (String) -> Unit = {},
     val onPin: (String) -> Unit = {},

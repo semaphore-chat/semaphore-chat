@@ -25,7 +25,10 @@ private val MUTED = ChannelLevelModel(own = ChannelLevel.Nothing, defaultLevel =
 private val READY = ChannelMenuModel("general", unread = true, level = DEFAULT)
 
 /** The future rows (#1171 search, #1161 pins), so their place can be reviewed now. */
-private val WITH_SLOTS = ChannelMenuActions(onSearch = {}, onPins = {})
+private val WITH_SLOTS = ChannelMenuActions(onSearch = {}, onPins = {}, onCopyLink = {})
+
+/** As the app opens it signed in: "Copy link" is always there (#1177). */
+private val APP = ChannelMenuActions(onCopyLink = {})
 
 @Composable
 private fun Under(name: String = "general") = ChatScreen(
@@ -36,7 +39,7 @@ private fun Under(name: String = "general") = ChatScreen(
 )
 
 @Composable
-private fun Menu(model: ChannelMenuModel, levels: Boolean = false, actions: ChannelMenuActions = ChannelMenuActions()) {
+private fun Menu(model: ChannelMenuModel, levels: Boolean = false, actions: ChannelMenuActions = APP) {
     Under(model.name)
     ChannelMenuSheet(open = true, model = model, levelsOpen = levels, onLevelsOpenChange = {}, actions = actions, onClose = {})
 }

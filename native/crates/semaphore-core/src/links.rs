@@ -86,7 +86,7 @@ fn parse_url(url: &str) -> Option<Parsed<'_>> {
 }
 
 /// An id as the server makes them: no separators, escapes or dots.
-fn id(value: &str) -> Option<String> {
+pub(crate) fn id(value: &str) -> Option<String> {
     let ok = !value.is_empty()
         && value.len() <= 128
         && value
@@ -145,6 +145,15 @@ pub fn is_web_url(url: &str) -> bool {
 }
 
 pub fn parse_message_link(server_url: &str, link: &str) -> Option<MessageLink> {
+    parse_message_link_with_thread(server_url, link).map(|(link, _)| link)
+}
+
+/// [`parse_message_link`], plus the thread the link opens: the web's `thread=` (the thread's first
+/// message), checked as an id like the others. A malformed `thread=` refuses the whole link.
+pub(crate) fn parse_message_link_with_thread(
+    server_url: &str,
+    link: &str,
+) -> Option<(MessageLink, Option<String>)> {
     let server = parse_url(server_url)?;
     let link = parse_url(link)?;
     if server.origin != link.origin {
@@ -186,11 +195,18 @@ pub fn parse_message_link(server_url: &str, link: &str) -> Option<MessageLink> {
         ),
         _ => return None,
     };
-    Some(MessageLink {
-        community_id,
-        conversation,
-        message_id,
-    })
+    let thread_parent_id = match query_value(query, "thread") {
+        Some(value) => Some(id(value)?),
+        None => None,
+    };
+    Some((
+        MessageLink {
+            community_id,
+            conversation,
+            message_id,
+        },
+        thread_parent_id,
+    ))
 }
 
 #[cfg(test)]

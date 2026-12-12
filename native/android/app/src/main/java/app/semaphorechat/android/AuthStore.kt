@@ -266,6 +266,17 @@ class AuthStore(
 
     fun onResetLinkChange(value: String) = forgotState.update { it?.copy(resetLink = value, linkError = null) }
 
+    /**
+     * A `semaphore://reset-password` link opened the app while signed out, with [server] chosen:
+     * Forgot password with the link in its field, read as a paste is. Only the form opens; the
+     * new password is still the user's to type.
+     */
+    fun openResetFromLink(server: ServerSummary, link: String) {
+        forgotState.value = ForgotState(server, pasting = true, resetLink = link)
+        if (navigator.top != Route.ForgotPassword) navigator.push(Route.ForgotPassword)
+        openResetLink()
+    }
+
     /** The pasted link or token: the reset screen for this server's, else why not. */
     fun openResetLink() {
         val state = forgotState.value ?: return

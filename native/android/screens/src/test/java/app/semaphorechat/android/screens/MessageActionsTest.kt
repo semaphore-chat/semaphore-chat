@@ -103,9 +103,16 @@ class MessageActionsTest {
         assertNull(pending)
         val failed = messageActions(message(mine = true, state = MessageState.Failed("Not sent"), id = null), moderator)!!
         assertTrue("a failed send's words may be copied", failed.canCopy)
+        assertFalse("a failed send has no link", failed.canCopyLink)
         assertFalse(failed.canDelete)
         assertFalse(failed.canReact)
         assertNull(failed.pin)
+    }
+
+    @Test
+    fun aSentMessageHasALinkToCopy() {
+        assertTrue(messageActions(message(), channel)!!.canCopyLink)
+        assertTrue("read-only too", messageActions(message(), MessageRights(canReact = false))!!.canCopyLink)
     }
 
     @Test
@@ -123,8 +130,11 @@ class MessageActionsTest {
     @Test
     fun nothingToOfferGivesNoModel() {
         // Someone else's wordless message, no reactions, in a read-only channel (no posting, so no
-        // Reply either), no rights.
-        assertNull(messageActions(message(copy = ""), MessageRights(canReact = false), canPost = false))
+        // Reply either), no rights: its link is still there to copy, as on Discord.
+        val wordless = messageActions(message(copy = ""), MessageRights(canReact = false), canPost = false)!!
+        assertEquals(MessageActionsModel(canReact = false, canCopy = false, canCopyLink = true, canDelete = false, pin = null, seeReactions = false), wordless)
+        // A wordless send that failed: no words, no link, nothing to offer.
+        assertNull(messageActions(message(copy = "", state = MessageState.Failed("Not sent"), id = null), MessageRights(canReact = false), canPost = false))
     }
 
     @Test

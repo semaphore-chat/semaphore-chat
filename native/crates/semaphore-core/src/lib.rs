@@ -11,6 +11,7 @@ pub mod cache;
 pub mod client;
 pub mod commands;
 pub mod community_forms;
+pub mod deep_links;
 pub mod emoji;
 pub mod events;
 pub mod lifecycle;
