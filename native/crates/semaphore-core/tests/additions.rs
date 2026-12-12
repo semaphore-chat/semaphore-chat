@@ -607,6 +607,48 @@ async fn a_members_display_role_is_their_highest_that_isnt_the_default_member_ro
 }
 
 #[tokio::test]
+async fn a_members_roles_are_all_but_the_default_member_role_highest_first() {
+    let mut rig = Rig::new().signed_in().await;
+    *rig.backend.members.lock().unwrap() = vec![
+        member(
+            0,
+            json!([
+                role("Mod", 5, false),
+                role("Member", 100, true),
+                role("Community Admin", 10, true),
+                role("Admin", 2, false)
+            ]),
+        ),
+        member(1, json!([role("Member", 100, true)])),
+        member(2, json!([])),
+        // A custom role that happens to be called Member is not the default one.
+        member(3, json!([role("Member", 40, false)])),
+    ];
+    let list = read_members(&mut rig).await;
+    let roles = |index: usize| {
+        list.members[index]
+            .roles
+            .iter()
+            .map(|role| (role.name.as_str(), role.position))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        roles(0),
+        vec![("Admin", 2), ("Mod", 5), ("Community Admin", 10)]
+    );
+    assert_eq!(
+        list.members[0]
+            .display_role
+            .as_ref()
+            .map(|r| r.name.as_str()),
+        Some("Admin")
+    );
+    assert!(roles(1).is_empty());
+    assert!(roles(2).is_empty());
+    assert_eq!(roles(3), vec![("Member", 40)]);
+}
+
+#[tokio::test]
 async fn online_comes_from_presence_and_follows_events() {
     let mut rig = Rig::new().signed_in().await;
     set_members(&rig, 2);

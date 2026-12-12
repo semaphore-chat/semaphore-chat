@@ -33,8 +33,8 @@ use semaphore_ui::home::{
 use semaphore_ui::kit::{Alert, Button, Severity, ToastRequest};
 use semaphore_ui::nav::Route;
 use semaphore_ui::profile::{
-    FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileModal,
-    ProfilePage,
+    FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileMember,
+    ProfileModal, ProfilePage,
 };
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
@@ -64,6 +64,8 @@ pub(super) const INVITE_NOTICE: &str = "home-invite-notice";
 pub(super) struct Account {
     pub(super) settings: Option<Entity<SettingsScreen>>,
     modal: Option<Entity<ProfileModal>>,
+    /// The community the profile card was opened in, for its roles and "Member since".
+    modal_community: Option<String>,
     page: Option<Entity<ProfilePage>>,
     edit: Option<Entity<ProfileEditForm>>,
     home: Option<Entity<HomeScreen>>,
@@ -151,6 +153,11 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Profile { user_id },
             } => self.refresh_profile(user_id, cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Members { community_id },
+            } if self.account.modal_community.as_deref() == Some(community_id.as_str()) => {
+                self.refresh_profile_member(cx)
+            }
             CoreEvent::ViewChanged {
                 view: ViewKey::ProfileEdit,
             } => self.refresh_profile_edit(cx),
@@ -344,8 +351,40 @@ impl AppRoot {
             .subscriptions
             .push(cx.subscribe_in(&modal, window, Self::on_profile));
         self.account.modal = Some(modal);
+        self.account.modal_community = self.shell.as_ref().and_then(|shell| {
+            shell
+                .read(cx)
+                .nav()
+                .current()
+                .community_id()
+                .map(str::to_owned)
+        });
         self.refresh_profile(&user_id, cx);
+        self.refresh_profile_member(cx);
         cx.notify();
+    }
+
+    /// The open card's roles and "Member since", from the members of the community it was opened
+    /// in (`Core::members`, which loads them if they haven't been). Not there (yet): none.
+    fn refresh_profile_member(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(modal), Some(community_id)) = (
+            self.core(),
+            self.account.modal.clone(),
+            self.account.modal_community.clone(),
+        ) else {
+            return;
+        };
+        let user_id = modal.read(cx).user_id().to_owned();
+        let member = core.members(community_id).and_then(|list| {
+            list.members
+                .into_iter()
+                .find(|member| member.user.id == user_id)
+                .map(|member| ProfileMember {
+                    roles: member.roles.into_iter().map(|role| role.name).collect(),
+                    joined_at_ms: member.joined_at_ms,
+                })
+        });
+        modal.update(cx, |modal, cx| modal.set_member(member, cx));
     }
 
     /// Whose profile card is open, for the rig.

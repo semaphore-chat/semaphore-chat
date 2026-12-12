@@ -149,15 +149,20 @@ impl Core {
                         .or(member.user.as_ref());
                     // The web's `computeDisplayRole`: every role but the default Member one. The
                     // other default roles (Community Admin, Moderator) are default too, and group.
-                    let display_role = member
+                    // Every role but the default Member one, highest (lowest position) first: the
+                    // profile's "Roles". The first is the list's display role.
+                    let mut roles: Vec<DisplayRole> = member
                         .roles
                         .iter()
                         .filter(|role| !super::roles::is_fixed(role))
-                        .min_by_key(|role| role.position)
                         .map(|role| DisplayRole {
                             name: role.name.clone(),
                             position: role.position as i32,
-                        });
+                        })
+                        .collect();
+                    // Stable: equal positions keep the server's order, as `min_by_key` did.
+                    roles.sort_by_key(|role| role.position);
+                    let display_role = roles.first().cloned();
                     MemberView {
                         user: user.map(user_view).unwrap_or_else(|| UserView {
                             id: member.user_id.clone(),
@@ -171,6 +176,7 @@ impl Core {
                                 .copied()
                                 .unwrap_or(false),
                         display_role,
+                        roles,
                         joined_at_ms: Some(member.joined_at.as_millisecond()),
                     }
                 })

@@ -39,6 +39,8 @@ data class MemberItem(
     /** Their highest role other than the defaults, and its position (lower ranks higher). */
     val role: String? = null,
     val rolePosition: Int? = null,
+    /** Every role they hold but the default Member one, highest first, for their profile's "Roles". */
+    val roles: List<String> = emptyList(),
     val online: Boolean = false,
     /** Their status text. */
     val status: String? = null,

@@ -79,6 +79,8 @@ pub struct MemberView {
     pub status: Option<String>,
     pub online: bool,
     pub display_role: Option<DisplayRole>,
+    /// Every role they hold but the default Member one, highest first (the profile's "Roles").
+    pub roles: Vec<DisplayRole>,
     /// W5: when they joined the community (`MembershipResponseDto.joinedAt`).
     pub joined_at_ms: Option<i64>,
 }

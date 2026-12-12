@@ -89,6 +89,7 @@ fn member_list(users: Vec<UserView>) -> MemberList {
                 status: None,
                 online: index % 3 == 0,
                 display_role: roles[index % roles.len()].clone(),
+                roles: roles[index % roles.len()].clone().into_iter().collect(),
                 joined_at_ms: (index < 8).then(|| NOW_MS - (index as i64 + 1) * 37 * DAY),
             })
             .collect(),

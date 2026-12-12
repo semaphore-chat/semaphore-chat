@@ -987,6 +987,7 @@ fn members_rig(cx: &mut TestAppContext, caps: CommunityCaps) -> Rig<MembersTab, 
                         status: None,
                         online: false,
                         display_role: None,
+                        roles: Vec::new(),
                         joined_at_ms: Some(1_793_491_200_000),
                     })
                     .collect(),

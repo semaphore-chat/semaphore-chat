@@ -82,10 +82,22 @@ pub enum ProfileEvent {
     Retry,
 }
 
+/// What the community it was opened in knows of the person (Discord's profile): every role they
+/// hold but the default Member one, highest first, and when they joined. None outside a community,
+/// or when they aren't in its loaded members.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProfileMember {
+    pub roles: Vec<String>,
+    pub joined_at_ms: Option<i64>,
+}
+
 /// `UserProfileModal`: a small card over the page.
 pub struct ProfileModal {
     view: ProfileView,
     actions: ProfileActions,
+    member: Option<ProfileMember>,
+    /// For "Member since": the user's zone, unless a story fixes one.
+    time: crate::messages::TimeFormat,
     user_id: String,
     /// Decoded pictures standing in for the files, for stories: (avatar, banner).
     images: (Option<ImageSource>, Option<ImageSource>),
@@ -99,6 +111,8 @@ impl ProfileModal {
         Self {
             view: ProfileView::default(),
             actions: ProfileActions::default(),
+            member: None,
+            time: crate::messages::TimeFormat::default(),
             user_id: user_id.into(),
             images: (None, None),
         }
@@ -107,6 +121,20 @@ impl ProfileModal {
     /// `Core::profile(user_id)`, read again on `ViewChanged { Profile { user_id } }`.
     pub fn set_view(&mut self, view: ProfileView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// Their row in the community's members (`Core::members`), read again on
+    /// `ViewChanged { Members }`; None hides the roles and "Member since".
+    pub fn set_member(&mut self, member: Option<ProfileMember>, cx: &mut Context<Self>) {
+        if self.member != member {
+            self.member = member;
+            cx.notify();
+        }
+    }
+
+    pub fn set_time(&mut self, time: crate::messages::TimeFormat, cx: &mut Context<Self>) {
+        self.time = time;
         cx.notify();
     }
 

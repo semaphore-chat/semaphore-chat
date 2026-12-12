@@ -10,6 +10,8 @@ package app.semaphorechat.android.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -40,7 +42,7 @@ import app.semaphorechat.android.kit.TextVariant
 /**
  * A person's profile as a bottom sheet (the native `ProfileModal`, the web's `UserProfileModal`,
  * Discord's mobile profile): the banner with the avatar and presence, the name, @username and
- * status, "About me", and in a community "Member since" and their role. Then the actions: Message
+ * status, "About me", and in a community "Member since" and their roles. Then the actions: Message
  * on someone else's, Edit profile on your own, and [moreActions] after them (moderation, friends).
  * Its content scrolls, for a long "About me"; a long name wraps, as Discord's does.
  */
@@ -83,6 +85,7 @@ private fun ProfileSkeleton() {
     Skeleton(SkeletonShape.TextLines(2))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.Profile(
     model: ProfileModel,
@@ -109,7 +112,15 @@ private fun ColumnScope.Profile(
     }
     card.bio?.let { Section(ProfileText.ABOUT) { Text(it) } }
     model.memberSince?.let { Section(ProfileText.MEMBER_SINCE) { Text(it) } }
-    model.role?.let { Section(ProfileText.ROLE) { Pill(it) } }
+    if (model.roles.isNotEmpty()) {
+        Section(ProfileText.ROLES) {
+            // Highest first, wrapping onto more lines as Discord's do.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            ) { model.roles.forEach { Pill(it) } }
+        }
+    }
     if (card.isMe) {
         Button(ProfileText.EDIT, onClick = actions.onEdit, variant = ButtonVariant.Soft, startIcon = Icons.Pencil, fullWidth = true)
     } else {
