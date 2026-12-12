@@ -29,6 +29,8 @@ sealed interface Route {
     data class Voice(val communityId: String, val channelId: String) : Route
     /** The inbox: direct messages and mentions (the web's `/direct-messages`), a place like a community. */
     data object Inbox : Route
+    /** Friends: the list, requests and blocked people, over the inbox (Back returns there). */
+    data object Friends : Route
     /** A direct message or group conversation, over the inbox (Back returns there). */
     data class Dm(val id: String) : Route
     /**
@@ -136,10 +138,20 @@ class Navigator(
         reset(Route.Inbox)
     }
 
-    /** A conversation from the inbox (or a notification): over the inbox, so Back goes there. */
+    /** Friends, from the inbox's entry: over the inbox, so Back goes there. Opened again it changes nothing. */
+    fun openFriends() {
+        val stack = routes.value
+        if (stack.last() == Route.Friends) return
+        setRoutes(listOf(Route.Inbox, Route.Friends))
+    }
+
+    /**
+     * A conversation from the inbox, Friends (or a notification): over the inbox, and over Friends
+     * when it was opened from there, so Back goes there.
+     */
     fun openDm(id: String) {
         val stack = routes.value
-        val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox } else listOf(Route.Inbox)
+        val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox || it == Route.Friends } else listOf(Route.Inbox)
         setRoutes(if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id))
     }
 

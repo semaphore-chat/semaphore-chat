@@ -644,6 +644,12 @@ class AppModel(
 
     fun setInboxTab(tab: InboxTab) = store.inbox.setTab(tab)
 
+    /** The inbox's Friends entry: the Friends screen over the inbox (its lists start loading). */
+    fun openFriends() {
+        store.watchFriends()
+        navigator.openFriends()
+    }
+
     /** A conversation from the inbox: its chat over the inbox. */
     fun openDm(id: String) {
         store.watchInbox()

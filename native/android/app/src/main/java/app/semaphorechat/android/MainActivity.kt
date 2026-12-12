@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
@@ -457,6 +458,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    // Friends' Add friend search, over the Friends screen.
+    var addingFriend by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     val openProfile: (String) -> Unit = { profileUser = it }
 
     Box {
@@ -590,6 +593,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 val inbox by model.store.inbox.state.collectOnMain()
                 // Shown after a cold start too (a tapped DM notification): its lists load from here.
                 LaunchedEffect(Unit) { model.store.watchInbox() }
+                // The Friends entry's line and badge (#1174): read from here on.
+                LaunchedEffect(Unit) { model.store.watchFriends() }
+                val friends by model.store.friends.model.collectOnMain()
                 val format = rememberChatFormat(context)
                 val actions = remember(model) {
                     InboxActions(
@@ -599,6 +605,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onMarkAllRead = model.store.inbox::markAllRead,
                         onRetry = model.store::retry,
                         onNewMessage = { composing = true },
+                        onOpenFriends = model::openFriends,
                     )
                 }
                 InboxScreen(
@@ -615,8 +622,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
                     onAddCommunity = model::addCommunity,
+                    friends = (friends.data as? Load.Ready)?.value?.summary ?: FriendsSummary(),
                 )
             }
+            Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
             is Route.Settings -> SettingsHost(model, route, updates)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
@@ -898,6 +907,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             inTheirDm = theirDm != null && sheetRoute is Route.Dm,
         )
     }
+    if (addingFriend && sheetRoute == Route.Friends && profileShown == null) {
+        AddFriendHost(model) { addingFriend = false }
+    }
+    // Remove friend and Block ask first, from a profile.
+    FriendConfirmHost(model)
     // "Add a community", from the dock's "+", the sheet's foot, the empty state or an invite link.
     CommunityAddHost(model.store.communityAdd)
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.

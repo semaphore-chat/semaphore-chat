@@ -1628,3 +1628,40 @@ async fn going_idle_tells_the_transport_and_the_server_once() {
         json!({ "idle": false })
     );
 }
+
+#[tokio::test]
+async fn a_friend_request_from_someone_else_reads_the_list_again_at_once() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("requests"), 1);
+    rig.backend.w2.answer(
+        "requests",
+        json!({
+            "sent": [request("r-out", ME, CAROL)],
+            "received": [request("r-in", BOB, ME), request("r-dave", DAVE, ME)],
+        }),
+    );
+    rig.events.take();
+    for name in [
+        "friendRequestSent",
+        "friendRequestAccepted",
+        "friendRequestDeclined",
+        "friendRequestCancelled",
+        "friendRemoved",
+    ] {
+        rig.core.ingest(event(
+            name,
+            json!({ "friendshipId": "r-dave", "userAId": DAVE, "userBId": ME }),
+        ));
+        rig.core.run_until_idle().await;
+    }
+    assert_eq!(
+        rig.backend.w2.count("requests"),
+        6,
+        "each friend event reads the requests again, without the list being shown"
+    );
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(rig.core.friends().incoming.len(), 2);
+}

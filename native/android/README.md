@@ -311,6 +311,11 @@ count, a live DM landing in the list, its row opening the conversation, a reply 
 Back to the inbox with the conversation read, and, sent home, a DM posted to the shade whose tap
 opens that conversation over the inbox.
 
+`DeviceFriendsTest` covers friends over the fake server's friends routes: the inbox's Friends
+entry with the scenario's incoming request on its badge, Accept on Pending, Add friend by
+username, and Block (confirmed) then Unblock on a friend's profile. The other side of each request
+is the scenario's: the fake server serves one signed-in user, not a second live client.
+
 `DeviceDmCallTest` covers DM calls, with push through the fake distributor: a socket ring in the
 DM's prompt and its Decline reaching the server; the DM header's call button joining the DM's room
 in the real LiveKit and opening the call screen; in the background, a ring push posted as the
