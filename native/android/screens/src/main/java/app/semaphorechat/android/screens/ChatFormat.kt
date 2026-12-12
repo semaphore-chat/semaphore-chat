@@ -67,6 +67,9 @@ class ChatFormat(
         }
     }
 
+    /** A day with its year, "Mar 12, 2025": a profile's "Member since". */
+    fun date(ms: Long): String = zoned(ms).format(shortOtherYear)
+
     companion object {
         /** A fixed clock in UTC, for stories and tests. */
         fun fixed(nowMs: Long, use24Hour: Boolean = false) = ChatFormat(ZoneOffset.UTC, use24Hour) { nowMs }

@@ -3,12 +3,14 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.LeavePhase
+import app.semaphorechat.android.screens.MessagePhase
 import app.semaphorechat.android.screens.PeopleText
 import app.semaphorechat.android.screens.PickPerson
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.SearchStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -397,5 +399,67 @@ class PeopleStoreTest {
         )
         val details = dmDetails(row, user("u-me", "me", "Alex").copy(avatarFileId = "f-me"))
         assertEquals(listOf("f-sam", null, "f-me"), details.members.map { it.avatarFileId })
+    }
+
+    @Test
+    fun messageOpensTheOneToOneOnceTheServerAnswers() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred(); createdId = "dm-ann" }
+        val store = MessagePersonStore(directory, this)
+        val opened = mutableListOf<String>()
+        store.message("u-ann") { opened += it }
+        runCurrent()
+        assertEquals(MessagePhase.Working, store.phase.value)
+        // A second press while it runs asks nothing more.
+        store.message("u-ann") { opened += it }
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("u-ann")), directory.created)
+        assertEquals(listOf("dm-ann"), opened)
+        assertEquals(MessagePhase.Idle, store.phase.value)
+    }
+
+    @Test
+    fun aFailedMessageSaysWhyAndTheButtonTriesAgain() = runTest {
+        val directory = FakeDirectory().apply { createFails = true }
+        val store = MessagePersonStore(directory, this)
+        val opened = mutableListOf<String>()
+        store.message("u-ann") { opened += it }
+        advanceUntilIdle()
+        assertTrue(store.phase.value is MessagePhase.Failed)
+        assertTrue(opened.isEmpty())
+        directory.createFails = false
+        store.message("u-ann") { opened += it }
+        advanceUntilIdle()
+        assertEquals(listOf("dm-new"), opened)
+        assertEquals(MessagePhase.Idle, store.phase.value)
+    }
+
+    @Test
+    fun messageInTheirOwnConversationOnlyClosesTheSheet() = runTest {
+        val directory = FakeDirectory()
+        val store = MessagePersonStore(directory, this)
+        var closed = 0
+        val opened = mutableListOf<String>()
+        store.open("u-ann", inTheirDm = true, onClose = { closed++ }) { opened += it }
+        advanceUntilIdle()
+        assertEquals(1, closed)
+        assertTrue(directory.created.isEmpty())
+        assertTrue(opened.isEmpty())
+        assertEquals(MessagePhase.Idle, store.phase.value)
+    }
+
+    @Test
+    fun theConversationOpensEvenAfterTheSheetThatAskedHasGone() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred(); createdId = "dm-ann" }
+        val store = MessagePersonStore(directory, this)
+        // The sheet's own scope, cancelled when it is swiped away.
+        val sheet = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.Job())
+        val opened = mutableListOf<String>()
+        store.open("u-ann", inTheirDm = false, onClose = {}) { opened += it }
+        runCurrent()
+        sheet.cancel()
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("dm-ann"), opened)
     }
 }

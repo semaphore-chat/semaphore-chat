@@ -12,6 +12,9 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import app.semaphorechat.android.kit.chat.AttachmentText
 import app.semaphorechat.android.kit.chat.ImageLoad
+import app.semaphorechat.android.kit.chat.MediaViewerText
+import app.semaphorechat.android.screens.SignInText
+import androidx.compose.ui.test.onLast
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.MessageState
 import java.io.ByteArrayOutputStream
@@ -421,6 +424,74 @@ class DeviceChatTest {
         assertEquals(fileAuthority(context), staged!!.authority)
         assertArrayEquals(png, context.contentResolver.openInputStream(staged)!!.use { it.readBytes() })
         assertTrue(File(context.cacheDir, OPEN_DIR).walk().none { it.name == "escape" })
+        closeAndAwaitDetach(scenario)
+    }
+
+    /**
+     * A real MP4 sent to the channel opens in the viewer and plays on the platform player (the
+     * position under it moves), reading its bytes through core's `file_range`. Close leaves at
+     * once and frees the player; opened again, the real sign-out takes the screen and frees it too.
+     */
+    @Test
+    fun aSentVideoPlaysInTheViewerAndSignOutReleasesIt() {
+        val server = argument("server")
+        val channel = argument("channel")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+        waitFor(hasContentDescription(AttachmentText.ATTACH) and hasClickAction(), DeviceSignIn.timeoutMs)
+
+        val session = checkNotNull(SemaphoreHost.current())
+        val core = session.host.core()
+        val communityId = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
+        // 4 s of H.264 baseline, 160x120 (src/androidTest/assets): what a phone's software decoder plays.
+        val mp4 = InstrumentationRegistry.getInstrumentation().context.assets.open("viewer-clip.mp4").use { it.readBytes() }
+        val source = File(context.cacheDir, "$OPEN_DIR/device-pick/viewer clip.mp4").apply {
+            parentFile!!.mkdirs()
+            writeBytes(mp4)
+        }
+        val picked = pickedFile(context.contentResolver, FileProvider.getUriForFile(context, fileAuthority(context), source), ComposerCaps.MAX_FILE_BYTES)
+        assertEquals("video/mp4", picked.mimeType)
+        session.model.composer(communityId, channel).attach(listOf(picked))
+        waitFor(hasContentDescription(AttachmentText.remove("viewer clip.mp4")))
+        val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
+        waitFor(send and isEnabled())
+        compose.onNode(send).whenStill(compose).performClick()
+        val chat = session.model.chat(channel)
+        until("the video confirmed") {
+            chat.state.value.messages.lastOrNull()?.let { it.state == MessageState.Sent && it.attachments.singleOrNull()?.name == "viewer clip.mp4" } == true
+        }
+        assertEquals(0, MediaPlayerEngine.alive.get())
+
+        val tile = (hasContentDescription("viewer clip.mp4") or hasText("viewer clip.mp4")) and hasClickAction()
+        fun openAndPlay() {
+            waitFor(tile, DeviceSignIn.timeoutMs)
+            compose.onAllNodes(tile).onLast().whenStill(compose).performClick()
+            waitFor(hasTestTag("media-viewer"))
+            // Playing: the position under it moves past the start (the clip is 0:04 long).
+            waitFor(hasText("0:01") or hasText("0:02"), 30_000)
+            assertEquals(1, MediaPlayerEngine.alive.get())
+        }
+
+        openAndPlay()
+        val closing = System.nanoTime()
+        compose.onNode(hasContentDescription(MediaViewerText.CLOSE) and hasClickAction()).whenStill(compose).performClick()
+        compose.waitForIdle()
+        val closedMs = (System.nanoTime() - closing) / 1_000_000
+        Log.i("DeviceChatTest", "viewer closed in $closedMs ms")
+        assertTrue("Close returns at once (no wait on the player): $closedMs ms", closedMs < 2_000)
+        compose.onNode(hasTestTag("media-viewer")).assertDoesNotExist()
+        until("the player released after Close", 10_000) { MediaPlayerEngine.alive.get() == 0 }
+
+        openAndPlay()
+        runBlocking { core.signOut() }
+        waitFor(hasText(SignInText.SIGN_IN) and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasTestTag("media-viewer")).assertDoesNotExist()
+        until("the player released after sign-out", 10_000) { MediaPlayerEngine.alive.get() == 0 }
         closeAndAwaitDetach(scenario)
     }
 

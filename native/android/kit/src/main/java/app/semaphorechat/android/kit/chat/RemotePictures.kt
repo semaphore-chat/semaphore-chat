@@ -252,9 +252,18 @@ fun gifBox(width: Float, height: Float): Pair<Float, Float> {
  */
 @Composable
 private fun AnimatedGif(picture: RemotePicture.Animated, modifier: Modifier) {
-    val animate = animationsOn() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     // Decoded no bigger than the GIF box needs: a big GIF's frames at a quarter of the pixels.
     val maxSide = with(LocalDensity.current) { GIF_MAX_WIDTH.roundToPx() }
+    AnimatedPicture(picture, maxSide, modifier)
+}
+
+/**
+ * [picture] playing, decoded frame by frame at most [maxSide] on its longer side (the GIF embed's
+ * box, or the viewer's screen); its first frame when it can't play.
+ */
+@Composable
+internal fun AnimatedPicture(picture: RemotePicture.Animated, maxSide: Int, modifier: Modifier) {
+    val animate = animationsOn() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     val drawable by produceState<Drawable?>(null, picture, animate, maxSide) {
         value = null
         if (animate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -277,7 +286,7 @@ private fun AnimatedGif(picture: RemotePicture.Animated, modifier: Modifier) {
 
 /** Whether the system's animations are on (the animator duration scale isn't 0), following changes to it. */
 @Composable
-private fun animationsOn(): Boolean {
+internal fun animationsOn(): Boolean {
     val resolver = LocalContext.current.contentResolver
     val read = { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f }
     var on by remember(resolver) { mutableStateOf(read()) }

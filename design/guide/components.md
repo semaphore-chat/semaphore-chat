@@ -30,7 +30,7 @@ the variants, lambdas for the handlers, slots for `leading` and `trailing`):
 Text, Button, Icon, IconButton, TextField, ListRow, Avatar (with the
 `readableBackground` ink and the speaking ring), AvatarStack, Badge, Pill,
 Skeleton, Spinner, Alert, Island, Card, Sheet (a bottom sheet that takes the
-system Back while open) and Dock, DockDivider and DockItem. They take the touch values in [Tokens and colour](tokens-and-colour.md)
+system Back while open), ProfileCover and Dock, DockDivider and DockItem. They take the touch values in [Tokens and colour](tokens-and-colour.md)
 ("Touch density"). Their stories are in
 `native/android/kit/src/test/.../stories/KitStories.kt` (ids `kit-text`,
 `kit-button`, `kit-icon-button`, `kit-text-field`, `kit-list-row`,
@@ -589,7 +589,9 @@ cover sits on. Put the name and handle under the cover: the banner names
 nothing, and the avatar is decorative unless it has a `presence`, when it is
 named with it ("Aiko, online") like any Avatar with a presence.
 
-Web only for now: the native kit follows in #1005.
+On the web and Android (`native/android/kit`, `ProfileCover`, with the file ids
+`avatarFileId` and `bannerFileId` in place of the addresses); the desktop native kit follows
+in #1005.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -600,7 +602,7 @@ Web only for now: the native kit follows in #1005.
 |`presence`|`online`, `away`, `offline`, `speaking`|none|The avatar's presence dot; it also names the avatar.|
 
 Stories: `kit-profile-cover--covers`, `kit-profile-cover--covers-light`,
-`kit-profile-cover--covers-tinted`.
+`kit-profile-cover--covers-tinted`; Android `kit-profile-cover`.
 
 ## MediaTile
 
@@ -2143,7 +2145,45 @@ Stories: `kit-media-viewer--single`, `kit-media-viewer--single-light`,
 `kit-media-viewer--loading`, `kit-media-viewer--long-name`,
 `kit-media-viewer--failed`.
 
-Web kit only so far; the native kit has not caught up (see
+**Touch variant (Android).** The Android kit has it as `MediaViewer`
+(`native/android/kit`, `kit/chat/MediaViewer.kt`), shaped for a phone as
+Discord's is:
+
+- There are no Previous and Next buttons. A sideways swipe steps, and so do
+  the accessibility actions "Next picture" and "Previous picture", so a screen
+  reader never needs the gesture.
+- A pinch zooms a picture, up to four times its fitted size, about the
+  fingers. A double tap zooms in at the point tapped, and another goes back to
+  fitted. A drag pans a zoomed picture, and while it is zoomed the swipe
+  doesn't step.
+- A drag up or down on a fitted picture moves it and lets the chat show
+  through. Let go far enough, or flung, it closes. The system Back and Close
+  close it too.
+- A tap hides the bar and shows it again. It stays while a screen reader
+  explores by touch.
+- Share (the system share sheet) and Save sit beside Close, in place of
+  Download. Save puts the file in the gallery (`Pictures/Semaphore Chat`,
+  `Movies/Semaphore Chat`) on Android 10 and later, and asks where on 8 and 9.
+  Neither asks for a storage permission.
+- While the full picture loads, the tile's copy shows under the spinner. A
+  GIF or an animated WebP plays (Android 9 and later, with animations on).
+- A video plays in the viewer, by itself when its page shows, with Play or
+  Pause, the position (a Slider), the times and Mute along the bottom. While
+  it plays aloud it holds the sound (transient audio focus). It pauses when
+  another app or a call takes the sound, when headphones come out, or when a
+  call starts. One opened during a call starts muted. It stops (its player
+  released) when the page, the viewer or the app is left. The viewer, its
+  page and a save in progress survive a rotation.
+
+Stories: `kit-media-viewer`, `kit-media-viewer-several`,
+`kit-media-viewer-loading`, `kit-media-viewer-loading-bare`,
+`kit-media-viewer-failed`, `kit-media-viewer-failed-over-tile`,
+`kit-media-viewer-very-tall`, `kit-media-viewer-very-wide`,
+`kit-media-viewer-long-name`, `kit-media-viewer-video`,
+`kit-media-viewer-video-playing-muted`, `kit-media-viewer-video-loading`,
+`kit-media-viewer-video-failed`, `kit-media-viewer-video-still`.
+
+The desktop native kit has not caught up (see
 [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 ## Island

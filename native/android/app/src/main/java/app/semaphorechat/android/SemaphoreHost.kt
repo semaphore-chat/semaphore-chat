@@ -62,6 +62,8 @@ object SemaphoreHost {
         private val gateway: LiveKitRoomGateway,
         /** The DM call ringing, and where it shows (the in-app prompt or the call notification). */
         val incoming: IncomingCalls,
+        /** The image viewer's pictures at screen size, through core's `file`. */
+        val viewerPictures: ViewerPictureLoader,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -290,6 +292,7 @@ object SemaphoreHost {
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
+        val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = screenSide(app))
         val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
         val avatars = AvatarLoaders(
             small = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Md), budgetBytes = smallAvatarCacheBytes(), cover = true),
@@ -349,6 +352,7 @@ object SemaphoreHost {
             remoteContent.sessionEnded()
             pictures.clear()
             images.clear()
+            viewerPictures.clear()
             avatars.clear()
             runCatching { files.clear() }
             // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
@@ -383,7 +387,7 @@ object SemaphoreHost {
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         val suspend = synchronized(lifecycle) {
@@ -404,6 +408,10 @@ object SemaphoreHost {
 
     /** Pixels on the longer side of the largest image box (320 dp) on this screen. */
     private fun imageSide(app: Context): Int = (320 * app.resources.displayMetrics.density).toInt().coerceAtLeast(320)
+
+    /** The screen's longer side in pixels: the viewer decodes a picture no bigger. */
+    private fun screenSide(app: Context): Int =
+        app.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }.coerceAtLeast(320)
 
     /** An avatar bucket's largest size, [side], in pixels on this screen: its avatars are decoded no bigger. */
     private fun avatarSide(app: Context, side: androidx.compose.ui.unit.Dp): Int =

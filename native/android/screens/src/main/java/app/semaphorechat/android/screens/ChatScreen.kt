@@ -194,6 +194,8 @@ class ChatActions(
     /** A link was tapped: its checked address (`check_link`'s, never the text it was written as). */
     val onOpenLink: (String) -> Unit = {},
     val onOpenChannel: (String) -> Unit = {},
+    /** A person's profile, by user id: a message author's name or avatar, or an @mention. */
+    val onOpenProfile: (String) -> Unit = {},
     /** The composer's text or caret changed. */
     val onDraftChange: (TextFieldValue) -> Unit = {},
     /** The composer's field has drawn this value (`ComposerField`'s `onShown`). */
@@ -212,6 +214,11 @@ class ChatActions(
     val onRemoveFile: (Int) -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
+    /**
+     * A picture or video tapped: the viewer over the message's [media] (its pictures and videos,
+     * in order) at [index]. Without one, the tap opens the file like any other.
+     */
+    val onOpenMedia: ((media: List<AttachmentModel>, index: Int) -> Unit)? = null,
     /** Retry a failed upload: the send's client nonce and core's upload id. */
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
@@ -875,7 +882,8 @@ internal fun MessageItem(
             }
         },
         onLink = actions.onOpenLink,
-        onMention = { target -> if (target is MentionTarget.Channel) actions.onOpenChannel(target.id) },
+        onMention = { target -> openMention(target, actions) },
+        onAuthor = message.authorId.takeIf { it.isNotBlank() }?.let { id -> { actions.onOpenProfile(id) } },
         onRetry = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onRetrySend(nonce) } },
         onDelete = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onDiscardSend(nonce) } },
         reactions = message.reactions.takeIf { it.isNotEmpty() && message.id != null }?.let { list ->
@@ -922,9 +930,14 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
 private fun Attachments(message: ChatMessage, actions: ChatActions) {
+    val media = message.attachments.filter { it.look != AttachmentLook.File }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         message.attachments.forEach { file ->
-            val open = { actions.onOpenAttachment(file) }
+            val viewer = actions.onOpenMedia
+            val open = {
+                val at = media.indexOf(file)
+                if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
+            }
             val size = fileSizeText(file.sizeBytes)
             when (file.look) {
                 AttachmentLook.File -> FileTile(file.name, size, if (file.mimeType.startsWith("audio/")) Icons.Music else Icons.Paperclip, open)
@@ -973,4 +986,11 @@ private fun ListTop(startLine: String, chat: ChatModel, onLoadOlder: () -> Unit)
             else -> Spinner(size = SpinnerSize.Md, label = ChatText.LOADING)
         }
     }
+}
+
+/** A tapped mention: a #channel opens it, an @person their profile; the rest are only drawn. */
+internal fun openMention(target: MentionTarget, actions: ChatActions) = when (target) {
+    is MentionTarget.Channel -> actions.onOpenChannel(target.id)
+    is MentionTarget.User -> actions.onOpenProfile(target.id)
+    MentionTarget.None -> Unit
 }

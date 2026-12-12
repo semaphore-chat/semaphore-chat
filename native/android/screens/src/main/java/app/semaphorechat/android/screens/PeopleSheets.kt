@@ -214,6 +214,8 @@ class DmDetailsActions(
     val onAddPeople: () -> Unit = {},
     val onLeave: () -> Unit = {},
     val onClose: () -> Unit = {},
+    /** A person's row: their profile, by user id. */
+    val onOpenPerson: (String) -> Unit = {},
 )
 
 /**
@@ -249,6 +251,7 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
                             picture = member.avatarFileId,
                         )
                     },
+                    onClick = { actions.onOpenPerson(member.id) },
                 )
             }
         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -69,6 +71,9 @@ object ChatKitText {
     const val MESSAGE_ACTIONS = "Message actions"
     /** The "N replies" link, for tests that tap it. */
     const val REPLIES_TAG = "message-replies"
+    /** The author's name, pressable when the row opens profiles. */
+    const val AUTHOR_TAG = "message-author"
+    const val OPEN_PROFILE = "Open profile"
     fun replies(count: Int) = if (count == 1) "1 reply" else "$count replies"
 }
 
@@ -107,6 +112,8 @@ fun MessageRow(
     onOpenThread: (() -> Unit)? = null,
     /** The author's avatar file id ([Avatar]'s `picture`). */
     authorPicture: String? = null,
+    /** A tap on the author's name or avatar: their profile. A long press there still opens the actions. */
+    onAuthor: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -156,7 +163,17 @@ fun MessageRow(
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
     ) {
         Box(Modifier.width(Tokens.Avatar.Md)) {
-            if (!continued) Avatar(author, colour = personColour(authorColourId), size = AvatarSize.Md, decorative = true, picture = authorPicture)
+            if (!continued) {
+                // The name below is the accessible way to the profile; the avatar is only a bigger target.
+                val tap = if (onAuthor != null) {
+                    Modifier.pointerInput(onAuthor, onLongPress) {
+                        detectTapGestures(onTap = { onAuthor() }, onLongPress = onLongPress?.let { open -> { open() } })
+                    }
+                } else {
+                    Modifier
+                }
+                Avatar(author, modifier = tap, colour = personColour(authorColourId), size = AvatarSize.Md, decorative = true, picture = authorPicture)
+            }
         }
         // A pending row's words are dimmed; its uploads are not: their Retry and Remove work.
         val dim = Modifier.alpha(if (state == RowState.Pending) Tokens.State.Disabled else 1f)
@@ -170,7 +187,21 @@ fun MessageRow(
             )
             if (!continued) {
                 Row(dim, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                    Box(Modifier.weight(1f, fill = false).semantics { heading() }) {
+                    val nameTap = if (onAuthor != null) {
+                        Modifier
+                            .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = ChatKitText.OPEN_PROFILE,
+                                role = Role.Button,
+                                onClick = onAuthor,
+                                onLongClick = onLongPress,
+                            )
+                            .testTag(ChatKitText.AUTHOR_TAG)
+                    } else {
+                        Modifier
+                    }
+                    Box(Modifier.weight(1f, fill = false).semantics { heading() }.then(nameTap)) {
                         Text(author, variant = TextVariant.Name, truncate = true)
                     }
                     Text(time, variant = TextVariant.Small, tone = TextTone.Dim)
