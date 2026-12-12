@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelIcon
+import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
@@ -83,6 +84,9 @@ class EventPipe : CoreListener {
 /** How many conversations' lists CoreStore keeps: core keeps 8 idle windows. */
 const val KEPT_CONVERSATIONS = 8
 
+/** How many conversations' searches CoreStore keeps, with what was typed in them. */
+const val KEPT_SEARCHES = 8
+
 /** Something to say once, from a core event: a community or a channel went away. */
 sealed interface CoreNotice {
     data class CommunityRemoved(val communityId: String, val message: String) : CoreNotice
@@ -137,6 +141,14 @@ class CoreStore(
 
     /** The open channel sheets' stores (one at a time in practice), re-read on core's bursts. Guarded by itself. */
     private val channelMenus = LinkedHashSet<ChannelMenuStore>()
+
+    /**
+     * Each conversation's search, kept for the session (what was typed shows again when it is
+     * opened again), the most recently opened last, at most [KEPT_SEARCHES]. Guarded by itself.
+     */
+    private val searches = object : LinkedHashMap<Route.Search, SearchStore>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Route.Search, SearchStore>) = size > KEPT_SEARCHES
+    }
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
@@ -302,6 +314,13 @@ class CoreStore(
         synchronized(pinLists) { pinLists -= store }
     }
 
+    /** A conversation's search ([route]), as it was left, its results read again now. */
+    fun search(route: Route.Search): SearchStore {
+        val store = synchronized(searches) { searches.getOrPut(route) { SearchStore(route, CoreMessageSearch(core), scope) } }
+        store.read()
+        return store
+    }
+
     /** A channel's composer, with the draft left in it. */
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
@@ -406,6 +425,7 @@ class CoreStore(
                 onSessionEnded()
             }
             synchronized(conversations) { conversations.clear() }
+            synchronized(searches) { searches.clear() }
             // The members are the old account's (and so is who looked online): back to loading,
             // which the next account's bursts read afresh. Reset, not removed, so a screen still
             // collecting an entry sees the new account's list in it.
@@ -442,6 +462,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each

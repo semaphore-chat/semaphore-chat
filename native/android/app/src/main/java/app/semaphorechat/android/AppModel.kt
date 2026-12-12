@@ -226,10 +226,7 @@ class AppModel(
         scope.launch {
             store.notices.collect { notice ->
                 if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
-                if (notice is CoreNotice.ChannelRemoved) {
-                    val top = navigator.top
-                    if (top is Route.Channel && top.channelId == notice.channelId) navigator.pop()
-                }
+                if (notice is CoreNotice.ChannelRemoved) navigator.closeChannel(notice.channelId)
             }
         }
         voice?.let { voice ->
@@ -1039,6 +1036,8 @@ class AppModel(
      * one this account can no longer see says so); a DM opens over the inbox.
      */
     fun openMessage(communityId: String?, conversation: Conversation, messageId: String, parentMessageId: String? = null) {
+        // From search: off the stack first, so a result in the conversation under it only scrolls it.
+        if (navigator.top is Route.Search) navigator.pop()
         when (conversation) {
             is Conversation.Channel -> communityId?.let { openChannelLink(it, conversation.id, messageId, parentMessageId) }
             is Conversation.DirectMessage -> if (parentMessageId != null) {
@@ -1050,6 +1049,11 @@ class AppModel(
             // Lists name the channel or DM a message is in, never a thread.
             is Conversation.Thread -> Unit
         }
+    }
+
+    /** Message search over the conversation on screen: a channel ([communityId] and [channelId]) or a DM ([dmId]). */
+    fun openSearch(communityId: String? = null, channelId: String? = null, dmId: String? = null) {
+        navigator.push(Route.Search(communityId, channelId, dmId))
     }
 
     /** "Copy link" on a message: the web's link to it, or to its thread for [threadParentId]. */

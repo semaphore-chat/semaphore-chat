@@ -30,8 +30,8 @@ private val WITH_SLOTS = ChannelMenuActions(onSearch = {}, onPins = {}, onCopyLi
 /** As the app opens it signed in: "Copy link" is always there (#1177). */
 private val APP = ChannelMenuActions(onCopyLink = {})
 
-/** As the app opens it with pins (#1161). */
-private val APP_PINS = ChannelMenuActions(onPins = {}, onCopyLink = {})
+/** As the app opens it: with search (#1171) and pins (#1161). */
+private val APP_PINS = ChannelMenuActions(onSearch = {}, onPins = {}, onCopyLink = {})
 
 @Composable
 private fun Under(name: String = "general") = ChatScreen(

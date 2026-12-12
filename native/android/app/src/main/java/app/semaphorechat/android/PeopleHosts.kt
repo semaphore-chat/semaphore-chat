@@ -93,6 +93,10 @@ fun DmSheetsHost(
                 onLeave = leave::ask,
                 onClose = { onSheet(DmSheet.None) },
                 onOpenPerson = onOpenPerson,
+                onSearch = {
+                    onSheet(DmSheet.None)
+                    model.openSearch(dmId = dmId)
+                },
             ),
         )
     }

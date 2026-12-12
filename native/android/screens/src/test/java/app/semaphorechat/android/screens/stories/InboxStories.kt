@@ -136,8 +136,9 @@ private fun DmChat(header: ChatHeaderModel, chat: ChatModel) {
     WithImages { ChatScreen(header, chat, FORMAT, ChatActions()) }
 }
 
-private val ONE_TO_ONE = ChatHeaderModel("Priya Raman", dm = DmHeaderModel(isGroup = false, people = listOf(PRIYA), online = true))
-private val GROUP = ChatHeaderModel("Launch crew 🚀", dm = DmHeaderModel(isGroup = true, people = listOf(SAM, NOOR, DIEGO)))
+// As the app draws a DM's header: always with its call buttons (idle unless a story says otherwise).
+private val ONE_TO_ONE = ChatHeaderModel("Priya Raman", dm = DmHeaderModel(isGroup = false, people = listOf(PRIYA), online = true), call = DmCallModel())
+private val GROUP = ChatHeaderModel("Launch crew 🚀", dm = DmHeaderModel(isGroup = true, people = listOf(SAM, NOOR, DIEGO)), call = DmCallModel(isGroup = true))
 
 val INBOX_STORIES: List<Story> = listOf(
     Story("screen-inbox-all") { Inbox(ready(InboxTab.All)) },

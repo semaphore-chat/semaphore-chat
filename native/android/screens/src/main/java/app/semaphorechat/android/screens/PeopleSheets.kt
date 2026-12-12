@@ -216,6 +216,8 @@ class DmDetailsActions(
     val onClose: () -> Unit = {},
     /** A person's row: their profile, by user id. */
     val onOpenPerson: (String) -> Unit = {},
+    /** "Search messages" (#1171, as Discord mobile's DM profile has it); null: no row. */
+    val onSearch: (() -> Unit)? = null,
 )
 
 /**
@@ -232,6 +234,9 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
             else -> null
         }
         subtitle?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
+        actions.onSearch?.let { search ->
+            ListRow(SearchText.OPEN, leading = { Icon(Icons.Search, size = IconSize.Md) }, onClick = search)
+        }
         LazyColumn(
             Modifier.weight(1f, fill = false).fillMaxWidth().testTag(PeopleText.MEMBERS_TAG),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),

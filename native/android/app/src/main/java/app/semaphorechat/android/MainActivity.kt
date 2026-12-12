@@ -660,6 +660,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     )
                 }
             }
+            is Route.Search -> SearchHost(model, route, rememberChatFormat(context))
             is Route.DmCall -> call?.takeIf { callRoom == DmCallRef(route.dmGroupId) }?.let { current ->
                 VoiceCallScreen(
                     current,
@@ -857,10 +858,19 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A channel's sheet, over its community's home (a long press) or the channel (its header).
     val menuChannel = channelMenuFor
     if (menuChannel != null && membersCommunity != null) {
-        ChannelMenuHost(model, membersCommunity, menuChannel, onOpenPins = {
-            channelMenuFor = null
-            pinsFor = menuChannel
-        }) { channelMenuFor = null }
+        ChannelMenuHost(
+            model,
+            membersCommunity,
+            menuChannel,
+            onOpenPins = {
+                channelMenuFor = null
+                pinsFor = menuChannel
+            },
+            onOpenSearch = {
+                channelMenuFor = null
+                model.openSearch(communityId = membersCommunity, channelId = menuChannel)
+            },
+        ) { channelMenuFor = null }
     }
     // A channel's pinned messages, over the channel (or its community's home, from a row's long press).
     val pinsChannel = pinsFor
