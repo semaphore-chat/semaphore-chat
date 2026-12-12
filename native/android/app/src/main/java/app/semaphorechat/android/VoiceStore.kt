@@ -962,9 +962,10 @@ class VoiceStore(
             val name = participantName(id)
             sheet = sheet?.takeIf { it.id == id }?.copy(muteError = null)
             publishSheet()
-            val failed = runCatching { core.serverMute(id, mute) }.isFailure
+            val failure = runCatching { core.serverMute(id, mute) }.exceptionOrNull()
             if (sheet?.id != id) return@launch
-            sheet = if (failed) sheet?.copy(muteError = serverMuteError(name, mute)) else null
+            // The server's reason when it gave one ("You can only server mute someone you outrank").
+            sheet = if (failure != null) sheet?.copy(muteError = coreErrorText(failure) ?: serverMuteError(name, mute)) else null
             publishSheet()
         }
     }
@@ -996,9 +997,13 @@ class VoiceStore(
             val name = participantName(id)
             sheet = current.copy(removal = RemovalState(busy = true))
             publishSheet()
-            val failed = runCatching { core.removeFromCall(id) }.isFailure
+            val failure = runCatching { core.removeFromCall(id) }.exceptionOrNull()
             if (sheet?.id != id) return@launch
-            sheet = if (failed) sheet?.copy(removal = RemovalState(error = removeError(name))) else null
+            sheet = if (failure != null) {
+                sheet?.copy(removal = RemovalState(error = coreErrorText(failure) ?: removeError(name)))
+            } else {
+                null
+            }
             publishSheet()
         }
     }

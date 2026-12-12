@@ -1022,13 +1022,14 @@ impl Core {
                 },
             )
             .await
-            .map_err(|error| self.backend_failed(error))?;
+            .map_err(|error| self.backend_refused(error))?;
         Ok(())
     }
 
     /// Removes someone from this channel call only (`remove-participant`, #724): they leave the
     /// room but stay a member, and may join again. The server checks the right (the one server
-    /// mute needs, so `VoiceModerationCaps::can_server_mute` gates it) and the rank. Only in a
+    /// mute needs, so `VoiceModerationCaps::can_server_mute` gates it) and the rank; a refusal it
+    /// explains ("You can only remove someone you outrank") is `CoreError::Refused`. Only in a
     /// channel call.
     pub async fn remove_from_call(&self, identity: String) -> Result<(), CoreError> {
         let services = self
@@ -1049,7 +1050,7 @@ impl Core {
                 },
             )
             .await
-            .map_err(|error| self.backend_failed(error))?;
+            .map_err(|error| self.backend_refused(error))?;
         Ok(())
     }
 

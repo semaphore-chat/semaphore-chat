@@ -169,6 +169,9 @@ class VoiceStoreTest {
         val removals = mutableListOf<String>()
         var moderationFails = false
 
+        /** Set to make the next mute or removal a refusal the server explained. */
+        var refusal: String? = null
+
         override fun setParticipantVolume(identity: String, percent: Int) {
             log += "volume"
             volumes += "user $identity $percent"
@@ -194,11 +197,13 @@ class VoiceStoreTest {
 
         override suspend fun serverMute(identity: String, mute: Boolean) {
             serverMutes += identity to mute
+            refusal?.let { throw uniffi.semaphore.CoreException.Refused("FORBIDDEN", it) }
             if (moderationFails) throw IllegalStateException("refused")
         }
 
         override suspend fun removeFromCall(identity: String) {
             removals += identity
+            refusal?.let { throw uniffi.semaphore.CoreException.Refused("FORBIDDEN", it) }
             if (moderationFails) throw IllegalStateException("refused")
         }
 
@@ -439,6 +444,23 @@ class VoiceStoreTest {
         voice.serverMute("u-sam", false)
         runCurrent()
         assertEquals("Couldn't unmute Sam", voice.call.value!!.sheet?.muteError)
+    }
+
+    @Test
+    fun aRefusalTheServerExplainedShowsItsReason() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        core.refusal = "You can only server mute someone you outrank"
+        val voice = voice(core)
+        runCurrent()
+        voice.openParticipant("u-sam")
+        voice.serverMute("u-sam", true)
+        runCurrent()
+        assertEquals("You can only server mute someone you outrank", voice.call.value!!.sheet?.muteError)
+        core.refusal = "You can only remove someone you outrank"
+        voice.askRemove("u-sam")
+        voice.confirmRemove()
+        runCurrent()
+        assertEquals(RemovalState(error = "You can only remove someone you outrank"), voice.call.value!!.sheet?.removal)
     }
 
     @Test
