@@ -12,6 +12,7 @@ import { useConfirmDestructive, useToasts } from '../../../../kit';
 import { useActiveChannelCall } from '../../../../data/callBar';
 import { useLeaveCommunity } from '../../../../data/communitySettings';
 import { serverErrorMessage } from '../../../../utils/serverErrorMessage';
+import { forgetLastCommunity, readLastCommunity } from '../../../../utils/lastCommunity';
 
 export const LEAVE_LABEL = 'Leave community';
 export const LEAVE_FAILED_TEXT = "Couldn't leave the community. Try again.";
@@ -45,9 +46,11 @@ export function useLeaveCommunityConfirm(communityId: string, name: string): Lea
     if (activeCall !== null && activeCall.communityId === communityId) activeCall.leave();
   }, [leave, activeCall, communityId]);
   const onDone = useCallback(() => {
+    // Home must not lead back to a community the user has left.
+    if (readLastCommunity() === communityId) forgetLastCommunity();
     toasts.show({ id: 'community-left', tone: 'positive', message: `Left ${name}` });
     startTransition(() => void navigate('/', { replace: true }));
-  }, [toasts, name, navigate]);
+  }, [toasts, name, navigate, communityId]);
   const { request, dialog } = useConfirmDestructive({
     title: leaveTitle(name),
     description: leaveDescription(inCall),

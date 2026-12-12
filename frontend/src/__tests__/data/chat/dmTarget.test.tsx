@@ -423,6 +423,9 @@ describe('the message length limit (#1226)', () => {
     expect(patches).toEqual([]);
     expect(result.current.editError).toBe('Your message is 1 character too long');
     expect(result.current.isEditing).toBe(true);
+    // Typing again clears the old reason.
+    act(() => result.current.setEditText('a'.repeat(22)));
+    expect(result.current.editError).toBeNull();
 
     act(() => result.current.setEditText('short'));
     await act(async () => {

@@ -9,6 +9,7 @@ import {
   handlePrivateChannelAdded,
   handlePrivateChannelRemoved,
 } from '../../../socket-hub/handlers/communityHandlers';
+import { LAST_COMMUNITY_KEY } from '../../../utils/lastCommunity';
 
 describe('communityHandlers', () => {
   it('invalidates communityControllerFindAllMine queries', () => {
@@ -39,6 +40,17 @@ describe('communityHandlers', () => {
     expect(spy).toHaveBeenCalledWith({
       queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: 'c1' } }],
     });
+  });
+
+  it('MEMBER_LEFT_COMMUNITY forgets the remembered last community only when it is the one left', () => {
+    const queryClient = new QueryClient();
+    localStorage.setItem(LAST_COMMUNITY_KEY, 'c2');
+    handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient);
+    expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c2');
+
+    localStorage.setItem(LAST_COMMUNITY_KEY, 'c1');
+    handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient);
+    expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBeNull();
   });
 
   it('MEMBER_LEFT_COMMUNITY hangs up a call in the community left, not one elsewhere', () => {

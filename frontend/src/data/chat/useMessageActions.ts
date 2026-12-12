@@ -375,6 +375,12 @@ export function useMessageActions(
     }
   }, [message.id, unpinMessage]);
 
+  // Typing after a refused save: the old reason no longer applies (the old shell shows it under the field).
+  const changeEditText = useCallback((text: string) => {
+    setEditText(text);
+    setEditError(null);
+  }, []);
+
   return {
     isEditing,
     editText,
@@ -382,7 +388,7 @@ export function useMessageActions(
     stagedForDelete,
     isDeleting,
     showThreadDeleteConfirm,
-    setEditText,
+    setEditText: changeEditText,
     handleEditClick,
     handleEditSave,
     editLength,

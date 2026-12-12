@@ -316,8 +316,11 @@ describe('CommunityLeft (connected)', () => {
       expect(location).toBe('/community/c-1');
       // (The dialog is modal: the island behind it is hidden from the accessibility tree.)
       expect(screen.getByRole('heading', { name: 'Couch Co-op', level: 2, hidden: true })).toBeInTheDocument();
+      // The community was remembered for Home when it loaded; leaving forgets it.
+      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
       answer();
       await waitFor(() => expect(location).toBe('/'));
+      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBeNull();
       expect(leave).toHaveBeenCalledTimes(1);
       expect(await screen.findByText('Left Couch Co-op')).toBeInTheDocument();
     });
@@ -347,6 +350,7 @@ describe('CommunityLeft (connected)', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Leave community' }));
       expect(await within(dialog).findByText(OWNER)).toBeInTheDocument();
       expect(location).toBe('/community/c-1');
+      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
     });
   });
 

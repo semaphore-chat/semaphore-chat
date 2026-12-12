@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
+import { forgetLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
 
 /**
  * The current user left a community (in this tab or another session): drop it, no toast. The community's own
@@ -23,6 +24,8 @@ export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.M
     queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: payload.communityId } }],
   });
   if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();
+  // Home (either shell) must not lead back to it.
+  if (readLastCommunity() === payload.communityId) forgetLastCommunity();
 };
 
 export const handleMemberAddedToCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_ADDED_TO_COMMUNITY> = (
