@@ -29,6 +29,15 @@
 #     `scripts/test-stack.sh ls`, so one left by a SIGKILL shows up there and the next run in this
 #     checkout removes it. No network is created or removed; no other container is touched.
 #
+# Two optional variables narrow a run, for a developer's loop (CI sets neither):
+#   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
+#                           app.semaphorechat.android.DeviceCallTeardownTest
+#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport, without
+#                           native/android/livekit-patch (README.md, "LiveKit patch"), to see a
+#                           test fail without it. The build's JVM tests still run on the patched SDK.
+#   ANDROID_TEST_ARGS       more `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`
+#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest.
+#
 # Why the servers share the emulator's container: inside an emulator, 10.0.2.2 is QEMU's user-mode
 # network's alias for the *emulator process's* own loopback. A server in a second container is a
 # different host, reachable only as that container's bridge address, with the guest routing out
@@ -160,6 +169,9 @@ if [ "${1:-}" != --inner ]; then
     -e "SEMAPHORE_LK_SECRET=$lk_secret" \
     -e "SEMAPHORE_VOICE_ROOM=$voice_room" \
     -e "SEMAPHORE_DEMO_SIGNAL=$signal_dir" \
+    -e "ANDROID_TEST_CLASS=${ANDROID_TEST_CLASS:-}" \
+    -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
+    -e "ANDROID_TEST_ARGS=${ANDROID_TEST_ARGS:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
 
@@ -328,6 +340,13 @@ for _ in $(seq 1 240); do
 done
 [ -e "$DEMO_SIGNAL/joined" ] || { echo "android-device-test: the demo participant never joined" >&2; exit 1; }
 
+# The narrowing a developer asked for (the header's ANDROID_TEST_CLASS, SEMAPHORE_LIVEKIT_PATCH and
+# ANDROID_TEST_ARGS); none in CI.
+narrow_args=()
+[ -n "${ANDROID_TEST_CLASS:-}" ] && narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$ANDROID_TEST_CLASS")
+[ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && narrow_args+=(-Psemaphore.livekitPatch=off)
+for arg in ${ANDROID_TEST_ARGS:-}; do narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.$arg"); done
+
 echo "=== gradle connectedDebugAndroidTest"
 results="$APP/build/outputs/androidTest-results"
 cd "$ANDROID_DIR"
@@ -361,6 +380,7 @@ for attempt in 1 2 3; do
     -Pandroid.testInstrumentationRunnerArguments.livekitKey="$LK_KEY" \
     -Pandroid.testInstrumentationRunnerArguments.livekitSecret="$LK_SECRET" \
     -Pandroid.testInstrumentationRunnerArguments.ci="${CI:-false}" \
+    "${narrow_args[@]}" \
     2>&1 | tee "$gradle_log" || gradle_status=$?
   if [ "$gradle_status" = 0 ] || ran_tests || [ "$attempt" = 3 ]; then break; fi
   grep -qE 'Could not (resolve|GET|HEAD|download) |status code (429|5[0-9][0-9])|Too Many Requests|Read timed out|Connection (reset|refused|timed out)' "$gradle_log" \
@@ -381,9 +401,10 @@ fi
 
 # DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state and its avatar
 # check (pixels found, and where the screenshot went), and DeviceNotifyTest's report of whether a
-# mention arrives under forced Doze.
-echo "=== timings, avatar and Doze"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I 2>/dev/null | grep -E 'SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze' || true
+# mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed.
+echo "=== timings, avatar, Doze and teardown"
+"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I 2>/dev/null \
+  | grep -E 'SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown' || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then
@@ -413,7 +434,13 @@ print(f"\ninstrumented tests: {tests} run, {failures} failed, {skipped} skipped"
 sys.exit(1 if failures or skipped or not tests else 0)
 PY
 
-# The reason, not only the symptom: the saved per-test logcat has the verifier's own verdict.
+# The reason, not only the symptom: the saved per-test logcat has the verifier's own verdict. A run
+# narrowed to other tests (ANDROID_TEST_CLASS) has no TLS tests to read.
+if [ -n "${ANDROID_TEST_CLASS:-}" ]; then
+  echo "TLS reasons: not checked (ANDROID_TEST_CLASS=$ANDROID_TEST_CLASS)"
+  [ "$gradle_status" = 0 ] || { echo "android-device-test: gradle exited $gradle_status" >&2; exit 1; }
+  exit 0
+fi
 logcat_of() { find "$results" -name "logcat-*$1.txt" | head -1; }
 refused="$(logcat_of tlsVerifierRefusesACertificateTheDeviceDoesNotTrust)"
 accepted="$(logcat_of tlsVerifierAcceptsACertificateThePlatformStoreTrusts)"
