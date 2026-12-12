@@ -238,8 +238,9 @@ private fun PersonPress(
     val shape = RoundedCornerShape(Tokens.Radius.Card)
     val open = { onOpen(person.id) }
     Box(
+        // No clip of its own: the tile inside rounds itself, and a second clip would change its
+        // corners' edge pixels.
         modifier
-            .clip(shape)
             .focusRing(interaction, shape)
             .combinedClickable(interaction, indication = null, role = Role.Button, onLongClick = open, onClick = open)
             .clearAndSetSemantics {
