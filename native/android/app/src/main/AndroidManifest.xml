@@ -5,7 +5,9 @@
      POST_NOTIFICATIONS (API 33+, asked once after sign-in) for core's notifications, and
      FOREGROUND_SERVICE with its specialUse type for ConnectionService, which keeps the chat
      connection open in the background (no Play Services push: F-Droid only). Files are picked through the system's photo picker and document picker, which
-     need no storage permission; an opened file is shared read-only through the FileProvider. -->
+     need no storage permission; an opened file is shared read-only through the FileProvider.
+     CAMERA (below, for calls) is also what lets the camera app take a photo for a message:
+     Android refuses the capture intents to an app that declares it until it is granted. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -52,6 +54,14 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="market" />
         </intent>
+        <!-- The attach sheet's Take a photo and Record a video (#1178): shown only when a camera
+             app answers. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
     </queries>
 
     <application
@@ -81,6 +91,40 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="semaphore" />
+            </intent-filter>
+            <!-- Direct share: recent conversations' shortcuts in the system's share sheet. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Share into the app from other apps (#1178): text, pictures, videos, audio and files
+             (no */*, which would put the app in every share sheet, contacts and events included).
+             It shows nothing: it checks the share and hands it to MainActivity in the app's own
+             task (ShareActivity.forward), with the files' read grant, and finishes. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/*" />
             </intent-filter>
         </activity>
 
@@ -148,8 +192,9 @@
             </intent-filter>
         </service>
 
-        <!-- Serves only cache/open (res/xml/file_paths.xml), read-only, to the app an attachment
-             is opened in: FileOpener grants each URI per Intent. -->
+        <!-- Serves only cache/open and cache/capture (res/xml/file_paths.xml): an opened
+             attachment read-only to the app it is opened in (FileOpener grants each URI per
+             Intent), and a photo or video's file, writable, to the camera app taking it. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -165,7 +165,16 @@ class MainActivity : ComponentActivity() {
         TapExtras.tapOf(intent.extras)?.let(SemaphoreHost::openTapped)
         // A `semaphore://` link (the manifest's filter): its screen, or an invite's join sheet.
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(SemaphoreHost::openAppLink)
+        // Another app's share, from ShareActivity (#1178): checked again, then copied in at once
+        // (this activity holds the read grant), signed in or not. The picker waits for the sign-in.
+        readForwardedShare(intent, packageName, ::providerOwner)?.let { request ->
+            val limit = SemaphoreHost.current()?.let { attachmentReadLimit(it.host.core()) } ?: ANDROID_MAX_ATTACHMENT_BYTES
+            ShareStore.get(this).receive(request, limit)
+        }
     }
+
+    private fun providerOwner(authority: String): String? =
+        runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
 
     override fun onStart() {
         super.onStart()
@@ -900,6 +909,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     // "Add a community", from the dock's "+", the sheet's foot, the empty state or an invite link.
     CommunityAddHost(model.store.communityAdd)
+    // Another app's share waiting for its conversation (#1178), over whatever is shown.
+    val shares = remember(context) { ShareStore.get(context) }
+    val shareCore = remember { SemaphoreHost.current()?.host?.core() }
+    ShareHost(model, shares, stack.last()) { shareCore?.let(::uploadLimitNow) }
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
     SignOutHost(model)
 }
@@ -931,11 +944,11 @@ private fun Context.voiceMicGranted(): Boolean =
     checkSelfPermission(VOICE_RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 /** `CAMERA` is granted (the camera can be published now). */
-private fun Context.cameraGranted(): Boolean =
+internal fun Context.cameraGranted(): Boolean =
     checkSelfPermission(VOICE_CAMERA) == PackageManager.PERMISSION_GRANTED
 
 /** What the device says about the camera now (see [CameraPermissionState]). */
-private fun Context.cameraPermissionState(): CameraPermissionState {
+internal fun Context.cameraPermissionState(): CameraPermissionState {
     val granted = cameraGranted()
     val denial = if (granted) {
         CameraPermissionPrefs.update(this) { cameraDenialOnAnswer(it, true, false) }
@@ -961,7 +974,7 @@ internal tailrec fun Context.findActivity(): android.app.Activity? = when (this)
 }
 
 /** The app's page in Settings, where the microphone can be allowed once the system stops asking. */
-private fun openAppSettings(context: Context) {
+internal fun openAppSettings(context: Context) {
     try {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
@@ -992,7 +1005,7 @@ private object VoicePermissionPrefs {
 }
 
 /** [CameraDenial] in prefs, kept apart from the microphone's. */
-private object CameraPermissionPrefs {
+internal object CameraPermissionPrefs {
     private const val FILE = "camera_permissions"
     private const val ASKED = "camera_asked"
     private const val PERMANENT = "permanently_denied"
@@ -1114,6 +1127,11 @@ private fun ConversationChat(
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
+    // Take a photo or record a video with the camera app (#1178): into the tray like a pick.
+    val camera = rememberCamera(composer.conversation.toString(), readLimit = { attachmentReadLimit(session.host.core()) }) { captured ->
+        val serverLimit = uploadLimitNow(session.host.core())
+        composer.attach(listOf(captured.picked(minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES))), serverLimit)
+    }
     // The image and video viewer over a message's media, and its Save and Share.
     // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
     val viewerState = rememberMediaViewerState()
@@ -1214,6 +1232,8 @@ private fun ConversationChat(
             onDiscardSend = chat::discardSend,
             onAttachMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
             onAttachFiles = { pickFiles.launch(arrayOf("*/*")) },
+            onTakePhoto = camera.takePhoto,
+            onRecordVideo = camera.recordVideo,
             onRemoveFile = composer::removeFile,
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
