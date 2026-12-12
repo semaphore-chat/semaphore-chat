@@ -15,7 +15,7 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
 const voice = vi.hoisted(() => ({ state: { isConnected: false, currentChannelId: null as string | null } }));
 vi.mock('../../hooks/useVoiceConnection', () => ({ useVoiceConnection: () => ({ state: voice.state, actions: {} }) }));
 
-import { useCommunityMembers, useChannelMembers, computeDisplayRole, keepIdentity, groupMembers, summarizeMembers, type MemberSummary } from '../../data/members';
+import { useCommunityMembers, useChannelMembers, computeDisplayRole, profileRoles, memberSince, useProfileMembership, keepIdentity, groupMembers, summarizeMembers, type MemberSummary } from '../../data/members';
 import { handleUserOnline, resetCommunityPresenceThrottle } from '../../socket-hub/handlers/presenceHandlers';
 import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
 import { presenceControllerGetCommunityPresenceQueryKey } from '../../api-client/@tanstack/react-query.gen';
@@ -422,6 +422,22 @@ describe('member helpers', () => {
     expect(computeDisplayRole(undefined)).toBeUndefined();
   });
 
+  it('profileRoles lists every role but the default Member one, highest first, ties in server order', () => {
+    const role = (name: string, position: number, isDefault = false) => ({ id: `r-${name}`, name, position, isDefault, actions: [], createdAt: '' });
+    expect(profileRoles(undefined)).toEqual([]);
+    expect(profileRoles([role('Member', 100, true)] as never)).toEqual([]);
+    expect(
+      profileRoles([role('Mod', 5), role('Member', 100, true), role('Community Admin', 10, true), role('Zeta', 5), role('Admin', 1)] as never),
+    ).toEqual(['Admin', 'Mod', 'Zeta', 'Community Admin']);
+    // A custom role that happens to be called Member is not the default one.
+    expect(profileRoles([role('Member', 40)] as never)).toEqual(['Member']);
+  });
+
+  it('memberSince reads a date, and nothing for one it cannot read', () => {
+    expect(memberSince('2025-03-14T12:00:00.000Z', 'en-US')).toBe('Mar 14, 2025');
+    expect(memberSince('not a date')).toBe('');
+  });
+
   it('keepIdentity reuses unchanged items and evicts the ones that left', () => {
     const a = { id: 'a', v: 1 };
     const b = { id: 'b', v: 1 };
@@ -520,5 +536,40 @@ describe('member helpers', () => {
       ]);
       expect(groups.map((g) => g.title)).toEqual(['Apes', 'Zebras']);
     });
+  });
+});
+
+describe('useProfileMembership', () => {
+  const entry = {
+    id: 'm-1',
+    userId: 'u-1',
+    communityId: 'c-1',
+    joinedAt: '2025-03-14T12:00:00.000Z',
+    roles: [{ id: 'r-a', name: 'Admin', position: 1, isDefault: false, actions: [], createdAt: '' }],
+  };
+
+  it('is pending until answered, then gives the roles; after a kick (200, then 404) it gives nothing', async () => {
+    let member = true;
+    server.use(
+      http.get(`${BASE}/api/membership/community/c-1/user/u-1`, () =>
+        member ? HttpResponse.json(entry) : HttpResponse.json({ statusCode: 404, message: 'Membership not found' }, { status: 404 }),
+      ),
+    );
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useProfileMembership('c-1', 'u-1'), { wrapper: createTestWrapper({ queryClient }) });
+    expect(result.current.pending).toBe(true);
+    await waitFor(() => expect(result.current.membership?.roles).toEqual(['Admin']));
+    expect(result.current.pending).toBe(false);
+
+    member = false;
+    await act(() => queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] }));
+    await waitFor(() => expect(result.current.membership).toBeUndefined());
+    expect(result.current.pending).toBe(false);
+  });
+
+  it('outside a community asks nothing and is not pending', () => {
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useProfileMembership(null, 'u-1'), { wrapper: createTestWrapper({ queryClient }) });
+    expect(result.current).toEqual({ pending: false });
   });
 });

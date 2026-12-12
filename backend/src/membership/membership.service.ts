@@ -11,7 +11,7 @@ import {
   MembershipResponseDto,
   PaginatedMembershipsResponseDto,
 } from './dto/membership-response.dto';
-import { InstanceRole, ModerationAction, RbacActions } from '@prisma/client';
+import { InstanceRole, ModerationAction } from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { CommunityService } from '@/community/community.service';
@@ -22,6 +22,7 @@ import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
+import { RoleDto } from '@/roles/dto/user-roles-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { InviteService } from '@/invite/invite.service';
 import {
@@ -315,40 +316,10 @@ export class MembershipService {
         ? memberships[memberships.length - 1].id
         : undefined;
 
-    // Batch fetch user roles scoped to returned members (not entire community)
-    const memberUserIds = memberships.map((m) => m.userId);
-    const userRoles =
-      memberUserIds.length > 0
-        ? await this.databaseService.userRoles.findMany({
-            where: { communityId, userId: { in: memberUserIds } },
-            include: { role: true },
-          })
-        : [];
-
-    // Group roles by userId
-    const rolesByUserId = new Map<
-      string,
-      Array<{
-        id: string;
-        name: string;
-        actions: RbacActions[];
-        createdAt: Date;
-        isDefault: boolean;
-        position: number;
-      }>
-    >();
-    for (const ur of userRoles) {
-      const existing = rolesByUserId.get(ur.userId) || [];
-      existing.push({
-        id: ur.role.id,
-        name: ur.role.name,
-        actions: ur.role.actions,
-        createdAt: ur.role.createdAt,
-        isDefault: ur.role.isDefault,
-        position: ur.role.position,
-      });
-      rolesByUserId.set(ur.userId, existing);
-    }
+    const rolesByUserId = await this.rolesByUser(
+      communityId,
+      memberships.map((m) => m.userId),
+    );
 
     return {
       members: memberships.map(
@@ -399,7 +370,37 @@ export class MembershipService {
       throw new NotFoundException('Membership not found');
     }
 
-    return new MembershipResponseDto(membership);
+    const roles = await this.rolesByUser(communityId, [userId]);
+    return new MembershipResponseDto(membership, roles.get(userId) ?? []);
+  }
+
+  /**
+   * The community roles each of these users holds, for their member entries (the profile's
+   * "Roles"). Scoped to the given users, not the whole community.
+   */
+  private async rolesByUser(
+    communityId: string,
+    userIds: string[],
+  ): Promise<Map<string, RoleDto[]>> {
+    const rolesByUserId = new Map<string, RoleDto[]>();
+    if (userIds.length === 0) return rolesByUserId;
+    const userRoles = await this.databaseService.userRoles.findMany({
+      where: { communityId, userId: { in: userIds } },
+      include: { role: true },
+    });
+    for (const ur of userRoles) {
+      const existing = rolesByUserId.get(ur.userId) || [];
+      existing.push({
+        id: ur.role.id,
+        name: ur.role.name,
+        actions: ur.role.actions,
+        createdAt: ur.role.createdAt,
+        isDefault: ur.role.isDefault,
+        position: ur.role.position,
+      });
+      rolesByUserId.set(ur.userId, existing);
+    }
+    return rolesByUserId;
   }
 
   /**

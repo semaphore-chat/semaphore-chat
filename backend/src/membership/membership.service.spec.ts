@@ -893,9 +893,12 @@ describe('MembershipService', () => {
 
       mockDatabase.membership.findUnique.mockResolvedValue(membership);
 
+      mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
       const result = await service.findOne(user.id, community.id);
 
       expect(result).toBeDefined();
+      expect(result.roles).toEqual([]);
       expect(mockDatabase.membership.findUnique).toHaveBeenCalledWith({
         where: {
           userId_communityId: {
@@ -903,6 +906,60 @@ describe('MembershipService', () => {
             communityId: community.id,
           },
         },
+      });
+    });
+
+    it("includes the member's roles in that community, for their profile", async () => {
+      const user = UserFactory.build();
+      const community = CommunityFactory.build();
+      const membership = MembershipFactory.build({
+        userId: user.id,
+        communityId: community.id,
+      });
+      const createdAt = new Date('2026-01-01T00:00:00Z');
+      mockDatabase.membership.findUnique.mockResolvedValue(membership);
+      mockDatabase.userRoles.findMany.mockResolvedValue([
+        {
+          userId: user.id,
+          role: {
+            id: 'r-admin',
+            name: 'Admin',
+            actions: [],
+            createdAt,
+            isDefault: false,
+            position: 1,
+          },
+        },
+        {
+          userId: user.id,
+          role: {
+            id: 'r-member',
+            name: 'Member',
+            actions: [],
+            createdAt,
+            isDefault: true,
+            position: 100,
+          },
+        },
+      ]);
+
+      const result = await service.findOne(user.id, community.id);
+
+      expect(mockDatabase.userRoles.findMany).toHaveBeenCalledWith({
+        where: { communityId: community.id, userId: { in: [user.id] } },
+        include: { role: true },
+      });
+      expect(result.roles?.map((role) => role.name)).toEqual([
+        'Admin',
+        'Member',
+      ]);
+      expect(result.roles?.[0]).toEqual({
+        id: 'r-admin',
+        name: 'Admin',
+        actions: [],
+        createdAt,
+        isDefault: false,
+        position: 1,
       });
     });
 

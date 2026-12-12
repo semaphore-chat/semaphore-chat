@@ -7,14 +7,26 @@
 import type { JSX } from 'react';
 import { Alert, Sheet, Stack, Text, type SheetCloseReason } from '../../../../kit';
 import { useOnline, useProfile } from '../../../../data/profile';
+import { useProfileMembership } from '../../../../data/members';
 import { ProfileActions } from './ProfileActions';
 import { ProfileSkeleton, ProfileViewConnected } from './ProfileView';
 
 export const PROFILE_SHEET_TITLE = 'Profile';
 
-function ProfileBody({ userId, open, onLeave }: { userId: string; open: boolean; onLeave: () => void }): JSX.Element {
+interface ProfileBodyProps {
+  userId: string;
+  communityId: string | null;
+  open: boolean;
+  onLeave: () => void;
+}
+
+function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyProps): JSX.Element {
   const load = useProfile(userId);
   const online = useOnline(userId, open && load.state === 'ready');
+  const { pending: membershipPending, membership } = useProfileMembership(communityId, userId, open);
+  // The skeleton stays until their member entry is answered too, so "Member since" and the roles don't push the
+  // actions down after the profile shows.
+  if (load.state === 'ready' && membershipPending) return <ProfileSkeleton />;
   switch (load.state) {
     case 'loading':
       return <ProfileSkeleton />;
@@ -40,6 +52,7 @@ function ProfileBody({ userId, open, onLeave }: { userId: string; open: boolean;
         <ProfileViewConnected
           profile={load.profile}
           {...(online === undefined ? {} : { presence: online ? 'online' : 'offline' })}
+          {...(membership === undefined ? {} : { membership })}
           actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
         />
       );
@@ -49,14 +62,16 @@ function ProfileBody({ userId, open, onLeave }: { userId: string; open: boolean;
 export interface ProfileSheetProps {
   /** Whose profile; null before one was opened. Kept while the Sheet closes, so its content stays as it was. */
   userId: string | null;
+  /** The community it was opened in, for their roles and "Member since"; null outside one. */
+  communityId?: string | null;
   open: boolean;
   onClose(reason: SheetCloseReason): void;
 }
 
-export function ProfileSheet({ userId, open, onClose }: ProfileSheetProps): JSX.Element {
+export function ProfileSheet({ userId, communityId = null, open, onClose }: ProfileSheetProps): JSX.Element {
   return (
     <Sheet open={open && userId !== null} onClose={onClose} title={PROFILE_SHEET_TITLE}>
-      {userId !== null && <ProfileBody key={userId} userId={userId} open={open} onLeave={() => onClose('button')} />}
+      {userId !== null && <ProfileBody key={userId} userId={userId} communityId={communityId} open={open} onLeave={() => onClose('button')} />}
     </Sheet>
   );
 }

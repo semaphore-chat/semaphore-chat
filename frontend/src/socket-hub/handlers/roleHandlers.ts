@@ -10,6 +10,8 @@ import { invalidateChannelPermissionQueries } from './communityHandlers';
  */
 function invalidateMembershipQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
+  // One member's entry carries their roles too (the profile's "Roles").
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
 }
 
 export const handleRoleCreated: SocketEventHandler<typeof ServerEvents.ROLE_CREATED> = (
