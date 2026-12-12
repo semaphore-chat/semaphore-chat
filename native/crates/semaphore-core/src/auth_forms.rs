@@ -228,6 +228,11 @@ impl Origin {
         Some(Self { scheme, host, port })
     }
 
+    /// `http` or `https`.
+    pub(crate) fn scheme(&self) -> &str {
+        &self.scheme
+    }
+
     /// The host as a person reads it: with the port only when it isn't the scheme's default.
     pub fn display_host(&self) -> String {
         let default = if self.scheme == "https" { 443 } else { 80 };
@@ -236,6 +241,20 @@ impl Origin {
         } else {
             format!("{}:{}", self.host, self.port)
         }
+    }
+}
+
+/// Two different origins as a message names them: their hosts, or, when only the scheme differs,
+/// with the scheme, so the message doesn't name one host twice.
+pub(crate) fn name_both(link: &Origin, server: &Origin) -> (String, String) {
+    let (link_name, server_name) = (link.display_host(), server.display_host());
+    if link_name == server_name {
+        (
+            format!("{}://{link_name}", link.scheme),
+            format!("{}://{server_name}", server.scheme),
+        )
+    } else {
+        (link_name, server_name)
     }
 }
 
@@ -276,16 +295,8 @@ pub fn reset_from_input(input: &str, server_url: Option<&str>) -> PastedReset {
             return PastedReset::NoServer;
         };
         if origin != server {
-            let (mut link, mut server_name) = (origin.display_host(), server.display_host());
-            if link == server_name {
-                // Only the scheme differs: say so, or the message names one host twice.
-                link = format!("{}://{link}", origin.scheme);
-                server_name = format!("{}://{server_name}", server.scheme);
-            }
-            return PastedReset::WrongServer {
-                link,
-                server: server_name,
-            };
+            let (link, server) = name_both(&origin, &server);
+            return PastedReset::WrongServer { link, server };
         }
         raw
     } else {
@@ -358,7 +369,7 @@ fn valid_token(token: &str) -> Option<String> {
     .then(|| token.to_owned())
 }
 
-fn percent_decode(text: &str) -> Option<String> {
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

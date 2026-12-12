@@ -158,6 +158,9 @@ class CoreStore(
         onCollector = ::onCollector,
     )
 
+    /** "Add a community": create one, or join with an invite. */
+    val communityAdd = CommunityAddStore(CoreCommunityAdd(core), scope, onCollector = ::onCollector)
+
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
         data class Event(val event: CoreEvent) : Input
@@ -416,6 +419,7 @@ class CoreStore(
         onRefreshed()
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
+        communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any

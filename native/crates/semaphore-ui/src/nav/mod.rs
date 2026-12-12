@@ -380,10 +380,7 @@ fn is_uuid(value: &str) -> bool {
 }
 
 fn is_invite_code(value: &str) -> bool {
-    (1..=64).contains(&value.len())
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    semaphore_core::community_forms::is_invite_code(value)
 }
 
 /// A typed route for an exact, well-formed link, and `None` for anything else. Drop `None` with a

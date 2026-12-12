@@ -290,6 +290,76 @@ pub fn reset_wrong_server_message(link: String, server: String) -> String {
     semaphore_core::auth_forms::wrong_server_message(&link, &server)
 }
 
+/// A new community's field, for the error under it: `semaphore_core::community_forms::CommunityField`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CommunityField {
+    Name,
+    Description,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CommunityFieldError {
+    pub field: CommunityField,
+    pub message: String,
+}
+
+/// What's wrong with a new community's name and description, before it is sent: empty when it
+/// can be. `semaphore_core::community_forms::validate_community`.
+#[uniffi::export]
+pub fn validate_community(name: String, description: String) -> Vec<CommunityFieldError> {
+    use semaphore_core::community_forms::CommunityField as Core;
+    semaphore_core::community_forms::validate_community(&name, &description)
+        .into_iter()
+        .map(|(field, message)| CommunityFieldError {
+            field: match field {
+                Core::Name => CommunityField::Name,
+                Core::Description => CommunityField::Description,
+            },
+            message,
+        })
+        .collect()
+}
+
+/// What a pasted invite link or code comes to: `semaphore_core::community_forms::PastedInvite`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum InviteLink {
+    /// A code to preview and accept on this app's server.
+    Code { code: String },
+    /// A web link from another server, named as the message names them. Its code is never sent.
+    WrongServer { link: String, server: String },
+    /// A web link, but there is no server to compare it with.
+    NoServer,
+    /// Not an invite link or code.
+    NotALink,
+}
+
+impl From<semaphore_core::community_forms::PastedInvite> for InviteLink {
+    fn from(pasted: semaphore_core::community_forms::PastedInvite) -> Self {
+        use semaphore_core::community_forms::PastedInvite as Core;
+        match pasted {
+            Core::Code(code) => Self::Code { code },
+            Core::WrongServer { link, server } => Self::WrongServer { link, server },
+            Core::NoServer => Self::NoServer,
+            Core::NotALink => Self::NotALink,
+        }
+    }
+}
+
+/// Reads a pasted invite (`https://host/#/join/CODE`, `semaphore://join/CODE` or a bare code),
+/// checked against `server_url`, the server this app uses: a web link from another origin is
+/// refused. `semaphore_core::community_forms::invite_from_input`.
+#[uniffi::export]
+pub fn invite_from_input(input: String, server_url: Option<String>) -> InviteLink {
+    semaphore_core::community_forms::invite_from_input(&input, server_url.as_deref()).into()
+}
+
+/// Why an invite link from another server is refused, naming both, as
+/// [`InviteLink::WrongServer`] gives them. `semaphore_core::community_forms::invite_wrong_server_message`.
+#[uniffi::export]
+pub fn invite_wrong_server_message(link: String, server: String) -> String {
+    semaphore_core::community_forms::invite_wrong_server_message(&link, &server)
+}
+
 /// "This will reset your password on {host}." for the app's server URL.
 /// `semaphore_core::auth_forms::target_line` over `server_host`.
 #[uniffi::export]
@@ -454,6 +524,59 @@ mod tests {
             "long-enough".into(),
             "long-enough".into()
         ));
+    }
+
+    #[test]
+    fn invite_from_input_checks_the_links_server() {
+        let server = Some("https://chat.example.com".to_owned());
+        assert_eq!(
+            invite_from_input(
+                "https://chat.example.com/#/join/inv-1".into(),
+                server.clone()
+            ),
+            InviteLink::Code {
+                code: "inv-1".into()
+            }
+        );
+        assert_eq!(
+            invite_from_input("semaphore://join/inv-1".into(), None),
+            InviteLink::Code {
+                code: "inv-1".into()
+            }
+        );
+        assert_eq!(
+            invite_from_input("https://chat.example.org/#/join/inv-1".into(), server),
+            InviteLink::WrongServer {
+                link: "chat.example.org".into(),
+                server: "chat.example.com".into()
+            }
+        );
+        assert_eq!(
+            invite_from_input("https://chat.example.org/#/join/inv-1".into(), None),
+            InviteLink::NoServer
+        );
+        assert_eq!(
+            invite_from_input("no way".into(), None),
+            InviteLink::NotALink
+        );
+    }
+
+    #[test]
+    fn validate_community_names_each_field() {
+        assert!(validate_community("Synth Club".into(), String::new()).is_empty());
+        assert_eq!(
+            validate_community(" ".into(), "x".repeat(501)),
+            vec![
+                CommunityFieldError {
+                    field: CommunityField::Name,
+                    message: "Community name is required".into()
+                },
+                CommunityFieldError {
+                    field: CommunityField::Description,
+                    message: "Description must be 500 characters or less".into()
+                },
+            ]
+        );
     }
 
     #[test]

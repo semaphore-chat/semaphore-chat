@@ -44,7 +44,6 @@ class CommunityLeaveTest {
                     onCloseAll = {},
                     onOpenChannel = {},
                     onRetry = {},
-                    onOpenWeb = {},
                     leave = phase(),
                     leaveActions = actions,
                 )

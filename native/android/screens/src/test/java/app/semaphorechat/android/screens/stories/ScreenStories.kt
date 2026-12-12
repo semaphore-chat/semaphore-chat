@@ -100,11 +100,14 @@ private fun Lounge(
     home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS), online = 12),
     allOpen: Boolean = false,
     query: String = "",
+    canCreate: Boolean = true,
     leave: CommunityLeaveModel = CommunityLeaveModel(),
     menuOpen: Boolean = false,
 ) = LoungeScreen(
-    communities, home, allOpen, query, ignore, ignore, none, none, ignore, none, none,
+    communities, home, allOpen, query, ignore, ignore, none, none, ignore, none,
     onOpenMembers = none,
+    onAddCommunity = {},
+    canCreateCommunity = canCreate,
     leave = leave,
     leaveActions = CommunityLeaveActions(none, none, none),
     menuOpenAtStart = menuOpen,
@@ -191,6 +194,9 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-lounge-loading") { Lounge(communities = Load.Loading, home = null) },
     Story("screen-lounge-error") { Lounge(communities = Load.Failed("Service Unavailable (503)"), home = null) },
     Story("screen-lounge-no-communities") { Lounge(communities = Load.Ready(emptyList()), home = null) },
+    Story("screen-lounge-no-communities-join-only") {
+        Lounge(communities = Load.Ready(emptyList()), home = null, canCreate = false)
+    },
     Story("screen-lounge-channels-loading") { Lounge(home = CommunityHomeModel(LUMEN, Load.Loading)) },
     Story("screen-lounge-channels-error") {
         Lounge(home = CommunityHomeModel(LUMEN, Load.Failed("Internal Server Error (500)")))
