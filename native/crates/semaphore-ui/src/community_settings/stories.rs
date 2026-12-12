@@ -304,12 +304,11 @@ fn caps_owner() -> CommunityCaps {
     }
 }
 
-/// The default Community Admin: everything but invites (which need an instance role too) and
-/// deleting the community.
+/// The default Community Admin: everything but deleting the community. Its CREATE_INVITE and
+/// DELETE_INVITE are enough for invites (#685).
 fn caps_admin() -> CommunityCaps {
     CommunityCaps {
         delete_community: false,
-        create_invite: false,
         ..caps_owner()
     }
 }

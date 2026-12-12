@@ -386,9 +386,8 @@ impl Render for InvitesTab {
                     cx.notify();
                 })),
             "invite-create-locked",
-            (!self.caps.create_invite).then(|| {
-                "You need the \u{201c}Create invites\u{201d} and \u{201c}Create instance invites\u{201d} permissions".to_owned()
-            }),
+            (!self.caps.create_invite)
+                .then(|| "You need the \u{201c}Create invites\u{201d} permission".to_owned()),
             cx,
         );
         let delete_error = failure_of(&self.view.op, &[AdminActionKind::DeleteInvite])
