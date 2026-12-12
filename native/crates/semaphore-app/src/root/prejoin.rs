@@ -22,6 +22,7 @@
 //!   reachable while the pre-join is on screen.
 
 use super::AppRoot;
+use super::account::ProfileFrom;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{
@@ -249,7 +250,9 @@ impl AppRoot {
                 }
                 self.prejoin_feed(cx);
             }
-            PreJoinEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
+            PreJoinEvent::OpenProfile { user_id } => {
+                self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
+            }
         }
     }
 

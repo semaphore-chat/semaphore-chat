@@ -38,7 +38,19 @@ private val PRIYA = ProfileCard(
     bio = "Design lead at Lumen. Ask me about type, colour and why the button is that shade of blue.",
 )
 
-private val PRIYA_MEMBER = MemberItem("u-priya", "Priya Raman", role = "Admin", rolePosition = 1, online = true, joinedAtMs = JOINED)
+private val PRIYA_MEMBER = MemberItem(
+    "u-priya",
+    "Priya Raman",
+    role = "Admin",
+    rolePosition = 1,
+    roles = listOf("Admin", "Design", "Event Hosts"),
+    online = true,
+    joinedAtMs = JOINED,
+)
+
+private val MANY_ROLES = listOf(
+    "Admin", "Moderator", "Design", "Event Hosts", "Voice Regulars", "Beta Testers", "Translators", "Night Owls", "Bots Wrangler",
+)
 
 private val PLAIN = ProfileCard(id = "u-sam", name = "sam", username = "sam")
 
@@ -103,9 +115,13 @@ val PROFILE_STORIES: List<Story> = listOf(
                     bio = LONG_BIO,
                 ),
             ),
-            PRIYA_MEMBER.copy(role = "Community Events Coordinator And Then Some"),
+            PRIYA_MEMBER.copy(
+                role = "Community Events Coordinator And Then Some",
+                roles = listOf("Community Events Coordinator And Then Some And Then Even More Words", "Admin"),
+            ),
             images = true,
         )
     },
+    Story("screen-profile-many-roles") { Profile(ProfileState.Ready(PRIYA.copy(bio = null)), PRIYA_MEMBER.copy(roles = MANY_ROLES)) },
     Story("screen-profile-more-actions") { Profile(ProfileState.Ready(PRIYA), PRIYA_MEMBER, moreActions = true) },
 )

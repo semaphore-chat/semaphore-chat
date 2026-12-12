@@ -560,6 +560,7 @@ class CoreStore(
                             avatarFileId = user.avatarFileId,
                             role = member.displayRole?.name,
                             rolePosition = member.displayRole?.position,
+                            roles = member.roles.map { it.name },
                             online = member.online,
                             status = member.status,
                             inRoom = rooms.firstOrNull { room -> room.voiceUsers.any { it.id == user.id } }?.name,

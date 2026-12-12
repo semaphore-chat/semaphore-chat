@@ -1,7 +1,11 @@
 //! The profile stories: the modal over a page, the page, and the edit form in each state.
 
-use super::{FriendAction, ImageSlot, ProfileActions, ProfileEditForm, ProfileModal, ProfilePage};
+use super::{
+    FriendAction, ImageSlot, ProfileActions, ProfileEditForm, ProfileMember, ProfileModal,
+    ProfilePage,
+};
 use crate::dms::stories::dialog_framed;
+use crate::messages::TimeFormat;
 use crate::nav::Route;
 use crate::replay::stories::{self as replay_stories, Library};
 use crate::shell::stories_impl::{Options, shell_view};
@@ -226,6 +230,31 @@ fn modal(view: ProfileView, actions: ProfileActions, images: bool, cx: &mut App)
     dialog_framed(modal.into(), cx)
 }
 
+/// 1 Dec 2026, so "Member since" reads the same in every run.
+const NOW_MS: i64 = 1_796_083_200_000;
+
+/// The modal opened from a community's members: their roles and "Member since".
+fn member_modal(view: ProfileView, member: ProfileMember, cx: &mut App) -> AnyView {
+    let modal = cx.new(|cx| {
+        let mut modal = ProfileModal::new("u-ava", cx);
+        modal.set_view(view, cx);
+        modal.set_actions(MESSAGE, cx);
+        modal.set_time(TimeFormat::fixed(NOW_MS), cx);
+        modal.set_member(Some(member), cx);
+        modal.set_images(Some(avatar_picture()), Some(banner_picture()));
+        modal
+    });
+    dialog_framed(modal.into(), cx)
+}
+
+fn member(roles: &[&str]) -> ProfileMember {
+    ProfileMember {
+        roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+        // 14 Mar 2025.
+        joined_at_ms: Some(1_741_910_400_000),
+    }
+}
+
 fn page(view: ProfileView, actions: ProfileActions, images: bool, cx: &mut App) -> AnyView {
     cx.new(|cx| {
         let mut page = ProfilePage::new("u-ava", cx);
@@ -309,6 +338,33 @@ pub fn stories() -> Vec<Story> {
                     friend: FriendAction::Add,
                 },
                 true,
+                cx,
+            )
+        }),
+        Story::new("profile-modal-member", |_, _, cx| {
+            member_modal(
+                ready(ava()),
+                member(&["Admin", "Design", "Event Hosts"]),
+                cx,
+            )
+        }),
+        Story::new("profile-modal-member-default-role", |_, _, cx| {
+            member_modal(ready(ava()), member(&[]), cx)
+        }),
+        Story::new("profile-modal-member-many-roles", |_, _, cx| {
+            member_modal(
+                ready(ava()),
+                member(&[
+                    "Admin",
+                    "Moderator",
+                    "Design",
+                    "Event Hosts",
+                    "Voice Regulars",
+                    "Beta Testers",
+                    "Translators",
+                    "Night Owls",
+                    "Community Events Coordinator And Then Some And Then Even More Words",
+                ]),
                 cx,
             )
         }),

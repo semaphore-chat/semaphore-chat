@@ -66,6 +66,7 @@ class ProfileSheetTest {
         rule.onNodeWithText("Hello there").assertExists()
         rule.onNodeWithText(ProfileText.MEMBER_SINCE).assertExists()
         rule.onNodeWithText("Mar 12, 2025").assertExists()
+        rule.onNodeWithText(ProfileText.ROLES).assertExists()
         rule.onNodeWithText("Admin").assertExists()
         rule.onNodeWithText(ProfileText.MESSAGE).assertExists()
         rule.onNodeWithText(ProfileText.EDIT).assertDoesNotExist()
@@ -75,10 +76,27 @@ class ProfileSheetTest {
     }
 
     @Test
+    fun everyRoleTheyHoldIsShownHighestFirst() {
+        val member = MemberItem("u-ann", "Ann Lee", role = "Admin", rolePosition = 1, roles = listOf("Admin", "Moderator", "Event Hosts"), joinedAtMs = joined)
+        val model = profileModel(ProfileState.Ready(ann), member, null, MessagePhase.Idle, format)
+        assertEquals(listOf("Admin", "Moderator", "Event Hosts"), model.roles)
+        sheet(model)
+        rule.onNodeWithText(ProfileText.ROLES).assertExists()
+        listOf("Admin", "Moderator", "Event Hosts").forEach { rule.onNodeWithText(it).assertExists() }
+    }
+
+    @Test
+    fun aMemberWithOnlyTheDefaultRoleHasNoRolesSection() {
+        sheet(profileModel(ProfileState.Ready(ann), MemberItem("u-ann", "Ann Lee", online = true, joinedAtMs = joined), null, MessagePhase.Idle, format))
+        rule.onNodeWithText(ProfileText.MEMBER_SINCE).assertExists()
+        rule.onNodeWithText(ProfileText.ROLES).assertDoesNotExist()
+    }
+
+    @Test
     fun outsideACommunityThereIsNoRoleNorMemberSince() {
         sheet(profileModel(ProfileState.Ready(ann.copy(status = null, bio = null)), null, null, MessagePhase.Idle, format))
         rule.onNodeWithText(ProfileText.MEMBER_SINCE).assertDoesNotExist()
-        rule.onNodeWithText(ProfileText.ROLE).assertDoesNotExist()
+        rule.onNodeWithText(ProfileText.ROLES).assertDoesNotExist()
         rule.onNodeWithText(ProfileText.ABOUT).assertDoesNotExist()
         // No presence known: no "Online"/"Offline" line, and the avatar is decorative.
         rule.onNodeWithText(ProfileText.ONLINE).assertDoesNotExist()

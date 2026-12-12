@@ -9,6 +9,7 @@ use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
 use crate::settings::{SettingsStore, ShareSettings, ShareSize};
 use crate::voice::{AppVoice, VoiceRequest};
+use account::ProfileFrom;
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
@@ -1450,7 +1451,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         if let PaneEvent::OpenProfile { user_id } = event {
-            self.open_profile(user_id.clone(), window, cx);
+            // The conversation on screen: a channel's community, or none in a DM.
+            self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx);
             return;
         }
         let Some(shell) = self.shell.clone() else {
@@ -1538,7 +1540,9 @@ impl AppRoot {
                 cx,
             ),
             ShellEvent::CreateCommunity => self.open_create_community(window, cx),
-            ShellEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
+            ShellEvent::OpenProfile { user_id } => {
+                self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
+            }
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room row's press, for a room you aren't in: join it; the row opens its

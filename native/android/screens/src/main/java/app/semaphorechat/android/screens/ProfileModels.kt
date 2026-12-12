@@ -9,7 +9,7 @@ package app.semaphorechat.android.screens
 
 /**
  * A person's profile as the phone's profile sheet shows it (the web's `UserProfileModal`, the
- * native `ProfileModal`, with Discord's member parts: presence, "Member since" and the role).
+ * native `ProfileModal`, with Discord's member parts: presence, "Member since" and the roles).
  */
 
 /** The profile sheet's texts, shared with the tests. */
@@ -17,7 +17,7 @@ object ProfileText {
     const val TITLE = "Profile"
     const val ABOUT = "About me"
     const val MEMBER_SINCE = "Member since"
-    const val ROLE = "Role"
+    const val ROLES = "Roles"
     const val MESSAGE = "Message"
     const val EDIT = "Edit profile"
     const val ONLINE = "Online"
@@ -65,13 +65,13 @@ sealed interface MessagePhase {
 
 /**
  * The sheet's model. [online] is known in a community (the members list) and a 1:1 conversation,
- * else null (no dot). [role] and [memberSince] only in a community: their highest role, the same
- * pill as the members list, and the day they joined it.
+ * else null (no dot). [roles] and [memberSince] only in a community: every role they hold but the
+ * default Member one, highest first (as Discord's profile lists them), and the day they joined it.
  */
 data class ProfileModel(
     val state: ProfileState = ProfileState.Loading,
     val online: Boolean? = null,
-    val role: String? = null,
+    val roles: List<String> = emptyList(),
     val memberSince: String? = null,
     val message: MessagePhase = MessagePhase.Idle,
 )
@@ -94,7 +94,7 @@ fun profileLine(model: ProfileModel, card: ProfileCard): String? =
 
 /**
  * The sheet's model from its parts: the profile, the person's row in the community's members when
- * it was opened in one (presence, role, joined), else a 1:1's [dmOnline], and Message's phase.
+ * it was opened in one (presence, roles, joined), else a 1:1's [dmOnline], and Message's phase.
  */
 fun profileModel(
     state: ProfileState,
@@ -105,7 +105,8 @@ fun profileModel(
 ): ProfileModel = ProfileModel(
     state = state,
     online = member?.online ?: dmOnline,
-    role = member?.role?.takeIf { it.isNotBlank() },
+    // The roles core lists, else the members row's one role (a row built without them).
+    roles = (member?.roles?.takeIf { it.isNotEmpty() } ?: listOfNotNull(member?.role)).filter { it.isNotBlank() },
     memberSince = member?.joinedAtMs?.let(format::date),
     message = message,
 )
