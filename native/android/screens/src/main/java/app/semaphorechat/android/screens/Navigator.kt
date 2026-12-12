@@ -90,41 +90,67 @@ class Navigator(
     /** Back has somewhere to go inside the app. */
     val canPop: Boolean get() = routes.value.size > 1
 
-    /** The one place the stack changes: reports a thread left by any route. */
-    private fun setRoutes(next: List<Route>) {
-        val previous = routes.value.lastOrNull()
-        routes.value = next
-        val top = next.lastOrNull()
-        if (previous is Route.Thread && top != previous) onLeftThread?.invoke(previous)
+    /**
+     * The one place the stack changes, atomically: [next] gets the stack as it is when the change
+     * lands (it runs again if another thread changed it in between), so two changes at once never
+     * lose one. AppModel's collectors run on several threads at once: a kick's notice closing the
+     * community's settings and the list moving on from the community land together. Reports a
+     * thread left by any route, after the change.
+     */
+    private inline fun change(next: (List<Route>) -> List<Route>) {
+        while (true) {
+            val before = routes.value
+            val after = next(before)
+            if (routes.compareAndSet(before, after)) {
+                val previous = before.lastOrNull()
+                if (previous is Route.Thread && after.lastOrNull() != previous) onLeftThread?.invoke(previous)
+                return
+            }
+        }
     }
 
-    fun push(route: Route) {
-        val stack = routes.value
-        setRoutes(if (stack.last() == route) stack else stack + route)
-    }
+    fun push(route: Route) = change { stack -> if (stack.last() == route) stack else stack + route }
 
     /** One step back: `false`, and nothing changes, at the root. */
-    fun pop(): Boolean {
-        val stack = routes.value
-        if (stack.size <= 1) return false
-        setRoutes(stack.dropLast(1))
-        return true
+    fun pop(): Boolean = popIf { true }
+
+    /** One step back if the top is [what]'s: `false`, and nothing changes, at the root or otherwise. */
+    fun popIf(what: (Route) -> Boolean): Boolean {
+        var popped = false
+        change { stack ->
+            popped = stack.size > 1 && what(stack.last())
+            if (popped) stack.dropLast(1) else stack
+        }
+        return popped
     }
 
     /**
      * A channel went away: its search and then its chat, when they are what's on top, leave the
      * stack (Back's place is what was under them).
      */
-    fun closeChannel(channelId: String) {
-        val search = top
-        if (search is Route.Search && search.channelId == channelId) pop()
-        val chat = top
-        if (chat is Route.Channel && chat.channelId == channelId) pop()
+    fun closeChannel(channelId: String) = change { stack ->
+        var next = stack
+        val search = next.last()
+        if (next.size > 1 && search is Route.Search && search.channelId == channelId) next = next.dropLast(1)
+        val chat = next.last()
+        if (next.size > 1 && chat is Route.Channel && chat.channelId == channelId) next = next.dropLast(1)
+        next
     }
 
     /** Replaces the stack: the session changed, or another community was picked. */
-    fun reset(route: Route) {
-        setRoutes(listOf(route))
+    fun reset(route: Route) = change { listOf(route) }
+
+    /**
+     * Replaces the stack with [route] if [now] holds for its top, in one step: nothing can push or
+     * close between the check and the reset. `true` if it did.
+     */
+    fun resetIf(route: Route, now: (top: Route) -> Boolean): Boolean {
+        var did = false
+        change { stack ->
+            did = now(stack.last())
+            if (did) listOf(route) else stack
+        }
+        return did
     }
 
     /**
@@ -142,19 +168,16 @@ class Navigator(
     }
 
     /** A conversation from the inbox (or a notification): over the inbox, so Back goes there. */
-    fun openDm(id: String) {
-        val stack = routes.value
+    fun openDm(id: String) = change { stack ->
         val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox } else listOf(Route.Inbox)
-        setRoutes(if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id))
+        if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id)
     }
 
     /**
      * A conversation was left or is gone: it leaves the stack, wherever it is in it, and Back's
      * place is what was under it (the inbox). A conversation not in the stack changes nothing.
      */
-    fun closeDm(id: String) {
-        setRoutes(routes.value.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) })
-    }
+    fun closeDm(id: String) = change { stack -> stack.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) } }
 
     /**
      * Settings from the "All communities" sheet: the list, over wherever it was opened from (Back
@@ -176,19 +199,21 @@ class Navigator(
      * The user can't manage [communityId] any more, or it is gone: its settings leave the stack;
      * with [section], only that section's page (it was closed to them).
      */
-    fun closeCommunitySettings(communityId: String, section: CommunitySection? = null) {
-        val next = routes.value.filterNot {
+    fun closeCommunitySettings(communityId: String, section: CommunitySection? = null) = change { stack ->
+        stack.filterNot {
             it is Route.CommunitySettings && it.communityId == communityId && (section == null || it.section == section)
-        }
-        setRoutes(next.ifEmpty { listOf(Route.Community(communityId)) })
+        }.ifEmpty { listOf(Route.Community(communityId)) }
     }
 
     /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */
     val inInbox: Boolean get() = routes.value.first() == Route.Inbox
 
     /** The community shown, if a community or one of its channels is on top. */
-    val community: String?
-        get() = when (val route = top) {
+    val community: String? get() = communityOf(top)
+
+    companion object {
+        /** The community [route] is a screen of, if any (see [community]). */
+        fun communityOf(route: Route): String? = when (route) {
             is Route.Community -> route.id
             is Route.Channel -> route.communityId
             is Route.Voice -> route.communityId
@@ -200,4 +225,5 @@ class Navigator(
             is Route.CommunitySettings -> route.communityId
             else -> null
         }
+    }
 }

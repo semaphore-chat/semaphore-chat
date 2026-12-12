@@ -40,13 +40,6 @@ class CommunitySettingsNavJvmTest {
         override fun onEvent(event: CoreEvent) = Unit
     }
 
-    private fun until(what: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
 
     private object NoLastCommunity : LastCommunity {
         override fun get(server: String): String? = null
@@ -66,6 +59,17 @@ class CommunitySettingsNavJvmTest {
         }
         val model = AppModel(core, CoreStore(core, scope, pipe.events), scope, NoLastCommunity, null)
         val navigator get() = model.navigator
+
+        /** Polls [condition]; a timeout says where the stack and the list were, not only what didn't come. */
+        fun until(what: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
+            val deadline = System.nanoTime() + timeoutMs * 1_000_000
+            while (!condition()) {
+                check(System.nanoTime() < deadline) {
+                    "timed out waiting for $what: stack ${navigator.stack.value}, communities ${model.store.communities.value}"
+                }
+                Thread.sleep(10)
+            }
+        }
 
         /** Lumen's settings, at its Invites page, over its home. */
         fun inLumensInvites() {
@@ -122,6 +126,9 @@ class CommunitySettingsNavJvmTest {
         until("Trailheads") { navigator.stack.value == listOf(Route.Community("c-trail")) }
     }
 
+    // Both handlers run at once, on two of AppModel's threads: the settings' close must not undo
+    // the list's move (it did, now and then on CI, when the Navigator wrote a stack computed from
+    // the one before the move; NavigatorConcurrencyTest pins that).
     @Test
     fun aKickWithBothHandlersEndsOnTheNextCommunity() = withHarness {
         inLumensInvites()

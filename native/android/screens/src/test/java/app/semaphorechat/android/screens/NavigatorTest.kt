@@ -213,4 +213,19 @@ class NavigatorTest {
         navigator.closeCommunitySettings("c2")
         assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
     }
+
+    @Test
+    fun resetIfAndPopIfDecideOnTheTopTheyChange() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.CommunitySettings("c1"))
+        assertFalse(navigator.resetIf(Route.Community("c2")) { Navigator.communityOf(it) == "c2" })
+        assertEquals(Route.CommunitySettings("c1"), navigator.top)
+        assertTrue(navigator.resetIf(Route.Community("c2")) { Navigator.communityOf(it) == "c1" })
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+        navigator.push(Route.Voice("c2", "lounge"))
+        assertFalse(navigator.popIf { it is Route.DmCall })
+        assertTrue(navigator.popIf { it is Route.Voice })
+        assertFalse("never past the root", navigator.popIf { true })
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+    }
 }

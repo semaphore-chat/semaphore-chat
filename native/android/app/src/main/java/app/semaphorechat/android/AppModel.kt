@@ -247,8 +247,7 @@ class AppModel(
             voice.onJoined = ::openVoiceRoom
             scope.launch {
                 voice.call.collect { call ->
-                    val top = navigator.top
-                    if (call == null && (top is Route.Voice || top is Route.DmCall)) navigator.pop()
+                    if (call == null) navigator.popIf { it is Route.Voice || it is Route.DmCall }
                 }
             }
         }
@@ -578,12 +577,14 @@ class AppModel(
     private fun onCommunities(communities: Load<List<CommunitySummary>>) {
         val list = (communities as? Load.Ready)?.value ?: return
         forgetLeave { id -> list.any { it.id == id } }
-        val shown = navigator.community
-        val top = navigator.top
-        if (top is Route.Community && top.id == null || shown != null && list.none { it.id == shown }) {
-            val remembered = server?.let(lastCommunity::get)
-            val pick = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
-            navigator.reset(Route.Community(pick?.id))
+        val remembered = server?.let(lastCommunity::get)
+        val pick = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
+        // The check and the reset in one step: this runs on its own thread, beside the session's
+        // collector and a kick's notice, and what they push or close in between is neither reset
+        // over nor lost (CommunitySettingsNavJvmTest).
+        navigator.resetIf(Route.Community(pick?.id)) { top ->
+            val shown = Navigator.communityOf(top)
+            top is Route.Community && top.id == null || shown != null && list.none { it.id == shown }
         }
         // A link that waited for this list: opened now, or the no-access notice.
         synchronized(linkLock) { awaitingList.also { awaitingList = null } }?.let(::goApp)
