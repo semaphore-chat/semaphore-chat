@@ -1,15 +1,31 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
+import { forgetLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
 
-/** The current user left a community (from another session): drop it, no toast. */
+/**
+ * The current user left a community (in this tab or another session): drop it, no toast. The community's own
+ * queries are fetched again, so a tab still on one of its screens turns to "You're not a member of this community"
+ * (no navigation from here, as for a kick or a deletion). The server has removed the user from its voice rooms; a
+ * call there ends here too.
+ */
 export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_LEFT_COMMUNITY> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
+  call,
 ) => {
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'communityControllerFindAllMine' }],
   });
+  queryClient.invalidateQueries({
+    queryKey: [{ _id: 'communityControllerFindOne', path: { id: payload.communityId } }],
+  });
+  queryClient.invalidateQueries({
+    queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: payload.communityId } }],
+  });
+  if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();
+  // Home (either shell) must not lead back to it.
+  if (readLastCommunity() === payload.communityId) forgetLastCommunity();
 };
 
 export const handleMemberAddedToCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_ADDED_TO_COMMUNITY> = (

@@ -88,6 +88,12 @@ describe("describeSendFailure", () => {
     ).toBe("Slowmode is on");
   });
 
+  it("shows the server's words for a message over the length limit (both shells' failed rows)", () => {
+    expect(
+      describeSendFailure(failure(ErrorCode.MESSAGE_TOO_LONG, "Message is too long (max 4000 characters)")),
+    ).toBe("Message is too long (max 4000 characters)");
+  });
+
   it("shows the server message for a code this client does not know", () => {
     expect(describeSendFailure(failure("BRAND_NEW", "Something new"))).toBe(
       "Something new",

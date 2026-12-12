@@ -40,6 +40,7 @@ import {
   personColour,
   safeHref,
   useAnnounce,
+  useToasts,
   type MentionSegment,
   type MessageRowFocus,
   type OpenActionsRequest,
@@ -488,8 +489,14 @@ function Uploads({ message }: { message: Message }): JSX.Element | null {
  */
 function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDivElement | null } }): JSX.Element {
   const shared = useShared();
-  const { isEditing, editText, setEditText, handleEditClick, handleEditSave, handleEditCancel } = useMessageActions(message, shared.me);
+  const { isEditing, editText, setEditText, handleEditClick, handleEditSave, handleEditCancel, editLength, editError } =
+    useMessageActions(message, shared.me);
   const field = useRef<HTMLTextAreaElement>(null);
+  const toasts = useToasts();
+  // A refused save keeps the edit open with its text; the server's reason shows as a toast.
+  useEffect(() => {
+    if (editError !== null) toasts.show({ tone: 'danger', message: editError });
+  }, [editError, toasts]);
   const [started, setStarted] = useState(false);
   const [saving, setSaving] = useState(false);
   const { editing } = shared;
@@ -528,7 +535,8 @@ function InlineEdit({ message, row }: { message: Message; row: { current: HTMLDi
       }}
       sending={saving}
       onCancel={handleEditCancel}
-      canSend={editText.trim() !== '' || message.attachments.length > 0}
+      canSend={(editText.trim() !== '' || message.attachments.length > 0) && !editLength.over}
+      counter={editLength.counter}
       onSubmit={() => {
         setSaving(true);
         void handleEditSave().finally(() => setSaving(false));

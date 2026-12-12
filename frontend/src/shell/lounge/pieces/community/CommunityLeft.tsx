@@ -32,6 +32,7 @@ import { CommunityHeader, type CommunityAction, type CommunityHeaderProps } from
 import { ChannelSection, SectionTitle, type ChannelItem, type ChannelSectionProps } from './ChannelSection';
 import { useChannelDialogs } from '../channelAdmin/useChannelDialogs';
 import { VoiceRoomCardConnected } from './VoiceRoomCard';
+import { useLeaveCommunityConfirm } from './leaveCommunity';
 
 export interface CommunityLeftProps {
   communityId: string;
@@ -127,12 +128,20 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   // An unchanged channel keeps its object, so its memoised row skips the render.
   const channelItems = useIdentityCache(freshItems, sameChannelItem);
 
-  const actions = useMemo<CommunityAction[]>(() => (canOpenSettings ? ['settings'] : []), [canOpenSettings]);
+  // Leave is every member's (the server refuses the owner, and the dialog shows why); only once the community loaded.
+  const leaveConfirm = useLeaveCommunityConfirm(communityId, community?.name ?? 'this community');
+  const requestLeave = leaveConfirm.request;
+  const canLeave = communityStatus === 'success';
+  const actions = useMemo<CommunityAction[]>(
+    () => [...(canOpenSettings ? (['settings'] as const) : []), ...(canLeave ? (['leave'] as const) : [])],
+    [canOpenSettings, canLeave],
+  );
   const onAction = useCallback(
     (action: CommunityAction) => {
       if (action === 'settings') startTransition(() => navigate(communitySettingsPath(communityId)));
+      else if (action === 'leave') requestLeave();
     },
-    [navigate, communityId],
+    [navigate, communityId, requestLeave],
   );
   const links = useLoungeLinks();
   const hrefFor = useCallback((id: string) => links.channel(communityId, id), [links, communityId]);
@@ -192,6 +201,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     (status === 'error' && isPermanentAccessError(error));
 
   return (
+    <>
     <CommunityLeftView
       access={notMember ? 'notMember' : 'ok'}
       header={{
@@ -222,5 +232,8 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
       onLeave={() => startTransition(() => navigate('/'))}
       dialogs={rights.create || rights.update ? dialogs : undefined}
     />
+    {/* Outside the view: the island turns to "not a member" when the server agrees, mid-question. */}
+    {leaveConfirm.dialog}
+    </>
   );
 }

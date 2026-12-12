@@ -6,6 +6,8 @@ import { kitTheme } from '../theme/KitProvider';
 import { focusRing } from '../theme/states';
 import { SurfaceContext, standOutFill, useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
+import { visuallyHidden } from '../theme/a11y';
+import { counterSpoken } from './composerCounter';
 import { useToastClearance } from '../behaviour/hosts/toasts';
 import { Button } from '../controls/Button';
 import { IconButton } from '../controls/IconButton';
@@ -110,6 +112,12 @@ export interface ComposerProps {
   canSend?: boolean;
   /** Send was pressed while there is nothing to send: say why (`useAnnounce`), as IconButton's `onUnavailablePress`. */
   onSendUnavailablePress?: () => void;
+  /**
+   * Characters left before the server's message limit, shown beside Send (or at the end of the inline editor's
+   * hint). Undefined hides it: the screen passes it only in the last tenth of the limit. Negative is over the limit,
+   * drawn in the danger colour; the screen passes `canSend={false}` then.
+   */
+  counter?: number;
   /** A message is on its way: Send is busy (spinner, presses ignored); the field stays editable. */
   sending?: boolean;
   /** Enter sends and Shift+Enter starts a new line. Off on touch, where Enter is a new line. Default true. */
@@ -320,6 +328,36 @@ const Hint = styled('div')(({ theme }) => {
   };
 });
 
+/** The characters left near the limit: the meta type, secondary, or danger once over. */
+const Counter = styled('span', { shouldForwardProp: transientProps })<{ $over: boolean; $end: boolean }>(({ theme, $over, $end }) => {
+  const { palette } = kitTheme(theme);
+  const type = tokens.text.meta;
+  return {
+    flex: '0 0 auto',
+    alignSelf: 'center',
+    color: $over ? palette.danger : palette.textSecondary,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: `${type.size}px`,
+    lineHeight: `${type.line}px`,
+    fontWeight: type.weight,
+    fontVariantNumeric: 'tabular-nums',
+    // At the end of the hint line, after "enter to save".
+    ...($end && { marginInlineStart: 'auto' }),
+  };
+});
+
+const Hidden = styled('span')({ ...visuallyHidden });
+
+/** The counter: the number on screen, its words for a screen reader. */
+function CounterText({ remaining, inHint }: { remaining: number; inHint: boolean }): JSX.Element {
+  return (
+    <Counter $over={remaining < 0} $end={inHint} data-kit-composer-counter="">
+      <span aria-hidden>{remaining}</span>
+      <Hidden>{counterSpoken(remaining)}</Hidden>
+    </Counter>
+  );
+}
+
 const Tray = styled('div')({
   display: 'flex',
   flexWrap: 'wrap',
@@ -344,6 +382,7 @@ export function Composer({
   inline = false,
   canSend,
   onSendUnavailablePress,
+  counter,
   sending = false,
   submitOnEnter = true,
   onKeyDown,
@@ -449,6 +488,7 @@ export function Composer({
               {emoji}
             </SurfaceContext>
           </FieldBox>
+          {!hinted && counter !== undefined && <CounterText remaining={counter} inHint={false} />}
           {!hinted && (
             <IconButton
               icon={SUBMIT[mode].icon}
@@ -485,6 +525,7 @@ export function Composer({
           >
             {submitOnEnter ? 'save' : 'Save'}
           </Button>
+          {counter !== undefined && <CounterText remaining={counter} inHint />}
         </Hint>
       )}
       {dropTarget?.active === true && notice === undefined && (

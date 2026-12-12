@@ -5,7 +5,8 @@
  * A phone shows the left pane (a community home) and no user card.
  */
 import { useEffect, type JSX } from 'react';
-import { useWidthRange } from '../../kit';
+import { ConfirmDialog, useWidthRange, type ConfirmDialogProps } from '../../kit';
+import { LEAVE_LABEL, leaveDescription, leaveTitle } from '../../shell/lounge/pieces/community/leaveCommunity';
 import { SignOutQuestionHost } from '../../shell/lounge/pieces/signOutConfirm';
 import { useSignOutRequest } from '../../shell/lounge/pieces/signOutRequest';
 import { ClickOnMount } from '../fixtures/interactions';
@@ -255,6 +256,75 @@ export const AccountMenu = () => <Left user={USER_IDLE} account="menu" />;
 
 /** Sign out… asks first: the question over the screen. Cancel returns to the account menu's button. */
 export const SignOutQuestion = () => <Left user={USER_IDLE} account="signOut" />;
+
+/** The community menu's button: the menu stories press it once. */
+const findCommunityMenu = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('button[aria-label$=", community menu"]');
+
+/** The community menu open: Community settings, then (after a divider) Leave community in the danger colour. */
+export const CommunityMenu = () => (
+  <>
+    <Left />
+    <ClickOnMount find={findCommunityMenu} />
+  </>
+);
+
+/** A plain member's menu: only Leave community (no settings to manage). */
+export const CommunityMenuLeaveOnly = () => (
+  <>
+    <Left view={{ header: { ...HEADER, actions: ['leave'] } }} />
+    <ClickOnMount find={findCommunityMenu} />
+  </>
+);
+
+/** The Leave question over the island, drawn in one phase without running anything. */
+function LeaveQuestion({
+  name = 'Couch Co-op',
+  inCall = false,
+  ...props
+}: Partial<ConfirmDialogProps> & { name?: string; inCall?: boolean }): JSX.Element {
+  // Inside the page (the island's dialog slot), so it has the page's kit theme and overlay host.
+  return (
+    <Left
+      view={{
+        header: { ...HEADER, name },
+        dialogs: (
+          <ConfirmDialog
+            phase="confirming"
+            error={null}
+            title={leaveTitle(name)}
+            description={leaveDescription(inCall)}
+            confirmLabel={LEAVE_LABEL}
+            onConfirm={noop}
+            onCancel={noop}
+            onPresence={noop}
+            {...props}
+          />
+        ),
+      }}
+    />
+  );
+}
+
+/** "Leave Couch Co-op?": what is lost, and how to come back. */
+export const LeaveCommunity = () => <LeaveQuestion />;
+
+/** In a call in this community: the call ends too, and the question says so. */
+export const LeaveCommunityInCall = () => <LeaveQuestion inCall />;
+
+/** Asked the server: the button is busy, nothing goes until it agrees. */
+export const LeaveCommunityWorking = () => <LeaveQuestion phase="working" />;
+
+/** The owner is refused: the server's words in the dialog, the community stays. */
+export const LeaveCommunityOwnerRefused = () => (
+  <LeaveQuestion
+    phase="failed"
+    error="The owner can't leave the community. Transfer ownership first, or delete the community."
+  />
+);
+
+/** A long community name in the title. */
+export const LeaveCommunityLongName = () => <LeaveQuestion name={LONG} inCall />;
 
 /**
  * The header as the community home gives it: "N online" opens the members where they are not beside the list
