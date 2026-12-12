@@ -45,8 +45,11 @@ pub struct CommunityCaps {
     pub create_sound: bool,
     pub delete_sound: bool,
     pub manage_webhooks: bool,
-    /// Community CREATE_INVITE and instance CREATE_INSTANCE_INVITE: the server asks for both.
+    /// Community CREATE_INVITE, or full instance authority: make invites to this community and
+    /// list its invites.
     pub create_invite: bool,
+    /// Community DELETE_INVITE or instance DELETE_INSTANCE_INVITE. Whether one invite can go is
+    /// `InviteRow::deletable` (it may name other communities too).
     pub delete_invite: bool,
     pub ban: bool,
     pub unban: bool,

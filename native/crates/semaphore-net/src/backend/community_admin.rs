@@ -248,6 +248,13 @@ impl CommunityAdminBackend for HttpBackend {
     async fn invite_controller_get_invites(&self) -> BackendResult<Vec<wire::InviteResponseDto>> {
         rpc!(self, c => c.invite_controller_get_invites(None))
     }
+    async fn invite_controller_get_community_invites(
+        &self,
+        community_id: String,
+    ) -> BackendResult<Vec<wire::InviteResponseDto>> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.invite_controller_get_invites(Some(community_id)))
+    }
 
     async fn invite_controller_create_invite(
         &self,

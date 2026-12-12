@@ -305,6 +305,9 @@ impl InstanceInvitesPage {
             valid_until_ms: invite.valid_until_ms,
             disabled: invite.disabled,
             created_at_ms: invite.created_at_ms,
+            created_by: None,
+            mine: false,
+            deletable: false,
         }
     }
 

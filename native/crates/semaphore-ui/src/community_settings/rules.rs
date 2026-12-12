@@ -326,7 +326,7 @@ pub fn uses_label(invite: &InviteRow) -> String {
 
 /// The web's `getInviteUrl`: the server, then its hash route.
 pub fn invite_url(base: &str, code: &str) -> String {
-    format!("{}/#/join/{code}", base.trim().trim_end_matches('/'))
+    semaphore_core::community_forms::invite_link(base, code)
 }
 
 /// "Nov 1, 2026", in `time`'s zone (the user's, unless a story fixes one).
@@ -423,11 +423,13 @@ impl CommunityTab {
         }
     }
 
-    /// Why this tab is turned off for these caps, or `None` when it opens. Overview and Invites
-    /// always open: Overview reads as a form without the right to save, Invites lists my own.
+    /// Why this tab is turned off for these caps, or `None` when it opens. Overview always opens:
+    /// it reads as a form without the right to save. Invites needs the community's CREATE_INVITE,
+    /// as listing them does (#685; the web shows the section only then).
     pub fn locked(self, caps: &CommunityCaps) -> Option<String> {
         let (open, label) = match self {
-            Self::Overview | Self::Invites => (true, ""),
+            Self::Overview => (true, ""),
+            Self::Invites => (caps.create_invite, "Create invites"),
             Self::Members => (caps.read_members, "View members"),
             Self::Channels => (
                 caps.create_channel || caps.update_channel || caps.delete_channel,

@@ -145,6 +145,12 @@ pub fn invite_from_input(input: &str, server_url: Option<&str>) -> PastedInvite 
         .map_or(PastedInvite::NotALink, PastedInvite::Code)
 }
 
+/// The link to share for an invite: the web's `getInviteUrl`, the server then its hash route
+/// (`https://host/#/join/CODE`). It opens on the web, and [`invite_from_input`] reads it back.
+pub fn invite_link(server_url: &str, code: &str) -> String {
+    format!("{}/#/join/{code}", server_url.trim().trim_end_matches('/'))
+}
+
 /// Why an invite link from another server is refused, naming both.
 pub fn invite_wrong_server_message(link: &str, server: &str) -> String {
     format!(
@@ -157,6 +163,36 @@ mod tests {
     use super::*;
 
     const SERVER: Option<&str> = Some("https://chat.example.com");
+
+    #[test]
+    fn an_invite_link_reads_back_as_its_code() {
+        for (server, want) in [
+            (
+                "https://chat.example.com",
+                "https://chat.example.com/#/join/aB3",
+            ),
+            (
+                "https://chat.example.com/",
+                "https://chat.example.com/#/join/aB3",
+            ),
+            (
+                " https://chat.example.com// ",
+                "https://chat.example.com/#/join/aB3",
+            ),
+            (
+                "https://example.com/chat",
+                "https://example.com/chat/#/join/aB3",
+            ),
+        ] {
+            let link = invite_link(server, "aB3");
+            assert_eq!(link, want, "{server:?}");
+            assert_eq!(
+                invite_from_input(&link, Some(server.trim())),
+                PastedInvite::Code("aB3".into()),
+                "{server:?}"
+            );
+        }
+    }
 
     fn code(value: &str) -> PastedInvite {
         PastedInvite::Code(value.to_owned())

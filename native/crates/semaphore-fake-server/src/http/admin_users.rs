@@ -145,7 +145,8 @@ fn may_manage(inner: &Inner, actor: &str, target: &str) -> Result<(), Response> 
     Ok(())
 }
 
-fn has_full_authority(inner: &Inner, user_id: &str) -> bool {
+/// `hasFullInstanceAuthority`: the owner, or every action of the default Instance Admin role.
+pub(crate) fn has_full_authority(inner: &Inner, user_id: &str) -> bool {
     if crate::rbac::is_owner(inner, user_id) {
         return true;
     }

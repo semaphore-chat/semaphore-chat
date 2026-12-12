@@ -601,16 +601,21 @@ async fn the_admin_invites_list_is_apart_from_the_community_invites_list() {
             instance_invite_json("other", &[COMMUNITY]),
         ]),
     );
+    // The community's list is the server's own read (`?communityId=`), apart from the admin's.
+    rig.backend.w4.answer(
+        "community_invites",
+        json!([instance_invite_json("other", &[COMMUNITY])]),
+    );
     rig.core.community_invites(COMMUNITY.into());
     rig.core.admin_invites();
     rig.settle().await;
+    assert_eq!(rig.backend.w4.count("invites"), 1, "the admin's list");
     assert_eq!(
-        rig.backend.w4.count("invites"),
-        2,
-        "the same operation, read once for each list"
+        rig.backend.w4.count("community_invites"),
+        1,
+        "the community's"
     );
 
-    // W5-A's list is a community's: the invite to "comm" isn't in it.
     let theirs = rig.core.community_invites(COMMUNITY.into());
     assert_eq!(
         theirs
@@ -661,7 +666,8 @@ async fn the_admin_invites_list_is_apart_from_the_community_invites_list() {
         .invalidate(&QueryKey::new(&["inviteControllerGetInvites.admin"]));
     rig.core.admin_invites();
     rig.settle().await;
-    assert_eq!(rig.backend.w4.count("invites"), 3);
+    assert_eq!(rig.backend.w4.count("invites"), 2);
+    assert_eq!(rig.backend.w4.count("community_invites"), 1);
     let theirs = rig.core.community_invites(COMMUNITY.into());
     assert_eq!(theirs.state, LoadState::Ready);
     assert_eq!(theirs.invites.len(), 1);
