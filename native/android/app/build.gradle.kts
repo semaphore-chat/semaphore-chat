@@ -205,6 +205,9 @@ dependencies {
     // FileProvider, which hands an opened attachment to another app (FileOpener). activity-compose
     // already brings this version in; declared because the app uses it directly.
     implementation("androidx.core:core:1.13.1")
+    // Custom Tabs: a message's web link opens in the user's browser over the app, as Discord's
+    // do (#1177); the plain browser when none supports them.
+    implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     // The UniFFI Kotlin bindings call the Rust library through JNA; the @aar variant is the one

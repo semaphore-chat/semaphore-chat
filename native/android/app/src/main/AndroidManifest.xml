@@ -73,13 +73,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Invite links, semaphore://join/CODE: the join sheet (never a join by itself). The
-                 other semaphore:// links are #1177's. -->
+            <!-- semaphore:// links (#1177): a community, channel, DM, the DM list, an invite's join
+                 sheet or the signed-out reset form. Core's parse_app_link reads them strictly; a
+                 link only opens a screen or a sheet, never a join, a send or a call. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="semaphore" android:host="join" />
+                <data android:scheme="semaphore" />
             </intent-filter>
         </activity>
 

@@ -346,6 +346,7 @@ for attempt in 1 2 3; do
   ./gradlew --no-daemon --console=plain connectedDebugAndroidTest \
     -Psemaphore.abis=x86_64 \
     -Pandroid.testInstrumentationRunnerArguments.server="http://10.0.2.2:$FAKE_PORT" \
+    -Pandroid.testInstrumentationRunnerArguments.community="$(entity c-couch)" \
     -Pandroid.testInstrumentationRunnerArguments.channel="$(entity cc-general)" \
     -Pandroid.testInstrumentationRunnerArguments.author="$(entity u-priya)" \
     -Pandroid.testInstrumentationRunnerArguments.dmGroup="$(entity dm-priya)" \

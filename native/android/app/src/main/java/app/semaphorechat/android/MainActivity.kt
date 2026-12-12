@@ -124,6 +124,7 @@ import app.semaphorechat.android.screens.micOff
 import androidx.lifecycle.Lifecycle
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
+import uniffi.semaphore.Conversation
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.SessionState
 import app.semaphorechat.android.screens.AttachmentLook
@@ -162,8 +163,8 @@ class MainActivity : ComponentActivity() {
         // was doing since: its extras are the tap of that launch, not a new one.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         TapExtras.tapOf(intent.extras)?.let(SemaphoreHost::openTapped)
-        // `semaphore://join/CODE` (the manifest's filter): the invite's join sheet.
-        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(SemaphoreHost::openInviteLink)
+        // A `semaphore://` link (the manifest's filter): its screen, or an invite's join sheet.
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(SemaphoreHost::openAppLink)
     }
 
     override fun onStart() {
@@ -230,10 +231,34 @@ internal val DEFAULT_APPEARANCE = Appearance(
     remoteContentSetting = true,
 )
 
+/** [text] to the clipboard; [copied] says so where Android doesn't (13 and later show their own). */
+internal fun copyToClipboard(context: Context, label: String, text: String, copied: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+    }
+}
+
 /** Opens a server page in the browser: setup, registration and password reset live there. */
 private fun openWeb(context: Context, url: String) {
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        // No browser on the device: nothing to open it in.
+    }
+}
+
+/**
+ * A message's web link (checked already: `LinkOpener`), in a Custom Tab of the user's browser over
+ * the app. A browser without them opens it as a plain `VIEW` does.
+ */
+private fun openInTab(context: Context, url: String) {
+    try {
+        val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+        // From the activity the tab opens over the app, in its task; only another context needs a new one.
+        if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        tab.launchUrl(context, Uri.parse(url))
     } catch (_: ActivityNotFoundException) {
         // No browser on the device: nothing to open it in.
     }
@@ -273,7 +298,7 @@ private fun AppRoot() {
         // Avatars and community icons everywhere in the app, from the session's own loader.
         KitRoot {
             CompositionLocalProvider(LocalAvatarImages provides loaded.avatars) {
-                Screens(model, LinkOpener(launch = { openWeb(context, it) })) { openWeb(context, it) }
+                Screens(model, LinkOpener(launch = { openInTab(context, it) }, inApp = model::openAppLink)) { openWeb(context, it) }
             }
         }
     }
@@ -322,6 +347,17 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A Create or Join that failed after its sheet closed: said here, not on another form.
     LaunchedEffect(model) {
         withContext(UiDispatcher) { model.store.communityAdd.notices.collect { notice = it } }
+    }
+    // A link to a place this account can't see (#1177): said once, here.
+    LaunchedEffect(model) {
+        withContext(UiDispatcher) {
+            model.linkNotice.collect { text ->
+                if (text != null) {
+                    notice = text
+                    model.linkNoticeShown()
+                }
+            }
+        }
     }
     SignedInNotifications(model)
     // The permission dialog. The join (or mic) it was asked for is kept in `voice`, which outlives
@@ -619,6 +655,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onOpenProfile = openProfile,
                         call = callActions,
                         onOpenThread = { message -> message.id?.let { model.openThreadInDm(route.id, it) } },
+                        linkOf = { message -> message.id?.let { model.messageLink(Conversation.DirectMessage(route.id), null, it) } },
                     )
                 }
             }
@@ -653,6 +690,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onOpenChannelMenu = { channelMenuFor = route.channelId },
                         onOpenProfile = openProfile,
                         onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
+                        linkOf = { message ->
+                            message.id?.let { model.messageLink(Conversation.Channel(route.channelId), route.communityId, it) }
+                        },
                     )
                 }
             }
@@ -688,6 +728,19 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         ChatHeaderModel(channelName),
                         thread = ThreadScreenConfig(parent, channelName, backLabel),
                         onOpenProfile = openProfile,
+                        // A thread's messages link to the thread, at its first message: the web's
+                        // own form (`highlight=P&thread=P`), so the link works there too.
+                        // None when the route doesn't say what the thread is in (a thread-kind
+                        // notification's tap): no link can be built, so the row is hidden.
+                        linkOf = when {
+                            dmId != null -> Conversation.DirectMessage(dmId)
+                            channelId != null && communityId != null -> Conversation.Channel(channelId)
+                            else -> null
+                        }?.let { inside ->
+                            { message: ChatMessage ->
+                                message.id?.let { model.messageLink(inside, communityId, route.parentMessageId, route.parentMessageId) }
+                            }
+                        },
                     )
                 }
             }
@@ -1004,6 +1057,8 @@ private fun ConversationChat(
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
     thread: ThreadScreenConfig? = null,
+    /** A message's web link for "Copy message link" (#1177): null for a message with none. */
+    linkOf: ((ChatMessage) -> String?)? = null,
 ) {
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
@@ -1155,12 +1210,11 @@ private fun ConversationChat(
             onOpenCall = { latestCall?.onOpenCall?.invoke() },
             onDeclineCall = { latestCall?.onDecline?.invoke() },
             onReact = chat::react,
-            onCopy = { text ->
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(ClipData.newPlainText("message", text))
-                // Android 13 and later show their own "Copied" confirmation.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    Toast.makeText(context, MessageActionText.COPIED, Toast.LENGTH_SHORT).show()
+            onCopy = { text -> copyToClipboard(context, "message", text, MessageActionText.COPIED) },
+            onCopyLink = linkOf?.let { link ->
+                { message: ChatMessage ->
+                    link(message)?.let { copyToClipboard(context, "link", it, MessageActionText.LINK_COPIED) }
+                    Unit
                 }
             },
             onDelete = chat::delete,

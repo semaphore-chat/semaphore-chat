@@ -22,12 +22,14 @@ data class MessageActionsModel(
     val canReplyInThread: Boolean = false,
     val canEdit: Boolean = false,
     val canCopy: Boolean,
+    /** A sent message has a link to copy ("Copy message link"). */
+    val canCopyLink: Boolean = false,
     val canDelete: Boolean,
     val pin: PinAction?,
     val seeReactions: Boolean,
 ) {
     val any: Boolean
-        get() = canReact || canReply || canReplyInThread || canEdit || canCopy || canDelete || pin != null || seeReactions
+        get() = canReact || canReply || canReplyInThread || canEdit || canCopy || canCopyLink || canDelete || pin != null || seeReactions
 }
 
 /**
@@ -53,6 +55,7 @@ fun messageActions(
         canReplyInThread = sent && canPost && !inThread,
         canEdit = sent && canPost && message.mine,
         canCopy = message.state != MessageState.Pending && message.copyText.isNotEmpty(),
+        canCopyLink = sent,
         canDelete = sent && (message.mine || (!rights.inDm && rights.removeAny)),
         pin = when {
             !sent || rights.inDm -> null
@@ -113,6 +116,8 @@ object MessageActionText {
     const val EDIT_GONE = "The message you were editing is no longer here."
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
+    const val COPY_LINK = "Copy message link"
+    const val LINK_COPIED = "Link copied"
     const val DELETE = "Delete message"
     const val PIN = "Pin message"
     const val UNPIN = "Unpin message"

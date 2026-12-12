@@ -53,6 +53,7 @@ class MessageActionsSheetTest {
     private class Calls {
         val reacted = mutableListOf<Pair<String, String>>()
         val copied = mutableListOf<String>()
+        val linked = mutableListOf<String?>()
         val deleted = mutableListOf<String>()
         val pinned = mutableListOf<String>()
         val people = mutableListOf<Pair<String, String?>>()
@@ -71,6 +72,7 @@ class MessageActionsSheetTest {
                         ChatActions(
                             onReact = { id, emoji -> calls.reacted += id to emoji },
                             onCopy = { calls.copied += it },
+                            onCopyLink = { calls.linked += it.id },
                             onDelete = { calls.deleted += it },
                             onPin = { calls.pinned += it },
                             onShowPeople = { id, first -> calls.people += id to first },
@@ -129,6 +131,16 @@ class MessageActionsSheetTest {
         rule.onNodeWithText(MessageActionText.COPY).performClick()
         assertEquals(listOf("copy me"), calls.copied)
         rule.onNodeWithText(MessageActionText.COPY).assertDoesNotExist()
+    }
+
+    @Test
+    fun copyMessageLinkHandsOverTheMessageAndCloses() {
+        val calls = Calls()
+        show(ready(message(1, "link me", mine = false)), calls)
+        rule.onNodeWithText("link me").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.COPY_LINK).performClick()
+        assertEquals(listOf<String?>("m1"), calls.linked)
+        rule.onNodeWithText(MessageActionText.COPY_LINK).assertDoesNotExist()
     }
 
     @Test

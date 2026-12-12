@@ -73,6 +73,8 @@ class ChannelMenuActions(
     val onSearch: (() -> Unit)? = null,
     /** "Pinned messages" (#1161); null: no row. */
     val onPins: (() -> Unit)? = null,
+    /** "Copy link" (#1177): the channel's web link to the clipboard; null: no row. */
+    val onCopyLink: (() -> Unit)? = null,
 )
 
 object ChannelMenuText {
@@ -81,6 +83,8 @@ object ChannelMenuText {
     const val PINNED = "Pinned messages"
     fun pinned(count: Int?) = if (count != null && count > 0) "$PINNED ($count)" else PINNED
     const val MARK_READ = "Mark as read"
+    const val COPY_LINK = "Copy link"
+    const val LINK_COPIED = "Link copied"
     const val NOTIFICATIONS = "Notifications"
     const val LOADING = "Loading"
     const val LOAD_FAILED = "Couldn't load"
@@ -145,6 +149,9 @@ private fun Actions(model: ChannelMenuModel, actions: ChannelMenuActions, onOpen
         }
         actions.onPins?.let { pins ->
             ListRow(ChannelMenuText.pinned(model.pinnedCount), leading = { Icon(Icons.Pin, size = IconSize.Md) }, onClick = pins)
+        }
+        actions.onCopyLink?.let { copy ->
+            ListRow(ChannelMenuText.COPY_LINK, leading = { Icon(Icons.Link, size = IconSize.Md) }, onClick = copy)
         }
         ListRow(
             ChannelMenuText.MARK_READ,
