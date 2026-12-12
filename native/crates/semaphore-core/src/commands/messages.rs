@@ -1,6 +1,7 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
 use super::AROUND_LIMIT;
+use crate::cache::keys;
 use crate::client::Core;
 use crate::model::{Conversation, MessageDraft, SendState};
 use crate::platform::CoreError;
@@ -170,10 +171,31 @@ impl Core {
     /// the rows around that message are read ([`Core::open_conversation_at`]); otherwise it opens at
     /// the newest ([`Core::open_conversation`]). If the message last read can't be read around (it
     /// was deleted, or a selection holds the rows), it opens at the newest instead. A thread opens.
+    /// Opened before the unread counts have arrived (just after sign-in), it reads them first: the
+    /// place to open depends on them, and a newest page short of the first unread would leave the
+    /// divider out of reach (#1246). If they can't be read, it opens at the newest.
     pub async fn open_conversation_unread(
         &self,
         conversation: Conversation,
     ) -> Result<(), CoreError> {
+        let counts = keys::op(keys::UNREAD);
+        let has_services = self.services().is_some();
+        let read_counts = self.write(|state, _| {
+            let missing = has_services
+                && !matches!(conversation, Conversation::Thread { .. })
+                && state.main_conversation.as_ref() != Some(&conversation)
+                && state.cache.unread_counts(&counts).is_none()
+                && state.me.is_some();
+            if missing {
+                // One on its way already (sign-in asked for it) is answered by whichever lands
+                // first; the other finds its `fetching` mark gone and is dropped.
+                state.fetching.entry(counts.clone()).or_insert(false);
+            }
+            missing
+        });
+        if read_counts {
+            self.fetch_query(counts).await;
+        }
         let anchor = self.read(|state| state.unread_anchor(&conversation));
         if let Some(message_id) = anchor
             && self

@@ -1287,10 +1287,42 @@ async fn nothing_unread_or_no_counts_yet_open_at_the_newest() {
     rig.core.open_conversation_unread(channel()).await.unwrap();
     assert!(rig.core.at_live_edge(channel()));
     assert_eq!(rig.core.unread_marker(channel()), None);
+}
 
-    // Opened before the counts' fetch has run: the newest, and the divider comes later.
+/// #1246: opened right after sign-in, before the counts' fetch has run. The open reads the counts
+/// first, so it lands around the message last read and the divider's row is loaded; it used to
+/// open the newest page, and the divider then pointed at a row out of reach.
+#[tokio::test]
+async fn opened_before_the_counts_arrive_it_reads_them_and_opens_at_the_first_unread() {
+    let mut rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-10", 49, 0);
+    rig.backend.set_messages(history("m", 60));
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    rig.sync();
+    assert!(
+        !rig.core.at_live_edge(channel()),
+        "opened around the first unread, not at the newest"
+    );
+    let marker = rig.core.unread_marker(channel()).expect("a divider");
+    assert_eq!(marker.after_message_id, "m-10");
+    assert!(marker.after_seq.is_some(), "the divider's row is loaded");
+}
+
+/// The counts can't be read: the open doesn't wait on them, it opens at the newest.
+#[tokio::test]
+async fn opened_before_counts_that_fail_it_opens_at_the_newest() {
     let rig = Rig::new();
-    *rig.backend.unread.lock().unwrap() = counts("m-1", 50, 0);
+    *rig.backend.unread_error.lock().unwrap() = Some(semaphore_core::backend::BackendError {
+        status: 503,
+        code: semaphore_wire::enums::ErrorCode::Unknown("UNAVAILABLE".into()),
+        message: "503".into(),
+        retryable: true,
+        retry_after_ms: None,
+    });
     rig.backend.set_messages(history("m", 60));
     rig.core
         .sign_in("http://server".into(), "me".into(), "pw".into())
@@ -1298,6 +1330,7 @@ async fn nothing_unread_or_no_counts_yet_open_at_the_newest() {
         .unwrap();
     rig.core.open_conversation_unread(channel()).await.unwrap();
     assert!(rig.core.at_live_edge(channel()));
+    assert_eq!(rig.core.unread_marker(channel()), None);
 }
 
 #[tokio::test]
