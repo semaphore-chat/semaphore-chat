@@ -1,8 +1,10 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
 use super::AROUND_LIMIT;
+use super::reading::OPEN_COUNTS_WAIT_MS;
 use crate::cache::keys;
 use crate::client::Core;
+use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, MessageDraft, SendState};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
@@ -171,30 +173,52 @@ impl Core {
     /// the rows around that message are read ([`Core::open_conversation_at`]); otherwise it opens at
     /// the newest ([`Core::open_conversation`]). If the message last read can't be read around (it
     /// was deleted, or a selection holds the rows), it opens at the newest instead. A thread opens.
-    /// Opened before the unread counts have arrived (just after sign-in), it reads them first: the
-    /// place to open depends on them, and a newest page short of the first unread would leave the
-    /// divider out of reach (#1246). If they can't be read, it opens at the newest.
+    /// Opened before the unread counts have arrived (just after sign-in), it reads them first, for
+    /// at most [`OPEN_COUNTS_WAIT_MS`]: the place to open depends on them, and a newest page short
+    /// of the first unread would leave the divider out of reach (#1246). Offline, slow or failing,
+    /// it opens at the newest and the divider lands when the counts do, as before.
     pub async fn open_conversation_unread(
         &self,
         conversation: Conversation,
     ) -> Result<(), CoreError> {
         let counts = keys::op(keys::UNREAD);
         let has_services = self.services().is_some();
+        // `Some(ours)`: read the counts first; `ours` says this call set the `fetching` mark.
         let read_counts = self.write(|state, _| {
             let missing = has_services
                 && !matches!(conversation, Conversation::Thread { .. })
                 && state.main_conversation.as_ref() != Some(&conversation)
                 && state.cache.unread_counts(&counts).is_none()
-                && state.me.is_some();
-            if missing {
-                // One on its way already (sign-in asked for it) is answered by whichever lands
-                // first; the other finds its `fetching` mark gone and is dropped.
-                state.fetching.entry(counts.clone()).or_insert(false);
-            }
+                && state.me.is_some()
+                && !matches!(
+                    state.connection,
+                    ConnectionState::Offline | ConnectionState::Suspended
+                );
+            // One on its way already (sign-in asked for it) is answered by whichever lands
+            // first; the other finds its `fetching` mark gone and is dropped.
             missing
+                .then(|| !state.fetching.contains_key(&counts))
+                .inspect(|&ours| {
+                    if ours {
+                        state.fetching.insert(counts.clone(), false);
+                    }
+                })
         });
-        if read_counts {
-            self.fetch_query(counts).await;
+        if let Some(ours) = read_counts {
+            let wait = std::time::Duration::from_millis(OPEN_COUNTS_WAIT_MS);
+            if tokio::time::timeout(wait, self.fetch_query(counts.clone()))
+                .await
+                .is_err()
+                && ours
+            {
+                // The read this call started was dropped: the usual one takes its place, and
+                // the divider follows the counts when they arrive.
+                self.write(|state, _| {
+                    if state.fetching.remove(&counts).is_some() {
+                        state.ensure_query(counts);
+                    }
+                });
+            }
         }
         let anchor = self.read(|state| state.unread_anchor(&conversation));
         if let Some(message_id) = anchor

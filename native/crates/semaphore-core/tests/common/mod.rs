@@ -234,6 +234,8 @@ pub struct FakeBackend {
     pub unread_requests: AtomicU64,
     /// What the unread-counts read fails with, while set.
     pub unread_error: Mutex<Option<BackendError>>,
+    /// The next unread-counts read waits for this.
+    pub unread_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channels: Mutex<Vec<Value>>,
     pub channel_requests: AtomicU64,
     pub presence_requests: AtomicU64,
@@ -518,6 +520,10 @@ impl CommunitiesBackend for FakeBackend {
         &self,
     ) -> BackendResult<Vec<wire::UnreadCountDto>> {
         self.unread_requests.fetch_add(1, Ordering::SeqCst);
+        let gate = self.unread_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         if let Some(error) = self.unread_error.lock().unwrap().clone() {
             return Err(error);
         }

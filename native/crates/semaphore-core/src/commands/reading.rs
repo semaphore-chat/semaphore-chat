@@ -22,6 +22,9 @@ pub const SEEN_BY_NAMES: usize = 15;
 /// How many unread messages make [`Core::open_conversation_unread`] read around the first of
 /// them instead of the newest: half a page around an anchor, so fewer still fit the newest page.
 pub const OPEN_AT_UNREAD_FROM: u32 = 25;
+/// How long [`Core::open_conversation_unread`] waits for unread counts it doesn't hold yet before
+/// opening at the newest anyway: long enough for a normal answer, short of a blank screen.
+pub const OPEN_COUNTS_WAIT_MS: u64 = 1_500;
 
 /// What these commands keep between calls. Forgotten at sign-out.
 #[derive(Debug, Default)]

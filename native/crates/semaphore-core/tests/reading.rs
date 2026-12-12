@@ -1333,6 +1333,87 @@ async fn opened_before_counts_that_fail_it_opens_at_the_newest() {
     assert_eq!(rig.core.unread_marker(channel()), None);
 }
 
+/// A counts read that stalls (a slow or unreachable server) holds the open back for
+/// `OPEN_COUNTS_WAIT_MS` at most: then it opens at the newest, and the divider lands with the counts.
+#[tokio::test(start_paused = true)]
+async fn a_stalled_counts_read_holds_the_open_back_briefly_then_opens_at_the_newest() {
+    let mut rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-10", 49, 0);
+    rig.backend.set_messages(history("m", 60));
+    let (_never, gate) = oneshot::channel();
+    *rig.backend.unread_gate.lock().unwrap() = Some(gate);
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    let started = tokio::time::Instant::now();
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    let waited = started.elapsed().as_millis() as u64;
+    assert!((1_500..1_600).contains(&waited), "waited {waited} ms");
+    assert!(rig.core.at_live_edge(channel()), "opened at the newest");
+
+    // Sign-in's own read goes on and lands: the divider comes then, as before #1246.
+    rig.settle().await;
+    let marker = rig.core.unread_marker(channel()).expect("a divider");
+    assert_eq!(marker.after_message_id, "m-10");
+}
+
+/// The read the open started itself and then gave up on doesn't leave the counts marked as on
+/// their way: the next ask reads them.
+#[tokio::test(start_paused = true)]
+async fn a_counts_read_given_up_on_is_asked_again_later() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-10", 49, 0);
+    rig.backend.set_messages(history("m", 60));
+    *rig.backend.unread_error.lock().unwrap() = Some(semaphore_core::backend::BackendError {
+        status: 503,
+        code: semaphore_wire::enums::ErrorCode::Unknown("UNAVAILABLE".into()),
+        message: "503".into(),
+        retryable: true,
+        retry_after_ms: None,
+    });
+    let mut rig = rig.signed_in().await;
+    *rig.backend.unread_error.lock().unwrap() = None;
+    let (_never, gate) = oneshot::channel();
+    *rig.backend.unread_gate.lock().unwrap() = Some(gate);
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    assert!(rig.core.at_live_edge(channel()));
+
+    let before = rig.backend.unread_requests.load(Ordering::SeqCst);
+    rig.clock.advance(10 * 60 * 1000);
+    rig.core.communities();
+    rig.settle().await;
+    assert!(rig.backend.unread_requests.load(Ordering::SeqCst) > before);
+    assert_eq!(
+        rig.core
+            .unread_marker(channel())
+            .expect("a divider")
+            .after_message_id,
+        "m-10"
+    );
+}
+
+/// Offline, the open doesn't wait on a read that can't go out.
+#[tokio::test(start_paused = true)]
+async fn offline_the_open_does_not_wait_for_the_counts() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-10", 49, 0);
+    rig.backend.set_messages(history("m", 60));
+    let (_never, gate) = oneshot::channel();
+    *rig.backend.unread_gate.lock().unwrap() = Some(gate);
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core
+        .network_changed(semaphore_core::lifecycle::NetworkState::Unavailable);
+    let requests = rig.backend.unread_requests.load(Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    rig.core.open_conversation_unread(channel()).await.ok();
+    assert_eq!(started.elapsed().as_millis(), 0, "no wait offline");
+    assert_eq!(rig.backend.unread_requests.load(Ordering::SeqCst), requests);
+}
+
 #[tokio::test]
 async fn a_message_last_read_that_is_gone_opens_at_the_newest() {
     let mut rig = Rig::new();
