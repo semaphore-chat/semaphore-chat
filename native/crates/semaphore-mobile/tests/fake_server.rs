@@ -1018,3 +1018,105 @@ fn the_mobile_fetcher_reaches_public_addresses_only() {
     assert_eq!(fixture_requests(&server), 0);
     app.host.shutdown();
 }
+
+/// Joining and resetting a password through the exports, signed out, as the Android account
+/// screens drive them: an invite-only server refuses an account without a code (core, before
+/// asking) and with an unknown code (the server), and makes one with a seeded code (signed in after); a reset token planted for that account changes its password
+/// once, and only once.
+#[test]
+fn registers_with_an_invite_and_resets_a_password_through_the_exports() {
+    let server = Server::start();
+    // First: starting the mobile library installs the TLS provider the control client needs.
+    let joining = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    server.control(
+        "public_settings",
+        serde_json::json!({ "registrationMode": "INVITE_ONLY" }),
+    );
+    server.control("seed_invite", serde_json::json!({ "code": "WELCOME1" }));
+    let probe = block_on(joining.core.probe_server(server.url())).expect("probed");
+    assert!(matches!(probe, ProbeOutcome::Ok { .. }), "{probe:?}");
+    let requirements = joining.core.register_requirements();
+    assert!(requirements.can_register && requirements.invite_required);
+    let form = |code: &str| semaphore_core::model::RegisterForm {
+        username: "newcomer".into(),
+        password: "a-long-password".into(),
+        email: Some("newcomer@example.com".into()),
+        invite_code: code.into(),
+    };
+    // Core refuses an empty code itself, in the server's words, without a request.
+    let empty = block_on(joining.core.register(form("")))
+        .expect_err("invite-only needs a code")
+        .to_string();
+    assert_eq!(empty, "No invite found for the provided code.");
+    assert_eq!(server.answered("UserController_register", 404), 0);
+    // A code the server doesn't know reaches it, and it refuses.
+    let unknown = block_on(joining.core.register(form("NOPE")))
+        .expect_err("an unknown code")
+        .to_string();
+    assert_eq!(unknown, "No invite found for the provided code.");
+    assert_eq!(server.answered("UserController_register", 404), 1);
+    block_on(joining.core.register(form("WELCOME1"))).expect("registered");
+    wait_signed_in_and_connected(&joining);
+    joining.host.shutdown();
+
+    // The account just made, whose password the fake server checks ("me" takes any).
+    server.control(
+        "reset_token",
+        serde_json::json!({ "token": "tok-123", "email": "newcomer@example.com" }),
+    );
+    let resetting = launch(&fresh_dir(), Arc::new(MemSecrets::default()));
+    block_on(resetting.core.probe_server(server.url())).expect("probed");
+    block_on(
+        resetting
+            .core
+            .forgot_password("newcomer@example.com".into()),
+    )
+    .expect("mail asked for");
+    let short = block_on(
+        resetting
+            .core
+            .reset_password("tok-123".into(), "short".into()),
+    )
+    .expect_err("too short")
+    .to_string();
+    assert_eq!(short, "Password must be at least 8 characters");
+    let wrong = block_on(
+        resetting
+            .core
+            .reset_password("nope".into(), "brand-new-pw".into()),
+    )
+    .expect_err("an unknown token");
+    assert_eq!(wrong.to_string(), "Invalid or expired reset token");
+    block_on(
+        resetting
+            .core
+            .reset_password("tok-123".into(), "brand-new-pw".into()),
+    )
+    .expect("reset");
+    let reused = block_on(
+        resetting
+            .core
+            .reset_password("tok-123".into(), "another-pw-1".into()),
+    )
+    .expect_err("single use");
+    assert_eq!(reused.to_string(), "Invalid or expired reset token");
+
+    let _ = block_on(resetting.core.sign_in(
+        server.url(),
+        "newcomer".into(),
+        "a-long-password".into(),
+    ));
+    assert!(
+        matches!(resetting.core.session(), SessionState::SignInFailed { .. }),
+        "the old password no longer signs in: {:?}",
+        resetting.core.session()
+    );
+    block_on(
+        resetting
+            .core
+            .sign_in(server.url(), "newcomer".into(), "brand-new-pw".into()),
+    )
+    .expect("signed in with the new password");
+    wait_signed_in_and_connected(&resetting);
+    resetting.host.shutdown();
+}

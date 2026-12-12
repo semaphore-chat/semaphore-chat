@@ -198,8 +198,9 @@ fun ConnectScreen(
 }
 
 /**
- * Sign-in: username and password on the probed server. Registration and password reset are on
- * the web for now ([onOpenWeb]), as desktop does for setup.
+ * Sign-in: username and password on the probed server, with the server's own ways in: "Forgot
+ * your password?" ([onForgot]) and "Create an account" ([onRegister]) when it offers them. Sign
+ * in with the browser will sit beside the Sign in button (#1170).
  */
 @Composable
 fun SignInScreen(
@@ -208,17 +209,11 @@ fun SignInScreen(
     onPasswordChange: (String) -> Unit,
     onSignIn: () -> Unit,
     onChangeServer: () -> Unit,
-    onOpenWeb: (String) -> Unit,
+    onForgot: () -> Unit,
+    onRegister: () -> Unit,
 ) {
     AuthFrame {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-            Text("Sign in", variant = TextVariant.Title, heading = true)
-            Text(
-                state.server.name?.let { "$it · ${hostOf(state.server.url)}" } ?: hostOf(state.server.url),
-                tone = TextTone.Secondary,
-                truncate = true,
-            )
-        }
+        AuthHeading(SignInText.SIGN_IN, state.server)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
         if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_NOTICE, announce = false)
         TextField(
@@ -228,15 +223,20 @@ fun SignInScreen(
             enabled = !state.busy,
             imeAction = ImeAction.Next,
         )
-        TextField(
-            state.password,
-            onPasswordChange,
-            label = SignInText.PASSWORD,
-            type = TextFieldType.Password,
-            enabled = !state.busy,
-            imeAction = ImeAction.Done,
-            onImeAction = { if (!state.busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            TextField(
+                state.password,
+                onPasswordChange,
+                label = SignInText.PASSWORD,
+                type = TextFieldType.Password,
+                enabled = !state.busy,
+                imeAction = ImeAction.Done,
+                onImeAction = { if (!state.busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
+            )
+            if (state.server.passwordReset) {
+                Button(SignInText.FORGOT, onClick = onForgot, variant = ButtonVariant.Text, enabled = !state.busy)
+            }
+        }
         state.error?.let { Alert(AlertSeverity.Danger, it) }
         Button(
             label = SignInText.SIGN_IN,
@@ -248,17 +248,291 @@ fun SignInScreen(
             enabled = state.username.isNotBlank() && state.password.isNotEmpty(),
         )
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-            if (state.server.passwordReset) {
-                Button(SignInText.FORGOT, onClick = { onOpenWeb(state.server.url) }, variant = ButtonVariant.Text)
-            }
             if (state.server.canRegister) {
-                Button(SignInText.REGISTER, onClick = { onOpenWeb(state.server.url) }, variant = ButtonVariant.Text)
+                Button(SignInText.REGISTER, onClick = onRegister, variant = ButtonVariant.Text, enabled = !state.busy)
             }
             Button(SignInText.CHANGE_SERVER, onClick = onChangeServer, variant = ButtonVariant.Text, enabled = !state.busy)
         }
-        if (state.server.passwordReset || state.server.canRegister) {
-            Text("Accounts and password resets open in your web browser.", variant = TextVariant.Meta, tone = TextTone.Dim)
+    }
+}
+
+/** A signed-out screen's title, and the server it is about under it. */
+@Composable
+private fun AuthHeading(title: String, server: ServerSummary?) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        Text(title, variant = TextVariant.Title, heading = true)
+        if (server != null) {
+            Text(
+                server.name?.let { "$it · ${hostOf(server.url)}" } ?: hostOf(server.url),
+                tone = TextTone.Secondary,
+                truncate = true,
+            )
         }
+    }
+}
+
+/** Create an account's texts, as desktop's register screen words them; shared with the tests. */
+object RegisterText {
+    const val TITLE = "Create an account"
+    const val USERNAME = "Username"
+    const val USERNAME_HELP = "Letters, numbers, _ and -"
+    const val EMAIL = "Email"
+    const val EMAIL_HELP = "Optional: for resetting your password"
+    const val PASSWORD = "Password"
+    const val PASSWORD_HELP = "Must be at least 8 characters"
+    const val CODE_OPTIONAL = "Invite code (optional)"
+    const val CODE_OPTIONAL_HELP = "Optional: ask someone on this server for an invite code"
+    const val CODE = "Invite code"
+    const val CODE_REQUIRED_HELP = "This server is invite-only: enter the code you were given"
+    const val SUBMIT = "Register"
+    const val FAILED = "Registration failed. Please try again."
+    const val CLOSED_TITLE = "Registration is closed"
+    const val CLOSED = "Registration is closed on this server. Ask an administrator for an account."
+    const val BACK = "Back to sign in"
+}
+
+/**
+ * Create an account on the probed server: username, an optional email, a password and the invite
+ * code (required on an invite-only server). The field errors are core's, in the server's words.
+ * A closed server says so and goes back ([onBack]).
+ */
+@Composable
+fun RegisterScreen(
+    state: RegisterState,
+    onUsernameChange: (String) -> Unit,
+    onEmailChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onInviteCodeChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onBack: () -> Unit,
+) {
+    AuthFrame {
+        if (state.registration == Registration.Closed) {
+            AuthHeading(RegisterText.CLOSED_TITLE, state.server)
+            Alert(AlertSeverity.Info, RegisterText.CLOSED, announce = false)
+            Button(RegisterText.BACK, onClick = onBack, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
+            return@AuthFrame
+        }
+        AuthHeading(RegisterText.TITLE, state.server)
+        if (state.server.insecure) Alert(AlertSeverity.Warning, INSECURE_NOTICE, announce = false)
+        state.error?.let { Alert(AlertSeverity.Danger, it) }
+        val errors = state.fieldErrors
+        TextField(
+            state.username,
+            onUsernameChange,
+            label = RegisterText.USERNAME,
+            helper = RegisterText.USERNAME_HELP,
+            error = errors[RegisterField.Username],
+            required = true,
+            enabled = !state.busy,
+            imeAction = ImeAction.Next,
+        )
+        TextField(
+            state.email,
+            onEmailChange,
+            label = RegisterText.EMAIL,
+            helper = RegisterText.EMAIL_HELP,
+            error = errors[RegisterField.Email],
+            type = TextFieldType.Email,
+            enabled = !state.busy,
+            imeAction = ImeAction.Next,
+        )
+        TextField(
+            state.password,
+            onPasswordChange,
+            label = RegisterText.PASSWORD,
+            helper = RegisterText.PASSWORD_HELP,
+            error = errors[RegisterField.Password],
+            type = TextFieldType.Password,
+            required = true,
+            enabled = !state.busy,
+            imeAction = ImeAction.Next,
+        )
+        val required = state.registration == Registration.InviteOnly
+        TextField(
+            state.inviteCode,
+            onInviteCodeChange,
+            label = if (required) RegisterText.CODE else RegisterText.CODE_OPTIONAL,
+            helper = if (required) RegisterText.CODE_REQUIRED_HELP else RegisterText.CODE_OPTIONAL_HELP,
+            error = errors[RegisterField.InviteCode],
+            required = required,
+            enabled = !state.busy,
+            imeAction = ImeAction.Done,
+            onImeAction = { if (!state.busy) onSubmit() },
+        )
+        Button(
+            label = RegisterText.SUBMIT,
+            onClick = onSubmit,
+            variant = ButtonVariant.Primary,
+            size = ButtonSize.Lg,
+            fullWidth = true,
+            loading = state.busy,
+            enabled = !state.busy,
+        )
+        Row { Button(RegisterText.BACK, onClick = onBack, variant = ButtonVariant.Text, enabled = !state.busy) }
+    }
+}
+
+/** Forgot password's texts, as desktop's forgot screen words them; shared with the tests. */
+object ForgotText {
+    const val TITLE = "Forgot your password?"
+    const val SENT_TITLE = "Check your email"
+    const val INTRO = "Enter your account email and we'll send you a link to reset your password."
+    const val EMAIL = "Email"
+    const val SEND = "Send reset link"
+    const val SENT = "If an account with that email exists, we've sent a reset link."
+    const val FAILED = "Something went wrong. Please try again."
+    const val HAVE_LINK = "Already have a reset link?"
+    const val PASTE = "Have a reset link? Paste it here to finish in the app."
+    const val LINK = "Reset link or token"
+    const val CONTINUE = "Continue"
+    const val NOT_A_LINK = "That doesn't look like a reset link."
+    const val NO_SERVER = "Couldn't tell which server this app uses, so the link can't be checked."
+    const val BACK = "Back to sign in"
+}
+
+/**
+ * Forgot password: the account's email and "Send reset link" ([onSend]), then "check your email".
+ * The mail's link opens on the web; pasted here ([onOpenLink]), the app finishes the reset itself.
+ * The paste step shows after sending, or at once from "Already have a reset link?" ([onHaveLink]).
+ */
+@Composable
+fun ForgotPasswordScreen(
+    state: ForgotState,
+    onEmailChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onHaveLink: () -> Unit,
+    onResetLinkChange: (String) -> Unit,
+    onOpenLink: () -> Unit,
+    onBack: () -> Unit,
+) {
+    AuthFrame {
+        AuthHeading(if (state.sent) ForgotText.SENT_TITLE else ForgotText.TITLE, state.server)
+        if (state.sent) {
+            Alert(AlertSeverity.Success, ForgotText.SENT)
+        } else {
+            Text(ForgotText.INTRO, tone = TextTone.Secondary)
+            state.error?.let { Alert(AlertSeverity.Danger, it) }
+            TextField(
+                state.email,
+                onEmailChange,
+                label = ForgotText.EMAIL,
+                type = TextFieldType.Email,
+                enabled = !state.busy,
+                imeAction = ImeAction.Done,
+                onImeAction = { if (!state.busy && state.email.isNotBlank()) onSend() },
+            )
+            Button(
+                label = ForgotText.SEND,
+                onClick = onSend,
+                variant = ButtonVariant.Primary,
+                size = ButtonSize.Lg,
+                fullWidth = true,
+                loading = state.busy,
+                enabled = !state.busy && state.email.isNotBlank(),
+            )
+        }
+        if (state.sent || state.pasting) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Text(ForgotText.PASTE, tone = TextTone.Secondary)
+                TextField(
+                    state.resetLink,
+                    onResetLinkChange,
+                    label = ForgotText.LINK,
+                    error = state.linkError,
+                    type = TextFieldType.Url,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (state.resetLink.isNotBlank()) onOpenLink() },
+                )
+                Button(
+                    label = ForgotText.CONTINUE,
+                    onClick = onOpenLink,
+                    variant = if (state.sent) ButtonVariant.Primary else ButtonVariant.Soft,
+                    size = ButtonSize.Lg,
+                    fullWidth = true,
+                    enabled = state.resetLink.isNotBlank(),
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            if (!state.sent && !state.pasting) {
+                Button(ForgotText.HAVE_LINK, onClick = onHaveLink, variant = ButtonVariant.Text, enabled = !state.busy)
+            }
+            Button(ForgotText.BACK, onClick = onBack, variant = ButtonVariant.Text)
+        }
+    }
+}
+
+/** Reset password's texts, as desktop's reset screen words them; shared with the tests. */
+object ResetText {
+    const val TITLE = "Reset password"
+    const val DONE_TITLE = "Password changed"
+    const val PASSWORD = "New password"
+    const val PASSWORD_HELP = "Must be at least 8 characters"
+    const val CONFIRM = "Confirm new password"
+    const val SUBMIT = "Reset password"
+    const val FAILED = "Failed to reset password. Please try again."
+    const val REQUEST_NEW = "Request a new link"
+    const val DONE = "You can now sign in with your new password."
+    const val SIGN_IN = "Sign in"
+    const val BACK = "Back to sign in"
+}
+
+/**
+ * Reset password: the new password twice for the pasted token ([onSubmit]), then "Password
+ * changed" and back to sign-in ([onSignIn]). A refused token offers a new link ([onRequestNew]).
+ */
+@Composable
+fun ResetPasswordScreen(
+    state: ResetState,
+    onPasswordChange: (String) -> Unit,
+    onConfirmChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onRequestNew: () -> Unit,
+    onSignIn: () -> Unit,
+) {
+    AuthFrame {
+        if (state.done) {
+            AuthHeading(ResetText.DONE_TITLE, state.server)
+            Alert(AlertSeverity.Success, ResetText.DONE)
+            Button(ResetText.SIGN_IN, onClick = onSignIn, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
+            return@AuthFrame
+        }
+        AuthHeading(ResetText.TITLE, null)
+        Text(state.target, tone = TextTone.Secondary)
+        state.error?.let {
+            Alert(AlertSeverity.Danger, it, action = AlertAction(ResetText.REQUEST_NEW, onRequestNew))
+        }
+        TextField(
+            state.password,
+            onPasswordChange,
+            label = ResetText.PASSWORD,
+            helper = ResetText.PASSWORD_HELP,
+            error = state.passwordError,
+            type = TextFieldType.Password,
+            enabled = !state.busy,
+            imeAction = ImeAction.Next,
+        )
+        TextField(
+            state.confirm,
+            onConfirmChange,
+            label = ResetText.CONFIRM,
+            error = state.confirmError,
+            type = TextFieldType.Password,
+            enabled = !state.busy,
+            imeAction = ImeAction.Done,
+            onImeAction = { if (state.canSubmit && !state.busy) onSubmit() },
+        )
+        Button(
+            label = ResetText.SUBMIT,
+            onClick = onSubmit,
+            variant = ButtonVariant.Primary,
+            size = ButtonSize.Lg,
+            fullWidth = true,
+            loading = state.busy,
+            enabled = state.canSubmit && !state.busy,
+        )
+        Row { Button(ResetText.BACK, onClick = onSignIn, variant = ButtonVariant.Text, enabled = !state.busy) }
     }
 }
 
