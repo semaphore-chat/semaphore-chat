@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.LocalContentColor
@@ -42,7 +44,13 @@ import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.chat.EmojiCell
+import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiImage
+import app.semaphorechat.android.kit.chat.recentEmojiCells
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.IconButtonVariant
 
@@ -65,8 +73,18 @@ internal fun MessageActionsSheet(
     onMoreReactions: ((messageKey: Long) -> Unit)? = null,
     /** "Reply in thread"; null inside a thread, where nothing opens another. */
     onReplyInThread: ((ChatMessage) -> Unit)? = null,
+    /** The picker's data: the reader's recent emoji lead the quick reactions. */
+    emoji: EmojiData? = null,
 ) {
     val open = message != null && model != null
+    // The order is known at once from the recent list; the spoken names come from the catalogue,
+    // read off the main thread while the sheet slides in.
+    val recentTokens = remember(emoji, open) { emoji?.recent?.value.orEmpty() }
+    val quick by produceState(quickReactions(recentTokens.map { EmojiCell.Unicode(it, it) }), emoji, recentTokens) {
+        if (emoji == null || recentTokens.isEmpty()) return@produceState
+        val cells = withContext(Dispatchers.Default) { runCatching { recentEmojiCells(recentTokens, emoji.search("")) }.getOrNull() }
+        if (cells != null) withContext(UiDispatcher) { value = quickReactions(cells) }
+    }
     // Back in the question goes back to the actions, not out of the sheet.
     val close = if (confirming) ({ onConfirmingChange(false) }) else onClose
     // When the question appeared: its Delete ignores a tap until the double-tap window has passed,
@@ -93,7 +111,7 @@ internal fun MessageActionsSheet(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
         ) {
             if (model.canReact && id != null) {
-                QuickReactions(message, QUICK_REACTIONS, onMoreReactions?.let { more -> { onClose(); more(message.key) } }) { emoji ->
+                QuickReactions(message, quick, onMoreReactions?.let { more -> { onClose(); more(message.key) } }) { emoji ->
                     onClose()
                     actions.onReact(id, emoji)
                 }

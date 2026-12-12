@@ -73,7 +73,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Threads: screen, replies, composer, follow | done | `screens/ThreadScreen.kt:83`, `app/ConversationStore.kt:525` | |
 | Messaging | Reactions: toggle, add any, who reacted | done | `app/ConversationStore.kt:675`, `screens/MessageActionSheets.kt:208` | |
 | Messaging | Emoji picker (unicode and custom, search) | done | `kit/kit/chat/EmojiPicker.kt:222` | |
-| Messaging | Recently used emoji | missing | `kit/kit/chat/EmojiPicker.kt:137` | #1164 |
+| Messaging | Recently used emoji (picker section, quick reactions) | done | `app/RecentEmoji.kt`, `kit/kit/chat/EmojiPicker.kt` | #1164 |
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
 | Messaging | GIF picker | missing (FFI `gifs` unused) | `screens/ChatScreen.kt:419` | #1060 |
 | Messaging | Edit message | done | `app/Composer.kt:740` | |
@@ -90,7 +90,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
 | Messaging | Inline audio player | missing: file card | `screens/ChatScreen.kt:912` | #1176 |
 | Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
-| Messaging | Custom emoji in message text | partial: drawn as `:name:` | `kit/kit/chat/MessageText.kt:68`, `:110` | #1175 |
+| Messaging | Custom emoji in message text | done (reply quotes are core's plain text: `:name:`) | `kit/kit/chat/MessageText.kt` | #1175 |
 | Messaging | Webhook messages | done | `app/ConversationStore.kt:166` | |
 | Messaging | Typing: send and show | done | `app/Composer.kt:423`, `screens/ChatScreen.kt:354` | |
 | Messaging | Typing stops after 5 s idle | partial | `app/Composer.kt:423` | #1162 |

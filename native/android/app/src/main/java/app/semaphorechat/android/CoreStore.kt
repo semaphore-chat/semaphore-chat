@@ -106,6 +106,8 @@ class CoreStore(
     private val onPlaySound: (Boolean) -> Unit = {},
     /** After each burst's re-read: the Privacy setting's gate follows core's appearance ([RemoteContent.refresh]). */
     private val onRefreshed: () -> Unit = {},
+    /** The reader's recent emoji, given to every conversation's picker. */
+    private val recentEmoji: RecentEmoji? = null,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -254,7 +256,7 @@ class CoreStore(
         channelId: String? = null,
     ): ConversationStore = synchronized(conversations) {
         conversations.getOrPut(conversation) {
-            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector)
+            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector, recentEmoji = recentEmoji)
         }
     }
 

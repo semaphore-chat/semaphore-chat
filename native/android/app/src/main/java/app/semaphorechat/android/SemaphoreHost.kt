@@ -30,6 +30,7 @@ import app.semaphorechat.android.voice.MediaEngineCore
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.MobileHost
@@ -347,8 +348,10 @@ object SemaphoreHost {
         )
         // Cleared when a session really ends, not on the signed-out read a cold start makes.
         val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
+        val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
         val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
-            onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh) {
+            onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
+        ) {
             remoteContent.sessionEnded()
             pictures.clear()
             images.clear()

@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.chat.EmojiCell
 import app.semaphorechat.android.kit.chat.ChatPiece
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,5 +143,22 @@ class MessageActionsTest {
             QUICK_REACTIONS.map { it.name },
         )
         assertEquals(listOf("👍", "❤️", "😂", "😮", "😢", "🎉"), QUICK_REACTIONS.map { it.emoji })
+    }
+
+    @Test
+    fun recentEmojiLeadTheQuickReactionsAndTheDefaultsFillTheRow() {
+        assertEquals("no picks: the defaults", QUICK_REACTIONS, quickReactions(emptyList()))
+        val row = quickReactions(
+            listOf(
+                EmojiCell.Unicode("🔥", "fire"),
+                EmojiCell.Custom("e1", "party_parrot", "emoji-1"),
+                EmojiCell.Unicode("😂", "face with tears of joy"),
+            ),
+        )
+        // The custom emoji stays in the picker; a recent default isn't repeated; six in all.
+        assertEquals(listOf("🔥", "😂", "👍", "❤️", "😮", "😢"), row.map { it.emoji })
+        assertEquals("fire", row.first().name)
+        val many = quickReactions((0 until 10).map { EmojiCell.Unicode("e$it", "e$it") })
+        assertEquals((0 until 6).map { "e$it" }, many.map { it.emoji })
     }
 }
