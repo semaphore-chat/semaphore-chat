@@ -28,7 +28,7 @@ use semaphore_design::LoungeIcon;
 pub enum InvitesEvent {
     /// "Create Invite": `Core::create_invite(community, draft)`.
     Create(InviteDraft),
-    /// Confirmed: `Core::delete_invite(code)`.
+    /// Confirmed: `Core::delete_invite(community_id, code)`.
     Delete { code: String },
     /// The list failed to load and the user asked again: `Core::retry_failed`.
     Retry,
@@ -194,6 +194,10 @@ impl InvitesTab {
             "Created: {}",
             date_label(&self.time, invite.created_at_ms)
         ));
+        details.push(format!(
+            "By {}",
+            invite.created_by.as_deref().unwrap_or("Deleted user")
+        ));
         settings_row(
             SharedString::from(format!("invite-{code}")),
             format!("Invite {code}"),
@@ -242,7 +246,7 @@ impl InvitesTab {
             format!("invite-delete-{code}"),
             LoungeIcon::Trash2,
             format!("Delete invite {code}"),
-            (!self.caps.delete_invite).then(|| needs("Delete invites")),
+            (!(invite.mine || self.caps.delete_invite)).then(|| needs("Delete invites")),
             deleting,
             Some(IconButtonVariant::Danger),
             cx.listener(move |tab, _, _, cx| {

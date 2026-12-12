@@ -881,13 +881,14 @@ impl Core {
         )
     }
 
-    /// My invites that include this community, newest first (`ViewKey::Invites`; the server lists
-    /// all of mine, the web shows them all). Making one needs instance CREATE_INSTANCE_INVITE and
-    /// community CREATE_INVITE.
+    /// The community's invites this user may see, newest first (`ViewKey::Invites`): the server
+    /// lists those naming only communities they may invite to (#685). Listing and making one
+    /// need community CREATE_INVITE (`CommunityCaps::create_invite`).
     pub fn community_invites(&self, community_id: String) -> InvitesView {
         self.write(|state, now| {
-            let key = keys::op(k::INVITES);
+            let key = keys::scoped(k::INVITES, &community_id);
             state.w5a_ensure(&key, now, true);
+            let me = state.me.clone();
             InvitesView {
                 state: state.query_load_state(&key),
                 invites: state
@@ -895,29 +896,23 @@ impl Core {
                     .map(|invites| {
                         invites
                             .iter()
-                            .filter(|invite| {
-                                invite
-                                    .default_communities
-                                    .iter()
-                                    .any(|community| community.community_id == community_id)
-                            })
-                            .map(|invite| InviteRow {
-                                code: invite.code.clone(),
-                                uses: invite.uses.clamp(0, i64::from(u32::MAX)) as u32,
-                                max_uses: invite
-                                    .max_uses
-                                    .map(|max| max.clamp(0, i64::from(u32::MAX)) as u32),
-                                valid_until_ms: invite.valid_until.map(|at| at.as_millisecond()),
-                                disabled: invite.disabled,
-                                created_at_ms: invite.created_at.as_millisecond(),
-                            })
+                            .map(|invite| invite_row(invite, me.as_ref()))
                             .collect()
                     })
                     .unwrap_or_default(),
-                op: state.w5a_op(&ViewKey::Invites),
+                op: state.w5a_op(&ViewKey::Invites {
+                    community_id: community_id.clone(),
+                }),
                 community_id,
             }
         })
+    }
+
+    /// The link to share for the invite `code` on this server
+    /// ([`crate::community_forms::invite_link`]); `None` before a server is chosen.
+    pub fn invite_link(&self, code: String) -> Option<String> {
+        let server = self.read(|state| state.reading.server_url.clone())?;
+        Some(crate::community_forms::invite_link(&server, &code))
     }
 
     /// Makes an invite to this community; returns its code.
@@ -926,7 +921,13 @@ impl Core {
         community_id: String,
         draft: InviteDraft,
     ) -> Result<String, CoreError> {
-        let view = OpKey::new(ViewKey::Invites, AdminActionKind::CreateInvite, None);
+        let view = OpKey::new(
+            ViewKey::Invites {
+                community_id: community_id.clone(),
+            },
+            AdminActionKind::CreateInvite,
+            None,
+        );
         let community = match uuid(&community_id, "the community") {
             Ok(community) => community,
             Err(error) => return self.w5a_refuse(&view, error),
@@ -947,13 +948,14 @@ impl Core {
         };
         let (services, epoch, change) = self.w5a_begin(&view, "creating an invite")?;
         let result = services.backend.invite_controller_create_invite(body).await;
+        let key = keys::scoped(k::INVITES, &community_id);
         self.w5a_settle(
             epoch,
             &view,
             change,
             result,
             |state, _, invite| {
-                state.w5a_invites_edit(&keys::op(k::INVITES), |invites| {
+                state.w5a_invites_edit(&key, |invites| {
                     if !invites.iter().any(|known| known.code == invite.code) {
                         invites.insert(0, invite.clone());
                     }
@@ -964,15 +966,19 @@ impl Core {
         .map(|invite| invite.code)
     }
 
-    /// Deletes one of my invites: gone at once, back if the server refuses.
-    pub async fn delete_invite(&self, code: String) -> Result<(), CoreError> {
+    /// Deletes an invite from this community's list: gone at once, back if the server refuses.
+    /// The server lets its creator, community DELETE_INVITE (in every community it names) or
+    /// instance DELETE_INSTANCE_INVITE delete it.
+    pub async fn delete_invite(&self, community_id: String, code: String) -> Result<(), CoreError> {
         let view = OpKey::new(
-            ViewKey::Invites,
+            ViewKey::Invites {
+                community_id: community_id.clone(),
+            },
             AdminActionKind::DeleteInvite,
             Some(code.clone()),
         );
         let (services, epoch, change) = self.w5a_begin(&view, "deleting an invite")?;
-        let key = keys::op(k::INVITES);
+        let key = keys::scoped(k::INVITES, &community_id);
         let removed = self.write(|state, _| {
             state
                 .w5a_invites_edit(&key, |invites| {
@@ -1002,6 +1008,39 @@ impl Core {
                 });
             },
         )
+    }
+}
+
+/// A user's name as an invite row shows it: their display name, else their username.
+fn shown_name(display_name: Option<&str>, username: &str) -> String {
+    display_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(username)
+        .to_owned()
+}
+
+/// An invite as its row shows it. `createInvite` answers without `createdBy`, so one of this
+/// user's own (`me`) is named from their account.
+fn invite_row(invite: &wire::InviteResponseDto, me: Option<&UserView>) -> InviteRow {
+    let mine = me.is_some_and(|me| invite.created_by_id.as_deref() == Some(me.id.as_str()));
+    InviteRow {
+        code: invite.code.clone(),
+        uses: invite.uses.clamp(0, i64::from(u32::MAX)) as u32,
+        max_uses: invite
+            .max_uses
+            .map(|max| max.clamp(0, i64::from(u32::MAX)) as u32),
+        valid_until_ms: invite.valid_until.map(|at| at.as_millisecond()),
+        disabled: invite.disabled,
+        created_at_ms: invite.created_at.as_millisecond(),
+        created_by: match (&invite.created_by, me) {
+            (Some(creator), _) => Some(shown_name(
+                creator.display_name.as_deref(),
+                &creator.username,
+            )),
+            (None, Some(me)) if mine => Some(shown_name(me.display_name.as_deref(), &me.username)),
+            (None, _) => None,
+        },
+        mine,
     }
 }
 

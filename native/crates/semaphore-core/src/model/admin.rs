@@ -284,7 +284,7 @@ pub struct CreatedWebhook {
     pub url: String,
 }
 
-/// An invite of mine that lets people join this community.
+/// An invite that lets people join this community.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InviteRow {
     pub code: String,
@@ -293,10 +293,17 @@ pub struct InviteRow {
     pub valid_until_ms: Option<i64>,
     pub disabled: bool,
     pub created_at_ms: i64,
+    /// Who made it: their display name, else their username. `None` when the account is gone
+    /// (the web's "Deleted user").
+    pub created_by: Option<String>,
+    /// This user made it, so they may delete it whatever their roles (`deleteInvite`). Otherwise
+    /// deleting it needs `CommunityCaps::delete_invite`.
+    pub mine: bool,
 }
 
-/// `Core::community_invites`: my invites that include this community (the server lists all of
-/// mine; the web shows them all). `ViewKey::Invites` says when to read again.
+/// `Core::community_invites`: the community's invites this user may see, newest first: those
+/// naming only communities they may invite to (`GET /invite?communityId=`, #685).
+/// `ViewKey::Invites { community_id }` says when to read again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InvitesView {
     pub state: LoadState,

@@ -454,14 +454,28 @@ async fn an_invite_is_made_for_this_community_and_deleted() {
         (view.invites[0].code.as_str(), view.invites[0].max_uses),
         (code.as_str(), Some(2))
     );
-    assert!(
-        client
-            .core
-            .community_invites(id("c-lumen"))
-            .invites
-            .is_empty()
-    );
-    client.core.delete_invite(code).await.unwrap();
+    assert!(view.invites[0].mine);
+    // Another session reads it from `GET /invite?communityId=`, its maker named.
+    let other = signed_in(&server).await;
+    loaded("the invites there", || {
+        other.core.community_invites(couch.clone()).state == LoadState::Ready
+    })
+    .await;
+    let there = other.core.community_invites(couch.clone());
+    assert_eq!(there.invites.len(), 1);
+    assert!(there.invites[0].mine);
+    assert!(there.invites[0].created_by.is_some());
+    let lumen = id("c-lumen");
+    loaded("lumen's invites", || {
+        client.core.community_invites(lumen.clone()).state == LoadState::Ready
+    })
+    .await;
+    assert!(client.core.community_invites(lumen).invites.is_empty());
+    client
+        .core
+        .delete_invite(couch.clone(), code)
+        .await
+        .unwrap();
     assert!(client.core.community_invites(couch).invites.is_empty());
 }
 

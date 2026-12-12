@@ -13,7 +13,7 @@ use crate::admin::{self, AliasGroup};
 use crate::{Inner, lock};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,6 +24,7 @@ use semaphore_wire::types::{
     InviteResponseDto, MembershipResponseDto, SoundboardSoundDto, WebhookDto,
 };
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(super) fn routes() -> Router<Arc<Inner>> {
@@ -1404,24 +1405,54 @@ async fn delete_webhook(
 
 // ----- invites --------------------------------------------------------------------------------
 
-async fn list_invites(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
+/// `getInvites`. With `communityId` (#685): the community's invites naming only communities this
+/// user may invite to, refused without CREATE_INVITE there. Without: my own, behind
+/// READ_INSTANCE_INVITE. Each names its creator.
+async fn list_invites(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     let user = me(&inner, &headers);
-    tri!(allows_instance(&inner, &user, "READ_INSTANCE_INVITE"));
-    let creator = inner.user_entity(&user);
-    let mut invites: Vec<InviteResponseDto> = lock(&inner.admin)
+    let community = query.get("communityId").cloned();
+    match &community {
+        Some(community) => {
+            if !may_invite_to(&inner, &user, std::slice::from_ref(community)) {
+                return forbidden(
+                    &inner,
+                    "You don't have permission to view this community's invites",
+                );
+            }
+        }
+        None => tri!(allows_instance(&inner, &user, "READ_INSTANCE_INVITE")),
+    }
+    let listed: Vec<InviteResponseDto> = lock(&inner.admin)
         .invites
         .iter()
-        .filter(|invite| invite.created_by_id.as_deref() == Some(user.as_str()))
+        .filter(|invite| match &community {
+            None => invite.created_by_id.as_deref() == Some(user.as_str()),
+            Some(community) => invite
+                .default_communities
+                .iter()
+                .any(|named| &named.community_id == community),
+        })
         .cloned()
+        .collect();
+    let mut invites: Vec<InviteResponseDto> = listed
+        .into_iter()
+        .filter(|invite| {
+            community.is_none() || may_invite_to(&inner, &user, &invite_communities(invite))
+        })
         .map(|mut invite| {
-            invite.created_by =
-                creator
-                    .as_ref()
-                    .map(|creator| semaphore_wire::types::InviteCreatorDto {
-                        display_name: creator.display_name.clone(),
-                        id: creator.id.clone(),
-                        username: creator.username.clone(),
-                    });
+            invite.created_by = invite
+                .created_by_id
+                .as_deref()
+                .and_then(|id| inner.user_entity(id))
+                .map(|creator| semaphore_wire::types::InviteCreatorDto {
+                    display_name: creator.display_name.clone(),
+                    id: creator.id.clone(),
+                    username: creator.username.clone(),
+                });
             invite
         })
         .collect();
@@ -1429,15 +1460,31 @@ async fn list_invites(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Re
     ok(invites)
 }
 
-/// `createInvite`: instance CREATE_INSTANCE_INVITE (the guard), then community CREATE_INVITE for
-/// each community it names. The invite also works for registration (W3's store).
+fn invite_communities(invite: &InviteResponseDto) -> Vec<String> {
+    invite
+        .default_communities
+        .iter()
+        .map(|named| named.community_id.clone())
+        .collect()
+}
+
+/// `firstCommunityNotInvitableTo` finds none: the instance owner (the fake's full instance
+/// authority), or CREATE_INVITE in each community.
+fn may_invite_to(inner: &Inner, user: &str, communities: &[String]) -> bool {
+    crate::rbac::is_owner(inner, user)
+        || communities
+            .iter()
+            .all(|community| crate::rbac::allows(inner, user, community, "CREATE_INVITE"))
+}
+
+/// `createInvite` (#685): CREATE_INVITE in every community it names, or full instance authority.
+/// The invite also works for registration (W3's store).
 async fn create_invite(
     State(inner): State<Arc<Inner>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let user = me(&inner, &headers);
-    tri!(allows_instance(&inner, &user, "CREATE_INSTANCE_INVITE"));
     let create: semaphore_wire::types::CreateInviteDto = tri!(typed(&body));
     let communities: Vec<String> = create
         .community_ids
@@ -1445,7 +1492,7 @@ async fn create_invite(
         .map(ToString::to_string)
         .collect();
     for community in &communities {
-        if !crate::rbac::allows(&inner, &user, community, "CREATE_INVITE") {
+        if !may_invite_to(&inner, &user, std::slice::from_ref(community)) {
             return forbidden(
                 &inner,
                 format!("You don't have permission to invite to community {community}"),
@@ -1501,18 +1548,29 @@ async fn delete_invite(
     Path(code): Path<String>,
 ) -> Response {
     let user = me(&inner, &headers);
-    tri!(allows_instance(&inner, &user, "DELETE_INSTANCE_INVITE"));
-    {
-        let mut admin = lock(&inner.admin);
-        let Some(index) = admin.invites.iter().position(|invite| invite.code == code) else {
-            return not_found(&inner, "Invite not found");
-        };
-        // Only the creator, whatever the role (the comment says admins bypass; they don't).
-        if admin.invites[index].created_by_id.as_deref() != Some(user.as_str()) {
-            return forbidden(&inner, "Unauthorized to delete this invite");
-        }
-        admin.invites.remove(index);
+    // Read it, then check without the admin lock held (never held with `rbac` or `data`).
+    let found = lock(&inner.admin)
+        .invites
+        .iter()
+        .find(|invite| invite.code == code)
+        .map(|invite| (invite.created_by_id.clone(), invite_communities(invite)));
+    let Some((creator, communities)) = found else {
+        return not_found(&inner, "Invite not found");
+    };
+    // `deleteInvite` (#685): the creator, the instance's DELETE_INSTANCE_INVITE (the owner,
+    // here), or DELETE_INVITE in every community it names.
+    let allowed = creator.as_deref() == Some(user.as_str())
+        || crate::rbac::is_owner(&inner, &user)
+        || (!communities.is_empty()
+            && communities
+                .iter()
+                .all(|community| crate::rbac::allows(&inner, &user, community, "DELETE_INVITE")));
+    if !allowed {
+        return forbidden(&inner, "You don't have permission to delete this invite");
     }
+    lock(&inner.admin)
+        .invites
+        .retain(|invite| invite.code != code);
     lock(&inner.accounts)
         .invites
         .retain(|invite| invite.code != code);

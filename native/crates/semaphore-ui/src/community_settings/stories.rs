@@ -479,6 +479,9 @@ fn invite(
         valid_until_ms: until,
         disabled,
         created_at_ms: NOW_MS - 3 * DAY,
+        // One whose maker's account is gone, as the web shows it: "Deleted user".
+        created_by: (code != "oldLink").then(|| "Ada Moreno".into()),
+        mine: code == "aB3x9Q",
     }
 }
 

@@ -326,7 +326,7 @@ pub fn uses_label(invite: &InviteRow) -> String {
 
 /// The web's `getInviteUrl`: the server, then its hash route.
 pub fn invite_url(base: &str, code: &str) -> String {
-    format!("{}/#/join/{code}", base.trim().trim_end_matches('/'))
+    semaphore_core::community_forms::invite_link(base, code)
 }
 
 /// "Nov 1, 2026", in `time`'s zone (the user's, unless a story fixes one).

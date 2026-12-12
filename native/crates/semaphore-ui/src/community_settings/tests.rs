@@ -367,6 +367,8 @@ fn invite(uses: u32, max: Option<u32>, until: Option<i64>, disabled: bool) -> In
         valid_until_ms: until,
         disabled,
         created_at_ms: 0,
+        created_by: None,
+        mine: false,
     }
 }
 

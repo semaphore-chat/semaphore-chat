@@ -12,9 +12,11 @@
 //! - Moderating a member needs a role strictly outranking theirs (lower position ranks higher; no
 //!   role ranks below everyone). The member's roles come from `roles/user/{id}/community/{id}`,
 //!   one read per member asked about. The server doesn't expose this (#663).
-//! - Creating an invite needs community CREATE_INVITE and instance CREATE_INSTANCE_INVITE;
-//!   deleting one, instance DELETE_INSTANCE_INVITE (the server checks nothing else). Those flags
-//!   also change with `ViewKey::InstancePermissions`.
+//! - Creating an invite, and listing the community's, needs community CREATE_INVITE (the instance
+//!   owner passes; `InviteService.firstCommunityNotInvitableTo`, #685). Deleting someone else's
+//!   needs community DELETE_INVITE or instance DELETE_INSTANCE_INVITE (`deleteInvite`); the
+//!   creator may always delete their own (`InviteRow::mine`). The instance flag also changes with
+//!   `ViewKey::InstancePermissions`.
 
 use std::collections::BTreeSet;
 
@@ -180,9 +182,9 @@ impl State {
             create_sound: has("CREATE_SOUNDBOARD_SOUND"),
             delete_sound: has("DELETE_SOUNDBOARD_SOUND"),
             manage_webhooks: has("MANAGE_WEBHOOKS"),
-            create_invite: has("CREATE_INVITE")
-                && self.w5b_instance_has(RbacAction::CreateInstanceInvite),
-            delete_invite: self.w5b_instance_has(RbacAction::DeleteInstanceInvite),
+            create_invite: has("CREATE_INVITE"),
+            delete_invite: has("DELETE_INVITE")
+                || self.w5b_instance_has(RbacAction::DeleteInstanceInvite),
             ban: has("BAN_USER"),
             unban: has("UNBAN_USER"),
             kick: has("KICK_USER"),

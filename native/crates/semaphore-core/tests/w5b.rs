@@ -170,7 +170,8 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
     assert_eq!(state, LoadState::Ready);
     assert_eq!(got, every(true));
 
-    // The top holder: what the role holds; invites also need the instance's invite action.
+    // The top holder: what the role holds. It has CREATE_INVITE but not DELETE_INVITE, and no
+    // instance invite action: it may invite and delete its own invites only.
     let mut rig = member_with(|rig| {
         rig.backend
             .w3
@@ -183,7 +184,6 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
     assert_eq!(
         got,
         CommunityCaps {
-            create_invite: false,
             delete_invite: false,
             ..every(true)
         }
@@ -208,6 +208,7 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
             timeout: true,
             view_bans: true,
             assign_roles: true,
+            create_invite: true,
             ..every(false)
         }
     );
@@ -246,7 +247,27 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
 }
 
 #[tokio::test]
-async fn invites_need_the_instance_action_as_well() {
+async fn invites_follow_the_community_and_deleting_any_also_the_instance() {
+    // The server's rules since #685: the community's CREATE_INVITE alone makes invites; deleting
+    // someone else's needs the community's DELETE_INVITE or the instance's DELETE_INSTANCE_INVITE.
+    let no_instance = |rig: &Rig| {
+        rig.backend
+            .w3
+            .answer("instance_roles", json!({ "userId": ME, "roles": [] }));
+    };
+    let mut rig = member_with(no_instance).await;
+    script_me(&rig, &[role_json("inviter", 40, &["CREATE_INVITE"])]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(got.create_invite);
+    assert!(!got.delete_invite);
+
+    let mut rig = member_with(no_instance).await;
+    script_me(&rig, &[role_json("cleaner", 40, &["DELETE_INVITE"])]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(!got.create_invite);
+    assert!(got.delete_invite);
+
+    // The instance's invite actions don't make invites to a community without its own.
     let mut rig = member_with(|rig| {
         rig.backend.w3.answer(
             "instance_roles",
@@ -254,9 +275,9 @@ async fn invites_need_the_instance_action_as_well() {
         );
     })
     .await;
-    script_me(&rig, &[role_json("admin", 10, ADMIN)]);
+    script_me(&rig, &[role_json("member", 100, MEMBER)]);
     let (_, got) = caps(&mut rig).await;
-    assert!(got.create_invite);
+    assert!(!got.create_invite);
     assert!(got.delete_invite);
 }
 

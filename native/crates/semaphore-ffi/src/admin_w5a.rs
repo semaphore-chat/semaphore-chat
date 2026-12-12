@@ -223,6 +223,8 @@ pub struct InviteRow {
     pub valid_until_ms: Option<i64>,
     pub disabled: bool,
     pub created_at_ms: i64,
+    pub created_by: Option<String>,
+    pub mine: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -468,8 +470,13 @@ impl SemaphoreCore {
             .await
     }
 
-    pub async fn delete_invite(&self, code: String) -> Result<(), CoreError> {
-        self.run(move |core| async move { core.delete_invite(code).await })
+    pub async fn delete_invite(&self, community_id: String, code: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.delete_invite(community_id, code).await })
             .await
+    }
+
+    /// The link to share for an invite on this server: `https://host/#/join/CODE`.
+    pub fn invite_link(&self, code: String) -> Option<String> {
+        self.sync(move |core| core.invite_link(code))
     }
 }

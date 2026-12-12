@@ -284,6 +284,12 @@ impl CommunityAdminBackend for FakeBackend {
     async fn invite_controller_get_invites(&self) -> BackendResult<Vec<wire::InviteResponseDto>> {
         self.w4.run("invites", &[]).await
     }
+    async fn invite_controller_get_community_invites(
+        &self,
+        community_id: String,
+    ) -> BackendResult<Vec<wire::InviteResponseDto>> {
+        self.w4.run("community_invites", &[&community_id]).await
+    }
     async fn invite_controller_create_invite(
         &self,
         create: wire::CreateInviteDto,

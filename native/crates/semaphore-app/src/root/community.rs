@@ -154,7 +154,9 @@ pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
         {
             Feed::Webhooks(channel_id.clone())
         }
-        ViewKey::Invites if tab == CommunityTab::Invites => Feed::Invites,
+        ViewKey::Invites { community_id } if ours(community_id) && tab == CommunityTab::Invites => {
+            Feed::Invites
+        }
         _ => return Vec::new(),
     };
     vec![feed]
@@ -210,7 +212,7 @@ pub fn tab_keys(open: &OpenState, always: bool) -> Vec<ViewKey> {
         }
         CommunityTab::Emoji => keys.push(ViewKey::CustomEmoji { community_id }),
         CommunityTab::Soundboard => keys.push(ViewKey::Soundboard { community_id }),
-        CommunityTab::Invites => keys.push(ViewKey::Invites),
+        CommunityTab::Invites => keys.push(ViewKey::Invites { community_id }),
     }
     keys
 }
@@ -1022,7 +1024,7 @@ impl AppRoot {
                 core.create_invite(community_id, draft).await
             }),
             InvitesEvent::Delete { code } => self.admin_fire("deleting an invite", async move {
-                core.delete_invite(code).await
+                core.delete_invite(community_id, code).await
             }),
             InvitesEvent::Retry => core.retry_failed(),
         }
@@ -1445,7 +1447,12 @@ mod tests {
                     channel_id: c("ch1"),
                 },
             ),
-            ("invites", ViewKey::Invites),
+            (
+                "invites",
+                ViewKey::Invites {
+                    community_id: c("c1"),
+                },
+            ),
             // Another community's.
             (
                 "other permissions",
