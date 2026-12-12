@@ -221,6 +221,13 @@ class AppModel(
         scope.launch { startState.collect { watchNetwork(it is StartState.Unreachable) } }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
+        // A community's Overview form lives while its settings are open (a rotation keeps it).
+        scope.launch {
+            navigator.stack.collect {
+                // The stack as it is now, not as emitted: a later push may have made a form already.
+                store.keepOverviews { navigator.stack.value.filterIsInstance<Route.CommunitySettings>().mapTo(HashSet()) { it.communityId } }
+            }
+        }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
         store.communityAdd.onOpenCommunity = { id ->
             allOpenState.value = false

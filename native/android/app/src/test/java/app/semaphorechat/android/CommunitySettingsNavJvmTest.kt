@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.CoreEvent
@@ -144,6 +145,19 @@ class CommunitySettingsNavJvmTest {
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Communities))
         until("the list back") { (model.store.communities.value as? Load.Ready)?.value?.size == 2 }
         assertEquals(before, navigator.stack.value)
+    }
+
+    @Test
+    fun overviewsFormLivesWhileItsSettingsAreOpen() = withHarness {
+        inLumensInvites()
+        // A recreated activity asks again: the same form, with its draft.
+        val form = model.store.communityOverview("c-lumen")
+        assertSame(form, model.store.communityOverview("c-lumen"))
+        navigator.closeCommunitySettings("c-lumen", CommunitySection.Invites)
+        until("the form kept") { model.store.communityOverview("c-lumen") === form }
+        // The settings close: the form goes, and the next visit starts afresh.
+        navigator.closeCommunitySettings("c-lumen")
+        until("a fresh form") { model.store.communityOverview("c-lumen") !== form }
     }
 
     private companion object {

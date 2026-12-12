@@ -121,22 +121,15 @@ class CommunityAdminStore(
     val communityId: String,
     private val backend: CommunityAdminBackend,
     private val scope: CoroutineScope,
-    /** Overview deleted the community: what to say ("Lumen was deleted."). */
-    onDeleted: (String) -> Unit = {},
 ) {
     private val state = MutableStateFlow(CommunityAdminState())
 
     val model: StateFlow<CommunityAdminState> = state
 
-    /** Settings > Overview's form, read while its page is open. */
-    val overview = CommunityOverviewStore(communityId, backend, scope, rights = { state.value.rights }, onDeleted = onDeleted)
-
     fun read() {
         val rights = backend.rights(communityId)
         val invites = if (rights?.createInvite == true) backend.invites(communityId) else Load.Loading
         state.update { it.copy(rights = rights, invites = invites) }
-        // The rights say whether Overview's fields are editable: it re-reads with them.
-        overview.read()
         decideSheet()
     }
 
@@ -144,8 +137,7 @@ class CommunityAdminStore(
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
         val mine = views.any {
             (it is ViewKey.CommunityPermissions && it.communityId == communityId) ||
-                (it is ViewKey.Invites && it.communityId == communityId) ||
-                (it is ViewKey.CommunitySettings && it.communityId == communityId)
+                (it is ViewKey.Invites && it.communityId == communityId)
         }
         // The instance's roles feed full authority; a session change feeds everything.
         if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()

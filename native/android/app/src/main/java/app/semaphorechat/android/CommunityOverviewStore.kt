@@ -21,6 +21,7 @@ import app.semaphorechat.android.screens.PictureRules
 import app.semaphorechat.android.screens.PictureState
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.overviewChanges
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,7 @@ import uniffi.semaphore.CoreException
 import uniffi.semaphore.DraftFile
 import uniffi.semaphore.ImageChange
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.ViewKey
 
 /** The community as Overview edits it: what the server has saved. */
 data class SavedOverview(
@@ -77,13 +79,16 @@ class CommunityOverviewStore(
     private val communityId: String,
     private val backend: CommunityAdminBackend,
     private val scope: CoroutineScope,
-    /** The user's rights there, as the community's admin store last read them. */
-    private val rights: () -> CommunityRights?,
     /** The community was deleted from here: say so ("Lumen was deleted."). */
     private val onDeleted: (String) -> Unit = {},
+    /** Where a picked picture is read: a test's own scheduler. */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val lock = Any()
     private val state = MutableStateFlow<Load<OverviewForm>>(Load.Loading)
+    /** The user's rights there, as last read. */
+    @Volatile
+    private var rights: CommunityRights? = null
     private var saved: SavedOverview? = null
     private var failure: String? = null
     private var edits = OverviewDraft()
@@ -113,16 +118,32 @@ class CommunityOverviewStore(
         read()
     }
 
-    /** The page went off screen: the draft stays for a rotation's return. */
+    /**
+     * The page went off screen (another section, or the activity going for a rotation): the
+     * draft stays for the return. [CoreStore.keepOverviews] drops the store when the settings close.
+     */
     fun hide() {
         watched = false
+    }
+
+    /** Core's burst named [views] ([requested]: a refresh asks for everything). */
+    fun refresh(views: Set<ViewKey>, requested: Boolean) {
+        val mine = views.any {
+            (it is ViewKey.CommunitySettings && it.communityId == communityId) ||
+                (it is ViewKey.CommunityPermissions && it.communityId == communityId)
+        }
+        if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
     }
 
     fun read() {
         if (!watched) return
         val load = backend.overview(communityId)
         val upload = backend.overviewUpload(communityId)
+        val rights = backend.rights(communityId)
         synchronized(lock) {
+            this.rights = rights
+            // UPDATE_COMMUNITY went mid-edit: the draft can't be saved, so it goes (the page says why).
+            if (rights != null && !rights.updateCommunity && !saving) clearDraft()
             uploading = upload?.let { OverviewText.uploading(it.file, it.sentBytes, it.sizeBytes) }
             when (load) {
                 is Load.Ready -> {
@@ -169,6 +190,13 @@ class CommunityOverviewStore(
         }
         publish()
         problem
+    }
+
+    /** The picked file couldn't even be looked at: said under its picker, nothing changes. */
+    fun pickFailed(picture: Picture): Unit = synchronized(lock) {
+        if (saving || saved == null || !canEdit()) return
+        if (picture == Picture.Avatar) iconProblem = OverviewText.UNREADABLE else bannerProblem = OverviewText.UNREADABLE
+        publish()
     }
 
     /** Remove: with no saved picture, dropping a picked one is all it takes. */
@@ -236,8 +264,9 @@ class CommunityOverviewStore(
                 null
             } catch (failure: CoreException) {
                 failureText(failure, OverviewText.SAVE_FAILED)
-            } catch (_: UnreadableFile) {
-                OverviewText.UNREADABLE
+            } catch (unreadable: UnreadableFile) {
+                // A picture whose size the picker didn't say is only found too large now.
+                if (unreadable.tooLarge) PictureRules.TOO_LARGE else OverviewText.UNREADABLE
             }
             synchronized(lock) {
                 saving = false
@@ -257,7 +286,7 @@ class CommunityOverviewStore(
     // ----- delete --------------------------------------------------------------------------------
 
     fun askDelete(): Unit = synchronized(lock) {
-        if (saved == null || rights()?.deleteCommunity != true || saving) return
+        if (saved == null || rights?.deleteCommunity != true || saving) return
         delete = DeleteCommunityModel()
         publish()
     }
@@ -302,7 +331,7 @@ class CommunityOverviewStore(
 
     // ----- the form ------------------------------------------------------------------------------
 
-    private fun canEdit() = rights()?.updateCommunity == true
+    private fun canEdit() = rights?.updateCommunity == true
 
     private fun clearDraft() {
         val current = saved
@@ -328,7 +357,7 @@ class CommunityOverviewStore(
         PictureChange.Keep -> null
         PictureChange.Remove -> ImageChange.Remove
         is PictureChange.Replace -> {
-            val bytes = withContext(Dispatchers.IO) { change.file.read() }
+            val bytes = withContext(io) { change.file.read() }
             ImageChange.Set(DraftFile(change.file.name, change.file.mimeType, bytes))
         }
     }
@@ -337,7 +366,7 @@ class CommunityOverviewStore(
         val current = saved
         state.value = when {
             current != null -> {
-                val rights = rights()
+                val rights = rights
                 val changes = changeCount()
                 Load.Ready(
                     OverviewForm(

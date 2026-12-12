@@ -316,7 +316,7 @@ data class OverviewForm(
     val name: String = "",
     val draft: OverviewDraft = OverviewDraft(),
     val errors: Map<OverviewField, String> = emptyMap(),
-    /** UPDATE_COMMUNITY: without it the fields and pickers show, disabled. */
+    /** UPDATE_COMMUNITY: without it the fields show disabled, the pickers are hidden and the draft goes. */
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
     val icon: PictureState = PictureState(),

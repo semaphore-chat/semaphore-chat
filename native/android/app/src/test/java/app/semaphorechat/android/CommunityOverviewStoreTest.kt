@@ -16,8 +16,10 @@ import app.semaphorechat.android.screens.OverviewForm
 import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.Picture
 import app.semaphorechat.android.screens.PictureKind
+import app.semaphorechat.android.screens.PictureRules
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -67,17 +69,15 @@ class CommunityOverviewStoreTest {
             if (draft.name.isBlank()) mapOf(OverviewField.Name to "Community name is required") else emptyMap()
     }
 
-    private class Run(val core: FakeBackend, val admin: CommunityAdminStore, val deleted: MutableList<String>) {
-        val store get() = admin.overview
+    private class Run(val core: FakeBackend, val store: CommunityOverviewStore, val deleted: MutableList<String>) {
         val form get() = (store.form.value as Load.Ready<OverviewForm>).value
     }
 
     private fun TestScope.open(core: FakeBackend = FakeBackend()): Run {
         val deleted = mutableListOf<String>()
-        val admin = CommunityAdminStore("c1", core, this) { deleted += it }
-        admin.read()
-        admin.overview.open()
-        return Run(core, admin, deleted)
+        val store = CommunityOverviewStore("c1", core, this, onDeleted = { deleted += it }, io = StandardTestDispatcher(testScheduler))
+        store.open()
+        return Run(core, store, deleted)
     }
 
     private fun picked(name: String = "icon.png", type: String = "image/png", size: Long = 1000) =
@@ -86,12 +86,12 @@ class CommunityOverviewStoreTest {
     @Test
     fun itReadsTheSavedCommunityAndWaitsUntilOpen() = runTest {
         val core = FakeBackend()
-        val admin = CommunityAdminStore("c1", core, this)
-        admin.read()
-        // Not open: nothing read for it.
-        assertEquals(Load.Loading, admin.overview.form.value)
-        admin.overview.open()
-        val form = (admin.overview.form.value as Load.Ready).value
+        val store = CommunityOverviewStore("c1", core, this, io = StandardTestDispatcher(testScheduler))
+        // Not open: nothing read for it, even on a burst.
+        store.refresh(setOf(ViewKey.CommunitySettings("c1")), requested = true)
+        assertEquals(Load.Loading, store.form.value)
+        store.open()
+        val form = (store.form.value as Load.Ready).value
         assertEquals("Lumen Studio", form.name)
         assertEquals(OverviewDraft("Lumen Studio", "Light and lenses"), form.draft)
         assertTrue(form.canEdit && form.canDelete)
@@ -99,10 +99,9 @@ class CommunityOverviewStoreTest {
         assertFalse(form.dirty)
         // A failed first read says so; core retries.
         val failing = FakeBackend().apply { saved = Load.Failed("Couldn't reach the server.") }
-        val other = CommunityAdminStore("c1", failing, this)
-        other.read()
-        other.overview.open()
-        assertEquals(Load.Failed("Couldn't reach the server."), other.overview.form.value)
+        val other = CommunityOverviewStore("c1", failing, this)
+        other.open()
+        assertEquals(Load.Failed("Couldn't reach the server."), other.form.value)
     }
 
     @Test
@@ -163,7 +162,7 @@ class CommunityOverviewStoreTest {
         run.store.save()
         runCurrent()
         // While saving, the bar says what is going up.
-        run.admin.refresh(setOf(ViewKey.CommunitySettings("c1")), requested = false)
+        run.store.refresh(setOf(ViewKey.CommunitySettings("c1")), requested = false)
         assertTrue(run.form.saving)
         assertEquals("Uploading wide.png… 40%", run.form.uploading)
         run.core.upload = null
@@ -199,7 +198,7 @@ class CommunityOverviewStoreTest {
         val run = open()
         run.store.change(OverviewField.Name, "Lumen Lab")
         run.core.saved = Load.Ready(SavedOverview("Lumen Studio", "Changed elsewhere", iconFileId = "f-icon"))
-        run.admin.refresh(setOf(ViewKey.CommunitySettings("c1")), requested = false)
+        run.store.refresh(setOf(ViewKey.CommunitySettings("c1")), requested = false)
         assertEquals(OverviewDraft("Lumen Lab", "Changed elsewhere"), run.form.draft)
         // Back with changes flags the bar instead of leaving.
         run.store.flag()
@@ -245,20 +244,72 @@ class CommunityOverviewStoreTest {
                 core.deleteCommunity(communityId)
             }
         }
-        val admin = CommunityAdminStore("c1", slow, this)
-        admin.read()
-        admin.overview.open()
-        admin.overview.askDelete()
-        admin.overview.type("Lumen Studio")
-        admin.overview.confirmDelete()
+        val store = CommunityOverviewStore("c1", slow, this, io = StandardTestDispatcher(testScheduler))
+        store.open()
+        store.askDelete()
+        store.type("Lumen Studio")
+        store.confirmDelete()
         runCurrent()
-        admin.overview.cancelDelete()
-        admin.overview.type("x")
-        val form = (admin.overview.form.value as Load.Ready).value
+        store.cancelDelete()
+        store.type("x")
+        val form = (store.form.value as Load.Ready).value
         assertTrue(form.delete!!.busy)
         assertEquals("Lumen Studio", form.delete!!.typed)
         gate.complete(Unit)
         advanceUntilIdle()
-        assertNull((admin.overview.form.value as Load.Ready).value.delete)
+        assertNull((store.form.value as Load.Ready).value.delete)
+    }
+
+    @Test
+    fun losingTheRightMidEditDropsTheDraft() = runTest {
+        val run = open()
+        run.store.change(OverviewField.Name, "Lumen Lab")
+        run.store.pick(Picture.Banner, picked("wide.png"))
+        assertTrue(run.form.dirty)
+        // Another admin takes UPDATE_COMMUNITY away; DELETE_COMMUNITY keeps the page open.
+        run.core.rights = CommunityRights(deleteCommunity = true)
+        run.store.refresh(setOf(ViewKey.CommunityPermissions("c1")), requested = false)
+        assertFalse(run.form.canEdit)
+        assertFalse(run.form.dirty)
+        assertEquals("Lumen Studio", run.form.draft.name)
+        assertEquals(PictureKind.Keep, run.form.banner.kind)
+        run.store.save()
+        advanceUntilIdle()
+        assertTrue(run.core.patches.isEmpty())
+    }
+
+    @Test
+    fun aPictureThatCantBeReadSaysSoAndOneTooLargeSaysThat() = runTest {
+        val run = open()
+        // The picker's details couldn't be read: said under the picker, nothing picked.
+        run.store.pickFailed(Picture.Avatar)
+        assertEquals(OverviewText.UNREADABLE, run.form.iconProblem)
+        assertEquals(PictureKind.Keep, run.form.icon.kind)
+        // No size from the picker: only reading it at Save finds it too large.
+        run.store.pick(Picture.Avatar, PickedFile("huge.png", null, "image/png") { throw UnreadableFile("huge.png", tooLarge = true) })
+        assertNull(run.form.iconProblem)
+        run.store.save()
+        advanceUntilIdle()
+        assertEquals(PictureRules.TOO_LARGE, run.form.saveError)
+        assertTrue(run.form.dirty)
+        run.store.discard()
+        run.store.pick(Picture.Avatar, PickedFile("gone.png", 10, "image/png") { throw UnreadableFile("gone.png") })
+        run.store.save()
+        advanceUntilIdle()
+        assertEquals(OverviewText.UNREADABLE, run.form.saveError)
+    }
+
+    @Test
+    fun theDraftOutlivesThePageAndCoreStoreKeepsItWhileTheSettingsAreOpen() = runTest {
+        val run = open()
+        run.store.change(OverviewField.Description, "Kept")
+        run.store.askDelete()
+        run.store.type("Lumen")
+        // The activity goes (a rotation) and the page comes back on the same store.
+        run.store.hide()
+        run.core.saved = Load.Ready(SavedOverview("Lumen Studio", "Light and lenses"))
+        run.store.open()
+        assertEquals("Kept", run.form.draft.description)
+        assertEquals("Lumen", run.form.delete?.typed)
     }
 }

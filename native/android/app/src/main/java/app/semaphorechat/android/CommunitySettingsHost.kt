@@ -112,7 +112,7 @@ fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
             onOpen = { model.navigator.openCommunitySection(route.communityId, it) },
             onBack = { model.back() },
         )
-        CommunitySection.Overview -> OverviewHost(store.overview, onRetry = model.store::retry, onBack = { model.back() })
+        CommunitySection.Overview -> OverviewHost(model.store.communityOverview(route.communityId), onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Invites -> InvitesHost(store, state, name, onRetry = model.store::retry, onBack = { model.back() })
     }
     InviteSheetHost(store, name)
@@ -128,14 +128,15 @@ private fun OverviewHost(store: CommunityOverviewStore, onRetry: () -> Unit, onB
     val form by store.form.collectOnMain()
     val context = LocalContext.current
     val ui = rememberCoroutineScope()
-    var picking by remember { mutableStateOf(Picture.Avatar) }
+    // Saved: the picker's answer can come back to a recreated activity.
+    var picking by rememberSaveable { mutableStateOf(Picture.Avatar) }
     // The system's photo picker: no storage permission, one content URI, read only on Save.
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
             val picture = picking
             ui.launch(UiDispatcher) {
                 val file = withContext(Dispatchers.IO) { runCatching { pickedFile(context.contentResolver, uri, PictureRules.MAX_BYTES) }.getOrNull() }
-                if (file != null) store.pick(picture, file)
+                if (file != null) store.pick(picture, file) else store.pickFailed(picture)
             }
         }
     }
