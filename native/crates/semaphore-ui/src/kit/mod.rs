@@ -62,10 +62,10 @@ pub use behaviour::{
 pub use bus::{emit_core_event, on_core_event};
 pub use chat::{
     AttachmentKind, AttachmentTile, BannerKind, ChatPane, Composer, ComposerBanner, ComposerCap,
-    ComposerKey, ComposerMode, ComposerNotice, JumpToLatest, LINK_CARD_BANNER_RATIO, LinkCard,
-    MentionKind, MentionSegment, MessageQuote, MessageRow, MessageSegment, MessageState,
-    MessageText, OpenActionsRequest, PastedFile, PlayerSlot, ReactionChip, RowFocus, RowTabScope,
-    SegmentStyle, Suggestion, SuggestionList, TypingLine,
+    ComposerCounter, ComposerKey, ComposerMode, ComposerNotice, JumpToLatest,
+    LINK_CARD_BANNER_RATIO, LinkCard, MentionKind, MentionSegment, MessageQuote, MessageRow,
+    MessageSegment, MessageState, MessageText, OpenActionsRequest, PastedFile, PlayerSlot,
+    ReactionChip, RowFocus, RowTabScope, SegmentStyle, Suggestion, SuggestionList, TypingLine,
 };
 pub use controls::{
     Button, ButtonSize, CheckState, Checkbox, IconButton, IconButtonVariant, KeyCap, Orientation,

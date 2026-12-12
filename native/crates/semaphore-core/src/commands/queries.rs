@@ -351,6 +351,22 @@ impl Core {
         failed(error)
     }
 
+    /// As [`Self::backend_failed`], but a refusal the server explained (a 4xx other than 401 and
+    /// 429, with a message) is `CoreError::Refused`, its message shown as it is.
+    pub(crate) fn backend_refused(&self, error: crate::backend::BackendError) -> CoreError {
+        let explained = (400..500).contains(&error.status)
+            && !matches!(error.status, 401 | 429)
+            && !error.message.trim().is_empty();
+        if explained {
+            self.probe_failure(&error);
+            return CoreError::Refused {
+                code: error.code.as_str().into_owned(),
+                message: error.message,
+            };
+        }
+        self.backend_failed(error)
+    }
+
     /// Whether a list has arrived. For `Communities`, `Channels` and `Members`; anything else reads
     /// as `Ready`.
     pub fn load_state(&self, view: ViewKey) -> LoadState {

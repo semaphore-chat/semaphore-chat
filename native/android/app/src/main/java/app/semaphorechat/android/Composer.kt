@@ -364,7 +364,8 @@ class ComposerStore(
     private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     /** A saved edit was refused (core put the message back): the chat says so. */
-    private val onEditFailed: () -> Unit = {},
+    /** A save was refused: the reason in words fit to show, or null for the generic line. */
+    private val onEditFailed: (String?) -> Unit = {},
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -770,9 +771,9 @@ class ComposerStore(
                 core.editMessage(editing.messageId, MessageDraft(text, mentions, null, emptyList()), null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Not only CoreException: a UniFFI internal failure mustn't end the process.
-                onEditFailed()
+                onEditFailed(coreErrorText(error))
                 val reopen = synchronized(lock) {
                     val idle = mode == ComposerMode.Normal && files.isEmpty() && draft.text.isEmpty()
                     if (idle) {
@@ -861,6 +862,9 @@ class ComposerStore(
         } else {
             emptyList()
         }
+        // Core counts as the server does (spans, mentions as their text) against its limit.
+        val text = wellFormed(draft.text).trim()
+        val length = if (text.isEmpty()) null else core.draftLength(MessageDraft(text, draftMentions(text, picked.toList()), null, emptyList()))
         stateFlow.value = ComposerModel(
             access,
             suggestions,
@@ -868,6 +872,8 @@ class ComposerStore(
             canAttach,
             fileProblem,
             mode,
+            counter = length?.takeIf { it.showCounter }?.remaining?.toInt(),
+            overLimit = length?.over == true,
         )
     }
 

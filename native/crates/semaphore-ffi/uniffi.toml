@@ -8,3 +8,4 @@
 # `failureMessage` and still get the exception's `message` from Throwable.
 [bindings.kotlin.rename]
 "CoreError.Failed.message" = "failureMessage"
+"CoreError.Refused.message" = "refusalMessage"

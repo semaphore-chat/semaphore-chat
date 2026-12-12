@@ -2082,3 +2082,25 @@ fn the_menu_outside_a_marked_word_is_the_plain_one(cx: &mut TestAppContext) {
     assert!(rows.contains(&super::spell::MenuRow::Ignore));
     assert_eq!(rows.last(), Some(&super::spell::MenuRow::Paste));
 }
+
+#[gpui_kit::test]
+fn the_counter_shows_in_the_last_tenth_and_over_the_limit_nothing_sends(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let shown = |rig: &Rig, cx: &mut TestAppContext, label: &'static str| {
+        rig.with(cx, move |_, window, _| {
+            window.try_find_by_label(label).is_some()
+        })
+    };
+    rig.typed(cx, &"a".repeat(3599));
+    assert!(!shown(&rig, cx, "401 characters left"), "no counter yet");
+    rig.typed(cx, "a");
+    assert!(shown(&rig, cx, "400 characters left"));
+    rig.typed(cx, &"a".repeat(401));
+    assert!(shown(&rig, cx, "1 character over the limit"));
+    rig.press(cx, "enter");
+    assert_eq!(rig.sends(), 0, "over the limit nothing is sent");
+    rig.press(cx, "backspace");
+    rig.press(cx, "enter");
+    assert_eq!(rig.sends(), 1, "at the limit it goes");
+    assert_eq!(rig.last_draft().text.chars().count(), 4000);
+}

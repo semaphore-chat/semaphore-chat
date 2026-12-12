@@ -6,6 +6,7 @@
 mod compose;
 pub mod gif;
 mod js;
+mod length;
 mod link;
 mod mention;
 #[cfg(test)]
@@ -17,6 +18,9 @@ mod vectors;
 pub use compose::{
     ChannelNames, FoundKind, MentionMatch, NamedRef, Resolvers, UserRef, code_regions,
     find_mentions, parse_message, spans_to_text,
+};
+pub use length::{
+    DEFAULT_MAX_MESSAGE_LENGTH, SPECIAL_MENTION_KINDS, draft_length, message_text_length,
 };
 pub use link::{LinkPart, MAX_URLS_PER_MESSAGE, extract_urls, link_parts, link_ranges};
 pub use mention::{

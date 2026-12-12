@@ -290,6 +290,27 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    // Near the server's limit: what is left, then over it in red with Send off.
+    Story("kit-composer-counter") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                ComposerField(TextFieldValue(NEAR_LIMIT), {}, ComposerText.placeholder("design"), maxLines = 2, canSend = true, onSend = {}, counter = 212)
+                ComposerField(TextFieldValue(NEAR_LIMIT), {}, ComposerText.placeholder("design"), maxLines = 2, canSend = true, onSend = {}, counter = 0, onAttach = {})
+                ComposerField(TextFieldValue(NEAR_LIMIT), {}, ComposerText.placeholder("design"), maxLines = 2, canSend = false, onSend = {}, counter = -27, onEmoji = {})
+                ComposerField(
+                    TextFieldValue(NEAR_LIMIT),
+                    {},
+                    ComposerText.EDIT_PLACEHOLDER,
+                    maxLines = 2,
+                    canSend = false,
+                    onSend = {},
+                    counter = -1204,
+                    sendIcon = Icons.Check,
+                    sendLabel = ComposerText.SAVE,
+                )
+            }
+        }
+    },
     Story("kit-composer") {
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
@@ -322,3 +343,6 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
         }
     },
 )
+
+/** A long draft, near the limit: the field shows its last lines. */
+private val NEAR_LIMIT = "Release notes for the week, every change in order. ".repeat(70)

@@ -49,22 +49,18 @@ pub fn load(path: &Path) -> anyhow::Result<serde_json::Value> {
             else {
                 continue;
             };
-            responses.retain(|status, response| {
-                let has_content = response
-                    .get("content")
-                    .and_then(|content| content.as_object())
-                    .map(|content| !content.is_empty())
-                    .unwrap_or(false);
+            // Only the successes stay. A declared error, with or without content, would make the
+            // generated client return `Error::ErrorResponse`, which drops the body and with it the
+            // server's message (`semaphore_api::error::from_progenitor`); stripped, it arrives as
+            // `UnexpectedResponse` with its body unread.
+            responses.retain(|status, _| {
                 if status == "default" {
                     return false;
                 }
-                if has_content {
-                    // Non-2xx only: these are the declared errors.
-                    if let Ok(code) = status.parse::<u16>() {
-                        return (200..300).contains(&code);
-                    }
+                match status.parse::<u16>() {
+                    Ok(code) => (200..300).contains(&code),
+                    Err(_) => true,
                 }
-                true
             });
         }
     }

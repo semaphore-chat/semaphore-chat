@@ -81,6 +81,13 @@ object ComposerText {
     const val FIELD_TAG = "composer-field"
     const val BANNER_TAG = "composer-banner"
     fun placeholder(channel: String) = if (channel.isEmpty()) "Message" else "Message #$channel"
+    const val COUNTER_TAG = "composer-counter"
+    /** The counter's spoken words, as the desktop's `ComposerCounter::spoken`. */
+    fun counterSpoken(remaining: Int) = when {
+        remaining >= 0 -> "$remaining characters left"
+        remaining == -1 -> "1 character over the limit"
+        else -> "${-remaining} characters over the limit"
+    }
 }
 
 /**
@@ -115,6 +122,11 @@ fun ComposerField(
      * it recomposes), so a caller that cleared the field can tell such a late command from typing.
      */
     onShown: ((TextFieldValue) -> Unit)? = null,
+    /**
+     * Characters left before the server's limit, shown at the field's end near the limit (the
+     * caller decides when: core's `draft_length`); negative, over it, in the danger colour.
+     */
+    counter: Int? = null,
 ) {
     if (onShown != null) SideEffect { onShown(value) }
     val palette = Kit.palette
@@ -158,6 +170,17 @@ fun ComposerField(
                     .then(if (onFocusChanged != null) Modifier.onFocusChanged { onFocusChanged(it.isFocused) } else Modifier)
                     .testTag(ComposerText.FIELD_TAG)
                     .semantics { contentDescription = placeholder },
+            )
+        }
+        counter?.let { remaining ->
+            Text(
+                remaining.toString(),
+                variant = TextVariant.Meta,
+                tone = if (remaining < 0) TextTone.Danger else TextTone.Secondary,
+                modifier = Modifier.testTag(ComposerText.COUNTER_TAG).semantics {
+                    contentDescription = ComposerText.counterSpoken(remaining)
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
         }
         onEmoji?.let {

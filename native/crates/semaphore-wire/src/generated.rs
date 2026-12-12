@@ -242,6 +242,7 @@ pub mod enums {
             NonceConflict = "NONCE_CONFLICT",
             MessageDeleted = "MESSAGE_DELETED",
             DmBlocked = "DM_BLOCKED",
+            MessageTooLong = "MESSAGE_TOO_LONG",
             CurrentSessionUnknown = "CURRENT_SESSION_UNKNOWN",
             AttachNotAllowed = "ATTACH_NOT_ALLOWED",
             FileNotOwned = "FILE_NOT_OWNED",
@@ -2440,12 +2441,13 @@ pub mod types {
         pub emoji_id: ::std::option::Option<::uuid::Uuid>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub italic: ::std::option::Option<bool>,
+        ///For SPECIAL_MENTION: the known @here / @channel kinds only.
         #[serde(
             rename = "specialKind",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub special_kind: ::std::option::Option<::std::string::String>,
+        pub special_kind: ::std::option::Option<CreateMessageSpanDtoSpecialKind>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub strikethrough: ::std::option::Option<bool>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
@@ -2458,6 +2460,57 @@ pub mod types {
             default
         )]
         pub user_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///For SPECIAL_MENTION: the known @here / @channel kinds only.
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum CreateMessageSpanDtoSpecialKind {
+        #[serde(rename = "here")]
+        Here,
+        #[serde(rename = "channel")]
+        Channel,
+    }
+    impl ::std::fmt::Display for CreateMessageSpanDtoSpecialKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Here => f.write_str("here"),
+                Self::Channel => f.write_str("channel"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for CreateMessageSpanDtoSpecialKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "here" => Ok(Self::Here),
+                "channel" => Ok(Self::Channel),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CreateMessageSpanDtoSpecialKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CreateMessageSpanDtoSpecialKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
     }
     ///`CreateRoleDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -3420,57 +3473,7 @@ pub mod types {
     ///`ExecuteWebhookDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ExecuteWebhookDto {
-        pub content: ExecuteWebhookDtoContent,
-    }
-    ///`ExecuteWebhookDtoContent`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct ExecuteWebhookDtoContent(::std::string::String);
-    impl ::std::ops::Deref for ExecuteWebhookDtoContent {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<ExecuteWebhookDtoContent> for ::std::string::String {
-        fn from(value: ExecuteWebhookDtoContent) -> Self {
-            value.0
-        }
-    }
-    impl ::std::str::FromStr for ExecuteWebhookDtoContent {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 4000usize {
-                return Err("longer than 4000 characters".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for ExecuteWebhookDtoContent {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for ExecuteWebhookDtoContent {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for ExecuteWebhookDtoContent {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
+        pub content: ::std::string::String,
     }
     ///`ExecuteWebhookResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -4408,6 +4411,14 @@ pub mod types {
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }
+    ///`MemberLeftCommunityPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct MemberLeftCommunityPayloadDto {
+        #[serde(rename = "communityId")]
+        pub community_id: ::std::string::String,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
     ///`MembershipResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct MembershipResponseDto {
@@ -5142,6 +5153,13 @@ pub mod types {
         pub gif_search_enabled: bool,
         #[serde(rename = "maxFileSizeBytes")]
         pub max_file_size_bytes: i64,
+        ///The longest message text a client may send, in Unicode code points. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "maxMessageLength",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub max_message_length: ::std::option::Option<i64>,
         pub name: ::std::string::String,
         #[serde(rename = "passwordResetEnabled")]
         pub password_reset_enabled: bool,

@@ -223,7 +223,7 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "moderationControllerGetBanList",
             "moderationControllerGetModerationLogs",
         ]),
-        "userBanned" | "userKicked" => MODERATION_REMOVED_RULE,
+        "memberLeftCommunity" | "userBanned" | "userKicked" => MODERATION_REMOVED_RULE,
         "webhookCreated" | "webhookDeleted" => {
             invalidates(&["webhooksControllerFindAllForChannel:channelId"])
         }
@@ -890,6 +890,7 @@ impl State {
             }
             // Who's listed changed. The rules hold the web's keys, and this read has its own.
             ServerEvent::MemberAddedToCommunity(_)
+            | ServerEvent::MemberLeftCommunity(_)
             | ServerEvent::UserBanned(_)
             | ServerEvent::UserKicked(_) => {
                 self.invalidate_for(name);

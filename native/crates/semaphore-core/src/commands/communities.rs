@@ -6,9 +6,10 @@ use crate::cache::{QueryKey, keys};
 use crate::client::{Core, user_view};
 use crate::model::{
     ChannelKind, ChannelPermissions, ChannelPreset, ChannelRow, CommunityRow, DisplayRole,
-    EmojiView, LoadState, MemberList, MemberView, MentionCandidate, MentionKind, RailCounts,
-    UserView,
+    DraftLength, EmojiView, LoadState, MemberList, MemberView, MentionCandidate, MentionKind,
+    MessageDraft, RailCounts, RemovalCause, UserView,
 };
+use crate::platform::CoreError;
 use semaphore_wire::enums::ChannelType;
 use semaphore_wire::types as wire;
 
@@ -363,6 +364,59 @@ impl Core {
                 }
             }));
             candidates
+        })
+    }
+}
+
+impl Core {
+    /// This user leaves the community. Only once the server agrees does anything change: core
+    /// then drops the community at once, as for a kick (leaving its call, if this user is in one
+    /// there), and sends `CoreEvent::CommunityRemoved { cause: Left }`, which closes what's open
+    /// there without a notice. The `memberLeftCommunity` that follows changes nothing more. The
+    /// owner is refused: `CoreError::Refused` with the server's message, and their call stays.
+    pub async fn leave_community(&self, community_id: String) -> Result<(), CoreError> {
+        let services = self
+            .services()
+            .ok_or_else(|| crate::resync::unavailable("leaving a community"))?;
+        services
+            .backend
+            .membership_controller_leave_community(community_id.clone())
+            .await
+            .map_err(|error| self.backend_refused(error))?;
+        self.write(|state, _| state.w5b_removed(&community_id, RemovalCause::Left));
+        Ok(())
+    }
+
+    /// How long `draft` is as the server counts it, against the server's `maxMessageLength`, and
+    /// whether the composer shows a counter (`DraftLength`). Cheap: call it on every change.
+    pub fn draft_length(&self, draft: &MessageDraft) -> DraftLength {
+        crate::text::draft_length(draft, self.max_message_length())
+    }
+
+    /// The server's `maxMessageLength`, or the default before a probe and from an older server.
+    pub fn max_message_length(&self) -> u32 {
+        self.read(|state| {
+            state
+                .auth
+                .server_info
+                .as_ref()
+                .map_or(0, |info| info.max_message_length)
+        })
+    }
+
+    /// The draft is over the server's limit: refused here, as the server would, before anything
+    /// is shown or sent.
+    pub(crate) fn refuse_too_long(&self, draft: &MessageDraft) -> Result<(), CoreError> {
+        let length = self.draft_length(draft);
+        if !length.over {
+            return Ok(());
+        }
+        Err(CoreError::Refused {
+            code: "MESSAGE_TOO_LONG".into(),
+            message: format!(
+                "Messages can be at most {} characters. This one has {}.",
+                length.limit, length.count
+            ),
         })
     }
 }

@@ -22,16 +22,16 @@ use super::rules::{
 use crate::kit::overlays::type_text;
 use crate::kit::{
     Alert, AttachmentKind, AttachmentTile, BannerKind, Composer as KitComposer, ComposerBanner,
-    ComposerCap, ComposerKey, ComposerMode as KitMode, ComposerNotice, Icon, IconButton,
-    IconButtonVariant, IconSize, PastedFile, Politeness, Severity, Suggestion, SuggestionList,
-    ToastRequest, Toasts, WidthRange, announce,
+    ComposerCap, ComposerCounter, ComposerKey, ComposerMode as KitMode, ComposerNotice, Icon,
+    IconButton, IconButtonVariant, IconSize, PastedFile, Politeness, Severity, Suggestion,
+    SuggestionList, ToastRequest, Toasts, WidthRange, announce,
 };
 use crate::theme::SemTheme;
 use gpui_kit::component::input::{InputEvent as FieldEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AttachmentView, Conversation, MentionCandidate, MentionKind, MessageDraft,
+    AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind, MessageDraft,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{SPACE_MD, SPACE_SM, TEXT_SMALL};
@@ -238,7 +238,32 @@ impl Composer {
     }
 
     fn may_save_edit(&self, cx: &App) -> bool {
-        !self.value(cx).trim().is_empty() || !self.edit_attachments.is_empty()
+        (!self.value(cx).trim().is_empty() || !self.edit_attachments.is_empty())
+            && !self.draft_length(cx).over
+    }
+
+    /// The text as it would go, counted as the server counts it against its limit
+    /// (`semaphore_core::text::draft_length`): what the counter shows and what holds Send back.
+    pub fn draft_length(&self, cx: &App) -> DraftLength {
+        let text = self.value(cx).trim().to_owned();
+        let source = self.source.clone();
+        let find = |token: &str| {
+            source
+                .candidates(&token[1..])
+                .into_iter()
+                .find(|candidate| candidate.insert_text == token)
+        };
+        let mentions = if self.is_editing() {
+            edit_mentions(&text, &self.picked, &self.edit_emoji, find)
+        } else {
+            resolve_mentions(&text, &self.picked, find)
+        };
+        let draft = MessageDraft {
+            text,
+            mentions,
+            ..MessageDraft::default()
+        };
+        semaphore_core::text::draft_length(&draft, self.source.max_message_length())
     }
 
     fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -805,6 +830,7 @@ impl Composer {
             && self.in_flight.is_none()
             && self.slowmode_left(cx).is_none()
             && self.has_content(cx)
+            && !self.draft_length(cx).over
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1237,14 +1263,20 @@ impl Render for Composer {
             return root.children(error).child(composer.notice(self.notice(cx)));
         }
         let editing = self.is_editing();
+        let length = self.draft_length(cx);
         let sendable = if editing {
             self.may_save_edit(cx)
         } else {
-            self.has_content(cx) && self.slowmode_left(cx).is_none()
+            self.has_content(cx) && self.slowmode_left(cx).is_none() && !length.over
         };
         let keys = this.clone();
         let submit = this.clone();
         let mut composer = composer
+            .counter(
+                length
+                    .show_counter
+                    .then(|| ComposerCounter::new(length.remaining)),
+            )
             .can_send(sendable)
             .sending(self.in_flight.is_some())
             .on_key(move |key, window, cx| {

@@ -13,6 +13,7 @@ import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.DmDetailsModel
 import app.semaphorechat.android.screens.InboxTab
+import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.PickerMode
@@ -23,6 +24,7 @@ import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.errorText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,6 +44,7 @@ import uniffi.semaphore.ServerInput
 import uniffi.semaphore.ServerInputException
 import uniffi.semaphore.ServerScheme as CoreServerScheme
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.canonicalServerUrl
 import uniffi.semaphore.serverInputFromSaved
 import uniffi.semaphore.splitServerInput
@@ -601,6 +604,43 @@ class AppModel(
     fun addPeoplePicker(dmId: String): PeoplePickerStore {
         val members = store.inbox.dms.value[dmId]?.members?.map { it.id }.orEmpty().toSet()
         return PeoplePickerStore(people, scope, PickerMode.AddPeople, dmId = dmId, exclude = members)
+    }
+
+    private val communityLeaveState = MutableStateFlow<LeavePhase>(LeavePhase.Idle)
+
+    /** Leave community's question, for the community on screen. */
+    val communityLeave: StateFlow<LeavePhase> = communityLeaveState
+
+    /** The community menu's "Leave community": the question asks. */
+    fun askLeaveCommunity() =
+        communityLeaveState.update { if (it is LeavePhase.Working) it else LeavePhase.Confirming }
+
+    /** Cancel: nothing while the request is on its way. */
+    fun cancelLeaveCommunity() =
+        communityLeaveState.update { if (it is LeavePhase.Working) it else LeavePhase.Idle }
+
+    /** This user is in a call in [communityId]: leaving ends it, and the question says so. */
+    fun inCallIn(communityId: String): Boolean =
+        (core.voice().room as? VoiceRoom.Channel)?.communityId == communityId
+
+    /**
+     * The question's button. Core drops the community once the server agrees (ending a call
+     * there), and the community list moves the app on; the owner's refusal stays in the question
+     * in the server's words.
+     */
+    fun confirmLeaveCommunity(communityId: String) {
+        if (communityLeaveState.value is LeavePhase.Working) return
+        communityLeaveState.value = LeavePhase.Working
+        scope.launch {
+            communityLeaveState.value = try {
+                core.leaveCommunity(communityId)
+                LeavePhase.Idle
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                LeavePhase.Failed(coreErrorText(error) ?: LEAVE_COMMUNITY_FAILED)
+            }
+        }
     }
 
     /** "Leave group" and its confirm, for one open details sheet. */

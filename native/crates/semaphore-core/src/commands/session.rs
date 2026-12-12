@@ -292,6 +292,11 @@ impl Core {
             max_file_bytes: u64::try_from(settings.max_file_size_bytes)
                 .ok()
                 .filter(|bytes| *bytes > 0),
+            max_message_length: settings
+                .max_message_length
+                .and_then(|length| u32::try_from(length).ok())
+                .filter(|length| *length > 0)
+                .unwrap_or(crate::text::DEFAULT_MAX_MESSAGE_LENGTH),
             password_reset: settings.password_reset_enabled,
             registration: match settings.registration_mode {
                 semaphore_wire::enums::RegistrationMode::Open => RegistrationMode::Open,

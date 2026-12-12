@@ -75,6 +75,8 @@ pub enum ServerEvent {
     InstanceRolesUpdated(types::InstanceRolesUpdatedPayloadDto),
     /// `memberAddedToCommunity`
     MemberAddedToCommunity(types::MemberAddedToCommunityPayloadDto),
+    /// `memberLeftCommunity`
+    MemberLeftCommunity(types::MemberLeftCommunityPayloadDto),
     /// `messagePinned`
     MessagePinned(types::MessagePinnedPayloadDto),
     /// `messageUnpinned`
@@ -225,6 +227,9 @@ impl ServerEvent {
             }
             "memberAddedToCommunity" => {
                 decode_payload(name, payload, ServerEvent::MemberAddedToCommunity)
+            }
+            "memberLeftCommunity" => {
+                decode_payload(name, payload, ServerEvent::MemberLeftCommunity)
             }
             "messagePinned" => decode_payload(name, payload, ServerEvent::MessagePinned),
             "messageUnpinned" => decode_payload(name, payload, ServerEvent::MessageUnpinned),

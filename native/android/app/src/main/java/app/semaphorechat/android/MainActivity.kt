@@ -90,9 +90,12 @@ import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.InboxActions
 import app.semaphorechat.android.screens.InboxScreen
 import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.CommunityLeaveActions
+import app.semaphorechat.android.screens.CommunityLeaveModel
 import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.PrejoinContent
@@ -461,6 +464,18 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     val members by remember(it.id) { model.store.watchMembers(it.id) }.collectOnMain()
                     CommunityHomeModel(it, channels, onlineCount(members))
                 }
+                val leavePhase by model.communityLeave.collectOnMain()
+                val leaveActions = remember(model, route.id) {
+                    route.id?.let { id ->
+                        CommunityLeaveActions(
+                            onAsk = model::askLeaveCommunity,
+                            onConfirm = { model.confirmLeaveCommunity(id) },
+                            onCancel = model::cancelLeaveCommunity,
+                        )
+                    }
+                }
+                // Read when the question opens: a call there is ended by leaving.
+                val inCall = route.id?.let { id -> remember(id, leavePhase.open) { model.inCallIn(id) } } ?: false
                 LoungeScreen(
                     communities = communities,
                     home = home,
@@ -481,6 +496,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
                     onOpenMembers = { membersOpen = true },
+                    leave = CommunityLeaveModel(leavePhase, inCall),
+                    leaveActions = leaveActions,
                 )
             }
             Route.Inbox -> {

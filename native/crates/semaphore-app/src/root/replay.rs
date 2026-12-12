@@ -123,8 +123,14 @@ struct Library {
 /// What a dialog says when the server refused: its words, else what failed.
 fn refusal(what: &str, error: &CoreError) -> String {
     match error {
-        CoreError::Failed { message } if !message.trim().is_empty() => message.clone(),
-        CoreError::Failed { .. } | CoreError::Cancelled { .. } => what.to_owned(),
+        CoreError::Failed { message } | CoreError::Refused { message, .. }
+            if !message.trim().is_empty() =>
+        {
+            message.clone()
+        }
+        CoreError::Failed { .. } | CoreError::Refused { .. } | CoreError::Cancelled { .. } => {
+            what.to_owned()
+        }
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
     }
 }

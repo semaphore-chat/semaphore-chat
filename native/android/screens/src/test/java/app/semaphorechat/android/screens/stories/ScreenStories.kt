@@ -19,6 +19,9 @@ import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.CommunityLeaveActions
+import app.semaphorechat.android.screens.CommunityLeaveModel
+import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInScreen
@@ -97,7 +100,18 @@ private fun Lounge(
     home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS), online = 12),
     allOpen: Boolean = false,
     query: String = "",
-) = LoungeScreen(communities, home, allOpen, query, ignore, ignore, none, none, ignore, none, none, onOpenMembers = none)
+    leave: CommunityLeaveModel = CommunityLeaveModel(),
+    menuOpen: Boolean = false,
+) = LoungeScreen(
+    communities, home, allOpen, query, ignore, ignore, none, none, ignore, none, none,
+    onOpenMembers = none,
+    leave = leave,
+    leaveActions = CommunityLeaveActions(none, none, none),
+    menuOpenAtStart = menuOpen,
+)
+
+/** The server's refusal when the owner leaves (`MembershipService.remove`). */
+private const val OWNER_CANT_LEAVE = "The owner can't leave the community. Transfer ownership first, or delete the community."
 
 private const val LONG = "The Extremely Long Community Name That Never Ends, Really"
 
@@ -231,6 +245,12 @@ val SCREEN_STORIES: List<Story> = listOf(
         }
     },
     Story("screen-lounge-sheet") { Lounge(allOpen = true) },
+    // The community menu and Leave community's question.
+    Story("screen-lounge-community-menu") { Lounge(menuOpen = true) },
+    Story("screen-lounge-leave") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming)) },
+    Story("screen-lounge-leave-in-call") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming, inCall = true)) },
+    Story("screen-lounge-leave-working") { Lounge(leave = CommunityLeaveModel(LeavePhase.Working)) },
+    Story("screen-lounge-leave-owner-refused") { Lounge(leave = CommunityLeaveModel(LeavePhase.Failed(OWNER_CANT_LEAVE))) },
     Story("screen-lounge-sheet-filtered") { Lounge(allOpen = true, query = "tr") },
     Story("screen-lounge-sheet-no-match") { Lounge(allOpen = true, query = "zzz") },
     Story("screen-lounge-sheet-no-communities") {

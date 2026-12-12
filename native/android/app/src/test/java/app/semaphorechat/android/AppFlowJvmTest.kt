@@ -795,6 +795,8 @@ class AppFlowJvmTest {
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
         assertEquals("You were banned from Lumen.", CoreStore.removalMessage("Lumen", RemovalCause.Banned(null, null)))
         assertEquals("A community you were in was deleted.", CoreStore.removalMessage("", RemovalCause.Deleted))
+        // Leaving is the user's own doing: nothing to say.
+        assertEquals(null, CoreStore.removalMessage("Lumen", RemovalCause.Left))
     }
 
     @Test
