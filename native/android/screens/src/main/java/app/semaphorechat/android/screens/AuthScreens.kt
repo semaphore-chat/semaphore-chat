@@ -38,6 +38,7 @@ import app.semaphorechat.android.kit.Spinner
 import app.semaphorechat.android.kit.SpinnerSize
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
+import app.semaphorechat.android.kit.TextFieldContent
 import app.semaphorechat.android.kit.TextFieldType
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
@@ -221,6 +222,7 @@ fun SignInScreen(
             onUsernameChange,
             label = SignInText.USERNAME,
             enabled = !state.busy,
+            contentType = TextFieldContent.Username,
             imeAction = ImeAction.Next,
         )
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
@@ -229,6 +231,7 @@ fun SignInScreen(
                 onPasswordChange,
                 label = SignInText.PASSWORD,
                 type = TextFieldType.Password,
+                contentType = TextFieldContent.Password,
                 enabled = !state.busy,
                 imeAction = ImeAction.Done,
                 onImeAction = { if (!state.busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
@@ -321,6 +324,7 @@ fun RegisterScreen(
             state.username,
             onUsernameChange,
             label = RegisterText.USERNAME,
+            contentType = TextFieldContent.Username,
             helper = RegisterText.USERNAME_HELP,
             error = errors[RegisterField.Username],
             required = true,
@@ -331,6 +335,7 @@ fun RegisterScreen(
             state.email,
             onEmailChange,
             label = RegisterText.EMAIL,
+            contentType = TextFieldContent.Email,
             helper = RegisterText.EMAIL_HELP,
             error = errors[RegisterField.Email],
             type = TextFieldType.Email,
@@ -341,6 +346,7 @@ fun RegisterScreen(
             state.password,
             onPasswordChange,
             label = RegisterText.PASSWORD,
+            contentType = TextFieldContent.NewPassword,
             helper = RegisterText.PASSWORD_HELP,
             error = errors[RegisterField.Password],
             type = TextFieldType.Password,
@@ -417,6 +423,7 @@ fun ForgotPasswordScreen(
                 state.email,
                 onEmailChange,
                 label = ForgotText.EMAIL,
+                contentType = TextFieldContent.Email,
                 type = TextFieldType.Email,
                 enabled = !state.busy,
                 imeAction = ImeAction.Done,
@@ -507,6 +514,7 @@ fun ResetPasswordScreen(
             state.password,
             onPasswordChange,
             label = ResetText.PASSWORD,
+            contentType = TextFieldContent.NewPassword,
             helper = ResetText.PASSWORD_HELP,
             error = state.passwordError,
             type = TextFieldType.Password,
@@ -517,6 +525,7 @@ fun ResetPasswordScreen(
             state.confirm,
             onConfirmChange,
             label = ResetText.CONFIRM,
+            contentType = TextFieldContent.NewPassword,
             error = state.confirmError,
             type = TextFieldType.Password,
             enabled = !state.busy,

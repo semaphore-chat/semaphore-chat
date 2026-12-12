@@ -200,7 +200,7 @@ dependencies {
     implementation(project(":kit"))
     // The screens, fed plain models by CoreStore (native/android/screens).
     implementation(project(":screens"))
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     // FileProvider, which hands an opened attachment to another app (FileOpener). activity-compose
     // already brings this version in; declared because the app uses it directly.
@@ -242,7 +242,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
     // The hosts' tests: their sheets as a reader presses them (the same rule as the kit's tests).
-    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    testImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
@@ -252,6 +252,6 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     // The device flow test drives the real screens through Compose's test rule.
-    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }

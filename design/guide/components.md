@@ -30,7 +30,7 @@ the variants, lambdas for the handlers, slots for `leading` and `trailing`):
 Text, Button, Icon, IconButton, TextField, ListRow, Avatar (with the
 `readableBackground` ink and the speaking ring), AvatarStack, Badge, Pill,
 Skeleton, Spinner, Alert, Island, Card, Sheet (a bottom sheet that takes the
-system Back while open) and Dock, DockDivider and DockItem. They take the touch values in [Tokens and colour](tokens-and-colour.md)
+system Back while open), ProfileCover and Dock, DockDivider and DockItem. They take the touch values in [Tokens and colour](tokens-and-colour.md)
 ("Touch density"). Their stories are in
 `native/android/kit/src/test/.../stories/KitStories.kt` (ids `kit-text`,
 `kit-button`, `kit-icon-button`, `kit-text-field`, `kit-list-row`,
@@ -589,7 +589,9 @@ cover sits on. Put the name and handle under the cover: the banner names
 nothing, and the avatar is decorative unless it has a `presence`, when it is
 named with it ("Aiko, online") like any Avatar with a presence.
 
-Web only for now: the native kit follows in #1005.
+On the web and Android (`native/android/kit`, `ProfileCover`, with the file ids
+`avatarFileId` and `bannerFileId` in place of the addresses); the desktop native kit follows
+in #1005.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -600,7 +602,7 @@ Web only for now: the native kit follows in #1005.
 |`presence`|`online`, `away`, `offline`, `speaking`|none|The avatar's presence dot; it also names the avatar.|
 
 Stories: `kit-profile-cover--covers`, `kit-profile-cover--covers-light`,
-`kit-profile-cover--covers-tinted`.
+`kit-profile-cover--covers-tinted`; Android `kit-profile-cover`.
 
 ## MediaTile
 

@@ -72,7 +72,7 @@ android.testOptions.unitTests.all { test ->
 
 dependencies {
     api(project(":kit"))
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.compose.foundation:foundation")
     // BackHandler: the system Back closes the top overlay first (design/behaviour, rule 20).
     implementation("androidx.activity:activity-compose:1.9.3")

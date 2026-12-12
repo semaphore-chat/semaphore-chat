@@ -54,7 +54,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Composer gates: read-only, slowmode, timeout | done | `app/Composer.kt:320` | |
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
-| Communities | Member profile sheet (from a member, a name or a mention); your own profile | missing | — | #1157 |
+| Communities | Member profile sheet (from a member, a name or a mention); your own profile | done (top role only; moderation, friends and Block go in its action slot: #1190, #1174) | `screens/ProfileSheet.kt`, `PeopleHosts.kt` | #1157 |
 | Communities | Channel header menu; per-channel notification level; Mark as read | missing (FFI `channel_notify_level`, `mark_conversation_read` unused) | `screens/ChatScreen.kt:636` | #1172 |
 | Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
 | Communities | A #channel mention inside a DM does nothing when tapped | bug | `app/AppModel.kt:670` | #999 |
@@ -175,7 +175,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Settings | Edit profile: name, status, about, avatar, banner | done | `screens/SettingsScreens.kt:807` | |
-| Settings | Profile of another user | missing | — | #1157 |
+| Settings | Profile of another user | done (the profile sheet) | `screens/ProfileSheet.kt` | #1157 |
 | Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
 | Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |
 | Settings | About: version, licence, source, third-party licences | missing | `screens/UpdateModels.kt:99` | #1193 |
@@ -236,17 +236,17 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
 | Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
-| Communities and channels | 7 | 1 | 3 | 2 | 0 |
+| Communities and channels | 8 | 1 | 2 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 5 | 0 | 2 | 0 | 0 |
 | Voice, video, replay | 15 | 0 | 12 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
-| Profile and settings | 3 | 0 | 2 | 0 | 2 |
+| Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 0 | 1 | 15 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **67** | **5** | **63** | **5** | **8** |
+| **Total** | **69** | **5** | **61** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

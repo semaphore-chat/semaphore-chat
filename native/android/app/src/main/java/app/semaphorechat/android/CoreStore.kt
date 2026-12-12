@@ -15,6 +15,8 @@ import app.semaphorechat.android.screens.MemberItem
 import app.semaphorechat.android.screens.MembersModel
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.ProfileCard
+import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.TextChannelItem
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.VoiceRoomItem
@@ -42,6 +44,7 @@ import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberList
 import uniffi.semaphore.NotificationKind
+import uniffi.semaphore.ProfileView
 import uniffi.semaphore.RemovalCause
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
@@ -112,6 +115,7 @@ class CoreStore(
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
     private val memberStates = ConcurrentHashMap<String, MutableStateFlow<MembersModel>>()
+    private val profileStates = ConcurrentHashMap<String, MutableStateFlow<ProfileState>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
      * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS]: core forgets idle
@@ -220,6 +224,23 @@ class CoreStore(
         // As [watch]: a change applied before the entry was stored is read again here.
         if (created) onCollector { memberStates[communityId]?.let { it.value = readMembers(communityId) } }
         return state
+    }
+
+    /** A person's profile, read now and kept current from here on (`ViewKey.Profile`). */
+    fun watchProfile(userId: String): StateFlow<ProfileState> {
+        var created = false
+        val state = profileStates.getOrPut(userId) {
+            created = true
+            MutableStateFlow(readProfile(userId))
+        }
+        // As [watch]: a change applied before the entry was stored is read again here.
+        if (created) onCollector { profileStates[userId]?.let { it.value = readProfile(userId) } }
+        return state
+    }
+
+    /** The profile sheet closed: [userId]'s profile is no longer read again (open it to watch it anew). */
+    fun forgetProfile(userId: String) {
+        profileStates.remove(userId)
     }
 
     /**
@@ -351,6 +372,7 @@ class CoreStore(
             // which the next account's bursts read afresh. Reset, not removed, so a screen still
             // collecting an entry sees the new account's list in it.
             memberStates.values.forEach { it.value = MembersModel() }
+            profileStates.values.forEach { it.value = ProfileState.Loading }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
@@ -409,6 +431,11 @@ class CoreStore(
         memberStates.forEach { (id, state) ->
             if (requested || id in membersTouched || state.value.members !is Load.Ready) state.value = readMembers(id)
         }
+        // The profiles whose view changed, and any not yet ready (a load that ended says so too).
+        val profilesTouched = views.mapNotNull { (it as? ViewKey.Profile)?.userId }.toSet()
+        profileStates.forEach { (id, state) ->
+            if (requested || id in profilesTouched || state.value !is ProfileState.Ready) state.value = readProfile(id)
+        }
     }
 
     /** Whether this signed-out stretch's notifications and kept files were already cleared. */
@@ -456,7 +483,44 @@ class CoreStore(
         }
     }
 
+    private fun readProfile(userId: String): ProfileState {
+        if (core.session() !is SessionState.SignedIn) return ProfileState.Loading
+        return profileOf(core.profile(userId))
+    }
+
     companion object {
+        /**
+         * Core's profile as the sheet shows it: what is cached stands whatever the load state (an
+         * offline phone shows the last copy); with nothing cached, NOT_FOUND is a deleted user.
+         */
+        fun profileOf(view: ProfileView): ProfileState {
+            val profile = view.profile
+            if (profile != null) {
+                val user = profile.user
+                return ProfileState.Ready(
+                    ProfileCard(
+                        id = user.id,
+                        name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username,
+                        username = user.username,
+                        avatarFileId = user.avatarFileId?.takeIf { it.isNotBlank() },
+                        bannerFileId = profile.bannerFileId?.takeIf { it.isNotBlank() },
+                        status = profile.status?.takeIf { it.isNotBlank() },
+                        bio = profile.bio?.takeIf { it.isNotBlank() },
+                        isMe = profile.isMe,
+                    ),
+                )
+            }
+            return when (val state = view.state) {
+                LoadState.Loading -> ProfileState.Loading
+                LoadState.Ready -> ProfileState.NotFound
+                is LoadState.Failed -> if (state.error.code == "NOT_FOUND") {
+                    ProfileState.NotFound
+                } else {
+                    ProfileState.Failed(errorText(state.error.code, state.error.message))
+                }
+            }
+        }
+
         /** Core's members as the sheet shows them; "In <room>" from the community's voice rooms. */
         fun membersOf(list: MemberList, channels: List<ChannelRow>): MembersModel {
             val rooms = channels.filter { it.kind == ChannelKind.VOICE }
@@ -473,6 +537,7 @@ class CoreStore(
                             online = member.online,
                             status = member.status,
                             inRoom = rooms.firstOrNull { room -> room.voiceUsers.any { it.id == user.id } }?.name,
+                            joinedAtMs = member.joinedAtMs,
                         )
                     },
                 ),
