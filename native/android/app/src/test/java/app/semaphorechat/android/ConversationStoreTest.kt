@@ -77,6 +77,24 @@ class ConversationStoreTest {
     private fun seqs(rows: List<MessageRow>) = rows.map { it.seq }
 
     @Test
+    fun aCustomEmojiGetsItsPicturesFileFromTheCommunitysList() {
+        val segs = listOf(
+            TextSeg(3u, SegKind.Text, plain),
+            TextSeg(4u, SegKind.Emoji("e1", "party"), plain),
+            TextSeg(5u, SegKind.Emoji("gone", "old"), plain),
+        )
+        val known = mapOf("e1" to CustomEmojiRef("party", "file-1"))
+        val message = chatMessage(row(1, display = "hi xy", segs = segs), null, FakeRules, customEmoji = { known[it] })
+        assertEquals(
+            listOf(PieceKind.Text, PieceKind.Emoji("party", "file-1"), PieceKind.Emoji("old", null)),
+            message.pieces.map { it.kind },
+        )
+        // A DM (no community list): every custom emoji is its name.
+        val dm = chatMessage(row(1, display = "hi xy", segs = segs), null, FakeRules)
+        assertEquals(listOf(PieceKind.Emoji("party"), PieceKind.Emoji("old")), dm.pieces.map { it.kind }.filterIsInstance<PieceKind.Emoji>())
+    }
+
+    @Test
     fun opsApplyInOrderAndClampToTheList() {
         val rows = mutableListOf<MessageRow>()
         applyOps(rows, listOf(ListOp.Reset(listOf(row(3), row(4)))))

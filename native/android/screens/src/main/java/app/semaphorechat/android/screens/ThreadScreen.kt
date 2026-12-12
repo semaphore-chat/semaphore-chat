@@ -186,6 +186,7 @@ fun ThreadScreen(
             },
             actions,
             onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
+            emoji = emoji,
         )
         ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
         ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)

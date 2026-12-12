@@ -7,21 +7,33 @@
 
 package app.semaphorechat.android.kit.chat
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -29,12 +41,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.KitPalette
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.kitTextStyle
 import app.semaphorechat.android.kit.mix
 import app.semaphorechat.android.kit.standOutFill
@@ -65,8 +79,11 @@ sealed interface PieceKind {
     data class Link(val href: String) : PieceKind
     /** [mine]: it names the reader, so it is drawn stronger. */
     data class Mention(val target: MentionTarget, val mine: Boolean = false) : PieceKind
-    /** A custom emoji, drawn as `:name:` until pictures load (D7). */
-    data class Emoji(val name: String) : PieceKind
+    /**
+     * A custom emoji: its picture ([fileId], when the community's list knows it) drawn inline at
+     * text size, and `:name:` while it loads, when it fails, or when there is no picture (a DM).
+     */
+    data class Emoji(val name: String, val fileId: String? = null) : PieceKind
     /** A fenced code block: laid out as a block of its own. */
     data object CodeBlock : PieceKind
 }
@@ -115,6 +132,14 @@ internal fun drawnText(piece: ChatPiece): String = when (val kind = piece.kind) 
 private fun KitPalette.mentionBackground(mine: Boolean, under: Color): Color =
     mix(accent, under, if (mine) Tokens.State.PressedOnFill else Tokens.State.HoverOnFill)
 
+/** The inline content id of a custom emoji's picture. */
+internal fun emojiContentId(fileId: String) = "emoji:$fileId"
+
+/**
+ * A paragraph's runs as styled text. A custom emoji whose picture is in [pictures] (by file id) is
+ * an inline picture whose text, for copying and screen readers, is its `:name:`; any other is its
+ * `:name:` as text.
+ */
 internal fun inlineText(
     pieces: List<ChatPiece>,
     palette: KitPalette,
@@ -122,6 +147,7 @@ internal fun inlineText(
     codeFill: Color,
     onLink: (String) -> Unit,
     onMention: (MentionTarget) -> Unit,
+    pictures: Set<String> = emptySet(),
 ): AnnotatedString = buildAnnotatedString {
     for (piece in pieces) {
         val style = piece.style
@@ -156,7 +182,41 @@ internal fun inlineText(
                     withLink(link) { append(text) }
                 }
             }
+            is PieceKind.Emoji -> {
+                val fileId = kind.fileId
+                if (fileId != null && fileId in pictures) {
+                    withStyle(base) { appendInlineContent(emojiContentId(fileId), text) }
+                } else {
+                    withStyle(base) { append(text) }
+                }
+            }
             else -> withStyle(base) { append(text) }
+        }
+    }
+}
+
+/** The custom emoji pictures [pieces] need, by file id: those loaded so far (the rest draw `:name:`). */
+@Composable
+private fun emojiPictures(pieces: List<ChatPiece>): Map<String, ImageBitmap> {
+    val ids = remember(pieces) { pieces.mapNotNull { (it.kind as? PieceKind.Emoji)?.fileId }.distinct() }
+    if (ids.isEmpty()) return emptyMap()
+    val images = LocalAttachmentImages.current
+    val ready = HashMap<String, ImageBitmap>()
+    for (id in ids) {
+        key(id) {
+            val load by remember(images, id) { images.image(id, false, null) }.collectOnMain()
+            (load as? ImageLoad.Ready)?.let { ready[id] = it.image }
+        }
+    }
+    return ready
+}
+
+/** Each loaded picture as inline content: a square as tall as a line of [body], the picture fitted in it. */
+private fun emojiContent(pictures: Map<String, ImageBitmap>, body: TextStyle): Map<String, InlineTextContent> {
+    val side = if (body.lineHeight.isSpecified) body.lineHeight else body.fontSize
+    return pictures.entries.associate { (fileId, image) ->
+        emojiContentId(fileId) to InlineTextContent(Placeholder(side, side, PlaceholderVerticalAlign.TextCenter)) {
+            Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
     }
 }
@@ -181,10 +241,14 @@ fun MessageText(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         for (block in blocksOf(pieces)) {
             when (block) {
-                is TextBlock.Inline -> BasicText(
-                    inlineText(block.pieces, palette, under, codeFill, onLink, onMention),
-                    style = body,
-                )
+                is TextBlock.Inline -> {
+                    val pictures = emojiPictures(block.pieces)
+                    BasicText(
+                        inlineText(block.pieces, palette, under, codeFill, onLink, onMention, pictures.keys),
+                        style = body,
+                        inlineContent = emojiContent(pictures, body),
+                    )
+                }
                 is TextBlock.Code -> Box(
                     Modifier
                         .fillMaxWidth()

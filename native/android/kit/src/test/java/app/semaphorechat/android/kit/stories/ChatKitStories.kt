@@ -90,7 +90,7 @@ val RICH_PIECES = listOf(
     ChatPiece(" and "),
     ChatPiece("https://lumen.studio/brief", PieceKind.Link("https://lumen.studio/brief")),
     ChatPiece(" "),
-    ChatPiece("party", PieceKind.Emoji("party")),
+    ChatPiece("party", PieceKind.Emoji("party", "emoji-1")),
     ChatPiece("\n"),
     ChatPiece("fn main() {\n    println!(\"a long line that has to scroll sideways on a phone\");\n}", PieceKind.CodeBlock),
     ChatPiece("\nA lookalike host shows as punycode: "),
@@ -199,7 +199,51 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
         }
     },
     Story("kit-message-text") {
-        ChatPage { Column(Modifier.padding(horizontal = Tokens.Space.Md)) { MessageText(RICH_PIECES) } }
+        WithImages { ChatPage { Column(Modifier.padding(horizontal = Tokens.Space.Md)) { MessageText(RICH_PIECES) } } }
+    },
+    // Custom emoji in a message's words: drawn as their picture at text size, with `:name:` while
+    // one loads, when one fails and in a DM (no community list, so no picture). An emoji-only
+    // message stays at text size (design guide, MessageText).
+    Story("kit-message-text-custom-emoji") {
+        WithImages {
+            ChatPage {
+                Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    MessageText(
+                        listOf(
+                            ChatPiece("Shipped "),
+                            ChatPiece("x", PieceKind.Emoji("ship_it", "emoji-2")),
+                            ChatPiece(" and it went fine "),
+                            ChatPiece("x", PieceKind.Emoji("this_is_fine", "emoji-4")),
+                            ChatPiece(", really", style = PieceStyle(bold = true)),
+                            ChatPiece(" "),
+                            ChatPiece("x", PieceKind.Emoji("party_parrot", "emoji-1")),
+                        ),
+                    )
+                    MessageText(
+                        listOf(
+                            ChatPiece("Loading "),
+                            ChatPiece("x", PieceKind.Emoji("slow_loading", "slow-5")),
+                            ChatPiece(", failed "),
+                            ChatPiece("x", PieceKind.Emoji("broken_image", "broken-6")),
+                            ChatPiece(", in a DM "),
+                            ChatPiece("x", PieceKind.Emoji("party_parrot")),
+                        ),
+                    )
+                    MessageText(
+                        listOf(
+                            ChatPiece("x", PieceKind.Emoji("party_parrot", "emoji-1")),
+                            ChatPiece("x", PieceKind.Emoji("party_parrot", "emoji-1")),
+                            ChatPiece("x", PieceKind.Emoji("lgtm", "emoji-3")),
+                        ),
+                    )
+                    MessageText(
+                        words("A long line that wraps around a picture " + "and keeps going ".repeat(3)) +
+                            ChatPiece("x", PieceKind.Emoji("lgtm", "emoji-3")) +
+                            words(" right in the middle of the second line of words."),
+                    )
+                }
+            }
+        }
     },
     Story("kit-message-row") {
         ChatPage {
