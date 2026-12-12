@@ -96,8 +96,8 @@ class CommunitySettingsModelsTest {
     }
 
     @Test
-    fun theSheetIsNamedForTheCommunity() {
-        assertEquals("Invite people to Lumen Studio", InviteText.sheetTitle(" Lumen Studio "))
-        assertEquals("Invite people", InviteText.sheetTitle(""))
+    fun theShareSheetNamesTheCommunity() {
+        assertEquals("Invite people to Lumen Studio", InviteText.shareTitle(" Lumen Studio "))
+        assertEquals("Join Lumen Studio on Semaphore Chat: https://x/#/join/c", InviteText.shareText("Lumen Studio", "https://x/#/join/c"))
     }
 }

@@ -104,7 +104,8 @@ fun InviteSheet(open: Boolean, model: InviteSheetModel, actions: InviteSheetActi
     Sheet(
         open = open,
         onClose = onClose,
-        title = InviteText.sheetTitle(model.community),
+        // Short: a phone's sheet title truncates, and the menu it came from named the community.
+        title = InviteText.INVITE,
         modifier = Modifier.testTag(CommunitySettingsTags.INVITE_SHEET),
     ) {
         Column(
@@ -127,20 +128,24 @@ fun InviteSheet(open: Boolean, model: InviteSheetModel, actions: InviteSheetActi
                 is InviteLinkState.Ready -> LinkCard(link, actions)
             }
             model.error?.let { Alert(AlertSeverity.Danger, it, title = InviteText.CREATE_FAILED) }
-            SelectField(
-                value = model.options.expiry.name,
-                onValueChange = { picked -> actions.onOptions(model.options.copy(expiry = InviteExpiry.valueOf(picked))) },
-                options = InviteExpiry.entries.map { SelectOption(it.name, it.label) },
-                label = InviteText.EXPIRES,
-                modifier = Modifier.fillMaxWidth().testTag("invite-expiry"),
-            )
-            SelectField(
-                value = model.options.maxUses.name,
-                onValueChange = { picked -> actions.onOptions(model.options.copy(maxUses = InviteMaxUses.valueOf(picked))) },
-                options = InviteMaxUses.entries.map { SelectOption(it.name, it.label) },
-                label = InviteText.MAX_USES,
-                modifier = Modifier.fillMaxWidth().testTag("invite-max-uses"),
-            )
+            Option(InviteText.EXPIRES) {
+                SelectField(
+                    value = model.options.expiry.name,
+                    onValueChange = { picked -> actions.onOptions(model.options.copy(expiry = InviteExpiry.valueOf(picked))) },
+                    options = InviteExpiry.entries.map { SelectOption(it.name, it.label) },
+                    label = InviteText.EXPIRES,
+                    modifier = Modifier.testTag("invite-expiry"),
+                )
+            }
+            Option(InviteText.MAX_USES) {
+                SelectField(
+                    value = model.options.maxUses.name,
+                    onValueChange = { picked -> actions.onOptions(model.options.copy(maxUses = InviteMaxUses.valueOf(picked))) },
+                    options = InviteMaxUses.entries.map { SelectOption(it.name, it.label) },
+                    label = InviteText.MAX_USES,
+                    modifier = Modifier.testTag("invite-max-uses"),
+                )
+            }
             if (model.changed) {
                 Button(
                     InviteText.CREATE_NEW,
@@ -152,6 +157,15 @@ fun InviteSheet(open: Boolean, model: InviteSheetModel, actions: InviteSheetActi
                 )
             }
         }
+    }
+}
+
+/** A labelled option: its name, then its picker at the row's end. */
+@Composable
+private fun Option(label: String, field: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        Box(Modifier.weight(1f)) { Text(label) }
+        field()
     }
 }
 

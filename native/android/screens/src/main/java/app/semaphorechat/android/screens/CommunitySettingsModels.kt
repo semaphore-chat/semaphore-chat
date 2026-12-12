@@ -182,7 +182,6 @@ object InviteText {
 
     fun shareTitle(community: String) = "Invite people to ${community.trim()}"
     fun shareText(community: String, link: String) = "Join ${community.trim()} on Semaphore Chat: $link"
-    fun sheetTitle(community: String) = if (community.isBlank()) INVITE else "Invite people to ${community.trim()}"
     fun count(n: Int) = "Invite links ($n)"
 }
 
