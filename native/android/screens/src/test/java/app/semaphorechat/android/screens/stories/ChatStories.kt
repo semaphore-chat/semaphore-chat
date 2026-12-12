@@ -225,7 +225,7 @@ val CHAT_STORIES: List<Story> = listOf(
         Chat(ready(CONVERSATION).copy(connection = ChatConnection.Offline, jump = JumpLabel("Jump to latest", "Jump to latest", false)))
     },
     Story("screen-chat-long") {
-        val long = ChatHeaderModel("a-channel-name-that-goes-on-and-on-past-the-edge", ChannelIcon.Lock, "A community with a name far too long for a phone")
+        val long = ChatHeaderModel("a-channel-name-that-goes-on-and-on-past-the-edge", ChannelIcon.Lock, "A community with a name far too long for a phone", members = true, menu = true)
         Chat(
             ready(
                 (1L..40L).map { n ->

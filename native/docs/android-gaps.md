@@ -55,7 +55,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Communities | Live structural updates (channels, roles, kicks) | done (core events; app re-reads) | `app/CoreStore.kt` | |
 | Communities | Member list: online/offline, hoisted roles | in flight (wt-android-members) | — | |
 | Communities | Member profile sheet (from a member, a name or a mention); your own profile | missing | — | #1157 |
-| Communities | Channel header menu; per-channel notification level; Mark as read | missing (FFI `channel_notify_level`, `mark_conversation_read` unused) | `screens/ChatScreen.kt:636` | #1172 |
+| Communities | Channel header menu; per-channel notification level; Mark as read | done (the channel sheet, from the header's title and Channel options and a long press on a channel row; slots for Search #1171 and Pins #1161) | `screens/ChannelMenu.kt`, `app/ChannelMenuStore.kt` | #1172 |
 | Communities | Community menu; Invite people | missing | `screens/LoungeScreens.kt:238` | #1186 |
 | Communities | A #channel mention inside a DM does nothing when tapped | bug | `app/AppModel.kt:670` | #999 |
 
@@ -326,7 +326,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 | 1 | Profile sheet from a member, name or mention; own profile | #1157 | new `ProfileSheet.kt`, `PeopleHosts.kt`, `ChatScreen.kt` (author tap) | after members lands. Units 11, 19, 25 and 30 need it |
 | 2 | Create and join a community; invite links | #1165 | `LoungeScreens.kt`, manifest, `Navigator.kt` | after members/images land. Parallel with 3 |
 | 3 | In-app image and video viewer | #1159 | new viewer screen, `FileOpener.kt`, `ChatScreen.kt` (tile tap) | parallel with 2; the only `ChatScreen` change is the tap |
-| 4 | Channel header menu: notification level, Mark as read | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
+| 4 | Channel header menu: notification level, Mark as read (**done**: `ChannelMenuSheet`; pass `onSearch` / `onPins` in `ChannelMenuHost`) | #1172 | `ChatScreen.kt` header, `LoungeScreens.kt` (row long-press) | after 2 (`LoungeScreens`). Units 5 and 6 plug into its menu |
 | 5 | Pins list | #1161 | new sheet, header menu | after 4 |
 | 6 | Message search | #1171 | **FFI paging first**, new screen, header menu | after 4; Rust part can start at once |
 | 7 | Unread divider, jump to first unread, DM Seen by | #1173 | `ChatScreen.kt` list, `ConversationStore.kt` | after 3; not with 5/6 in the same week (list vs header: usually rebases cleanly) |

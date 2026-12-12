@@ -1081,6 +1081,7 @@ used.
 |`chevron`|true, false|false|A chevron (`ChevronRight`, `icon.sm`) at the end of the link or button, before `trailing`: a visible sign, on touch too, that the row goes somewhere. It takes `icon.sm` + `space.sm` from the text. Hidden from screen readers. Ignored on a plain row. Web kit only so far.|
 |`busy`|true, false|false|The link or button is working: what it opens is still loading (a tapped channel whose screen is a chunk on its way). It sets `aria-busy`, shows a small Spinner (`icon.sm`) at the end of the link or button in place of the chevron, and stays focusable. A busy button ignores presses. Ignored on a plain or disabled row. Stories: `kit-list-row--busy`, `kit-list-row--busy-light`, `kit-list-row--busy-tinted`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list. See below.|
+|`onLongClick`, `longClickLabel`|a function; text|none|A touch long press on a button row opens the row's actions (a channel row's channel sheet). `longClickLabel` names it in TalkBack's actions menu ("Channel options"). It is never the only way to those actions: the screen also gives a visible button (the chat header's "Channel options"). Android kit only so far; the web and desktop counterpart is a right-click (#1236).|
 
 `leading` holds an Avatar (a person or a community) or an Icon (a channel, a
 setting). The text lines up in the same place whichever you use. `trailing`

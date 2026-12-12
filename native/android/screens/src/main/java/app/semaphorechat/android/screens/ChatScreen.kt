@@ -13,6 +13,8 @@ import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.LinkCard
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.chat.GifEmbed
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -178,6 +180,8 @@ class ChatActions(
     val onOpenDetails: () -> Unit = {},
     /** A channel header's Members: the community's members open. */
     val onOpenMembers: () -> Unit = {},
+    /** A channel header's title or "Channel options": the channel sheet opens. */
+    val onOpenChannelMenu: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -660,7 +664,13 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
             DmLeading(dm)
         }
         val subtitle = if (dm != null) dmSubtitle(dm).orEmpty() else header.community
-        Column(Modifier.weight(1f)) {
+        // A channel's title opens its sheet, as Discord's; "Channel options" below is the visible way.
+        val titleTap = if (dm == null && header.menu) {
+            Modifier.clickable(onClickLabel = ChannelMenuText.OPEN, role = Role.Button, onClick = actions.onOpenChannelMenu)
+        } else {
+            Modifier
+        }
+        Column(Modifier.weight(1f).then(titleTap)) {
             Text(header.name, variant = TextVariant.Name, heading = true, truncate = true)
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
@@ -669,6 +679,7 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
         header.call?.let { call -> DmCallButtons(call, actions) }
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
         if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
+        if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)
     }
 }
 
