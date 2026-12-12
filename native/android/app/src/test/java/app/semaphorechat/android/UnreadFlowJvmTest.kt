@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +25,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import app.semaphorechat.android.screens.ChatModel
+import app.semaphorechat.android.screens.ChatText
 import uniffi.semaphore.ConnectionState
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -79,9 +83,9 @@ class UnreadFlowJvmTest {
         return answer
     }
 
-    private fun postAs(text: String) {
+    private fun postAs(text: String, broadcast: Boolean = false) {
         post("advance_clock", """{"ms":1}""")
-        post("post_as", """{"channelId":"$channelId","authorId":"$authorId","text":"$text","broadcast":false}""")
+        post("post_as", """{"channelId":"$channelId","authorId":"$authorId","text":"$text","broadcast":$broadcast}""")
     }
 
     private fun setUnread(count: Int) = post("set_unread", """{"contextId":"$channelId","unreadCount":$count}""")
@@ -90,7 +94,7 @@ class UnreadFlowJvmTest {
     private fun readMarks(): Int =
         Regex("\"event\":\"markAsRead\"[^{}]*\"payload\":\\{[^{}]*\"$channelId\"").findAll(post("requests", "{}")).count()
 
-    private fun signedIn(test: (SemaphoreCoreInterface, CoreStore) -> Unit) {
+    private fun signedIn(wrap: (SemaphoreCoreInterface) -> SemaphoreCoreInterface = { it }, test: (SemaphoreCoreInterface, CoreStore) -> Unit) {
         val pipe = EventPipe()
         val host = runBlocking {
             start(
@@ -109,7 +113,7 @@ class UnreadFlowJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val core = host.core()
-            val store = CoreStore(core, scope, pipe.events)
+            val store = CoreStore(wrap(core), scope, pipe.events)
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("sign-in and the socket") {
                 core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED
@@ -181,6 +185,84 @@ class UnreadFlowJvmTest {
             runBlocking { core.sendMessage(Conversation.Channel(channelId), MessageDraft("hello", emptyList(), null, emptyList())) }
             until("the divider gone after a send") { chat.state.value.unread == null }
             assertNull(core.unreadMarker(Conversation.Channel(channelId)))
+            chat.leave()
+        }
+    }
+
+    /** Every state [chat] publishes from now on, to check none of them shows a stale divider. */
+    private fun record(chat: ConversationStore, scope: CoroutineScope): MutableList<ChatModel> {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<ChatModel>())
+        scope.launch { chat.state.collect { seen += it } }
+        return seen
+    }
+
+    @Test
+    fun openedAgainItLandsAtTheNewFirstUnreadOrStaysAtTheNewestWhenAllIsRead() {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null && authorId != null)
+        repeat(45) { postAs("first visit $it") }
+        setUnread(40)
+        signedIn { core, store ->
+            val channel = Conversation.Channel(channelId!!)
+            val chat = store.conversation(channel)
+            chat.open()
+            until("the first visit's divider") { chat.state.value.landing != 0 && chat.state.value.unread?.afterKey != null }
+            chat.markAllRead()
+            until("read") { chat.state.value.unread == null }
+            chat.leave()
+
+            // Away, 30 more arrive: the next open lands at the first of them.
+            repeat(30) { postAs("second visit $it", broadcast = true) }
+            fun unread() = core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.id == channelId }?.unreadCount ?: 0u
+            until("the 30 counted") { unread() >= 30u }
+            val states = record(chat, CoroutineScope(Dispatchers.Default + SupervisorJob()))
+            chat.open()
+            until("the second visit's landing") { chat.state.value.landing != 0 && chat.state.value.unread?.afterKey != null }
+            val second = chat.state.value
+            val after = second.messages.indexOfFirst { it.key == second.unread!!.afterKey }
+            assertEquals("second visit 0", second.messages[after + 1].pieces.joinToString("") { it.text })
+            assertTrue("no divider shown before the open landed", states.toList().none { it.landing == 0 && it.unread != null })
+
+            // Read down to the newest, away and back with nothing new: no divider, the newest rows.
+            chat.markAllRead()
+            until("read again") { chat.state.value.unread == null }
+            chat.jump()
+            until("at the newest") { chat.state.value.atLiveEdge }
+            chat.leave()
+            until("nothing counted") { unread() == 0u }
+            chat.open()
+            until("the third visit's landing") { chat.state.value.landing != 0 && chat.state.value.landing != second.landing }
+            assertNull(chat.state.value.unread)
+            assertTrue(chat.state.value.atLiveEdge)
+            assertEquals("second visit 29", chat.state.value.messages.last().pieces.joinToString("") { it.text })
+            chat.leave()
+        }
+    }
+
+    @Test
+    fun markAsReadThatFailsKeepsTheDividerAndSaysSo() {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null && authorId != null)
+        repeat(5) { postAs("refused $it") }
+        setUnread(3)
+        val refuse = java.util.concurrent.atomic.AtomicBoolean(true)
+        signedIn(wrap = { core ->
+            object : SemaphoreCoreInterface by core {
+                override suspend fun markConversationRead(conversation: Conversation): Boolean {
+                    if (refuse.get()) throw CoreException.Failed("offline")
+                    return core.markConversationRead(conversation)
+                }
+            }
+        }) { _, store ->
+            val chat = store.conversation(Conversation.Channel(channelId!!))
+            chat.open()
+            until("the divider") { chat.state.value.landing != 0 && chat.state.value.unread != null }
+            chat.markAllRead()
+            until("the problem said") { chat.state.value.actionProblem == ChatText.COULDNT_MARK_READ }
+            assertNotNull("the divider stays", chat.state.value.unread)
+
+            refuse.set(false)
+            chat.dismissProblem()
+            chat.markAllRead()
+            until("the divider gone") { chat.state.value.unread == null }
             chat.leave()
         }
     }

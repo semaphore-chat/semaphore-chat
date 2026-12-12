@@ -137,6 +137,7 @@ object ChatText {
     fun start(name: String) = "This is the start of #$name."
     /** The unread divider's label (the guide's `ListSeparator` "New"). */
     const val UNREAD = "New"
+    const val COULDNT_MARK_READ = "Couldn't mark the conversation as read. Try again."
 
     /** The unread bar: "12 new messages since 3:42 PM", or without the time when it isn't loaded. */
     fun unreadSince(count: Int, since: String?): String {
@@ -786,32 +787,26 @@ private fun ChatList(
         }
     }
 
-    // Opening where the unread start (Discord's): once the first rows are in, a divider above the
-    // screen is brought to its top. Until then nothing is marked read, so the open doesn't read
-    // what the reader hasn't seen. [placing] is set again when the bar asks for rows around it.
-    var placed by remember(listState) { mutableStateOf(false) }
-    var placing by remember(listState) { mutableStateOf(true) }
-    LaunchedEffect(placing, dividerIndex, chat.messages.isEmpty(), chat.focusKey) {
-        if (!placing || chat.messages.isEmpty()) return@LaunchedEffect
-        when {
-            dividerIndex >= 0 && chat.focusKey == null -> {
-                if (!dividerShown(listState, dividerIndex)) placeAtTop(listState, dividerIndex)
-                placing = false
-                placed = true
-            }
-            // Nothing to place on open (nothing unread, a mention's jump, or the row isn't loaded).
-            !placed -> {
-                placing = false
-                placed = true
-            }
-            // The bar's rows around the divider are on their way.
-            else -> Unit
+    // Opening where the unread start (Discord's): once this visit's open has landed
+    // ([ChatModel.landing]), a divider above the screen is brought to its top, once per landing.
+    // Rows and a divider shown before it are the last visit's and are never placed from. Until
+    // it's placed nothing is marked read, so the open doesn't read what the reader hasn't seen.
+    var placedLanding by remember(listState) { mutableStateOf(-1) }
+    val placed = chat.landing != 0 && placedLanding == chat.landing
+    LaunchedEffect(chat.landing, dividerIndex, chat.messages.isEmpty(), chat.focusKey) {
+        val landing = chat.landing
+        if (landing == 0 || placedLanding == landing || chat.messages.isEmpty()) return@LaunchedEffect
+        // Nothing to place (nothing unread, a mention's jump, or the divider's row isn't loaded):
+        // this landing is done all the same, so a divider that comes later doesn't move the list.
+        if (dividerIndex >= 0 && chat.focusKey == null && !dividerShown(listState, dividerIndex)) {
+            placeAtTop(listState, dividerIndex)
         }
+        placedLanding = landing
     }
 
     // The bar shows while the divider is above the screen (or not loaded), until the reader has
     // been at the newest row: reading on below the divider, it takes them back to it.
-    var readToNewest by remember(listState) { mutableStateOf(false) }
+    var readToNewest by remember(listState, chat.landing) { mutableStateOf(false) }
     val dividerAbove by remember(listState, dividerIndex) {
         derivedStateOf {
             val top = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
@@ -881,13 +876,9 @@ private fun ChatList(
         if (unread != null && placed && !readToNewest && dividerAbove) {
             UnreadBar(
                 ChatText.unreadSince(unread.count, since?.let(format::listTime)),
+                // Not loaded: the app reads the rows around it, and their landing places it.
                 onJump = {
-                    if (dividerIndex >= 0) {
-                        scope.launch { placeAtTop(listState, dividerIndex) }
-                    } else {
-                        placing = true
-                        actions.onJumpToUnread()
-                    }
+                    if (dividerIndex >= 0) scope.launch { placeAtTop(listState, dividerIndex) } else actions.onJumpToUnread()
                 },
                 onMarkRead = actions.onMarkAllRead,
                 modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),

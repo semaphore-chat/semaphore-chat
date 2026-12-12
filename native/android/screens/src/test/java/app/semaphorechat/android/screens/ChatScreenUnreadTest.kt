@@ -4,6 +4,9 @@ package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -119,6 +122,68 @@ class ChatScreenUnreadTest {
         rule.runOnUiThread { runBlocking { list.scrollToItem(5) } }
         rule.waitForIdle()
         assertEquals(0, rule.onAllNodesWithTextCount(UNREAD_BAR_MARK_READ))
+    }
+
+    /** Shows [first], then each later model in turn, as the store publishes them. */
+    private fun showInTurn(list: LazyListState, log: Log, first: ChatModel): (ChatModel) -> Unit {
+        var model by mutableStateOf(first)
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot { ChatScreen(ChatHeaderModel("general"), model, format, log.actions, list) }
+            }
+        }
+        rule.waitForIdle()
+        return { next ->
+            model = next
+            rule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun openedAgainItWaitsForThisVisitsLandingAndPlacesTheNewDivider() {
+        val list = LazyListState()
+        val log = Log()
+        val rows = messages(60)
+        // The last visit's rows and divider while this visit's open is on its way: not placed from.
+        val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, rows, unread = UnreadModel(afterKey = 10, count = 49), landing = 0))
+        assertEquals("nothing placed before the open lands", 0, list.firstVisibleItemIndex)
+        assertFalse("nothing marked read before it lands", "seenNewest" in log.lines)
+
+        // It lands with a new divider: the list goes to it.
+        publish(ChatModel(ChatFace.Ready, rows, unread = UnreadModel(afterKey = 29, count = 30), atLiveEdge = true, landing = 3))
+        val divider = chatEntries(rows, format, 29L).asReversed().indexOfFirst { it is ChatEntry.Unread }
+        assertTrue("the new divider is on screen: ${shownIndices(list)}", divider in shownIndices(list))
+        assertFalse(log.lines.toString(), "seenNewest" in log.lines)
+    }
+
+    @Test
+    fun openedAgainWithEverythingReadItStaysAtTheNewest() {
+        val list = LazyListState()
+        val log = Log()
+        val rows = messages(60)
+        val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, rows, unread = UnreadModel(afterKey = 10, count = 49), landing = 0))
+        publish(ChatModel(ChatFace.Ready, rows, landing = 3))
+        assertEquals("no jump into history", 0, list.firstVisibleItemIndex)
+        assertTrue(log.lines.toString(), "seenNewest" in log.lines)
+    }
+
+    @Test
+    fun aJumpThatFetchedNothingDoesNotPlaceADividerThatComesLater() {
+        val list = LazyListState()
+        val log = Log()
+        val rows = messages(60)
+        // Opened short of the newest, the divider's row not loaded: the bar.
+        val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = null, count = 80), landing = 1))
+        rule.runOnUiThread { runBlocking { list.scrollToItem(8) } }
+        rule.waitForIdle()
+        rule.onNodeWithText("80 new messages").performClick()
+        // The app had nothing to fetch: a landing with no divider.
+        publish(ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = null, count = 80), landing = 2))
+        assertEquals(8, list.firstVisibleItemIndex)
+        // Later the divider's row arrives (rows read toward the newest): the list stays where it is.
+        publish(ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = 5, count = 80), landing = 2))
+        assertEquals("not moved unasked", 8, list.firstVisibleItemIndex)
+        assertEquals(listOf("jumpToUnread"), log.lines)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) =

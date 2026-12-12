@@ -214,6 +214,12 @@ data class ChatModel(
     val focusKey: Long? = null,
     /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
     val unread: UnreadModel? = null,
+    /**
+     * Which landing of the rows this is: a new number each time an open (or the bar's jump to the
+     * first unread) has landed, 0 while one is on its way. The list places itself once per landing,
+     * so a conversation opened again never places from the last visit's rows and divider.
+     */
+    val landing: Int = 1,
 )
 
 /**

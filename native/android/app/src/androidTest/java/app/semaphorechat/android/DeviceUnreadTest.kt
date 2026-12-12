@@ -147,6 +147,24 @@ class DeviceUnreadTest {
             }
             compose.onNode(hasText(UNREAD_BAR_MARK_READ) and hasClickAction()).whenStill(compose).performClick()
             compose.waitUntil(DeviceSignIn.timeoutMs) { none(bar) && none(divider) }
+
+            // Back to the channels; 30 more arrive meanwhile. Opened again, the list lands at the
+            // first of them, not at the last visit's divider.
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            repeat(30) {
+                control(server, "advance_clock", """{"ms":1}""")
+                control(server, "post_as", """{"channelId":"$channel","authorId":"$author","text":"device again $it","broadcast":true}""")
+            }
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            fun unread() = core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.id == channel }?.unreadCount ?: 0u
+            compose.waitUntil(DeviceSignIn.timeoutMs) { unread() >= 30u }
+            waitFor(hasText("lfg") and hasClickAction())
+            compose.onNode(hasText("lfg") and hasClickAction()).whenStill(compose).performClick()
+            waitFor(divider)
+            waitFor(hasText("device again 0"))
+            compose.onNode(divider).assertIsDisplayed()
+            compose.onNode(hasText("device again 0")).assertIsDisplayed()
         } finally {
             control(server, "set_unread", """{"contextId":"$channel","unreadCount":0}""")
             scenario.close()
