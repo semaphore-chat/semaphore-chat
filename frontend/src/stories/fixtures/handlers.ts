@@ -29,6 +29,7 @@ import type {
   NotificationListResponseDto,
   UserNotificationSettingsDto,
 } from '../../api-client/types.gen';
+import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import type { Message } from '../../types/message.type';
 import { allScenarioUsers, findChannel, findScenarioUser, type Scenario } from './types';
 import { resolveFileSvg } from './avatars';
@@ -114,6 +115,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         name: scenario.instanceName,
         registrationMode: 'INVITE_ONLY',
         maxFileSizeBytes: 25 * 1024 * 1024,
+        maxMessageLength: MAX_MESSAGE_LENGTH,
         gifSearchEnabled: false,
         passwordResetEnabled: true,
         desktopBrowserLogin: true,
