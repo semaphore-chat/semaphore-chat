@@ -138,6 +138,9 @@ class CoreStore(
     /** The open channel sheets' stores (one at a time in practice), re-read on core's bursts. Guarded by itself. */
     private val channelMenus = LinkedHashSet<ChannelMenuStore>()
 
+    /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
+    private val pinLists = LinkedHashSet<PinsStore>()
+
     val session: StateFlow<SessionState> = sessionState
     val connection: StateFlow<ConnectionState> = connectionState
     val appearance: StateFlow<Appearance> = appearanceState
@@ -287,6 +290,18 @@ class CoreStore(
         synchronized(channelMenus) { channelMenus -= store }
     }
 
+    /** A channel's pins list, read now and on every burst until [closePins]. */
+    fun pins(channelId: String): PinsStore {
+        val store = PinsStore(channelId, CorePins(core), scope)
+        synchronized(pinLists) { pinLists += store }
+        store.read()
+        return store
+    }
+
+    fun closePins(store: PinsStore) {
+        synchronized(pinLists) { pinLists -= store }
+    }
+
     /** A channel's composer, with the draft left in it. */
     fun composer(communityId: String, channelId: String): ComposerStore {
         val conversation = Conversation.Channel(channelId)
@@ -426,6 +441,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) gifs.refresh() else gifs.reset()
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each

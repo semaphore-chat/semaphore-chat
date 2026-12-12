@@ -30,6 +30,9 @@ private val WITH_SLOTS = ChannelMenuActions(onSearch = {}, onPins = {}, onCopyLi
 /** As the app opens it signed in: "Copy link" is always there (#1177). */
 private val APP = ChannelMenuActions(onCopyLink = {})
 
+/** As the app opens it with pins (#1161). */
+private val APP_PINS = ChannelMenuActions(onPins = {}, onCopyLink = {})
+
 @Composable
 private fun Under(name: String = "general") = ChatScreen(
     ChatHeaderModel(name, community = "Lumen Studio", members = true, menu = true),
@@ -53,6 +56,7 @@ val CHANNEL_MENU_STORIES: List<Story> = listOf(
     Story("screen-channel-menu-marking") { Menu(READY.copy(markingRead = true)) },
     Story("screen-channel-menu-mark-failed") { Menu(READY.copy(markFailed = true)) },
     Story("screen-channel-menu-slots") { Menu(READY.copy(pinnedCount = 3), actions = WITH_SLOTS) },
+    Story("screen-channel-menu-pins") { Menu(READY.copy(pinnedCount = 4), actions = APP_PINS) },
     Story("screen-channel-menu-long-name") {
         Menu(READY.copy(name = "a-channel-name-that-goes-on-and-on-past-the-edge-of-any-phone"))
     },
