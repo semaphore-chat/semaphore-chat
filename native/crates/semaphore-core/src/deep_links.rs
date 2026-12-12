@@ -337,7 +337,10 @@ mod tests {
     #[test]
     fn deep_links_read_as_app_links() {
         assert_eq!(
-            parse_app_link(None, &format!("semaphore://community/{UUID}/channel/{UUID2}")),
+            parse_app_link(
+                None,
+                &format!("semaphore://community/{UUID}/channel/{UUID2}")
+            ),
             Some(AppLink::Channel {
                 community_id: UUID.into(),
                 channel_id: UUID2.into()
@@ -406,7 +409,9 @@ mod tests {
             assert_eq!(
                 parse_app_link(
                     Some(SERVER),
-                    &format!("https://chat.example/#/community/c1/channel/x1?highlight=m1&thread={thread}")
+                    &format!(
+                        "https://chat.example/#/community/c1/channel/x1?highlight=m1&thread={thread}"
+                    )
                 ),
                 message(
                     Some("c1"),
@@ -490,9 +495,8 @@ mod tests {
                 (None, dm.clone(), "r2", Some("p2"), Some("p2")),
             ];
             for (community, conversation, message_id, thread, highlight) in cases {
-                let url =
-                    message_link_url(server, community, &conversation, message_id, thread)
-                        .unwrap_or_else(|| panic!("{server} {conversation:?}"));
+                let url = message_link_url(server, community, &conversation, message_id, thread)
+                    .unwrap_or_else(|| panic!("{server} {conversation:?}"));
                 assert_eq!(
                     parse_app_link(Some(server), &url),
                     message(community, conversation.clone(), highlight, thread),
