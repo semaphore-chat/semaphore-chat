@@ -362,6 +362,30 @@ impl State {
         self.view_changed(ViewKey::Notifications);
     }
 
+    /// A read of the centre that was on its way when `newNotification` added a row was answered
+    /// before that row existed. Replacing the list with it would drop the row until the read again
+    /// lands (#1224), so the rows cached since, newer than anything in the answer, are kept on top.
+    /// The read again that follows a dirty answer replaces the list as usual.
+    pub(crate) fn w2_keep_newer_notifications(&self, key: &QueryKey, value: &mut CacheValue) {
+        let CacheValue::Notifications(answer) = value else {
+            return;
+        };
+        let Some(cached) = self.cache.notifications(key) else {
+            return;
+        };
+        let newest = answer.rows.iter().map(|row| row.created_at).max();
+        let kept: Vec<wire::NotificationDto> = cached
+            .rows
+            .iter()
+            .filter(|row| {
+                newest.is_none_or(|newest| row.created_at > newest)
+                    && !answer.rows.iter().any(|known| known.id == row.id)
+            })
+            .cloned()
+            .collect();
+        answer.rows.splice(0..0, kept);
+    }
+
     pub(crate) fn badge_changed(&mut self) {
         self.view_changed(ViewKey::Badge);
         self.view_changed(ViewKey::Rail);
