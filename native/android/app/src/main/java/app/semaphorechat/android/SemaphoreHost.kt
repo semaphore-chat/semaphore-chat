@@ -81,6 +81,12 @@ object SemaphoreHost {
             gateway.snapshot().participants.firstOrNull { it.identity == identity }
                 ?.videoTracks?.count { it.subscribed } ?: 0
 
+        /**
+         * Closes the LiveKit room at once, under core and the engine, as a hang-up that lands
+         * mid-negotiation does inside the SDK (DeviceCallTeardownTest, #1258).
+         */
+        internal fun disconnectRoomForTest() = gateway.disconnect()
+
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }

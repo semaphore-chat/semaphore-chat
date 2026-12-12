@@ -2,6 +2,12 @@
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 plugins {
     id("com.android.application")
@@ -244,6 +250,9 @@ dependencies {
     // The voice engine's tests drive their own dispatcher and clock.
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    // LiveKitPatchTest hands the SDK's PeerConnectionTransport its SDP parser, a runtime-only
+    // dependency of livekit-android (the same version).
+    testImplementation("javax.sip:android-jain-sip-ri:1.3.0-91")
     // The hosts' tests: their sheets as a reader presses them (the same rule as the kit's tests).
     testImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
@@ -257,4 +266,249 @@ dependencies {
     // The device flow test drives the real screens through Compose's test rule.
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+// ---------------------------------------------------------------------------------------------
+// The LiveKit patch (README.md, "LiveKit patch"): livekit-android's PeerConnectionTransport, from
+// ../livekit-patch, swapped into the SDK's AAR by an artifact transform on every configuration
+// this module resolves, so the APK, the unit tests and the instrumented tests all run it.
+// `-Psemaphore.livekitPatch=off` turns the swap off for debug, unit-test and instrumented-test
+// builds only, to show LiveKitPatchTest failing without it: a release build always has the patch,
+// and one asked for with the switch off fails.
+
+/** Whether an AAR has been through [LiveKitPatch] (true) or not yet (false). */
+val liveKitPatched: Attribute<Boolean> = Attribute.of("semaphore.livekitPatched", Boolean::class.javaObjectType)
+val patchedLiveKitVersion: String = providers.gradleProperty("semaphore.livekitPatchedVersion").get()
+val patchedLiveKitClassSha256: String = providers.gradleProperty("semaphore.livekitPatchedClassSha256").get()
+val liveKitPatchOn = providers.gradleProperty("semaphore.livekitPatch").getOrElse("on") != "off"
+
+/**
+ * Rewrites livekit-android's AAR: in its classes.jar, the classes ../livekit-patch compiled
+ * replace the SDK's own (PeerConnectionTransport, its lambdas and the file's other declarations).
+ * Every other AAR passes through. It fails the build when:
+ * - livekit-android is not the version the patch was taken from, or its PeerConnectionTransport
+ *   is not the class that version shipped (a version bumped without porting the source);
+ * - a field or method of the SDK's replaced classes, other than a private or synthetic one, is
+ *   missing from the patched classes (a call from the rest of the SDK would not link).
+ */
+abstract class LiveKitPatch : TransformAction<LiveKitPatch.Parameters> {
+    interface Parameters : TransformParameters {
+        @get:InputFiles
+        @get:PathSensitive(PathSensitivity.RELATIVE)
+        val patchClasses: ConfigurableFileCollection
+
+        @get:Input
+        val patchedVersion: Property<String>
+
+        /** The sha256 of the unpatched PeerConnectionTransport.class of [patchedVersion]. */
+        @get:Input
+        val patchedClassSha256: Property<String>
+    }
+
+    @get:InputArtifact
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val inputArtifact: Provider<FileSystemLocation>
+
+    override fun transform(outputs: TransformOutputs) {
+        val aar = inputArtifact.get().asFile
+        val version = Regex("""livekit-android-(\d+\.\d+\.\d+\S*)\.aar""").matchEntire(aar.name)?.groupValues?.get(1)
+        if (version == null) {
+            outputs.file(inputArtifact)
+            return
+        }
+        refusal(version, parameters.patchedVersion.get())?.let { throw GradleException(it) }
+        // The compiled classes, by their path in the jar; Kotlin's module file stays the SDK's.
+        val replacements = sortedMapOf<String, ByteArray>()
+        for (root in parameters.patchClasses.files) {
+            root.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }.forEach {
+                replacements[it.relativeTo(root).invariantSeparatorsPath] = it.readBytes()
+            }
+        }
+        if (MAIN !in replacements) throw GradleException("the LiveKit patch compiled no $MAIN (${parameters.patchClasses.files})")
+
+        val out = outputs.file(aar.name)
+        ZipFile(aar).use { zip ->
+            ZipOutputStream(out.outputStream()).use { writer ->
+                for (entry in zip.entries()) {
+                    writer.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
+                    if (entry.name == "classes.jar") {
+                        writer.write(patchJar(zip.getInputStream(entry).readBytes(), replacements))
+                    } else {
+                        zip.getInputStream(entry).use { it.copyTo(writer) }
+                    }
+                    writer.closeEntry()
+                }
+            }
+        }
+    }
+
+    /**
+     * The SDK's classes from the patched file that the patch's compile no longer makes (a renamed
+     * lambda) go too. Dagger's generated factory is not from that file and stays.
+     */
+    private fun fromPatchedFile(name: String) =
+        name.startsWith("io/livekit/android/room/PeerConnectionTransport") &&
+            !name.startsWith("io/livekit/android/room/PeerConnectionTransport_Factory")
+
+    private fun patchJar(jar: ByteArray, replacements: Map<String, ByteArray>): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        val seen = mutableSetOf<String>()
+        val missing = mutableListOf<String>()
+        ZipInputStream(jar.inputStream()).use { input ->
+            ZipOutputStream(bytes).use { writer ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    val name = entry.name
+                    seen += name
+                    val replacement = replacements[name]
+                    if (replacement == null && fromPatchedFile(name)) continue
+                    writer.putNextEntry(ZipEntry(name).apply { time = entry.time })
+                    if (replacement == null) {
+                        input.copyTo(writer)
+                    } else {
+                        val original = input.readBytes()
+                        if (name == MAIN) checkOriginal(original)
+                        (members(original) - members(replacement)).mapTo(missing) { "${name.removeSuffix(".class")}: $it" }
+                        writer.write(replacement)
+                    }
+                    writer.closeEntry()
+                }
+                for ((name, replacement) in replacements) {
+                    if (name in seen) continue
+                    // Only the patched file's own new classes may be added, nothing else of the SDK's.
+                    if (!fromPatchedFile(name)) throw GradleException("the LiveKit patch adds $name, which the SDK does not have")
+                    writer.putNextEntry(ZipEntry(name).apply { time = 0L })
+                    writer.write(replacement)
+                    writer.closeEntry()
+                }
+            }
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "the LiveKit patch's classes lack members the SDK's have, which the rest of the SDK may call " +
+                    "(an internal name mangled for another module?):\n  " + missing.joinToString("\n  "),
+            )
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun checkOriginal(original: ByteArray) {
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(original).joinToString("") { "%02x".format(it) }
+        if (sha256 != parameters.patchedClassSha256.get()) {
+            throw GradleException(
+                "livekit-android's $MAIN is not the one native/android/livekit-patch was taken from " +
+                    "(sha256 $sha256, semaphore.livekitPatchedClassSha256 says ${parameters.patchedClassSha256.get()}): " +
+                    "port the patch to this version's source (native/android/README.md, \"LiveKit patch\").",
+            )
+        }
+    }
+
+    /** A class's fields and methods that other classes can reach: not private, not synthetic. */
+    private fun members(bytes: ByteArray): Set<String> {
+        val found = mutableSetOf<String>()
+        fun reachable(access: Int, name: String) =
+            access and org.objectweb.asm.Opcodes.ACC_PRIVATE == 0 &&
+                access and org.objectweb.asm.Opcodes.ACC_SYNTHETIC == 0 &&
+                !name.startsWith("access$")
+        org.objectweb.asm.ClassReader(bytes).accept(
+            object : org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                override fun visitField(access: Int, name: String, descriptor: String, signature: String?, value: Any?) =
+                    null.also { if (reachable(access, name)) found += "field $name $descriptor" }
+
+                override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<String>?) =
+                    null.also { if (reachable(access, name)) found += "method $name$descriptor" }
+            },
+            org.objectweb.asm.ClassReader.SKIP_CODE,
+        )
+        return found
+    }
+
+    companion object {
+        const val MAIN = "io/livekit/android/room/PeerConnectionTransport.class"
+
+        /** Why a livekit-android of [version] cannot take the patch, or null if it can. */
+        fun refusal(version: String, patched: String): String? =
+            if (version == patched) {
+                null
+            } else {
+                "livekit-android is $version, but native/android/livekit-patch patches $patched. " +
+                    "Port the patch to $version, or drop it if $version has the fix " +
+                    "(livekit/client-sdk-android#1091): native/android/README.md, \"LiveKit patch\"."
+            }
+    }
+}
+
+val liveKitPatchClasses by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named("semaphore-livekit-patch-classes"))
+    }
+}
+
+dependencies {
+    liveKitPatchClasses(project(":livekit-patch"))
+    attributesSchema { attribute(liveKitPatched) }
+    artifactTypes.maybeCreate("aar").attributes.attribute(liveKitPatched, false)
+    registerTransform(LiveKitPatch::class) {
+        from.attribute(liveKitPatched, false).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "aar")
+        to.attribute(liveKitPatched, true).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "aar")
+        parameters {
+            patchClasses.from(liveKitPatchClasses)
+            patchedVersion.set(patchedLiveKitVersion)
+            patchedClassSha256.set(patchedLiveKitClassSha256)
+        }
+    }
+}
+
+/**
+ * The version check, whatever the switch says: livekit-android as this module resolves it must be
+ * the version the patch was taken from (the transform checks the class itself where it runs).
+ */
+val checkLiveKitPatchVersion by tasks.registering {
+    val graph = configurations.named("releaseRuntimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }
+    val patched = patchedLiveKitVersion
+    doLast {
+        val found = mutableSetOf<String>()
+        fun walk(component: org.gradle.api.artifacts.result.ResolvedComponentResult, seen: MutableSet<Any>) {
+            if (!seen.add(component.id)) return
+            val module = component.moduleVersion
+            if (module != null && module.group == "io.livekit" && module.name == "livekit-android") found += module.version
+            component.dependencies.filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                .forEach { walk(it.selected, seen) }
+        }
+        walk(graph.get(), mutableSetOf())
+        if (found.isEmpty()) throw GradleException("livekit-android is not in the release runtime classpath")
+        found.forEach { version -> LiveKitPatch.refusal(version, patched)?.let { throw GradleException(it) } }
+    }
+}
+
+// The transform's patch classes are built by ../livekit-patch first. Gradle does not schedule the
+// tasks behind a transform parameter on its own, and every variant task here follows preBuild.
+tasks.named("preBuild") { dependsOn(liveKitPatchClasses, checkLiveKitPatchVersion) }
+
+configurations.configureEach {
+    // The switch never reaches a release configuration: a release always carries the patch.
+    val switchedOff = !liveKitPatchOn && !name.contains("release", ignoreCase = true)
+    if (isCanBeResolved && name != liveKitPatchClasses.name && !switchedOff) attributes.attribute(liveKitPatched, true)
+}
+
+if (!liveKitPatchOn) {
+    gradle.taskGraph.whenReady {
+        val release = allTasks.filter { it.project == project && it.name.contains("release", ignoreCase = true) }
+        if (release.isNotEmpty()) {
+            throw GradleException(
+                "semaphore.livekitPatch=off is for debug and test builds; a release build always carries the " +
+                    "LiveKit patch (asked for: ${release.take(3).joinToString { it.path }}, ${release.size} release tasks in all)",
+            )
+        }
+    }
+}
+
+// LiveKitPatchTest builds the SDK's `internal` PeerConnectionTransport, as the SDK's own tests do:
+// the unit tests (only) see livekit-android's internals.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.endsWith("UnitTestKotlin")) {
+        friendPaths.from(libraries.filter { it.path.contains("livekit-android-$patchedLiveKitVersion") })
+    }
 }
