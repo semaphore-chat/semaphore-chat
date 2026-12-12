@@ -52,7 +52,7 @@ class CommunitySettingsNavJvmTest {
         override fun set(server: String, communityId: String) = Unit
     }
 
-    private class Harness {
+    private inner class Harness {
         val pipe = EventPipe()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val rows = AtomicReference(listOf(row("c-lumen"), row("c-trail")))
