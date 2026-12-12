@@ -31,6 +31,7 @@ import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.JumpLabel
+import app.semaphorechat.android.screens.UnreadModel
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.QuoteItem
 import app.semaphorechat.android.screens.ThreadHeaderModel
@@ -147,6 +148,11 @@ private val PICKED = listOf(
 
 private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: String) = MentionSuggestion(kind, id, label, insert)
 
+/** Forty rows, three authors, a few minutes apart. */
+private val LONG: List<ChatMessage> = (1L..40L).map { n ->
+    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"))
+}
+
 private fun ready(messages: List<ChatMessage>, atStart: Boolean = false) =
     ChatModel(face = ChatFace.Ready, messages = messages, atStart = atStart)
 
@@ -219,6 +225,16 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-composer-attach-off") { Chat(ready(CONVERSATION), composer = ComposerModel(canAttach = false)) },
     Story("screen-chat-typing-jump") {
         Chat(ready(CONVERSATION).copy(typing = "Priya and Sam are typing…", jump = JumpLabel("3 new", "Jump to latest, 3 new messages", true)))
+    },
+    // The unread divider (#1173): a few unread, the divider in view; many, read on below the
+    // divider (the bar and Jump to latest); and the bar while the first unread isn't loaded, in
+    // rows opened short of the newest.
+    Story("screen-chat-unread") { Chat(ready(CONVERSATION).copy(unread = UnreadModel(afterKey = 6, count = 4))) },
+    Story("screen-chat-unread-many") {
+        Chat(ready(LONG).copy(unread = UnreadModel(afterKey = 8, count = 32), atLiveEdge = false, jump = JumpLabel("Jump to latest", "Jump to latest", false)))
+    },
+    Story("screen-chat-unread-bar") {
+        Chat(ready(LONG).copy(unread = UnreadModel(afterKey = null, count = 128), atLiveEdge = false, jump = JumpLabel("Jump to latest", "Jump to latest", false)))
     },
     Story("screen-chat-reconnecting") { Chat(ready(CONVERSATION).copy(connection = ChatConnection.Reconnecting)) },
     Story("screen-chat-offline") {

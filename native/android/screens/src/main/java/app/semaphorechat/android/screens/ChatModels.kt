@@ -177,6 +177,13 @@ data class ThreadHeaderModel(
     val toggling: Boolean = false,
 )
 
+/**
+ * Where the unread messages started when the conversation opened (core's `unread_marker`), which
+ * stays put while it is open. [afterKey] is the row the divider goes below, null while that row
+ * isn't loaded; [count] how many were unread then.
+ */
+data class UnreadModel(val afterKey: Long?, val count: Int)
+
 data class ChatModel(
     val face: ChatFace = ChatFace.Loading,
     /** Oldest first. */
@@ -205,6 +212,8 @@ data class ChatModel(
      * scrolls to it and then clears it ([focusShown]).
      */
     val focusKey: Long? = null,
+    /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
+    val unread: UnreadModel? = null,
 )
 
 /**

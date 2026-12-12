@@ -1035,6 +1035,8 @@ private fun ConversationChat(
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,
             onJump = chat::jump,
+            onJumpToUnread = chat::jumpToUnread,
+            onMarkAllRead = chat::markAllRead,
             onAwayChanged = chat::setAway,
             // The store marks only while shown (resumed) and at the bottom.
             onSeenNewest = chat::markSeen,

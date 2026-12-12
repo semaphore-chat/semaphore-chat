@@ -276,17 +276,41 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
     }
 }
 
-/** A day's separator in the list: a hairline with the day in the middle. */
+/** Which break a [ListSeparator] marks (the web kit's `variant`). */
+enum class ListSeparatorVariant {
+    /** A new day: a hairline with the day's name in the middle ("Today"). */
+    Day,
+
+    /** Where the unread messages start: an accent line running to its name at the end ("New"). */
+    Unread,
+}
+
+/**
+ * A break in a list of messages (the web kit's `ListSeparator`): a new day, or where the unread
+ * messages start. A heading named by its label.
+ */
 @Composable
-fun DayDivider(label: String, modifier: Modifier = Modifier) {
-    val hairline = Kit.palette.hairline
+fun ListSeparator(label: String, variant: ListSeparatorVariant, modifier: Modifier = Modifier) {
+    val palette = Kit.palette
+    val line = if (variant == ListSeparatorVariant.Day) palette.hairline else palette.accent
     Row(
         modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Sm).semantics { heading() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
     ) {
-        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(hairline))
-        Text(label, variant = TextVariant.Small, tone = TextTone.Secondary)
-        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(hairline))
+        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(line))
+        when (variant) {
+            ListSeparatorVariant.Day -> {
+                Text(label, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
+                Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(line))
+            }
+            // At most half the line, so a long label is cut and the rule still shows.
+            ListSeparatorVariant.Unread ->
+                Text(label, variant = TextVariant.Small, tone = TextTone.Accent, truncate = true, modifier = Modifier.weight(1f, fill = false))
+        }
     }
 }
+
+/** A day's separator in the list: [ListSeparator]'s [ListSeparatorVariant.Day]. */
+@Composable
+fun DayDivider(label: String, modifier: Modifier = Modifier) = ListSeparator(label, ListSeparatorVariant.Day, modifier)

@@ -105,4 +105,39 @@ class ChatFormatTest {
         assertEquals(days[0].epochDay, days[2].epochDay)
         assertEquals("every key once", entries.size, entries.map { it.key }.toSet().size)
     }
+
+    @Test
+    fun theUnreadDividerGoesBelowItsRowAndStartsANewGroup() {
+        val base = now - 60_000
+        val rows = listOf(row(1, "a", base), row(2, "a", base + 1_000), row(3, "a", base + 2_000))
+        val entries = chatEntries(rows, format, unreadAfter = 2)
+        val keys = entries.map { it.key }
+        assertEquals(listOf("day-1", "m-1", "m-2", UNREAD_KEY, "m-3"), keys)
+        val third = entries.last() as ChatEntry.Message
+        assertFalse("the first unread starts its own group", third.continued)
+        assertTrue((entries[2] as ChatEntry.Message).continued)
+    }
+
+    @Test
+    fun noDividerBelowTheNewestRowOrARowNotLoaded() {
+        val base = now - 60_000
+        val rows = listOf(row(1, "a", base), row(2, "b", base + 1_000))
+        assertTrue(chatEntries(rows, format, unreadAfter = 2).none { it is ChatEntry.Unread })
+        assertTrue(chatEntries(rows, format, unreadAfter = 99).none { it is ChatEntry.Unread })
+        assertTrue(chatEntries(rows, format).none { it is ChatEntry.Unread })
+    }
+
+    @Test
+    fun theUnreadDividerSitsAboveANewDaysSeparator() {
+        val rows = listOf(row(1, "a", at(2026, 9, 17, 22, 0)), row(2, "a", at(2026, 9, 18, 9, 0)))
+        val keys = chatEntries(rows, format, unreadAfter = 1).map { it.key }
+        assertEquals(listOf("day-1", "m-1", UNREAD_KEY, "day-2", "m-2"), keys)
+    }
+
+    @Test
+    fun theUnreadBarSaysHowManyAndSince() {
+        assertEquals("1 new message since 3:42 PM", ChatText.unreadSince(1, "3:42 PM"))
+        assertEquals("12 new messages since Yesterday", ChatText.unreadSince(12, "Yesterday"))
+        assertEquals("40 new messages", ChatText.unreadSince(40, null))
+    }
 }
