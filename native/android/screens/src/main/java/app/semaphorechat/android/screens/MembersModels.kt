@@ -44,6 +44,8 @@ data class MemberItem(
     val status: String? = null,
     /** The voice room they are in. */
     val inRoom: String? = null,
+    /** When they joined the community, for their profile's "Member since". */
+    val joinedAtMs: Long? = null,
 )
 
 /** One group of the sheet: a role's name, "Online" or "Offline", and its members. */

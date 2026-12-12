@@ -43,10 +43,11 @@ private const val SKELETON_ROWS = 8
 /**
  * The community's members on a phone (the native shell's `MembersIsland` as the right content's
  * Sheet): "N online" under the title, then Discord's groups ([groupMembers]). An offline row is
- * greyed: its avatar at the kit's disabled opacity, its name muted. Rows are not pressable yet.
+ * greyed: its avatar at the kit's disabled opacity, its name muted. A row opens the member's
+ * profile ([onOpen], with their id).
  */
 @Composable
-fun MembersSheet(open: Boolean, model: MembersModel, onRetry: () -> Unit, onClose: () -> Unit) {
+fun MembersSheet(open: Boolean, model: MembersModel, onRetry: () -> Unit, onClose: () -> Unit, onOpen: (String) -> Unit = {}) {
     Sheet(open = open, onClose = onClose, title = MembersText.TITLE) {
         val ready = (model.members as? Load.Ready)?.value
         onlineCount(model)?.let { Text(MembersText.around(it), variant = TextVariant.Meta, tone = TextTone.Secondary) }
@@ -66,14 +67,14 @@ fun MembersSheet(open: Boolean, model: MembersModel, onRetry: () -> Unit, onClos
             is Load.Ready -> if (members.value.isEmpty()) {
                 Text(MembersText.EMPTY, tone = TextTone.Secondary, modifier = Modifier.padding(Tokens.Space.Sm))
             } else {
-                MemberList(groupMembers(members.value))
+                MemberList(groupMembers(members.value), onOpen)
             }
         }
     }
 }
 
 @Composable
-private fun MemberList(groups: List<MemberGroup>) {
+private fun MemberList(groups: List<MemberGroup>, onOpen: (String) -> Unit) {
     LazyColumn(
         Modifier.fillMaxWidth().testTag(MembersText.LIST_TAG),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
@@ -90,13 +91,13 @@ private fun MemberList(groups: List<MemberGroup>) {
                     Text(MembersText.groupTitle(group), variant = TextVariant.Section, tone = TextTone.Secondary)
                 }
             }
-            items(group.members, key = { it.id }) { member -> MemberRow(member) }
+            items(group.members, key = { it.id }) { member -> MemberRow(member) { onOpen(member.id) } }
         }
     }
 }
 
 @Composable
-private fun MemberRow(member: MemberItem) {
+private fun MemberRow(member: MemberItem, onOpen: () -> Unit) {
     val offline = !member.online
     ListRow(
         member.name,
@@ -118,5 +119,6 @@ private fun MemberRow(member: MemberItem) {
         // A long role cuts with an ellipsis, so the name keeps most of the row.
         trailing = member.role?.let { role -> { Pill(role, small = true) } },
         capTrailing = true,
+        onClick = onOpen,
     )
 }
