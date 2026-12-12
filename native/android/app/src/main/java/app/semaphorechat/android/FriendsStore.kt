@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.FriendsView
 import uniffi.semaphore.LoadState
@@ -80,6 +82,9 @@ fun friendsData(view: FriendsView): Load<FriendsData> {
     }
 }
 
+/** A change refused on [userId]'s profile: shown on that profile only, never on another's or on the Friends screen. */
+data class ProfileFriendError(val userId: String, val text: String)
+
 /** A confirm and how it is going. */
 data class FriendConfirmState(val confirm: FriendConfirm? = null, val working: Boolean = false, val error: String? = null)
 
@@ -88,9 +93,12 @@ data class FriendConfirmState(val confirm: FriendConfirm? = null, val working: B
  * inbox's entry, the Friends screen, a profile) and again whenever core says the friends view
  * changed (a change here, the other person's, presence); the Friends screen's tab and search; the
  * Add friend search; and the confirm before Remove friend or Block. Each action's busy state is
- * core's (the rows' `busy`); a refused one says so in [FriendsModel.error].
+ * core's (the rows' `busy`); a refused one says so where it was asked: the Friends screen's
+ * [FriendsModel.error], or [profileError] for the profile it was about.
  *
- * [refresh] runs on CoreStore's collector; the actions run on [scope].
+ * [refresh] runs on CoreStore's collector; the actions run on [scope]. Signing out cancels the
+ * actions on their way, and whatever one still answers is dropped, so nothing reaches the next
+ * session.
  */
 class FriendsStore(
     private val backend: FriendsBackend,
@@ -100,7 +108,12 @@ class FriendsStore(
     private val modelState = MutableStateFlow(FriendsModel())
     private val addState = MutableStateFlow(AddFriendModel())
     private val confirmState = MutableStateFlow(FriendConfirmState())
+    private val profileErrorState = MutableStateFlow<ProfileFriendError?>(null)
     private var search: Job? = null
+
+    /** Bumped at sign-out: an action started before then writes nothing. */
+    private val session = AtomicInteger()
+    private val running = ConcurrentHashMap.newKeySet<Job>()
 
     @Volatile
     private var watched = false
@@ -108,6 +121,7 @@ class FriendsStore(
     val model: StateFlow<FriendsModel> = modelState
     val add: StateFlow<AddFriendModel> = addState
     val confirm: StateFlow<FriendConfirmState> = confirmState
+    val profileError: StateFlow<ProfileFriendError?> = profileErrorState
 
     /** The lists once loaded, else nothing: the inbox entry's line and badge. */
     val summary: FriendsSummary? get() = (modelState.value.data as? Load.Ready)?.value?.summary
@@ -123,10 +137,13 @@ class FriendsStore(
     fun refresh(signedIn: Boolean, changed: Boolean) {
         if (!signedIn) {
             watched = false
+            session.incrementAndGet()
             search?.cancel()
+            running.forEach { it.cancel() }
             modelState.value = FriendsModel()
             addState.value = AddFriendModel()
             confirmState.value = FriendConfirmState()
+            profileErrorState.value = null
             return
         }
         if (!watched || !changed) return
@@ -140,37 +157,77 @@ class FriendsStore(
 
     fun dismissError() = modelState.update { it.copy(error = null) }
 
-    /** Runs one change; a refusal says so on the screen (the rows come back from core as they were). */
-    private fun change(call: suspend () -> Unit): Job {
-        modelState.update { it.copy(error = null) }
-        return scope.launch {
+    /** [userId]'s profile opened: an earlier refusal there is old news. */
+    fun clearProfileError(userId: String) = profileErrorState.update { if (it?.userId == userId) null else it }
+
+    /**
+     * Starts an action of this session. [block] gets a check that is true while the session it
+     * started in lasts: every write after the call guards on it. Signing out cancels the job too.
+     */
+    private fun launchAction(block: suspend (current: () -> Boolean) -> Unit): Job {
+        val started = session.get()
+        val current = { session.get() == started }
+        val job = scope.launch { block(current) }
+        running += job
+        job.invokeOnCompletion { running -= job }
+        return job
+    }
+
+    /** A refusal, where it was asked: [profile]'s sheet, or the Friends screen when null. */
+    private fun refused(profile: String?, error: CoreException) {
+        val text = errorText("", error.message.orEmpty())
+        if (profile == null) {
+            modelState.update { it.copy(error = text) }
+        } else {
+            profileErrorState.value = ProfileFriendError(profile, text)
+        }
+    }
+
+    private fun clearError(profile: String?) {
+        if (profile == null) modelState.update { it.copy(error = null) } else profileErrorState.value = null
+    }
+
+    /**
+     * Runs one change asked on [profile]'s sheet, or on the Friends screen when null; a refusal
+     * says so there (the rows come back from core as they were).
+     */
+    private fun change(profile: String?, call: suspend () -> Unit): Job {
+        clearError(profile)
+        return launchAction { current ->
             try {
                 call()
             } catch (error: CoreException) {
-                modelState.update { it.copy(error = errorText("", error.message.orEmpty())) }
+                if (current()) refused(profile, error)
             }
         }
     }
 
-    fun accept(friendshipId: String) = change { backend.accept(friendshipId) }
-    fun decline(friendshipId: String) = change { backend.decline(friendshipId) }
-    fun cancel(friendshipId: String) = change { backend.cancel(friendshipId) }
-    fun unblock(userId: String) = change { backend.unblock(userId) }
+    /** [profile]: the user whose profile asked (they are who the change is about), or null for the Friends screen. */
+    fun accept(friendshipId: String, profile: String? = null) = change(profile) { backend.accept(friendshipId) }
+    fun decline(friendshipId: String, profile: String? = null) = change(profile) { backend.decline(friendshipId) }
+    fun cancel(friendshipId: String, profile: String? = null) = change(profile) { backend.cancel(friendshipId) }
+    fun unblock(userId: String, fromProfile: Boolean = false) =
+        change(userId.takeIf { fromProfile }) { backend.unblock(userId) }
 
-    /** Add friend (a profile's, or a search row's): the row spins until the server answers. */
-    fun send(userId: String) {
+    /**
+     * Add friend, from [userId]'s profile ([fromProfile]) or a search row: the row spins until
+     * the server answers. A refusal shows on that profile, or on the search and the Friends screen.
+     */
+    fun send(userId: String, fromProfile: Boolean = false) {
         if (userId in addState.value.sending) return
-        addState.update { it.copy(sending = it.sending + userId, error = null) }
-        modelState.update { it.copy(error = null) }
-        scope.launch {
+        val profile = userId.takeIf { fromProfile }
+        addState.update { it.copy(sending = it.sending + userId, error = if (fromProfile) it.error else null) }
+        clearError(profile)
+        launchAction { current ->
             try {
                 backend.send(userId)
             } catch (error: CoreException) {
-                val message = errorText("", error.message.orEmpty())
-                addState.update { it.copy(error = message) }
-                modelState.update { it.copy(error = message) }
+                if (current()) {
+                    refused(profile, error)
+                    if (!fromProfile) addState.update { it.copy(error = errorText("", error.message.orEmpty())) }
+                }
             } finally {
-                addState.update { it.copy(sending = it.sending - userId) }
+                if (current()) addState.update { it.copy(sending = it.sending - userId) }
             }
         }
     }
@@ -187,17 +244,17 @@ class FriendsStore(
         val confirm = asked.confirm ?: return
         if (asked.working) return
         confirmState.value = asked.copy(working = true, error = null)
-        scope.launch {
+        launchAction { current ->
             try {
                 when (confirm) {
                     is FriendConfirm.Remove -> backend.remove(confirm.friendshipId)
                     is FriendConfirm.Block -> backend.block(confirm.userId)
                 }
             } catch (error: CoreException) {
-                confirmState.value = FriendConfirmState(confirm, error = errorText("", error.message.orEmpty()))
-                return@launch
+                if (current()) confirmState.value = FriendConfirmState(confirm, error = errorText("", error.message.orEmpty()))
+                return@launchAction
             }
-            confirmState.value = FriendConfirmState()
+            if (current()) confirmState.value = FriendConfirmState()
         }
     }
 

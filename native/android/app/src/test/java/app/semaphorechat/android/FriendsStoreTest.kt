@@ -154,6 +154,73 @@ class FriendsStoreTest {
     }
 
     @Test
+    fun aRefusalOnAProfileShowsOnThatProfileOnly() = runTest {
+        val backend = FakeFriends().apply { fails = true }
+        val store = store(backend)
+        store.send("u-sam", fromProfile = true)
+        advanceUntilIdle()
+        assertEquals("u-sam", store.profileError.value?.userId)
+        assertNull("not the Friends screen's", store.model.value.error)
+        assertNull("not the add search's", store.add.value.error)
+        store.clearProfileError("u-ava")
+        assertEquals("another profile opening leaves it", "u-sam", store.profileError.value?.userId)
+        store.clearProfileError("u-sam")
+        assertNull(store.profileError.value)
+
+        store.accept("r-sam", profile = "u-sam")
+        advanceUntilIdle()
+        assertEquals("u-sam", store.profileError.value?.userId)
+        store.accept("r-ava")
+        advanceUntilIdle()
+        assertTrue("the screen's refusal is the screen's", store.model.value.error!!.isNotBlank())
+        assertEquals("and leaves the profile's", "u-sam", store.profileError.value?.userId)
+        store.unblock("u-noor", fromProfile = true)
+        advanceUntilIdle()
+        assertEquals("u-noor", store.profileError.value?.userId)
+    }
+
+    @Test
+    fun signingOutDropsWhatActionsOnTheirWayAnswer() = runTest {
+        val backend = FakeFriends().apply { gate = CompletableDeferred(); fails = true }
+        val store = store(backend)
+        store.ask(FriendConfirm.Block("u-sam", "sam"))
+        store.confirm()
+        store.accept("r1")
+        store.send("u-ava", fromProfile = true)
+        store.send("u-noor")
+        runCurrent()
+        assertTrue(store.confirm.value.working)
+        store.refresh(signedIn = false, changed = true)
+        backend.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertNull("no dialog in the next session", store.confirm.value.confirm)
+        assertNull(store.model.value.error)
+        assertNull(store.profileError.value)
+        assertNull(store.add.value.error)
+        assertTrue(store.add.value.sending.isEmpty())
+    }
+
+    @Test
+    fun anActionAnsweringAfterSignOutWritesNothingEvenIfItRan() = runTest {
+        // A call that ignores cancellation still lands in the old session: its answer is dropped.
+        val gate = CompletableDeferred<Unit>()
+        val backend = object : FriendsBackend by FakeFriends() {
+            override suspend fun block(userId: String) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.await() }
+                throw CoreException.Failed("FORBIDDEN (403): no")
+            }
+        }
+        val store = FriendsStore(backend, this)
+        store.ask(FriendConfirm.Block("u-sam", "sam"))
+        store.confirm()
+        runCurrent()
+        store.refresh(signedIn = false, changed = true)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(store.confirm.value.confirm)
+    }
+
+    @Test
     fun addingSpinsItsRowUntilTheServerAnswers() = runTest {
         val backend = FakeFriends().apply { gate = CompletableDeferred() }
         val store = store(backend)

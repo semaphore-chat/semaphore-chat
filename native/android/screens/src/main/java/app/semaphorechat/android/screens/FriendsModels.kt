@@ -69,7 +69,7 @@ object FriendsText {
     /** No friend's name or username has [query] in it. */
     fun noMatch(query: String) = "No friends match \"${query.trim()}\"."
 
-    /** The inbox entry's line: "3 online", or how many requests wait when no one is. */
+    /** The inbox entry's line: how many friends are online ("0 online" too); waiting requests are its badge. */
     fun entryLine(summary: FriendsSummary): String = "${summary.online} online"
 
     /** The badge's spoken words: "2 friend requests". */
@@ -170,6 +170,13 @@ fun relationOf(userId: String, meId: String?, data: FriendsData): Relation {
     data.outgoing.firstOrNull { it.person.id == userId }?.let { return Relation.Sent(it.friendshipId) }
     return Relation.None
 }
+
+/** [userId] as the friends lists know them (a friend, a request either way, or blocked), else null. */
+fun personIn(userId: String, data: FriendsData): FriendPerson? =
+    data.friends.firstOrNull { it.person.id == userId }?.person
+        ?: data.incoming.firstOrNull { it.person.id == userId }?.person
+        ?: data.outgoing.firstOrNull { it.person.id == userId }?.person
+        ?: data.blocked.firstOrNull { it.person.id == userId }?.person
 
 /** Whether a change to [userId] is on its way (core marks the row busy). */
 fun busyFor(userId: String, data: FriendsData): Boolean =

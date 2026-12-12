@@ -26,6 +26,7 @@ import app.semaphorechat.android.screens.ProfileFriendButtons
 import app.semaphorechat.android.screens.ProfileFriendModel
 import uniffi.semaphore.SessionState
 import app.semaphorechat.android.screens.busyFor
+import app.semaphorechat.android.screens.personIn
 import app.semaphorechat.android.screens.relationOf
 
 /** The Friends screen over its store. Message opens the 1:1 with that friend (made first if there is none). */
@@ -104,27 +105,33 @@ fun FriendConfirmHost(model: AppModel) {
 fun profileFriendSlot(model: AppModel, userId: String, name: String?): @Composable ColumnScope.() -> Unit {
     val store = model.store.friends
     LaunchedEffect(Unit) { model.store.watchFriends() }
+    LaunchedEffect(userId) { store.clearProfileError(userId) }
     val friends by store.model.collectOnMain()
     val add by store.add.collectOnMain()
+    val profileError by store.profileError.collectOnMain()
     val session by model.store.session.collectOnMain()
     val data = (friends.data as? Load.Ready)?.value
     val meId = (session as? SessionState.SignedIn)?.me?.id
     val slot = ProfileFriendModel(
         relation = data?.let { relationOf(userId, meId, it) },
         busy = userId in add.sending || (data?.let { busyFor(userId, it) } ?: false),
-        error = friends.error,
+        // Only a refusal asked here, about this person.
+        error = profileError?.takeIf { it.userId == userId }?.text,
     )
-    val shown = name ?: ""
+    // The confirm names them: the profile's name, else the friends lists' (a slow profile read).
+    // Neither yet: no actions, rather than a "Block ?".
+    val shown = name ?: data?.let { personIn(userId, it) }?.name
     val actions = remember(store, userId, shown) {
         ProfileFriendActions(
-            onAdd = { store.send(userId) },
-            onAccept = { store.accept(it) },
-            onDecline = { store.decline(it) },
-            onCancel = { store.cancel(it) },
-            onRemove = { store.ask(FriendConfirm.Remove(it, shown)) },
-            onBlock = { store.ask(FriendConfirm.Block(userId, shown)) },
-            onUnblock = { store.unblock(userId) },
+            onAdd = { store.send(userId, fromProfile = true) },
+            onAccept = { store.accept(it, profile = userId) },
+            onDecline = { store.decline(it, profile = userId) },
+            onCancel = { store.cancel(it, profile = userId) },
+            onRemove = { store.ask(FriendConfirm.Remove(it, shown.orEmpty())) },
+            onBlock = { store.ask(FriendConfirm.Block(userId, shown.orEmpty())) },
+            onUnblock = { store.unblock(userId, fromProfile = true) },
         )
     }
+    if (shown == null) return {}
     return { ProfileFriendButtons(slot, actions) }
 }

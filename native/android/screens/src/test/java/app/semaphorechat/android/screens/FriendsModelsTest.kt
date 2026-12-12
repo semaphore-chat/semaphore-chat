@@ -63,6 +63,15 @@ class FriendsModelsTest {
     }
 
     @Test
+    fun personInFindsSomeoneOnAnyList() {
+        assertEquals("Ava Stone", personIn("u-ava", data)?.name)
+        assertEquals("Cy", personIn("u-cy", data)?.name)
+        assertEquals("Dee", personIn("u-dee", data)?.name)
+        assertEquals("Eve", personIn("u-eve", data)?.name)
+        assertEquals(null, personIn("u-new", data))
+    }
+
+    @Test
     fun blockedWinsOverAFriendshipStillListed() {
         val both = data.copy(blocked = data.blocked + BlockedItem(ava))
         assertEquals(Relation.Blocked, relationOf("u-ava", "u-me", both))
