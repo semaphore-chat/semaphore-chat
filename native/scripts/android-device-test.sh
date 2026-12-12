@@ -368,6 +368,7 @@ for attempt in 1 2 3; do
     -Pandroid.testInstrumentationRunnerArguments.community="$(entity c-couch)" \
     -Pandroid.testInstrumentationRunnerArguments.channel="$(entity cc-general)" \
     -Pandroid.testInstrumentationRunnerArguments.author="$(entity u-priya)" \
+    -Pandroid.testInstrumentationRunnerArguments.mod="$(entity u-marcus)" \
     -Pandroid.testInstrumentationRunnerArguments.dmGroup="$(entity dm-priya)" \
     -Pandroid.testInstrumentationRunnerArguments.bulkChannel="$(entity cc-lfg)" \
     -Pandroid.testInstrumentationRunnerArguments.tlsServer="https://10.0.2.2:$TLS_PORT" \

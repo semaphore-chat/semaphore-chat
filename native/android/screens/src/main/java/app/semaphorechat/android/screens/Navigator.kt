@@ -54,6 +54,11 @@ sealed interface Route {
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
     data class Settings(val section: SettingsSection? = null) : Route
+    /**
+     * A community's settings: the list ([section] null), or a section pushed over it. Over the
+     * community's home.
+     */
+    data class CommunitySettings(val communityId: String, val section: CommunitySection? = null) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -159,6 +164,24 @@ class Navigator(
 
     /** A section over the settings list: Back returns to the list. */
     fun openSettingsSection(section: SettingsSection) = push(Route.Settings(section))
+
+    /** A community's settings list, over wherever it was opened from (the community's menu). */
+    fun openCommunitySettings(communityId: String) = push(Route.CommunitySettings(communityId))
+
+    /** A section over the community's settings list: Back returns to the list. */
+    fun openCommunitySection(communityId: String, section: CommunitySection) =
+        push(Route.CommunitySettings(communityId, section))
+
+    /**
+     * The user can't manage [communityId] any more, or it is gone: its settings leave the stack;
+     * with [section], only that section's page (it was closed to them).
+     */
+    fun closeCommunitySettings(communityId: String, section: CommunitySection? = null) {
+        val next = routes.value.filterNot {
+            it is Route.CommunitySettings && it.communityId == communityId && (section == null || it.section == section)
+        }
+        setRoutes(next.ifEmpty { listOf(Route.Community(communityId)) })
+    }
 
     /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */
     val inInbox: Boolean get() = routes.value.first() == Route.Inbox

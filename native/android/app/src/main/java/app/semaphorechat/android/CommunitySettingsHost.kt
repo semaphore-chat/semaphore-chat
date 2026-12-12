@@ -1,0 +1,160 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.CommunitySection
+import app.semaphorechat.android.screens.CommunitySettingsListScreen
+import app.semaphorechat.android.screens.InviteRowModel
+import app.semaphorechat.android.screens.InviteSheet
+import app.semaphorechat.android.screens.InviteSheetActions
+import app.semaphorechat.android.screens.InviteText
+import app.semaphorechat.android.screens.InvitesPageActions
+import app.semaphorechat.android.screens.InvitesPageModel
+import app.semaphorechat.android.screens.InvitesScreen
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.inviteRow
+import app.semaphorechat.android.screens.sections
+import kotlinx.coroutines.launch
+
+/** A community's store while [communityId] is shown: its rights, invites and Invite people. */
+@Composable
+fun rememberCommunityAdmin(model: AppModel, communityId: String): CommunityAdminStore {
+    val store = remember(communityId) { model.store.communityAdmin(communityId) }
+    DisposableEffect(store) { onDispose { model.store.closeCommunityAdmin(store) } }
+    return store
+}
+
+/** The system share sheet for an invite link, titled "Invite people to {community}". */
+internal fun shareInvite(context: Context, community: String, link: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, InviteText.shareText(community, link))
+    try {
+        context.startActivity(Intent.createChooser(send, InviteText.shareTitle(community)))
+    } catch (_: ActivityNotFoundException) {
+        copyToClipboard(context, "invite link", link, InviteText.COPIED)
+    }
+}
+
+/** Invite people over whatever opened it (the community menu, or the Invites page). Draw it after the screens. */
+@Composable
+fun InviteSheetHost(store: CommunityAdminStore, community: String) {
+    val state by store.model.collectOnMain()
+    val sheet = state.sheet ?: return
+    val context = LocalContext.current
+    val actions = remember(store, community) {
+        InviteSheetActions(
+            onOptions = store::setOptions,
+            onCreateNew = store::createNew,
+            onCopy = { copyToClipboard(context, "invite link", it, InviteText.COPIED) },
+            onShare = { shareInvite(context, community, it) },
+            onRetry = store::retrySheet,
+        )
+    }
+    InviteSheet(open = true, model = sheet, actions = actions, onClose = store::closeSheet)
+}
+
+/**
+ * Route.CommunitySettings: the list, or a section's page. A page the user can no longer open
+ * leaves the stack; with no section left, or the community gone, the settings close.
+ */
+@Composable
+fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
+    val store = rememberCommunityAdmin(model, route.communityId)
+    val state by store.model.collectOnMain()
+    val communities by model.store.communities.collectOnMain()
+    val community = (communities as? Load.Ready)?.value?.firstOrNull { it.id == route.communityId }
+    val name = community?.name.orEmpty()
+    val sections = state.rights?.sections()
+    LaunchedEffect(communities, sections, route) {
+        when {
+            communities is Load.Ready && community == null -> model.navigator.closeCommunitySettings(route.communityId)
+            sections == null -> Unit
+            sections.isEmpty() -> model.navigator.closeCommunitySettings(route.communityId)
+            route.section != null && route.section !in sections ->
+                model.navigator.closeCommunitySettings(route.communityId, route.section)
+        }
+    }
+    when (route.section) {
+        null -> CommunitySettingsListScreen(
+            community = name,
+            sections = sections,
+            onOpen = { model.navigator.openCommunitySection(route.communityId, it) },
+            onBack = { model.back() },
+        )
+        CommunitySection.Invites -> InvitesHost(store, state, name, onRetry = model.store::retry, onBack = { model.back() })
+    }
+    InviteSheetHost(store, name)
+}
+
+@Composable
+private fun InvitesHost(
+    store: CommunityAdminStore,
+    state: CommunityAdminState,
+    community: String,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf<InviteRowModel?>(null) }
+    var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    val ui = rememberCoroutineScope()
+    val now = System.currentTimeMillis()
+    val rows = when (val invites = state.invites) {
+        is Load.Ready -> Load.Ready(invites.value.map { inviteRow(it, store.link(it.code), now) })
+        is Load.Failed -> invites
+        Load.Loading -> Load.Loading
+    }
+    val confirmRow = confirm?.let { code -> (rows as? Load.Ready)?.value?.firstOrNull { it.code == code } }
+    val actions = remember(store, community) {
+        InvitesPageActions(
+            onCreate = { store.openSheet(community) },
+            onOpen = { open = it },
+            onCopy = { copyToClipboard(context, "invite link", it, InviteText.COPIED) },
+            onShare = { shareInvite(context, community, it) },
+            onAskDelete = {
+                store.dismissDeleteError()
+                confirm = it.code
+            },
+            onConfirmDelete = {
+                confirm?.let { code -> store.delete(code) { ui.launch(UiDispatcher) { confirm = null } } }
+            },
+            onCancelDelete = {
+                store.dismissDeleteError()
+                confirm = null
+            },
+            // Core retries what failed; the refresh after it reads the list again.
+            onRetry = onRetry,
+        )
+    }
+    InvitesScreen(
+        InvitesPageModel(
+            invites = rows,
+            open = open,
+            confirmDelete = confirmRow,
+            deleting = state.deleting != null,
+            deleteError = state.deleteError,
+        ),
+        actions,
+        onBack = onBack,
+    )
+}

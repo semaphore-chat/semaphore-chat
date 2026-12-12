@@ -159,6 +159,9 @@ fun LoungeScreen(
     leave: CommunityLeaveModel = CommunityLeaveModel(),
     leaveActions: CommunityLeaveActions? = null,
     menuOpenAtStart: Boolean = false,
+    /** The menu's rows above Leave community, by the user's rights here. */
+    menu: CommunityMenuModel = CommunityMenuModel(),
+    menuActions: CommunityMenuActions = CommunityMenuActions(),
 ) {
     var menuOpen by rememberSaveable(home?.community?.id) { mutableStateOf(menuOpenAtStart) }
     Box(Modifier.fillMaxSize()) {
@@ -188,7 +191,13 @@ fun LoungeScreen(
         // Over the frame: the community menu, then the question naming the community and what
         // leaving ends.
         if (home != null && leaveActions != null) {
-            Sheet(open = menuOpen, onClose = { menuOpen = false }, title = home.community.name) {
+            Sheet(
+                open = menuOpen,
+                onClose = { menuOpen = false },
+                title = home.community.name,
+                modifier = Modifier.testTag(if (menu.known) CommunitySettingsTags.MENU_READY else CommunitySettingsTags.MENU),
+            ) {
+                CommunityMenuRows(menu, menuActions, close = { menuOpen = false })
                 Button(
                     LoungeText.LEAVE,
                     onClick = {
@@ -374,7 +383,7 @@ private fun CommunityHome(
                             startIcon = Icons.Users,
                         )
                     }
-                    // The community menu (the web's header chevron): Leave community for now.
+                    // The community menu (the web's header chevron): Invite people, Community settings and Leave community.
                     if (onOpenMenu != null) {
                         IconButton(
                             Icons.ChevronDown,

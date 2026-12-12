@@ -230,6 +230,8 @@ class AppModel(
             store.notices.collect { notice ->
                 if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
                 if (notice is CoreNotice.ChannelRemoved) navigator.closeChannel(notice.channelId)
+                // Its settings go with it.
+                if (notice is CoreNotice.CommunityRemoved) navigator.closeCommunitySettings(notice.communityId)
             }
         }
         voice?.let { voice ->
