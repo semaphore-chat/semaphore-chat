@@ -1083,6 +1083,7 @@ used.
 |`chevron`|true, false|false|A chevron (`ChevronRight`, `icon.sm`) at the end of the link or button, before `trailing`: a visible sign, on touch too, that the row goes somewhere. It takes `icon.sm` + `space.sm` from the text. Hidden from screen readers. Ignored on a plain row. Web kit only so far.|
 |`busy`|true, false|false|The link or button is working: what it opens is still loading (a tapped channel whose screen is a chunk on its way). It sets `aria-busy`, shows a small Spinner (`icon.sm`) at the end of the link or button in place of the chevron, and stays focusable. A busy button ignores presses. Ignored on a plain or disabled row. Stories: `kit-list-row--busy`, `kit-list-row--busy-light`, `kit-list-row--busy-tinted`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list. See below.|
+|`onLongClick`, `longClickLabel`|a function; text|none|A touch long press on a button row opens the row's actions (a channel row's channel sheet). `longClickLabel` names it in TalkBack's actions menu ("Channel options"). It is never the only way to those actions: the screen also gives a visible button (the chat header's "Channel options"). Android kit only so far; the web and desktop counterpart is a right-click (#1236).|
 
 `leading` holds an Avatar (a person or a community) or an Icon (a channel, a
 setting). The text lines up in the same place whichever you use. `trailing`
@@ -2480,6 +2481,7 @@ a request.
 |`top`|content|none|Content fixed under the title, above the scrolling body, such as a heading and a search field that filters the body. It never scrolls out of view. Web kit only so far.|
 |`size`|`md`, `lg`|`md`|The width. `md` is 560 pixels and `lg` is 800.|
 |`opener`|element|what had focus|Where focus returns when it closes. For a sheet opened from a layer that closes at the same moment (a "See reactions" row in another sheet), so focus does not return into the gone layer. Web kit only so far.|
+|`onBack`|a function|none|The sheet is on a second page (the channel sheet's Notifications levels): a Back arrow (`ArrowLeft`, "Back") before the title, and the system Back, return to the first page. Close and a press on the dimmed page still close the whole sheet. Android kit only so far.|
 
 When there are no `actions`, focus starts on the Close button (the panel is not
 a control). With actions, focus lands on the sheet itself, so Close is the first

@@ -382,6 +382,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     var composing by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
     var membersOpen by rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    var channelMenuFor by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
@@ -490,6 +491,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
                     onOpenMembers = { membersOpen = true },
+                    onChannelOptions = { channelMenuFor = it },
                 )
             }
             Route.Inbox -> {
@@ -593,8 +595,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         links,
                         remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
-                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true),
+                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true),
                         onOpenMembers = { membersOpen = true },
+                        onOpenChannelMenu = { channelMenuFor = route.channelId },
                         onOpenProfile = openProfile,
                         onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
                     )
@@ -743,6 +746,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         is Route.Community -> sheetRoute.id
         is Route.Channel -> sheetRoute.communityId
         else -> null
+    }
+    // A channel's sheet, over its community's home (a long press) or the channel (its header).
+    val menuChannel = channelMenuFor
+    if (menuChannel != null && membersCommunity != null) {
+        ChannelMenuHost(model, membersCommunity, menuChannel) { channelMenuFor = null }
     }
     if (membersOpen && membersCommunity != null && profileShown == null) {
         MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }
@@ -914,6 +922,7 @@ private fun ConversationChat(
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
     onOpenMembers: () -> Unit = {},
+    onOpenChannelMenu: () -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
@@ -1023,6 +1032,7 @@ private fun ConversationChat(
     val format = rememberChatFormat(context)
     val openDetails by rememberUpdatedState(onOpenDetails)
     val openMembers by rememberUpdatedState(onOpenMembers)
+    val openChannelMenu by rememberUpdatedState(onOpenChannelMenu)
     val openProfile by rememberUpdatedState(onOpenProfile)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
@@ -1031,6 +1041,7 @@ private fun ConversationChat(
             onBack = { model.back() },
             onOpenDetails = { openDetails() },
             onOpenMembers = { openMembers() },
+            onOpenChannelMenu = { openChannelMenu() },
             onRetry = chat::open,
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,
