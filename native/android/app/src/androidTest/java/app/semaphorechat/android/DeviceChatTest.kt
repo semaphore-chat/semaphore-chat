@@ -241,6 +241,8 @@ class DeviceChatTest {
         runBlocking { SemaphoreHost.shutdownForTest() }
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
+        // No recent emoji left from an earlier test: the quick reactions start at the defaults.
+        context.getSharedPreferences(PrefsRecentEmoji.FILE, android.content.Context.MODE_PRIVATE).edit().clear().commit()
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
@@ -263,8 +265,54 @@ class DeviceChatTest {
         waitFor(chip, DeviceSignIn.timeoutMs)
         compose.onAllNodes(hasContentDescription("Search emoji")).assertCountEquals(0)
         compose.onNode(chip).assertIsOn()
+
+        // Recently used (#1164): pick fire, not a default quick reaction, through the picker...
+        compose.onNode(hasText("pick a reaction for this")).whenStill(compose).performTouchInput { longClick() }
+        waitFor(hasContentDescription("More reactions"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("More reactions")).whenStill(compose).performClick()
+        waitFor(hasContentDescription("Search emoji"), DeviceSignIn.timeoutMs)
+        // ...where the blank search opens on "Recently used", the thumbs up in it.
+        waitFor(hasText("Recently used"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("Search emoji")).performTextInput("fire")
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(hasContentDescription("fire") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasContentDescription("fire") and hasClickAction())[0].whenStill(compose).performClick()
+        waitFor(hasContentDescription("fire reaction, 1"), DeviceSignIn.timeoutMs)
+        // ...and it leads the quick reactions the next time the sheet opens.
+        compose.onNode(hasText("pick a reaction for this")).whenStill(compose).performTouchInput { longClick() }
+        waitFor(hasContentDescription("React with fire"), DeviceSignIn.timeoutMs)
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
+    }
+
+    @Test
+    fun theComposersGifTabSendsAPickedGif() {
+        val server = argument("server")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        // A server with GIF search: the sign-in probe reads it.
+        control(server, "public_settings", """{"gifSearchEnabled":true}""")
+        try {
+            val scenario = ActivityScenario.launch(MainActivity::class.java)
+            DeviceSignIn.signIn(compose, server)
+            waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+
+            // The emoji button opens the panel on Emoji; its GIFs tab shows the featured list.
+            waitFor(hasContentDescription("Add emoji"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Add emoji")).whenStill(compose).performClick()
+            waitFor(hasContentDescription("GIFs") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("GIFs") and hasClickAction()).whenStill(compose).performClick()
+            waitFor(hasContentDescription("Fixture GIF 1") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Fixture GIF 1") and hasClickAction()).whenStill(compose).performClick()
+
+            // Sent as its medium rendition's address, a message of its own; the panel closed.
+            waitFor(hasText("gif-1-medium.gif", substring = true), DeviceSignIn.timeoutMs)
+            compose.onAllNodes(hasContentDescription("Search GIFs")).assertCountEquals(0)
+            closeAndAwaitDetach(scenario)
+        } finally {
+            control(server, "public_settings", """{"gifSearchEnabled":false}""")
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
     }
 
     @Test

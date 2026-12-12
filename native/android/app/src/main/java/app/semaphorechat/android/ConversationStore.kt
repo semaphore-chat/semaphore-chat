@@ -123,8 +123,12 @@ private fun nameOf(user: UserView): String = user.displayName?.takeIf { it.isNot
 /** Someone under a reaction, for the people sheet: their name and their avatar. */
 fun reactionPerson(user: UserView) = ReactionPerson(user.id, nameOf(user), user.avatarFileId)
 
-/** A core run as the kit draws it. A link's address is already `check_link`'s (`message_pieces`). */
-fun chatPiece(piece: MessagePiece, meId: String?): ChatPiece {
+/**
+ * A core run as the kit draws it. A link's address is already `check_link`'s (`message_pieces`). A
+ * custom emoji gets its picture's file from [customEmoji] (the community's list): none in a DM, or
+ * for an emoji the list doesn't have, and it draws as `:name:`.
+ */
+fun chatPiece(piece: MessagePiece, meId: String?, customEmoji: (String) -> CustomEmojiRef? = { null }): ChatPiece {
     val style = PieceStyle(piece.style.bold, piece.style.italic, piece.style.strikethrough, piece.style.code)
     val kind = when (val kind = piece.kind) {
         is SegKind.Link -> PieceKind.Link(kind.url)
@@ -132,7 +136,7 @@ fun chatPiece(piece: MessagePiece, meId: String?): ChatPiece {
         is SegKind.SpecialMention -> PieceKind.Mention(MentionTarget.None, mine = kind.kind in EVERYONE)
         is SegKind.ChannelMention -> PieceKind.Mention(MentionTarget.Channel(kind.channelId))
         is SegKind.CommunityMention, is SegKind.AliasMention -> PieceKind.Mention(MentionTarget.None)
-        is SegKind.Emoji -> PieceKind.Emoji(kind.name)
+        is SegKind.Emoji -> PieceKind.Emoji(kind.name, customEmoji(kind.emojiId)?.fileId)
         SegKind.CodeBlock -> PieceKind.CodeBlock
         SegKind.Text -> PieceKind.Text
     }
@@ -171,7 +175,7 @@ fun chatMessage(
         authorId = row.webhook?.id ?: row.author.id,
         author = row.webhook?.name ?: nameOf(row.author),
         sentAtMs = row.sentAtMs,
-        pieces = rules.pieces(row.display, row.segs).map { chatPiece(it, meId) },
+        pieces = rules.pieces(row.display, row.segs).map { chatPiece(it, meId, customEmoji) },
         edited = row.edited,
         removed = row.removed,
         state = when (val state = row.sendState) {
@@ -312,6 +316,8 @@ class ConversationStore(
      * published before the rows they belong to. Inline for a store with no CoreStore.
      */
     private val onCollector: (() -> Unit) -> Unit = { it() },
+    /** The reader's recent emoji, shared by every conversation; null: none kept (tests). */
+    private val recentEmoji: RecentEmoji? = null,
 ) {
     /** The list's scroll position, kept here rather than in the composition. */
     val listState = LazyListState()
@@ -327,7 +333,7 @@ class ConversationStore(
     private val emojiVersion = MutableStateFlow(0)
 
     /** The emoji picker's data for this conversation's community (built-ins only in a DM). */
-    val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion) }
+    val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion, recentEmoji) }
     private var face: ChatFace = ChatFace.Loading
     private var opening = false
     private var loadingOlder = false

@@ -84,7 +84,22 @@ object EmojiPickerText {
     const val GRID_TAG = "emoji-grid"
     const val PANEL_TAG = "emoji-panel"
     const val CUSTOM = "Custom"
+    const val RECENT = "Recently used"
 }
+
+/**
+ * The recent list's rules (the web's `useEmojiPicker`): newest first, no repeats, at most
+ * [RECENT_EMOJI_MAX]. Each entry is a pick's [reactionKey]: the character, or `custom:<id>`.
+ */
+const val RECENT_EMOJI_MAX = 16
+
+/** [tokens] with [token] moved (or added) to the front, cut to [RECENT_EMOJI_MAX]. */
+fun noteRecentEmoji(tokens: List<String>, token: String): List<String> =
+    if (token.isEmpty()) tokens else (listOf(token) + tokens.filter { it != token }).take(RECENT_EMOJI_MAX)
+
+/** A stored list made safe: blanks and repeats dropped, at most [RECENT_EMOJI_MAX]. */
+fun cleanRecentEmoji(tokens: List<String>): List<String> =
+    tokens.filter { it.isNotEmpty() }.distinct().take(RECENT_EMOJI_MAX)
 
 /** One cell of the picker: a built-in character, or one of the community's emoji. */
 sealed interface EmojiCell {
@@ -103,7 +118,7 @@ sealed interface EmojiCell {
 /** What a pick reacts with: the character, or the `custom:<id>` the server stores for a community emoji. */
 fun EmojiCell.reactionKey(): String = when (this) {
     is EmojiCell.Unicode -> emoji
-    is EmojiCell.Custom -> "custom:$id"
+    is EmojiCell.Custom -> "$CUSTOM_PREFIX$id"
 }
 
 /** What the composer inserts for a pick (the web's `pickText`): the character, or `:name:`. */
@@ -131,7 +146,26 @@ class EmojiData(
      * races the search; the app's data (core's `search_emoji`) does not.
      */
     val sections: ((String) -> List<EmojiSection>)? = null,
+    /** The reader's recent picks, newest first ([noteRecentEmoji]'s entries): "Recently used" on top. */
+    val recent: StateFlow<List<String>> = MutableStateFlow(emptyList()),
+    /** A cell was picked: the app records it in [recent]. */
+    val noteUsed: (EmojiCell) -> Unit = {},
 )
+
+/**
+ * [tokens] as cells, in order, from a blank search's [hits]: a built-in character with its label
+ * (the character itself if the catalogue doesn't know it), a `custom:<id>` only when it is one of
+ * this community's emoji (another community's, or a deleted one, is left out, as the web does).
+ */
+fun recentEmojiCells(tokens: List<String>, hits: List<EmojiCell>): List<EmojiCell> {
+    if (tokens.isEmpty()) return emptyList()
+    val byKey = hits.associateBy { it.reactionKey() }
+    return tokens.mapNotNull { token ->
+        byKey[token] ?: if (token.startsWith(CUSTOM_PREFIX)) null else EmojiCell.Unicode(token, token)
+    }
+}
+
+private const val CUSTOM_PREFIX = "custom:"
 
 /** A titled run of cells: the community's emoji, or one category (or what matched in it). */
 data class EmojiSection(val id: String, val title: String, val cells: List<EmojiCell>)
@@ -140,17 +174,22 @@ private fun slug(name: String): String =
     name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
 
 /**
- * The picker's sections for [query]: the community's emoji first ("Custom"), then each category
- * with what matched in it, in the category order. A blank query shows every category whole; with
+ * The picker's sections for [query]: with a blank query the [recent] picks first ("Recently used",
+ * when there are any), then the community's emoji ("Custom"), then each category with what
+ * matched in it, in the category order. A blank query shows every category whole; with
  * a query a category's title carries its count ("Smileys (3)"), as desktop's does, and one with
  * nothing left is dropped. Empty when nothing matched.
  */
-fun emojiSections(data: EmojiData, query: String): List<EmojiSection> {
+fun emojiSections(data: EmojiData, query: String, recent: List<String> = data.recent.value): List<EmojiSection> {
     val searching = query.isNotBlank()
     val hits = data.search(query)
     val custom = hits.filterIsInstance<EmojiCell.Custom>()
     val byEmoji = hits.filterIsInstance<EmojiCell.Unicode>().associateBy { it.emoji }
     val sections = ArrayList<EmojiSection>()
+    if (!searching) {
+        val recentCells = recentEmojiCells(recent, hits)
+        if (recentCells.isNotEmpty()) sections += EmojiSection("recent", EmojiPickerText.RECENT, recentCells)
+    }
     if (custom.isNotEmpty()) sections += EmojiSection("custom", EmojiPickerText.CUSTOM, custom)
     val placed = HashSet<String>()
     for (category in data.categories) {
@@ -236,16 +275,19 @@ fun EmojiPicker(
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     val version by data.version.collectOnMain()
+    // The recent picks as the picker opened: a pick while it stays open (the composer panel) doesn't
+    // move the cells under the finger; the next opening shows it.
+    val recent = remember(data) { data.recent.value }
     val synchronous = data.sections
     // The search runs over core's FFI (`search_emoji`): off the main thread, and nothing is drawn
     // until the first result is in, so a new query never flashes "No emoji found". Data with its own
     // sections (the stories') computes them here instead, so its first frame already has the grid.
     val sections: List<EmojiSection>? = if (synchronous != null) {
-        remember(data, query, version) { synchronous(query) }
+        remember(data, query, version, recent) { synchronous(query) }
     } else {
-        val searched by produceState<List<EmojiSection>?>(null, data, query, version) {
+        val searched by produceState<List<EmojiSection>?>(null, data, query, version, recent) {
             value = null
-            val found = withContext(Dispatchers.Default) { emojiSections(data, query) }
+            val found = withContext(Dispatchers.Default) { emojiSections(data, query, recent) }
             withContext(UiDispatcher) { value = found }
         }
         searched
@@ -318,7 +360,10 @@ fun EmojiPicker(
                         heading = true,
                         modifier = Modifier.padding(top = Tokens.Space.Sm, bottom = Tokens.Space.Xs),
                     )
-                    is GridEntry.Cell -> EmojiCellButton(entry.cell) { onPick(entry.cell) }
+                    is GridEntry.Cell -> EmojiCellButton(entry.cell) {
+                        data.noteUsed(entry.cell)
+                        onPick(entry.cell)
+                    }
                 }
             }
         }

@@ -107,6 +107,8 @@ class CoreStore(
     private val onPlaySound: (Boolean) -> Unit = {},
     /** After each burst's re-read: the Privacy setting's gate follows core's appearance ([RemoteContent.refresh]). */
     private val onRefreshed: () -> Unit = {},
+    /** The reader's recent emoji, given to every conversation's picker. */
+    private val recentEmoji: RecentEmoji? = null,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -141,6 +143,9 @@ class CoreStore(
     val appearance: StateFlow<Appearance> = appearanceState
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
     val notices: SharedFlow<CoreNotice> = noticeFlow
+
+    /** The composer's GIF tab: offered when the server has GIF search, read only while it is shown. */
+    val gifs = GifStore(core, scope)
 
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
     val inbox = InboxStore(core, scope)
@@ -258,7 +263,7 @@ class CoreStore(
         channelId: String? = null,
     ): ConversationStore = synchronized(conversations) {
         conversations.getOrPut(conversation) {
-            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector)
+            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector, recentEmoji = recentEmoji)
         }
     }
 
@@ -417,6 +422,8 @@ class CoreStore(
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
         onRefreshed()
+        // After the Privacy gate: core's GIF view follows the switch it just set.
+        if (session is SessionState.SignedIn) gifs.refresh() else gifs.reset()
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
         if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)

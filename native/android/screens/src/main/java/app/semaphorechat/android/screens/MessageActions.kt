@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.chat.EmojiCell
+
 /** The pin action a message offers, if any. */
 enum class PinAction { Pin, Unpin }
 
@@ -78,6 +80,25 @@ val QUICK_REACTIONS: List<QuickReaction> = listOf(
     QuickReaction("😢", "sad"),
     QuickReaction("🎉", "party"),
 )
+
+/**
+ * The quick reactions for a reader whose recent picks are [recent] (newest first): their built-in
+ * emoji lead, then the defaults fill the row, [QUICK_REACTIONS]'s six in all with no repeats, as
+ * Discord's row follows what the reader uses. A custom emoji stays in the picker's "Recently used":
+ * the row's buttons draw characters.
+ */
+fun quickReactions(recent: List<EmojiCell>): List<QuickReaction> =
+    (recent.filterIsInstance<EmojiCell.Unicode>().map { QuickReaction(it.emoji, it.label) } + QUICK_REACTIONS)
+        .distinctBy { it.emoji }
+        .take(QUICK_REACTIONS.size)
+
+/**
+ * The quick reactions straight from the recent list's [tokens] (newest first), before the
+ * catalogue's names are read: built-in emoji only, each labelled with itself. A `custom:<id>`
+ * entry is left out, so the row never shows that raw key.
+ */
+fun quickReactionsFromTokens(tokens: List<String>): List<QuickReaction> =
+    quickReactions(tokens.filterNot { it.startsWith("custom:") }.map { EmojiCell.Unicode(it, it) })
 
 /** The actions sheet's texts, shared with the tests (the web's labels). */
 object MessageActionText {

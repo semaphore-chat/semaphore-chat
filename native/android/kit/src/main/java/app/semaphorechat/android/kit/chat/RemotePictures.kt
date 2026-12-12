@@ -262,7 +262,7 @@ private fun AnimatedGif(picture: RemotePicture.Animated, modifier: Modifier) {
  * box, or the viewer's screen); its first frame when it can't play.
  */
 @Composable
-internal fun AnimatedPicture(picture: RemotePicture.Animated, maxSide: Int, modifier: Modifier) {
+internal fun AnimatedPicture(picture: RemotePicture.Animated, maxSide: Int, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit) {
     val animate = animationsOn() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     val drawable by produceState<Drawable?>(null, picture, animate, maxSide) {
         value = null
@@ -278,9 +278,9 @@ internal fun AnimatedPicture(picture: RemotePicture.Animated, maxSide: Int, modi
     }
     val playing = drawable
     if (playing == null) {
-        Image(picture.first, null, modifier, contentScale = ContentScale.Fit)
+        Image(picture.first, null, modifier, contentScale = contentScale)
     } else {
-        Image(rememberDrawablePainter(playing), null, modifier, contentScale = ContentScale.Fit)
+        Image(rememberDrawablePainter(playing), null, modifier, contentScale = contentScale)
     }
 }
 
