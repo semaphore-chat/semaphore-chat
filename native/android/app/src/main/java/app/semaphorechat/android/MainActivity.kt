@@ -453,6 +453,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
     var membersOpen by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     var channelMenuFor by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    var pinsFor by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
     // A person's profile (their user id), over the screen or over the members or details sheet it
     // was opened from, which shows again when it closes.
     var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
@@ -856,7 +857,15 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A channel's sheet, over its community's home (a long press) or the channel (its header).
     val menuChannel = channelMenuFor
     if (menuChannel != null && membersCommunity != null) {
-        ChannelMenuHost(model, membersCommunity, menuChannel) { channelMenuFor = null }
+        ChannelMenuHost(model, membersCommunity, menuChannel, onOpenPins = {
+            channelMenuFor = null
+            pinsFor = menuChannel
+        }) { channelMenuFor = null }
+    }
+    // A channel's pinned messages, over the channel (or its community's home, from a row's long press).
+    val pinsChannel = pinsFor
+    if (pinsChannel != null && membersCommunity != null && profileShown == null) {
+        PinsHost(model, membersCommunity, pinsChannel, rememberChatFormat(context)) { pinsFor = null }
     }
     if (membersOpen && membersCommunity != null && profileShown == null) {
         MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }

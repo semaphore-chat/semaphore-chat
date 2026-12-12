@@ -32,9 +32,14 @@ import kotlinx.coroutines.launch
  * the screens.
  */
 @Composable
-fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onClose: () -> Unit) {
+fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onOpenPins: () -> Unit, onClose: () -> Unit) {
     val store = remember(channelId) { model.store.channelMenu(channelId) }
     DisposableEffect(store) { onDispose { model.store.closeChannelMenu(store) } }
+    // The pins, for "Pinned messages (3)": reading them here also loads them for the sheet.
+    val pinsStore = remember(channelId) { model.store.pins(channelId) }
+    DisposableEffect(pinsStore) { onDispose { model.store.closePins(pinsStore) } }
+    val pins by pinsStore.model.collectOnMain()
+    val openPins by rememberUpdatedState(onOpenPins)
     val channels by remember(communityId) { model.store.watch(communityId) }.collectOnMain()
     val channel = (channels as? Load.Ready)?.value?.text?.firstOrNull { it.id == channelId }
     val state by store.model.collectOnMain()
@@ -50,6 +55,7 @@ fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onC
             // Core retries what failed; the refresh after it reads the level again.
             onRetryLevel = model.store::retry,
             onDismissError = store::dismissError,
+            onPins = { openPins() },
             onCopyLink = model.channelLink(communityId, channelId)?.let { url ->
                 {
                     copyToClipboard(context, "link", url, ChannelMenuText.LINK_COPIED)
@@ -68,6 +74,7 @@ fun ChannelMenuHost(model: AppModel, communityId: String, channelId: String, onC
             levelFailed = state.levelFailed,
             markingRead = state.markingRead,
             markFailed = state.markFailed,
+            pinnedCount = pins.count,
         ),
         levelsOpen = levelsOpen,
         onLevelsOpenChange = { levelsOpen = it },

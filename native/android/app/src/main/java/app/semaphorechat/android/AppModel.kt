@@ -1029,6 +1029,34 @@ class AppModel(
         openChannelOver(communityId, channelId)
     }
 
+    /**
+     * A message chosen in a list (a pin, a search result): its conversation scrolled to it, or its
+     * thread ([parentMessageId]) over the conversation. The channel already on screen only
+     * scrolls; another opens over its community's home (as a link does: a channel this account
+     * can no longer see says so), a DM over the inbox.
+     */
+    fun openMessage(communityId: String?, conversation: Conversation, messageId: String, parentMessageId: String? = null) {
+        when (conversation) {
+            is Conversation.Channel -> {
+                val community = communityId ?: return
+                val top = navigator.top
+                if (parentMessageId == null && top is Route.Channel && top.communityId == community && top.channelId == conversation.id) {
+                    chat(conversation.id, community).focus(messageId)
+                } else {
+                    openChannelLink(community, conversation.id, messageId, parentMessageId)
+                }
+            }
+            is Conversation.DirectMessage -> if (parentMessageId != null) {
+                openThreadInDm(conversation.id, parentMessageId, messageId)
+            } else {
+                dmChat(conversation.id).focus(messageId)
+                if ((navigator.top as? Route.Dm)?.id != conversation.id) openDm(conversation.id)
+            }
+            // Lists name the channel or DM a message is in, never a thread.
+            is Conversation.Thread -> Unit
+        }
+    }
+
     /** "Copy link" on a message: the web's link to it, or to its thread for [threadParentId]. */
     fun messageLink(conversation: Conversation, communityId: String?, messageId: String, threadParentId: String? = null): String? {
         val server = server ?: return null
