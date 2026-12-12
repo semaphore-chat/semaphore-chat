@@ -87,9 +87,17 @@ object SemaphoreHost {
          */
         internal fun disconnectRoomForTest() = gateway.disconnect()
 
+        /** Whether the gateway's LiveKit room was released (for the device tests). */
+        internal val gatewayReleased: Boolean get() = gateway.released
+
+        /**
+         * Only the device tests close a session ([shutdownForTest]); in the app one session lasts
+         * the process, and signing out keeps it. Releases the gateway's room after the disconnect.
+         */
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
+            gateway.release()
             events.close()
             scope.cancel()
             host.shutdown()
@@ -393,6 +401,8 @@ object SemaphoreHost {
             // belongs to a restore, and a restore that comes back signed out drops it).
             ConnectionService.stop(app)
             voice.sessionEnded()
+            // The engine outlives the account: its per-user volumes were this account's.
+            engine.sessionEnded()
         }
         val model = AppModel(
             core = core,
