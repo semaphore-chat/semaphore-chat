@@ -235,6 +235,11 @@ class CoreStore(
         return state
     }
 
+    /** The profile sheet closed: [userId]'s profile is no longer read again (open it to watch it anew). */
+    fun forgetProfile(userId: String) {
+        profileStates.remove(userId)
+    }
+
     /**
      * A conversation's list, kept current by core's list changes from here on. Created before the
      * conversation is opened, so the reset core sends on opening lands in it.

@@ -136,25 +136,25 @@ fun ProfileSheetHost(
     dmOnline: Boolean?,
     format: ChatFormat,
     onClose: () -> Unit,
+    /** The 1:1 with this person is the conversation under the sheet: Message only closes it. */
+    inTheirDm: Boolean = false,
 ) {
     val profile by remember(userId) { model.store.watchProfile(userId) }.collectOnMain()
+    // Closed: its profile is not re-read for the rest of the session.
+    DisposableEffect(userId) { onDispose { model.store.forgetProfile(userId) } }
     val member = communityId?.let { id ->
         val members by remember(id) { model.store.watchMembers(id) }.collectOnMain()
         (members.members as? Load.Ready)?.value?.firstOrNull { it.id == userId }
     }
     val messaging = remember(userId) { model.messagePersonStore() }
     val phase by messaging.phase.collectOnMain()
-    val ui = rememberCoroutineScope()
-    val actions = remember(userId) {
+    val actions = remember(userId, inTheirDm) {
         ProfileSheetActions(
             onMessage = {
-                messaging.message(userId) { dmId ->
-                    // On the store's scope: the sheet's state and the navigation are the UI's.
-                    ui.launch(UiDispatcher) {
-                        onClose()
-                        model.createdDm(dmId)
-                    }
-                }
+                // The open runs on the app's scope, not the sheet's: a sheet swiped away meanwhile
+                // still opens the conversation once it exists (the navigator is safe off the main
+                // thread). Opening it moves the route, which closes the sheet.
+                messaging.open(userId, inTheirDm, onClose) { dmId -> model.createdDm(dmId) }
             },
             onEdit = {
                 onClose()

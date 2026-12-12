@@ -10,6 +10,7 @@ import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.SearchStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -431,5 +432,34 @@ class PeopleStoreTest {
         advanceUntilIdle()
         assertEquals(listOf("dm-new"), opened)
         assertEquals(MessagePhase.Idle, store.phase.value)
+    }
+
+    @Test
+    fun messageInTheirOwnConversationOnlyClosesTheSheet() = runTest {
+        val directory = FakeDirectory()
+        val store = MessagePersonStore(directory, this)
+        var closed = 0
+        val opened = mutableListOf<String>()
+        store.open("u-ann", inTheirDm = true, onClose = { closed++ }) { opened += it }
+        advanceUntilIdle()
+        assertEquals(1, closed)
+        assertTrue(directory.created.isEmpty())
+        assertTrue(opened.isEmpty())
+        assertEquals(MessagePhase.Idle, store.phase.value)
+    }
+
+    @Test
+    fun theConversationOpensEvenAfterTheSheetThatAskedHasGone() = runTest {
+        val directory = FakeDirectory().apply { gate = CompletableDeferred(); createdId = "dm-ann" }
+        val store = MessagePersonStore(directory, this)
+        // The sheet's own scope, cancelled when it is swiped away.
+        val sheet = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.Job())
+        val opened = mutableListOf<String>()
+        store.open("u-ann", inTheirDm = false, onClose = {}) { opened += it }
+        runCurrent()
+        sheet.cancel()
+        directory.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("dm-ann"), opened)
     }
 }

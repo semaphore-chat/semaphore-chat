@@ -747,7 +747,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         val profileDm = (sheetRoute as? Route.Dm)?.id ?: (sheetRoute as? Route.Thread)?.dmId
         val dms by model.store.inbox.dms.collectOnMain()
         // A 1:1's presence is the other person's: only theirs, never a group's.
-        val dmOnline = profileDm?.let { dms[it] }?.takeIf { row -> !row.isGroup && row.members.any { it.id == profileShown } }?.online
+        val theirDm = profileDm?.let { dms[it] }?.takeIf { row -> !row.isGroup && row.members.any { it.id == profileShown } }
+        val dmOnline = theirDm?.online
         ProfileSheetHost(
             model,
             profileShown,
@@ -755,6 +756,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             dmOnline = dmOnline,
             format = rememberChatFormat(context),
             onClose = { profileUser = null },
+            // In the 1:1 itself (not a thread of it), Message has nowhere to go but back to it.
+            inTheirDm = theirDm != null && sheetRoute is Route.Dm,
         )
     }
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.

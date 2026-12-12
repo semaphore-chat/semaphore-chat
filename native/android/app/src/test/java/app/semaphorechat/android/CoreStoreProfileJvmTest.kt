@@ -118,4 +118,39 @@ class CoreStoreProfileJvmTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun aForgottenProfileIsNotReadAgain() {
+        val pipe = EventPipe()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("u-me", "me", null, null)))
+        val reads = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        val bo = AtomicReference(ProfileView(LoadState.Ready, profile("Bo")))
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun session(): SessionState = session.get()
+            override fun loadState(view: ViewKey): LoadState = LoadState.Ready
+            override fun profile(userId: String): ProfileView {
+                reads.getOrPut(userId) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+                // A failed profile: re-read on every burst while it is watched.
+                return if (userId == "u-ann") ProfileView(failed("INTERNAL_ERROR"), null) else bo.get()
+            }
+        }
+        val store = CoreStore(core, scope, pipe.events)
+        try {
+            store.watchProfile("u-ann")
+            val watchedBo = store.watchProfile("u-bo")
+            until("both read on the collector") { (reads["u-ann"]?.get() ?: 0) >= 2 && (reads["u-bo"]?.get() ?: 0) >= 2 }
+            store.forgetProfile("u-ann")
+            val annReads = reads.getValue("u-ann").get()
+            // A burst that reaches every watched profile: Bo's change lands, Ann is not read.
+            bo.set(ProfileView(LoadState.Ready, profile("Bo Two")))
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Profile("u-ann")))
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Profile("u-bo")))
+            until("Bo's change") { (watchedBo.value as? ProfileState.Ready)?.card?.name == "Bo Two" }
+            assertEquals(annReads, reads.getValue("u-ann").get())
+        } finally {
+            pipe.close()
+            scope.cancel()
+        }
+    }
 }

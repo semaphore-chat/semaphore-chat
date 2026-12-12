@@ -10,6 +10,7 @@ package app.semaphorechat.android.kit
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,37 +58,21 @@ fun ProfileCover(
     presence: Presence? = null,
 ) {
     val palette = Kit.palette
-    val ring = Tokens.Space.Xs
-    Box(modifier.fillMaxWidth()) {
-        // The avatar hangs below the banner by half of it and its ring: room for it under the banner.
-        Box(
-            Modifier
-                .padding(bottom = Tokens.Avatar.Xl / 2 + ring)
-                .fillMaxWidth()
-                .heightIn(max = Tokens.Layout.DialogSm / BANNER_RATIO)
-                .aspectRatio(BANNER_RATIO, matchHeightConstraintsFirst = false)
-                .clip(RoundedCornerShape(Tokens.Radius.Card))
-                .background(colour ?: palette.fill)
-                // The banner names nothing; its tag is all the tests see.
-                .clearAndSetSemantics { testTag = ProfileCoverText.BANNER_TAG },
-        ) {
-            bannerPicture(bannerFileId)?.let { picture ->
-                Image(
-                    picture,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
+    CoverFrame(
+        modifier,
+        banner = { shape ->
+            Box(
+                shape
+                    .background(colour ?: palette.fill)
+                    // The banner names nothing; its tag is all the tests see.
+                    .clearAndSetSemantics { testTag = ProfileCoverText.BANNER_TAG },
+            ) {
+                bannerPicture(bannerFileId)?.let { picture ->
+                    Image(picture, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
             }
-        }
-        Box(
-            Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = Tokens.Space.Lg)
-                .clip(CircleShape)
-                .background(palette.tintBase(Kit.surface))
-                .padding(ring),
-        ) {
+        },
+        avatar = {
             Avatar(
                 name,
                 colour = colour,
@@ -96,6 +81,55 @@ fun ProfileCover(
                 decorative = presence == null,
                 picture = avatarFileId,
             )
+        },
+    )
+}
+
+/**
+ * [ProfileCover] while the profile loads: the same banner and ringed avatar, as skeletons, so
+ * nothing moves when it arrives.
+ */
+@Composable
+fun ProfileCoverSkeleton(modifier: Modifier = Modifier) {
+    CoverFrame(
+        modifier,
+        banner = { shape ->
+            BoxWithConstraints(shape) { Skeleton(SkeletonShape.Rect(maxHeight)) }
+        },
+        avatar = { Skeleton(SkeletonShape.Circle(AvatarSize.Xl)) },
+    )
+}
+
+/**
+ * The cover's frame: the 3:1 banner (never taller than one a small dialog wide), given its sized
+ * and clipped modifier, and the avatar standing on its lower edge in a ring of the surface. The
+ * ring is drawn, not clipped, so the avatar's presence dot stays whole.
+ */
+@Composable
+private fun CoverFrame(
+    modifier: Modifier,
+    banner: @Composable (Modifier) -> Unit,
+    avatar: @Composable () -> Unit,
+) {
+    val ring = Tokens.Space.Xs
+    Box(modifier.fillMaxWidth()) {
+        // The avatar hangs below the banner by half of it and its ring: room for it under the banner.
+        banner(
+            Modifier
+                .padding(bottom = Tokens.Avatar.Xl / 2 + ring)
+                .fillMaxWidth()
+                .heightIn(max = Tokens.Layout.DialogSm / BANNER_RATIO)
+                .aspectRatio(BANNER_RATIO, matchHeightConstraintsFirst = false)
+                .clip(RoundedCornerShape(Tokens.Radius.Card)),
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = Tokens.Space.Lg)
+                .background(Kit.palette.tintBase(Kit.surface), CircleShape)
+                .padding(ring),
+        ) {
+            avatar()
         }
     }
 }

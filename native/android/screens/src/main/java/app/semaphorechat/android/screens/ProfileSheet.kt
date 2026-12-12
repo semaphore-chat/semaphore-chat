@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -24,12 +23,12 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
-import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.kit.ProfileCover
+import app.semaphorechat.android.kit.ProfileCoverSkeleton
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
@@ -79,9 +78,9 @@ fun ProfileSheet(
 
 @Composable
 private fun ProfileSkeleton() {
-    Skeleton(SkeletonShape.Rect(Tokens.Layout.DialogSm / 3))
-    Skeleton(SkeletonShape.Circle(AvatarSize.Xl))
-    Skeleton(SkeletonShape.TextLines(2), Modifier.padding(horizontal = Tokens.Space.Xs))
+    // The loaded sheet's cover, then its name and handle: nothing moves when the profile lands.
+    ProfileCoverSkeleton()
+    Skeleton(SkeletonShape.TextLines(2))
 }
 
 @Composable

@@ -29,6 +29,7 @@ import app.semaphorechat.android.kit.DockDivider
 import app.semaphorechat.android.kit.DockItem
 import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.ProfileCover
+import app.semaphorechat.android.kit.ProfileCoverSkeleton
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
@@ -521,6 +522,7 @@ val KIT_STORIES: List<Story> = listOf(
                     ProfileCover("Noor", avatarFileId = "broken-noor", bannerFileId = "slow-banner")
                 }
             }
+            Section("Loading") { ProfileCoverSkeleton() }
         }
     },
 )

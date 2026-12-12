@@ -212,7 +212,18 @@ class MessagePersonStore(private val directory: PeopleDirectory, private val sco
 
     val phase: StateFlow<MessagePhase> = state
 
-    /** [onOpen] gets the conversation's id once the server has answered. */
+    /**
+     * Message on the profile of [userId]. Already in the 1:1 with them ([inTheirDm]): only
+     * [onClose], with no server call. Else [message].
+     */
+    fun open(userId: String, inTheirDm: Boolean, onClose: () -> Unit, onOpen: (String) -> Unit) {
+        if (inTheirDm) onClose() else message(userId, onOpen)
+    }
+
+    /**
+     * [onOpen] gets the conversation's id once the server has answered, on this store's scope
+     * (the app's): it runs even when the sheet that asked has gone.
+     */
     fun message(userId: String, onOpen: (String) -> Unit) {
         if (state.value is MessagePhase.Working) return
         state.value = MessagePhase.Working
