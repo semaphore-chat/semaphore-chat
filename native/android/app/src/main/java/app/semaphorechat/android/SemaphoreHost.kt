@@ -400,6 +400,8 @@ object SemaphoreHost {
             onSignedOut = {
                 PushController.sessionEnded(app)
                 notifications.sessionEnded()
+                // A share waiting for its conversation, and every shared copy, was this account's.
+                ShareStore.get(app).dropAll()
             },
             onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
@@ -407,6 +409,7 @@ object SemaphoreHost {
             ringing = incoming.ring,
             remoteContent = remoteContent,
             pictures = pictures,
+            recents = FileRecentConversations(java.io.File(app.filesDir, "recent-conversations")),
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.

@@ -22,6 +22,7 @@ import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SettingsSection
+import app.semaphorechat.android.screens.ShareTarget
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.errorText
@@ -112,6 +113,8 @@ class AppModel(
     val pictures: RemotePictures? = null,
     /** Reads an opened invite link (core's, or a test's). */
     private val communityRules: CommunityAddRules = CommunityAddRules.Core,
+    /** The conversations opened last: the share picker's Recent (#1178). Cleared at sign-out. */
+    val recents: RecentConversations = RecentConversations.InMemory(),
 ) {
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
@@ -237,6 +240,16 @@ class AppModel(
                 voice.call.collect { call ->
                     val top = navigator.top
                     if (call == null && (top is Route.Voice || top is Route.DmCall)) navigator.pop()
+                }
+            }
+        }
+        // Each conversation opened, newest first: the share picker's Recent.
+        scope.launch {
+            navigator.stack.collect { routes ->
+                when (val top = routes.lastOrNull()) {
+                    is Route.Channel -> recents.opened(ShareTarget.Channel(top.communityId, top.channelId).key)
+                    is Route.Dm -> recents.opened(ShareTarget.Dm(top.id).key)
+                    else -> Unit
                 }
             }
         }
@@ -530,6 +543,7 @@ class AppModel(
                     pendingReset = null
                 }
                 answerState.value = null
+                recents.clear()
                 val url = server
                 server = null
                 store.communityAdd.server = null
@@ -994,6 +1008,55 @@ class AppModel(
                 }
             }
             is AppLink.Invite, is AppLink.ResetPassword -> Unit
+        }
+    }
+
+    // ----- share into the app (#1178) -----------------------------------------------------------
+
+    /**
+     * The conversation a direct-share shortcut names (its id is the notification's tag,
+     * `dm:<id>` or `channel:<id>`), if this account has it now; else null and the picker opens.
+     */
+    fun shareTargetOf(shortcutId: String): ShareTarget? {
+        val (kind, id) = shortcutId.split(':', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() } ?: return null
+        return when (kind) {
+            "dm" -> ShareTarget.Dm(id).takeIf { store.inbox.dms.value.containsKey(id) }
+            "channel" -> communityOfChannel(id)?.let { ShareTarget.Channel(it, id) }
+            else -> null
+        }
+    }
+
+    /** The community whose text channel [channelId] is, among those this account has loaded. */
+    private fun communityOfChannel(channelId: String): String? {
+        val communities = (store.communities.value as? Load.Ready)?.value ?: return null
+        return communities.firstOrNull { community ->
+            (store.watch(community.id).value as? Load.Ready)?.value?.text?.any { it.id == channelId } == true
+        }?.id
+    }
+
+    /** Whether [target] is a conversation this account can open now: a DM it has, a text channel of its communities. */
+    fun canShareTo(target: ShareTarget): Boolean = when (target) {
+        is ShareTarget.Dm -> store.inbox.dms.value.containsKey(target.id)
+        is ShareTarget.Channel -> knownCommunity(target.communityId) == true &&
+            (store.watch(target.communityId).value as? Load.Ready)?.value?.text?.any { it.id == target.channelId } == true
+    }
+
+    /**
+     * Opens [target] with what was shared in its composer, unsent: [text] after the draft there and
+     * [picks] in its tray (checked against [maxFileBytes], the server's limit at the pick).
+     */
+    fun openShared(target: ShareTarget, text: String?, picks: List<PickedFile>, maxFileBytes: Long?, problem: String? = null) {
+        allOpenState.value = false
+        when (target) {
+            is ShareTarget.Dm -> {
+                dmComposer(target.id).share(text, picks, maxFileBytes, problem)
+                if ((navigator.top as? Route.Dm)?.id != target.id) openDm(target.id)
+            }
+            is ShareTarget.Channel -> {
+                composer(target.communityId, target.channelId).share(text, picks, maxFileBytes, problem)
+                val top = navigator.top
+                if (top !is Route.Channel || top.channelId != target.channelId) openChannelOver(target.communityId, target.channelId)
+            }
         }
     }
 

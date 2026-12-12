@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct share (#1178): the conversation shortcuts ConversationShortcuts pushes carry this
+     category, so the system's share sheet lists recent conversations; a share to one opens it
+     without the picker. Same types as ShareActivity's filters. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="app.semaphorechat.android.ShareActivity">
+        <data android:mimeType="text/*" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="application/*" />
+        <category android:name="app.semaphorechat.android.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

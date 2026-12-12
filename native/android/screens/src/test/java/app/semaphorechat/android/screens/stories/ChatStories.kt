@@ -109,8 +109,9 @@ private fun Chat(
     draft: TextFieldValue = TextFieldValue(),
     composer: ComposerModel = ComposerModel(),
     attaching: Boolean = false,
+    actions: ChatActions = ChatActions(),
 ) {
-    WithImages { ChatScreen(header, chat, FORMAT, ChatActions(), draft = draft, composer = composer, attaching = attaching) }
+    WithImages { ChatScreen(header, chat, FORMAT, actions, draft = draft, composer = composer, attaching = attaching) }
 }
 
 /** Every kind of file on a row, and a send whose files are still on their way. */
@@ -215,7 +216,10 @@ val CHAT_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-chat-attachments") { Chat(ready(WITH_FILES)) },
-    Story("screen-chat-attach-sheet") { Chat(ready(CONVERSATION), attaching = true) },
+    // With a camera app: Take a photo and Record a video (#1178).
+    Story("screen-chat-attach-sheet") { Chat(ready(CONVERSATION), attaching = true, actions = ChatActions(onTakePhoto = {}, onRecordVideo = {})) },
+    // No camera app on the phone: the camera rows are hidden.
+    Story("screen-chat-attach-sheet-no-camera") { Chat(ready(CONVERSATION), attaching = true) },
     Story("screen-composer-files") {
         Chat(ready(CONVERSATION), draft = TextFieldValue("Here they are", TextRange(13)), composer = ComposerModel(files = PICKED))
     },

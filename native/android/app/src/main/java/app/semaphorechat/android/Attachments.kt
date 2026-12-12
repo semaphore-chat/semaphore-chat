@@ -73,6 +73,11 @@ class PickedFile(
     val name: String,
     val sizeBytes: Long?,
     val mimeType: String,
+    /**
+     * The file is no longer needed (sent, or taken off the tray): a shared file's or a camera
+     * capture's copy in the cache is deleted. Nothing for a picker's file, which isn't ours.
+     */
+    val discard: () -> Unit = {},
     val read: () -> ByteArray,
 )
 

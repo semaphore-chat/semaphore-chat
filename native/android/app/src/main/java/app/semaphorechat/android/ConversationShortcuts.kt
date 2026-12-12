@@ -32,7 +32,7 @@ fun interface NotificationAvatars {
 /**
  * The long-lived shortcut a conversation notification names, as Discord's are: Android lists
  * the conversation with its name and the sender's picture (the notification shade's conversation
- * section, the share sheet, the launcher's long-press, the people widget). Pushed on each
+ * section, the share sheet (direct share), the launcher's long-press, the people widget). Pushed on each
  * message, so the most recent conversations rank first, and all removed at sign-out.
  */
 object ConversationShortcuts {
@@ -44,7 +44,9 @@ object ConversationShortcuts {
             .setLongLabel(label)
             .setLongLived(true)
             .setLocusId(LocusIdCompat(plan.tag))
-            .setCategories(setOf(CONVERSATION_CATEGORY))
+            // A conversation, and a direct-share target (res/xml/shortcuts.xml): the share sheet
+            // offers it, and a share to it skips the picker (#1178).
+            .setCategories(setOf(CONVERSATION_CATEGORY, SHARE_TARGET_CATEGORY))
             .setIcon(sender.icon ?: IconCompat.createWithResource(context, R.mipmap.ic_launcher))
             // A shortcut's intent needs an action; MainActivity reads only the tap's extras.
             .setIntent(Intent(tap).setAction(Intent.ACTION_VIEW))
@@ -65,6 +67,9 @@ object ConversationShortcuts {
 
     /** `ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION` (API 30), by value for older builds. */
     const val CONVERSATION_CATEGORY = "android.shortcut.conversation"
+
+    /** The `<share-target>` category in res/xml/shortcuts.xml. */
+    const val SHARE_TARGET_CATEGORY = "app.semaphorechat.android.SHARE_TARGET"
 
     private const val SHORT_LABEL = 25
 }
