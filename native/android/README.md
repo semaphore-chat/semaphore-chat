@@ -353,14 +353,18 @@ fix [livekit/client-sdk-android#1091](https://github.com/livekit/client-sdk-andr
 Until a release has it, the app ships that fix as a patch of one class:
 
 - `livekit-patch/` holds the SDK's `PeerConnectionTransport.kt` from the `v2.31.0` tag with
-  #1091's three `isClosed()` re-checks applied (`livekit-pr-1091.patch` is that diff). The module
-  compiles it against the SDK with the SDK's `internal` declarations visible (Kotlin friend paths)
-  and the SDK's module name, so the class's internal members keep the JVM names the rest of the
-  SDK calls. Nothing depends on the module as a library.
+  #1091's three `isClosed()` re-checks applied (`livekit-pr-1091.patch` is that diff), under a
+  modification notice. The module compiles it against the SDK with the SDK's `internal`
+  declarations visible (Kotlin friend paths) and the SDK's module name (`livekit-android-sdk`, to
+  which the plugin appends `_release`), so the class's internal members keep the JVM names the
+  rest of the SDK calls (`getPeerConnection$livekit_android_sdk_release`). Nothing depends on the
+  module as a library.
 - `app/build.gradle.kts` registers an artifact transform (`LiveKitPatch`) on every configuration
   the app resolves: in livekit-android's AAR, the classes the module compiled replace the SDK's
   own from that file (Dagger's generated `PeerConnectionTransport_Factory` stays). The APK, the
-  JVM tests and the instrumented tests all run the patched class.
+  JVM tests and the instrumented tests all run the patched class. The transform fails the build
+  if any field or method of the SDK's replaced classes, other than a private or synthetic one, is
+  missing from the patched ones (a call from the rest of the SDK would not link).
 - `app/src/test/.../io/livekit/android/room/LiveKitPatchTest.kt`, ported from #1091's
   `PeerConnectionTransportCloseRaceTest`, closes a transport while a held remote description is
   being applied, on the SDK class the build ships. Without the patch every case fails (1, 2 and 2
@@ -373,16 +377,27 @@ Until a release has it, the app ships that fix as a patch of one class:
 - `DeviceCallTeardownTest` is the emulator's loop for the same close
   (`SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android-device-test.sh` installs the unpatched SDK).
 
-`semaphore.livekitPatchedVersion` in `gradle.properties` names the version the patch was taken from.
-The transform fails the build on any other livekit-android ("livekit-android is X, but
-native/android/livekit-patch patches 2.31.0 ..."). On a LiveKit bump:
+`-Psemaphore.livekitPatch=off` is for debug and test builds only: release configurations always
+take the patch, and a build that asks for a release task with the switch off fails.
+
+Two guards in `gradle.properties` tie the patch to the SDK it was taken from, whatever the switch:
+
+- `semaphore.livekitPatchedVersion`: `checkLiveKitPatchVersion` (before every build) and the
+  transform fail on any other livekit-android ("livekit-android is X, but
+  native/android/livekit-patch patches 2.31.0 ...");
+- `semaphore.livekitPatchedClassSha256`: the sha256 of that version's own
+  `PeerConnectionTransport.class` (the SDK publishes no sources jar). The transform compares it
+  with the class it replaces, so a bump that only changes the version property fails too.
+
+On a LiveKit bump:
 
 - if the new release has #1091 (or another fix for #1090): delete `livekit-patch/`, its `include`
   in `settings.gradle.kts`, the transform section of `app/build.gradle.kts` and the property, and
   check that `LiveKitPatchTest` passes on the plain SDK (keep the test);
 - if not: take the new tag's `PeerConnectionTransport.kt`, apply `livekit-pr-1091.patch` (or port
-  it by hand), update the module's `compileOnly` versions from the SDK's POM and the property,
-  and run `LiveKitPatchTest` with and without the patch.
+  it by hand), update the module's `compileOnly` versions from the SDK's POM, both properties (the
+  class's sha256 from the new AAR's `classes.jar`), and run `LiveKitPatchTest` with and without
+  the patch.
 
 ## Screen share
 

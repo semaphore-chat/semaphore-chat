@@ -41,8 +41,10 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         // The SDK's own module name, so the patched class's `internal` members keep the mangled
-        // JVM names the rest of the SDK calls (getPeerConnection$livekit_android_sdk_release).
-        moduleName.set("livekit-android-sdk_release")
+        // JVM names the rest of the SDK calls (getPeerConnection$livekit_android_sdk_release): the
+        // Kotlin Android plugin appends the variant, `_release`, itself. The transform in
+        // app/build.gradle.kts fails if any member of the SDK's classes is missing from these.
+        moduleName.set("livekit-android-sdk")
     }
 }
 

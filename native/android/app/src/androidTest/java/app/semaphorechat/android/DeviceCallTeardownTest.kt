@@ -42,8 +42,15 @@ import uniffi.semaphore.VoiceStatus
  * candidate after a description arrives, from another thread, as a hang-up landing mid-connect
  * does: a jitter of 0 to 1.5 ms moves the close across the window. A native crash ends the
  * instrumentation ("Process crashed"), which fails the run. Then it leaves through core, so the
- * next join starts clean. The gap is a few milliseconds, so this is a regression loop, not a
- * certain reproduction: how many closes landed is logged under [TAG].
+ * next join starts clean. How many closes landed is logged under [TAG].
+ *
+ * It does not reproduce the race: on the emulator, 40 of 40 closes landed without the patch
+ * (`SEMAPHORE_LIVEKIT_PATCH=off`) and the app lived, so the close comes before the description is
+ * applied. It is a light regression loop for a hang-up during connect; the fix's proof is the JVM
+ * LiveKitPatchTest. The trigger and the assertion that it fired read LiveKit's verbose log lines
+ * ("received server answer", "received server offer", "received ice candidate"): the SDK has no
+ * event for a description or a trickled candidate, so a rename there fails the assertion, which
+ * says so, rather than passing silently.
  */
 @RunWith(AndroidJUnit4::class)
 class DeviceCallTeardownTest {

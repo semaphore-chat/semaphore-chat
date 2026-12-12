@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+// Modified by the Semaphore Chat authors: livekit/client-sdk-android#1091 applied to the v2.31.0
+// file (native/android/livekit-patch/livekit-pr-1091.patch), three isClosed() re-checks after the
+// SDP waits. See native/android/README.md, "LiveKit patch".
+
 package io.livekit.android.room
 
 import android.javax.sdp.MediaDescription
