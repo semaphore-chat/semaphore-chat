@@ -394,6 +394,48 @@ async fn another_users_profile_that_fails_to_load_says_so_until_retried() {
     assert!(!profile.is_me);
 }
 
+/// A user core first met in a community's member list is the server's full public user (bio and
+/// banner too), so their profile shows both without a read of its own going stale (#1157).
+#[tokio::test]
+async fn a_profile_first_seen_in_a_member_list_shows_its_bio_and_banner() {
+    let server = server().await;
+    let Client { core: pri, .. } = signed_in(&server, "pri").await;
+    let pri_id = match pri.session() {
+        SessionState::SignedIn { me } => me.id,
+        other => panic!("{other:?}"),
+    };
+    let banner = DraftFile {
+        name: "banner.png".into(),
+        mime_type: "image/png".into(),
+        bytes: vec![0x89, b'P', b'N', b'G', 5, 6, 7, 8],
+    };
+    pri.update_profile(ProfilePatch {
+        bio: Some("Design lead".into()),
+        banner: Some(ImageChange::Set { file: banner }),
+        ..ProfilePatch::default()
+    })
+    .await
+    .unwrap();
+
+    let Client { core, .. } = signed_in(&server, "me").await;
+    until("the communities", || !core.communities().is_empty()).await;
+    // Priya is first seen as a member of one of this user's communities.
+    until("Priya in a member list", || {
+        core.communities().iter().any(|community| {
+            core.members(community.id.clone())
+                .is_some_and(|list| list.members.iter().any(|member| member.user.id == pri_id))
+        })
+    })
+    .await;
+    until("her profile with its bio and banner", || {
+        core.profile(pri_id.clone()).profile.is_some_and(|profile| {
+            profile.bio.as_deref() == Some("Design lead") && profile.banner_file_id.is_some()
+        })
+    })
+    .await;
+    assert_eq!(core.profile(pri_id).state, LoadState::Ready);
+}
+
 // --- Onboarding: register, forgot password, invites ---
 
 #[tokio::test]

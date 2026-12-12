@@ -8,18 +8,25 @@
 package app.semaphorechat.android
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.DmDetailsActions
+import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.DmDetailsSheet
 import app.semaphorechat.android.screens.LeaveGroupDialog
 import app.semaphorechat.android.screens.MembersSheet
 import app.semaphorechat.android.screens.PeoplePickerActions
 import app.semaphorechat.android.screens.PeoplePickerSheet
+import app.semaphorechat.android.screens.ProfileSheet
+import app.semaphorechat.android.screens.ProfileSheetActions
+import app.semaphorechat.android.screens.profileModel
 import kotlinx.coroutines.launch
 
 /** Which of a conversation's sheets is open. Kept across a rotation (an enum saves as it is). */
@@ -65,7 +72,13 @@ fun NewMessageHost(model: AppModel, open: Boolean, onClose: () -> Unit) {
  * Details and Add people take turns (one sheet at a time); the confirm draws over the details.
  */
 @Composable
-fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmSheet) -> Unit) {
+fun DmSheetsHost(
+    model: AppModel,
+    dmId: String,
+    sheet: DmSheet,
+    onSheet: (DmSheet) -> Unit,
+    onOpenPerson: (String) -> Unit = {},
+) {
     val dms by model.store.inbox.dms.collectOnMain()
     val details = remember(dms, dmId) { model.details(dmId) }
     val leave = remember(dmId) { model.leaveStore() }
@@ -79,6 +92,7 @@ fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmShee
                 onAddPeople = { onSheet(DmSheet.AddPeople) },
                 onLeave = leave::ask,
                 onClose = { onSheet(DmSheet.None) },
+                onOpenPerson = onOpenPerson,
             ),
         )
     }
@@ -104,7 +118,57 @@ fun DmSheetsHost(model: AppModel, dmId: String, sheet: DmSheet, onSheet: (DmShee
 
 /** A community's members sheet, over its home or one of its channels, kept current while open. */
 @Composable
-fun MembersSheetHost(model: AppModel, communityId: String, onClose: () -> Unit) {
+fun MembersSheetHost(model: AppModel, communityId: String, onOpen: (String) -> Unit = {}, onClose: () -> Unit) {
     val members by remember(communityId) { model.store.watchMembers(communityId) }.collectOnMain()
-    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose)
+    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose, onOpen = onOpen)
+}
+
+/**
+ * A person's profile sheet, kept current while open. In a community ([communityId]) their row in
+ * its members gives presence, role and "Member since"; in a 1:1 [dmOnline] gives presence. Message
+ * closes the sheet once the conversation is there and opens it; Edit profile opens Settings.
+ */
+@Composable
+fun ProfileSheetHost(
+    model: AppModel,
+    userId: String,
+    communityId: String?,
+    dmOnline: Boolean?,
+    format: ChatFormat,
+    onClose: () -> Unit,
+    /** The 1:1 with this person is the conversation under the sheet: Message only closes it. */
+    inTheirDm: Boolean = false,
+) {
+    val profile by remember(userId) { model.store.watchProfile(userId) }.collectOnMain()
+    // Closed: its profile is not re-read for the rest of the session.
+    DisposableEffect(userId) { onDispose { model.store.forgetProfile(userId) } }
+    val member = communityId?.let { id ->
+        val members by remember(id) { model.store.watchMembers(id) }.collectOnMain()
+        (members.members as? Load.Ready)?.value?.firstOrNull { it.id == userId }
+    }
+    val messaging = remember(userId) { model.messagePersonStore() }
+    val phase by messaging.phase.collectOnMain()
+    val actions = remember(userId, inTheirDm) {
+        ProfileSheetActions(
+            onMessage = {
+                // The open runs on the app's scope, not the sheet's: a sheet swiped away meanwhile
+                // still opens the conversation once it exists (the navigator is safe off the main
+                // thread). Opening it moves the route, which closes the sheet.
+                messaging.open(userId, inTheirDm, onClose) { dmId -> model.createdDm(dmId) }
+            },
+            onEdit = {
+                onClose()
+                model.editProfile()
+            },
+            onRetry = model.store::retry,
+            onClose = onClose,
+        )
+    }
+    // The banner is a full picture, through the attachments' loader (the chat provides it only
+    // around itself).
+    val images = remember { SemaphoreHost.current()?.images }
+    val sheet = @Composable {
+        ProfileSheet(open = true, model = profileModel(profile, member, dmOnline, phase, format), actions = actions)
+    }
+    if (images != null) CompositionLocalProvider(LocalAttachmentImages provides images) { sheet() } else sheet()
 }

@@ -730,6 +730,15 @@ async fn the_list_is_newest_first_with_dismissed_rows_and_the_backends_total() {
     assert_eq!(dismissed["id"], id("sc-notif-sc-trail-ridge"));
     assert_eq!(dismissed["communityId"], id("c-trail"));
     assert_eq!(rows[0]["communityId"], Value::Null);
+    // As the backend's list: each channel row names its channel, so a client can title it
+    // before it has that community's channels (DmFlowJvmTest's "in #design" raced on this).
+    let mention = rows
+        .iter()
+        .find(|row| row["id"] == id("sc-notif-sc-design-accent"))
+        .expect("the #design mention is listed");
+    assert_eq!(mention["channelName"], "design");
+    assert_eq!(dismissed["channelName"], "general");
+    assert_eq!(rows[0]["channelName"], Value::Null);
     assert_eq!(rows[0]["messageId"], message_uuid("sc-dm-pri-never"));
     assert_eq!(rows[0]["message"]["id"], message_uuid("sc-dm-pri-never"));
     for kind in [

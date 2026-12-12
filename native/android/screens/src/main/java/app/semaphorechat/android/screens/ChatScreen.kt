@@ -190,6 +190,8 @@ class ChatActions(
     /** A link was tapped: its checked address (`check_link`'s, never the text it was written as). */
     val onOpenLink: (String) -> Unit = {},
     val onOpenChannel: (String) -> Unit = {},
+    /** A person's profile, by user id: a message author's name or avatar, or an @mention. */
+    val onOpenProfile: (String) -> Unit = {},
     /** The composer's text or caret changed. */
     val onDraftChange: (TextFieldValue) -> Unit = {},
     /** The composer's field has drawn this value (`ComposerField`'s `onShown`). */
@@ -865,7 +867,8 @@ internal fun MessageItem(
             }
         },
         onLink = actions.onOpenLink,
-        onMention = { target -> if (target is MentionTarget.Channel) actions.onOpenChannel(target.id) },
+        onMention = { target -> openMention(target, actions) },
+        onAuthor = message.authorId.takeIf { it.isNotBlank() }?.let { id -> { actions.onOpenProfile(id) } },
         onRetry = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onRetrySend(nonce) } },
         onDelete = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onDiscardSend(nonce) } },
         reactions = message.reactions.takeIf { it.isNotEmpty() && message.id != null }?.let { list ->
@@ -963,4 +966,11 @@ private fun ListTop(startLine: String, chat: ChatModel, onLoadOlder: () -> Unit)
             else -> Spinner(size = SpinnerSize.Md, label = ChatText.LOADING)
         }
     }
+}
+
+/** A tapped mention: a #channel opens it, an @person their profile; the rest are only drawn. */
+internal fun openMention(target: MentionTarget, actions: ChatActions) = when (target) {
+    is MentionTarget.Channel -> actions.onOpenChannel(target.id)
+    is MentionTarget.User -> actions.onOpenProfile(target.id)
+    MentionTarget.None -> Unit
 }

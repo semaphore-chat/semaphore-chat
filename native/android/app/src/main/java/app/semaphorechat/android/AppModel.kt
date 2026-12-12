@@ -661,6 +661,12 @@ class AppModel(
         }
     }
 
+    /** A profile's Message, for one open profile sheet. */
+    fun messagePersonStore(): MessagePersonStore = MessagePersonStore(people, scope)
+
+    /** Your own profile's Edit profile: Settings > Profile. */
+    fun editProfile() = openSettingsSection(SettingsSection.Profile)
+
     /** "Leave group" and its confirm, for one open details sheet. */
     fun leaveStore(): LeaveStore = LeaveStore(people, scope)
 

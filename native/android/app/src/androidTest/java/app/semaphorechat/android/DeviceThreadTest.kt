@@ -74,6 +74,19 @@ class DeviceThreadTest {
         compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
     }
 
+    /**
+     * The [parent] row is loaded and its replies link lies inside the message list, in its upper
+     * two thirds: clear of the list's edges, where a row can be composed but not drawn, and of
+     * "Jump to latest", which floats over the bottom of the list.
+     */
+    private fun repliesOnScreen(parent: androidx.compose.ui.test.SemanticsMatcher): Boolean {
+        if (compose.onAllNodes(parent).fetchSemanticsNodes().isEmpty()) return false
+        val link = compose.onAllNodes(hasTestTag(ChatKitText.REPLIES_TAG)).fetchSemanticsNodes().singleOrNull() ?: return false
+        val list = compose.onNode(hasTestTag(ChatText.LIST_TAG)).fetchSemanticsNode().boundsInRoot
+        val bounds = link.boundsInRoot
+        return bounds.height > 0f && bounds.top >= list.top && bounds.bottom <= list.top + list.height * 2f / 3f
+    }
+
     @Test
     fun aThreadOpensFromItsRepliesSendsAndFollowsThenGoesBack() {
         val server = argument("server")
@@ -91,9 +104,16 @@ class DeviceThreadTest {
         // The showcase's parent is above the rows the earlier device tests sent (thirty fillers and
         // more). A slow swipe of a third of the list, so no fling carries the parent past between
         // two looks: a fast swipeDown() could skip it when the older pages arrived quickly.
+        //
+        // Swiped until its "5 replies" is on screen, not merely in the semantics tree: the lazy
+        // list keeps a row just past the viewport's edge composed, with bounds that are not where
+        // it is drawn (seen at the list's bottom edge, under "Jump to latest", while the row was
+        // above the top). A tap there opened nothing. How many rows #general has decides which
+        // swipe brings the parent in, so a row added by another device test (#1210's shade reply)
+        // was enough to make the old "it exists" check stop on that phantom.
         val parent = hasText("are we doing friday or not")
         var swipes = 0
-        while (compose.onAllNodes(parent).fetchSemanticsNodes().isEmpty()) {
+        while (!repliesOnScreen(parent)) {
             compose.onNode(hasTestTag(ChatText.LIST_TAG)).whenStill(compose).performTouchInput {
                 swipe(Offset(centerX, centerY - height / 6f), Offset(centerX, centerY + height / 6f), durationMillis = 400)
             }
