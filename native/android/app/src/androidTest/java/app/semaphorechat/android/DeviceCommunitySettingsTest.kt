@@ -16,10 +16,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -27,6 +29,8 @@ import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.OverviewText
+import app.semaphorechat.android.screens.SettingsTags
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -46,7 +50,7 @@ import org.junit.runner.RunWith
  * The community menu and its settings on the emulator, against the fake server
  * android-device-test.sh runs, in Couch Co-op:
  * - me, the instance owner: Invite people makes (or reuses) a link, Copy puts it on the
- *   clipboard, and Community settings > Invites deletes it.
+ *   clipboard, Community settings > Invites deletes it, and Overview renames the community.
  * - pri, a Member: the menu has Leave community only.
  * - dropbear, in the "mods" role (CREATE_INVITE, no admin): Invite people and Leave community,
  *   and Community settings with Invites as its one section (the web's rule: a section the user
@@ -149,8 +153,19 @@ class DeviceCommunitySettingsTest {
     private fun texts(matcher: SemanticsMatcher): List<String> =
         compose.onNode(matcher).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
 
+    /** Overview's name to [name], saved with the unsaved-changes bar's Save. */
+    private fun rename(name: String) {
+        val field = hasSetTextAction() and hasAnyAncestor(hasTestTag(CommunitySettingsTags.OVERVIEW_NAME))
+        waitFor(hasTestTag(CommunitySettingsTags.OVERVIEW_NAME))
+        // The kit's field merges its editable text into the tagged node: reach it unmerged.
+        compose.onNode(field, useUnmergedTree = true).performTextReplacement(name)
+        tap(hasTestTag(SettingsTags.SAVE))
+        waitFor(hasText(OverviewText.SAVED))
+        gone(hasTestTag(SettingsTags.SAVE))
+    }
+
     @Test
-    fun anOwnerInvitesCopiesAndDeletesAMemberOnlyLeavesAndAModInvites() {
+    fun anOwnerInvitesCopiesDeletesAndRenamesAMemberOnlyLeavesAndAModInvites() {
         val server = argument("server")
 
         // me: Invite people's link, copied.
@@ -184,6 +199,15 @@ class DeviceCommunitySettingsTest {
         tap(hasTestTag(CommunitySettingsTags.INVITE_DELETE))
         tap(hasText(InviteText.DELETE) and hasClickAction() and !hasTestTag(CommunitySettingsTags.INVITE_DELETE))
         gone(row)
+
+        // Overview: a new name saves, and shows on the community's settings; then the old one back.
+        back(owner)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        rename("Couch Co-op HQ")
+        back(owner)
+        waitFor(hasText("Couch Co-op HQ"))
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        rename(DeviceSignIn.FIRST_COMMUNITY)
         closeAndAwaitDetach(owner)
 
         // pri, a Member: Leave community only.

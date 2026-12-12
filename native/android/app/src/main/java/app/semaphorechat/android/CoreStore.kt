@@ -310,7 +310,10 @@ class CoreStore(
 
     /** A community's rights, invites and Invite people sheet, read now and on every burst until [closeCommunityAdmin]. */
     fun communityAdmin(communityId: String): CommunityAdminStore {
-        val store = CommunityAdminStore(communityId, CoreCommunityAdmin(core), scope)
+        // Deleted from Overview: said as any removal is, and the settings close with it.
+        val store = CommunityAdminStore(communityId, CoreCommunityAdmin(core), scope) { message ->
+            noticeFlow.tryEmit(CoreNotice.CommunityRemoved(communityId, message))
+        }
         synchronized(communityAdmins) { communityAdmins += store }
         store.read()
         return store

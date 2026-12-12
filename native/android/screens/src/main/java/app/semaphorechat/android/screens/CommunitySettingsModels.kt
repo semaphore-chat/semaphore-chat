@@ -20,17 +20,24 @@ import java.util.Locale
 data class CommunityRights(
     /** The community's CREATE_INVITE, or full instance authority: Invite people and the Invites page. */
     val createInvite: Boolean = false,
+    /** UPDATE_COMMUNITY: Overview's name, description, icon and banner. */
+    val updateCommunity: Boolean = false,
+    /** DELETE_COMMUNITY: Overview's Delete community. */
+    val deleteCommunity: Boolean = false,
 )
 
 /**
  * A community's settings sections (the web's `communitySettingsAccess`): each shows to someone who
- * can change something in it. #1186's Overview and #1187-#1190's pages add their entries here.
+ * can change something in it. #1187-#1190's pages add their entries here.
  */
 enum class CommunitySection(val title: String) {
+    Overview("Overview"),
     Invites("Invites"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
+        // The web's `overview`: whoever can edit it or delete the community.
+        Overview -> rights.updateCommunity || rights.deleteCommunity
         Invites -> rights.createInvite
     }
 }
@@ -262,3 +269,116 @@ class InvitesPageActions(
     val onCancelDelete: () -> Unit = {},
     val onRetry: () -> Unit = {},
 )
+
+// ----- overview --------------------------------------------------------------------------------
+
+/** The server's limits (core's `community_forms`; the web's `CreateCommunityDto`). */
+object CommunityLimits {
+    const val NAME = 100
+    const val DESCRIPTION = 500
+}
+
+enum class OverviewField { Name, Description }
+
+data class OverviewDraft(val name: String = "", val description: String = "") {
+    operator fun get(field: OverviewField): String = when (field) {
+        OverviewField.Name -> name
+        OverviewField.Description -> description
+    }
+
+    fun with(field: OverviewField, value: String): OverviewDraft = when (field) {
+        OverviewField.Name -> copy(name = value)
+        OverviewField.Description -> copy(description = value)
+    }
+}
+
+/**
+ * The text that differs from the saved overview, as the update sends it: the name trimmed, the
+ * description as typed (core trims it and sends an empty one as a removal).
+ */
+fun overviewChanges(saved: OverviewDraft, draft: OverviewDraft): Map<OverviewField, String> = buildMap {
+    val name = draft.name.trim()
+    if (name != saved.name) put(OverviewField.Name, name)
+    if (draft.description.trim() != saved.description.trim()) put(OverviewField.Description, draft.description)
+}
+
+/** Delete community's question, while it is open. */
+data class DeleteCommunityModel(
+    val typed: String = "",
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
+/** Settings > Overview: the draft over the saved community, and what the bar needs to say. */
+data class OverviewForm(
+    val id: String = "",
+    /** The saved name: the preview's, the delete question's and the phrase to type. */
+    val name: String = "",
+    val draft: OverviewDraft = OverviewDraft(),
+    val errors: Map<OverviewField, String> = emptyMap(),
+    /** UPDATE_COMMUNITY: without it the fields and pickers show, disabled. */
+    val canEdit: Boolean = false,
+    val canDelete: Boolean = false,
+    val icon: PictureState = PictureState(),
+    val banner: PictureState = PictureState(),
+    val iconFileId: String? = null,
+    val bannerFileId: String? = null,
+    val iconProblem: String? = null,
+    val bannerProblem: String? = null,
+    val dirty: Boolean = false,
+    val changes: Int = 0,
+    val saving: Boolean = false,
+    /** The picture going up while saving, "Uploading lumen.png… 40%", or null. */
+    val uploading: String? = null,
+    val saveError: String? = null,
+    val flagged: Boolean = false,
+    /** "Community updated", until the next edit. */
+    val notice: String? = null,
+    val delete: DeleteCommunityModel? = null,
+)
+
+class OverviewActions(
+    val onChange: (OverviewField, String) -> Unit = { _, _ -> },
+    val onPick: (Picture) -> Unit = {},
+    val onRemove: (Picture) -> Unit = {},
+    val onReset: () -> Unit = {},
+    val onSave: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    val onFlag: () -> Unit = {},
+    val onAskDelete: () -> Unit = {},
+    val onTyped: (String) -> Unit = {},
+    val onConfirmDelete: () -> Unit = {},
+    val onCancelDelete: () -> Unit = {},
+)
+
+object OverviewText {
+    const val DESCRIPTION = "How the community shows to its members and to people you invite."
+    const val PREVIEW = "Preview"
+    const val ICON = "Icon"
+    const val BANNER = "Banner"
+    const val NAME = "Name"
+    const val ABOUT = "Description"
+    const val ABOUT_PLACEHOLDER = "What is this community about?"
+    const val NO_EDIT = "You can't change this community's overview."
+    const val LOADING = "Loading the community"
+    const val LOAD_FAILED = "Couldn't load the community."
+    const val SAVED = "Community updated."
+    const val SAVE_FAILED = "Couldn't save the changes. Try again."
+    const val UNREADABLE = "Couldn't read that picture. Pick it again."
+    const val DANGER = "Delete community"
+    const val DANGER_BODY = "Deletes the community for everyone. It can't be undone."
+    const val DELETE = "Delete community"
+    const val DELETE_FAILED = "Couldn't delete the community. Try again."
+    const val PHRASE_LABEL = "Community name"
+
+    fun deleteTitle(name: String) = "Delete $name?"
+    fun deleteBody(name: String) = "This deletes $name for everyone: its channels, messages, roles and files. It can't be undone."
+    fun deleted(name: String) = "$name was deleted."
+
+    /** "Uploading lumen.png… 40%" (no percentage before the size is known). */
+    fun uploading(file: String, sent: Long, size: Long): String {
+        val percent = if (size > 0) " ${(sent * 100 / size).coerceIn(0, 100)}%" else ""
+        return "Uploading $file\u2026$percent"
+    }
+}
+

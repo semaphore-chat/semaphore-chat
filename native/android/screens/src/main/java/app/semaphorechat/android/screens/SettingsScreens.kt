@@ -131,7 +131,7 @@ internal fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 
 /** A section while its settings load: placeholder rows, announced by [label]. */
 @Composable
-private fun SectionSkeleton(label: String, rows: Int = 4) {
+internal fun SectionSkeleton(label: String, rows: Int = 4) {
     Column(
         modifier = Modifier.semantics { contentDescription = label },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
@@ -140,7 +140,7 @@ private fun SectionSkeleton(label: String, rows: Int = 4) {
 
 /** The unsaved-changes bar (the web's `useSettingsFooter`): what is unsaved, Reset and Save. */
 @Composable
-private fun UnsavedBar(text: String, danger: Boolean, saving: Boolean, onReset: () -> Unit, onSave: () -> Unit) {
+internal fun UnsavedBar(text: String, danger: Boolean, saving: Boolean, onReset: () -> Unit, onSave: () -> Unit) {
     Card(modifier = Modifier.testTag("settings-unsaved-bar")) {
         Text(text, tone = if (danger) TextTone.Danger else TextTone.Secondary)
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), modifier = Modifier.fillMaxWidth()) {
@@ -870,10 +870,10 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
         }
     }
     SettingsGroup("Avatar") {
-        PicturePicker(Picture.Avatar, form.avatar, form.avatarProblem, !form.saving, actions)
+        PicturePicker(Picture.Avatar, form.avatar, form.avatarProblem, !form.saving, actions.onPick, actions.onRemove)
     }
     SettingsGroup("Banner") {
-        PicturePicker(Picture.Banner, form.banner, form.bannerProblem, !form.saving, actions)
+        PicturePicker(Picture.Banner, form.banner, form.bannerProblem, !form.saving, actions.onPick, actions.onRemove)
     }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
         TextField(
@@ -910,11 +910,20 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
     }
 }
 
-/** Change and Remove for one picture. A refused file says why under them. */
+/** Change and Remove for one picture (a profile's or a community's). A refused file says why under them. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PicturePicker(picture: Picture, state: PictureState, problem: String?, enabled: Boolean, actions: ProfileActions) {
-    val name = if (picture == Picture.Avatar) "avatar" else "banner"
+internal fun PicturePicker(
+    picture: Picture,
+    state: PictureState,
+    problem: String?,
+    enabled: Boolean,
+    onPick: (Picture) -> Unit,
+    onRemove: (Picture) -> Unit,
+    /** What the [Picture.Avatar] is called here: a community's is its "icon". */
+    avatarName: String = "avatar",
+) {
+    val name = if (picture == Picture.Avatar) avatarName else "banner"
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         if (state.kind == PictureKind.Replace && state.fileName != null) {
             Text("New $name: ${state.fileName}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
@@ -924,7 +933,7 @@ private fun PicturePicker(picture: Picture, state: PictureState, problem: String
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Button(
                 "Change $name",
-                onClick = { actions.onPick(picture) },
+                onClick = { onPick(picture) },
                 startIcon = Icons.Image,
                 enabled = enabled,
                 modifier = Modifier.testTag("change-$name"),
@@ -932,7 +941,7 @@ private fun PicturePicker(picture: Picture, state: PictureState, problem: String
             if (state.shown) {
                 Button(
                     "Remove $name",
-                    onClick = { actions.onRemove(picture) },
+                    onClick = { onRemove(picture) },
                     variant = ButtonVariant.Ghost,
                     startIcon = Icons.Trash2,
                     enabled = enabled,

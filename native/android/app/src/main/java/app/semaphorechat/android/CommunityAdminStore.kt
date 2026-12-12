@@ -14,6 +14,8 @@ import app.semaphorechat.android.screens.InviteOptions
 import app.semaphorechat.android.screens.InviteSheetModel
 import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.OverviewDraft
+import app.semaphorechat.android.screens.OverviewField
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.reusableInvite
 import java.util.concurrent.atomic.AtomicLong
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.CommunityPatch
 import uniffi.semaphore.CommunityPermissionsView
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.InviteDraft
@@ -42,6 +45,14 @@ interface CommunityAdminBackend {
     /** The invite's web link, or null while the server address isn't known. */
     fun inviteLink(code: String): String?
     fun now(): Long = System.currentTimeMillis()
+
+    /** Overview's saved community. */
+    fun overview(communityId: String): Load<SavedOverview>
+    /** The picture going up for Overview's save, if one is. */
+    fun overviewUpload(communityId: String): OverviewUpload?
+    suspend fun updateCommunity(communityId: String, patch: CommunityPatch)
+    suspend fun deleteCommunity(communityId: String)
+    fun validate(draft: OverviewDraft): Map<OverviewField, String> = validateOverview(draft)
 }
 
 /** [CommunityAdminBackend] over core. */
@@ -51,11 +62,23 @@ class CoreCommunityAdmin(private val core: SemaphoreCoreInterface) : CommunityAd
     override suspend fun createInvite(communityId: String, draft: InviteDraft) = core.createInvite(communityId, draft)
     override suspend fun deleteInvite(communityId: String, code: String) = core.deleteInvite(communityId, code)
     override fun inviteLink(code: String) = core.inviteLink(code)
+    override fun overview(communityId: String) = savedOverview(core.communitySettings(communityId))
+    override fun overviewUpload(communityId: String) = overviewUpload(core.communitySettings(communityId))
+    override suspend fun updateCommunity(communityId: String, patch: CommunityPatch) = core.updateCommunity(communityId, patch)
+    override suspend fun deleteCommunity(communityId: String) = core.deleteCommunity(communityId)
 }
 
 /** Core's caps as the screens name them; null until they are known (a failed read too: core retries). */
 fun communityRights(view: CommunityPermissionsView): CommunityRights? =
-    if (view.state is LoadState.Ready) CommunityRights(createInvite = view.caps.createInvite) else null
+    if (view.state is LoadState.Ready) {
+        CommunityRights(
+            createInvite = view.caps.createInvite,
+            updateCommunity = view.caps.updateCommunity,
+            deleteCommunity = view.caps.deleteCommunity,
+        )
+    } else {
+        null
+    }
 
 /** Core's invites list as the screens name it. */
 fun inviteList(view: InvitesView): Load<List<InviteItem>> = when (val load = view.state) {
@@ -98,15 +121,22 @@ class CommunityAdminStore(
     val communityId: String,
     private val backend: CommunityAdminBackend,
     private val scope: CoroutineScope,
+    /** Overview deleted the community: what to say ("Lumen was deleted."). */
+    onDeleted: (String) -> Unit = {},
 ) {
     private val state = MutableStateFlow(CommunityAdminState())
 
     val model: StateFlow<CommunityAdminState> = state
 
+    /** Settings > Overview's form, read while its page is open. */
+    val overview = CommunityOverviewStore(communityId, backend, scope, rights = { state.value.rights }, onDeleted = onDeleted)
+
     fun read() {
         val rights = backend.rights(communityId)
         val invites = if (rights?.createInvite == true) backend.invites(communityId) else Load.Loading
         state.update { it.copy(rights = rights, invites = invites) }
+        // The rights say whether Overview's fields are editable: it re-reads with them.
+        overview.read()
         decideSheet()
     }
 
@@ -114,7 +144,8 @@ class CommunityAdminStore(
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
         val mine = views.any {
             (it is ViewKey.CommunityPermissions && it.communityId == communityId) ||
-                (it is ViewKey.Invites && it.communityId == communityId)
+                (it is ViewKey.Invites && it.communityId == communityId) ||
+                (it is ViewKey.CommunitySettings && it.communityId == communityId)
         }
         // The instance's roles feed full authority; a session change feeds everything.
         if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()

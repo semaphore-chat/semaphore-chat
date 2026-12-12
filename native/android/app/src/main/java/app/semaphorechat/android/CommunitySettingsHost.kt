@@ -10,6 +10,10 @@ package app.semaphorechat.android
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,10 +36,16 @@ import app.semaphorechat.android.screens.InvitesPageActions
 import app.semaphorechat.android.screens.InvitesPageModel
 import app.semaphorechat.android.screens.InvitesScreen
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.OverviewActions
+import app.semaphorechat.android.screens.OverviewScreen
+import app.semaphorechat.android.screens.Picture
+import app.semaphorechat.android.screens.PictureRules
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.inviteRow
 import app.semaphorechat.android.screens.sections
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A community's store while [communityId] is shown: its rights, invites and Invite people. */
 @Composable
@@ -102,9 +112,52 @@ fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
             onOpen = { model.navigator.openCommunitySection(route.communityId, it) },
             onBack = { model.back() },
         )
+        CommunitySection.Overview -> OverviewHost(store.overview, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Invites -> InvitesHost(store, state, name, onRetry = model.store::retry, onBack = { model.back() })
     }
     InviteSheetHost(store, name)
+}
+
+/** Settings > Overview, with the system's image picker behind Change icon and Change banner. */
+@Composable
+private fun OverviewHost(store: CommunityOverviewStore, onRetry: () -> Unit, onBack: () -> Unit) {
+    DisposableEffect(store) {
+        store.open()
+        onDispose { store.hide() }
+    }
+    val form by store.form.collectOnMain()
+    val context = LocalContext.current
+    val ui = rememberCoroutineScope()
+    var picking by remember { mutableStateOf(Picture.Avatar) }
+    // The system's photo picker: no storage permission, one content URI, read only on Save.
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) {
+            val picture = picking
+            ui.launch(UiDispatcher) {
+                val file = withContext(Dispatchers.IO) { runCatching { pickedFile(context.contentResolver, uri, PictureRules.MAX_BYTES) }.getOrNull() }
+                if (file != null) store.pick(picture, file)
+            }
+        }
+    }
+    val actions = remember(store) {
+        OverviewActions(
+            onChange = store::change,
+            onPick = {
+                picking = it
+                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onRemove = store::remove,
+            onReset = store::discard,
+            onSave = store::save,
+            onRetry = onRetry,
+            onFlag = store::flag,
+            onAskDelete = store::askDelete,
+            onTyped = store::type,
+            onConfirmDelete = store::confirmDelete,
+            onCancelDelete = store::cancelDelete,
+        )
+    }
+    OverviewScreen(form, actions, onBack)
 }
 
 @Composable

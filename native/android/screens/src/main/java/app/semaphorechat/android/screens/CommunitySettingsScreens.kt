@@ -29,11 +29,13 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.ConfirmDialog
+import app.semaphorechat.android.kit.ConfirmPhrase
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.ProfileCover
 import app.semaphorechat.android.kit.SelectField
 import app.semaphorechat.android.kit.SelectOption
 import app.semaphorechat.android.kit.Sheet
@@ -41,8 +43,10 @@ import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
 import app.semaphorechat.android.kit.Spinner
 import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextField
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.personColour
 
 object CommunitySettingsTags {
     /** The community menu's sheet, once the user's rights there are known. */
@@ -58,6 +62,9 @@ object CommunitySettingsTags {
     const val INVITE_CREATE_NEW = "invite-create-new"
     const val INVITES_CREATE = "invites-create"
     const val INVITE_DELETE = "invite-delete"
+    const val OVERVIEW_NAME = "community-overview-name"
+    const val OVERVIEW_DESCRIPTION = "community-overview-description"
+    const val DELETE_COMMUNITY = "community-delete"
     fun section(section: CommunitySection) = "community-section-${section.name}"
     fun invite(code: String) = "invite-row-$code"
 }
@@ -231,6 +238,7 @@ fun CommunitySettingsListScreen(
 }
 
 private fun CommunitySection.icon() = when (this) {
+    CommunitySection.Overview -> Icons.Info
     CommunitySection.Invites -> Icons.Link
 }
 
@@ -355,3 +363,125 @@ private fun InviteRowSheet(row: InviteRowModel?, actions: InvitesPageActions) {
         }
     }
 }
+
+// ----- Overview ------------------------------------------------------------------------------------
+
+/**
+ * Settings > Overview: the community's name, description, icon and banner as a draft over the
+ * saved ones, with the unsaved-changes bar (as Settings > Profile), then Delete community for
+ * whoever may. Without UPDATE_COMMUNITY the fields show disabled, with why.
+ */
+@Composable
+fun OverviewScreen(form: Load<OverviewForm>, actions: OverviewActions, onBack: () -> Unit) {
+    val ready = (form as? Load.Ready)?.value
+    SettingsFrame(
+        title = CommunitySection.Overview.title,
+        onBack = onBack,
+        dirty = ready?.dirty == true,
+        onFlag = actions.onFlag,
+        bar = ready?.takeIf { it.dirty }?.let { current ->
+            {
+                val invalid = current.errors.isNotEmpty()
+                UnsavedBar(
+                    text = current.saveError ?: when {
+                        invalid -> SettingsText.FIX_FIELDS
+                        current.uploading != null -> current.uploading
+                        current.flagged -> SettingsText.CAREFUL
+                        else -> SettingsText.unsaved(current.changes)
+                    },
+                    danger = current.saveError != null || invalid || current.flagged,
+                    saving = current.saving,
+                    onReset = actions.onReset,
+                    onSave = actions.onSave,
+                )
+            }
+        },
+    ) {
+        when (form) {
+            Load.Loading -> SectionSkeleton(OverviewText.LOADING)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                OverviewText.LOAD_FAILED,
+                action = AlertAction(InviteText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> {
+                form.value.notice?.let { Alert(AlertSeverity.Success, it) }
+                OverviewFields(form.value, actions)
+            }
+        }
+    }
+    val delete = ready?.delete
+    ConfirmDialog(
+        open = delete != null,
+        title = OverviewText.deleteTitle(ready?.name.orEmpty()),
+        description = OverviewText.deleteBody(ready?.name.orEmpty()),
+        confirmLabel = OverviewText.DELETE,
+        onConfirm = actions.onConfirmDelete,
+        onCancel = actions.onCancelDelete,
+        busy = delete?.busy == true,
+        error = delete?.error,
+        phrase = ConfirmPhrase(ready?.name.orEmpty(), delete?.typed.orEmpty(), actions.onTyped, OverviewText.PHRASE_LABEL),
+    )
+}
+
+@Composable
+private fun OverviewFields(form: OverviewForm, actions: OverviewActions) {
+    val editable = form.canEdit && !form.saving
+    Text(OverviewText.DESCRIPTION, tone = TextTone.Secondary)
+    if (!form.canEdit) Alert(AlertSeverity.Info, OverviewText.NO_EDIT)
+    SettingsGroup(OverviewText.PREVIEW) {
+        // What Save would leave of the saved pictures; a picked one is named under its picker.
+        ProfileCover(
+            form.draft.name.trim().ifEmpty { form.name },
+            colour = personColour(form.id),
+            avatarFileId = form.iconFileId.takeIf { form.icon.kind == PictureKind.Keep },
+            bannerFileId = form.bannerFileId.takeIf { form.banner.kind == PictureKind.Keep },
+        )
+    }
+    if (form.canEdit) {
+        SettingsGroup(OverviewText.ICON) {
+            PicturePicker(Picture.Avatar, form.icon, form.iconProblem, editable, actions.onPick, actions.onRemove, avatarName = "icon")
+        }
+        SettingsGroup(OverviewText.BANNER) {
+            PicturePicker(Picture.Banner, form.banner, form.bannerProblem, editable, actions.onPick, actions.onRemove)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
+        TextField(
+            form.draft.name,
+            { actions.onChange(OverviewField.Name, it.take(CommunityLimits.NAME)) },
+            label = OverviewText.NAME,
+            required = true,
+            error = form.errors[OverviewField.Name],
+            enabled = editable,
+            modifier = Modifier.testTag(CommunitySettingsTags.OVERVIEW_NAME),
+        )
+        TextField(
+            form.draft.description,
+            { actions.onChange(OverviewField.Description, it.take(CommunityLimits.DESCRIPTION)) },
+            label = OverviewText.ABOUT,
+            placeholder = OverviewText.ABOUT_PLACEHOLDER,
+            helper = "${form.draft.description.trim().length}/${CommunityLimits.DESCRIPTION}",
+            error = form.errors[OverviewField.Description],
+            enabled = editable,
+            lines = 4,
+            modifier = Modifier.testTag(CommunitySettingsTags.OVERVIEW_DESCRIPTION),
+        )
+    }
+    if (form.canDelete) {
+        SettingsGroup(OverviewText.DANGER) {
+            Card {
+                Text(OverviewText.DANGER_BODY, tone = TextTone.Secondary)
+                Button(
+                    OverviewText.DELETE,
+                    onClick = actions.onAskDelete,
+                    variant = ButtonVariant.Danger,
+                    startIcon = Icons.Trash2,
+                    enabled = !form.saving,
+                    modifier = Modifier.testTag(CommunitySettingsTags.DELETE_COMMUNITY),
+                )
+            }
+        }
+    }
+}
+

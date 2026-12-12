@@ -29,6 +29,11 @@ class CommunitySettingsModelsTest {
         assertEquals(CommunityMenuModel(invite = false, settings = false, known = true), CommunityMenuModel.of(CommunityRights()))
         assertEquals(CommunityMenuModel(invite = true, settings = true, known = true), CommunityMenuModel.of(CommunityRights(createInvite = true)))
         assertEquals(listOf(CommunitySection.Invites), CommunityRights(createInvite = true).sections())
+        // Overview opens to whoever can edit it or delete the community, and comes first.
+        assertEquals(listOf(CommunitySection.Overview), CommunityRights(deleteCommunity = true).sections())
+        assertEquals(CommunitySection.entries, CommunityRights(createInvite = true, updateCommunity = true).sections())
+        val deleteOnly = CommunityMenuModel.of(CommunityRights(deleteCommunity = true))
+        assertTrue(deleteOnly.settings && !deleteOnly.invite)
         assertTrue(CommunityRights().sections().isEmpty())
     }
 
@@ -99,5 +104,22 @@ class CommunitySettingsModelsTest {
     fun theShareSheetNamesTheCommunity() {
         assertEquals("Invite people to Lumen Studio", InviteText.shareTitle(" Lumen Studio "))
         assertEquals("Join Lumen Studio on Semaphore Chat: https://x/#/join/c", InviteText.shareText("Lumen Studio", "https://x/#/join/c"))
+    }
+
+    @Test
+    fun overviewSendsOnlyTheTextThatChanged() {
+        val saved = OverviewDraft("Lumen Studio", "Light")
+        assertEquals(emptyMap<OverviewField, String>(), overviewChanges(saved, saved))
+        // Spaces around the name or the description are no change.
+        assertEquals(emptyMap<OverviewField, String>(), overviewChanges(saved, OverviewDraft(" Lumen Studio ", "Light  ")))
+        assertEquals(mapOf(OverviewField.Name to "Lumen Lab"), overviewChanges(saved, OverviewDraft(" Lumen Lab ", "Light")))
+        assertEquals(mapOf(OverviewField.Description to ""), overviewChanges(saved, OverviewDraft("Lumen Studio", "")))
+    }
+
+    @Test
+    fun uploadSaysHowFarItGot() {
+        assertEquals("Uploading icon.png\u2026 40%", OverviewText.uploading("icon.png", 400, 1000))
+        assertEquals("Uploading icon.png\u2026", OverviewText.uploading("icon.png", 0, 0))
+        assertEquals("Uploading icon.png\u2026 100%", OverviewText.uploading("icon.png", 2000, 1000))
     }
 }

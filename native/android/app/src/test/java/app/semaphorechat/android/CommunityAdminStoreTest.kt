@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.CommunityPatch
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.InviteDraft
 import uniffi.semaphore.ViewKey
@@ -58,6 +59,10 @@ class CommunityAdminStoreTest {
         }
         override fun inviteLink(code: String) = "https://chat.example/#/join/$code"
         override fun now() = now
+        override fun overview(communityId: String): Load<SavedOverview> = Load.Loading
+        override fun overviewUpload(communityId: String): OverviewUpload? = null
+        override suspend fun updateCommunity(communityId: String, patch: CommunityPatch) = Unit
+        override suspend fun deleteCommunity(communityId: String) = Unit
     }
 
     private fun mine(code: String, createdAt: Long = now - day) =

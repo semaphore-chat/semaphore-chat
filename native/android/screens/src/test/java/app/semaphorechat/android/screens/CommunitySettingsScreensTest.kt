@@ -4,10 +4,27 @@ package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import app.semaphorechat.android.kit.CONFIRM_PHRASE_TAG
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
@@ -107,5 +124,61 @@ class CommunitySettingsScreensTest {
         open.value = row.copy(code = "d", deletable = true)
         rule.onNodeWithTag(CommunitySettingsTags.INVITE_DELETE).performClick()
         assertEquals(listOf("d"), asked)
+    }
+
+    /** The editable text inside a kit TextField tagged [tag]. */
+    private fun field(tag: String) = SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText) and hasAnyAncestor(hasTestTag(tag))
+
+    private val overview = OverviewForm(
+        id = "c-lumen",
+        name = "Lumen Studio",
+        draft = OverviewDraft("Lumen Studio", "Light"),
+        canEdit = true,
+        canDelete = true,
+    )
+
+    @Test
+    fun overviewWithoutTheRightShowsItsFieldsDisabledAndNoPickers() {
+        show { OverviewScreen(Load.Ready(overview.copy(canEdit = false)), OverviewActions(), onBack = {}) }
+        rule.onNodeWithText(OverviewText.NO_EDIT).assertExists()
+        rule.onNode(field(CommunitySettingsTags.OVERVIEW_NAME), useUnmergedTree = true).assertIsNotEnabled()
+        rule.onNodeWithTag("change-icon").assertDoesNotExist()
+        rule.onNodeWithTag(CommunitySettingsTags.DELETE_COMMUNITY).assertExists()
+    }
+
+    @Test
+    fun overviewEditsAndDeleteAsksForTheName() {
+        val changes = mutableListOf<Pair<OverviewField, String>>()
+        var asked = 0
+        var confirmed = 0
+        show {
+            var form by remember { mutableStateOf(overview) }
+            OverviewScreen(
+                Load.Ready(form),
+                OverviewActions(
+                    onChange = { field, value -> changes += field to value },
+                    onAskDelete = {
+                        asked++
+                        form = form.copy(delete = DeleteCommunityModel())
+                    },
+                    onTyped = { form = form.copy(delete = form.delete?.copy(typed = it)) },
+                    onConfirmDelete = { confirmed++ },
+                ),
+                onBack = {},
+            )
+        }
+        rule.onNode(field(CommunitySettingsTags.OVERVIEW_NAME), useUnmergedTree = true).performTextInput("!")
+        assertEquals(OverviewField.Name, changes.single().first)
+        rule.onNodeWithTag("change-icon").assertExists()
+        rule.onNodeWithTag(CommunitySettingsTags.DELETE_COMMUNITY).performScrollTo().performClick()
+        assertEquals(1, asked)
+        rule.onNodeWithText(OverviewText.deleteTitle("Lumen Studio")).assertExists()
+        rule.onAllNodesWithText(OverviewText.DELETE).filterToOne(hasClickAction() and !hasTestTag(CommunitySettingsTags.DELETE_COMMUNITY))
+            .assertIsNotEnabled()
+        rule.onNode(field(CONFIRM_PHRASE_TAG), useUnmergedTree = true).performTextInput("Lumen Studio")
+        rule.onAllNodesWithText(OverviewText.DELETE).filterToOne(hasClickAction() and !hasTestTag(CommunitySettingsTags.DELETE_COMMUNITY))
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(1, confirmed)
     }
 }
