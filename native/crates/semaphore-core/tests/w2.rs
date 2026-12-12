@@ -1019,6 +1019,74 @@ async fn a_new_notification_joins_the_centre_and_raises_once() {
     assert!(!shown.is_group);
 }
 
+/// #1224: a row that arrives while a refetch of the centre is on its way stays in the list when
+/// that refetch's answer (from before the row) lands. Before, the old answer replaced the list
+/// and the row was gone until the next read came back.
+#[tokio::test]
+async fn a_new_row_survives_an_older_answer_landing_after_it() {
+    let rig = w2_rig().await;
+    script_notifications(
+        &rig,
+        vec![notification(
+            "n-old",
+            "USER_MENTION",
+            Some(CHANNEL),
+            None,
+            false,
+        )],
+    );
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.notifications().rows.len(), 1);
+
+    let ids = |rig: &Rig| -> Vec<String> {
+        rig.core
+            .notifications()
+            .rows
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    };
+    let notifications = semaphore_core::cache::keys::op("notificationsControllerGetNotifications");
+    // The refetch on its way was answered before n-new existed.
+    let release_stale = rig.backend.w2.hold("notifications");
+    rig.core.invalidate(&notifications);
+    let ((), ()) = tokio::join!(rig.core.run_until_idle(), async {
+        while rig.backend.w2.count("notifications") < 2 {
+            tokio::task::yield_now().await;
+        }
+        // Made after the answer on its way was: a second later than n-old.
+        let mut arrived = new_notification("n-new", "USER_MENTION", Some(CHANNEL), None, ALICE);
+        if let semaphore_core::realtime::RealtimeEvent::Event { payload, .. } = &mut arrived {
+            payload["createdAt"] = json!("2026-09-22T18:00:01.000Z");
+        }
+        rig.core.ingest(arrived);
+        assert_eq!(ids(&rig), vec!["n-new", "n-old"], "the event's row");
+        // The read again that the old answer sets off is held.
+        let release_fresh = rig.backend.w2.hold("notifications");
+        release_stale.send(()).unwrap();
+        while rig.backend.w2.count("notifications") < 3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            ids(&rig),
+            vec!["n-new", "n-old"],
+            "the old answer has landed: the row that came after it is still there"
+        );
+        let mut fresh = notification("n-new", "USER_MENTION", Some(CHANNEL), None, false);
+        fresh["createdAt"] = json!("2026-09-22T18:00:01.000Z");
+        script_notifications(
+            &rig,
+            vec![
+                fresh,
+                notification("n-old", "USER_MENTION", Some(CHANNEL), None, false),
+            ],
+        );
+        release_fresh.send(()).unwrap();
+    });
+    assert_eq!(ids(&rig), vec!["n-new", "n-old"]);
+}
+
 #[tokio::test]
 async fn a_notification_for_the_open_conversation_waits_for_the_window() {
     // On the conversation's screen but in the background: the OS notification stands, and the row

@@ -29,7 +29,10 @@ impl Core {
                 return;
             };
             match result {
-                Ok(value) => {
+                Ok(mut value) => {
+                    if dirty && key.op() == keys::NOTIFICATIONS {
+                        state.w2_keep_newer_notifications(&key, &mut value);
+                    }
                     if let CacheValue::MemberSearch(members) = &value {
                         // Members carry their user, so authors need no request of their own.
                         for user in members.iter().filter_map(|member| member.user.as_ref()) {
