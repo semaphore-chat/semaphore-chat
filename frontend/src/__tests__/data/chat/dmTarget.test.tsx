@@ -350,3 +350,90 @@ describe('useChannelComposer on a DM target', () => {
     expect(result.current.text).toBe('@otheruser ');
   });
 });
+
+describe('the message length limit (#1226)', () => {
+  /** The server's limit: 20 characters (the counter shows at 2 left). */
+  function serveLimit(limit: number) {
+    server.use(
+      http.get(`${BASE}/api/instance/settings/public`, () =>
+        HttpResponse.json({ name: 'Test', maxMessageLength: limit, gifSearchEnabled: false }),
+      ),
+    );
+  }
+
+  function renderComposer(send = vi.fn(async () => undefined)) {
+    const inputRef = createRef<HTMLTextAreaElement>();
+    const field = document.createElement('textarea');
+    document.body.appendChild(field);
+    (inputRef as { current: HTMLTextAreaElement | null }).current = field;
+    const view = renderHook(() => useChannelComposer({ target: TARGET, inputRef, send, onError: vi.fn(), touch: false }), { wrapper });
+    const type = (value: string) => act(() => view.result.current.onChange(value));
+    return { ...view, send, type };
+  }
+
+  it('the composer: no counter until the last tenth, then what is left; over it, nothing sends', async () => {
+    serveLimit(20);
+    const { result, type, send } = renderComposer();
+    type('a'.repeat(17));
+    await waitFor(() => expect(result.current.remaining).toBe(3));
+    expect(result.current.counter).toBeUndefined();
+    type('a'.repeat(18));
+    expect(result.current.counter).toBe(2);
+    expect(result.current.canSend).toBe(true);
+    type(`${'a'.repeat(21)}   `);
+    // Counted over what is sent (trimmed): one over.
+    expect(result.current.counter).toBe(-1);
+    expect(result.current.over).toBe(true);
+    expect(result.current.canSend).toBe(false);
+    await act(async () => {
+      await result.current.send();
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(result.current.text).toBe(`${'a'.repeat(21)}   `);
+  });
+
+  it('falls back to the shared limit while the settings are unknown', () => {
+    server.use(http.get(`${BASE}/api/instance/settings/public`, () => new Promise<Response>(() => undefined)));
+    const { result, type } = renderComposer();
+    type('a'.repeat(3601));
+    expect(result.current.counter).toBe(399);
+  });
+
+  it("an edit: counted, refused over the limit without asking, and a server refusal's words kept", async () => {
+    serveLimit(20);
+    const patches: unknown[] = [];
+    server.use(
+      http.patch(`${BASE}/api/messages/m-1`, async ({ request }) => {
+        patches.push(await request.json());
+        return HttpResponse.json(
+          { statusCode: 400, message: 'Message is too long (max 20 characters)', errorCode: 'MESSAGE_TOO_LONG' },
+          { status: 400 },
+        );
+      }),
+    );
+    const message = dmMessage('m-1', 1, { authorId: 'me' });
+    const { result } = renderHook(() => useMessageActions(message, 'me'), { wrapper });
+    act(() => result.current.handleEditClick());
+    act(() => result.current.setEditText('a'.repeat(21)));
+    await waitFor(() => expect(result.current.editLength.counter).toBe(-1));
+    expect(result.current.editLength.over).toBe(true);
+    await act(async () => {
+      await result.current.handleEditSave();
+    });
+    expect(patches).toEqual([]);
+    expect(result.current.editError).toBe('Your message is 1 character too long');
+    expect(result.current.isEditing).toBe(true);
+
+    act(() => result.current.setEditText('short'));
+    await act(async () => {
+      await result.current.handleEditSave();
+    });
+    expect(patches).toHaveLength(1);
+    expect(result.current.editError).toBe('Message is too long (max 20 characters)');
+    expect(result.current.isEditing).toBe(true);
+    expect(result.current.editText).toBe('short');
+
+    act(() => result.current.handleEditCancel());
+    expect(result.current.editError).toBeNull();
+  });
+});

@@ -205,3 +205,50 @@ export const AtKeyboardCap = () => (
     </ChatColumn>
   </OnPalette>
 );
+
+const NEAR_LIMIT = 'a long message that is getting close to the server limit, '.repeat(3).trim();
+
+const COUNTER_STATES: { label: string; props: Shown }[] = [
+  { label: 'Near the limit: the characters left beside Send (the last tenth only)', props: { initial: NEAR_LIMIT, counter: 212 } },
+  { label: 'Exactly at the limit: 0, still sendable', props: { initial: NEAR_LIMIT, counter: 0 } },
+  { label: 'Over the limit: -27 in the danger colour, Send off', props: { initial: NEAR_LIMIT, counter: -27, canSend: false } },
+  { label: 'Far over: -1204', props: { initial: MANY_LINES, counter: -1204, canSend: false } },
+  {
+    label: 'Inline edit over the limit: the count ends the hint, save is off',
+    props: { initial: NEAR_LIMIT, inline: true, mode: 'save', onCancel: noop, onAttach: undefined, emoji: undefined, counter: -3, canSend: false },
+  },
+  {
+    label: 'Editing banner near the limit',
+    props: {
+      initial: NEAR_LIMIT,
+      mode: 'save',
+      counter: 48,
+      banner: { kind: 'editing', title: 'Editing message', detail: 'Escape to cancel, Enter to save', cancelLabel: 'Cancel editing', onCancel: noop },
+    },
+  },
+];
+
+const CounterBody = () => (
+  <>
+    {COUNTER_STATES.map((state) => (
+      <Row key={state.label} label={state.label}>
+        <ChatColumn>
+          <Live {...state.props} />
+        </ChatColumn>
+      </Row>
+    ))}
+  </>
+);
+
+/** The message length counter (#1226, native `ComposerCounter`): near the limit, at it, over it, and in an edit. */
+export const Counter = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <CounterBody />
+  </OnPalette>
+);
+
+export const CounterLight = () => (
+  <OnPalette palette={PALETTES[1]}>
+    <CounterBody />
+  </OnPalette>
+);

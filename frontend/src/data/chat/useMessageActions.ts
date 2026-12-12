@@ -5,7 +5,7 @@
  * Provides handlers and state management for message actions.
  */
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { findCachedChannel } from "../../hooks/useChannelMentionTarget";
 import {
@@ -30,6 +30,33 @@ import {
   findMessageInInfinite,
 } from "../../utils/messageCacheUpdaters";
 import { logger } from "../../utils/logger";
+import { serverErrorMessage } from "../../utils/serverErrorMessage";
+import { draftLength, tooLongText, useMessageLimit, type DraftLength } from "./messageLimit";
+
+/** Said when a refused edit gives no reason of its own. */
+export const EDIT_FAILED_TEXT = "Couldn't save your edit. Try again.";
+
+/**
+ * Pure: the spans an edit saves. The edited text is parsed back to spans, keeping the message's own mentions and
+ * custom emoji (so editing never turns them back into literal text); never empty.
+ */
+export function editSpans(message: Pick<MessageType, "spans">, editText: string): Span[] {
+  const mentionedUsers = message.spans
+    .filter(span => span.type === SpanType.USER_MENTION && span.userId)
+    .map(span => ({
+      id: span.userId!,
+      username: span.text?.replace('@', '') || 'user',
+      displayName: span.text?.replace('@', '') || 'user',
+    }));
+  const messageEmojis = message.spans
+    .filter(span => span.type === SpanType.EMOJI && span.emojiId)
+    .map(span => ({
+      id: span.emojiId!,
+      name: (span.text || '').replace(/:/g, ''),
+    }));
+  const parsed: Span[] = parseMessageWithMentions(editText, mentionedUsers, [], [], messageEmojis);
+  return parsed.length > 0 ? parsed : [{ type: SpanType.PLAINTEXT, text: editText || '' }];
+}
 
 export interface UseMessageActionsReturn {
   isEditing: boolean;
@@ -41,6 +68,10 @@ export interface UseMessageActionsReturn {
   setEditText: (text: string) => void;
   handleEditClick: () => void;
   handleEditSave: () => Promise<void>;
+  /** The edit against the server's message limit: the counter, and whether it is over (Save is off then). */
+  editLength: DraftLength;
+  /** Why the last save failed, in the server's words when it gave any; null otherwise. */
+  editError: string | null;
   handleEditCancel: () => void;
   handleRemoveAttachment: (attachmentId: string) => void;
   handleDeleteClick: () => void;
@@ -171,6 +202,12 @@ export function useMessageActions(
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState("");
   const [editAttachments, setEditAttachments] = useState<FileMetadata[]>([]);
+  const [editError, setEditError] = useState<string | null>(null);
+  const limit = useMessageLimit();
+  const editLength = useMemo(
+    () => (isEditing ? draftLength(editSpans(message, editText), limit) : draftLength([], limit)),
+    [isEditing, message, editText, limit],
+  );
   const [stagedForDelete, setStagedForDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showThreadDeleteConfirm, setShowThreadDeleteConfirm] = useState(false);
@@ -193,44 +230,21 @@ export function useMessageActions(
     setEditText(fullText);
     // Initialize edit attachments with current attachments
     setEditAttachments([...message.attachments]);
+    setEditError(null);
     setIsEditing(true);
   }, [message.spans, message.attachments, queryClient]);
 
   const handleEditSave = useCallback(async () => {
     if (!message.channelId && !message.directMessageGroupId) return;
 
+    // Over the limit the server refuses it: say so without asking (the new shell's Save is off then anyway).
+    if (editLength.over) {
+      setEditError(tooLongText(editLength.remaining));
+      return;
+    }
+    setEditError(null);
     try {
-      // Extract mentioned users from original message to preserve mentions
-      const mentionedUsers = message.spans
-        .filter(span => span.type === SpanType.USER_MENTION && span.userId)
-        .map(span => ({
-          id: span.userId!,
-          username: span.text?.replace('@', '') || 'user',
-          displayName: span.text?.replace('@', '') || 'user',
-        }));
-
-      // Preserve custom emojis already present in the message so editing
-      // doesn't turn their `:shortcode:` back into literal text.
-      const messageEmojis = message.spans
-        .filter(span => span.type === SpanType.EMOJI && span.emojiId)
-        .map(span => ({
-          id: span.emojiId!,
-          name: (span.text || '').replace(/:/g, ''),
-        }));
-
-      // Parse edited text back to spans, preserving existing mentions + emojis
-      let parsedSpans: Span[] = parseMessageWithMentions(
-        editText,
-        mentionedUsers,
-        [],
-        [],
-        messageEmojis,
-      );
-
-      // Ensure at least one span exists
-      if (parsedSpans.length === 0) {
-        parsedSpans = [{ type: SpanType.PLAINTEXT, text: editText || '' }];
-      }
+      const parsedSpans = editSpans(message, editText);
 
       await updateMessageApi({
         path: { id: message.id },
@@ -259,10 +273,12 @@ export function useMessageActions(
       setEditAttachments([]);
     } catch (error) {
       logger.error("Failed to update message:", error);
+      setEditError(serverErrorMessage(error, EDIT_FAILED_TEXT));
     }
-  }, [message, editText, editAttachments, updateMessageApi]);
+  }, [message, editText, editAttachments, updateMessageApi, editLength]);
 
   const handleEditCancel = useCallback(() => {
+    setEditError(null);
     setIsEditing(false);
     setEditText("");
     setEditAttachments([]);
@@ -369,6 +385,8 @@ export function useMessageActions(
     setEditText,
     handleEditClick,
     handleEditSave,
+    editLength,
+    editError,
     handleEditCancel,
     handleRemoveAttachment,
     handleDeleteClick,

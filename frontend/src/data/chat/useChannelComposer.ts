@@ -43,6 +43,7 @@ import { useMentionableUserIds } from './useMentionableUserIds';
 import { useFileAttachments } from './useFileAttachments';
 import { useMentionHandling } from './useMentionHandling';
 import { useDmMentionList } from './useDmMentionList';
+import { draftLength, useMessageLimit } from './messageLimit';
 import { chatTargetContext, chatTargetId, chatTargetIds, resolveChatTarget, type ChatTargetArgs } from './chatTarget';
 
 /** "12 min", "2 h 5 min", "42 s": rounded up so it never reads "0" (as the old composer). */
@@ -280,19 +281,27 @@ export function useChannelComposer({
   );
   const handleMentionSelect = useCallback((index: number) => insertChosen(listedMentions[index]), [insertChosen, listedMentions]);
 
+  // --- The message's spans (what Send sends) and its length against the server's limit ---
+  const spans = useMemo(() => {
+    const parsed: Span[] = parseMessageWithMentions(text.trim(), userMentions, channelMentions, aliasMentions, emojiMentions);
+    return parsed.length === 0 ? [{ type: SpanType.PLAINTEXT, text: '' }] : parsed;
+  }, [text, userMentions, channelMentions, aliasMentions, emojiMentions]);
+  const limit = useMessageLimit();
+  const length = useMemo(() => draftLength(spans, limit), [spans, limit]);
+
   // --- Send ---
   const sendingRef = useRef(false);
   const handleSend = useCallback(async () => {
     const selected = files.selectedFiles;
     if (!text.trim() && selected.length === 0) return;
+    // Over the limit the server refuses it: Send is off and Enter does nothing (the counter says why).
+    if (length.over) return;
     // One send at a time, until the server answers (the old composer's rule, which optimistic sends rely on).
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     try {
       const content = text.trim();
-      let spans: Span[] = parseMessageWithMentions(content, userMentions, channelMentions, aliasMentions, emojiMentions);
-      if (spans.length === 0) spans = [{ type: SpanType.PLAINTEXT, text: '' }];
       // The send puts its pending row in the list at once (before it waits for the server): the field and the tray
       // clear now, as the old composer's do, and are never touched again by this send. What the reader types while
       // it waits for the server stays, whatever the answer.
@@ -326,7 +335,7 @@ export function useChannelComposer({
       sendingRef.current = false;
       setSending(false);
     }
-  }, [files, text, userMentions, channelMentions, aliasMentions, emojiMentions, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent]);
+  }, [files, text, spans, length.over, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent]);
 
   const { handleKeyPress } = useComposerKeys({
     inputRef: inputRef as RefObject<HTMLInputElement | null>,
@@ -429,7 +438,12 @@ export function useChannelComposer({
     /** Whether the reader can write here (no notice): the pickers are offered only then. */
     canCompose,
     sending,
-    canSend: text.trim() !== '' || files.selectedFiles.length > 0,
+    canSend: (text.trim() !== '' || files.selectedFiles.length > 0) && !length.over,
+    /** Characters left, shown only in the last tenth of the limit (undefined hides it); negative is over. */
+    counter: length.counter,
+    /** Over the limit: nothing sends. */
+    over: length.over,
+    remaining: length.remaining,
     notice: composerNotice(availability),
     channelName: availability.channelName,
     attach: {

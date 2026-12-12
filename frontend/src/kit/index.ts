@@ -156,6 +156,7 @@ export type {
 export { ReactionChip } from './chat/ReactionChip';
 export type { ReactionChipProps } from './chat/ReactionChip';
 export { Composer } from './chat/Composer';
+export { counterSpoken } from './chat/composerCounter';
 export type {
   ComposerBanner,
   ComposerCap,

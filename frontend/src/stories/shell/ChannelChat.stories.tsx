@@ -484,6 +484,25 @@ export const ActionsDeleteConfirm = story({ steps: [openActions('bringing the he
 /** Editing your message in place: the inline composer in save mode. */
 export const EditingInPlace = story({ steps: [openActions('bringing the headset'), press('Edit message')] });
 
+/** The server's message limit set low, so a story's draft reaches it (the counter shows in the last tenth). */
+const limitHandlers = (maxMessageLength: number): HttpHandler[] => [
+  http.get('/api/instance/settings/public', () =>
+    HttpResponse.json({ name: 'Couch Co-op', registrationMode: 'INVITE_ONLY', maxFileSizeBytes: 25 * 1024 * 1024, maxMessageLength, gifSearchEnabled: false }),
+  ),
+];
+
+/** A draft near the message limit: the characters left beside Send. */
+export const ComposerNearLimit = story({ handlers: limitHandlers(40), draft: 'same time tomorrow? I can host again' });
+
+/** A draft over the limit: the negative count in the danger colour, Send off. */
+export const ComposerOverLimit = story({ handlers: limitHandlers(40), draft: 'same time tomorrow? I can host again, bring snacks' });
+
+/** Over the limit, light. */
+export const ComposerOverLimitLight = story({ mode: 'light', handlers: limitHandlers(40), draft: 'same time tomorrow? I can host again, bring snacks' });
+
+/** Editing a message that is over the (lowered) limit: the count ends the edit hint, save is off. */
+export const EditingOverLimit = story({ handlers: limitHandlers(18), steps: [openActions('bringing the headset'), press('Edit message')] });
+
 /** A send that failed: the reason, Retry and Delete (Retry turns busy while it runs: `kit-message-row--states`). */
 export const FailedSend = story({
   handlers: [http.get(messagesPath, () => HttpResponse.json({ messages: [...MESSAGES, FAILED].reverse(), continuationToken: undefined }))],

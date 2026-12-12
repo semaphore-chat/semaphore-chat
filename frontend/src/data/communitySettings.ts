@@ -13,6 +13,7 @@ import {
   communityControllerFindOneOptions,
   communityControllerFindOneQueryKey,
   communityControllerRemoveMutation,
+  membershipControllerLeaveCommunityMutation,
   communityControllerUpdateMutation,
 } from '../api-client/@tanstack/react-query.gen';
 import type { CommunityResponseDto, UpdateCommunityDto } from '../api-client/types.gen';
@@ -308,6 +309,25 @@ export function useCreateCommunity(): { create(input: { name: string; descriptio
     [mutateAsync],
   );
   return { create, creating: mutation.isPending };
+}
+
+/**
+ * Leaves the community (`DELETE /membership/leave/:communityId`). Nothing changes here until the server agrees; then
+ * the community's lists are fetched again (the dock and the All sheet drop it). The server refuses the owner (403,
+ * "Transfer ownership first, or delete the community."), and the caller shows its words.
+ */
+export function useLeaveCommunity(communityId: string): { leave(): Promise<void> } {
+  const queryClient = useQueryClient();
+  const { mutateAsync } = useMutation({
+    ...membershipControllerLeaveCommunityMutation(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
+    },
+  });
+  const leave = useCallback(async () => {
+    await mutateAsync({ path: { communityId } });
+  }, [communityId, mutateAsync]);
+  return { leave };
 }
 
 /** Deletes the community for everyone (`DELETE /community/:id`). The other members hear it over the socket. */

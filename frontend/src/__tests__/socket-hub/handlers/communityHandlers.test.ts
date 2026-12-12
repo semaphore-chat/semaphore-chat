@@ -22,16 +22,34 @@ describe('communityHandlers', () => {
     });
   });
 
-  it('drops the community from the list when the user left it, without a toast', () => {
+  it('drops the community when the user left it, without a toast, and refetches its own queries', () => {
     const queryClient = new QueryClient();
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
 
     handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient);
 
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(3);
     expect(spy).toHaveBeenCalledWith({
       queryKey: [{ _id: 'communityControllerFindAllMine' }],
     });
+    // A tab still on the community's screens turns to "not a member".
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: [{ _id: 'communityControllerFindOne', path: { id: 'c1' } }],
+    });
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: 'c1' } }],
+    });
+  });
+
+  it('MEMBER_LEFT_COMMUNITY hangs up a call in the community left, not one elsewhere', () => {
+    const queryClient = new QueryClient();
+    const leaveCall = vi.fn();
+
+    handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient, { activeChannelCommunityId: 'c2', leaveCall });
+    expect(leaveCall).not.toHaveBeenCalled();
+
+    handleMemberLeftCommunity({ communityId: 'c1', userId: 'u1' }, queryClient, { activeChannelCommunityId: 'c1', leaveCall });
+    expect(leaveCall).toHaveBeenCalledTimes(1);
   });
 
   it('refetches the channel list and channel permissions when overwrites change', () => {

@@ -1559,6 +1559,15 @@ save" (Discord's), and its words "cancel" and "save" are text buttons
 ("Cancel editing", "Save changes"); without `submitOnEnter` (touch) it reads
 "Cancel • Save". `onCancel` is its cancel.
 
+`counter` is the characters left before the server's message limit, drawn in
+the meta type beside Send (inline in save mode, at the end of the hint line),
+with its words for a screen reader ("212 characters left", "27 characters over
+the limit"). The screen passes it only in the last tenth of the limit (Discord's
+rule) and counts the way the server does (`messageTextLength` in
+`shared/src/messageLimits.ts`, over the spans the draft sends); a negative count
+is over the limit, in the danger colour, and the screen passes
+`canSend={false}` with it.
+
 `onPasteFiles` gets the files among what was pasted into the field (a picture, a
 copied file); plain text pastes as usual. `dropTarget` draws the composer as
 where dragged files go (a dashed accent outline over it with the label); the
@@ -1575,6 +1584,7 @@ drag events belong to the conversation (ChatPane's `dropZone`).
 |`canSend`|true, false|text not blank|Whether there is something to send.|
 |`onSendUnavailablePress`|function|none|Send was pressed with nothing to send: say why.|
 |`sending`|true, false|false|Send is busy.|
+|`counter`|a number|none (hidden)|Characters left near the limit; negative is over it, in danger.|
 |`submitOnEnter`|true, false|true|Enter sends.|
 |`onKeyDown`|function|none|The screen's keys, first.|
 |`onCaretMove`|function|none|The caret or selection moved (typing, keys, a tap): a suggestion list follows it.|
@@ -1596,7 +1606,8 @@ Stories: `kit-composer--states`, `kit-composer--states-light`,
 `kit-composer--states-tinted`, `kit-composer--at-cap`,
 `kit-composer--at-phone-cap`, `kit-composer--at-keyboard-cap`,
 `kit-composer--mention-list`, `kit-composer--mention-list-light`,
-`kit-composer--mention-list-tinted`, `kit-composer--mention-list-loading`; inline
+`kit-composer--mention-list-tinted`, `kit-composer--mention-list-loading`,
+`kit-composer--counter`, `kit-composer--counter-light`; inline
 editing in a row: `kit-message-row--editing`.
 
 Inside a MessageRow (inline editing) the field owns its keys: ↑, ↓, Home, End
