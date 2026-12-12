@@ -16,6 +16,7 @@
 //! - **Idle** (`Core::set_idle`): 5 minutes with no input, or the window hidden, as the web does.
 
 use super::AppRoot;
+use super::account::ProfileFrom;
 use crate::conversation::ConversationPane;
 use crate::sounds::Sounds;
 use gpui_kit::prelude::*;
@@ -1006,7 +1007,9 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         match event {
-            DmAsideEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
+            DmAsideEvent::OpenProfile { user_id } => {
+                self.open_profile(user_id.clone(), ProfileFrom::Nowhere, window, cx)
+            }
         }
     }
 
@@ -1022,7 +1025,7 @@ impl AppRoot {
             DmHeaderEvent::AddPeople | DmHeaderEvent::Leave => self.u9_dm_header(event, window, cx),
             DmHeaderEvent::Back => self.navigate(Route::DirectMessages, cx),
             DmHeaderEvent::OpenProfile { user_id } => {
-                self.open_profile(user_id.clone(), window, cx)
+                self.open_profile(user_id.clone(), ProfileFrom::Nowhere, window, cx)
             }
             DmHeaderEvent::Search => {
                 self.inbox.centre_open = false;
