@@ -23,7 +23,10 @@ interface ProfileBodyProps {
 function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyProps): JSX.Element {
   const load = useProfile(userId);
   const online = useOnline(userId, open && load.state === 'ready');
-  const membership = useProfileMembership(communityId, userId, open);
+  const { pending: membershipPending, membership } = useProfileMembership(communityId, userId, open);
+  // The skeleton stays until their member entry is answered too, so "Member since" and the roles don't push the
+  // actions down after the profile shows.
+  if (load.state === 'ready' && membershipPending) return <ProfileSkeleton />;
   switch (load.state) {
     case 'loading':
       return <ProfileSkeleton />;

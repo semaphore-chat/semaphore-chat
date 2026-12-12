@@ -39,6 +39,7 @@ const PEOPLE: Record<string, ReturnType<typeof person>> = {
     bio: 'Bass, synths and too many cables.\nAsk me about modular.',
   }),
   'u-plain': person('u-plain', { username: 'dropbear' }),
+  'u-slow-member': person('u-slow-member', { username: 'slowpoke', displayName: 'Sol Park' }),
   'u-roles': person('u-roles', { username: 'kwame', displayName: 'Kwame Mensah', status: 'Running the Friday game night' }),
   'u-long': person('u-long', {
     username: 'a_handle_that_goes_on_for_quite_a_while_indeed',
@@ -85,6 +86,11 @@ const ROLES: Record<string, ReturnType<typeof role>[]> = {
 };
 
 const handlers = (friend: Friend): HttpHandler[] => [
+  // Their member entry never answers: the skeleton stays (the profile has loaded).
+  http.get('/api/membership/community/:communityId/user/u-slow-member', async () => {
+    await delay('infinite');
+    return HttpResponse.json({});
+  }),
   http.get('/api/membership/community/:communityId/user/:userId', ({ params }) => {
     const roles = ROLES[String(params.userId)];
     if (!roles) return HttpResponse.json({ statusCode: 404, message: 'Membership not found' }, { status: 404 });
@@ -175,3 +181,6 @@ export const ManyRoles = profileStory('u-roles', { communityId: COMMUNITY });
 
 /** Only the default Member role: "Member since" and no "Roles". */
 export const OnlyDefaultRole = profileStory('u-plain', { communityId: COMMUNITY });
+
+/** Their profile has loaded but their member entry hasn't: the skeleton stays, so nothing jumps when it lands. */
+export const SlowMember = profileStory('u-slow-member', { communityId: COMMUNITY });

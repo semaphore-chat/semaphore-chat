@@ -9,6 +9,8 @@ export const handleUserBanned: SocketEventHandler<typeof ServerEvents.USER_BANNE
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
+  // An open profile's "Member since" and roles: they're no longer a member.
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
   // Moderators watching the lists and the log: this action added an entry.
   invalidateModerationQueries(queryClient);
@@ -30,6 +32,8 @@ export const handleUserKicked: SocketEventHandler<typeof ServerEvents.USER_KICKE
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
+  // An open profile's "Member since" and roles: they're no longer a member.
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
   // Moderators watching the lists and the log: this action added an entry.
   invalidateModerationQueries(queryClient);

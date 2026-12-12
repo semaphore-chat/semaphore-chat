@@ -82,20 +82,32 @@ export interface ProfileMembership {
   memberSince: string;
 }
 
-/**
- * What a community knows of a person, for their profile: their roles and when they joined. Undefined outside a
- * community (`communityId` null), while it loads, and when they aren't a member (404) or it can't be read.
- */
-export function useProfileMembership(communityId: string | null, userId: string, enabled = true): ProfileMembership | undefined {
+export interface ProfileMembershipLoad {
+  /** Still asking: the profile holds its skeleton until this is answered, so nothing moves when it lands. */
+  pending: boolean;
+  /**
+   * Undefined outside a community (`communityId` null) and when they aren't a member or it can't be read, including
+   * after a kick or ban turns a loaded entry into a 404 (the last answer is not kept).
+   */
+  membership?: ProfileMembership;
+}
+
+/** What a community knows of a person, for their profile: their roles and when they joined. */
+export function useProfileMembership(communityId: string | null, userId: string, enabled = true): ProfileMembershipLoad {
+  const asks = enabled && communityId !== null && communityId !== '' && userId !== '';
   const query = useQuery({
     ...membershipControllerFindOneOptions({ path: { communityId: communityId ?? '', userId } }),
-    enabled: enabled && communityId !== null && communityId !== '' && userId !== '',
+    enabled: asks,
     retry: false,
   });
-  const data = query.data;
+  const data = query.isError ? undefined : query.data;
+  const pending = asks && query.isPending;
   return useMemo(
-    () => (data === undefined ? undefined : { roles: profileRoles(data.roles), memberSince: memberSince(data.joinedAt) }),
-    [data],
+    () =>
+      data === undefined
+        ? { pending }
+        : { pending, membership: { roles: profileRoles(data.roles), memberSince: memberSince(data.joinedAt) } },
+    [data, pending],
   );
 }
 

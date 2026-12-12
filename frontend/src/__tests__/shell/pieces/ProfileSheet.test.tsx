@@ -6,7 +6,7 @@
 import { useContext } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
 import { server } from '../../msw/server';
 import { createUser, renderWithProviders } from '../../test-utils';
@@ -27,6 +27,8 @@ vi.mock('../../../api-client/client.gen', async (importOriginal) => {
 const API = 'http://localhost:3000/api';
 let friendRequests: string[];
 let membershipReads: string[];
+/** While set, the member entry waits for it. */
+let slowMembership: Promise<void> | null;
 
 const role = (name: string, position: number, isDefault = false) => ({
   id: `r-${name}`,
@@ -40,6 +42,7 @@ const role = (name: string, position: number, isDefault = false) => ({
 beforeEach(() => {
   friendRequests = [];
   membershipReads = [];
+  slowMembership = null;
   let friendship: Record<string, unknown> = { status: null, direction: null, friendshipId: null };
   server.use(
     // `/users/profile` is yours (the current user's); every other id is someone's profile.
@@ -60,8 +63,9 @@ beforeEach(() => {
         }),
       });
     }),
-    http.get(`${API}/membership/community/:communityId/user/:userId`, ({ params }) => {
+    http.get(`${API}/membership/community/:communityId/user/:userId`, async ({ params }) => {
       membershipReads.push(`${String(params.communityId)}/${String(params.userId)}`);
+      if (slowMembership) await slowMembership;
       if (params.userId !== 'u-aiko') return HttpResponse.json({ statusCode: 404, message: 'Membership not found' }, { status: 404 });
       return HttpResponse.json({
         id: 'm-1',
@@ -172,6 +176,24 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
     expect(within(sheet()).getByRole('heading', { name: 'Member since' })).toBeInTheDocument();
     expect(within(sheet()).getByText(new Date('2025-03-14T12:00:00.000Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))).toBeInTheDocument();
     expect(membershipReads).toEqual(['c-1/u-aiko']);
+  });
+
+  it('holds the skeleton until the member entry is answered too, so nothing moves when it lands', async () => {
+    let answer!: () => void;
+    slowMembership = new Promise((resolve) => {
+      answer = resolve;
+    });
+    const { user } = show('u-aiko');
+    await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    await waitFor(() => expect(membershipReads).toEqual(['c-1/u-aiko']));
+    // The profile itself has answered by now; the Sheet still shows only the skeleton.
+    await delay(50);
+    expect(within(sheet()).getByRole('status', { name: 'Loading profile' })).toBeInTheDocument();
+    expect(within(sheet()).queryByRole('heading', { name: 'Aiko' })).toBeNull();
+    answer();
+    expect(await within(sheet()).findByRole('heading', { name: 'Aiko' })).toBeInTheDocument();
+    expect(within(sheet()).getByRole('heading', { name: 'Roles' })).toBeInTheDocument();
+    expect(within(sheet()).queryByRole('status', { name: 'Loading profile' })).toBeNull();
   });
 
   it('outside a community, and for someone who is not a member, there are no roles and no Member since', async () => {
