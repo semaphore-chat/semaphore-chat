@@ -569,11 +569,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 // Read when the question opens: a call there is ended by leaving.
                 val inCall = route.id?.let { id -> remember(id, leavePhase.open) { model.inCallIn(id) } } ?: false
                 // The menu's Invite people and Community settings, by the user's rights here.
-                val admin = home?.let { rememberCommunityAdmin(model, it.community.id) }
+                // Keyed on the route, not on the community's row: a list re-read that drops the
+                // row for a frame must not drop an open Invite people with it.
+                val admin = route.id?.let { rememberCommunityAdmin(model, it) }
                 val adminState = admin?.let { store -> store.model.collectOnMain().value }
                 val menuActions = remember(admin, home?.community?.name) {
                     CommunityMenuActions(
-                        onInvite = admin?.let { store -> { store.openSheet(home.community.name) } },
+                        onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
                         onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
                     )
                 }
@@ -604,7 +606,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     menu = CommunityMenuModel.of(adminState?.rights),
                     menuActions = menuActions,
                 )
-                if (admin != null) InviteSheetHost(admin, home.community.name)
+                if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
             }
             Route.Inbox -> {
                 val communities by model.store.communities.collectOnMain()

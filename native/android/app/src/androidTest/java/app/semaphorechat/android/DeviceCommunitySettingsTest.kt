@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -145,8 +146,8 @@ class DeviceCommunitySettingsTest {
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     }
 
-    private fun text(matcher: SemanticsMatcher): String =
-        compose.onNode(matcher).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty()
+    private fun texts(matcher: SemanticsMatcher): List<String> =
+        compose.onNode(matcher).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
 
     @Test
     fun anOwnerInvitesCopiesAndDeletesAMemberOnlyLeavesAndAModInvites() {
@@ -157,9 +158,10 @@ class DeviceCommunitySettingsTest {
         openMenu(expectInvite = true)
         waitFor(settings)
         tap(invite)
-        val link = hasTestTag(CommunitySettingsTags.INVITE_LINK) and hasText("/#/join/", substring = true)
-        waitFor(link)
-        val url = text(hasTestTag(CommunitySettingsTags.INVITE_LINK))
+        // The sheet's panel merges its text: the link is one of the sheet's lines.
+        val sheet = hasText("/#/join/", substring = true) and hasAnyAncestor(hasTestTag(CommunitySettingsTags.INVITE_SHEET))
+        waitFor(sheet)
+        val url = texts(sheet).first { "/#/join/" in it }
         val code = url.substringAfterLast('/')
         tap(hasTestTag(CommunitySettingsTags.INVITE_COPY))
         var clip = ""

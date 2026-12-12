@@ -47,7 +47,7 @@ import app.semaphorechat.android.kit.TextVariant
 object CommunitySettingsTags {
     /** The community menu's sheet, once the user's rights there are known. */
     const val MENU_READY = "community-menu-ready"
-    const val MENU = "community-menu"
+    const val MENU = "community-menu-sheet"
     const val MENU_INVITE = "community-invite"
     const val MENU_SETTINGS = "community-settings"
     const val LIST = "community-settings-list"
