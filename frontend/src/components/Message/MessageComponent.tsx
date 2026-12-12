@@ -213,6 +213,7 @@ function MessageComponentInner({
     setEditText,
     handleEditClick,
     handleEditSave,
+    editError,
     handleEditCancel,
     handleRemoveAttachment,
     handleDeleteClick,
@@ -517,6 +518,7 @@ function MessageComponentInner({
               onSave={handleEditSave}
               onCancel={handleEditCancel}
               onRemoveAttachment={handleRemoveAttachment}
+              error={editError}
             />
           </Box>
         ) : (

@@ -1181,6 +1181,14 @@ impl SemaphoreCore {
             .await
     }
 
+    pub async fn open_conversation_unread(
+        &self,
+        conversation: Conversation,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.open_conversation_unread(conversation).await })
+            .await
+    }
+
     pub async fn open_conversation_at(
         &self,
         conversation: Conversation,
@@ -1424,7 +1432,7 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 147, "async exports found");
+        assert_eq!(asyncs, 148, "async exports found");
         assert_eq!(syncs, 114, "sync exports found");
     }
 

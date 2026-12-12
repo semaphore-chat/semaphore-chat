@@ -7,7 +7,17 @@
 
 package app.semaphorechat.android.kit.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,6 +33,9 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.KitSurface
+import app.semaphorechat.android.kit.LocalKitSurface
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
@@ -62,4 +75,43 @@ fun JumpToLatest(text: String, name: String, counted: Boolean, onJump: () -> Uni
         size = ButtonSize.Sm,
         startIcon = Icons.ChevronDown,
     )
+}
+
+/** [UnreadBar]'s button. */
+const val UNREAD_BAR_MARK_READ = "Mark as read"
+
+/** What a tap on [UnreadBar] does, for accessibility. */
+const val UNREAD_BAR_JUMP = "Jump to the first unread message"
+
+/**
+ * The bar across the top of a message list while the first unread message is above the screen
+ * (the web kit's `UnreadBar`, Discord's "new messages since" bar): [text] ("12 new messages since
+ * 3:42 PM") in the accent, a tap on it goes to the first unread ([onJump]), and its button marks
+ * the conversation read ([onMarkRead]). The list places it, a small gap below its top edge.
+ */
+@Composable
+fun UnreadBar(
+    text: String,
+    onJump: () -> Unit,
+    onMarkRead: () -> Unit,
+    modifier: Modifier = Modifier,
+    markReadText: String = UNREAD_BAR_MARK_READ,
+) {
+    val palette = Kit.palette
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = Kit.density.controlMd)
+            .clip(RoundedCornerShape(Tokens.Radius.Md))
+            .background(palette.accent)
+            .clickable(role = Role.Button, onClickLabel = UNREAD_BAR_JUMP, onClick = onJump)
+            .padding(start = Tokens.Space.Md, end = Tokens.Space.Xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides palette.onAccent, LocalKitSurface provides KitSurface.Accent) {
+            Text(text, variant = TextVariant.Small, truncate = true, modifier = Modifier.weight(1f))
+            Button(markReadText, onClick = onMarkRead, variant = ButtonVariant.Soft, size = ButtonSize.Sm)
+        }
+    }
 }

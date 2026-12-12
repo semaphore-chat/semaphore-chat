@@ -19,6 +19,9 @@ pub const NOT_FOUND: &str = "NOT_FOUND";
 pub const SEARCH_PAGE: u32 = 50;
 /// How many readers a "seen by" names before counting the rest: the web's `MAX_TOOLTIP_READERS`.
 pub const SEEN_BY_NAMES: usize = 15;
+/// How many unread messages make [`Core::open_conversation_unread`] read around the first of
+/// them instead of the newest: half a page around an anchor, so fewer still fit the newest page.
+pub const OPEN_AT_UNREAD_FROM: u32 = 25;
 
 /// What these commands keep between calls. Forgotten at sign-out.
 #[derive(Debug, Default)]
@@ -87,34 +90,64 @@ impl State {
     }
 
     fn snapshot_marker(&mut self, conversation: &Conversation) {
-        let context_id = match conversation {
-            Conversation::Channel { id } | Conversation::DirectMessage { id } => id,
-            Conversation::Thread { .. } => return,
-        };
-        let Some(counts) = self.cache.unread_counts(&keys::op(keys::UNREAD)) else {
+        let Some(snapshot) = self.counted_snapshot(conversation) else {
             self.reading.markers.remove(conversation);
-            self.reading.awaiting_counts.insert(conversation.clone());
+            if !matches!(conversation, Conversation::Thread { .. }) {
+                self.reading.awaiting_counts.insert(conversation.clone());
+            }
             return;
         };
-        let snapshot = counts
-            .iter()
-            .find(|count| {
-                count.channel_id.as_deref() == Some(context_id)
-                    || count.direct_message_group_id.as_deref() == Some(context_id)
-            })
-            .filter(|count| count.unread_count > 0)
-            .and_then(|count| {
-                Some(Snapshot {
-                    after_message_id: count.last_read_message_id.clone()?,
-                    unread_count: count.unread_count.max(0) as u32,
-                    mention_count: count.mention_count.max(0) as u32,
-                })
-            });
         self.reading.awaiting_counts.remove(conversation);
         self.reading.markers.insert(conversation.clone(), snapshot);
         self.view_changed(ViewKey::UnreadMarker {
             conversation: conversation.clone(),
         });
+    }
+
+    /// The divider the unread counts give a channel or DM now: `None` before the counts arrive (and
+    /// for a thread), `Some(None)` with nothing unread or no message read yet.
+    fn counted_snapshot(&self, conversation: &Conversation) -> Option<Option<Snapshot>> {
+        let context_id = match conversation {
+            Conversation::Channel { id } | Conversation::DirectMessage { id } => id,
+            Conversation::Thread { .. } => return None,
+        };
+        let counts = self.cache.unread_counts(&keys::op(keys::UNREAD))?;
+        Some(
+            counts
+                .iter()
+                .find(|count| {
+                    count.channel_id.as_deref() == Some(context_id)
+                        || count.direct_message_group_id.as_deref() == Some(context_id)
+                })
+                .filter(|count| count.unread_count > 0)
+                .and_then(|count| {
+                    Some(Snapshot {
+                        after_message_id: count.last_read_message_id.clone()?,
+                        unread_count: count.unread_count.max(0) as u32,
+                        mention_count: count.mention_count.max(0) as u32,
+                    })
+                }),
+        )
+    }
+
+    /// Where a channel or DM about to open should be read around so its first unread is loaded:
+    /// the message last read, when at least [`OPEN_AT_UNREAD_FROM`] are unread and the rows held
+    /// don't include it. `None`: open at the newest. The divider is the one opening will take (the
+    /// counts now), or the one kept while the conversation is still the one on screen.
+    pub(crate) fn unread_anchor(&self, conversation: &Conversation) -> Option<String> {
+        let snapshot = if self.main_conversation.as_ref() == Some(conversation) {
+            self.reading.markers.get(conversation)?.clone()?
+        } else {
+            self.counted_snapshot(conversation)??
+        };
+        if snapshot.unread_count < OPEN_AT_UNREAD_FROM {
+            return None;
+        }
+        let held = self
+            .windows
+            .get(conversation)
+            .is_some_and(|window| window.holds_id(&snapshot.after_message_id));
+        (!held).then_some(snapshot.after_message_id)
     }
 
     /// My own reply: the server subscribes the replier, and counted it. The count is read again,

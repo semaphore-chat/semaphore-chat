@@ -3,15 +3,15 @@
  * on a Card as in the mock-ups. While the members are not on screen beside the list (a phone, compact, or
  * wide with the island closed) and the frame can show them, "N online" is a text Button that opens them
  * ("12 online, show members"; "Members" with no count); with the members island shown it is plain text. When the user may do something to the community, a menu button at
- * its end opens a Menu of exactly those actions (today only "Community settings", shown when any of its
- * sections is the user's to manage, `useCommunitySettingsAccess`). With no permitted action there is no button at all: the header is a
- * plain heading.
+ * its end opens a Menu of exactly those actions: "Community settings" when any of its sections is the user's to
+ * manage (`useCommunitySettingsAccess`), and "Leave community" (danger, last, after a divider) for every member. With
+ * no action (the community is not the user's) there is no button at all: the header is a plain heading.
  */
 import { useRef, useState, type JSX } from 'react';
 import { Avatar, Button, Card, IconButton, Menu, Skeleton, Stack, Text, type MenuEntry } from '../../../../kit';
 import { aroundLine, membersButtonText } from './lines';
 
-export type CommunityAction = 'settings';
+export type CommunityAction = 'settings' | 'leave';
 
 export interface CommunityHeaderProps {
   /** Null while the community loads. */
@@ -28,8 +28,9 @@ export interface CommunityHeaderProps {
   membersShown?: boolean;
 }
 
-const ACTION_LABEL: Record<CommunityAction, { label: string; icon: 'Settings' }> = {
+const ACTION_LABEL: Record<CommunityAction, { label: string; icon: 'Settings' | 'LogOut'; tone?: 'danger' }> = {
   settings: { label: 'Community settings', icon: 'Settings' },
+  leave: { label: 'Leave community', icon: 'LogOut', tone: 'danger' },
 };
 
 export function CommunityHeader({
@@ -58,15 +59,21 @@ export function CommunityHeader({
     );
   }
 
-  const items: MenuEntry[] = actions.map((action) => ({
-    id: action,
-    label: ACTION_LABEL[action].label,
-    icon: ACTION_LABEL[action].icon,
-    onSelect: () => {
-      setOpen(false);
-      onAction(action);
-    },
-  }));
+  const items: MenuEntry[] = actions.flatMap((action, index): MenuEntry[] => {
+    const { label, icon, tone } = ACTION_LABEL[action];
+    const item: MenuEntry = {
+      id: action,
+      label,
+      icon,
+      ...(tone !== undefined && { tone }),
+      onSelect: () => {
+        setOpen(false);
+        onAction(action);
+      },
+    };
+    // The danger item stands apart from the others.
+    return tone === 'danger' && index > 0 ? [{ id: `${action}-divider`, divider: true }, item] : [item];
+  });
 
   return (
     <Card>

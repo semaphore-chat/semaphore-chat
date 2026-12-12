@@ -34,6 +34,7 @@ import type { GifResultDto } from '../../../../api-client/types.gen';
 import { pickText, type EmojiPick } from '../../../../data/chat/useEmojiPicker';
 import { ACCEPTED_FILE_TYPES } from '../../../../constants/messages';
 import { useChannelComposer, type ComposerNoticeKind } from '../../../../data/chat/useChannelComposer';
+import { tooLongText } from '../../../../data/chat/messageLimit';
 import { chatTargetContext, type ChatTarget } from '../../../../data/chat/chatTarget';
 import { useThreadReplySend } from '../../../../data/chat/useThreadReplySend';
 import { useTouchFirst } from '../../../../data/touchFirst';
@@ -187,7 +188,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           </>
         }
         canSend={composer.canSend}
-        onSendUnavailablePress={() => announce('Write a message or attach a file first')}
+        counter={composer.counter}
+        onSendUnavailablePress={() =>
+          announce(composer.over ? tooLongText(composer.remaining) : 'Write a message or attach a file first')
+        }
         sending={composer.sending}
         submitOnEnter={!touch}
         cap={range === 'phone' ? (keyboardUp ? 'keyboard' : 'phone') : 'desktop'}

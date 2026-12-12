@@ -165,6 +165,27 @@ impl Core {
         self.load_live_edge(&conversation).await
     }
 
+    /// Opens a channel or DM where its unread messages start, as Discord does: with 25 or more
+    /// unread and the message last read not held,
+    /// the rows around that message are read ([`Core::open_conversation_at`]); otherwise it opens at
+    /// the newest ([`Core::open_conversation`]). If the message last read can't be read around (it
+    /// was deleted, or a selection holds the rows), it opens at the newest instead. A thread opens.
+    pub async fn open_conversation_unread(
+        &self,
+        conversation: Conversation,
+    ) -> Result<(), CoreError> {
+        let anchor = self.read(|state| state.unread_anchor(&conversation));
+        if let Some(message_id) = anchor
+            && self
+                .open_conversation_at(conversation.clone(), message_id)
+                .await
+                .is_ok()
+        {
+            return Ok(());
+        }
+        self.open_conversation(conversation).await
+    }
+
     /// Makes this the conversation on screen with a message's rows loaded, for a reply or a pin to jump
     /// to. If they're loaded already nothing is fetched, and the UI scrolls to the row. Otherwise rows
     /// come as `ListOp::Reset`, and if they don't reach the live edge the window is detached: see

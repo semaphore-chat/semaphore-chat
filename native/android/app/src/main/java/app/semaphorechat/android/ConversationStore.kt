@@ -20,7 +20,9 @@ import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatConnection
+import app.semaphorechat.android.screens.ChatText
 import app.semaphorechat.android.screens.UploadModel
+import app.semaphorechat.android.screens.UnreadModel
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
@@ -334,6 +336,14 @@ class ConversationStore(
     private var newCount = 0
     private var connection = ConnectionState.CONNECTED
     private var marked: String? = null
+    /**
+     * The screen has placed the list since the conversation opened (at the first unread, or the
+     * newest) and seen the newest row: until then coming back to the app marks nothing read.
+     */
+    private var screenSawNewest = false
+    /** [ChatModel.landing]: 0 while an open or a jump is on its way, else the last one's number. */
+    private var landing = 0
+    private var landings = 0
     /** On screen with the app in front: only then is anything marked read. */
     private var shown = false
     /** The edge as last published: rows landing at the end count as new only from the live edge. */
@@ -367,6 +377,8 @@ class ConversationStore(
     fun apply(ops: List<ListOp>) = synchronized(lock) {
         ops.filterIsInstance<ListOp.Reset>().forEach { mapper.reset(it.rows) }
         val arrived = applyOps(rows, ops)
+        // A message of mine on its way: the unread divider goes, as Discord's does when you post.
+        if (rows.any { it.sendState == SendState.Pending }) clearUnreadMarker()
         // A page `load_newer` brought toward the present lands at the end too: that is history.
         if (away && wasAtLiveEdge) newCount += arrived
         mapped = mapper.map(rows, meId)
@@ -438,13 +450,17 @@ class ConversationStore(
         val target = synchronized(lock) {
             if (opening) return
             opening = true
+            screenSawNewest = false
+            // Until this open lands, the rows and the divider are the last visit's: not placed from.
+            landing = 0
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
             wanted?.takeIf { id -> rows.none { it.id == id } }
         }
         scope.launch {
             val failure = try {
-                if (target != null) core.openConversationAt(conversation, target) else core.openConversation(conversation)
+                // With many unread, core reads the rows around the first of them (Discord's open).
+                if (target != null) core.openConversationAt(conversation, target) else core.openConversationUnread(conversation)
                 null
             } catch (error: CoreException) {
                 errorText("", error.message.orEmpty())
@@ -452,6 +468,7 @@ class ConversationStore(
             onCollector {
                 synchronized(lock) {
                     opening = false
+                    landing = ++landings
                     face = when {
                         failure == null || rows.isNotEmpty() -> ChatFace.Ready
                         else -> ChatFace.Failed(failure)
@@ -484,10 +501,11 @@ class ConversationStore(
     }
 
     /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
-    private fun openAround(messageId: String) {
+    private fun openAround(messageId: String): Boolean {
         synchronized(lock) {
-            if (opening) return
+            if (opening) return false
             opening = true
+            landing = 0
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
         }
@@ -501,6 +519,7 @@ class ConversationStore(
             onCollector {
                 synchronized(lock) {
                     opening = false
+                    landing = ++landings
                     face = when {
                         failure == null || rows.isNotEmpty() -> ChatFace.Ready
                         else -> ChatFace.Failed(failure)
@@ -509,6 +528,7 @@ class ConversationStore(
                 }
             }
         }
+        return true
     }
 
     /**
@@ -595,9 +615,12 @@ class ConversationStore(
      * read if the reader is at it.
      */
     fun setShown(shown: Boolean) {
-        synchronized(lock) { this.shown = shown }
+        val saw = synchronized(lock) {
+            this.shown = shown
+            screenSawNewest
+        }
         core.setFocused(shown)
-        if (shown) markSeen()
+        if (shown && saw) markNewest()
     }
 
     /**
@@ -609,13 +632,20 @@ class ConversationStore(
         core.closeConversation(conversation)
     }
 
+    /** The screen saw the newest row (its list placed, at the bottom): it may be marked read. */
+    fun markSeen() {
+        synchronized(lock) { screenSawNewest = true }
+        markNewest()
+    }
+
     /**
-     * The newest row may be marked read: only while [shown] and at the bottom (not away), once per
+     * The newest row may be marked read: only while [shown], at the bottom (not away) and with the
+     * rows reaching the newest there is (a list opened into history doesn't hold it), once per
      * row. A mark that fails is sent again the next time.
      */
-    fun markSeen() {
+    private fun markNewest() {
         val newest = synchronized(lock) {
-            if (!shown || away) return
+            if (!shown || away || !core.atLiveEdge(conversation)) return
             val id = rows.lastOrNull { it.id != null && it.sendState == SendState.Sent }?.id
             if (id == null || id == marked) return
             marked = id
@@ -626,6 +656,47 @@ class ConversationStore(
                 core.markRead(conversation, newest)
             } catch (error: CoreException) {
                 synchronized(lock) { if (marked == newest) marked = null }
+            }
+        }
+    }
+
+    /** The unread divider goes until the conversation next opens. Under [lock] or not. */
+    private fun clearUnreadMarker() {
+        if (conversation !is Conversation.Thread) core.clearUnreadMarker(conversation)
+    }
+
+    /** The unread bar was tapped with the first unread not loaded: read the rows around it. */
+    fun jumpToUnread() {
+        val after = core.unreadMarker(conversation)?.afterMessageId
+        val fetching = after != null && synchronized(lock) { rows.none { it.id == after } } && openAround(after)
+        // Nothing to fetch (the row is held, or rows are on their way already): a landing all the
+        // same, so the list doesn't wait for a divider that may come later and move it unasked.
+        if (!fetching) {
+            synchronized(lock) {
+                if (!opening) landing = ++landings
+                publish()
+            }
+        }
+    }
+
+    /**
+     * The unread bar's "Mark as read": read to the newest, wherever the list is. The divider goes
+     * once the server has it; if it can't be marked, the divider stays and the chat says so.
+     */
+    fun markAllRead() {
+        scope.launch {
+            val marked = try {
+                core.markConversationRead(conversation)
+                true
+            } catch (error: CoreException) {
+                false
+            }
+            onCollector {
+                if (marked) clearUnreadMarker()
+                synchronized(lock) {
+                    if (!marked) actionProblem = ChatText.COULDNT_MARK_READ
+                    publish()
+                }
             }
         }
     }
@@ -831,6 +902,14 @@ class ConversationStore(
         )
     }
 
+    /** Core's unread divider for a channel or DM, as the list draws it. Under [lock]. */
+    private fun readUnread(): UnreadModel? {
+        // Before this visit's open lands, core still holds the last visit's divider.
+        if (conversation is Conversation.Thread || (landing == 0 && opening)) return null
+        val marker = core.unreadMarker(conversation) ?: return null
+        return UnreadModel(afterKey = marker.afterSeq, count = marker.unreadCount.toInt())
+    }
+
     /** Builds the state from what is held and what core says now. Under [lock]. */
     private fun publish() {
         val atLiveEdge = core.atLiveEdge(conversation)
@@ -867,6 +946,8 @@ class ConversationStore(
             actionProblem = actionProblem,
             thread = readThread(),
             focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
+            unread = readUnread(),
+            landing = landing,
         )
         // Core drops a name once its typing goes quiet, without an event: look again soon.
         if (typingNames.isNotEmpty() && typingCheck?.isActive != true) {
