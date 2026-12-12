@@ -108,7 +108,14 @@ pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
     let ours = |community_id: &str| community_id == open.community_id;
     let tab = open.tab;
     let feed = match view {
-        ViewKey::CommunityPermissions { community_id } if ours(community_id) => Feed::Permissions,
+        // The Invites tab reads its list only once the caps allow it: they feed it too.
+        ViewKey::CommunityPermissions { community_id } if ours(community_id) => {
+            return if tab == CommunityTab::Invites {
+                vec![Feed::Permissions, Feed::Invites]
+            } else {
+                vec![Feed::Permissions]
+            };
+        }
         ViewKey::CommunitySettings { community_id } if ours(community_id) => Feed::Settings,
         ViewKey::Channels { community_id } if ours(community_id) => match tab {
             CommunityTab::Channels => Feed::Channels,
@@ -160,6 +167,25 @@ pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
         _ => return Vec::new(),
     };
     vec![feed]
+}
+
+/// The Invites tab's view. The community's list (`GET /invite?communityId=`) needs its
+/// CREATE_INVITE (#685) and no instance action, so it's read only once the caps say so: while
+/// they load (or failed) the tab shows their state, and without the right it shows an empty
+/// list without asking (the server would only refuse).
+pub fn invites_view(
+    permissions: &semaphore_core::model::CommunityPermissionsView,
+    read: impl FnOnce() -> semaphore_core::model::InvitesView,
+) -> semaphore_core::model::InvitesView {
+    use semaphore_core::model::{InvitesView, LoadState};
+    match &permissions.state {
+        LoadState::Ready if permissions.caps.create_invite => read(),
+        state => InvitesView {
+            state: state.clone(),
+            community_id: permissions.community_id.clone(),
+            ..Default::default()
+        },
+    }
 }
 
 /// The views `open` reads: with `always`, the two every tab needs too (the permissions and the
@@ -217,12 +243,19 @@ pub fn tab_keys(open: &OpenState, always: bool) -> Vec<ViewKey> {
     keys
 }
 
-/// What `open` feeds when it opens (`always`) or its tab changes.
+/// What `open` feeds when it opens (`always`) or its tab changes, each setter once (the
+/// permissions also feed the Invites tab, which has its own key).
 pub fn tab_feeds(open: &OpenState, always: bool) -> Vec<Feed> {
-    tab_keys(open, always)
+    let mut all: Vec<Feed> = Vec::new();
+    for feed in tab_keys(open, always)
         .iter()
         .flat_map(|key| feeds(key, open))
-        .collect()
+    {
+        if !all.contains(&feed) {
+            all.push(feed);
+        }
+    }
+    all
 }
 
 /// What a continuation (a pick being read, a search, a preview being fetched) belongs to: the
@@ -1200,21 +1233,8 @@ fn apply_feed(
         }
         Feed::Invites => {
             let tab = screen.read(cx).invites();
-            // Listing invites needs instance READ_INSTANCE_INVITE: a member without the invite
-            // permissions has none to list, so it isn't asked (it would only refuse).
-            let instance = core.instance_permissions();
-            let barred = instance.state == semaphore_core::model::LoadState::Ready
-                && !instance.can_create_invite
-                && !instance.can_delete_invite;
-            let view = if barred {
-                semaphore_core::model::InvitesView {
-                    state: semaphore_core::model::LoadState::Ready,
-                    community_id: id,
-                    ..Default::default()
-                }
-            } else {
-                core.community_invites(id)
-            };
+            let permissions = core.community_permissions(id.clone());
+            let view = invites_view(&permissions, || core.community_invites(id));
             tab.update(cx, |tab, cx| {
                 tab.set_clock(clock, cx);
                 tab.set_view(view, cx);
@@ -1379,7 +1399,7 @@ mod tests {
     // Not `super::*`: gpui_kit's glob brings its own `test` attribute.
     use super::{
         CommunityTab, Feed, OpenState, Ticket, Upload, ViewKey, check_upload, decode_preview,
-        feeds, read_upload, tab_feeds, tab_keys,
+        feeds, invites_view, read_upload, tab_feeds, tab_keys,
     };
     use gpui_kit::AppContext as _;
 
@@ -1530,6 +1550,7 @@ mod tests {
     fn expected(key: &str, tab: CommunityTab) -> Vec<Feed> {
         use CommunityTab as T;
         match (key, tab) {
+            ("permissions", T::Invites) => vec![Feed::Permissions, Feed::Invites],
             ("permissions", _) => vec![Feed::Permissions],
             ("settings", _) => vec![Feed::Settings],
             ("channels", T::Channels) => vec![Feed::Channels],
@@ -1546,6 +1567,63 @@ mod tests {
             ("invites", T::Invites) => vec![Feed::Invites],
             _ => Vec::new(),
         }
+    }
+
+    /// The Invites tab reads the community's list only with its CREATE_INVITE (#685), whatever
+    /// the instance roles say.
+    #[test]
+    fn the_invites_list_is_read_only_with_the_community_s_create_invite() {
+        use semaphore_core::model::{
+            CommunityCaps, CommunityPermissionsView, InviteRow, InvitesView, LoadState,
+        };
+        let row = InviteRow {
+            code: "abc".into(),
+            uses: 0,
+            max_uses: None,
+            valid_until_ms: None,
+            disabled: false,
+            created_at_ms: 0,
+            created_by: Some("Kai".into()),
+            mine: false,
+            deletable: false,
+        };
+        let listed = InvitesView {
+            state: LoadState::Ready,
+            community_id: "c1".into(),
+            invites: vec![row],
+            ..Default::default()
+        };
+        let permissions = |state: LoadState, create_invite: bool| CommunityPermissionsView {
+            state,
+            community_id: "c1".into(),
+            caps: CommunityCaps {
+                create_invite,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let read = |reads: &std::cell::Cell<u32>| {
+            reads.set(reads.get() + 1);
+            listed.clone()
+        };
+
+        // A community-only inviter (the default Community Admin, no instance role): the list.
+        let reads = std::cell::Cell::new(0);
+        let view = invites_view(&permissions(LoadState::Ready, true), || read(&reads));
+        assert_eq!((reads.get(), view.invites.len()), (1, 1));
+
+        // An instance invite role without the community's CREATE_INVITE: core's caps say no, so
+        // nothing is read (the server would answer 403) and the tab is an empty list.
+        let reads = std::cell::Cell::new(0);
+        let view = invites_view(&permissions(LoadState::Ready, false), || read(&reads));
+        assert_eq!(reads.get(), 0);
+        assert_eq!(view.state, LoadState::Ready);
+        assert!(view.invites.is_empty());
+
+        // Caps still loading: no read, and the tab shows them loading.
+        let reads = std::cell::Cell::new(0);
+        let view = invites_view(&permissions(LoadState::Loading, false), || read(&reads));
+        assert_eq!((reads.get(), view.state), (0, LoadState::Loading));
     }
 
     #[test]
@@ -1598,7 +1676,7 @@ mod tests {
                     let keys = tab_keys(&open, always);
                     // Each key the tab reads feeds something there: no read is wasted.
                     for key in &keys {
-                        assert_eq!(feeds(key, &open).len(), 1, "{key:?} on {tab:?}");
+                        assert!(!feeds(key, &open).is_empty(), "{key:?} on {tab:?}");
                     }
                     let feeds = tab_feeds(&open, always);
                     assert_eq!(feeds.len(), keys.len());

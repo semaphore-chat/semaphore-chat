@@ -1460,6 +1460,11 @@ async fn list_invites(
     ok(invites)
 }
 
+/// An instance action from the user's instance roles (the owner holds every one).
+fn holds_instance(inner: &Inner, user: &str, action: &str) -> bool {
+    crate::rbac::is_owner(inner, user) || crate::w6::roles::held(inner, user).contains(action)
+}
+
 fn invite_communities(invite: &InviteResponseDto) -> Vec<String> {
     invite
         .default_communities
@@ -1468,17 +1473,18 @@ fn invite_communities(invite: &InviteResponseDto) -> Vec<String> {
         .collect()
 }
 
-/// `firstCommunityNotInvitableTo` finds none: the instance owner (the fake's full instance
-/// authority), or CREATE_INVITE in each community.
+/// `firstCommunityNotInvitableTo` finds none: full instance authority (the owner, or every
+/// Instance Admin action), or CREATE_INVITE in each community.
 fn may_invite_to(inner: &Inner, user: &str, communities: &[String]) -> bool {
-    crate::rbac::is_owner(inner, user)
+    super::admin_users::has_full_authority(inner, user)
         || communities
             .iter()
             .all(|community| crate::rbac::allows(inner, user, community, "CREATE_INVITE"))
 }
 
-/// `createInvite` (#685): CREATE_INVITE in every community it names, or full instance authority.
-/// The invite also works for registration (W3's store).
+/// `createInvite` (#685, `assertMayInvite`): CREATE_INVITE in every community it names, or full
+/// instance authority; one naming no community needs CREATE_INSTANCE_INVITE. The invite also
+/// works for registration (W3's store).
 async fn create_invite(
     State(inner): State<Arc<Inner>>,
     headers: HeaderMap,
@@ -1491,6 +1497,9 @@ async fn create_invite(
         .iter()
         .map(ToString::to_string)
         .collect();
+    if communities.is_empty() && !holds_instance(&inner, &user, "CREATE_INSTANCE_INVITE") {
+        return denied(&inner);
+    }
     for community in &communities {
         if !may_invite_to(&inner, &user, std::slice::from_ref(community)) {
             return forbidden(
@@ -1557,10 +1566,10 @@ async fn delete_invite(
     let Some((creator, communities)) = found else {
         return not_found(&inner, "Invite not found");
     };
-    // `deleteInvite` (#685): the creator, the instance's DELETE_INSTANCE_INVITE (the owner,
-    // here), or DELETE_INVITE in every community it names.
+    // `deleteInvite` (#685): the creator, the instance's DELETE_INSTANCE_INVITE, or DELETE_INVITE
+    // in every community it names.
     let allowed = creator.as_deref() == Some(user.as_str())
-        || crate::rbac::is_owner(&inner, &user)
+        || holds_instance(&inner, &user, "DELETE_INSTANCE_INVITE")
         || (!communities.is_empty()
             && communities
                 .iter()

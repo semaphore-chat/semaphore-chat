@@ -296,9 +296,12 @@ pub struct InviteRow {
     /// Who made it: their display name, else their username. `None` when the account is gone
     /// (the web's "Deleted user").
     pub created_by: Option<String>,
-    /// This user made it, so they may delete it whatever their roles (`deleteInvite`). Otherwise
-    /// deleting it needs `CommunityCaps::delete_invite`.
+    /// This user made it.
     pub mine: bool,
+    /// The server would let this user delete it (`deleteInvite`): it's theirs, they hold instance
+    /// DELETE_INSTANCE_INVITE, or they hold DELETE_INVITE in every community it names. A named
+    /// community whose roles aren't known yet counts as not held.
+    pub deletable: bool,
 }
 
 /// `Core::community_invites`: the community's invites this user may see, newest first: those

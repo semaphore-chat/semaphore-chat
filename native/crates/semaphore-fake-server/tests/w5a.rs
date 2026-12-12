@@ -1206,8 +1206,10 @@ async fn every_change_is_refused_by_the_guard_without_its_action() {
             json!({}),
         ),
         (M::GET, "/api/invite".into(), json!({})),
-        // Making, listing and deleting a community's invites is the service's check, not the
-        // guard's (#685): `invites_follow_the_community_s_actions` has them.
+        // An invite naming no community needs CREATE_INSTANCE_INVITE (`assertMayInvite`).
+        (M::POST, "/api/invite".into(), json!({ "communityIds": [] })),
+        // A community's invites are the service's check, not the guard's (#685):
+        // `invites_follow_the_community_s_actions` has them.
     ];
     for (method, path, body) in cases {
         let (status, answer) = send_as(&client, method.clone(), &base, &path, &samira, body).await;
@@ -1315,6 +1317,81 @@ async fn invites_follow_the_community_s_actions() {
     );
     let (status, _) = send_as(&client, M::DELETE, &base, &delete(code), &samira, json!({})).await;
     assert_eq!(status, 204);
+
+    // Instance roles, with only the community's member role: DELETE_INSTANCE_INVITE deletes
+    // anyone's, and full authority (every Instance Admin action) invites and lists anywhere.
+    server.act_as(&couch, Some(&id("u-samira")), &["role-member-c-couch"]);
+    let (_, theirs) = post(
+        &client,
+        &base,
+        "/api/invite",
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    let theirs = theirs["code"].as_str().unwrap().to_owned();
+    let (status, cleaner) = post(
+        &client,
+        &base,
+        "/api/roles/instance",
+        json!({ "name": "Invite cleaner", "actions": ["DELETE_INSTANCE_INVITE"] }),
+    )
+    .await;
+    assert_eq!(status, 201, "{cleaner}");
+    let assign = |role: &Value| {
+        format!(
+            "/api/roles/instance/{}/assign",
+            role["id"].as_str().unwrap()
+        )
+    };
+    let (status, _) = post(
+        &client,
+        &base,
+        &assign(&cleaner),
+        json!({ "userId": id("u-samira") }),
+    )
+    .await;
+    assert!(status < 300, "{status}");
+    let (status, _) = send_as(&client, M::GET, &base, &list, &samira, json!({})).await;
+    assert_eq!(status, 403, "deleting isn't inviting");
+    let (status, _) = send_as(
+        &client,
+        M::DELETE,
+        &base,
+        &delete(theirs),
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 204, "the instance's delete action");
+
+    let (_, all) = get(&client, &base, "/api/roles/instance/all").await;
+    let admin = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|role| role["name"] == "Instance Admin")
+        .unwrap()
+        .clone();
+    let (status, _) = post(
+        &client,
+        &base,
+        &assign(&admin),
+        json!({ "userId": id("u-samira") }),
+    )
+    .await;
+    assert!(status < 300, "{status}");
+    let (status, listed) = send_as(&client, M::GET, &base, &list, &samira, json!({})).await;
+    assert_eq!(status, 200, "full authority lists: {listed}");
+    let (status, made) = send_as(
+        &client,
+        M::POST,
+        &base,
+        "/api/invite",
+        &samira,
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    assert_eq!(status, 201, "full authority invites: {made}");
 }
 
 #[tokio::test]

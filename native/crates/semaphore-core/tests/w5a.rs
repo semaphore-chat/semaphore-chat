@@ -1194,6 +1194,40 @@ async fn invites_list_the_communitys_and_create_and_delete() {
     );
 }
 
+/// An invite naming two communities is in both lists; deleting it from one drops it from both.
+#[tokio::test]
+async fn a_deleted_invite_leaves_every_community_s_list() {
+    let mut rig = Rig::new().signed_in().await;
+    let other = "00000000-0000-4000-8000-0000000000c2";
+    let mut shared = invite_json("shared", COMMUNITY);
+    shared["defaultCommunities"] = json!([
+        { "id": "shared-dc1", "communityId": COMMUNITY },
+        { "id": "shared-dc2", "communityId": other },
+    ]);
+    rig.backend.w4.answer(
+        "community_invites",
+        json!([shared, invite_json("kept", COMMUNITY)]),
+    );
+    rig.core.community_invites(COMMUNITY.into());
+    rig.core.community_invites(other.into());
+    rig.settle().await;
+    assert_eq!(rig.core.community_invites(other.into()).invites.len(), 2);
+    rig.core
+        .delete_invite(COMMUNITY.into(), "shared".into())
+        .await
+        .unwrap();
+    for community in [COMMUNITY, other] {
+        let codes: Vec<String> = rig
+            .core
+            .community_invites(community.into())
+            .invites
+            .into_iter()
+            .map(|row| row.code)
+            .collect();
+        assert_eq!(codes, ["kept"], "{community}");
+    }
+}
+
 #[tokio::test]
 async fn an_invite_deleted_after_a_new_session_is_not_put_back_or_taken_out_there() {
     let mut rig = Rig::new().signed_in().await;

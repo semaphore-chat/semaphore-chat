@@ -889,17 +889,30 @@ impl Core {
             let key = keys::scoped(k::INVITES, &community_id);
             state.w5a_ensure(&key, now, true);
             let me = state.me.clone();
+            let listed = state.w5a_invites(&key).cloned().unwrap_or_default();
+            let instance_delete = !listed.is_empty()
+                && state.w5b_instance_has(semaphore_wire::enums::RbacAction::DeleteInstanceInvite);
+            let me_id = state.me_id().to_owned();
+            let invites = listed
+                .iter()
+                .map(|invite| {
+                    let mut row = invite_row(invite, me.as_ref());
+                    // `deleteInvite`: the creator, the instance's delete action, or DELETE_INVITE
+                    // in every community it names (unknown roles count as not held).
+                    row.deletable = row.mine
+                        || instance_delete
+                        || (!invite.default_communities.is_empty()
+                            && invite.default_communities.iter().all(|named| {
+                                state
+                                    .w5b_standing(&named.community_id, &me_id)
+                                    .has("DELETE_INVITE")
+                            }));
+                    row
+                })
+                .collect();
             InvitesView {
                 state: state.query_load_state(&key),
-                invites: state
-                    .w5a_invites(&key)
-                    .map(|invites| {
-                        invites
-                            .iter()
-                            .map(|invite| invite_row(invite, me.as_ref()))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                invites,
                 op: state.w5a_op(&ViewKey::Invites {
                     community_id: community_id.clone(),
                 }),
@@ -996,7 +1009,14 @@ impl Core {
             &view,
             change,
             result,
-            |_, _, _| {},
+            |state, _, _| {
+                // Gone from every community's list that held it, not just this one's.
+                for other in state.cache.keys_with_op(k::INVITES) {
+                    state.w5a_invites_edit(&other, |invites| {
+                        invites.retain(|invite| invite.code != code);
+                    });
+                }
+            },
             |state| {
                 let Some((index, invite)) = removed else {
                     return;
@@ -1041,6 +1061,7 @@ fn invite_row(invite: &wire::InviteResponseDto, me: Option<&UserView>) -> Invite
             (None, _) => None,
         },
         mine,
+        deletable: false,
     }
 }
 

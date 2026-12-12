@@ -12,10 +12,12 @@
 //! - Moderating a member needs a role strictly outranking theirs (lower position ranks higher; no
 //!   role ranks below everyone). The member's roles come from `roles/user/{id}/community/{id}`,
 //!   one read per member asked about. The server doesn't expose this (#663).
-//! - Creating an invite, and listing the community's, needs community CREATE_INVITE (the instance
-//!   owner passes; `InviteService.firstCommunityNotInvitableTo`, #685). Deleting someone else's
+//! - Creating an invite, and listing the community's, needs community CREATE_INVITE or full
+//!   instance authority (the owner, or every Instance Admin action held;
+//!   `InviteService.firstCommunityNotInvitableTo`, #685). Deleting someone else's
 //!   needs community DELETE_INVITE or instance DELETE_INSTANCE_INVITE (`deleteInvite`); the
-//!   creator may always delete their own (`InviteRow::mine`). The instance flag also changes with
+//!   creator may always delete their own. `InviteRow::deletable` works that out per invite, with
+//!   DELETE_INVITE needed in every community it names. The instance flag also changes with
 //!   `ViewKey::InstancePermissions`.
 
 use std::collections::BTreeSet;
@@ -141,7 +143,18 @@ impl State {
         }
     }
 
-    fn w5b_instance_has(&mut self, action: RbacAction) -> bool {
+    /// `hasFullInstanceAuthority`: the owner, or every action of the default Instance Admin role
+    /// held. Asks for the instance roles when they aren't known (then false).
+    pub(crate) fn w5b_full_authority(&mut self) -> bool {
+        if self.is_instance_owner() {
+            return true;
+        }
+        self.ensure_query(shared::op(shared::INSTANCE_ROLES));
+        self.instance_authority()
+            .is_some_and(|authority| authority.full)
+    }
+
+    pub(crate) fn w5b_instance_has(&mut self, action: RbacAction) -> bool {
         if self.is_instance_owner() {
             return true;
         }
@@ -182,7 +195,7 @@ impl State {
             create_sound: has("CREATE_SOUNDBOARD_SOUND"),
             delete_sound: has("DELETE_SOUNDBOARD_SOUND"),
             manage_webhooks: has("MANAGE_WEBHOOKS"),
-            create_invite: has("CREATE_INVITE"),
+            create_invite: has("CREATE_INVITE") || self.w5b_full_authority(),
             delete_invite: has("DELETE_INVITE")
                 || self.w5b_instance_has(RbacAction::DeleteInstanceInvite),
             ban: has("BAN_USER"),

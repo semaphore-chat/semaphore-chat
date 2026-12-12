@@ -246,7 +246,7 @@ impl InvitesTab {
             format!("invite-delete-{code}"),
             LoungeIcon::Trash2,
             format!("Delete invite {code}"),
-            (!(invite.mine || self.caps.delete_invite)).then(|| needs("Delete invites")),
+            (!invite.deletable).then(|| needs("Delete invites")),
             deleting,
             Some(IconButtonVariant::Danger),
             cx.listener(move |tab, _, _, cx| {
@@ -418,8 +418,8 @@ impl Render for InvitesTab {
             }
         };
         let title = match self.view.state {
-            LoadState::Ready => format!("Your Invites ({})", self.view.invites.len()),
-            _ => "Your Invites".to_owned(),
+            LoadState::Ready => format!("Invite links ({})", self.view.invites.len()),
+            _ => "Invite links".to_owned(),
         };
         let body = div()
             .flex()
@@ -473,7 +473,7 @@ impl Render for InvitesTab {
             .child(settings_page(
                 "community-invites",
                 "Invites",
-                Some("Invite links you made for this community.".into()),
+                Some("Anyone with an invite link can join this community.".into()),
                 vec![create],
                 body,
                 window,

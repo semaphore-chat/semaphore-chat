@@ -281,6 +281,142 @@ async fn invites_follow_the_community_and_deleting_any_also_the_instance() {
     assert!(got.delete_invite);
 }
 
+/// `deleteInvite` per row: mine, the instance's delete action, or DELETE_INVITE in every
+/// community the invite names; a named community whose roles aren't known counts as not held.
+#[tokio::test]
+async fn an_invite_is_deletable_only_where_the_server_would_let_it_go() {
+    use common::w5a::invite_json;
+    let rows = |rig: &mut Rig| {
+        rig.core
+            .community_invites(COMMUNITY.into())
+            .invites
+            .iter()
+            .map(|row| (row.code.clone(), row.deletable))
+            .collect::<Vec<_>>()
+    };
+    let theirs = |code: &str, communities: &[&str]| {
+        let mut invite = invite_json(code, COMMUNITY);
+        invite["createdById"] = json!("u-other");
+        invite["defaultCommunities"] = json!(
+            communities
+                .iter()
+                .map(|community| json!({ "id": format!("{code}-{community}"), "communityId": community }))
+                .collect::<Vec<_>>()
+        );
+        invite
+    };
+    let mut mine = invite_json("mine", COMMUNITY);
+    mine["defaultCommunities"] =
+        theirs("x", &[COMMUNITY, "elsewhere"])["defaultCommunities"].clone();
+    let listed = json!([
+        mine,
+        theirs("here", &[COMMUNITY]),
+        theirs("both", &[COMMUNITY, "elsewhere"])
+    ]);
+    let no_instance = |rig: &Rig| {
+        rig.backend
+            .w3
+            .answer("instance_roles", json!({ "userId": ME, "roles": [] }));
+    };
+
+    // DELETE_INVITE here only: this community's invite goes; one also naming a community whose
+    // roles are unknown doesn't; mine always does.
+    let mut rig = member_with(no_instance).await;
+    script_me(
+        &rig,
+        &[role_json(
+            "cleaner",
+            40,
+            &["CREATE_INVITE", "DELETE_INVITE"],
+        )],
+    );
+    rig.backend.w4.answer("community_invites", listed.clone());
+    caps(&mut rig).await;
+    rows(&mut rig);
+    rig.settle().await;
+    assert_eq!(
+        rows(&mut rig),
+        [
+            ("mine".into(), true),
+            ("here".into(), true),
+            ("both".into(), false)
+        ]
+    );
+
+    // CREATE_INVITE only: just mine.
+    let mut rig = member_with(no_instance).await;
+    script_me(&rig, &[role_json("inviter", 40, &["CREATE_INVITE"])]);
+    rig.backend.w4.answer("community_invites", listed.clone());
+    caps(&mut rig).await;
+    rows(&mut rig);
+    rig.settle().await;
+    assert_eq!(
+        rows(&mut rig),
+        [
+            ("mine".into(), true),
+            ("here".into(), false),
+            ("both".into(), false)
+        ]
+    );
+
+    // The instance's DELETE_INSTANCE_INVITE: all of them.
+    let mut rig = member_with(|rig| {
+        rig.backend.w3.answer(
+            "instance_roles",
+            json!({ "userId": ME, "roles": [role_json("cleaner", 40, &["DELETE_INSTANCE_INVITE"])] }),
+        );
+    })
+    .await;
+    script_me(&rig, &[role_json("inviter", 40, &["CREATE_INVITE"])]);
+    rig.backend.w4.answer("community_invites", listed);
+    caps(&mut rig).await;
+    rows(&mut rig);
+    rig.settle().await;
+    assert!(rows(&mut rig).iter().all(|(_, deletable)| *deletable));
+}
+
+/// Full instance authority (every Instance Admin action, not only the owner) invites to a
+/// community where the user holds no role (`firstCommunityNotInvitableTo`).
+#[tokio::test]
+async fn full_instance_authority_invites_without_a_community_role() {
+    let admin = &[
+        "READ_INSTANCE_SETTINGS",
+        "UPDATE_INSTANCE_SETTINGS",
+        "READ_INSTANCE_STATS",
+        "MANAGE_USER_STORAGE",
+        "READ_USER",
+        "UPDATE_USER",
+        "BAN_USER",
+        "DELETE_USER",
+        "READ_INSTANCE_INVITE",
+        "CREATE_INSTANCE_INVITE",
+        "DELETE_INSTANCE_INVITE",
+        "UPDATE_INSTANCE_INVITE",
+    ];
+    let mut rig = member_with(|rig| {
+        rig.backend.w3.answer(
+            "instance_roles",
+            json!({ "userId": ME, "roles": [role_json("Instance Admin", 1, admin)] }),
+        );
+    })
+    .await;
+    script_me(&rig, &[]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(got.create_invite && got.delete_invite);
+
+    // One action short of full authority: no.
+    let mut rig = member_with(|rig| {
+        rig.backend.w3.answer(
+            "instance_roles",
+            json!({ "userId": ME, "roles": [role_json("almost", 1, &admin[1..])] }),
+        );
+    })
+    .await;
+    script_me(&rig, &[]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(!got.create_invite);
+}
+
 #[tokio::test]
 async fn nothing_is_offered_while_the_roles_load_or_after_they_fail() {
     let mut rig = Rig::new().signed_in().await;

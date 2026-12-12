@@ -225,6 +225,7 @@ pub struct InviteRow {
     pub created_at_ms: i64,
     pub created_by: Option<String>,
     pub mine: bool,
+    pub deletable: bool,
 }
 
 #[uniffi::remote(Record)]
