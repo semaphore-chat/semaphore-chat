@@ -2,7 +2,7 @@
  * The new shell's profile Sheet (shell/lounge/pieces/profile/ProfileSheet.tsx, #848 C4 U2), open over the chat
  * template on its real data hooks: a centred panel at tablet and desktop width, a bottom sheet on a phone. Someone
  * else's profile with each friend state, your own (Edit profile), no pictures, long text, loading, not found and a
- * failed load. The 1:1 conversation's right island draws the same view (`dm-conversation--*`).
+ * failed load; opened in a community, their roles and "Member since" (several, many, only the default role). The 1:1 conversation's right island draws the same view (`dm-conversation--*`).
  */
 import type { JSX } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
@@ -15,6 +15,7 @@ import { SampleDock } from '../fixtures/layoutSamples';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 
 const me = bigCommunityScenario.me;
+const COMMUNITY = bigCommunityScenario.communities[0]!.id;
 
 const person = (id: string, fields: Record<string, unknown>) => ({
   id,
@@ -38,6 +39,7 @@ const PEOPLE: Record<string, ReturnType<typeof person>> = {
     bio: 'Bass, synths and too many cables.\nAsk me about modular.',
   }),
   'u-plain': person('u-plain', { username: 'dropbear' }),
+  'u-roles': person('u-roles', { username: 'kwame', displayName: 'Kwame Mensah', status: 'Running the Friday game night' }),
   'u-long': person('u-long', {
     username: 'a_handle_that_goes_on_for_quite_a_while_indeed',
     displayName: 'Maximilian Alexander-Featherstonehaugh the Third of Somewhere',
@@ -55,7 +57,45 @@ const FRIENDSHIP: Record<Friend, Record<string, unknown>> = {
   friends: { status: 'ACCEPTED', direction: null, friendshipId: 'f-1' },
 };
 
+const role = (name: string, position: number, isDefault = false) => ({
+  id: `r-${name}`,
+  name,
+  position,
+  isDefault,
+  actions: [],
+  createdAt: '2025-01-01T00:00:00.000Z',
+});
+
+/** Each person's roles in the community, in the server's order; the default Member role is never shown. */
+const ROLES: Record<string, ReturnType<typeof role>[]> = {
+  'u-aiko': [role('Member', 100, true), role('Event Hosts', 12), role('Admin', 1), role('Design', 6)],
+  'u-plain': [role('Member', 100, true)],
+  'u-roles': [
+    role('Member', 100, true),
+    role('Community Admin', 2, true),
+    role('Moderator', 3, true),
+    role('Design', 6),
+    role('Event Hosts', 12),
+    role('Voice Regulars', 14),
+    role('Beta Testers', 15),
+    role('Translators', 16),
+    role('Night Owls', 17),
+    role('Community Events Coordinator And Then Some And Then Even More Words', 20),
+  ],
+};
+
 const handlers = (friend: Friend): HttpHandler[] => [
+  http.get('/api/membership/community/:communityId/user/:userId', ({ params }) => {
+    const roles = ROLES[String(params.userId)];
+    if (!roles) return HttpResponse.json({ statusCode: 404, message: 'Membership not found' }, { status: 404 });
+    return HttpResponse.json({
+      id: `m-${String(params.userId)}`,
+      userId: params.userId,
+      communityId: params.communityId,
+      joinedAt: '2025-03-14T12:00:00.000Z',
+      roles,
+    });
+  }),
   http.get('/api/users/u-slow', async () => {
     await delay('infinite');
     return HttpResponse.json({});
@@ -73,14 +113,16 @@ const handlers = (friend: Friend): HttpHandler[] => [
 interface Options {
   mode?: ModeName;
   friend?: Friend;
+  /** Opened inside this community: their roles and "Member since". */
+  communityId?: string;
 }
 
-const profileStory = (userId: string, { mode = 'dark', friend = 'none' }: Options = {}) =>
+const profileStory = (userId: string, { mode = 'dark', friend = 'none', communityId }: Options = {}) =>
   defineComponent(
     bigCommunityScenario,
     (): JSX.Element => (
       <LoungePiecesFrame mode={mode} dock={() => <SampleDock />}>
-        <ProfileSheet open userId={userId} onClose={() => undefined} />
+        <ProfileSheet open userId={userId} communityId={communityId ?? null} onClose={() => undefined} />
       </LoungePiecesFrame>
     ),
     { maxWidth: false, extraHandlers: handlers(friend) },
@@ -121,3 +163,15 @@ export const NotFound = profileStory('u-gone');
 
 /** The profile could not be loaded: Try again. */
 export const LoadFailed = profileStory('u-broken');
+
+/** Opened in a community: "Member since" and their roles, highest first (never the default Member role). */
+export const InCommunity = profileStory('u-aiko', { communityId: COMMUNITY });
+
+/** The same, light. */
+export const InCommunityLight = profileStory('u-aiko', { mode: 'light', communityId: COMMUNITY });
+
+/** Many roles, one far too long: they wrap, and the long one cuts with an ellipsis. */
+export const ManyRoles = profileStory('u-roles', { communityId: COMMUNITY });
+
+/** Only the default Member role: "Member since" and no "Roles". */
+export const OnlyDefaultRole = profileStory('u-plain', { communityId: COMMUNITY });

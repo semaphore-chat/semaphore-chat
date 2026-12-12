@@ -19,6 +19,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   channelMembershipControllerFindAllForChannelOptions,
+  membershipControllerFindOneOptions,
   presenceControllerGetBulkPresenceOptions,
   presenceControllerGetCommunityPresenceOptions,
   voicePresenceControllerGetChannelPresenceOptions,
@@ -53,6 +54,49 @@ export function computeDisplayRole(roles?: RoleDto[]): MemberDisplayRole | undef
   if (nonMemberRoles.length === 0) return undefined;
   const bestRole = nonMemberRoles.reduce((best, role) => (role.position < best.position ? role : best));
   return { id: bestRole.id, name: bestRole.name, position: bestRole.position };
+}
+
+/**
+ * The profile's "Roles": every role but the default Member one, highest (lowest position) first, as Discord's profile
+ * lists them. Equal positions keep the server's order.
+ */
+export function profileRoles(roles?: readonly RoleDto[]): string[] {
+  if (!roles) return [];
+  return roles
+    .filter((r) => !(r.isDefault && r.name === 'Member'))
+    .map((r, index) => ({ r, index }))
+    .sort((a, b) => a.r.position - b.r.position || a.index - b.index)
+    .map(({ r }) => r.name);
+}
+
+/** "Mar 14, 2025": the profile's "Member since". Empty for a date it can't read. */
+export function memberSince(iso: string, locale?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  return at.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export interface ProfileMembership {
+  roles: string[];
+  /** "Mar 14, 2025", or empty. */
+  memberSince: string;
+}
+
+/**
+ * What a community knows of a person, for their profile: their roles and when they joined. Undefined outside a
+ * community (`communityId` null), while it loads, and when they aren't a member (404) or it can't be read.
+ */
+export function useProfileMembership(communityId: string | null, userId: string, enabled = true): ProfileMembership | undefined {
+  const query = useQuery({
+    ...membershipControllerFindOneOptions({ path: { communityId: communityId ?? '', userId } }),
+    enabled: enabled && communityId !== null && communityId !== '' && userId !== '',
+    retry: false,
+  });
+  const data = query.data;
+  return useMemo(
+    () => (data === undefined ? undefined : { roles: profileRoles(data.roles), memberSince: memberSince(data.joinedAt) }),
+    [data],
+  );
 }
 
 /**

@@ -26,9 +26,20 @@ vi.mock('../../../api-client/client.gen', async (importOriginal) => {
 
 const API = 'http://localhost:3000/api';
 let friendRequests: string[];
+let membershipReads: string[];
+
+const role = (name: string, position: number, isDefault = false) => ({
+  id: `r-${name}`,
+  name,
+  position,
+  isDefault,
+  actions: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+});
 
 beforeEach(() => {
   friendRequests = [];
+  membershipReads = [];
   let friendship: Record<string, unknown> = { status: null, direction: null, friendshipId: null };
   server.use(
     // `/users/profile` is yours (the current user's); every other id is someone's profile.
@@ -47,6 +58,18 @@ beforeEach(() => {
           bio: 'Line one\nLine two',
           email: 'secret@example.com',
         }),
+      });
+    }),
+    http.get(`${API}/membership/community/:communityId/user/:userId`, ({ params }) => {
+      membershipReads.push(`${String(params.communityId)}/${String(params.userId)}`);
+      if (params.userId !== 'u-aiko') return HttpResponse.json({ statusCode: 404, message: 'Membership not found' }, { status: 404 });
+      return HttpResponse.json({
+        id: 'm-1',
+        userId: 'u-aiko',
+        communityId: params.communityId,
+        joinedAt: '2025-03-14T12:00:00.000Z',
+        // The server's order; the default Member role is never shown.
+        roles: [role('Moderator', 5), role('Member', 100, true), role('Admin', 1), role('Community Admin', 10, true)],
       });
     }),
     http.get(`${API}/presence/user/:id`, ({ params }) => HttpResponse.json({ userId: params.id, isOnline: true })),
@@ -73,7 +96,7 @@ function Where() {
   return <output data-testid="where">{useLocation().pathname}</output>;
 }
 
-function show(id: string) {
+function show(id: string, at = '/community/c-1/channel/ch-1') {
   return renderWithProviders(
     <FileCacheProvider>
     <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
@@ -84,7 +107,7 @@ function show(id: string) {
       <ToastRegion />
     </KitProvider>
     </FileCacheProvider>,
-    { routerProps: { initialEntries: ['/community/c-1/channel/ch-1'] } },
+    { routerProps: { initialEntries: [at] } },
   );
 }
 
@@ -138,6 +161,34 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
     await broken.user.click(screen.getByRole('button', { name: 'open u-broken' }));
     expect(await within(sheet()).findByText("Couldn't load this profile.")).toBeInTheDocument();
     expect(within(sheet()).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('in a community, shows when they joined and every role but the default one, highest first', async () => {
+    const { user } = show('u-aiko');
+    await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    const roles = await within(sheet()).findByRole('list', { name: 'Roles' });
+    expect(within(roles).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Admin', 'Moderator', 'Community Admin']);
+    expect(within(sheet()).getByRole('heading', { name: 'Roles' })).toBeInTheDocument();
+    expect(within(sheet()).getByRole('heading', { name: 'Member since' })).toBeInTheDocument();
+    expect(within(sheet()).getByText(new Date('2025-03-14T12:00:00.000Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))).toBeInTheDocument();
+    expect(membershipReads).toEqual(['c-1/u-aiko']);
+  });
+
+  it('outside a community, and for someone who is not a member, there are no roles and no Member since', async () => {
+    const dm = show('u-aiko', '/direct-messages/dm-1');
+    await dm.user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    await within(sheet()).findByRole('heading', { name: 'Aiko' });
+    expect(within(sheet()).queryByRole('heading', { name: 'Roles' })).toBeNull();
+    expect(within(sheet()).queryByRole('heading', { name: 'Member since' })).toBeNull();
+    expect(membershipReads).toEqual([]);
+    dm.unmount();
+
+    const stranger = show('u-other');
+    await stranger.user.click(screen.getByRole('button', { name: 'open u-other' }));
+    await within(sheet()).findByRole('heading', { name: 'Aiko' });
+    await waitFor(() => expect(membershipReads).toEqual(['c-1/u-other']));
+    expect(within(sheet()).queryByRole('heading', { name: 'Roles' })).toBeNull();
+    expect(within(sheet()).queryByRole('heading', { name: 'Member since' })).toBeNull();
   });
 
   it('Close closes it', async () => {
