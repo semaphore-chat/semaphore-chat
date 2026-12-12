@@ -130,6 +130,30 @@ class ShareCopierTest {
     }
 
     @Test
+    fun anOpenThatNeverReturnsIsGivenUpOnAndWhatItOpensLaterIsClosed() = runBlocking {
+        val late = CountDownLatch(1)
+        var closed = false
+        val stream = object : InputStream() {
+            override fun read(): Int = -1
+            override fun close() {
+                closed = true
+                late.countDown()
+            }
+        }
+        val hanging = ShareSource("hangs", null, "text/plain") {
+            blocked.await(60, TimeUnit.SECONDS)
+            stream
+        }
+        val result = withTimeout(10_000) { copier(stallMs = 200).copy(listOf(hanging, bytes(3, "next"))) }
+        assertEquals(listOf("hangs" to ShareFailure.Stalled), result.failures)
+        assertEquals(listOf("next"), result.files.map { it.name })
+        // The provider answers at last: its stream is closed, not leaked.
+        blocked.countDown()
+        assertTrue(late.await(10, TimeUnit.SECONDS))
+        assertTrue(closed)
+    }
+
+    @Test
     fun aProviderThatThrowsIsUnreadable() = runBlocking {
         val throwing = ShareSource("gone", null, "text/plain") { throw SecurityException("grant revoked") }
         val none = ShareSource("none", null, "text/plain") { null }

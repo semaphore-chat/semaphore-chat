@@ -62,8 +62,9 @@ class ShareCopyResult(val files: List<SharedFile>, val failures: List<Pair<Strin
  * Copies a share's files into [dir], one at a time, so they outlive the sending app's grant: each
  * at most [perFileLimit] bytes, all of them at most [totalLimit], never leaving the phone with less
  * than [SHARE_FREE_MARGIN_BYTES] free ([freeBytes]), and a stream that delivers nothing for
- * [stallMs] is given up on. A blocked read can't be interrupted: its stream is closed and the read
- * left behind on [readers], so a hostile app's endless or frozen stream never holds the share.
+ * [stallMs] is given up on, as is an open that takes that long. A blocked call can't be
+ * interrupted: its stream is closed and the call left behind on [readers]. A stream that trickles
+ * is stopped by the share's overall deadline ([ShareStore]).
  */
 class ShareCopier(
     private val dir: File,
@@ -117,13 +118,27 @@ class ShareCopier(
         if (expected > room) return Outcome.Failed(ShareFailure.TotalTooLarge)
         if (freeBytes(dir) - expected < SHARE_FREE_MARGIN_BYTES) return Outcome.Failed(ShareFailure.NoSpace)
         val lastProgress = AtomicLong(now())
-        val input = try {
-            source.open() ?: return Outcome.Failed(ShareFailure.Unreadable)
+        // Opening is a call into the sending app, which may never return: under the same watchdog.
+        val opening: Deferred<InputStream?> = readers.async {
+            try {
+                source.open()
+            } catch (_: Exception) {
+                // IOException, SecurityException (the grant is gone), anything a provider throws.
+                null
+            }
+        }
+        val opened = try {
+            awaitOrStall(opening, lastProgress)
         } catch (cancelled: CancellationException) {
+            leave(opening)
             throw cancelled
-        } catch (_: Exception) {
-            // IOException, SecurityException (the grant is gone), anything a provider throws.
-            return Outcome.Failed(ShareFailure.Unreadable)
+        }
+        val input = when (opened) {
+            is Waited.Done -> opened.value ?: return Outcome.Failed(ShareFailure.Unreadable)
+            Waited.Stalled -> {
+                leave(opening)
+                return Outcome.Failed(ShareFailure.Stalled)
+            }
         }
         val limit = minOf(perFileLimit, room)
         val read: Deferred<Outcome> = readers.async { copyStream(input, target, limit, lastProgress) }
@@ -139,6 +154,28 @@ class ShareCopier(
         } catch (cancelled: CancellationException) {
             abandon(read, input, target)
             throw cancelled
+        }
+    }
+
+    private sealed interface Waited<out T> {
+        class Done<T>(val value: T) : Waited<T>
+        data object Stalled : Waited<Nothing>
+    }
+
+    /** [work]'s answer, or [Waited.Stalled] once it has taken longer than [stallMs] (still running then). */
+    private suspend fun <T> awaitOrStall(work: Deferred<T>, started: AtomicLong): Waited<T> {
+        while (true) {
+            if (work.isCompleted) return Waited.Done(work.await())
+            if (now() - started.get() > stallMs) return Waited.Stalled
+            delay(pollMs)
+        }
+    }
+
+    /** An open left behind (it can't be interrupted): whatever it opens, now or later, is closed. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun leave(opening: Deferred<InputStream?>) {
+        opening.invokeOnCompletion { failure ->
+            if (failure == null) runCatching { opening.getCompleted()?.close() }
         }
     }
 

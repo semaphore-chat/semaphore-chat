@@ -67,13 +67,16 @@ fun ShareHost(model: AppModel, shares: ShareStore, route: Route, maxFileBytes: (
         val readLimit = androidAttachmentLimit(limit)
         model.openShared(target, taken.text, taken.files.map { it.picked(readLimit) }, limit, taken.problem)
     }
-    // Direct share: straight to the conversation once the files are in, when this account has it.
-    LaunchedEffect(share.id, share.copying, inbox.dms, communities) {
+    val dms = (inbox.dms as? Load.Ready)?.value
+    // Every list a shortcut's conversation can be in has loaded (on a cold start they come after the share).
+    val listsReady = dms != null && communities is Load.Ready && communityList.all { channels[it.id] != null }
+    // Direct share: straight to the conversation once the files are in and the lists have loaded,
+    // when this account has it; else the picker stays.
+    LaunchedEffect(share.id, share.copying, listsReady) {
         val shortcut = share.shortcutId ?: return@LaunchedEffect
-        if (share.copying) return@LaunchedEffect
+        if (share.copying || !listsReady) return@LaunchedEffect
         model.shareTargetOf(shortcut)?.let(deliver)
     }
-    val dms = (inbox.dms as? Load.Ready)?.value
     val sections = shareSections(query, dms.orEmpty(), communityList, channels, recent)
     val sheet = ShareSheetModel(
         summary = ShareText.summary(share.text, share.names),

@@ -61,23 +61,17 @@ private fun readShareOrThrow(intent: Intent, ownPackage: String, providerOwner: 
     if (uris.isEmpty()) {
         intent.clipData?.let { clip -> (0 until clip.itemCount).mapNotNullTo(uris) { clip.getItemAt(it)?.uri } }
     }
-    val accepted = uris.filter { shareableUri(it, ownPackage, providerOwner) }
-    val refused = uris.size - accepted.size
     val text = sharedText(
         intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
         intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
     )
     val shortcut = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.takeIf { it.length in 1..SHORTCUT_ID_MAX }
-    val tooMany = accepted.size > ComposerCaps.MAX_FILES
+    // Too many is refused whole before any is looked up (one package-manager call each otherwise).
+    if (uris.size > ComposerCaps.MAX_FILES) return ShareRequest(text, emptyList(), intent.type, shortcut, tooMany = true)
+    val accepted = uris.filter { shareableUri(it, ownPackage, providerOwner) }
+    val refused = uris.size - accepted.size
     if (text == null && accepted.isEmpty() && refused == 0) return null
-    return ShareRequest(
-        text = text,
-        streams = if (tooMany) emptyList() else accepted,
-        typeHint = intent.type,
-        shortcutId = shortcut,
-        tooMany = tooMany,
-        refused = refused,
-    )
+    return ShareRequest(text = text, streams = accepted, typeHint = intent.type, shortcutId = shortcut, refused = refused)
 }
 
 private const val SHORTCUT_ID_MAX = 200
@@ -89,6 +83,9 @@ private const val SHORTCUT_ID_MAX = 200
 fun shareableUri(uri: Uri, ownPackage: String, providerOwner: (String) -> String?): Boolean {
     if (uri.scheme?.lowercase() != ContentResolver.SCHEME_CONTENT) return false
     val authority = uri.authority?.takeIf { it.isNotBlank() } ?: return false
+    // `content://0@<authority>/…`: the resolver drops the user id and reaches that provider, but
+    // the package manager doesn't know the name with it. No sender needs one: refused.
+    if ('@' in authority) return false
     // Ours by name even if the package manager can't say (an authority list is `a;b`).
     if (authority.split(';').any { it == "$ownPackage.files" || it.startsWith("$ownPackage.") || it == ownPackage }) return false
     return providerOwner(authority) != ownPackage

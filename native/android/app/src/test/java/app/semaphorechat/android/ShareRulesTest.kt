@@ -16,8 +16,10 @@ import app.semaphorechat.android.screens.ShareRowLook
 import app.semaphorechat.android.screens.ShareTarget
 import app.semaphorechat.android.screens.ShareText
 import app.semaphorechat.android.screens.TextChannelItem
+import java.io.File
 import java.nio.file.Files
 import java.util.Locale
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -197,14 +199,29 @@ class ShareRulesTest {
 
     @Test
     fun theSavedCaptureReadsBackOrNot() {
-        val (kind, file, started) = parsePending("Video|/x/y.mp4|42")!!
-        assertEquals(CaptureKind.Video, kind)
-        assertEquals("/x/y.mp4", file.path)
-        assertEquals(42L, started)
+        val saved = PendingCapture(CaptureKind.Video, File("/x/y.mp4"), 42, "Channel(id=c|1)")
+        assertEquals(saved, parsePending(saved.saved()))
         assertNull(parsePending(null))
-        assertNull(parsePending("Audio|/x|1"))
-        assertNull(parsePending("Photo|/x"))
-        assertNull(parsePending("Photo|/x|soon"))
+        assertNull(parsePending("Audio|/x|1|c"))
+        assertNull(parsePending("Photo|/x|1"))
+        assertNull("an older build's capture, with no conversation, is dropped", parsePending("Video|/x/y.mp4|42"))
+        assertNull(parsePending("Photo|/x|soon|c"))
+    }
+
+    @Test
+    fun aCaptureLandsOnlyInTheConversationItWasTakenFor() {
+        val dir = Files.createTempDirectory("capture").toFile()
+        fun taken(conversation: String) = File(dir, "${UUID.randomUUID()}.jpg").apply { writeBytes(byteArrayOf(1, 2)) }
+            .let { PendingCapture(CaptureKind.Photo, it, 7, conversation) }
+        val here = taken("dm:a")
+        assertNotNull(landCapture(here, success = true, here = "dm:a"))
+        // The screens came back on another conversation (the same saved state): dropped and deleted.
+        val elsewhere = taken("dm:a")
+        assertNull(landCapture(elsewhere, success = true, here = "dm:b"))
+        assertFalse(elsewhere.file.exists())
+        val cancelled = taken("dm:a")
+        assertNull(landCapture(cancelled, success = false, here = "dm:a"))
+        assertFalse(cancelled.file.exists())
     }
 
     private fun <T> assertNotNullAndGet(value: T?): T {

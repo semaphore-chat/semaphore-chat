@@ -72,13 +72,15 @@ class CameraActions(val takePhoto: (() -> Unit)?, val recordVideo: (() -> Unit)?
  * Take a photo or record a video with the phone's camera app, for [onCaptured]. The app declares
  * `CAMERA` (for calls), so Android refuses the capture intents until it is granted: it is asked
  * for first, as the call's camera button asks, and a permanent refusal opens the app's settings.
- * The file the camera writes is kept across a process death (rememberSaveable), so its result
- * still lands.
+ * The capture is tied to [conversation] (a stable key): kept across the activity being recreated
+ * (rememberSaveable), its result lands in that conversation and never in another one. After a
+ * process death the app's screens start over and the capture is dropped: [ShareStore.get]
+ * deletes it.
  */
 @Composable
-fun rememberCamera(readLimit: () -> Long, onCaptured: (SharedFile) -> Unit): CameraActions {
+fun rememberCamera(conversation: String, readLimit: () -> Long, onCaptured: (SharedFile) -> Unit): CameraActions {
     val context = LocalContext.current
-    // What is being captured, as "<kind>|<path>|<started>": saved, the camera app may outlive us.
+    // What is being captured, as "<kind>|<path>|<started>|<conversation>": saved, the camera app may outlive us.
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val available = remember(context) {
         CaptureKind.entries.associateWith { kind ->
@@ -86,10 +88,10 @@ fun rememberCamera(readLimit: () -> Long, onCaptured: (SharedFile) -> Unit): Cam
         }
     }
     fun finish(success: Boolean) {
-        val (kind, file, started) = parsePending(pending) ?: return
+        val saved = parsePending(pending) ?: return
         pending = null
-        capturedFile(success, file, kind, started)?.let(onCaptured)
-            ?: Log.i(TAG, "capture not attached: ${if (success) "empty" else "cancelled"}")
+        landCapture(saved, success, conversation)?.let(onCaptured)
+            ?: Log.i(TAG, "capture not attached: ${if (saved.conversation != conversation) "another conversation" else if (success) "empty" else "cancelled"}")
     }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { finish(it) }
     val video = rememberLauncherForActivityResult(CaptureVideoCapped(readLimit)) { finish(it) }
@@ -100,7 +102,7 @@ fun rememberCamera(readLimit: () -> Long, onCaptured: (SharedFile) -> Unit): Cam
         ShareCopier.sweepOlderThan(dir, CAPTURE_MAX_AGE_MS)
         val file = File(dir, "${UUID.randomUUID()}.${kind.extension}")
         val uri = FileProvider.getUriForFile(context, fileAuthority(context), file)
-        pending = "${kind.name}|${file.absolutePath}|${System.currentTimeMillis()}"
+        pending = PendingCapture(kind, file, System.currentTimeMillis(), conversation).saved()
         try {
             when (kind) {
                 CaptureKind.Photo -> photo.launch(uri)
@@ -144,12 +146,24 @@ fun rememberCamera(readLimit: () -> Long, onCaptured: (SharedFile) -> Unit): Cam
     )
 }
 
-/** The saved capture: its kind, its file (only ever under the capture folder) and when it began. */
-internal fun parsePending(saved: String?): Triple<CaptureKind, File, Long>? {
-    val parts = saved?.split('|')?.takeIf { it.size == 3 } ?: return null
+/** A capture under way: its kind, its file (only ever under the capture folder), when it began and the conversation it is for. */
+internal data class PendingCapture(val kind: CaptureKind, val file: File, val startedMs: Long, val conversation: String) {
+    fun saved(): String = "${kind.name}|${file.absolutePath}|$startedMs|$conversation"
+}
+
+/**
+ * A capture's result in [here], the conversation now showing: the file when it was taken for
+ * [here] and written; otherwise it is deleted and nothing is attached (never to another conversation).
+ */
+internal fun landCapture(saved: PendingCapture, success: Boolean, here: String): SharedFile? =
+    capturedFile(success && saved.conversation == here, saved.file, saved.kind, saved.startedMs)
+
+/** The saved capture, or null when [saved] is none or malformed. The conversation is last: it may hold a `|`. */
+internal fun parsePending(saved: String?): PendingCapture? {
+    val parts = saved?.split('|', limit = 4)?.takeIf { it.size == 4 } ?: return null
     val kind = CaptureKind.entries.firstOrNull { it.name == parts[0] } ?: return null
     val started = parts[2].toLongOrNull() ?: return null
-    return Triple(kind, File(parts[1]), started)
+    return PendingCapture(kind, File(parts[1]), started, parts[3])
 }
 
 private const val TAG = "SemaphoreCamera"

@@ -8,12 +8,15 @@
 package app.semaphorechat.android
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 
 /**
  * The share sheet's target (#1178): `SEND` and `SEND_MULTIPLE` from other apps land here, and
@@ -28,21 +31,41 @@ class ShareActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Recreated (it never is: it finishes at once) or replayed from recents: nothing new.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            val request = readShare(intent, packageName, ::providerOwner)
+            val request = readShare(intent, packageName, ::providerOwner)?.let { keepReadable(it, ::canRead) }
             if (request == null) {
                 Log.w(TAG, "share refused: nothing usable")
             } else {
-                startActivity(forward(this, request))
+                try {
+                    startActivity(forward(this, request))
+                } catch (_: SecurityException) {
+                    // A grant the system still won't pass on: the share is dropped, the app stays up.
+                    Log.w(TAG, "share refused: no grant to pass on")
+                } catch (_: ActivityNotFoundException) {
+                    Log.w(TAG, "share refused: no app screen")
+                }
             }
         }
         finish()
     }
+
+    /**
+     * Whether this app may read [uri] now (a grant from the sender, or a provider open to all).
+     * Passing on a grant it doesn't hold makes [startActivity] throw, so those are refused.
+     */
+    private fun canRead(uri: Uri): Boolean = runCatching {
+        uriAccessForTests?.invoke(uri)
+            ?: (checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+    }.getOrDefault(false)
 
     private fun providerOwner(authority: String): String? =
         runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
 
     companion object {
         private const val TAG = "SemaphoreShare"
+
+        /** Robolectric grants every URI: a test says which this app may read. Null in the app. */
+        @VisibleForTesting
+        internal var uriAccessForTests: ((Uri) -> Boolean)? = null
 
         /**
          * [MainActivity]'s intent for [request]: the checked text and files, the files' URIs in the
@@ -72,6 +95,18 @@ class ShareActivity : Activity() {
         const val EXTRA_TOO_MANY = "app.semaphorechat.android.extra.TOO_MANY"
         const val EXTRA_REFUSED = "app.semaphorechat.android.extra.REFUSED"
     }
+}
+
+/**
+ * [request] with only the files this app can read ([canRead]); the others are counted as refused,
+ * so the picker says so. Null when nothing is left to show.
+ */
+fun keepReadable(request: ShareRequest, canRead: (Uri) -> Boolean): ShareRequest? {
+    val readable = request.streams.filter(canRead)
+    val unreadable = request.streams.size - readable.size
+    if (unreadable == 0) return request
+    if (request.text == null && readable.isEmpty() && !request.tooMany && request.refused + unreadable == 0) return null
+    return request.copy(streams = readable, refused = request.refused + unreadable)
 }
 
 /**

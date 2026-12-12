@@ -98,6 +98,9 @@ class ShareRobolectricTest {
         assertTrue(only.streams.isEmpty())
         assertEquals(1, only.refused)
         assertFalse(shareableUri(Uri.parse("content:///no-authority"), own, owner))
+        // A user id before the authority reaches the provider after it; the name with it is no one's.
+        assertFalse(shareableUri(Uri.parse("content://0@$own.files/open/x/a.pdf"), own) { null })
+        assertFalse(shareableUri(Uri.parse("content://10@com.example.docs/doc/2"), own, owner))
         assertFalse(shareableUri(Uri.parse("http://example.com/x"), own, owner))
     }
 
@@ -110,6 +113,44 @@ class ShareRobolectricTest {
         val ten = readShare(sendMultiple(many.take(ComposerCaps.MAX_FILES)), own, owner)!!
         assertFalse(ten.tooMany)
         assertEquals(ComposerCaps.MAX_FILES, ten.streams.size)
+    }
+
+    @Test
+    fun aHugeListIsRefusedBeforeAnyIsLookedUp() {
+        var lookups = 0
+        val many = (0 until 5_000).map { Uri.parse("content://com.example.docs/doc/$it") }
+        val request = readShare(sendMultiple(many).putExtra(Intent.EXTRA_TEXT, "kept"), own) { lookups++; owners[it] }!!
+        assertTrue(request.tooMany)
+        assertTrue(request.streams.isEmpty())
+        assertEquals("kept", request.text)
+        assertEquals(0, lookups)
+    }
+
+    @Test
+    fun filesThisAppCannotReadAreCountedAsRefused() {
+        val request = ShareRequest("t", listOf(photo, doc), "image/*", null, refused = 1)
+        val kept = keepReadable(request) { it == photo }!!
+        assertEquals(listOf(photo), kept.streams)
+        assertEquals(2, kept.refused)
+        assertEquals(request, keepReadable(request) { true })
+    }
+
+    @Test
+    fun aShareOfAFileTheSenderNeverGrantedDoesNotCrashTheApp() {
+        // A provider of the sender's that grants us nothing: forwarding a grant for it would throw.
+        val ungranted = Uri.parse("content://com.example.private/secret/1")
+        ShareActivity.uriAccessForTests = { it != ungranted }
+        val controller = try {
+            Robolectric.buildActivity(ShareActivity::class.java, send(stream = ungranted)).create()
+        } finally {
+            ShareActivity.uriAccessForTests = null
+        }
+        assertTrue(controller.get().isFinishing)
+        val next = shadowOf(app).nextStartedActivity
+        val forwarded = readForwardedShare(next, own) { null }!!
+        assertTrue(forwarded.streams.isEmpty())
+        assertEquals(1, forwarded.refused)
+        assertFalse(next.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
     }
 
     @Test
@@ -177,12 +218,63 @@ class ShareRobolectricTest {
         assertNull(readForwardedShare(send("hi", type = "text/plain"), own, owner))
     }
 
-    private fun store(dir: File, sources: Map<Uri, ShareSource>) = ShareStore(
+    private fun store(
+        dir: File,
+        sources: Map<Uri, ShareSource>,
+        resolveTimeoutMs: Long = SHARE_STALL_MS,
+        deadlineMs: Long = SHARE_DEADLINE_MS,
+        resolve: (Uri) -> ShareSource = { sources[it] ?: throw SecurityException("no grant") },
+    ) = ShareStore(
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
         dir,
-        resolve = { uri, _ -> sources[uri] ?: throw SecurityException("no grant") },
-        copierFor = { limit, into -> ShareCopier(into, limit, logFailure = {}) },
+        resolve = { uri, _ -> resolve(uri) },
+        copierFor = { limit, into -> ShareCopier(into, limit, pollMs = 10, logFailure = {}) },
+        resolveTimeoutMs = resolveTimeoutMs,
+        deadlineMs = deadlineMs,
     )
+
+    @Test
+    fun aQueryThatNeverAnswersIsGivenUpOn() {
+        val dir = File(Files.createTempDirectory("share").toFile(), "share")
+        val release = java.util.concurrent.CountDownLatch(1)
+        val ok = ShareSource("a.jpg", 1, "image/jpeg") { ByteArrayInputStream(byteArrayOf(1)) }
+        val shares = store(dir, emptyMap(), resolveTimeoutMs = 200) { uri ->
+            if (uri == doc) release.await(60, java.util.concurrent.TimeUnit.SECONDS)
+            ok
+        }
+        try {
+            shares.receive(ShareRequest(null, listOf(photo, doc), null, null), 1_000)
+            until("the copy") { shares.pending.value?.copying == false }
+            val pending = shares.pending.value!!
+            assertEquals(listOf("a.jpg"), pending.files.map { it.name })
+            assertEquals("Couldn't read \"file\"", pending.problem)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun aShareThatTricklesPastTheDeadlineEndsWithNothingAttached() {
+        val dir = File(Files.createTempDirectory("share").toFile(), "share")
+        // A byte every 50 ms: never a stall, never an end.
+        val trickle = ShareSource("slow.bin", null, "application/octet-stream") {
+            object : java.io.InputStream() {
+                override fun read(): Int = throw UnsupportedOperationException()
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    Thread.sleep(50)
+                    return 1
+                }
+            }
+        }
+        val shares = store(dir, mapOf(photo to trickle), deadlineMs = 500)
+        shares.receive(ShareRequest("caption", listOf(photo), null, null), 1_000_000)
+        until("the deadline") { shares.pending.value?.copying == false }
+        val pending = shares.pending.value!!
+        assertTrue(pending.files.isEmpty())
+        assertEquals(SHARE_TIMED_OUT, pending.problem)
+        assertEquals("caption", pending.text)
+        assertTrue("no copy is left", dir.walk().none { it.isFile })
+    }
 
     private fun until(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + 10_000_000_000

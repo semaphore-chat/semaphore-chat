@@ -11,6 +11,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import android.webkit.MimeTypeMap
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
@@ -25,7 +26,6 @@ import app.semaphorechat.android.screens.fileSizeText
 import app.semaphorechat.android.kit.chat.displayName
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,7 +33,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A share waiting for its conversation: the [text], the files' [names] (for the summary), how
@@ -66,6 +68,13 @@ class ShareStore(
     /** One URI's name, size, type and stream (the content resolver's, or a test's). */
     private val resolve: (Uri, String?) -> ShareSource,
     private val copierFor: (perFileLimit: Long, dir: File) -> ShareCopier = { limit, into -> ShareCopier(into, limit) },
+    /** Camera captures (cache/capture): swept with the share's copies when the session ends. */
+    private val captureDir: File? = null,
+    /** A provider's query that takes longer is given up on (it can't be interrupted: left behind). */
+    private val resolveTimeoutMs: Long = SHARE_STALL_MS,
+    /** The whole share, queries and copies: a provider that trickles never holds it longer. */
+    private val deadlineMs: Long = SHARE_DEADLINE_MS,
+    private val readers: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val state = MutableStateFlow<PendingShare?>(null)
     private val ids = AtomicLong()
@@ -103,28 +112,28 @@ class ShareStore(
         discard(state.getAndSet(first))
         if (request.streams.isEmpty()) return
         val started = scope.launch(Dispatchers.IO) {
-            val sources = request.streams.map { uri ->
-                try {
-                    resolve(uri, request.typeHint)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // The provider refused even the query: its file is named "file" in the problem.
-                    ShareSource("file", null, "application/octet-stream") { null }
+            val finished = withTimeoutOrNull(deadlineMs) {
+                val sources = request.streams.map { uri -> resolveOrNamed(uri, request.typeHint) }
+                state.update { if (it?.id == id) it.copy(names = sources.map(ShareSource::name)) else it }
+                val result = copierFor(perFileLimit, folder).copy(sources) { done ->
+                    state.update { if (it?.id == id) it.copy(copied = done) else it }
                 }
+                sources to result
             }
-            state.update { if (it?.id == id) it.copy(names = sources.map(ShareSource::name)) else it }
-            val result = copierFor(perFileLimit, folder).copy(sources) { done ->
-                state.update { if (it?.id == id) it.copy(copied = done) else it }
-            }
-            val problem = problems.firstOrNull() ?: failureText(result.failures, perFileLimit)
+            val sources = finished?.first.orEmpty()
+            // Out of time: the copier deleted what it had copied; nothing is attached.
+            val result = finished?.second ?: ShareCopyResult(emptyList(), emptyList())
+            if (finished == null) Log.w(TAG, "share not taken: ${ShareFailure.Stalled}")
+            val problem = problems.firstOrNull()
+                ?: (if (finished == null) SHARE_TIMED_OUT else null)
+                ?: failureText(result.failures, perFileLimit)
             var stale = false
             state.update {
                 if (it?.id != id) {
                     stale = true
                     it
                 } else {
-                    it.copy(copying = false, copied = sources.size, files = result.files, problem = problem)
+                    it.copy(copying = false, copied = maxOf(sources.size, it.copied), files = result.files, problem = problem)
                 }
             }
             // Replaced or cancelled while it copied: its copies are no one's.
@@ -143,6 +152,16 @@ class ShareStore(
         return if (state.compareAndSet(current, null)) current else null
     }
 
+    /**
+     * [uri]'s name, size, type and stream, or a "file" that can't be read when the provider refuses
+     * the query or doesn't answer within [resolveTimeoutMs] (that call is left behind on [readers]).
+     */
+    private suspend fun resolveOrNamed(uri: Uri, typeHint: String?): ShareSource {
+        val unreadable = ShareSource("file", null, "application/octet-stream") { null }
+        val query = readers.async { runCatching { resolve(uri, typeHint) }.getOrNull() }
+        return withTimeoutOrNull(resolveTimeoutMs) { query.await() } ?: unreadable
+    }
+
     /** The picker was closed: the share and its copies go. */
     fun cancel() {
         synchronized(this) { job.also { job = null } }?.cancel()
@@ -153,6 +172,7 @@ class ShareStore(
     fun dropAll() {
         cancel()
         ShareCopier.sweep(dir)
+        captureDir?.let(ShareCopier::sweep)
     }
 
     private fun discard(share: PendingShare?) {
@@ -171,12 +191,20 @@ class ShareStore(
     companion object {
         private val store = AtomicReferenceHolder()
 
-        /** The process's store, its cache folder wiped the first time (what's there is an older process's). */
+        private const val TAG = "SemaphoreShare"
+
+        /**
+         * The process's store, its cache folders wiped the first time: what's there is an older
+         * process's, a share's copies and a capture whose result can't come back to its
+         * conversation (the screens it was taken from are gone).
+         */
         fun get(context: Context): ShareStore = store.get {
             val app = context.applicationContext
             val dir = File(app.cacheDir, "share")
+            val captures = captureDir(app)
             ShareCopier.sweep(dir)
-            ShareStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), dir, contentSource(app.contentResolver))
+            ShareCopier.sweep(captures)
+            ShareStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), dir, contentSource(app.contentResolver), captureDir = captures)
         }
     }
 }
@@ -187,6 +215,12 @@ private class AtomicReferenceHolder {
     @Synchronized
     fun get(create: () -> ShareStore): ShareStore = value ?: create().also { value = it }
 }
+
+/** The whole share (queries and copies) is given up on after this long. */
+const val SHARE_DEADLINE_MS = 10L * 60 * 1000
+
+/** What the picker says when the share ran out of time. */
+const val SHARE_TIMED_OUT = "Couldn't read the shared files in time"
 
 /** "1 file couldn't be shared from there" and the like: files refused for their address. */
 fun refusedText(count: Int): String = if (count == 1) "1 file can't be shared from there" else "$count files can't be shared from there"

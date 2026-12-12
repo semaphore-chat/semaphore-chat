@@ -276,11 +276,14 @@ class AppModel(
                 // No session came back: a tap from before it (a notification of the session that
                 // ended) is not for the next one, and the sign-in screen is not a place to keep it.
                 RestoreOutcome.NoSession -> {
+                    recents.clear()
                     onRestoredSignedOut()
                     dropPendingLink()
                     toConnect(server, notice = null)
                 }
                 RestoreOutcome.Refused -> {
+                    // A session revoked while the app wasn't running: its recent conversations go too.
+                    recents.clear()
                     onRestoredSignedOut()
                     dropPendingLink()
                     refused(server)

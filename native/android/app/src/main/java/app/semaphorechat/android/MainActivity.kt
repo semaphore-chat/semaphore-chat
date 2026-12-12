@@ -1128,7 +1128,7 @@ private fun ConversationChat(
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     // Take a photo or record a video with the camera app (#1178): into the tray like a pick.
-    val camera = rememberCamera(readLimit = { attachmentReadLimit(session.host.core()) }) { captured ->
+    val camera = rememberCamera(composer.conversation.toString(), readLimit = { attachmentReadLimit(session.host.core()) }) { captured ->
         val serverLimit = uploadLimitNow(session.host.core())
         composer.attach(listOf(captured.picked(minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES))), serverLimit)
     }

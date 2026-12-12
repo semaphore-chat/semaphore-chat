@@ -280,6 +280,9 @@ object SemaphoreHost {
 
     private suspend fun create(app: Context): Session {
         NativeLib.init(app)
+        // Before any screen: an earlier process's share copies and camera captures are swept (a
+        // capture's conversation is gone with that process, so its result is dropped, not misplaced).
+        ShareStore.get(app)
         // noBackupFilesDir: neither the remembered server nor the sealed secrets go into backups.
         val base = app.noBackupFilesDir
         val events = EventPipe()
@@ -400,7 +403,7 @@ object SemaphoreHost {
             onSignedOut = {
                 PushController.sessionEnded(app)
                 notifications.sessionEnded()
-                // A share waiting for its conversation, and every shared copy, was this account's.
+                // A share waiting for its conversation, every shared copy and camera capture, was this account's.
                 ShareStore.get(app).dropAll()
             },
             onRestoredSignedOut = notifications::sessionEnded,
