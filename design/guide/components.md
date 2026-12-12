@@ -22,7 +22,7 @@ LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
-ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
+UnreadBar (Android kit only so far), ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
 The Android app's Compose kit (`native/android/kit`) has the pieces its first
 screens need, with the same names and options in Compose's style (enums for
@@ -30,7 +30,9 @@ the variants, lambdas for the handlers, slots for `leading` and `trailing`):
 Text, Button, Icon, IconButton, TextField, ListRow, Avatar (with the
 `readableBackground` ink and the speaking ring), AvatarStack, Badge, Pill,
 Skeleton, Spinner, Alert, Island, Card, Sheet (a bottom sheet that takes the
-system Back while open), ProfileCover and Dock, DockDivider and DockItem. They take the touch values in [Tokens and colour](tokens-and-colour.md)
+system Back while open), ProfileCover and Dock, DockDivider and DockItem, and in
+`kit/chat` the chat pieces its conversation screens use (MessageRow,
+ListSeparator, JumpToLatest, UnreadBar, TypingLine and the rest). They take the touch values in [Tokens and colour](tokens-and-colour.md)
 ("Touch density"). Their stories are in
 `native/android/kit/src/test/.../stories/KitStories.kt` (ids `kit-text`,
 `kit-button`, `kit-icon-button`, `kit-text-field`, `kit-list-row`,
@@ -1296,7 +1298,7 @@ Stories: `kit-call-stack--bounded`, `kit-call-stack--bounded-light`,
 ## Chat pieces
 
 The pieces a conversation is built from: MessageRow, MessageText,
-ListSeparator, ReactionChip, Composer and JumpToLatest. They hold no chat logic:
+ListSeparator, ReactionChip, Composer, JumpToLatest and UnreadBar. They hold no chat logic:
 the screen brings the data, the message list's scrolling and roving focus,
 drafts, mentions and sending.
 
@@ -1658,6 +1660,37 @@ messages".
 
 Stories: `kit-jump-to-latest--states`, `kit-jump-to-latest--states-light`,
 `kit-jump-to-latest--states-tinted`.
+
+### UnreadBar
+
+The bar across the top of a message list that says how much is new since the
+reader last read it.
+
+**Use it when** a conversation opened with unread messages and the first of
+them is above the screen (Discord's "new messages since" bar).
+
+**Do not use it when** the reader has scrolled away from the newest message.
+Use JumpToLatest.
+
+The list places it across its top edge, a small gap in from the sides, over the
+rows. It is one line on the accent fill in the ink that reads on the accent,
+with a `sm` Soft Button "Mark as read" at the end. A long label is cut with an
+ellipsis. A tap anywhere else on it goes to the first unread message: its name
+is the label, and its action "Jump to the first unread message". It shows while
+the unread divider (ListSeparator `unread`) is above the screen or not loaded,
+until the reader has been at the newest message or marks the conversation
+read: reading on below the divider, it takes them back to it. The label is "1 new message since 3:42 PM", "12
+new messages since Yesterday", or "40 new messages" when the first unread
+message is not loaded, with the time as a list writes it.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|How many are new, and since when.|
+|`onJump`|function|none (required)|Go to the first unread message.|
+|`onMarkRead`|function|none (required)|Mark the conversation read to its newest message; the divider goes.|
+
+Stories: `kit-unread-bar` (Android: dark, light and tinted, short and long
+labels). Android kit only so far: the web and GPUI kits are #1238.
 
 ### PanelPane
 

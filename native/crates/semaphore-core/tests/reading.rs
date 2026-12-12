@@ -1245,3 +1245,78 @@ async fn mark_conversation_read_answering_after_sign_out_marks_nothing() {
     assert!(!result.unwrap(), "an answer for an ended session");
     assert!(read_marks(&rig).is_empty(), "no read mark was sent");
 }
+
+// --- Opening where the unread start ---
+
+#[tokio::test]
+async fn many_unread_open_around_the_message_last_read() {
+    let mut rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-10", 49, 0);
+    rig = rig.signed_in().await;
+    rig.backend.set_messages(history("m", 60));
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    rig.sync();
+    let marker = rig.core.unread_marker(channel()).expect("a divider");
+    assert_eq!(marker.after_message_id, "m-10");
+    assert!(marker.after_seq.is_some(), "the divider's row is loaded");
+    assert!(
+        !rig.core.at_live_edge(channel()),
+        "the window stops short of the newest"
+    );
+}
+
+#[tokio::test]
+async fn few_unread_open_at_the_newest() {
+    let mut rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-55", 4, 0);
+    rig = rig.signed_in().await;
+    rig.backend.set_messages(history("m", 60));
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    rig.sync();
+    assert!(rig.core.at_live_edge(channel()));
+    let marker = rig.core.unread_marker(channel()).expect("a divider");
+    assert!(marker.after_seq.is_some());
+}
+
+#[tokio::test]
+async fn nothing_unread_or_no_counts_yet_open_at_the_newest() {
+    let mut rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-59", 0, 0);
+    rig = rig.signed_in().await;
+    rig.backend.set_messages(history("m", 60));
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    assert!(rig.core.at_live_edge(channel()));
+    assert_eq!(rig.core.unread_marker(channel()), None);
+
+    // Opened before the counts' fetch has run: the newest, and the divider comes later.
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("m-1", 50, 0);
+    rig.backend.set_messages(history("m", 60));
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    assert!(rig.core.at_live_edge(channel()));
+}
+
+#[tokio::test]
+async fn a_message_last_read_that_is_gone_opens_at_the_newest() {
+    let mut rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() = counts("deleted", 40, 0);
+    rig = rig.signed_in().await;
+    rig.backend.set_messages(history("m", 60));
+    rig.core.open_conversation_unread(channel()).await.unwrap();
+    rig.sync();
+    assert!(rig.core.at_live_edge(channel()));
+    assert!(!rig.rows.is_empty(), "the newest page loaded");
+    let marker = rig.core.unread_marker(channel()).expect("still a marker");
+    assert_eq!(marker.after_seq, None, "its row never loads");
+}
+
+#[tokio::test]
+async fn a_thread_opens_whole_with_no_divider() {
+    let rig = Rig::new().signed_in().await;
+    rig.core.open_conversation_unread(thread()).await.unwrap();
+    assert_eq!(rig.core.unread_marker(thread()), None);
+}

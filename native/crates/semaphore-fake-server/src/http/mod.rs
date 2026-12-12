@@ -550,6 +550,18 @@ async fn control(
         }
         // W9: a read receipt a test plants for another user (or for me on another device). A DM's
         // is announced to the group, as `markReadAndAnnounce` does; a channel's stays private.
+        "set_unread" => {
+            // How many of a channel's or DM's newest messages the signed-in user hasn't read (and
+            // how many mention them), as the next `unread-counts` read says.
+            let Some(context) = request.get("contextId").and_then(Value::as_str) else {
+                return invalid("contextId is required");
+            };
+            let count = |name: &str| request.get(name).and_then(Value::as_i64).unwrap_or(0);
+            lock(&inner.data).unread.insert(
+                context.to_owned(),
+                (count("unreadCount"), count("mentionCount")),
+            );
+        }
         "read_receipt" => {
             let field = |name: &str| request.get(name).and_then(Value::as_str);
             let Some(user) = field("userId") else {

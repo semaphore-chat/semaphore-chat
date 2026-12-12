@@ -27,6 +27,9 @@ import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.chat.DayDivider
+import app.semaphorechat.android.kit.chat.ListSeparator
+import app.semaphorechat.android.kit.chat.ListSeparatorVariant
+import app.semaphorechat.android.kit.chat.UnreadBar
 import app.semaphorechat.android.kit.chat.JumpToLatest
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.MessageQuote
@@ -315,6 +318,24 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             TypingLine("Priya and Sam are typing…")
             TypingLine("Priya and 4 others are typing…")
             TypingLine("")
+        }
+    },
+    Story("kit-list-separator") {
+        ChatPage {
+            ListSeparator("Today", ListSeparatorVariant.Day)
+            ListSeparator("New", ListSeparatorVariant.Unread)
+            ListSeparator("Friday, September 18, 2025 and a label far too long to fit on one phone line", ListSeparatorVariant.Day)
+            ListSeparator("New messages and a label far too long to fit on one phone line at all", ListSeparatorVariant.Unread)
+        }
+    },
+    Story("kit-unread-bar") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                UnreadBar("1 new message since 3:42 PM", onJump = {}, onMarkRead = {})
+                UnreadBar("128 new messages since Yesterday", onJump = {}, onMarkRead = {})
+                UnreadBar("40 new messages", onJump = {}, onMarkRead = {})
+                UnreadBar("12 new messages since Friday, September 18, 2025 at a very late hour", onJump = {}, onMarkRead = {})
+            }
         }
     },
     Story("kit-suggestions-pictures") {

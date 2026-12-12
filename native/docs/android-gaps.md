@@ -95,7 +95,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Typing: send and show | done | `app/Composer.kt:423`, `screens/ChatScreen.kt:354` | |
 | Messaging | Typing stops after 5 s idle | partial | `app/Composer.kt:423` | #1162 |
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
-| Messaging | Unread divider and jump to first unread | missing (FFI `unread_marker` unused) | — | #1173 |
+| Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
 | Messaging | DM "Seen by" | missing (FFI `seen_by`, `dm_peer_reads` unused) | — | #1173 |
 | Messaging | TalkBack announcement of new messages | missing | `screens/ChatScreen.kt:729` | #1193 |
 | Messaging | Message length limit and counter | missing (all clients) | — | #1167 |

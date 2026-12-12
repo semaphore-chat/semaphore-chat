@@ -202,6 +202,8 @@ class DmFlowJvmTest {
             until("the conversation's first page") { chat.state.value.face == ChatFace.Ready }
             chat.setShown(true)
             until("the live DM in the conversation") { chat.state.value.messages.lastOrNull()?.let(::words) == "Are you around later?" }
+            // The list placed and its newest row seen, as ChatScreen says once it has drawn it.
+            chat.markSeen()
             until("the conversation read") {
                 (store.inbox.state.value.dms as? Load.Ready)?.value?.first { it.id == kwame.id }?.unread == 0
             }
