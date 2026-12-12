@@ -149,7 +149,8 @@ pub fn parse_message_link(server_url: &str, link: &str) -> Option<MessageLink> {
 }
 
 /// [`parse_message_link`], plus the thread the link opens: the web's `thread=` (the thread's first
-/// message), checked as an id like the others. A malformed `thread=` refuses the whole link.
+/// message), checked as an id like the others. A malformed `thread=` is ignored, not the link:
+/// the link opens as it did before threads were read (desktop's taps included).
 pub(crate) fn parse_message_link_with_thread(
     server_url: &str,
     link: &str,
@@ -195,10 +196,7 @@ pub(crate) fn parse_message_link_with_thread(
         ),
         _ => return None,
     };
-    let thread_parent_id = match query_value(query, "thread") {
-        Some(value) => Some(id(value)?),
-        None => None,
-    };
+    let thread_parent_id = query_value(query, "thread").and_then(id);
     Some((
         MessageLink {
             community_id,

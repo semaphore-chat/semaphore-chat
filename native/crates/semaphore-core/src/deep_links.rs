@@ -400,13 +400,34 @@ mod tests {
             ),
             None
         );
-        // A thread id the server would not have made is refused with the link.
+        // A thread id the server would not have made is dropped; the rest of the link still opens,
+        // as it did before `thread=` was read.
+        for thread in ["../x", "", "a%2fb"] {
+            assert_eq!(
+                parse_app_link(
+                    Some(SERVER),
+                    &format!("https://chat.example/#/community/c1/channel/x1?highlight=m1&thread={thread}")
+                ),
+                message(
+                    Some("c1"),
+                    Conversation::Channel { id: "x1".into() },
+                    Some("m1"),
+                    None
+                ),
+                "{thread:?}"
+            );
+        }
         assert_eq!(
-            parse_app_link(
-                Some(SERVER),
-                "https://chat.example/#/community/c1/channel/x1?thread=../x"
+            crate::links::parse_message_link(
+                SERVER,
+                "https://chat.example/#/community/c1/channel/x1?highlight=m1&thread="
             ),
-            None
+            Some(MessageLink {
+                community_id: Some("c1".into()),
+                conversation: Conversation::Channel { id: "x1".into() },
+                message_id: Some("m1".into()),
+            }),
+            "desktop's parser keeps the link"
         );
     }
 

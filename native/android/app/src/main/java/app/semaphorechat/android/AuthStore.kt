@@ -272,8 +272,13 @@ class AuthStore(
      * new password is still the user's to type.
      */
     fun openResetFromLink(server: ServerSummary, link: String) {
+        // A second link replaces the first: back to sign-in first, so Forgot and Reset are on the
+        // stack once.
+        while (navigator.top != Route.SignIn && navigator.pop()) Unit
+        token = null
+        resetState.value = null
         forgotState.value = ForgotState(server, pasting = true, resetLink = link)
-        if (navigator.top != Route.ForgotPassword) navigator.push(Route.ForgotPassword)
+        navigator.push(Route.ForgotPassword)
         openResetLink()
     }
 

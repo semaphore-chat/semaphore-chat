@@ -256,7 +256,8 @@ private fun openWeb(context: Context, url: String) {
 private fun openInTab(context: Context, url: String) {
     try {
         val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
-        tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // From the activity the tab opens over the app, in its task; only another context needs a new one.
+        if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         tab.launchUrl(context, Uri.parse(url))
     } catch (_: ActivityNotFoundException) {
         // No browser on the device: nothing to open it in.
@@ -729,16 +730,15 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onOpenProfile = openProfile,
                         // A thread's messages link to the thread, at its first message: the web's
                         // own form (`highlight=P&thread=P`), so the link works there too.
-                        linkOf = { message ->
-                            val inside = when {
-                                dmId != null -> Conversation.DirectMessage(dmId)
-                                channelId != null -> Conversation.Channel(channelId)
-                                else -> null
-                            }
-                            if (message.id == null || inside == null) {
-                                null
-                            } else {
-                                model.messageLink(inside, communityId, route.parentMessageId, route.parentMessageId)
+                        // None when the route doesn't say what the thread is in (a thread-kind
+                        // notification's tap): no link can be built, so the row is hidden.
+                        linkOf = when {
+                            dmId != null -> Conversation.DirectMessage(dmId)
+                            channelId != null && communityId != null -> Conversation.Channel(channelId)
+                            else -> null
+                        }?.let { inside ->
+                            { message: ChatMessage ->
+                                message.id?.let { model.messageLink(inside, communityId, route.parentMessageId, route.parentMessageId) }
                             }
                         },
                     )

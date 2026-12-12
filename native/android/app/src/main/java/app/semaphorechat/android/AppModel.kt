@@ -175,6 +175,20 @@ class AppModel(
      */
     private var pendingAppLink: AppLink? = null
 
+    /**
+     * A link signed in to whose community the list hasn't confirmed yet (it hadn't loaded): decided
+     * by [onCommunities] once it has, so nothing is opened or remembered for a community this
+     * account isn't in.
+     */
+    private var awaitingList: AppLink? = null
+
+    /**
+     * A `semaphore://reset-password` link opened with no server known yet (restoring, or on
+     * Connect): Forgot password opens with it once sign-in has a server ([toSignIn]). In memory
+     * only, used once, dropped when signed in.
+     */
+    private var pendingReset: String? = null
+
     private val linkNoticeState = MutableStateFlow<String?>(null)
 
     /** Why a link opened nothing ([LINK_NO_ACCESS]): shown once, then [linkNoticeShown]. */
@@ -407,6 +421,8 @@ class AppModel(
         )
         navigator.reset(Route.Connect)
         navigator.push(Route.SignIn)
+        // A reset link that came before any server was known: Forgot password, with it, now.
+        synchronized(linkLock) { pendingReset.also { pendingReset = null } }?.let { auth.openResetFromLink(server, it) }
     }
 
     // ----- sign in -------------------------------------------------------------------------
@@ -491,6 +507,7 @@ class AppModel(
                     pendingInvite = null
                     appLink = pendingAppLink
                     pendingAppLink = null
+                    pendingReset = null
                     pendingLink.also { pendingLink = null }
                 }
                 tapped?.let { go(it.link, it.parentMessageId) }
@@ -512,6 +529,8 @@ class AppModel(
                     pendingLink = null
                     pendingCall = null
                     pendingAppLink = null
+                    awaitingList = null
+                    pendingReset = null
                 }
                 answerState.value = null
                 val url = server
@@ -543,6 +562,8 @@ class AppModel(
             val pick = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
             navigator.reset(Route.Community(pick?.id))
         }
+        // A link that waited for this list: opened now, or the no-access notice.
+        synchronized(linkLock) { awaitingList.also { awaitingList = null } }?.let(::goApp)
     }
 
     // ----- the Lounge ----------------------------------------------------------------------
@@ -906,8 +927,14 @@ class AppModel(
             // #1165's path: the join sheet, now or after the sign-in, the code kept for Create an account.
             is AppLink.Invite -> openInviteLink(raw)
             // The signed-out reset screen, for the server chosen; nothing while signed in.
-            is AppLink.ResetPassword -> if (!synchronized(linkLock) { wasSignedIn }) {
-                signInState.value?.server?.let { auth.openResetFromLink(it, raw) }
+            is AppLink.ResetPassword -> {
+                val server = synchronized(linkLock) {
+                    if (wasSignedIn) return true
+                    val known = signInState.value?.server
+                    if (known == null) pendingReset = raw
+                    known
+                }
+                server?.let { auth.openResetFromLink(it, raw) }
             }
             else -> {
                 val now = synchronized(linkLock) {
@@ -922,6 +949,22 @@ class AppModel(
 
     /** Where a link goes, signed in. A place this account can't see says so and stays put. */
     private fun goApp(link: AppLink) {
+        // Before the community list has loaded, a link into a community waits for it: whether
+        // this account is in it decides between opening it and saying it can't.
+        val community = when (link) {
+            is AppLink.Community -> link.communityId
+            is AppLink.Channel -> link.communityId
+            is AppLink.Message -> link.link.communityId
+            else -> null
+        }
+        if (community != null && knownCommunity(community) == null) {
+            synchronized(linkLock) { awaitingList = link }
+            // The list may have landed in between: its collector found nothing waiting then.
+            if (knownCommunity(community) != null) {
+                synchronized(linkLock) { awaitingList.also { awaitingList = null } }?.let(::goApp)
+            }
+            return
+        }
         allOpenState.value = false
         when (link) {
             is AppLink.Community -> if (knownCommunity(link.communityId) != false) {

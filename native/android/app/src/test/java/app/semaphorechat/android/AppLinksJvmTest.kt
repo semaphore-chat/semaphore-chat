@@ -85,7 +85,13 @@ class AppLinksJvmTest {
     }
 
     /** One run: a fresh, signed-out app. [modelScope] runs AppModel's collectors (a test may hold them). */
-    private class Run(val host: MobileHost, val store: CoreStore, val model: AppModel, private val scopes: List<CoroutineScope>) {
+    private class Run(
+        val host: MobileHost,
+        val store: CoreStore,
+        val model: AppModel,
+        private val scopes: List<CoroutineScope>,
+        val last: MemoryLastCommunity,
+    ) {
         fun close() {
             host.flush(2_000u)
             scopes.forEach { it.cancel() }
@@ -107,11 +113,22 @@ class AppLinksJvmTest {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val scope = modelScope ?: storeScope
         val store = CoreStore(host.core(), storeScope, pipe.events)
-        val model = AppModel(host.core(), store, scope, MemoryLastCommunity(), host.lastServer())
-        return Run(host, store, model, listOfNotNull(storeScope, modelScope))
+        val last = MemoryLastCommunity()
+        val model = AppModel(host.core(), store, scope, last, host.lastServer())
+        return Run(host, store, model, listOfNotNull(storeScope, modelScope), last)
     }
 
     private data class Place(val community: String, val general: String)
+
+    /** Connect to [url] through the model: the sign-in screen, with its server known. */
+    private fun toSignIn(model: AppModel, url: String) {
+        model.onUrlChange(url)
+        model.connect()
+        until("the probe of $url") { !model.connect.value.probing }
+        assertNull(model.connect.value.failure)
+        model.continueInsecure()
+        until("the sign-in screen") { model.navigator.top == Route.SignIn || model.navigator.top == Route.ResetPassword }
+    }
 
     /**
      * Signed in through the model, as the screens do (so the model knows the server its links are
@@ -266,6 +283,67 @@ class AppLinksJvmTest {
             model.openInbox()
             model.openMentionedChannel("no-such-channel")
             assertEquals(Route.Inbox, model.navigator.top)
+        } finally {
+            run.close()
+        }
+    }
+
+    /**
+     * A held link to a community this account isn't in: decided once the community list has
+     * loaded. It says so, opens nothing, and the community remembered is not overwritten.
+     */
+    @Test
+    fun aHeldLinkToAnUnknownCommunityIsRefusedOnceTheListLoads() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val run = launch()
+        try {
+            val stranger = "00000000-0000-4000-8000-00000000beef"
+            assertTrue(run.model.openAppLink("semaphore://community/$stranger"))
+            assertEquals(Route.Connect, run.model.navigator.top)
+            signIn(run, url)
+            until("the notice") { run.model.linkNotice.value == LINK_NO_ACCESS }
+            val shown = (run.model.navigator.top as Route.Community).id
+            assertTrue("a community of this account is shown", shown != null && shown != stranger)
+            assertFalse("the stranger is not remembered", run.last.values.containsValue(stranger))
+        } finally {
+            run.close()
+        }
+    }
+
+    /**
+     * A reset link opened signed out before any server is known (on Connect): held, then Forgot
+     * password and Reset open with it once sign-in has a server. A second link replaces the first
+     * without stacking the screens again; signed in, one does nothing.
+     */
+    @Test
+    fun aResetLinkBeforeAServerIsKnownOpensResetOnceItIs() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val run = launch()
+        try {
+            val model = run.model
+            assertEquals(Route.Connect, model.navigator.top)
+            assertTrue(model.openAppLink("semaphore://reset-password?token=first-token-123"))
+            assertEquals("nothing opens on Connect", listOf<Route>(Route.Connect), model.navigator.stack.value)
+            toSignIn(model, url)
+            val reset = listOf(Route.Connect, Route.SignIn, Route.ForgotPassword, Route.ResetPassword)
+            assertEquals(reset, model.navigator.stack.value)
+            assertTrue(model.auth.reset.value != null)
+
+            // A second link: the same screens, once.
+            assertTrue(model.openAppLink("semaphore://reset-password?token=second-token-456"))
+            assertEquals(reset, model.navigator.stack.value)
+
+            // Signed in, a reset link does nothing.
+            model.auth.backToSignIn()
+            model.onUsernameChange("me")
+            model.onPasswordChange("pw")
+            model.signIn()
+            until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            val lounge = model.navigator.stack.value
+            assertTrue(model.openAppLink("semaphore://reset-password?token=third-token-789"))
+            assertEquals(lounge, model.navigator.stack.value)
         } finally {
             run.close()
         }
