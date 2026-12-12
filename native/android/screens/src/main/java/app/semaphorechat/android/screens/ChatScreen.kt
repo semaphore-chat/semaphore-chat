@@ -420,6 +420,7 @@ fun ChatScreen(
         actions,
         onMoreReactions = emoji?.let { { key -> reactKey = key } },
         onReplyInThread = { message -> actions.onOpenThread(message) },
+        emoji = emoji,
     )
     ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
