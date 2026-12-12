@@ -95,6 +95,8 @@ fun ThreadScreen(
     attaching: Boolean = false,
     onAttachingChange: (Boolean) -> Unit = {},
     emoji: EmojiData? = null,
+    /** The composer's GIF tab; null when the server offers no GIF search. */
+    gifs: GifTab? = null,
 ) {
     // By message id, not row key: the parent and the replies are two windows, and their seqs can
     // coincide.
@@ -161,6 +163,7 @@ fun ThreadScreen(
                         emoji = emoji,
                         emojiOpen = emojiPanel,
                         onEmojiOpenChange = { emojiPanel = it },
+                        gifs = gifs,
                         onSend = {
                             val saving = composer.mode is ComposerMode.Editing
                             actions.onSend()

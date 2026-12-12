@@ -71,6 +71,9 @@ const val SUGGESTIONS_MAX = 25
  */
 const val RESTORE_BYTES = 20L * 1024 * 1024
 
+/** The composer's problem line after a picked GIF couldn't be sent (no pending row to retry from). */
+const val GIF_NOT_SENT = "Couldn't send the GIF"
+
 // ---- The composer's text rules, in UTF-16 units (Kotlin's), with the byte offsets core wants. ----
 
 /** A mention being typed: `@sa` or `#de` with the caret at its end. [start] is at the `@` or `#`. */
@@ -609,6 +612,38 @@ class ComposerStore(
             } catch (_: Exception) {
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
                 restore(raw, picks, sending, null, reply = reply)
+            }
+        }
+    }
+
+    /**
+     * Sends a picked GIF's [url] as a message of its own (desktop's `pick_draft`), as a reply when a
+     * reply is open (Discord's), leaving the draft as it is. Nothing while an edit is open. A send
+     * core refuses before a pending row shows (the list isn't loaded, the jump to the newest failed)
+     * puts the reply back and says so on the composer's problem line ([GIF_NOT_SENT]): a GIF has no
+     * text to put back, so it must not vanish without a word.
+     */
+    fun sendGif(url: String) {
+        val reply = synchronized(lock) {
+            val current = mode
+            if (current is ComposerMode.Editing) return
+            if (fileProblem == GIF_NOT_SENT) fileProblem = null
+            (current as? ComposerMode.Replying)?.also {
+                mode = ComposerMode.Normal
+            }.also { publish() }
+        }
+        scope.launch {
+            try {
+                if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
+                core.sendMessageWithRow(conversation, MessageDraft(url, emptyList(), reply?.messageId, emptyList()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                synchronized(lock) {
+                    if (reply != null && mode == ComposerMode.Normal) mode = reply
+                    fileProblem = GIF_NOT_SENT
+                    publish()
+                }
             }
         }
     }

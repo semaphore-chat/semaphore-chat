@@ -2,6 +2,18 @@
 
 package app.semaphorechat.android.screens.stories
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import app.semaphorechat.android.screens.GifTab
+import app.semaphorechat.android.kit.stories.storyImage
+import app.semaphorechat.android.kit.chat.RemotePictures
+import app.semaphorechat.android.kit.chat.RemotePicture
+import app.semaphorechat.android.kit.chat.LocalRemotePictures
+import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.kit.chat.GifItem
+import app.semaphorechat.android.kit.chat.GifAllow
+import app.semaphorechat.android.kit.Kit
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -73,8 +85,10 @@ private fun Chat(
     panel: Boolean = false,
     mode: ComposerMode = ComposerMode.Normal,
     draft: String = "",
+    gifs: GifTab? = null,
+    gifTab: Boolean = false,
 ) {
-    WithImages {
+    WithImages { WithStoryGifs {
         ChatScreen(
             header,
             chat,
@@ -87,9 +101,30 @@ private fun Chat(
             emoji = if (moreHook || reactFor != null || panel) storyEmojiData() else null,
             initialReactFor = reactFor,
             initialEmojiPanel = panel,
+            gifs = gifs,
+            initialGifTab = gifTab,
         )
-    }
+    } }
 }
+
+/** GIF previews for the stories: still pictures in the theme's colours. */
+@Composable
+private fun WithStoryGifs(content: @Composable () -> Unit) {
+    val palette = Kit.palette
+    val pictures = remember(palette) {
+        val looks = listOf(
+            storyImage(200, 150, palette.accent, palette.surface),
+            storyImage(200, 150, palette.positive, palette.surface),
+            storyImage(200, 150, palette.warning, palette.accent),
+        )
+        RemotePictures { url, _ -> MutableStateFlow(RemotePicture.Still(looks[(url.filter { it.isDigit() }.toIntOrNull() ?: 0) % looks.size])) }
+    }
+    CompositionLocalProvider(LocalRemotePictures provides pictures) { content() }
+}
+
+private val STORY_GIFS = GifTab(
+    panel = GifPanel.Results((1..8).map { GifItem("g$it", "Fixture GIF $it", "https://media.example/gif-$it.gif") }, more = true),
+)
 
 private val DM_HEADER = ChatHeaderModel("Priya Raman", dm = DmHeaderModel(isGroup = false, people = listOf(DmPerson("u-priya", "Priya Raman")), online = true))
 
@@ -146,6 +181,12 @@ val ACTION_STORIES: List<Story> = listOf(
     // The emoji picker (D10 PR 5): "More reactions" as a sheet, and the composer's panel under the field.
     Story("screen-emoji-reaction-sheet") { Chat(ready(THREAD), reactFor = 1) },
     Story("screen-emoji-composer-panel") { Chat(ready(THREAD), panel = true) },
+    // The GIF tab (#1060, Discord's phone picker): the panel's tabs, the grid, the notice while
+    // pictures from other sites are off, and no tabs while editing (an edit can't send a GIF).
+    Story("screen-composer-panel-tabs") { Chat(ready(THREAD), panel = true, gifs = GifTab()) },
+    Story("screen-composer-panel-gifs") { Chat(ready(THREAD), panel = true, gifs = STORY_GIFS, gifTab = true) },
+    Story("screen-composer-panel-gifs-notice") { Chat(ready(THREAD), panel = true, gifs = GifTab(panel = GifPanel.Notice(GifAllow.Ready)), gifTab = true) },
+    Story("screen-composer-edit-panel-no-gifs") { Chat(ready(THREAD), mode = ComposerMode.Editing("m2"), draft = "On it 👍", panel = true, gifs = STORY_GIFS) },
     // Community emoji reactions drawn as their images (and one that can't be), in the chips.
     Story("screen-reactions-custom") {
         Chat(

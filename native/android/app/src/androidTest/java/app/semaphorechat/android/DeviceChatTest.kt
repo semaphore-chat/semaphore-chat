@@ -285,6 +285,37 @@ class DeviceChatTest {
     }
 
     @Test
+    fun theComposersGifTabSendsAPickedGif() {
+        val server = argument("server")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        // A server with GIF search: the sign-in probe reads it.
+        control(server, "public_settings", """{"gifSearchEnabled":true}""")
+        try {
+            val scenario = ActivityScenario.launch(MainActivity::class.java)
+            DeviceSignIn.signIn(compose, server)
+            waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+
+            // The emoji button opens the panel on Emoji; its GIFs tab shows the featured list.
+            waitFor(hasContentDescription("Add emoji"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Add emoji")).whenStill(compose).performClick()
+            waitFor(hasContentDescription("GIFs") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("GIFs") and hasClickAction()).whenStill(compose).performClick()
+            waitFor(hasContentDescription("Fixture GIF 1") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Fixture GIF 1") and hasClickAction()).whenStill(compose).performClick()
+
+            // Sent as its medium rendition's address, a message of its own; the panel closed.
+            waitFor(hasText("gif-1-medium.gif", substring = true), DeviceSignIn.timeoutMs)
+            compose.onAllNodes(hasContentDescription("Search GIFs")).assertCountEquals(0)
+            closeAndAwaitDetach(scenario)
+        } finally {
+            control(server, "public_settings", """{"gifSearchEnabled":false}""")
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
+    }
+
+    @Test
     fun replyAndEditFromTheActionsSheetAndBackEndsAReply() {
         val server = argument("server")
         val channel = argument("channel")

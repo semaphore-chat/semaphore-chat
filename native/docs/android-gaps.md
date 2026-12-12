@@ -75,7 +75,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Emoji picker (unicode and custom, search) | done | `kit/kit/chat/EmojiPicker.kt:222` | |
 | Messaging | Recently used emoji (picker section, quick reactions) | done | `app/RecentEmoji.kt`, `kit/kit/chat/EmojiPicker.kt` | #1164 |
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
-| Messaging | GIF picker | missing (FFI `gifs` unused) | `screens/ChatScreen.kt:419` | #1060 |
+| Messaging | GIF picker (the emoji panel's GIFs tab) | done | `kit/kit/chat/GifPicker.kt`, `app/GifStore.kt` | #1060 |
 | Messaging | Edit message | done | `app/Composer.kt:740` | |
 | Messaging | Delete message | done (no moderator reason: see moderation) | `app/ConversationStore.kt:695` | #1190 |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |

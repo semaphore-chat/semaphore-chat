@@ -94,6 +94,14 @@ import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
 import app.semaphorechat.android.kit.chat.ListSeparatorVariant
 import app.semaphorechat.android.kit.chat.UnreadBar
+import androidx.compose.runtime.DisposableEffect
+import app.semaphorechat.android.kit.Tabs
+import app.semaphorechat.android.kit.TabItem
+import app.semaphorechat.android.kit.TabsVariant
+import app.semaphorechat.android.kit.chat.GifItem
+import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.kit.chat.GifPicker
+import app.semaphorechat.android.kit.chat.GifPickerText
 import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiPicker
 import app.semaphorechat.android.kit.chat.EmojiPickerText
@@ -276,7 +284,31 @@ class ChatActions(
     val onFollowThread: () -> Unit = {},
     /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
     val onFocusShown: () -> Unit = {},
+    /** The composer's GIF tab is shown (`true`) or not: only while it is are GIFs read. */
+    val onGifShown: (Boolean) -> Unit = {},
+    /** The GIF search's text changed. */
+    val onGifQuery: (String) -> Unit = {},
+    /** A GIF was picked: it is sent as a message of its own. */
+    val onGifPick: (GifItem) -> Unit = {},
+    /** The GIF grid's end came into view. */
+    val onGifMore: () -> Unit = {},
+    /** "Try again" after the GIFs failed to load. */
+    val onGifRetry: () -> Unit = {},
+    /** The GIF notice's Allow: pictures from other sites on (the Privacy setting). */
+    val onGifAllow: () -> Unit = {},
 )
+
+/** The composer's GIF tab, when the server offers GIF search: the search's text, and what it shows (null until shown). */
+data class GifTab(val query: String = "", val panel: GifPanel? = null)
+
+/** The composer panel's tabs (Discord's phone picker): emoji, and GIFs when the server has them. */
+object ExpressionText {
+    const val EMOJI = "Emoji"
+    const val GIFS = GifPickerText.TAB
+    const val TABS = "Emoji and GIFs"
+    const val EMOJI_TAB = "emoji"
+    const val GIF_TAB = "gifs"
+}
 
 /**
  * Inserts [text] at the caret of [value], replacing the selection, and puts the caret after it
@@ -320,6 +352,10 @@ fun ChatScreen(
     initialReactFor: Long? = null,
     /** The composer's emoji panel is open at the start (a story's). */
     initialEmojiPanel: Boolean = false,
+    /** The composer's GIF tab; null when the server offers no GIF search. */
+    gifs: GifTab? = null,
+    /** The panel opens on its GIF tab (a story's). */
+    initialGifTab: Boolean = false,
 ) {
     // The message whose actions are open, by its row key, and whether Delete's question shows.
     var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
@@ -398,6 +434,8 @@ fun ChatScreen(
                 emoji = emoji,
                 emojiOpen = emojiPanel,
                 onEmojiOpenChange = { emojiPanel = it },
+                gifs = gifs,
+                initialGifTab = initialGifTab,
             ) {
                 val saving = composer.mode is ComposerMode.Editing
                 actions.onSend()
@@ -477,6 +515,9 @@ internal fun ComposerArea(
     onEmojiOpenChange: (Boolean) -> Unit,
     /** The field's placeholder, when it isn't the channel's. */
     placeholder: String? = null,
+    /** The panel's GIF tab; null: emoji only. */
+    gifs: GifTab? = null,
+    initialGifTab: Boolean = false,
     onSend: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -655,12 +696,53 @@ internal fun ComposerArea(
                     val target = if (keyboardDp > 0f) keyboardDp.dp else minOf((screen * EMOJI_PANEL_FRACTION).dp, EMOJI_PANEL_MAX)
                     val imeDp = with(density) { ime.getBottom(density).toDp() }
                     val panel = if (imeDp > 0.dp) (target - imeDp).coerceAtLeast(EMOJI_PANEL_MIN) else target
-                    EmojiPicker(
-                        emoji,
-                        onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
-                        modifier = Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
-                        focusRequester = panelFocus,
-                    )
+                    // An edit can't send a GIF: the tab is offered for a new message (or a reply) only.
+                    val gifTab = gifs.takeIf { mode !is ComposerMode.Editing }
+                    // Each opening starts on Emoji, as Discord's does (a story may start on GIFs).
+                    var tab by rememberSaveable { mutableStateOf(if (initialGifTab) ExpressionText.GIF_TAB else ExpressionText.EMOJI_TAB) }
+                    val showingGifs = gifTab != null && tab == ExpressionText.GIF_TAB
+                    DisposableEffect(showingGifs) {
+                        actions.onGifShown(showingGifs)
+                        onDispose { if (showingGifs) actions.onGifShown(false) }
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                    ) {
+                        if (gifTab != null) {
+                            Tabs(
+                                tabs = listOf(TabItem(ExpressionText.EMOJI_TAB, ExpressionText.EMOJI), TabItem(ExpressionText.GIF_TAB, ExpressionText.GIFS)),
+                                value = tab,
+                                onChange = { tab = it },
+                                label = ExpressionText.TABS,
+                                variant = TabsVariant.Segmented,
+                                fullWidth = true,
+                            )
+                        }
+                        if (showingGifs) {
+                            GifPicker(
+                                panel = gifTab?.panel ?: GifPanel.Loading,
+                                query = gifTab?.query.orEmpty(),
+                                onQueryChange = actions.onGifQuery,
+                                onPick = { item ->
+                                    // Sent at once, as its own message; the panel closes (Discord's).
+                                    actions.onGifPick(item)
+                                    onEmojiOpenChange(false)
+                                },
+                                onLoadMore = actions.onGifMore,
+                                onRetry = actions.onGifRetry,
+                                onAllow = actions.onGifAllow,
+                                modifier = Modifier.fillMaxWidth().weight(1f).testTag(GifPickerText.PANEL_TAG),
+                            )
+                        } else {
+                            EmojiPicker(
+                                emoji,
+                                onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                focusRequester = panelFocus,
+                            )
+                        }
+                    }
                 }
             }
         }
