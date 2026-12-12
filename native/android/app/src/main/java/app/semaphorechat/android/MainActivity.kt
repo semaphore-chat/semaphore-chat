@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.screens.FriendsSummary
+import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
@@ -470,6 +471,25 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // Friends' Add friend search, over the Friends screen.
     var addingFriend by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     val openProfile: (String) -> Unit = { profileUser = it }
+    // Someone's options in a call (a tap of their tile, or a long press of any of theirs).
+    val participantActions =
+        ParticipantActions(
+            open = voice::openParticipant,
+            close = voice::closeParticipant,
+            setVolume = voice::setVolume,
+            saveVolume = voice::saveVolume,
+            setStreamVolume = voice::setStreamVolume,
+            saveStreamVolume = voice::saveStreamVolume,
+            setMutedForMe = voice::setMutedForMe,
+            viewProfile = { id ->
+                voice.closeParticipant()
+                profileUser = id
+            },
+            serverMute = voice::serverMute,
+            askRemove = voice::askRemove,
+            cancelRemove = voice::cancelRemove,
+            confirmRemove = voice::confirmRemove,
+        )
 
     Box {
         val route = stack.last()
@@ -689,6 +709,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
+                    participants = participantActions,
                 )
             }
             is Route.Channel -> {
@@ -774,6 +795,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
+                    participants = participantActions,
                 )
             }
         }

@@ -2,7 +2,11 @@
 
 package app.semaphorechat.android.kit.voice
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +33,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
@@ -35,6 +44,7 @@ import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.focusRing
 import app.semaphorechat.android.kit.standOutFill
 
 /**
@@ -112,7 +122,9 @@ fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap {
  * A person with a camera draws as a [VideoTile], and someone sharing their screen has a
  * [ScreenShareTile] after theirs; the tiles on screen are reported through [onVideoTiles]
  * (physical pixels), so core subscribes those tracks and pauses the rest. Your own share is never
- * subscribed. A press of someone's share calls [onOpenShare] with their id.
+ * subscribed. A press of someone's share calls [onOpenShare] with their id. A press of a person's
+ * tile, or a long press of any tile, calls [onOpenPerson] with their id (their options sheet, as
+ * Discord's mobile call has it).
  */
 @Composable
 fun ParticipantGrid(
@@ -120,6 +132,7 @@ fun ParticipantGrid(
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
     onOpenShare: ((String) -> Unit)? = null,
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     val tiles = callTiles(people)
     val bucket = gridBucket(tiles.size)
@@ -162,7 +175,7 @@ fun ParticipantGrid(
                 ) {
                     row.forEach { tile ->
                         key(tile.key) {
-                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare)
+                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare, onOpenPerson)
                         }
                     }
                 }
@@ -184,21 +197,59 @@ private fun CallTileView(
     bucket: GridBucket,
     modifier: Modifier,
     onOpenShare: ((String) -> Unit)?,
+    onOpenPerson: ((String) -> Unit)?,
 ) {
     val person = tile.person
     when (tile) {
-        is CallTile.Person ->
+        is CallTile.Person -> PersonPress(person, modifier, onOpenPerson) { inner ->
             if (person.video != null) {
-                VideoTile(person, bucket, person.video, modifier, mirror = person.self)
+                VideoTile(person, bucket, person.video, inner, mirror = person.self)
             } else {
-                ParticipantTile(person, bucket, modifier)
+                ParticipantTile(person, bucket, inner)
             }
+        }
         is CallTile.Screen -> ScreenShareTile(
             person,
             modifier,
             compact = bucket == GridBucket.Crowd,
             onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
+            onLongClick = onOpenPerson?.let { open -> { open(person.id) } },
         )
+    }
+}
+
+/**
+ * A person's tile that opens their options on a tap or a long press ([onOpen] with their id), one
+ * button for TalkBack that still says the whole tile. Without [onOpen] it is the tile alone.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PersonPress(
+    person: VoiceParticipant,
+    modifier: Modifier,
+    onOpen: ((String) -> Unit)?,
+    tile: @Composable (Modifier) -> Unit,
+) {
+    if (onOpen == null) {
+        tile(modifier)
+        return
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Tokens.Radius.Card)
+    val open = { onOpen(person.id) }
+    Box(
+        modifier
+            .clip(shape)
+            .focusRing(interaction, shape)
+            .combinedClickable(interaction, indication = null, role = Role.Button, onLongClick = open, onClick = open)
+            .clearAndSetSemantics {
+                contentDescription = person.description()
+                role = Role.Button
+                onClick(label = TILE_OPTIONS_ACTION) { open(); true }
+                onLongClick(label = TILE_OPTIONS_ACTION) { open(); true }
+            },
+    ) {
+        tile(Modifier.fillMaxSize())
     }
 }
 
@@ -206,7 +257,8 @@ private fun CallTileView(
  * Someone's screen share, large (the web's focused layout): the share fills the space above, and
  * everyone in the call sits in a strip under it that scrolls sideways. The share's demand is
  * [VideoTileRequest.focused], at its real size; the strip's cameras are demanded too. A press of
- * the share, or [onBack], goes back to the grid.
+ * the share, or [onBack], goes back to the grid. A long press of the share, or a press of someone
+ * in the strip, calls [onOpenPerson] with their id.
  */
 @Composable
 fun FocusedShare(
@@ -215,6 +267,7 @@ fun FocusedShare(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
+    onOpenPerson: ((String) -> Unit)? = null,
 ) {
     val gap = Tokens.Space.Sm
     val stripTile = 88.dp
@@ -233,6 +286,7 @@ fun FocusedShare(
                 Modifier.fillMaxWidth().height(shareHeight),
                 focused = true,
                 onClick = onBack,
+                onLongClick = onOpenPerson?.let { open -> { open(sharer.id) } },
             )
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -240,7 +294,7 @@ fun FocusedShare(
             ) {
                 people.forEach { person ->
                     key(person.id) {
-                        CallTileView(CallTile.Person(person), GridBucket.Crowd, Modifier.size(stripTile), null)
+                        CallTileView(CallTile.Person(person), GridBucket.Crowd, Modifier.size(stripTile), null, onOpenPerson)
                     }
                 }
             }

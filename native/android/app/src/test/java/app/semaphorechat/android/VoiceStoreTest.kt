@@ -7,7 +7,10 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.ParticipantSheetState
+import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.kit.voice.VideoTileRequest
@@ -158,6 +161,51 @@ class VoiceStoreTest {
         }
 
         override suspend fun refreshPresence() = Unit
+
+        val volumes = mutableListOf<String>()
+        var caps = CallModeration()
+        val capsReads = mutableListOf<String>()
+        val serverMutes = mutableListOf<Pair<String, Boolean>>()
+        val removals = mutableListOf<String>()
+        var moderationFails = false
+
+        override fun setParticipantVolume(identity: String, percent: Int) {
+            log += "volume"
+            volumes += "user $identity $percent"
+            view = view.copy(
+                participants = view.participants.map { if (it.identity == identity) it.copy(volumePercent = percent.toUInt()) else it },
+            )
+        }
+
+        override fun setScreenShareVolume(identity: String, percent: Int) {
+            log += "volume"
+            volumes += "stream $identity $percent"
+            view = view.copy(
+                participants = view.participants.map {
+                    if (it.identity == identity) it.copy(screenShareVolumePercent = percent.toUInt()) else it
+                },
+            )
+        }
+
+        override fun moderation(channelId: String): CallModeration {
+            capsReads += channelId
+            return caps
+        }
+
+        override suspend fun serverMute(identity: String, mute: Boolean) {
+            serverMutes += identity to mute
+            if (moderationFails) throw IllegalStateException("refused")
+        }
+
+        override suspend fun removeFromCall(identity: String) {
+            removals += identity
+            if (moderationFails) throw IllegalStateException("refused")
+        }
+
+        /** Who is signed in: the kept volumes are theirs. */
+        var me: String? = "u-me"
+
+        override fun meId(): String? = me
     }
 
     private class FakePlatform(val log: MutableList<String> = mutableListOf()) : CallPlatform {
@@ -193,6 +241,8 @@ class VoiceStoreTest {
         }
 
         override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+        override val volumes: ParticipantVolumeStorage = MemoryParticipantVolumes()
     }
 
     private fun TestScope.voice(
@@ -200,6 +250,7 @@ class VoiceStoreTest {
         platform: FakePlatform = FakePlatform(),
         cameraAllowed: () -> Boolean = { true },
         clock: () -> Long = { testScheduler.currentTime },
+        server: String? = SERVER,
         inForeground: () -> Boolean = { true },
     ): VoiceStore = VoiceStore(
         core = core,
@@ -211,7 +262,7 @@ class VoiceStoreTest {
         inForeground = inForeground,
         cameraAllowed = cameraAllowed,
         clockMs = clock,
-    )
+    ).also { it.server = server }
 
     /** Opens the sheet for Squad Up and presses Join voice (mic granted), as the app does. */
     private fun TestScope.joinSquad(voice: VoiceStore, muted: Boolean = false, micAllowed: Boolean = true) {
@@ -224,6 +275,219 @@ class VoiceStoreTest {
     private val allGranted = VoicePermissionState(micGranted = true, bluetoothGranted = true, permanentlyDenied = false)
     private val firstTime = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = false)
     private val neverAsk = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = true)
+
+    // ----- someone's options in the call (ParticipantSheet) ----------------------------------
+
+    private fun samCall() = connected(
+        participants = listOf(participant("u-me", "Me", self = true), participant("u-sam", "Sam")),
+    )
+
+    @Test
+    fun keptVolumesArePushedIntoCoreBeforeEveryJoin() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        platform.volumes.saveUser(ACCOUNT, "u-sam", 150)
+        platform.volumes.saveStream(ACCOUNT, "u-sam", 40)
+        val voice = voice(core, platform)
+        joinSquad(voice)
+        assertEquals(listOf("user u-sam 150", "stream u-sam 40"), core.volumes)
+        assertEquals(1, core.joins.size)
+        assertEquals("before the join", listOf("volume", "volume", "join"), core.log.take(3))
+    }
+
+    @Test
+    fun anotherAccountOnThePhoneDoesNotGetTheFirstOnesVolumes() = runTest {
+        val platform = FakePlatform()
+        // Account A mutes Sam for themselves.
+        val first = FakeVoiceCore(view = samCall())
+        val a = voice(first, platform)
+        a.setMutedForMe("u-sam", true)
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 0), platform.volumes.load(ACCOUNT).user)
+        // Account B (another user on the same server) signs in on the same phone and joins.
+        val second = FakeVoiceCore(view = disconnected()).apply { me = "u-other" }
+        val b = voice(second, platform)
+        joinSquad(b)
+        assertTrue("B's join pushes none of A's volumes", second.volumes.isEmpty())
+        // The same user on another server is another account too.
+        val third = FakeVoiceCore(view = disconnected())
+        joinSquad(voice(third, platform, server = "https://elsewhere.example"))
+        assertTrue(third.volumes.isEmpty())
+        // A again: theirs come back.
+        val again = FakeVoiceCore(view = disconnected())
+        joinSquad(voice(again, platform))
+        assertEquals(listOf("user u-sam 0"), again.volumes)
+    }
+
+    @Test
+    fun nothingIsKeptOrPushedWhileSignedOut() = runTest {
+        val platform = FakePlatform()
+        platform.volumes.saveUser(ACCOUNT, "u-sam", 150)
+        val core = FakeVoiceCore(view = samCall()).apply { me = null }
+        val voice = voice(core, platform)
+        voice.setMutedForMe("u-sam", true)
+        runCurrent()
+        assertEquals("heard, not kept", listOf("user u-sam 0"), core.volumes)
+        assertEquals(mapOf("u-sam" to 150), platform.volumes.load(ACCOUNT).user)
+    }
+
+    @Test
+    fun aVolumeIsHeardWhileDraggingAndKeptOnlyWhenLetGo() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        runCurrent()
+        voice.setVolume("u-sam", 120)
+        voice.setVolume("u-sam", 180)
+        runCurrent()
+        assertEquals(listOf("user u-sam 120", "user u-sam 180"), core.volumes)
+        assertTrue("nothing kept while dragging", platform.volumes.load(ACCOUNT).user.isEmpty())
+        voice.saveVolume("u-sam")
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 180), platform.volumes.load(ACCOUNT).user)
+        voice.setVolume("u-sam", 999)
+        runCurrent()
+        assertEquals("clamped", "user u-sam 200", core.volumes.last())
+        // Back to 100% forgets it.
+        voice.setVolume("u-sam", 100)
+        voice.saveVolume("u-sam")
+        runCurrent()
+        assertTrue(platform.volumes.load(ACCOUNT).user.isEmpty())
+        voice.setStreamVolume("u-sam", 30)
+        voice.saveStreamVolume("u-sam")
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 30), platform.volumes.load(ACCOUNT).stream)
+    }
+
+    @Test
+    fun muteForMeSilencesAndUnmutingGoesBackToFullAndBothAreKept() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.setMutedForMe("u-sam", true)
+        runCurrent()
+        assertEquals(mapOf("u-sam" to 0), platform.volumes.load(ACCOUNT).user)
+        voice.setMutedForMe("u-sam", false)
+        runCurrent()
+        assertEquals(listOf("user u-sam 0", "user u-sam 100"), core.volumes)
+        assertTrue(platform.volumes.load(ACCOUNT).user.isEmpty())
+    }
+
+    @Test
+    fun moderationIsReadForAChannelCallAndAgainWhenItsRightsChange() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        core.caps = CallModeration(canServerMute = true, canRemove = true)
+        val voice = voice(core)
+        runCurrent()
+        assertEquals(CallModeration(canServerMute = true, canRemove = true), voice.call.value!!.moderation)
+        core.caps = CallModeration()
+        events.emit(CoreEvent.ViewChanged(ViewKey.ChannelModeration("vc-squad")))
+        runCurrent()
+        assertEquals(CallModeration(), voice.call.value!!.moderation)
+        val reads = core.capsReads.size
+        events.emit(CoreEvent.ViewChanged(ViewKey.ChannelModeration("another")))
+        runCurrent()
+        assertEquals("another channel's rights are not ours", reads, core.capsReads.size)
+    }
+
+    @Test
+    fun aDmCallHasNoModeration() = runTest {
+        val core = FakeVoiceCore(view = samCall().copy(channelId = null, room = VoiceRoom.Dm("dm-1")))
+        core.caps = CallModeration(canServerMute = true, canRemove = true)
+        val voice = voice(core)
+        runCurrent()
+        assertEquals(CallModeration(), voice.call.value!!.moderation)
+        assertTrue(core.capsReads.isEmpty())
+    }
+
+    @Test
+    fun theSheetOpensClosesAndGoesWhenTheyLeave() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val voice = voice(core)
+        runCurrent()
+        voice.openParticipant("u-sam")
+        runCurrent()
+        assertEquals(ParticipantSheetState("u-sam"), voice.call.value!!.sheet)
+        voice.closeParticipant()
+        runCurrent()
+        assertNull(voice.call.value!!.sheet)
+        voice.openParticipant("u-sam")
+        runCurrent()
+        core.view = connected(participants = listOf(participant("u-me", "Me", self = true)))
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertNull("Sam left", voice.call.value!!.sheet)
+        // Back in the call: the sheet does not come back by itself.
+        core.view = samCall()
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertNull(voice.call.value!!.sheet)
+    }
+
+    @Test
+    fun aServerMuteClosesTheSheetAndARefusalSaysSo() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val voice = voice(core)
+        runCurrent()
+        voice.openParticipant("u-sam")
+        voice.serverMute("u-sam", true)
+        runCurrent()
+        assertEquals(listOf("u-sam" to true), core.serverMutes)
+        assertNull(voice.call.value!!.sheet)
+        core.moderationFails = true
+        voice.openParticipant("u-sam")
+        voice.serverMute("u-sam", false)
+        runCurrent()
+        assertEquals("Couldn't unmute Sam", voice.call.value!!.sheet?.muteError)
+    }
+
+    @Test
+    fun removeAsksFirstThenClosesTheSheetOrShowsTheRefusal() = runTest {
+        val core = FakeVoiceCore(view = samCall())
+        val voice = voice(core)
+        runCurrent()
+        voice.openParticipant("u-sam")
+        voice.confirmRemove()
+        runCurrent()
+        assertTrue("nothing without the confirm", core.removals.isEmpty())
+        voice.askRemove("u-sam")
+        runCurrent()
+        assertEquals(RemovalState(), voice.call.value!!.sheet?.removal)
+        voice.cancelRemove()
+        runCurrent()
+        assertNull(voice.call.value!!.sheet?.removal)
+        core.moderationFails = true
+        voice.askRemove("u-sam")
+        voice.confirmRemove()
+        runCurrent()
+        assertEquals(listOf("u-sam"), core.removals)
+        assertEquals(RemovalState(error = "Couldn't remove Sam from the call."), voice.call.value!!.sheet?.removal)
+        core.moderationFails = false
+        voice.confirmRemove()
+        runCurrent()
+        assertEquals(listOf("u-sam", "u-sam"), core.removals)
+        assertNull(voice.call.value!!.sheet)
+    }
+
+    @Test
+    fun theVolumesAndShareAudioReachTheModel() {
+        val sam = participant("u-sam", "Sam", screenShare = VideoTrackView("s-sam", 1920u, 1080u))
+            .copy(volumePercent = 150u, screenShareVolumePercent = 40u, screenShareAudio = true)
+        val model = voiceCallModel(connected(participants = listOf(sam)), "Squad Up")!!
+        val person = model.participants.single()
+        assertEquals(150, person.volumePercent)
+        assertEquals(40, person.streamVolumePercent)
+        assertTrue(person.shareAudio)
+        val stopped = voiceCallModel(connected(participants = listOf(sam.copy(screenShare = null))), "Squad Up")!!
+        assertFalse("no share, no stream slider", stopped.participants.single().shareAudio)
+    }
+
+    @Test
+    fun someoneWithNoNameIsShownByTheirIdentity() {
+        val nameless = participant("demo", "").copy(user = UserView(id = "demo", username = "", displayName = null, avatarFileId = null))
+        val model = voiceCallModel(connected(participants = listOf(nameless)), "Squad Up")!!
+        assertEquals("demo", model.participants.single().name)
+    }
 
     // ----- the adapter ---------------------------------------------------------------------
 
@@ -1110,6 +1374,9 @@ class VoiceStoreTest {
 }
 
 // ----- views the fake core hands the store ------------------------------------------------
+
+private const val SERVER = "https://chat.example"
+private val ACCOUNT = accountKey(SERVER, "u-me")
 
 private fun disconnected(ended: VoiceEnded? = null) = VoiceView(
     status = VoiceStatus.DISCONNECTED,

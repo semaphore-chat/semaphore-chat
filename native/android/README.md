@@ -457,6 +457,19 @@ Incoming video is not capped by data saver: adaptive stream already asks for the
 tile's size needs. `DeviceVoiceTest.processingSwitchesReachTheMicLive` turns noise suppression
 and auto gain off in a call and checks LiveKit lists the same `MICROPHONE` track without them.
 
+### Someone's options in a call
+
+A tap of a person's tile, or a long press of any tile (a share too; a tap of a share still shows
+it large), opens their sheet (`screens/ParticipantSheet.kt`): Mute for me, User volume and Stream
+volume (0 to 200%, while their share carries audio), View profile, and for a moderator Server
+mute and Remove from call (after a confirm; the call only, core's `remove_from_call`). The volumes
+are a device preference like desktop's (`app/ParticipantVolumes.kt`, file `participant_volumes`),
+kept per signed-in account (the server and our user id), so another account on the phone does
+not inherit them: a slider is heard while it moves and kept when it is let go, and `VoiceStore`
+pushes the account's kept ones into core before every join. `DeviceVoiceTest.participantSheetKeepsAVolumeAndSendsModeratorActions`
+sets a volume on the LiveKit demo from its tile, checks a fresh core plays them at it again, and
+checks the fake server got the mute and the removal.
+
 ## Sideload
 
 ```

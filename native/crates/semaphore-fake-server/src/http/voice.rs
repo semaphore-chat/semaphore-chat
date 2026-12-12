@@ -14,7 +14,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use semaphore_wire::types::{
     ConnectionInfoResponseDto, CreateTokenDto, MuteParticipantDto, RefreshDmPresenceResponseDto,
-    TokenResponseDto,
+    RemoveParticipantDto, TokenResponseDto,
 };
 use std::sync::Arc;
 
@@ -46,6 +46,10 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route(
             "/api/livekit/channels/{channelId}/mute-participant",
             post(mute_participant),
+        )
+        .route(
+            "/api/livekit/channels/{channelId}/remove-participant",
+            post(remove_participant),
         )
         .route(
             "/api/dm-groups/{dmGroupId}/voice-presence",
@@ -91,6 +95,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("POST", "/api/livekit/dm-token") => "LivekitController_generateDmToken",
         ("POST", "/api/livekit/channels/{channelId}/mute-participant") => {
             "LivekitController_muteParticipant"
+        }
+        ("POST", "/api/livekit/channels/{channelId}/remove-participant") => {
+            "LivekitController_removeParticipant"
         }
         ("GET", "/api/dm-groups/{dmGroupId}/voice-presence") => {
             "DmVoicePresenceController_getDmPresence"
@@ -258,6 +265,26 @@ async fn mute_participant(
     }
     calls::set_server_muted(&inner, &channel_id, &dto.participant_identity, dto.mute);
     json_response(StatusCode::CREATED, serde_json::json!({ "success": true }))
+}
+
+/// `POST /livekit/channels/{channelId}/remove-participant`: `200 { success: true }`
+/// (`@HttpCode(OK)`). The same checks as a server mute; the leave itself is LiveKit's, which the
+/// fake doesn't drive, so the request is only recorded (`requests`).
+async fn remove_participant(
+    State(inner): State<Arc<Inner>>,
+    Path(channel_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Ok(dto) = typed::<RemoveParticipantDto>(&body) else {
+        return invalid("participantIdentity is required");
+    };
+    if dto.participant_identity.is_empty() {
+        return invalid("participantIdentity should not be empty");
+    }
+    if let Err(refusal) = calls::may_server_mute(&inner, &channel_id, &dto.participant_identity) {
+        return refused(&inner, refusal);
+    }
+    json_response(StatusCode::OK, serde_json::json!({ "success": true }))
 }
 
 async fn dm_presence(State(inner): State<Arc<Inner>>, Path(group_id): Path<String>) -> Response {

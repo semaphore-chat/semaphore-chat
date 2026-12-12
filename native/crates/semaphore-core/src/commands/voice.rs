@@ -1026,9 +1026,36 @@ impl Core {
         Ok(())
     }
 
+    /// Removes someone from this channel call only (`remove-participant`, #724): they leave the
+    /// room but stay a member, and may join again. The server checks the right (the one server
+    /// mute needs, so `VoiceModerationCaps::can_server_mute` gates it) and the rank. Only in a
+    /// channel call.
+    pub async fn remove_from_call(&self, identity: String) -> Result<(), CoreError> {
+        let services = self
+            .services()
+            .ok_or_else(|| unavailable("remove from call"))?;
+        let channel_id = self
+            .read(|state| match &state.voice.room {
+                Some(VoiceRoom::Channel { channel_id, .. }) => Some(channel_id.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| unavailable("remove from call outside a channel call"))?;
+        services
+            .backend
+            .livekit_controller_remove_participant(
+                channel_id,
+                wire::RemoveParticipantDto {
+                    participant_identity: identity,
+                },
+            )
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        Ok(())
+    }
+
     /// W4: removes a member from the community (the voice menu's "Kick", after a confirm), which
-    /// ends their call. There's no removal from a call alone (#663). `reason` is optional, as on
-    /// the web.
+    /// ends their call. `remove_from_call` takes them out of the call alone. `reason` is
+    /// optional, as on the web.
     pub async fn kick_member(
         &self,
         community_id: String,

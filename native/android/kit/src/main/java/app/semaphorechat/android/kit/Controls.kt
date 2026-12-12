@@ -250,7 +250,9 @@ private val SLIDER_THUMB = Tokens.Icon.Md
  * A number in a range chosen by dragging (the web kit's `Slider`), for a volume where the feel
  * matters more than the exact number. The label shows above with the [formatValue] text at the
  * end (it is also what a screen reader reads); a tap or drag anywhere on the 48 dp track sets the
- * value, snapped to [step]. Accessibility's set-progress works too.
+ * value, snapped to [step]. Accessibility's set-progress works too. [onValueChangeFinished] runs
+ * once the finger lifts (and after each accessibility set-progress): the place to save a value
+ * that [onValueChange] only previews while dragging.
  */
 @Composable
 fun Slider(
@@ -264,10 +266,12 @@ fun Slider(
     formatValue: ((Float) -> String)? = null,
     labelHidden: Boolean = false,
     enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val shown = formatValue?.invoke(value) ?: value.toString()
     val current by rememberUpdatedState(onValueChange)
+    val finished by rememberUpdatedState(onValueChangeFinished)
     var width by remember { mutableIntStateOf(0) }
     val thumbPx = with(LocalDensity.current) { SLIDER_THUMB.toPx() }
     val fraction = if (max > min) ((value - min) / (max - min)).coerceIn(0f, 1f) else 0f
@@ -302,6 +306,7 @@ fun Slider(
                     setProgress { target ->
                         if (!enabled) return@setProgress false
                         current(sliderSnap(target, min, max, step))
+                        finished?.invoke()
                         true
                     }
                 }
@@ -319,6 +324,7 @@ fun Slider(
                             current(at(change.position.x))
                             change.consume()
                         }
+                        finished?.invoke()
                     }
                 },
             contentAlignment = Alignment.CenterStart,

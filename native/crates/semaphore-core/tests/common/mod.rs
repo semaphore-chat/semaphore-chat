@@ -936,6 +936,21 @@ impl VoiceBackend for FakeBackend {
             .await
     }
 
+    async fn livekit_controller_remove_participant(
+        &self,
+        channel_id: String,
+        body: wire::RemoveParticipantDto,
+    ) -> BackendResult<wire::SuccessResponseDto> {
+        self.w4
+            .answers
+            .lock()
+            .unwrap()
+            .insert("remove", json!({ "success": true }));
+        self.w4
+            .run("remove", &[&channel_id, &body.participant_identity])
+            .await
+    }
+
     async fn voice_diagnostics_controller_report_join_failure(
         &self,
         body: wire::ReportJoinFailureDto,

@@ -366,6 +366,11 @@ impl SemaphoreCore {
             .await
     }
 
+    pub async fn remove_from_call(&self, identity: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.remove_from_call(identity).await })
+            .await
+    }
+
     pub async fn kick_member(
         &self,
         community_id: String,
