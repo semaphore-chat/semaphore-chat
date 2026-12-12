@@ -143,6 +143,39 @@ impl ComposerNotice {
     }
 }
 
+/// How many characters are left before the message limit, shown in the field by the emoji and
+/// Send (the web's composer counter, Discord's): only near the limit. `remaining` below zero is
+/// over it, drawn in danger with Send off; the screen passes `can_send(false)` then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComposerCounter {
+    pub remaining: i64,
+}
+
+impl ComposerCounter {
+    pub fn new(remaining: i64) -> Self {
+        Self { remaining }
+    }
+
+    pub fn over(&self) -> bool {
+        self.remaining < 0
+    }
+
+    /// What a screen reader says: "12 characters left", "3 characters over the limit".
+    pub fn spoken(&self) -> String {
+        let count = self.remaining.unsigned_abs();
+        let unit = if count == 1 {
+            "character"
+        } else {
+            "characters"
+        };
+        if self.over() {
+            format!("{count} {unit} over the limit")
+        } else {
+            format!("{count} {unit} left")
+        }
+    }
+}
+
 /// The chrome of a message composer: a field that grows to a cap and then scrolls, a leading
 /// attach button, a trailing emoji slot and Send, with an optional reply or editing strip and a
 /// tray of queued files above it. A `notice` replaces the field when the reader cannot write.
@@ -180,6 +213,7 @@ pub struct Composer {
     attachments: Vec<AnyElement>,
     suggestions: Option<AnyElement>,
     on: Option<Surface>,
+    counter: Option<ComposerCounter>,
 }
 
 impl Composer {
@@ -217,6 +251,7 @@ impl Composer {
             attachments: Vec::new(),
             suggestions: None,
             on: None,
+            counter: None,
         }
     }
 
@@ -236,6 +271,13 @@ impl Composer {
     /// Drawn inside a message row (editing in place): no outer padding.
     pub fn inline(mut self) -> Self {
         self.inline = true;
+        self
+    }
+
+    /// The characters left before the limit, shown near it (`None`: nothing shown). Over the
+    /// limit it is red; pair it with `can_send(false)`.
+    pub fn counter(mut self, counter: Option<ComposerCounter>) -> Self {
+        self.counter = counter;
         self
     }
 
@@ -715,6 +757,27 @@ impl RenderOnce for Composer {
             })
             .children(attach)
             .child(field)
+            .children(self.counter.map(|counter| {
+                let spoken = counter.spoken();
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(CONTROL_MD))
+                    .px(px(SPACE_XS))
+                    .child(
+                        type_text(TEXT_META, counter.remaining.to_string())
+                            .id(child_id(&self.id, "counter"))
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(spoken)
+                            .text_color(if counter.over() {
+                                sem.role.danger
+                            } else {
+                                secondary
+                            }),
+                    )
+            }))
             .child(SurfaceScope::new(
                 inside,
                 div()

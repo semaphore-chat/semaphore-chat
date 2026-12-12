@@ -171,6 +171,12 @@ fn core_error_view(error: &CoreError) -> ErrorView {
             retryable: true,
             retry_after_ms: None,
         },
+        CoreError::Refused { code, message } => ErrorView {
+            code: code.clone(),
+            message: message.clone(),
+            retryable: false,
+            retry_after_ms: None,
+        },
         CoreError::Cancelled { .. } => ErrorView {
             code: "CANCELLED".into(),
             message: error.to_string(),
@@ -460,6 +466,7 @@ impl State {
                 self.hide_if_replaced(previous, conversation);
             }
             _ => {
+                self.reading.opens += 1;
                 let previous = self.main_conversation.replace(conversation.clone());
                 self.hide_if_replaced(previous, conversation);
             }

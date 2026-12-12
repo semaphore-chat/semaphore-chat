@@ -286,8 +286,13 @@ wait idle
 # The composer has the focus again, and its caret blinks by real time after the tick.
 shot 04-live-timeout-over
 
-# 4. A Member only: no settings entry, and the member menu says why each action is off.
-expect core no-element community-menu
+# 4. A Member only: the community menu holds only Leave community (no settings entry), and the
+# member menu says why each action is off.
+click community-menu
+wait core element community-leave
+expect core no-element community-settings
+press escape
+wait core no-element community-leave
 right-click member-$ID(u-kwame)
 wait core element moderation-menu
 wait core w5 disabled moderate-ban

@@ -709,6 +709,22 @@ fn a_header_without_settings_has_no_menu_button(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn any_member_may_leave_from_the_menu(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, 1280., |log, _, _, _| {
+        let leave = logs(log, "leave");
+        CommunityHeader::new(Some("Couch Co-op"))
+            .can_settings(false)
+            .menu_open(true)
+            .on_leave(move |window, cx| leave(window, cx))
+            .into_any_element()
+    });
+    assert!(rig.has(cx, "community-menu"), "Leave alone opens a menu");
+    assert!(!rig.has(cx, "community-settings"));
+    rig.click(cx, "community-leave");
+    assert_eq!(entries(&log), ["leave"]);
+}
+
+#[gpui_kit::test]
 fn the_members_button_shows_until_the_members_are_beside_the_list(cx: &mut TestAppContext) {
     for shown in [false, true] {
         let (rig, log) = host(cx, 1280., move |log, _, _, _| {

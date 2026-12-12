@@ -246,6 +246,11 @@ impl AppRoot {
                 }
                 m.timers.remove(community_id);
                 m.fired.remove(community_id);
+                // Leaving is this user's own doing: no notice, the shell just goes home.
+                if *cause == RemovalCause::Left {
+                    cx.notify();
+                    return;
+                }
                 let removal = Removal {
                     community_id: community_id.clone(),
                     name: name.clone(),
@@ -687,6 +692,7 @@ impl AppRoot {
                 RemovalCause::Banned { .. } => "banned",
                 RemovalCause::Kicked { .. } => "kicked",
                 RemovalCause::Deleted => "deleted",
+                RemovalCause::Left => "left",
             };
             (removal.community_id.clone(), cause)
         })

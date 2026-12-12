@@ -102,11 +102,82 @@ async fn a_refused_edit_puts_the_row_back() {
         .edit_message(id.clone(), draft("after"), None)
         .await
         .unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }));
+    // The server's words, shown as they are (`CoreError::Refused`).
+    assert_eq!(
+        error,
+        CoreError::Refused {
+            code: "FORBIDDEN".into(),
+            message: "refused: FORBIDDEN".into(),
+        }
+    );
+    assert_eq!(error.to_string(), "refused: FORBIDDEN");
     rig.sync();
     assert_eq!(rig.row(&id).display, "before");
     assert!(!rig.row(&id).edited);
     assert!(!rig.row(&id).edit_pending);
+}
+
+#[tokio::test]
+async fn an_edit_the_server_finds_too_long_shows_its_message() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, ME, "before")]).await;
+    let mut too_long = refusal(400, "MESSAGE_TOO_LONG");
+    too_long.message = "Messages can be at most 4000 characters.".into();
+    rig.backend.fail_next("update", too_long);
+    let error = rig
+        .core
+        .edit_message(id.clone(), draft("after"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Messages can be at most 4000 characters."
+    );
+    rig.sync();
+    assert_eq!(rig.row(&id).display, "before");
+}
+
+#[tokio::test]
+async fn an_edit_over_the_limit_is_refused_before_anything_changes() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, ME, "before")]).await;
+    // Before the server's limit is known (or from a server older than it) there is none.
+    rig.core
+        .edit_message(id.clone(), draft(&"a".repeat(5000)), None)
+        .await
+        .unwrap();
+    rig.backend.w3.answer(
+        "public_settings",
+        serde_json::json!({
+            "name": "Test", "registrationMode": "OPEN", "maxFileSizeBytes": 1000,
+            "gifSearchEnabled": false, "passwordResetEnabled": true,
+            "desktopBrowserLogin": false, "maxMessageLength": 4000,
+        }),
+    );
+    rig.core.probe_server("http://server".into()).await.unwrap();
+    let calls = rig.backend.action_calls().len();
+    let error = rig
+        .core
+        .edit_message(id.clone(), draft(&"a".repeat(4001)), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, CoreError::Refused { code, .. } if code == "MESSAGE_TOO_LONG"),
+        "{error:?}"
+    );
+    rig.sync();
+    assert_eq!(
+        rig.row(&id).display,
+        "a".repeat(5000),
+        "the refused edit changed nothing"
+    );
+    assert!(!rig.row(&id).edit_pending);
+    assert_eq!(rig.backend.action_calls().len(), calls, "nothing sent");
+    // At the limit is fine.
+    rig.core
+        .edit_message(id.clone(), draft(&"a".repeat(4000)), None)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

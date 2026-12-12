@@ -10,7 +10,7 @@ use semaphore_core::model::{
     BanDuration, BanRequest, ChannelPreset, CommunityCaps, LoadState, NotAllowed, OverwriteRow,
     OverwriteTarget, OverwritesDraft, RemovalCause, RoleDraft, RolePatch, ViewKey, VoiceStatus,
 };
-use semaphore_core::platform::CoreEvent;
+use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
 
 const COMMUNITY: &str = "comm";
@@ -683,6 +683,96 @@ async fn kicked_or_deleted_say_why_and_someone_elses_kick_only_refreshes() {
         json!({ "communityId": COMMUNITY }),
     ));
     assert_eq!(removed(&rig.settle().await)[0].2, RemovalCause::Deleted);
+}
+
+#[tokio::test]
+async fn leaving_drops_the_community_and_its_call_once_without_a_moderators_cause() {
+    let mut rig = in_call().await;
+    rig.events.take();
+    rig.core.leave_community(COMMUNITY.into()).await.unwrap();
+    let mut events = rig.settle().await;
+    assert_eq!(rig.backend.w4.count("leave_community"), 1);
+    // The server tells every session of this user, this one too: nothing more happens.
+    rig.core.ingest(event(
+        "memberLeftCommunity",
+        json!({ "communityId": COMMUNITY, "userId": ME }),
+    ));
+    events.extend(rig.settle().await);
+    assert_eq!(
+        removed(&events),
+        [(
+            COMMUNITY.to_owned(),
+            "Community".to_owned(),
+            RemovalCause::Left
+        )]
+    );
+    assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
+    assert_eq!(rig.core.voice().room, None);
+}
+
+#[tokio::test]
+async fn a_leave_the_server_answers_not_a_member_drops_the_community_as_left() {
+    // Left or removed while this client didn't hear it: the 404 is the same as leaving.
+    let mut rig = in_call().await;
+    rig.events.take();
+    rig.backend
+        .w4
+        .fail_next("leave_community", refusal(404, "Membership not found"));
+    rig.core.leave_community(COMMUNITY.into()).await.unwrap();
+    assert_eq!(
+        removed(&rig.settle().await),
+        [(
+            COMMUNITY.to_owned(),
+            "Community".to_owned(),
+            RemovalCause::Left
+        )]
+    );
+    assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
+}
+
+#[tokio::test]
+async fn the_owner_is_refused_in_the_servers_words_and_keeps_the_call() {
+    let mut rig = in_call().await;
+    rig.events.take();
+    let words =
+        "The owner can't leave the community. Transfer ownership first, or delete the community.";
+    rig.backend
+        .w4
+        .fail_next("leave_community", refusal(403, words));
+    let error = rig
+        .core
+        .leave_community(COMMUNITY.into())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        CoreError::Refused {
+            code: "FORBIDDEN".into(),
+            message: words.into(),
+        }
+    );
+    assert!(removed(&rig.settle().await).is_empty());
+    assert!(rig.core.communities().iter().any(|c| c.id == COMMUNITY));
+    assert_eq!(rig.core.voice().status, VoiceStatus::Connected);
+}
+
+#[tokio::test]
+async fn leaving_in_another_session_drops_the_community_and_someone_elses_leave_does_not() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.core.communities();
+    rig.settle().await;
+    rig.core.ingest(event(
+        "memberLeftCommunity",
+        json!({ "communityId": COMMUNITY, "userId": "pat" }),
+    ));
+    assert!(removed(&rig.settle().await).is_empty());
+    assert!(rig.core.communities().iter().any(|c| c.id == COMMUNITY));
+
+    rig.core.ingest(event(
+        "memberLeftCommunity",
+        json!({ "communityId": COMMUNITY, "userId": ME }),
+    ));
+    assert_eq!(removed(&rig.settle().await)[0].2, RemovalCause::Left);
 }
 
 fn capabilities(timed_out_until: Option<&str>) -> Value {

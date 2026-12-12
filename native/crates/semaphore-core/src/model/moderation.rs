@@ -224,4 +224,7 @@ pub enum RemovalCause {
     },
     /// The community was deleted.
     Deleted,
+    /// This user left it (`Core::leave_community`, here or in another session). Nothing to
+    /// announce: close what's open there and go home, without a notice.
+    Left,
 }

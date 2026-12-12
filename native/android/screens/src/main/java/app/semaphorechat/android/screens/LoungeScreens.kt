@@ -19,6 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,6 +43,7 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.ConfirmDialog
 import app.semaphorechat.android.kit.Dock
 import app.semaphorechat.android.kit.DockDivider
 import app.semaphorechat.android.kit.DockItem
@@ -78,7 +83,22 @@ object LoungeText {
     const val BACK = "Back to the community"
     const val FIND = "Find a community"
     const val NO_MATCH = "No community matches that."
+    const val LEAVE = "Leave community"
+    const val LEAVE_BODY = "You'll lose access to its channels and messages. To come back, you'll need a new invite."
+    const val LEAVE_IN_CALL = "You'll also leave the voice call."
+    fun menuLabel(name: String) = "$name, community menu"
+    fun leaveTitle(name: String) = if (name.isBlank()) "Leave this community?" else "Leave ${name.trim()}?"
+    fun leaveBody(inCall: Boolean) = if (inCall) "$LEAVE_BODY $LEAVE_IN_CALL" else LEAVE_BODY
 }
+
+/**
+ * Leaving the community on screen: the question's phase (shared with leaving a group DM) and
+ * whether this user is in a call there, which leaving ends.
+ */
+data class CommunityLeaveModel(val phase: LeavePhase = LeavePhase.Idle, val inCall: Boolean = false)
+
+/** Leave community's actions: the menu's row asks, then the question confirms or cancels. */
+class CommunityLeaveActions(val onAsk: () -> Unit, val onConfirm: () -> Unit, val onCancel: () -> Unit)
 
 private const val SKELETON_ROWS = 6
 private const val DOCK_SKELETONS = 3
@@ -136,24 +156,62 @@ fun LoungeScreen(
     canCreateCommunity: Boolean = false,
     /** A long press on a channel row: the channel sheet. */
     onChannelOptions: ((String) -> Unit)? = null,
+    leave: CommunityLeaveModel = CommunityLeaveModel(),
+    leaveActions: CommunityLeaveActions? = null,
+    menuOpenAtStart: Boolean = false,
 ) {
-    LoungeFrame(
-        communities = communities,
-        current = home?.community?.id,
-        inboxCurrent = false,
-        inboxCount = inboxCount,
-        allOpen = allOpen,
-        sheetQuery = sheetQuery,
-        onSheetQuery = onSheetQuery,
-        onOpenCommunity = onOpenCommunity,
-        onOpenInbox = onOpenInbox,
-        onOpenAll = onOpenAll,
-        onCloseAll = onCloseAll,
-        onOpenSettings = onOpenSettings,
-        onSignOut = onSignOut,
-        onAddCommunity = onAddCommunity,
-    ) {
-        Pane(communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onAddCommunity, canCreateCommunity, onChannelOptions)
+    var menuOpen by rememberSaveable(home?.community?.id) { mutableStateOf(menuOpenAtStart) }
+    Box(Modifier.fillMaxSize()) {
+        LoungeFrame(
+            communities = communities,
+            current = home?.community?.id,
+            inboxCurrent = false,
+            inboxCount = inboxCount,
+            allOpen = allOpen,
+            sheetQuery = sheetQuery,
+            onSheetQuery = onSheetQuery,
+            onOpenCommunity = onOpenCommunity,
+            onOpenInbox = onOpenInbox,
+            onOpenAll = onOpenAll,
+            onCloseAll = onCloseAll,
+            onOpenSettings = onOpenSettings,
+            onSignOut = onSignOut,
+            onAddCommunity = onAddCommunity,
+        ) {
+            Pane(
+                communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers,
+                onAddCommunity, canCreateCommunity, onChannelOptions,
+                onOpenMenu = if (home != null && leaveActions != null) ({ menuOpen = true }) else null,
+                menuOpen = menuOpen,
+            )
+        }
+        // Over the frame: the community menu, then the question naming the community and what
+        // leaving ends.
+        if (home != null && leaveActions != null) {
+            Sheet(open = menuOpen, onClose = { menuOpen = false }, title = home.community.name) {
+                Button(
+                    LoungeText.LEAVE,
+                    onClick = {
+                        menuOpen = false
+                        leaveActions.onAsk()
+                    },
+                    modifier = Modifier.testTag("community-leave"),
+                    variant = ButtonVariant.QuietDanger,
+                    startIcon = Icons.LogOut,
+                    fullWidth = true,
+                )
+            }
+            ConfirmDialog(
+                open = leave.phase.open,
+                title = LoungeText.leaveTitle(home.community.name),
+                description = LoungeText.leaveBody(leave.inCall),
+                confirmLabel = LoungeText.LEAVE,
+                onConfirm = leaveActions.onConfirm,
+                onCancel = leaveActions.onCancel,
+                busy = leave.phase is LeavePhase.Working,
+                error = (leave.phase as? LeavePhase.Failed)?.message,
+            )
+        }
     }
 }
 
@@ -222,10 +280,12 @@ private fun Pane(
     onAddCommunity: ((CommunityAddStart) -> Unit)?,
     canCreateCommunity: Boolean,
     onChannelOptions: ((String) -> Unit)?,
+    onOpenMenu: (() -> Unit)?,
+    menuOpen: Boolean,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, onOpenMenu, menuOpen)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
@@ -284,6 +344,8 @@ private fun CommunityHome(
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
     onOpenMembers: (() -> Unit)?,
     onChannelOptions: ((String) -> Unit)?,
+    onOpenMenu: (() -> Unit)?,
+    menuOpen: Boolean,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -310,6 +372,18 @@ private fun CommunityHome(
                             variant = ButtonVariant.Text,
                             size = ButtonSize.Sm,
                             startIcon = Icons.Users,
+                        )
+                    }
+                    // The community menu (the web's header chevron): Leave community for now.
+                    if (onOpenMenu != null) {
+                        IconButton(
+                            Icons.ChevronDown,
+                            LoungeText.menuLabel(home.community.name),
+                            onClick = onOpenMenu,
+                            modifier = Modifier.testTag("community-menu"),
+                            variant = IconButtonVariant.Soft,
+                            size = ButtonSize.Sm,
+                            selected = menuOpen,
                         )
                     }
                 }

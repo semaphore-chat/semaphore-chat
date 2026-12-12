@@ -31,6 +31,9 @@ pub struct ServerInfo {
     pub url: String,
     pub name: Option<String>,
     pub max_file_bytes: Option<u64>,
+    /// The longest message text the server takes, in code points (`maxMessageLength`); 0 from a
+    /// server older than the field (#1215), which has no limit: no counter, no local refusal.
+    pub max_message_length: u32,
     pub password_reset: bool,
     /// Who may register. Hide Register when `Closed`.
     pub registration: RegistrationMode,

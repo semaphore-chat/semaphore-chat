@@ -30,8 +30,8 @@ use semaphore_core::cache::QueryKey;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ChannelKind, ChannelModeration, ChannelModerationView,
     ChannelPermissions, ChannelRow, CommunityRow, ConnectionQuality, Conversation, DisplayRole,
-    DraftFile, DraftMention, EmojiView, ErrorView, FileRange, LinkPreviewView, ListOp, LoadState,
-    LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
+    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileRange, LinkPreviewView, ListOp,
+    LoadState, LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
     MessageDraft, MessageLink, MessageRow, ParticipantView, PinnedList, PinnedRow, RailCounts,
     ReactionUsers, ReactionView, ReplyToView, ScreenShareRequest, SearchHit, SearchScope, SegKind,
     SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
@@ -328,6 +328,15 @@ pub struct DraftMention {
     pub end: u32,
     pub kind: MentionKind,
     pub id: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct DraftLength {
+    pub count: u32,
+    pub limit: u32,
+    pub remaining: i64,
+    pub show_counter: bool,
+    pub over: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -829,6 +838,7 @@ pub enum CoreError {
     Unavailable { what: String },
     Failed { message: String },
     Cancelled { what: String },
+    Refused { code: String, message: String },
 }
 
 /// Pushed out of core to the app, across the language boundary.
@@ -1422,8 +1432,8 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 147, "async exports found");
-        assert_eq!(syncs, 112, "sync exports found");
+        assert_eq!(asyncs, 148, "async exports found");
+        assert_eq!(syncs, 114, "sync exports found");
     }
 
     #[test]

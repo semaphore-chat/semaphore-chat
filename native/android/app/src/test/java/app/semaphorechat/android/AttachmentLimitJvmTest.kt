@@ -85,6 +85,7 @@ class AttachmentLimitJvmTest {
                 url = "https://chat.example",
                 name = "Example",
                 maxFileBytes = 25u * 1024u * 1024u,
+                maxMessageLength = 4000u,
                 passwordReset = false,
                 registration = RegistrationMode.INVITE_ONLY,
                 browserSignIn = false,

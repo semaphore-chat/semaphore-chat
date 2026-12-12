@@ -158,6 +158,12 @@ impl DraftStore {
 /// back in the order to show them, as `useMentionAutocomplete` ranks them.
 pub trait MentionSource {
     fn candidates(&self, query: &str) -> Vec<MentionCandidate>;
+
+    /// The server's message limit in code points (`Core::max_message_length`); 0 is no limit,
+    /// for a server older than the field and for sources that don't know one.
+    fn max_message_length(&self) -> u32 {
+        0
+    }
 }
 
 #[derive(Clone)]

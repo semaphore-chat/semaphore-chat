@@ -304,7 +304,7 @@ impl State {
     /// This user lost the community (kicked or banned): W5-A's `w5a_drop_community` leaves a call
     /// there, drops the shared caches and announces it once, however many times the server says
     /// so (#673); W5-B's own caches go after it.
-    fn w5b_removed(&mut self, community_id: &str, cause: RemovalCause) {
+    pub(crate) fn w5b_removed(&mut self, community_id: &str, cause: RemovalCause) {
         self.w5a_drop_community(community_id, Some(cause));
         self.w5b_drop_community(community_id);
     }
@@ -331,6 +331,11 @@ impl State {
                     },
                 );
             }
+            // Left in another session of this user's (or here, already dropped): as a kick, with
+            // nothing to announce (`RemovalCause::Left`).
+            ServerEvent::MemberLeftCommunity(event) if event.user_id == me => {
+                self.w5b_removed(&event.community_id, RemovalCause::Left);
+            }
             ServerEvent::UserBanned(event) if event.user_id == me => {
                 let until_ms = event.expires_at.map(|at| at.as_millisecond());
                 self.w5b_removed(
@@ -346,6 +351,9 @@ impl State {
                 self.w5b_drop_community(&event.community_id);
             }
             ServerEvent::UserKicked(event) => {
+                self.w5b_moderated(&event.community_id, &event.user_id);
+            }
+            ServerEvent::MemberLeftCommunity(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
             }
             ServerEvent::UserBanned(event) => {

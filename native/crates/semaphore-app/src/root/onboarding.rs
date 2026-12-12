@@ -51,6 +51,7 @@ fn message(error: &CoreError) -> String {
         CoreError::Failed { message } => message.clone(),
         CoreError::Unavailable { what } => format!("not available: {what}"),
         cancelled @ CoreError::Cancelled { .. } => cancelled.to_string(),
+        CoreError::Refused { message, .. } => message.clone(),
     }
 }
 

@@ -13,6 +13,7 @@ import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.DmDetailsModel
 import app.semaphorechat.android.screens.InboxTab
+import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.PickerMode
@@ -24,6 +25,7 @@ import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.errorText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,6 +46,7 @@ import uniffi.semaphore.ServerInputException
 import uniffi.semaphore.ServerScheme as CoreServerScheme
 import uniffi.semaphore.InviteLink
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.canonicalServerUrl
 import uniffi.semaphore.serverInputFromSaved
 import uniffi.semaphore.splitServerInput
@@ -174,6 +177,9 @@ class AppModel(
     private var networkHandle: AutoCloseable? = null
     private var networkRetry: Job? = null
 
+    /** Leave community's question; before [init], whose collectors already read it. */
+    private val communityLeaveState = MutableStateFlow<CommunityLeave?>(null)
+
     init {
         // While the restore can't reach the server, a returning network retries it.
         scope.launch { startState.collect { watchNetwork(it is StartState.Unreachable) } }
@@ -186,6 +192,7 @@ class AppModel(
         }
         scope.launch {
             store.notices.collect { notice ->
+                if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
                 if (notice is CoreNotice.ChannelRemoved) {
                     val top = navigator.top
                     if (top is Route.Channel && top.channelId == notice.channelId) navigator.pop()
@@ -504,6 +511,7 @@ class AppModel(
      */
     private fun onCommunities(communities: Load<List<CommunitySummary>>) {
         val list = (communities as? Load.Ready)?.value ?: return
+        forgetLeave { id -> list.any { it.id == id } }
         val shown = navigator.community
         val top = navigator.top
         if (top is Route.Community && top.id == null || shown != null && list.none { it.id == shown }) {
@@ -516,6 +524,7 @@ class AppModel(
     // ----- the Lounge ----------------------------------------------------------------------
 
     fun openCommunity(id: String) {
+        forgetLeave { it == id }
         navigator.openCommunity(id)
         server?.let { lastCommunity.set(it, id) }
     }
@@ -630,6 +639,55 @@ class AppModel(
     fun addPeoplePicker(dmId: String): PeoplePickerStore {
         val members = store.inbox.dms.value[dmId]?.members?.map { it.id }.orEmpty().toSet()
         return PeoplePickerStore(people, scope, PickerMode.AddPeople, dmId = dmId, exclude = members)
+    }
+
+    /** Leave community's question and the community it is about; null when none is open. */
+    val communityLeave: StateFlow<CommunityLeave?> = communityLeaveState
+
+    /** The question's phase for [communityId]: another community's question is never shown here. */
+    fun leavePhase(communityId: String?): LeavePhase =
+        communityLeaveState.value?.takeIf { it.communityId == communityId }?.phase ?: LeavePhase.Idle
+
+    /** The community menu's "Leave community" for [communityId]: the question asks. */
+    fun askLeaveCommunity(communityId: String) = communityLeaveState.update {
+        if (it?.phase is LeavePhase.Working) it else CommunityLeave(communityId, LeavePhase.Confirming)
+    }
+
+    /** Cancel: nothing while the request is on its way. */
+    fun cancelLeaveCommunity() = communityLeaveState.update { if (it?.phase is LeavePhase.Working) it else null }
+
+    /**
+     * [communityId] went away (kicked, deleted, left elsewhere) or another community opened: its
+     * question closes, so it can't come back over the next community.
+     */
+    private fun forgetLeave(keep: (String) -> Boolean) = communityLeaveState.update {
+        if (it == null || keep(it.communityId)) it else null
+    }
+
+    /** This user is in a call in [communityId]: leaving ends it, and the question says so. */
+    fun inCallIn(communityId: String): Boolean =
+        (core.voice().room as? VoiceRoom.Channel)?.communityId == communityId
+
+    /**
+     * The question's button. Core drops the community once the server agrees (ending a call
+     * there), and the community list moves the app on; the owner's refusal stays in the question
+     * in the server's words.
+     */
+    fun confirmLeaveCommunity(communityId: String) {
+        if (communityLeaveState.value?.phase is LeavePhase.Working) return
+        communityLeaveState.value = CommunityLeave(communityId, LeavePhase.Working)
+        scope.launch {
+            val after = try {
+                core.leaveCommunity(communityId)
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                CommunityLeave(communityId, LeavePhase.Failed(coreErrorText(error) ?: LEAVE_COMMUNITY_FAILED))
+            }
+            // Only this community's question: it may have been closed meanwhile.
+            communityLeaveState.update { if (it?.communityId == communityId) after else it }
+        }
     }
 
     /** A profile's Message, for one open profile sheet. */
@@ -885,3 +943,6 @@ data class CallTap(val ring: Ring, val answer: Boolean)
 
 /** An Answer the screen carries out: the DM whose call to join, and its name for the call screen. */
 data class AnswerRequest(val dmGroupId: String, val name: String)
+
+/** Leave community's question for one community, and where it is. */
+data class CommunityLeave(val communityId: String, val phase: LeavePhase)

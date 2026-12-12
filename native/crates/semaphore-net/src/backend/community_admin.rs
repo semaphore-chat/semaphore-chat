@@ -106,6 +106,14 @@ impl CommunityAdminBackend for HttpBackend {
         rpc!(self, c => c.membership_controller_create(body))
     }
 
+    async fn membership_controller_leave_community(
+        &self,
+        community_id: String,
+    ) -> BackendResult<()> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.membership_controller_leave_community(community_id))
+    }
+
     async fn alias_groups_controller_get_community_alias_groups(
         &self,
         community_id: String,

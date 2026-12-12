@@ -329,6 +329,7 @@ pub enum RemovalCause {
         until_ms: Option<i64>,
     },
     Deleted,
+    Left,
 }
 
 #[uniffi::export]

@@ -407,6 +407,7 @@ impl Core {
                 message: "nothing to send".into(),
             });
         }
+        self.refuse_too_long(&draft)?;
         // The bytes go to the upload job; the send itself only needs how many.
         let files = std::mem::take(&mut draft.files);
         let file_count = files.len();

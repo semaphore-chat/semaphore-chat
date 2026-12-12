@@ -367,7 +367,8 @@ class ComposerStore(
     private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     /** A saved edit was refused (core put the message back): the chat says so. */
-    private val onEditFailed: () -> Unit = {},
+    /** A save was refused: the reason in words fit to show, or null for the generic line. */
+    private val onEditFailed: (String?) -> Unit = {},
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -609,9 +610,10 @@ class ComposerStore(
                     raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply,
                     droppedLead = "This phone ran out of memory for",
                 )
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
-                restore(raw, picks, sending, null, reply = reply)
+                // A refusal (core's "Messages can be at most ...") says why under the field.
+                restore(raw, picks, sending, coreErrorText(error), reply = reply)
             }
         }
     }
@@ -805,9 +807,9 @@ class ComposerStore(
                 core.editMessage(editing.messageId, MessageDraft(text, mentions, null, emptyList()), null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Not only CoreException: a UniFFI internal failure mustn't end the process.
-                onEditFailed()
+                onEditFailed(coreErrorText(error))
                 val reopen = synchronized(lock) {
                     val idle = mode == ComposerMode.Normal && files.isEmpty() && draft.text.isEmpty()
                     if (idle) {
@@ -896,6 +898,11 @@ class ComposerStore(
         } else {
             emptyList()
         }
+        // Core counts as the server does (spans, mentions as their text) against its limit.
+        val text = wellFormed(draft.text).trim()
+        // The same mentions send and save resolve (typed #channel names too), so the counter and
+        // core's own refusal agree.
+        val length = if (text.isEmpty()) null else core.draftLength(MessageDraft(text, draftMentions(text, picked.toList(), ::lookup), null, emptyList()))
         stateFlow.value = ComposerModel(
             access,
             suggestions,
@@ -903,6 +910,8 @@ class ComposerStore(
             canAttach,
             fileProblem,
             mode,
+            counter = length?.takeIf { it.showCounter }?.remaining?.toInt(),
+            overLimit = length?.over == true,
         )
     }
 

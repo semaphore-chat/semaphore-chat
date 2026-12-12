@@ -5,7 +5,7 @@
 use super::stories::{Body, Palette, colour, labelled, picture, view};
 use super::{
     AttachmentKind, AttachmentTile, BannerKind, Composer, ComposerBanner, ComposerCap,
-    ComposerMode, ComposerNotice, Suggestion, SuggestionList,
+    ComposerCounter, ComposerMode, ComposerNotice, Suggestion, SuggestionList,
 };
 use crate::kit::{IconButton, IconButtonVariant, Island, Padding, Pill};
 use crate::stories::Story;
@@ -302,6 +302,78 @@ fn at_keyboard_cap(window: &mut Window, cx: &mut App) -> AnyElement {
     at_cap(ComposerCap::Keyboard, window, cx)
 }
 
+const NEAR_LIMIT: &str = "the long version, since you asked: we meet at the north gate at six, \
+bring the spare radios, and whoever has the van keys texts the group before leaving";
+
+/// The counter near the message limit: the characters left in the last tenth, then over it in
+/// danger with Send off; the same while editing, with a phone-width column for the squeeze.
+fn counter_body(window: &mut Window, cx: &mut App) -> AnyElement {
+    let editing = ComposerBanner::new(
+        BannerKind::Editing,
+        "Editing message",
+        "Cancel editing",
+        |_, _| {},
+    );
+    let states: Vec<(&'static str, Composer)> = vec![
+        (
+            "Near the limit: 212 characters left",
+            full("count-near", NEAR_LIMIT, window, cx).counter(Some(ComposerCounter::new(212))),
+        ),
+        (
+            "At the limit: 0 left, Send still on",
+            full("count-zero", NEAR_LIMIT, window, cx).counter(Some(ComposerCounter::new(0))),
+        ),
+        (
+            "Over the limit: -27 in danger, Send off",
+            full("count-over", NEAR_LIMIT, window, cx)
+                .counter(Some(ComposerCounter::new(-27)))
+                .can_send(false),
+        ),
+        (
+            "Editing over the limit: Save off",
+            full("count-edit", NEAR_LIMIT, window, cx)
+                .mode(ComposerMode::Save)
+                .banner(editing)
+                .counter(Some(ComposerCounter::new(-1204)))
+                .can_send(false),
+        ),
+    ];
+    let mut children: Vec<AnyElement> = states
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, composer))| {
+            labelled(
+                label,
+                vec![column(
+                    ["n0", "n1", "n2", "n3"][index],
+                    vec![composer.into_any_element()],
+                )],
+                cx,
+            )
+        })
+        .collect();
+    let phone = full("count-phone", NEAR_LIMIT, window, cx)
+        .cap(ComposerCap::Phone)
+        .counter(Some(ComposerCounter::new(-3)))
+        .can_send(false);
+    children.push(labelled(
+        "Phone width, over the limit",
+        vec![
+            div()
+                .w(px(360.))
+                .child(column("n4", vec![phone.into_any_element()]))
+                .into_any_element(),
+        ],
+        cx,
+    ));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .children(children)
+        .into_any_element()
+}
+
 /// Queued in the composer's tray: not pressable, a thumbnail for a picture, Remove, a long name.
 fn queued_body(_: &mut Window, _: &mut App) -> AnyElement {
     div()
@@ -348,6 +420,8 @@ pub fn stories() -> Vec<Story> {
             Dark,
             mentions_loading_body
         ),
+        story!("kit-composer-counter", Dark, counter_body),
+        story!("kit-composer-counter-light", Light, counter_body),
         story!("kit-composer-at-cap", Dark, at_desktop_cap),
         story!("kit-composer-at-phone-cap", Dark, at_phone_cap),
         story!("kit-composer-at-keyboard-cap", Dark, at_keyboard_cap),

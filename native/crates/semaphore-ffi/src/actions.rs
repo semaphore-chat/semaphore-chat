@@ -2,10 +2,29 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
-use semaphore_core::model::{ChannelModerationView, MessageDraft, PinnedList, ReactionUsers};
+use semaphore_core::model::{
+    ChannelModerationView, DraftLength, MessageDraft, PinnedList, ReactionUsers,
+};
 
 #[uniffi::export]
 impl SemaphoreCore {
+    /// How long the draft is against the server's limit, and whether the composer shows a
+    /// counter (`Core::draft_length`).
+    pub fn draft_length(&self, draft: MessageDraft) -> DraftLength {
+        self.sync(move |core| core.draft_length(&draft))
+    }
+
+    /// The server's `maxMessageLength`, or the default.
+    pub fn max_message_length(&self) -> u32 {
+        self.sync(|core| core.max_message_length())
+    }
+
+    /// Leaves the community (`Core::leave_community`). The owner gets `CoreError::Refused`.
+    pub async fn leave_community(&self, community_id: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.leave_community(community_id).await })
+            .await
+    }
+
     pub async fn toggle_reaction(
         &self,
         message_id: String,

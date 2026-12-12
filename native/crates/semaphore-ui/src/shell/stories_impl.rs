@@ -190,6 +190,10 @@ pub(crate) struct Options {
     pub update: Option<AnyView>,
     /// The account menu open over your own card.
     pub account_menu: bool,
+    /// The community menu open (Leave community at its end).
+    pub community_menu: bool,
+    /// The Leave community question open on the first frame; `Some(true)`: the owner, refused.
+    pub leave: Option<bool>,
     /// The left island scrolled to its end (a long list under the update card).
     pub left_at_end: bool,
     /// Real views in place of the stand-ins, for the W2 stories that show them in the shell.
@@ -220,6 +224,8 @@ impl Default for Options {
             more_open: false,
             update: None,
             account_menu: false,
+            community_menu: false,
+            leave: None,
             left_at_end: false,
             route_sidebar: None,
             accessory: None,
@@ -286,6 +292,7 @@ pub(crate) fn shell_view(
 
     let more_open = options.more_open;
     let account_menu = options.account_menu;
+    let (community_menu, leave) = (options.community_menu, options.leave);
     let left_at_end = options.left_at_end;
     let (connection, members_open, phone_content, side_panel) = (
         options.connection,
@@ -333,6 +340,15 @@ pub(crate) fn shell_view(
         shell.pinned_count = 1;
         shell.more_open = more_open;
         shell.account_menu_open = account_menu;
+        shell.menu_open = community_menu;
+        // Leaving answers at once: the owner's refusal in the server's words, else done.
+        shell.leave_community = Some(Rc::new(move |_, _, _| {
+            Task::ready(match leave {
+                Some(true) => Err(OWNER_CANT_LEAVE.to_owned()),
+                _ => Ok(()),
+            })
+        }));
+        shell.leave_story = leave;
         if left_at_end {
             shell.left_scroll.scroll_to_bottom();
         }
@@ -541,6 +557,10 @@ fn ready_package() -> crate::update::UpdateStatus {
     }
 }
 
+/// The server's refusal when the owner leaves (`MembershipService.remove`).
+const OWNER_CANT_LEAVE: &str =
+    "The owner can't leave the community. Transfer ownership first, or delete the community.";
+
 macro_rules! shell_story {
     ($name:literal, $($field:ident: $value:expr),* $(,)?) => {
         Story::new($name, |env, window, cx| {
@@ -559,6 +579,15 @@ pub fn stories() -> Vec<Story> {
         shell_story!("shell-offline", connection: ConnectionState::Offline),
         // The account menu over your own card (the web's `AccountMenu`): places, then Sign out.
         shell_story!("shell-account-menu", account_menu: true),
+        // The community menu: any member may leave, after a question naming the community.
+        shell_story!("shell-community-menu", community_menu: true),
+        shell_story!("shell-leave-community", leave: Some(false)),
+        shell_story!(
+            "shell-leave-community-in-call",
+            leave: Some(false),
+            edit: connect_hangout,
+        ),
+        shell_story!("shell-leave-community-owner-refused", leave: Some(true)),
         // W13: the update card beside the connection chip's corner; the settings row draws "up to
         // date" (there is no card for it).
         Story::new("shell-update-available", |env, window, cx| {

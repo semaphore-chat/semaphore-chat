@@ -156,6 +156,11 @@
         "$ref": "./openapi.json#/components/schemas/MemberAddedToCommunityPayloadDto"
       }
     },
+    "memberLeftCommunity": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/MemberLeftCommunityPayloadDto"
+      }
+    },
     "messagePinned": {
       "payload": {
         "$ref": "./openapi.json#/components/schemas/MessagePinnedPayloadDto"

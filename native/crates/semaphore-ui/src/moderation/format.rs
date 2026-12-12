@@ -445,6 +445,9 @@ pub fn removed_title(name: &str, cause: &semaphore_core::model::RemovalCause) ->
         ),
         RemovalCause::Deleted if name.is_empty() => "This community was deleted".to_owned(),
         RemovalCause::Deleted => format!("{name} was deleted"),
+        // Never shown: leaving has no notice. Named anyway, so nothing reads as a moderator's.
+        RemovalCause::Left if name.is_empty() => "You left this community".to_owned(),
+        RemovalCause::Left => format!("You left {name}"),
     }
 }
 
@@ -463,6 +466,7 @@ pub fn removed_body(time: &TimeFormat, cause: &semaphore_core::model::RemovalCau
             ..
         } => format!("You can't rejoin {}.", until_label(time, *until)),
         RemovalCause::Deleted => "The community no longer exists.".to_owned(),
+        RemovalCause::Left => "You can rejoin if you have an invite link.".to_owned(),
     }
 }
 
