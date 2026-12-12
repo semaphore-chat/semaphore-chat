@@ -855,7 +855,7 @@ impl ConversationPane {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::conversation::OpenHow;
     use crate::conversation::actions::last_editable;
@@ -1053,9 +1053,9 @@ mod tests {
         fn on_event(&self, _: CoreEvent) {}
     }
 
-    struct PaneRig {
-        window: AnyWindowHandle,
-        pane: Entity<ConversationPane>,
+    pub(crate) struct PaneRig {
+        pub(crate) window: AnyWindowHandle,
+        pub(crate) pane: Entity<ConversationPane>,
         /// The runtime `Exec` commands are queued on, kept alive for the test. It is a
         /// current-thread runtime and nothing polls it, so no command ever runs and no other
         /// thread ever wakes the test scheduler (a real one made the GPUI test nondeterministic).
@@ -1064,7 +1064,7 @@ mod tests {
         _arrived: async_channel::Receiver<()>,
     }
 
-    fn pane_rig(cx: &mut TestAppContext, width: f32) -> PaneRig {
+    pub(crate) fn pane_rig(cx: &mut TestAppContext, width: f32) -> PaneRig {
         cx.update(|cx| {
             gpui_kit::init(cx);
             semaphore_ui::theme::init(cx);
@@ -1129,7 +1129,7 @@ mod tests {
     }
 
     impl PaneRig {
-        fn draw(&self, cx: &mut TestAppContext) {
+        pub(crate) fn draw(&self, cx: &mut TestAppContext) {
             cx.update_window(self.window, |_, window, cx| {
                 window.render_frame(cx);
             })
@@ -1137,7 +1137,7 @@ mod tests {
             cx.run_until_parked();
         }
 
-        fn start(
+        pub(crate) fn start(
             &self,
             cx: &mut TestAppContext,
             conversation: Conversation,

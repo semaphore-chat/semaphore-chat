@@ -2,7 +2,7 @@
 //! (edit in place, delete and removal, pins, reactions through the emoji picker), links and jumps
 //! to a message, and the notice that shows what the server refused, in its own words.
 
-use super::{ConversationPane, FileSource, OpenHow, PaneEvent, TYPING_EVERY, Which, read_files};
+use super::{ConversationPane, FileSource, OpenHow, PaneEvent, Which, read_files};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreError;
@@ -17,7 +17,7 @@ use semaphore_ui::kit::LiveElement;
 use semaphore_ui::kit::Toast;
 use semaphore_ui::messages::MessageListEvent;
 use semaphore_ui::theme::SemTheme as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long a row the user jumped to stays tinted.
 const FLASH_FOR: Duration = Duration::from_secs(2);
@@ -463,13 +463,8 @@ impl ConversationPane {
                 draft,
                 attachments,
             } => {
-                self.last_typing = None;
                 if mode == ComposerMode::Send {
-                    let stop_for = conversation.clone();
-                    let typing_core = core.clone();
-                    self.exec.fire(async move {
-                        let _ = typing_core.send_typing(stop_for, false).await;
-                    });
+                    self.stop_typing_for(conversation.clone());
                 }
                 let composer = composer.downgrade();
                 let handle = self.exec.handle().clone();
@@ -516,17 +511,12 @@ impl ConversationPane {
                 let Some(conversation) = self.conversation.clone() else {
                     return;
                 };
-                let now = Instant::now();
-                if self
-                    .last_typing
-                    .is_some_and(|last| now.duration_since(last) < TYPING_EVERY)
-                {
+                // The field was cleared: nobody is typing here any more.
+                if composer.read(cx).value(cx).is_empty() {
+                    self.stop_typing_for(conversation);
                     return;
                 }
-                self.last_typing = Some(now);
-                self.exec.fire(async move {
-                    let _ = core.send_typing(conversation, true).await;
-                });
+                self.typed(cx);
             }
             ComposerEvent::TimeoutEnded => {
                 if let Some(community_id) = &self.community_id {
