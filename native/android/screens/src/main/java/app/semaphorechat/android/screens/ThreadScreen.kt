@@ -281,6 +281,8 @@ private fun ThreadList(
             items(entries, key = { it.key }, contentType = { it::class }) { entry ->
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
+                    // A thread has no unread divider (core keeps none for it).
+                    is ChatEntry.Unread -> Unit
                     is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, onMessageActions, inThread = true)
                 }
             }

@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
@@ -89,6 +91,9 @@ import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.DayDivider
+import app.semaphorechat.android.kit.chat.ListSeparator
+import app.semaphorechat.android.kit.chat.ListSeparatorVariant
+import app.semaphorechat.android.kit.chat.UnreadBar
 import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiPicker
 import app.semaphorechat.android.kit.chat.EmojiPickerText
@@ -132,6 +137,15 @@ object ChatText {
     const val ATTACH_FILES = "Files"
     const val BACK_TO_INBOX = "Back to the inbox"
     fun start(name: String) = "This is the start of #$name."
+    /** The unread divider's label (the guide's `ListSeparator` "New"). */
+    const val UNREAD = "New"
+    const val COULDNT_MARK_READ = "Couldn't mark the conversation as read. Try again."
+
+    /** The unread bar: "12 new messages since 3:42 PM", or without the time when it isn't loaded. */
+    fun unreadSince(count: Int, since: String?): String {
+        val messages = if (count == 1) "1 new message" else "$count new messages"
+        return if (since == null) messages else "$messages since $since"
+    }
 }
 
 /** The line at the top of a conversation's history: a channel's, or a DM's. */
@@ -187,6 +201,10 @@ class ChatActions(
     val onLoadOlder: () -> Unit = {},
     val onLoadNewer: () -> Unit = {},
     val onJump: () -> Unit = {},
+    /** The unread bar was tapped and the first unread isn't loaded: read the rows around it. */
+    val onJumpToUnread: () -> Unit = {},
+    /** The unread bar's "Mark as read": the conversation is read to its newest, the divider goes. */
+    val onMarkAllRead: () -> Unit = {},
     /** The reader scrolled away from the newest row (`true`), or back to it. */
     val onAwayChanged: (Boolean) -> Unit = {},
     /** The newest row is on screen, at the live edge: it may be marked read. */
@@ -758,7 +776,9 @@ private fun ChatList(
     listState: LazyListState,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
-    val entries = remember(chat.messages, format) { chatEntries(chat.messages, format).asReversed() }
+    val unreadAfter = chat.unread?.afterKey
+    val entries = remember(chat.messages, format, unreadAfter) { chatEntries(chat.messages, format, unreadAfter).asReversed() }
+    val dividerIndex = remember(entries) { entries.indexOfFirst { it is ChatEntry.Unread } }
     val scope = rememberCoroutineScope()
 
     // Read at composition, before the new rows are laid out: was the newest row on screen?
@@ -778,12 +798,46 @@ private fun ChatList(
         }
     }
 
+    // Opening where the unread start (Discord's): once this visit's open has landed
+    // ([ChatModel.landing]), a divider above the screen is brought to its top, once per landing.
+    // Rows and a divider shown before it are the last visit's and are never placed from. Until
+    // it's placed nothing is marked read, so the open doesn't read what the reader hasn't seen.
+    var placedLanding by remember(listState) { mutableStateOf(-1) }
+    val placed = chat.landing != 0 && placedLanding == chat.landing
+    LaunchedEffect(chat.landing, dividerIndex, chat.messages.isEmpty(), chat.focusKey) {
+        val landing = chat.landing
+        if (landing == 0 || placedLanding == landing || chat.messages.isEmpty()) return@LaunchedEffect
+        // Nothing to place (nothing unread, a mention's jump, or the divider's row isn't loaded):
+        // this landing is done all the same, so a divider that comes later doesn't move the list.
+        if (dividerIndex >= 0 && chat.focusKey == null && !dividerShown(listState, dividerIndex)) {
+            placeAtTop(listState, dividerIndex)
+        }
+        placedLanding = landing
+    }
+
+    // The bar shows while the divider is above the screen (or not loaded), until the reader has
+    // been at the newest row: reading on below the divider, it takes them back to it.
+    var readToNewest by remember(listState, chat.landing) { mutableStateOf(false) }
+    val dividerAbove by remember(listState, dividerIndex) {
+        derivedStateOf {
+            val top = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            dividerIndex < 0 || dividerIndex > top
+        }
+    }
+    val since = remember(chat.messages, unreadAfter) {
+        val after = chat.messages.indexOfFirst { it.key == unreadAfter }
+        if (after >= 0) chat.messages.getOrNull(after + 1)?.sentAtMs else null
+    }
+
     // Everything read from the list is keyed on it, and every effect on the actions: one call site
     // shows one channel, then another (a #mention, then Back), each with its own list and actions.
     val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     LaunchedEffect(away, actions) { actions.onAwayChanged(away) }
-    LaunchedEffect(newest, away, chat.atLiveEdge, actions) {
-        if (!away && chat.atLiveEdge) actions.onSeenNewest()
+    LaunchedEffect(newest, away, chat.atLiveEdge, placed, actions) {
+        if (placed && !away && chat.atLiveEdge) {
+            readToNewest = true
+            actions.onSeenNewest()
+        }
     }
 
     val nearTop by remember(listState) {
@@ -811,6 +865,7 @@ private fun ChatList(
             items(entries, key = { it.key }, contentType = { it::class }) { entry ->
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
+                    is ChatEntry.Unread -> ListSeparator(ChatText.UNREAD, ListSeparatorVariant.Unread)
                     is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, onMessageActions)
                 }
             }
@@ -828,7 +883,40 @@ private fun ChatList(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.Sm),
             )
         }
+        val unread = chat.unread
+        if (unread != null && placed && !readToNewest && dividerAbove) {
+            UnreadBar(
+                ChatText.unreadSince(unread.count, since?.let(format::listTime)),
+                // Not loaded: the app reads the rows around it, and their landing places it.
+                onJump = {
+                    if (dividerIndex >= 0) scope.launch { placeAtTop(listState, dividerIndex) } else actions.onJumpToUnread()
+                },
+                onMarkRead = actions.onMarkAllRead,
+                modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),
+            )
+        }
     }
+}
+
+/** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */
+private suspend fun dividerShown(listState: LazyListState, index: Int): Boolean {
+    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > index }
+    val info = listState.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+    return item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset
+}
+
+/**
+ * Brings the list's [index] to the top of the screen, the newer rows below it. The list is
+ * reversed, so the item is first brought to the bottom, then the list scrolls toward the newest
+ * by the rest of the screen.
+ */
+private suspend fun placeAtTop(listState: LazyListState, index: Int) {
+    listState.scrollToItem(index)
+    val info = listState.layoutInfo
+    val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
+    val rest = info.viewportEndOffset - info.viewportStartOffset - size
+    if (rest > 0) listState.scrollBy(-rest.toFloat())
 }
 
 @Composable

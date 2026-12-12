@@ -15,12 +15,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -276,17 +278,44 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
     }
 }
 
-/** A day's separator in the list: a hairline with the day in the middle. */
+/** Which break a [ListSeparator] marks (the web kit's `variant`). */
+enum class ListSeparatorVariant {
+    /** A new day: a hairline with the day's name in the middle ("Today"). */
+    Day,
+
+    /** Where the unread messages start: an accent line running to its name at the end ("New"). */
+    Unread,
+}
+
+/**
+ * A break in a list of messages (the web kit's `ListSeparator`): a new day, or where the unread
+ * messages start. A heading named by its label.
+ */
 @Composable
-fun DayDivider(label: String, modifier: Modifier = Modifier) {
-    val hairline = Kit.palette.hairline
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Sm).semantics { heading() },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-    ) {
-        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(hairline))
-        Text(label, variant = TextVariant.Small, tone = TextTone.Secondary)
-        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(hairline))
+fun ListSeparator(label: String, variant: ListSeparatorVariant, modifier: Modifier = Modifier) {
+    val palette = Kit.palette
+    val line = if (variant == ListSeparatorVariant.Day) palette.hairline else palette.accent
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Sm).semantics { heading() }) {
+        // An unread label gets at most half the line, so a long one is cut and the rule still shows.
+        val labelMax = maxWidth / 2
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+        ) {
+            Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(line))
+            when (variant) {
+                ListSeparatorVariant.Day -> {
+                    Text(label, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
+                    Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(line))
+                }
+                ListSeparatorVariant.Unread ->
+                    Text(label, variant = TextVariant.Small, tone = TextTone.Accent, truncate = true, modifier = Modifier.widthIn(max = labelMax))
+            }
+        }
     }
 }
+
+/** A day's separator in the list: [ListSeparator]'s [ListSeparatorVariant.Day]. */
+@Composable
+fun DayDivider(label: String, modifier: Modifier = Modifier) = ListSeparator(label, ListSeparatorVariant.Day, modifier)
