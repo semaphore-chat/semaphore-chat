@@ -232,6 +232,10 @@ pub struct FakeBackend {
     pub around_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub unread: Mutex<Vec<Value>>,
     pub unread_requests: AtomicU64,
+    /// What the unread-counts read fails with, while set.
+    pub unread_error: Mutex<Option<BackendError>>,
+    /// The next unread-counts read waits for this.
+    pub unread_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channels: Mutex<Vec<Value>>,
     pub channel_requests: AtomicU64,
     pub presence_requests: AtomicU64,
@@ -516,7 +520,17 @@ impl CommunitiesBackend for FakeBackend {
         &self,
     ) -> BackendResult<Vec<wire::UnreadCountDto>> {
         self.unread_requests.fetch_add(1, Ordering::SeqCst);
-        decoded(Value::Array(self.unread.lock().unwrap().clone()))
+        // Answered from the counts as they were when the read came in, even if it's held.
+        let counts = self.unread.lock().unwrap().clone();
+        let error = self.unread_error.lock().unwrap().clone();
+        let gate = self.unread_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        if let Some(error) = error {
+            return Err(error);
+        }
+        decoded(Value::Array(counts))
     }
 
     async fn membership_controller_find_all_for_community(

@@ -22,6 +22,9 @@ pub const SEEN_BY_NAMES: usize = 15;
 /// How many unread messages make [`Core::open_conversation_unread`] read around the first of
 /// them instead of the newest: half a page around an anchor, so fewer still fit the newest page.
 pub const OPEN_AT_UNREAD_FROM: u32 = 25;
+/// How long [`Core::open_conversation_unread`] waits for unread counts it doesn't hold yet before
+/// opening at the newest anyway: long enough for a normal answer, short of a blank screen.
+pub const OPEN_COUNTS_WAIT_MS: u64 = 1_500;
 
 /// What these commands keep between calls. Forgotten at sign-out.
 #[derive(Debug, Default)]
@@ -30,6 +33,12 @@ pub(crate) struct ReadingState {
     markers: HashMap<Conversation, Option<Snapshot>>,
     /// Opened before the unread counts arrived: their snapshot waits for them.
     awaiting_counts: HashSet<Conversation>,
+    /// Every channel or DM open so far, counted as it starts (and as `State::open` takes it): an
+    /// unread open that waited for the counts goes ahead only if no other has started since.
+    pub opens: u64,
+    /// An unread open has waited for the counts this session and timed out: later ones don't
+    /// wait, so a slow counts read costs one open its wait, not every open.
+    pub counts_wait_spent: bool,
     /// A subscription change on its way, by parent: the value shown meanwhile, and which change.
     optimistic: HashMap<String, (bool, u64)>,
     /// The server signed in to, which message links must point at.

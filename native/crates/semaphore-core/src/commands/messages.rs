@@ -1,7 +1,10 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
 use super::AROUND_LIMIT;
+use super::reading::OPEN_COUNTS_WAIT_MS;
+use crate::cache::keys;
 use crate::client::Core;
+use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, MessageDraft, SendState};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
@@ -170,10 +173,59 @@ impl Core {
     /// the rows around that message are read ([`Core::open_conversation_at`]); otherwise it opens at
     /// the newest ([`Core::open_conversation`]). If the message last read can't be read around (it
     /// was deleted, or a selection holds the rows), it opens at the newest instead. A thread opens.
+    /// Opened before the unread counts have arrived (just after sign-in), it waits for them, for
+    /// at most [`OPEN_COUNTS_WAIT_MS`]: the place to open depends on them, and a newest page short
+    /// of the first unread would leave the divider out of reach (#1246). It sends no read of its
+    /// own: it waits for the one on its way (sign-in's), or asks for one as any view does
+    /// ([`State::ensure_query`], which keeps a failed read's backoff). It doesn't wait offline,
+    /// while a failed read backs off, or once a wait has timed out this session; then it opens at
+    /// the newest and the divider lands with the counts. Another open started meanwhile wins:
+    /// this one then opens nothing.
     pub async fn open_conversation_unread(
         &self,
         conversation: Conversation,
     ) -> Result<(), CoreError> {
+        let counts = keys::op(keys::UNREAD);
+        // Made before the read can end, so an end between the check and the wait isn't missed.
+        let ended = self.counts_read_ended().notified();
+        let mut ended = std::pin::pin!(ended);
+        ended.as_mut().enable();
+        let waiting_as = self.write(|state, now| {
+            if matches!(conversation, Conversation::Thread { .. }) {
+                return None;
+            }
+            state.reading.opens += 1;
+            let wait = state.main_conversation.as_ref() != Some(&conversation)
+                && state.cache.unread_counts(&counts).is_none()
+                && !state.reading.counts_wait_spent
+                && !state.failed_queries.waiting(&counts, now)
+                && !matches!(
+                    state.connection,
+                    ConnectionState::Offline | ConnectionState::Suspended
+                );
+            if !wait {
+                return None;
+            }
+            state.ensure_query(counts.clone());
+            // No read on its way (no backend, or nobody signed in): nothing to wait for.
+            state
+                .fetching
+                .contains_key(&counts)
+                .then_some(state.reading.opens)
+        });
+        if let Some(mine) = waiting_as {
+            let wait = std::time::Duration::from_millis(OPEN_COUNTS_WAIT_MS);
+            let timed_out = tokio::time::timeout(wait, ended).await.is_err();
+            let superseded = self.write(|state, _| {
+                if timed_out {
+                    state.reading.counts_wait_spent = true;
+                }
+                state.reading.opens != mine
+            });
+            if superseded {
+                return Ok(());
+            }
+        }
         let anchor = self.read(|state| state.unread_anchor(&conversation));
         if let Some(message_id) = anchor
             && self
