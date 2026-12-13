@@ -103,7 +103,7 @@ class CommunityAssetsScreensTest {
         assertEquals(1, uploads)
         model.value = model.value.copy(draft = EmojiDraft("party.png", 2048))
         rule.onNodeWithText("party.png").assertExists()
-        rule.onNode(field(CommunityAssetsTags.EMOJI_NAME)).performTextInput("Party")
+        rule.onNode(field(CommunityAssetsTags.EMOJI_NAME), useUnmergedTree = true).performTextInput("Party")
         rule.onNodeWithText(EmojiRules.NAME_RULE).assertExists()
         rule.onNodeWithTag(CommunityAssetsTags.EMOJI_SUBMIT).performClick()
         assertEquals(1, submitted)
@@ -193,7 +193,7 @@ class CommunityAssetsScreensTest {
         }
         rule.onNodeWithTag(CommunityAssetsTags.SOUND_PREVIEW_PICKED).performClick()
         assertEquals(listOf(SoundText.PICKED), previews)
-        rule.onNode(field(CommunityAssetsTags.SOUND_EMOJI)).performTextInput("📯".repeat(9))
+        rule.onNode(field(CommunityAssetsTags.SOUND_EMOJI), useUnmergedTree = true).performTextInput("📯".repeat(9))
         rule.onNodeWithText(SoundRules.EMOJI_LONG).assertExists()
         rule.onNodeWithTag(CommunityAssetsTags.SOUND_SUBMIT).performClick()
         assertEquals(1, submitted)
