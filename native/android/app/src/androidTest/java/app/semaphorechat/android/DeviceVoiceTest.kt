@@ -339,6 +339,8 @@ class DeviceVoiceTest {
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            // The call header (and its overflow) can come a frame or two after core says Connected.
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription(CallDetailsText.MORE), DeviceSignIn.timeoutMs)
             compose.onNode(hasContentDescription(CallDetailsText.MORE)).whenStill(compose).performClick()
             val item = hasText(CallDetailsText.TITLE) and hasClickAction()
             DeviceUi.waitUntilAtLeastOneExists(compose, item, DeviceSignIn.timeoutMs)
