@@ -68,10 +68,10 @@ describe('Android callback URLs', () => {
   it('only ever go to the Android app, pinned to its package', () => {
     expect(ANDROID_APP_PACKAGE).toBe('app.semaphorechat.android');
     expect(desktopCallbackUrl(params, 'k'.repeat(43))).toBe(
-      `intent://sign-in?code=${'k'.repeat(43)}&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`,
+      `intent://sign-in?code=${'k'.repeat(43)}&state=${state}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`,
     );
     expect(desktopCancelUrl(params)).toBe(
-      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`,
+      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`,
     );
   });
 

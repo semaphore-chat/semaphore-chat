@@ -180,7 +180,7 @@ describe('DesktopLoginPage', () => {
       replace,
       assign,
     } as Location);
-    const intent = `intent://sign-in?code=${code}&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`;
+    const intent = `intent://sign-in?code=${code}&state=${state}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`;
     try {
       const { user } = renderWithProviders(<DesktopLoginPage />, {
         routerProps: { initialEntries: [`/desktop-login?challenge=${challenge}&state=${state}&return=android`] },
@@ -208,7 +208,7 @@ describe('DesktopLoginPage', () => {
     await user.click(screen.getByRole('button', { name: /^cancel$/i }));
 
     expect(redirect).toHaveBeenCalledWith(
-      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`,
+      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`,
     );
     expect(screen.getByText(/the android app wasn't signed in/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /return to the app/i })).not.toBeInTheDocument();

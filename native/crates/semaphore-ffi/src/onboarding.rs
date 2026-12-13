@@ -3,7 +3,7 @@
 //! `Core::set_loopback` isn't exported: a mobile app in the background can be frozen while the
 //! browser is in front, so it signs in with browser through an app link instead
 //! ([`SemaphoreCore::start_app_browser_sign_in`], then [`SemaphoreCore::finish_browser_sign_in`]
-//! with the `semaphore://sign-in?...` link the browser sends back). Over UniFFI the loopback
+//! with the `app.semaphorechat.android://sign-in?...` link the browser sends back). Over UniFFI the loopback
 //! `start_browser_sign_in` stays unavailable.
 
 use crate::SemaphoreCore;
@@ -444,7 +444,7 @@ impl SemaphoreCore {
             .await
     }
 
-    /// The `semaphore://sign-in?...` link the browser sent back: `Core::finish_browser_sign_in`.
+    /// The `app.semaphorechat.android://sign-in?...` link the browser sent back: `Core::finish_browser_sign_in`.
     /// Says whether it was the waiting attempt's; the outcome is `browser_sign_in`'s. Never log
     /// `url`: it holds the code and `state`.
     pub async fn finish_browser_sign_in(&self, url: String) -> bool {

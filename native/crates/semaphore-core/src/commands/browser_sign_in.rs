@@ -8,8 +8,9 @@
 //!   [`Loopback`] binds a one-shot listener on `127.0.0.1`, and the page sends the browser to
 //!   `http://127.0.0.1:<port>/callback?code=...&state=...`.
 //! - **App link** (Android, section 7.1, [`Core::start_app_browser_sign_in`]): the page sends the
-//!   browser to an intent for the app's package, which opens `semaphore://sign-in?code=...&state=...`
-//!   in the app; the app hands it to [`Core::finish_browser_sign_in`]. An Android app in the
+//!   browser to an intent for the app's package, which opens
+//!   `app.semaphorechat.android://sign-in?code=...&state=...` in the app; the app hands it to
+//!   [`Core::finish_browser_sign_in`]. An Android app in the
 //!   background can be frozen while the browser is in front, so it can't count on a listener,
 //!   and the intent brings the user back to the app.
 //!
@@ -145,7 +146,7 @@ impl Core {
     }
 
     /// As [`Core::start_browser_sign_in`], but the page hands the code back in an app link
-    /// (`semaphore://sign-in?...`, through an intent for the Android app's package), which the
+    /// (`app.semaphorechat.android://sign-in?...`, through an intent for the Android app's package), which the
     /// app passes to [`Core::finish_browser_sign_in`]. Needs no loopback. Refused, and failed as
     /// `NotOffered`, on a server that doesn't say `appBrowserLogin`.
     pub async fn start_app_browser_sign_in(&self) -> Result<String, CoreError> {
@@ -425,7 +426,7 @@ impl Core {
         });
     }
 
-    /// An app link the browser sent back (`semaphore://sign-in?code=...&state=...`, or
+    /// An app link the browser sent back (`app.semaphorechat.android://sign-in?code=...&state=...`, or
     /// `error=access_denied` for Cancel), for the attempt [`Core::start_app_browser_sign_in`]
     /// started. Redeems the code and signs in; the outcome is [`Core::browser_sign_in`]'s. Says
     /// whether the link was the waiting attempt's: anything else (another attempt's `state`, a

@@ -86,7 +86,7 @@ describe('useDesktopLogin', () => {
   it("on approve, mints a code for the challenge and hands the browser to the app", async () => {
     const { result, redirect } = renderDesktopLogin();
 
-    expect(result.current.params).toEqual({ challenge, state, port: 51234 });
+    expect(result.current.params).toEqual({ challenge, state, app: 'desktop', port: 51234 });
     await typePassword(result);
     await approveAndSettle(result);
 
@@ -301,7 +301,7 @@ describe('useDesktopLogin', () => {
 
   it('for the Android app, hands the code to its package and offers it again only after approving', async () => {
     const android = `challenge=${challenge}&state=${state}&return=android`;
-    const intent = `intent://sign-in?code=${code}&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`;
+    const intent = `intent://sign-in?code=${code}&state=${state}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`;
     const { result, redirect } = renderDesktopLogin(android);
     expect(result.current.canReturnToApp).toBe(false);
     act(() => result.current.returnToApp());
@@ -327,7 +327,7 @@ describe('useDesktopLogin', () => {
     act(() => result.current.cancel());
 
     expect(redirect).toHaveBeenCalledWith(
-      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`,
+      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`,
     );
     expect(result.current.phase).toBe('cancelled');
     expect(result.current.canReturnToApp).toBe(false);

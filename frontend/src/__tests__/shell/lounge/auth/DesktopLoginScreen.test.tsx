@@ -289,7 +289,7 @@ describe('DesktopLoginScreen', () => {
   describe('for the Android app', () => {
     const android = `challenge=${challenge}&state=${state}&return=android`;
     const intent = (query: string) =>
-      `intent://sign-in?${query}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`;
+      `intent://sign-in?${query}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`;
 
     it('names the Android app and the phone', () => {
       renderScreen(android);

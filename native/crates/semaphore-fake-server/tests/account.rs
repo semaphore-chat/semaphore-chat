@@ -1484,13 +1484,21 @@ async fn the_first_login_keeps_the_placeholder_tokens() {
 async fn the_settings_offer_the_app_way_and_the_approve_control_mints_a_code_to_redeem() {
     let api = api().await;
     let (status, settings) = api
-        .call(reqwest::Method::GET, "/api/instance/settings/public", None, &[], None)
+        .call(
+            reqwest::Method::GET,
+            "/api/instance/settings/public",
+            None,
+            &[],
+            None,
+        )
         .await;
     assert_eq!(status, 200, "{settings}");
     assert_eq!(settings["desktopBrowserLogin"], true);
     assert_eq!(settings["appBrowserLogin"], true);
 
-    let (status, error) = api.public_post("/__control/approve_desktop", json!({})).await;
+    let (status, error) = api
+        .public_post("/__control/approve_desktop", json!({}))
+        .await;
     assert_eq!(status, 400, "{error}");
     let (status, body) = api
         .public_post(

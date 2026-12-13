@@ -50,7 +50,7 @@ from the link:
 - the Android app (`&return=android`, offered when the public settings say
   `appBrowserLogin`): an `intent:` URL pinned to the app's package
   (`ANDROID_APP_PACKAGE` in `frontend/src/utils/desktopLogin.ts`), which opens
-  `semaphore://sign-in?code=…&state=…` in the app, RFC 8252 section 7.1. A
+  `app.semaphorechat.android://sign-in?code=…&state=…` in the app, RFC 8252 section 7.1. A
   backgrounded Android app can be frozen while the browser is in front, so it
   doesn't listen on loopback.
 

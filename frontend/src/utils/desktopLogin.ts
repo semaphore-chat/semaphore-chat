@@ -9,7 +9,8 @@
  * - The Android app (`return=android`) can't count on a listener while the
  *   browser is in front, so the page hands the code to it in an `intent:` URL
  *   pinned to its package ([ANDROID_APP_PACKAGE]), which opens
- *   `semaphore://sign-in?code=…&state=…` in the app and nowhere else.
+ *   `app.semaphorechat.android://sign-in?code=…&state=…` (the scheme only its
+ *   sign-in receiver answers, RFC 8252 section 7.1) in the app and nowhere else.
  *
  * Neither target is ever taken from the link, so the page can't be turned
  * into an open redirect.
@@ -23,6 +24,12 @@ export const DESKTOP_LOGIN_PATH = "/desktop-login";
  * (native/android/app/build.gradle.kts) changes this one constant.
  */
 export const ANDROID_APP_PACKAGE = "app.semaphorechat.android";
+
+/**
+ * The scheme of the link the Android app's sign-in receiver answers (core's
+ * `APP_CALLBACK`, the app's BrowserSignInActivity). Fixed: a fork keeps it.
+ */
+const ANDROID_CALLBACK_SCHEME = "app.semaphorechat.android";
 
 interface DesktopLoginBase {
   /** S256 PKCE challenge from the app. */
@@ -69,7 +76,7 @@ export function parseDesktopLoginParams(search: URLSearchParams): DesktopLoginPa
 function callback(params: DesktopLoginParams, query: Record<string, string>): string {
   const search = new URLSearchParams(query).toString();
   if (params.app === "android") {
-    return `intent://sign-in?${search}#Intent;scheme=semaphore;package=${ANDROID_APP_PACKAGE};end`;
+    return `intent://sign-in?${search}#Intent;scheme=${ANDROID_CALLBACK_SCHEME};package=${ANDROID_APP_PACKAGE};end`;
   }
   return `http://127.0.0.1:${params.port}/callback?${search}`;
 }

@@ -354,14 +354,18 @@ async fn app_rig(app: Option<bool>) -> AppBrowser {
         answer["appBrowserLogin"] = json!(app);
     }
     rig.backend.w3.answer("public_settings", answer);
-    let info = rig.core.probe_server("http://server/".into()).await.unwrap();
+    let info = rig
+        .core
+        .probe_server("http://server/".into())
+        .await
+        .unwrap();
     assert_eq!(info.app_browser_sign_in, app == Some(true));
     let driver = drive(&rig.core);
     AppBrowser { rig, driver }
 }
 
 fn app_link(code: &str, state: &str) -> String {
-    format!("semaphore://sign-in?code={code}&state={state}")
+    format!("app.semaphorechat.android://sign-in?code={code}&state={state}")
 }
 
 #[tokio::test]
@@ -387,7 +391,9 @@ async fn an_app_link_sign_in_redeems_the_code_with_the_verifier_of_the_challenge
     assert!(!core.finish_browser_sign_in(app_link(CODE, "nope")).await);
     assert!(
         !core
-            .finish_browser_sign_in(format!("semaphore://join?code={CODE}&state={state}"))
+            .finish_browser_sign_in(format!(
+                "app.semaphorechat.android://join?code={CODE}&state={state}"
+            ))
             .await
     );
     assert!(matches!(
@@ -426,7 +432,7 @@ async fn cancel_on_the_page_comes_back_as_denied() {
     let state = query(&url, "state");
     assert!(
         core.finish_browser_sign_in(format!(
-            "semaphore://sign-in?error=access_denied&state={state}"
+            "app.semaphorechat.android://sign-in?error=access_denied&state={state}"
         ))
         .await
     );

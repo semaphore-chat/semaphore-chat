@@ -64,7 +64,7 @@ between the app and its own server:
 3. The page sends the browser to `http://127.0.0.1:<port>/callback?code=…&state=…`.
    For the Android app (`return=android` instead of a port) it sends it to an
    `intent:` URL for the app's package, which opens
-   `semaphore://sign-in?code=…&state=…` in the app and in no other app.
+   `app.semaphorechat.android://sign-in?code=…&state=…` in the app and in no other app.
 4. The app calls `POST /api/auth/desktop/token` with the code and the
    verifier, and gets its own access and refresh tokens.
 
