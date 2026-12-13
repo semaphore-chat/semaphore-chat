@@ -1251,7 +1251,7 @@ fn a_blocked_dm_shows_a_notice_with_unblock(cx: &mut TestAppContext) {
     // The block list changed: the field is back with the draft, and focused.
     rig.with(cx, |composer, window, cx| {
         composer.update(cx, |composer, cx| {
-            composer.unblock_settled(Ok(()), window, cx)
+            composer.unblock_settled("user-aiko", Ok(()), window, cx)
         })
     });
     rig.availability(cx, Availability::default());
@@ -1270,7 +1270,7 @@ fn a_failed_unblock_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
     rig.click(cx, part("notice-action"));
     rig.with(cx, |composer, window, cx| {
         composer.update(cx, |composer, cx| {
-            composer.unblock_settled(Err(String::new()), window, cx)
+            composer.unblock_settled("user-aiko", Err("boom".into()), window, cx)
         })
     });
     assert!(!unblocking(&rig, cx));
@@ -1279,7 +1279,7 @@ fn a_failed_unblock_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
             .read(cx)
             .error()
             .map(|error| error.to_string())),
-        Some("Couldn't unblock this user. Please try again.".to_owned())
+        Some("Couldn't unblock. Try again.".to_owned())
     );
     rig.click(cx, part("notice-action"));
     assert_eq!(rig.log.borrow().unblocks.len(), 2);
@@ -2231,4 +2231,40 @@ fn the_counter_shows_in_the_last_tenth_and_over_the_limit_nothing_sends(cx: &mut
     rig.press(cx, "enter");
     assert_eq!(rig.sends(), 1, "at the limit it goes");
     assert_eq!(rig.last_draft().text.chars().count(), 4000);
+}
+
+#[gpui_kit::test]
+fn an_unblock_answer_for_another_dm_does_not_touch_this_one(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let blocked_b = || Availability::Blocked {
+        user_id: "user-bo".into(),
+    };
+    rig.availability(cx, blocked());
+    rig.click(cx, part("notice-action"));
+    assert!(unblocking(&rig, cx));
+
+    // Switch to the blocked DM with B before A answers: B is not busy.
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.set_conversation(channel("b"), window, cx)
+        })
+    });
+    rig.availability(cx, blocked_b());
+    assert!(!unblocking(&rig, cx));
+
+    // A's answers, success or failure, leave B alone.
+    for result in [Ok(()), Err("boom".to_owned())] {
+        rig.with(cx, |composer, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.unblock_settled("user-aiko", result, window, cx)
+            })
+        });
+        assert!(!unblocking(&rig, cx));
+        assert!(rig.with(cx, |composer, _, cx| composer.read(cx).error().is_none()));
+    }
+
+    // B's own Unblock still works.
+    rig.click(cx, part("notice-action"));
+    assert_eq!(rig.log.borrow().unblocks, ["user-aiko", "user-bo"]);
+    assert!(unblocking(&rig, cx));
 }
