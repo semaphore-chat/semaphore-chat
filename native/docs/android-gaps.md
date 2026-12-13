@@ -135,7 +135,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Moderator server mute / remove from call | done (removal from the call only, `remove_from_call`; community kick is #1190) | `screens/ParticipantSheet.kt`, `app/VoiceStore.kt` | #1181 |
 | Voice | DM calls, incoming call ring and screen | done | `app/VoiceStore.kt:107`, `app/IncomingCallActivity.kt:31` | |
 | Voice | DM calls through Telecom (Bluetooth, car) | missing | `app/IncomingCallNotification.kt` | #1008 |
-| Voice | Soundboard playback | missing (FFI `soundboard`, `play_sound` unused) | `screens/VoiceScreens.kt:185` | #1182 |
+| Voice | Soundboard playback | done: the call header's Soundboard button (READ_SOUNDBOARD_SOUND, channel calls) opens the sounds; a press mixes the sound into the mic after its gate and into our own playout (the SDK can't send a track of its own), so it's off while muted, deafened or listening only; Settings > Voice & video > Soundboard sounds turns others' off (not an Android sender's, #1309) | `screens/CallSoundboard.kt`, `app/voice/SoundboardMixer.kt`, `app/CallSoundboardStore.kt` | #1182 |
 | Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
 | Voice | Camera publish | done | `app/CallService.kt:73` | |
 | Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
@@ -236,17 +236,17 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
 | Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
-| Communities and channels | 9 | 1 | 1 | 2 | 0 |
-| Messaging | 20 | 2 | 12 | 2 | 1 |
+| Communities and channels | 10 | 1 | 0 | 2 | 0 |
+| Messaging | 28 | 2 | 4 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 19 | 0 | 8 | 0 | 1 |
+| Voice, video, replay | 21 | 0 | 6 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
-| Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **91** | **5** | **39** | **5** | **8** |
+| Platform | 6 | 0 | 1 | 0 | 1 |
+| **Total** | **104** | **5** | **26** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

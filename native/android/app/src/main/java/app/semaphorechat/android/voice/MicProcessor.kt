@@ -22,10 +22,14 @@ import kotlin.math.sqrt
  * full-band 32-bit floats in 16-bit sample range (webrtc-sdk's `ExternalAudioProcessor::Process`).
  *
  * Each frame: the input volume scales it (clipped to 16 bits), the web's voice level is measured
- * on the result, and the gate silences it while closed. Settings are read from volatiles, so a
+ * on the result, the gate silences it while closed, and the soundboard's sound is added last. Settings are read from volatiles, so a
  * change applies on the next frame.
  */
-class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) : AudioProcessorInterface {
+class MicProcessor(
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The soundboard's sound, mixed in after the gate and the level, so neither judges it. */
+    private val soundboard: SoundboardMixer? = null,
+) : AudioProcessorInterface {
     @Volatile private var gain = 1f
     @Volatile private var threshold = 0
 
@@ -121,7 +125,8 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
         val frameMs = max(1, count * 1000 / sampleRate)
         val open = gate.step(now, threshold, frameMs)
         if (!open) frame.fill(0f, 0, count)
-        if (g != 1f || !open) {
+        val mixed = soundboard?.mixCapture(frame, count, sampleRate) == true
+        if (g != 1f || !open || mixed) {
             samples.position(start)
             samples.put(frame, 0, count)
         }
