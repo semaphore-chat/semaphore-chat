@@ -39,6 +39,13 @@ impl SemaphoreCore {
         self.sync(move |core| core.dm(dm_id))
     }
 
+    /// The other member of a one-to-one DM, if this user blocked them (#1259). `None` for a
+    /// group, before the lists load, or when not blocked; re-read on `Friends` and
+    /// `DirectMessages`.
+    pub fn dm_blocked_partner(&self, dm_id: String) -> Option<UserView> {
+        self.sync(move |core| core.dm_blocked_partner(dm_id))
+    }
+
     pub async fn search_users(
         &self,
         query: String,
