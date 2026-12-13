@@ -9,6 +9,10 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.screens.selfQuality
+import app.semaphorechat.android.screens.CallDetailsSheet
+import app.semaphorechat.android.screens.CallDetailsText
+import app.semaphorechat.android.screens.CallMenuSheet
+import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
@@ -327,12 +331,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val ended by voice.ended.collectOnMain()
     val prejoin by voice.prejoin.collectOnMain()
     val joinError by voice.joinError.collectOnMain()
+    val details by voice.details.collectOnMain()
     val downgraded by voice.micDowngraded.collectOnMain()
     val inboxCounts by model.store.inbox.counts.collectOnMain()
     val ring by model.ringing.collectOnMain()
     val callRoom by voice.room.collectOnMain()
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
+    val ui = rememberCoroutineScope()
     // The update check and install, process-wide: a rotation during a download keeps it.
     val updates = remember(context) { UpdateHost.get(context) }
     val updateState by updates.state.collectOnMain()
@@ -461,6 +467,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         }
     }
     var audioOpen by remember { mutableStateOf(false) }
+    var callMenuOpen by remember { mutableStateOf(false) }
+    // The call ended while its options were open: the next call starts with them closed.
+    LaunchedEffect(call == null) {
+        if (call == null) callMenuOpen = false
+    }
     // The inbox's New message picker and a conversation's sheets: they belong to the screen they
     // opened on, so another one starts them closed.
     val sheetRoute = stack.last()
@@ -737,6 +748,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
                     participants = participantActions,
+                    onMore = { callMenuOpen = true },
                 )
             }
             is Route.Channel -> {
@@ -823,6 +835,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
                     participants = participantActions,
+                    onMore = { callMenuOpen = true },
                 )
             }
         }
@@ -877,6 +890,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
             }
             notice?.let { Alert(AlertSeverity.Warning, it, onClose = { notice = null }) }
+            // A join without the pre-join sheet (a DM call, a ring's Answer) fails here; one from the
+            // sheet shows in the sheet.
+            if (prejoin == null) {
+                joinError?.let {
+                    JoinFailureAlert(it, onRetry = voice::retryJoin, onDetails = voice::openDetails, onDismiss = voice::dismissJoinError)
+                }
+            }
         }
     }
 
@@ -892,9 +912,31 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         )
     }
     Sheet(open = prejoin != null, onClose = voice::dismissPrejoin, title = prejoin?.roomName.orEmpty()) {
-        joinError?.let { Alert(AlertSeverity.Danger, it, onClose = voice::dismissJoinError) }
+        joinError?.let {
+            JoinFailureAlert(it, onRetry = voice::retryJoin, onDetails = voice::openDetails, onDismiss = voice::dismissJoinError)
+        }
         prejoin?.let { PrejoinContent(it, onJoin = onJoin, onOpenSettings = { openAppSettings(context) }) }
     }
+    CallMenuSheet(
+        open = callMenuOpen && call != null,
+        onCallDetails = {
+            callMenuOpen = false
+            voice.openDetails()
+        },
+        onClose = { callMenuOpen = false },
+    )
+    // After the pre-join sheet: a failed join's Details opens it over that sheet.
+    CallDetailsSheet(
+        open = details != null,
+        model = details,
+        onCopy = {
+            ui.launch {
+                val report = voice.detailsReport()
+                if (report.isNotEmpty()) copyToClipboard(context, "call report", report, CallDetailsText.COPIED)
+            }
+        },
+        onClose = voice::closeDetails,
+    )
     MicSettingsSheet(
         open = micSettingsOpen,
         onOpenSettings = {

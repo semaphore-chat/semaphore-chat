@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -64,6 +65,17 @@ import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.ConnectionQuality
 import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
+import uniffi.semaphore.JoinFailure
+import uniffi.semaphore.JoinFailureClass
+import uniffi.semaphore.VoiceDiagnosticsView
+import app.semaphorechat.android.screens.CallDetailsEvent
+import app.semaphorechat.android.screens.CallDetailsModel
+import app.semaphorechat.android.screens.CallMediaDetails
+import app.semaphorechat.android.screens.FailedJoinDetails
+import app.semaphorechat.android.screens.JoinFailureKind
+import app.semaphorechat.android.screens.JoinFailureNotice
+import app.semaphorechat.android.screens.serverHostShown
+import kotlinx.coroutines.CancellationException
 
 /**
  * The voice commands the store makes: core in the app, a fake in `VoiceStoreTest`. A tiny surface,
@@ -117,6 +129,15 @@ interface VoiceCore {
 
     /** Our user id while signed in: whose kept volumes are used. */
     fun meId(): String? = null
+
+    /** Core's voice debug view (`voice_diagnostics`), for the call details sheet. */
+    fun diagnostics(): VoiceDiagnosticsView? = null
+
+    /** Core's "Copy report" text: no token, URL path, address or room id (core redacts it). */
+    fun diagnosticsReport(): String = ""
+
+    /** Asks the media engine for its numbers now (`refresh_voice_diagnostics`). */
+    suspend fun refreshDiagnostics() = Unit
 }
 
 /** [VoiceCore] over the generated [SemaphoreCore]. */
@@ -166,6 +187,12 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override suspend fun removeFromCall(identity: String) = core.removeFromCall(identity)
 
     override fun meId(): String? = (core.session() as? SessionState.SignedIn)?.me?.id
+
+    override fun diagnostics(): VoiceDiagnosticsView = core.voiceDiagnostics()
+
+    override fun diagnosticsReport(): String = core.voiceDiagnosticsReport()
+
+    override suspend fun refreshDiagnostics() = core.refreshVoiceDiagnostics()
 }
 
 /**
@@ -515,6 +542,57 @@ fun prejoinModel(
     )
 }
 
+/** Core's failure class as the screens name it. */
+fun JoinFailureClass.toKind(): JoinFailureKind = when (this) {
+    JoinFailureClass.MEDIA_UNREACHABLE -> JoinFailureKind.MediaUnreachable
+    JoinFailureClass.SERVER_UNREACHABLE -> JoinFailureKind.ServerUnreachable
+    JoinFailureClass.PERMISSION -> JoinFailureKind.Permission
+    JoinFailureClass.NOT_FOUND -> JoinFailureKind.NotFound
+    JoinFailureClass.SESSION -> JoinFailureKind.Session
+    JoinFailureClass.SERVER_ERROR -> JoinFailureKind.ServerError
+    JoinFailureClass.UNKNOWN -> JoinFailureKind.Unknown
+}
+
+/**
+ * The alert for a join that threw [failure]. Core classifies a failed join and keeps it as
+ * `last_failure`; one that changed since [before] (read just before the join) is this join's.
+ * A join that failed before core got to it (or was superseded) keeps only its own words.
+ */
+fun joinFailureNotice(failure: Throwable, before: JoinFailure?, after: JoinFailure?): JoinFailureNotice =
+    JoinFailureNotice(
+        kind = after?.takeIf { it != before }?.`class`?.toKind(),
+        fallback = failure.message ?: "Couldn't join the call.",
+    )
+
+/**
+ * The call details sheet's model, from core's debug view and the call on screen. The last failed
+ * join keeps only its class and timing: its message goes into the copied report, redacted.
+ */
+fun callDetailsModel(view: VoiceDiagnosticsView, call: VoiceCallModel?): CallDetailsModel = CallDetailsModel(
+    call = call,
+    status = callStatus(view.status),
+    serverHost = serverHostShown(view.serverHost),
+    media = view.media?.let { media ->
+        CallMediaDetails(
+            candidateTypes = media.candidateTypes,
+            rttMs = media.rttMs?.toInt(),
+            packetLossPct = media.packetLossPct,
+            jitterMs = media.jitterMs?.toInt(),
+            sending = media.sending?.let { Triple(it.width.toInt(), it.height.toInt(), it.fps.toInt()) },
+            audioCodec = media.audioCodec,
+            bitrateInKbps = media.bitrateInKbps?.toInt(),
+            bitrateOutKbps = media.bitrateOutKbps?.toInt(),
+        )
+    },
+    lastFailure = view.lastFailure?.let {
+        FailedJoinDetails(it.`class`.toKind(), it.durationMs.toLong(), it.atMs.toLong())
+    },
+    events = view.events.map { CallDetailsEvent(it.atMs.toLong(), it.message) },
+)
+
+/** How often the open call details sheet asks the engine for fresh numbers (desktop's rate). */
+const val DETAILS_REFRESH_MS = 1_000L
+
 /**
  * The app's voice state over core: this call, the pre-join sheet, the call that ended, and the
  * controls that drive core. Core's `ViewChanged(Voice)` re-reads its view; every command re-reads
@@ -535,7 +613,7 @@ class VoiceStore(
     private val platform: CallPlatform = CallPlatform.None,
     private val outputs: VoiceOutputs = VoiceOutputs.None,
     private val voiceHost: VoiceHost = VoiceHost(scope) { },
-    dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     /** The device gives the app the CAMERA permission (the camera button asks when it does not). */
     private val cameraAllowed: () -> Boolean = { true },
     /** A video track's frames by its sid; null when the track is not subscribed yet. */
@@ -550,14 +628,18 @@ class VoiceStore(
     private val callState = MutableStateFlow<VoiceCallModel?>(null)
     private val endedState = MutableStateFlow<EndedCall?>(null)
     private val prejoinState = MutableStateFlow<PrejoinModel?>(null)
-    private val joinErrorState = MutableStateFlow<String?>(null)
+    private val joinErrorState = MutableStateFlow<JoinFailureNotice?>(null)
+    private val detailsState = MutableStateFlow<CallDetailsModel?>(null)
 
     val call: StateFlow<VoiceCallModel?> = callState.asStateFlow()
     val ended: StateFlow<EndedCall?> = endedState.asStateFlow()
 
     /** The sheet's model, or null while it is closed (or the join it started is on its way). */
     val prejoin: StateFlow<PrejoinModel?> = prejoinState.asStateFlow()
-    val joinError: StateFlow<String?> = joinErrorState.asStateFlow()
+    val joinError: StateFlow<JoinFailureNotice?> = joinErrorState.asStateFlow()
+
+    /** The call details sheet's model while it is open; null while it is closed. */
+    val details: StateFlow<CallDetailsModel?> = detailsState.asStateFlow()
     val micDowngraded: StateFlow<Boolean> get() = platform.micDowngraded
 
     /** Where a joined (or retried) call opens: the app pushes `Route.Voice` or `Route.DmCall`. */
@@ -570,6 +652,17 @@ class VoiceStore(
     private data class DmJoin(val room: DmCallRef, val name: String, val video: Boolean)
 
     private var dmJoin: DmJoin? = null
+
+    /** What the failed-join alert's Retry tries again: a join (with its DM, if any), or a retry. */
+    private sealed interface RetryTarget {
+        data class Join(val dm: DmJoin?, val muted: Boolean, val micAllowed: Boolean) : RetryTarget
+        data class Ended(val ended: EndedCall) : RetryTarget
+    }
+
+    private var retryTarget: RetryTarget? = null
+
+    /** The open details sheet's refresh loop; null while it is closed. */
+    private var detailsLoop: Job? = null
 
     @Volatile
     private var currentRoom: CallRoomRef? = null
@@ -866,6 +959,7 @@ class VoiceStore(
         // core stays connected for the whole connect.
         startService(name, micAllowed, muted)
         val options = VoiceJoinOptions(muted = muted, deafened = false)
+        val before = lastFailure()
         val result = runCatching { joinRoom(room, options) }
         joining = false
         dmJoin = null
@@ -873,7 +967,8 @@ class VoiceStore(
         if (failure != null) {
             callRoomName = previous.first
             lastMicAllowed = previous.second
-            joinErrorState.value = failure.message ?: "Couldn't join the call."
+            retryTarget = RetryTarget.Join(dm, muted, micAllowed)
+            joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
             prejoinState.value = prejoinState.value?.copy(joiningMuted = null)
             roomState.value = currentRoom
             refresh()
@@ -1073,12 +1168,14 @@ class VoiceStore(
             callRoomName = ended.model.roomName
             // Only while the app is visible; in the background it waits for the next foreground.
             startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
+            val before = lastFailure()
             val result = runCatching { joinRoom(ended.room, ended.options) }
             joining = false
             val failure = result.exceptionOrNull()
             if (failure != null) {
                 callRoomName = previousName
-                joinErrorState.value = failure.message ?: "Couldn't join the call."
+                retryTarget = RetryTarget.Ended(ended)
+                joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
                 refresh()
                 if (callState.value == null) stopService()
                 return@launch
@@ -1115,6 +1212,88 @@ class VoiceStore(
         }
     }
 
+    /** The failed-join alert's Retry: the same join again, with the same mute and room. */
+    fun retryJoin() {
+        work.launch {
+            val target = retryTarget ?: return@launch
+            if (joining) return@launch
+            retryTarget = null
+            joinErrorState.value = null
+            when (target) {
+                is RetryTarget.Join -> {
+                    if (target.dm != null) dmJoin = target.dm
+                    join(target.muted, target.micAllowed)
+                }
+                is RetryTarget.Ended -> {
+                    endedState.value = target.ended
+                    retry()
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the call details sheet: core's debug view, refreshed with the engine's numbers every
+     * [DETAILS_REFRESH_MS] while it is open (desktop's panel does the same).
+     */
+    fun openDetails() {
+        work.launch {
+            publishDetails()
+            if (detailsLoop?.isActive == true) return@launch
+            detailsLoop = work.launch {
+                while (true) {
+                    try {
+                        core.refreshDiagnostics()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A failed refresh keeps the last numbers; the loop tries again.
+                    }
+                    // The sheet was closed while the refresh was in flight: it stays closed.
+                    if (!isActive || detailsLoop !== coroutineContext[Job]) return@launch
+                    publishDetails()
+                    delay(DETAILS_REFRESH_MS)
+                }
+            }
+        }
+    }
+
+    fun closeDetails() {
+        work.launch { closeDetailsNow() }
+    }
+
+    /** The app went to the background: the open sheet stops asking for numbers. */
+    fun backgrounded() {
+        work.launch { closeDetailsNow() }
+    }
+
+    private fun closeDetailsNow() {
+        detailsLoop?.cancel()
+        detailsLoop = null
+        detailsState.value = null
+    }
+
+    /**
+     * Core's report for Copy report (core leaves out tokens, URLs, addresses and room ids), read
+     * on the store's dispatcher; empty when core could not give one.
+     */
+    suspend fun detailsReport(): String = withContext(dispatcher) {
+        try {
+            core.diagnosticsReport()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun publishDetails() {
+        val view = runCatching { core.diagnostics() }.getOrNull() ?: return
+        detailsState.value = callDetailsModel(view, callState.value)
+    }
+
+    private fun lastFailure(): JoinFailure? = runCatching { core.diagnostics()?.lastFailure }.getOrNull()
+
     fun dismissJoinError() {
         work.launch { joinErrorState.value = null }
     }
@@ -1139,6 +1318,10 @@ class VoiceStore(
             endedState.value = null
             dismissed = null
             joinErrorState.value = null
+            retryTarget = null
+            detailsLoop?.cancel()
+            detailsLoop = null
+            detailsState.value = null
             pendingJoinMuted = null
             pendingMic = false
             pendingCamera = false
@@ -1214,6 +1397,7 @@ class VoiceStore(
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
         callState.value = model?.copy(moderation = moderation, sheet = sheet)
+        if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) stopService()
