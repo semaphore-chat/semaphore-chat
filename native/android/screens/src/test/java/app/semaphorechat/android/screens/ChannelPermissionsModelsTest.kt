@@ -36,6 +36,15 @@ class ChannelPermissionsModelsTest {
     }
 
     @Test
+    fun theAttachSwitchCountsOnlyOnNormal() {
+        // Core reads a read-only kind back with attach off, whatever the choice carried.
+        val sent = PresetChoice(PresetCard.ReadOnly, listOf("mods"), membersCanAttach = true)
+        val stored = PresetChoice(PresetCard.ReadOnly, listOf("admin", "mods"), membersCanAttach = false)
+        assertTrue(sameChoice(stored, sent, info.pickable))
+        assertFalse(sameChoice(PresetChoice(PresetCard.Normal, membersCanAttach = false), PresetChoice(PresetCard.Normal), info.pickable))
+    }
+
+    @Test
     fun onlyAPresetThatBuildsCanBeSaved() {
         val stored = PresetChoice(PresetCard.Normal)
         assertFalse(presetDirty(PresetChoice(PresetCard.Custom), stored, info.pickable))

@@ -75,8 +75,8 @@ class ChannelPermissionsStoreTest {
             gate?.await()
             fails?.let { throw CoreException.Failed(it) }
             saves += choice
-            // Core's detect puts the kept roles among the posters.
-            server = if (choice.card.hasPosters) choice.copy(postRoleIds = choice.postRoleIds + "admin").normalized() else choice
+            // Core's detect puts the kept roles among the posters, and reads a read-only kind with attach off.
+            server = if (choice.card.hasPosters) choice.copy(postRoleIds = choice.postRoleIds + "admin", membersCanAttach = false).normalized() else choice
         }
     }
 

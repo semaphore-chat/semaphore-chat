@@ -68,14 +68,15 @@ data class ChannelPermissionsInfo(
 }
 
 /**
- * Whether [a] and [b] write the same set as far as the user picks it: the same preset, attach
- * switch and pickable posters. Roles at or above the user are kept by core whatever is picked, and
- * show up in the stored posters, so they don't count.
+ * Whether [a] and [b] write the same set as far as the user picks it: the same preset, Normal's
+ * attach switch and the pickable posters of a read-only kind. Roles at or above the user are kept
+ * by core whatever is picked, and show up in the stored posters, so they don't count; nor does the
+ * attach switch outside Normal (core reads a read-only kind back with it off).
  */
 fun sameChoice(a: PresetChoice, b: PresetChoice, pickable: Set<String>): Boolean =
     a.card == b.card &&
-        a.membersCanAttach == b.membersCanAttach &&
-        a.postRoleIds.filter { it in pickable }.toSet() == b.postRoleIds.filter { it in pickable }.toSet()
+        (a.card != PresetCard.Normal || a.membersCanAttach == b.membersCanAttach) &&
+        (!a.card.hasPosters || a.postRoleIds.filter { it in pickable }.toSet() == b.postRoleIds.filter { it in pickable }.toSet())
 
 /** The choice differs from what's stored (the web's `dirty`): only a preset that builds a set can be saved. */
 fun presetDirty(choice: PresetChoice, stored: PresetChoice, pickable: Set<String>): Boolean =
