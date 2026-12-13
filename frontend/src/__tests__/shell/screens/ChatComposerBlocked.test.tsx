@@ -5,10 +5,11 @@
  */
 import { createRef } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
 import { KitProvider } from '../../../kit';
+import { ToastRegion } from '../../../kit/display/ToastRegion';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { ChatComposer } from '../../../shell/lounge/screens/chat/ChatComposer';
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
@@ -73,6 +74,7 @@ function setup(dmGroupId: string, replyTo: Message | null = null) {
           replyTo={replyTo}
           onCancelReply={onCancelReply}
         />
+        <ToastRegion />
       </KitProvider>
     </FileCacheProvider>,
   );
@@ -90,6 +92,78 @@ describe('ChatComposer in a DM with someone the reader blocked', () => {
     await waitFor(() => expect(unblocks).toEqual(['u-troll']));
     expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument();
     expect(screen.queryByText("You can't send messages to a user you blocked.")).toBeNull();
+  });
+
+  it('Unblock stays busy until the block read refetches, so a second press does not unblock twice', async () => {
+    let reads = 0;
+    // The frontend's lib target has no Promise.withResolvers.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(`${API}/users/blocked/:userId`, async ({ params }) => {
+        reads += 1;
+        if (reads > 1) await held;
+        return HttpResponse.json({ blocked: blocked.has(String(params.userId)) });
+      }),
+    );
+    const { user } = setup('dm-1');
+    await screen.findByText("You can't send messages to a user you blocked.");
+    const unblockButton = screen.getByRole('button', { name: 'Unblock' });
+
+    await user.click(unblockButton);
+    await waitFor(() => expect(unblocks).toEqual(['u-troll']));
+    // The block read has been asked again but has not answered: the notice and its button stay.
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    expect(unblockButton).toHaveAttribute('aria-busy', 'true');
+    expect(unblockButton).toHaveAttribute('aria-disabled', 'true');
+
+    await user.click(unblockButton);
+    expect(unblocks).toEqual(['u-troll']);
+
+    release();
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toBeInTheDocument();
+  });
+
+  it('blocking them again after an Unblock shows a usable Unblock', async () => {
+    const { user, queryClient } = setup('dm-1');
+    await screen.findByText("You can't send messages to a user you blocked.");
+    await user.click(screen.getByRole('button', { name: 'Unblock' }));
+    await screen.findByRole('textbox', { name: 'Message' });
+
+    blocked.add('u-troll');
+    await queryClient.invalidateQueries();
+    const again = await screen.findByRole('button', { name: 'Unblock' });
+    expect(again).not.toHaveAttribute('aria-busy', 'true');
+
+    await user.click(again);
+    await waitFor(() => expect(unblocks).toEqual(['u-troll', 'u-troll']));
+  });
+
+  it('the field comes back after Unblock with focus in it', async () => {
+    const { user } = setup('dm-1');
+    await screen.findByText("You can't send messages to a user you blocked.");
+    await user.click(screen.getByRole('button', { name: 'Unblock' }));
+
+    const field = await screen.findByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(field).toHaveFocus());
+  });
+
+  it('a failed Unblock says exactly so and leaves the button usable again', async () => {
+    server.use(http.delete(`${API}/users/block/:userId`, () => HttpResponse.json({}, { status: 500 })));
+    const { user } = setup('dm-1');
+    await screen.findByText("You can't send messages to a user you blocked.");
+    const unblockButton = screen.getByRole('button', { name: 'Unblock' });
+
+    await user.click(unblockButton);
+
+    expect(
+      await within(screen.getByRole('region', { name: 'Notifications' })).findByText("Couldn't unblock. Try again."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("You can't send messages to a user you blocked.")).toBeInTheDocument();
+    expect(unblockButton).not.toHaveAttribute('aria-busy');
+    expect(unblockButton).not.toHaveAttribute('aria-disabled');
   });
 
   it('cancels a reply that was open when the block landed', async () => {

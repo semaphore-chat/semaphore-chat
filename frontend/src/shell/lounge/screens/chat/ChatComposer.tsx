@@ -145,22 +145,39 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   // field comes back. A reply open when the block lands is cancelled (the edit in place is the screen's).
   const blockedPartnerId = composer.notice?.kind === 'blocked' ? composer.notice.partnerId : null;
   const { unblock } = useFriendActions();
-  const [unblocking, setUnblocking] = useState(false);
+  // The partner being unblocked, not a flag: the button stays busy until the block read refetches and the notice
+  // goes (`useFriendActions` does not await its invalidation), so a second press cannot send a second unblock.
+  // A failed unblock clears it; so does the notice changing to another partner or going away.
+  const [unblockingId, setUnblockingId] = useState<string | null>(null);
+  const unblocking = blockedPartnerId !== null && unblockingId === blockedPartnerId;
   const onUnblock = useCallback(async () => {
-    if (blockedPartnerId === null) return;
-    setUnblocking(true);
+    if (blockedPartnerId === null || unblockingId === blockedPartnerId) return;
+    setUnblockingId(blockedPartnerId);
     try {
       await unblock(blockedPartnerId);
     } catch {
+      setUnblockingId(null);
       onError("Couldn't unblock. Try again.");
-    } finally {
-      setUnblocking(false);
     }
-  }, [blockedPartnerId, unblock, onError]);
+  }, [blockedPartnerId, unblockingId, unblock, onError]);
   const replying = replyTo !== null;
   useEffect(() => {
     if (blockedPartnerId !== null && replying) onCancelReply();
   }, [blockedPartnerId, replying, onCancelReply]);
+  // The notice has gone and the field is back: a keyboard reader goes into it (as after inserting a pick).
+  // A notice that went away or changed partner ends that unblock's busy state, so blocking them again later shows a
+  // usable Unblock.
+  useEffect(() => {
+    if (unblockingId !== null && unblockingId !== blockedPartnerId) setUnblockingId(null);
+  }, [blockedPartnerId, unblockingId]);
+  const wasBlocked = useRef(blockedPartnerId !== null);
+  useEffect(() => {
+    const blocked = blockedPartnerId !== null;
+    if (wasBlocked.current && !blocked && !touch) {
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }
+    wasBlocked.current = blocked;
+  }, [blockedPartnerId, touch, inputRef]);
   const notice: ComposerNotice | undefined =
     composer.notice === null
       ? undefined
