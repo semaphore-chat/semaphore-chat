@@ -39,6 +39,9 @@ pub struct ServerInfo {
     pub registration: RegistrationMode,
     /// The server offers sign in with browser (`Core::start_browser_sign_in`).
     pub browser_sign_in: bool,
+    /// The server's sign-in page can hand the code back to the Android app
+    /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`); false from an older server.
+    pub app_browser_sign_in: bool,
     /// W7: the server offers GIF search (`gifSearchEnabled`).
     pub gif_search: bool,
     /// W6: the server has no users yet and must be set up in a browser first (`GET

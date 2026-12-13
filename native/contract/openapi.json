@@ -12407,6 +12407,10 @@
           "desktopBrowserLogin": {
             "type": "boolean",
             "description": "The desktop app can sign in through the browser (POST\n/auth/desktop/authorize and /auth/desktop/token). Older servers don't\nsend it: the app hides the button for them."
+          },
+          "appBrowserLogin": {
+            "type": "boolean",
+            "description": "The Android app can sign in through the browser: the web page's\n`/#/desktop-login?return=android` hands the code back to the app with an\nintent for its package instead of a loopback redirect. Older servers\ndon't send it: the app hides the button for them."
           }
         },
         "required": [
@@ -12416,7 +12420,8 @@
           "maxMessageLength",
           "gifSearchEnabled",
           "passwordResetEnabled",
-          "desktopBrowserLogin"
+          "desktopBrowserLogin",
+          "appBrowserLogin"
         ]
       },
       "InstanceSettingsResponseDto": {

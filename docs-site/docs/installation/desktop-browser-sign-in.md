@@ -24,6 +24,14 @@ server the app uses, with **Change server** to pick another one.
 The password form stays on the login screen below the button, and is the only
 option for servers older than this feature (the app hides the button for them).
 
+## The Android app
+
+The Android app has the same **Sign in with browser** button, on servers new
+enough to offer it. It opens the server's page in a browser tab over the app;
+the page asks **Sign in to the Android app?**, and after you confirm, the
+browser hands the sign-in straight back to the app. If the app doesn't come
+back by itself, choose **Return to the app** on the page.
+
 ## What admins need to know
 
 - **Same address for the web app and the API.** The app opens
@@ -54,6 +62,9 @@ between the app and its own server:
    the challenge, the user and the browser session that approved it, for 60
    seconds, and returns its code.
 3. The page sends the browser to `http://127.0.0.1:<port>/callback?code=…&state=…`.
+   For the Android app (`return=android` instead of a port) it sends it to an
+   `intent:` URL for the app's package, which opens
+   `semaphore://sign-in?code=…&state=…` in the app and in no other app.
 4. The app calls `POST /api/auth/desktop/token` with the code and the
    verifier, and gets its own access and refresh tokens.
 
@@ -68,7 +79,8 @@ What protects it:
   code only ever goes to `127.0.0.1` on the computer that opened the link,
   where no app is waiting for it.
 - **No open redirect.** The page only ever redirects to
-  `http://127.0.0.1:<port>/callback`; the link chooses the port, nothing else.
+  `http://127.0.0.1:<port>/callback` or to the Android app's package; the link
+  chooses the port or `return=android`, nothing else.
   The app's listener answers only that path, on `127.0.0.1` exactly (not
   another hostname pointed at it), with the `state` of the sign-in it is
   waiting for.

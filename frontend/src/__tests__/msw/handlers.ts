@@ -259,6 +259,7 @@ const instanceHandlers = [
       maxFileSizeBytes: 524288000,
       passwordResetEnabled: false,
       desktopBrowserLogin: true,
+      appBrowserLogin: true,
     });
   }),
 ];

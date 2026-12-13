@@ -171,4 +171,46 @@ describe('DesktopLoginPage', () => {
       location.mockRestore();
     }
   });
+
+  it('for the Android app, replaces the history entry with the intent, then offers Return to the app', async () => {
+    const replace = vi.fn();
+    const assign = vi.fn();
+    const location = vi.spyOn(window, 'location', 'get').mockReturnValue({
+      ...window.location,
+      replace,
+      assign,
+    } as Location);
+    const intent = `intent://sign-in?code=${code}&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`;
+    try {
+      const { user } = renderWithProviders(<DesktopLoginPage />, {
+        routerProps: { initialEntries: [`/desktop-login?challenge=${challenge}&state=${state}&return=android`] },
+      });
+      expect(screen.getByRole('heading', { name: /sign in to the android app\?/i })).toBeInTheDocument();
+      expect(screen.getByText(/on this phone will be signed in as/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /return to the app/i })).not.toBeInTheDocument();
+      await user.type(screen.getByLabelText(/your password/i), 'hunter2');
+      await user.click(screen.getByRole('button', { name: /^sign in to the android app$/i }));
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(intent));
+      expect(authorizeBody).toEqual({ codeChallenge: challenge, codeChallengeMethod: 'S256', password: 'hunter2' });
+      await user.click(screen.getByRole('button', { name: /return to the app/i }));
+      expect(replace).toHaveBeenCalledTimes(2);
+      expect(replace).toHaveBeenLastCalledWith(intent);
+      expect(assign).not.toHaveBeenCalled();
+      expect(document.body.innerHTML).not.toContain(code);
+    } finally {
+      location.mockRestore();
+    }
+  });
+
+  it('for the Android app, cancel goes to the app with no way back offered', async () => {
+    const { user, redirect } = renderPage(`challenge=${challenge}&state=${state}&return=android`);
+
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+    expect(redirect).toHaveBeenCalledWith(
+      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`,
+    );
+    expect(screen.getByText(/the android app wasn't signed in/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /return to the app/i })).not.toBeInTheDocument();
+  });
 });

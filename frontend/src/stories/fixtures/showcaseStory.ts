@@ -441,6 +441,7 @@ function publicSettingsHandler(scenario: Scenario): HttpHandler {
       gifSearchEnabled: true,
       passwordResetEnabled: true,
       desktopBrowserLogin: true,
+      appBrowserLogin: true,
     }));
 }
 

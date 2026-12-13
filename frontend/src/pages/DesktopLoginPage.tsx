@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import { DesktopWindowsOutlined } from "@mui/icons-material";
 import { useDesktopLogin, type DesktopLoginPhase } from "../data/desktopLogin";
+import { desktopLoginWords } from "../utils/desktopLogin";
 
 export type { DesktopLoginPhase };
 
@@ -53,15 +54,18 @@ function Card({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The browser half of "Sign in with browser" for the desktop app (#442).
- * The app opens `/#/desktop-login?challenge=…&state=…&port=…`; AuthGate
+ * The browser half of "Sign in with browser" for the native apps (#442,
+ * #1170). The app opens `/#/desktop-login?challenge=…&state=…&port=…` (desktop)
+ * or `…&return=android` (Android); AuthGate
  * signs the user in first if needed (with the browser's password manager).
  * Here they confirm signing the app in as themselves; the page then mints a
  * single-use code bound to the app's PKCE challenge and sends the browser to
- * the app's loopback listener with it.
+ * the app with it: the desktop app's loopback listener, or the Android app's
+ * package.
  *
  * Nothing happens without the confirm click: a link someone else sent can't
- * sign anything in on its own, and the code only ever goes to 127.0.0.1. The
+ * sign anything in on its own, and the code only ever goes to 127.0.0.1 or to
+ * the Android app. The
  * account password is asked for again: a session alone can't approve a device.
  *
  * The states and the hand-over are headless (`data/desktopLogin`); this page
@@ -72,8 +76,24 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
   initialPhase = "confirm",
   initialPassword = "",
 }) => {
-  const { params, phase, password, setPassword, user, userLoading, pending, error, wrongPassword, canApprove, approve, cancel, notMe, logoutLoading } =
-    useDesktopLogin({ redirect, initialPhase, initialPassword });
+  const {
+    params,
+    phase,
+    password,
+    setPassword,
+    user,
+    userLoading,
+    pending,
+    error,
+    wrongPassword,
+    canApprove,
+    approve,
+    cancel,
+    notMe,
+    logoutLoading,
+    canReturnToApp,
+    returnToApp,
+  } = useDesktopLogin({ redirect, initialPhase, initialPassword });
 
   if (!params) {
     return (
@@ -82,9 +102,30 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
           This sign-in link doesn&apos;t work
         </Typography>
         <Typography variant="body2" color="text.secondary" textAlign="center">
-          It&apos;s incomplete or damaged. In the Semaphore Chat desktop app, choose
+          It&apos;s incomplete or damaged. In the Semaphore Chat app, choose
           &ldquo;Sign in with browser&rdquo; again.
         </Typography>
+      </Card>
+    );
+  }
+
+  const words = desktopLoginWords(params.app);
+
+  if (phase === "handing-over" && params.app === "android") {
+    return (
+      <Card>
+        <Typography variant="h5" component="h1" textAlign="center">
+          Return to the app
+        </Typography>
+        <Typography variant="body2" color="text.secondary" textAlign="center">
+          Semaphore Chat is finishing signing you in. If the app didn&apos;t open, tap Return to
+          the app.
+        </Typography>
+        {canReturnToApp && (
+          <Button variant="contained" size="large" onClick={returnToApp}>
+            Return to the app
+          </Button>
+        )}
       </Card>
     );
   }
@@ -110,7 +151,9 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
           Sign-in cancelled
         </Typography>
         <Typography variant="body2" color="text.secondary" textAlign="center">
-          The desktop app wasn&apos;t signed in. You can close this tab.
+          {params.app === "android"
+            ? "The Android app wasn't signed in. You can go back to the app."
+            : "The desktop app wasn't signed in. You can close this tab."}
         </Typography>
       </Card>
     );
@@ -121,7 +164,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
   return (
     <Card>
       <Typography variant="h5" component="h1" textAlign="center">
-        Sign in to the desktop app?
+        Sign in to the {words.app}?
       </Typography>
       {userLoading ? (
         <Box sx={{ display: "flex", justifyContent: "center" }}>
@@ -129,7 +172,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
         </Box>
       ) : (
         <Typography variant="body1" textAlign="center" sx={{ overflowWrap: "anywhere" }}>
-          The Semaphore Chat app on this computer will be signed in as{" "}
+          The Semaphore Chat app on this {words.device} will be signed in as{" "}
           <strong>{who}</strong>
           {user && user.displayName && user.displayName !== user.username && (
             <> (@{user.username})</>
@@ -138,7 +181,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
         </Typography>
       )}
       <Alert severity="warning" variant="outlined" role="note">
-        Only continue if you just chose &ldquo;Sign in with browser&rdquo; in the desktop app
+        Only continue if you just chose &ldquo;Sign in with browser&rdquo; in the {words.app}{" "}
         yourself. Never continue from a link someone sent you.
       </Alert>
       <Box
@@ -174,7 +217,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
         <Alert severity="error" role="alert">
           {wrongPassword
             ? "That password isn't right. Try again."
-            : "Couldn't approve the sign-in. Try again, or start over from the desktop app."}
+            : `Couldn't approve the sign-in. Try again, or start over from the ${words.app}.`}
         </Alert>
       ) : null}
       <Button
@@ -186,7 +229,7 @@ const DesktopLoginPage: React.FC<DesktopLoginPageProps> = ({
         {pending ? (
           <CircularProgress size={24} color="inherit" aria-label="Signing in" />
         ) : (
-          "Sign in to the desktop app"
+          `Sign in to the ${words.app}`
         )}
       </Button>
       <Button variant="text" onClick={cancel} disabled={pending}>

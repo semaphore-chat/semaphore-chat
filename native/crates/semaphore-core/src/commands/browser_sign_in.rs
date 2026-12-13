@@ -1,10 +1,20 @@
-//! Sign in with browser (PKCE, loopback): the desktop app's half. Unit W3-core.
+//! Sign in with browser (PKCE): the app's half. Unit W3-core.
 //!
-//! Core makes the PKCE verifier and `state`, has the platform's [`Loopback`] bind a one-shot
-//! listener on `127.0.0.1`, and hands back the instance's `/#/desktop-login` URL for the app to
-//! open. The user signs in there and approves; the page sends the browser to
-//! `http://127.0.0.1:<port>/callback?code=...&state=...`. Core answers only that, and only with the
-//! attempt's `state`, then redeems the code with the verifier, which never leaves core.
+//! Core makes the PKCE verifier and `state` and hands back the instance's `/#/desktop-login` URL
+//! for the app to open. The user signs in there and approves, and the page hands the code back
+//! one of two ways (RFC 8252):
+//!
+//! - **Loopback** (desktop, section 7.3, [`Core::start_browser_sign_in`]): the platform's
+//!   [`Loopback`] binds a one-shot listener on `127.0.0.1`, and the page sends the browser to
+//!   `http://127.0.0.1:<port>/callback?code=...&state=...`.
+//! - **App link** (Android, section 7.1, [`Core::start_app_browser_sign_in`]): the page sends the
+//!   browser to an intent for the app's package, which opens `semaphore://sign-in?code=...&state=...`
+//!   in the app; the app hands it to [`Core::finish_browser_sign_in`]. An Android app in the
+//!   background can be frozen while the browser is in front, so it can't count on a listener,
+//!   and the intent brings the user back to the app.
+//!
+//! Either way core takes only the attempt's `state`, then redeems the code with the verifier,
+//! which never leaves core.
 //!
 //! One attempt at a time, numbered: starting one, cancelling, a password sign-in or a change of
 //! server ends the one before, and whatever it was still waiting for is dropped when it arrives.
@@ -46,11 +56,36 @@ pub struct AuthState {
 
 pub(crate) struct Attempt {
     number: u64,
-    listener: Arc<dyn LoopbackListener>,
+    back: Back,
     verifier: Secret,
     state: Secret,
     server_url: String,
     deadline_ms: u64,
+}
+
+/// How an attempt's code comes back.
+enum Back {
+    /// To this loopback listener.
+    Listener(Arc<dyn LoopbackListener>),
+    /// In an app link, to `Core::finish_browser_sign_in`. Notified when the attempt ends, so its
+    /// timeout stops waiting.
+    App(Arc<tokio::sync::Notify>),
+}
+
+impl Back {
+    fn close(&self) {
+        match self {
+            Self::Listener(listener) => listener.close(),
+            Self::App(ended) => ended.notify_one(),
+        }
+    }
+}
+
+/// Which way an attempt being started takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Via {
+    Loopback,
+    App,
 }
 
 impl State {
@@ -81,7 +116,7 @@ impl State {
         }
         self.auth.attempt += 1;
         if let Some(attempt) = self.auth.waiting.take() {
-            attempt.listener.close();
+            attempt.back.close();
         }
         if !matches!(self.auth.browser, BrowserSignInView::Idle) {
             self.auth.browser = BrowserSignInView::Idle;
@@ -102,10 +137,22 @@ impl Core {
         self.write(|state, _| state.auth.loopback = Some(loopback));
     }
 
-    /// Starts a browser sign-in against the server set last, replacing any attempt still waiting.
-    /// Returns the URL to open in the browser. It carries the attempt's `state`: open it, never
-    /// log it.
+    /// Starts a browser sign-in against the server set last, replacing any attempt still waiting,
+    /// with the code coming back to the [`Loopback`] listener (desktop). Returns the URL to open
+    /// in the browser. It carries the attempt's `state`: open it, never log it.
     pub async fn start_browser_sign_in(&self) -> Result<String, CoreError> {
+        self.start_attempt(Via::Loopback).await
+    }
+
+    /// As [`Core::start_browser_sign_in`], but the page hands the code back in an app link
+    /// (`semaphore://sign-in?...`, through an intent for the Android app's package), which the
+    /// app passes to [`Core::finish_browser_sign_in`]. Needs no loopback. Refused, and failed as
+    /// `NotOffered`, on a server that doesn't say `appBrowserLogin`.
+    pub async fn start_app_browser_sign_in(&self) -> Result<String, CoreError> {
+        self.start_attempt(Via::App).await
+    }
+
+    async fn start_attempt(&self, via: Via) -> Result<String, CoreError> {
         self.services()
             .ok_or_else(|| unavailable("sign in with browser"))?;
         let (loopback, server_url, info, number) = self.write(|state, _| {
@@ -119,11 +166,16 @@ impl Core {
                     message: "a browser sign-in is finishing".into(),
                 });
             }
-            let loopback = state
-                .auth
-                .loopback
-                .clone()
-                .ok_or_else(|| unavailable("sign in with browser"))?;
+            let loopback = match via {
+                Via::Loopback => Some(
+                    state
+                        .auth
+                        .loopback
+                        .clone()
+                        .ok_or_else(|| unavailable("sign in with browser"))?,
+                ),
+                Via::App => None,
+            };
             let server_url = state
                 .auth
                 .server_url
@@ -147,7 +199,11 @@ impl Core {
         if !current(self) {
             return Err(replaced());
         }
-        if !info.browser_sign_in {
+        let offered = match via {
+            Via::Loopback => info.browser_sign_in,
+            Via::App => info.app_browser_sign_in,
+        };
+        if !offered {
             self.write(|state, _| {
                 if state.auth.attempt == number {
                     state.browser_failed(BrowserSignInFailure::NotOffered);
@@ -172,37 +228,50 @@ impl Core {
                 return Err(CoreError::Failed { message });
             }
         };
-        let listener = match loopback.bind().await {
-            Ok(listener) => listener,
-            Err(error) => {
-                let message = error.to_string();
-                self.write(|state, _| {
-                    if state.auth.attempt == number {
-                        state.browser_failed(BrowserSignInFailure::ListenFailed {
-                            message: message.clone(),
+        let (back, url) = match loopback {
+            Some(loopback) => {
+                let listener = match loopback.bind().await {
+                    Ok(listener) => listener,
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.write(|state, _| {
+                            if state.auth.attempt == number {
+                                state.browser_failed(BrowserSignInFailure::ListenFailed {
+                                    message: message.clone(),
+                                });
+                            }
                         });
+                        return Err(error);
                     }
-                });
-                return Err(error);
+                };
+                let url = pkce::sign_in_url(
+                    &server_url,
+                    &pkce::challenge(&verifier),
+                    &attempt_state,
+                    listener.port(),
+                );
+                (Back::Listener(listener), url)
             }
+            None => (
+                Back::App(Arc::new(tokio::sync::Notify::new())),
+                pkce::app_sign_in_url(&server_url, &pkce::challenge(&verifier), &attempt_state),
+            ),
         };
-        let port = listener.port();
-        let url = pkce::sign_in_url(
-            &server_url,
-            &pkce::challenge(&verifier),
-            &attempt_state,
-            port,
-        );
-        let started = self.write(|state, now| {
+        let effect = match back {
+            Back::Listener(_) => Effect::BrowserSignIn(number),
+            Back::App(_) => Effect::AppSignInDeadline(number),
+        };
+        // The way back, handed out again when the attempt was over before it began waiting.
+        let unused = self.write(|state, now| {
             // Cancelled, or replaced, while the listener was starting.
             if state.auth.attempt != number || state.auth.server_url.as_deref() != Some(&server_url)
             {
-                return false;
+                return Some(back);
             }
             let deadline_ms = now + BROWSER_SIGN_IN_TIMEOUT_MS;
             state.auth.waiting = Some(Attempt {
                 number,
-                listener: listener.clone(),
+                back,
                 verifier,
                 state: attempt_state,
                 server_url: server_url.clone(),
@@ -212,11 +281,11 @@ impl Core {
                 expires_at_ms: deadline_ms,
             };
             state.view_changed(ViewKey::BrowserSignIn);
-            state.push_effect(Effect::BrowserSignIn(number));
-            true
+            state.push_effect(effect);
+            None
         });
-        if !started {
-            listener.close();
+        if let Some(back) = unused {
+            back.close();
             return Err(replaced());
         }
         Ok(url)
@@ -241,13 +310,14 @@ impl Core {
                 .waiting
                 .as_ref()
                 .filter(|attempt| attempt.number == number)
-                .map(|attempt| {
-                    (
-                        attempt.listener.clone(),
-                        attempt.listener.port(),
+                .and_then(|attempt| match &attempt.back {
+                    Back::Listener(listener) => Some((
+                        listener.clone(),
+                        listener.port(),
                         attempt.state.clone(),
                         attempt.deadline_ms,
-                    )
+                    )),
+                    Back::App(_) => None,
                 })
         }) else {
             return;
@@ -315,6 +385,103 @@ impl Core {
             return;
         };
         self.redeem(number, code, verifier, server_url).await;
+    }
+
+    /// `Effect::AppSignInDeadline`: an app-link attempt still waiting at its deadline times out.
+    /// Stops waiting as soon as the attempt ends (a link came back, a cancel, a replacement).
+    pub(crate) async fn run_app_sign_in_deadline(&self, number: u64) {
+        let Some((ended, deadline_ms)) = self.read(|state| {
+            state
+                .auth
+                .waiting
+                .as_ref()
+                .filter(|attempt| attempt.number == number)
+                .and_then(|attempt| match &attempt.back {
+                    Back::App(ended) => Some((ended.clone(), attempt.deadline_ms)),
+                    Back::Listener(_) => None,
+                })
+        }) else {
+            return;
+        };
+        let remaining = deadline_ms.saturating_sub(self.now_ms());
+        let wait = tokio::time::timeout(
+            std::time::Duration::from_millis(remaining),
+            ended.notified(),
+        );
+        if wait.await.is_ok() {
+            return;
+        }
+        self.write(|state, _| {
+            if state.auth.attempt == number
+                && state
+                    .auth
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.number == number)
+            {
+                state.auth.waiting = None;
+                state.browser_failed(BrowserSignInFailure::TimedOut);
+            }
+        });
+    }
+
+    /// An app link the browser sent back (`semaphore://sign-in?code=...&state=...`, or
+    /// `error=access_denied` for Cancel), for the attempt [`Core::start_app_browser_sign_in`]
+    /// started. Redeems the code and signs in; the outcome is [`Core::browser_sign_in`]'s. Says
+    /// whether the link was the waiting attempt's: anything else (another attempt's `state`, a
+    /// malformed link, no attempt waiting, a loopback attempt, past its deadline) is ignored and
+    /// changes nothing. Never log `url`: it holds the code and `state`.
+    pub async fn finish_browser_sign_in(&self, url: String) -> bool {
+        let Some((number, attempt_state)) = self.read(|state| {
+            state
+                .auth
+                .waiting
+                .as_ref()
+                .filter(|attempt| matches!(attempt.back, Back::App(_)))
+                .map(|attempt| (attempt.number, attempt.state.clone()))
+        }) else {
+            log::debug!("browser sign-in: an app link came back with no attempt waiting for one");
+            return false;
+        };
+        let code = match pkce::check_app_callback(&url, &attempt_state) {
+            Callback::Bad => {
+                log::debug!("browser sign-in: refused an app link");
+                return false;
+            }
+            Callback::Denied => {
+                return self.write(|state, _| {
+                    let Some(attempt) = state
+                        .auth
+                        .waiting
+                        .take_if(|attempt| attempt.number == number)
+                    else {
+                        return false;
+                    };
+                    attempt.back.close();
+                    state.browser_failed(BrowserSignInFailure::Denied);
+                    true
+                });
+            }
+            Callback::Code(code) => code,
+        };
+        let Some((verifier, server_url)) = self.write(|state, now| {
+            let attempt = state
+                .auth
+                .waiting
+                .take_if(|attempt| attempt.number == number)?;
+            attempt.back.close();
+            if now >= attempt.deadline_ms {
+                state.browser_failed(BrowserSignInFailure::TimedOut);
+                return None;
+            }
+            state.auth.browser = BrowserSignInView::Redeeming;
+            state.view_changed(ViewKey::BrowserSignIn);
+            Some((attempt.verifier, attempt.server_url))
+        }) else {
+            return false;
+        };
+        self.redeem(number, code, verifier, server_url).await;
+        true
     }
 
     async fn redeem(&self, number: u64, code: Secret, verifier: Secret, server_url: String) {

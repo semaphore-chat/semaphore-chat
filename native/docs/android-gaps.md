@@ -34,9 +34,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Password sign-in | done | `screens/AuthScreens.kt:205` | |
 | Auth | Session restore; unreachable and expired handling | done | `screens/AuthScreens.kt:273` | |
 | Auth | Sign out (with confirm) | done | `screens/SettingsScreens.kt:284` | |
-| Auth | Registration (server mode, invite code) | missing: "Create an account" opens the web | `screens/AuthScreens.kt:255` | #1170 |
-| Auth | Forgot / reset password | missing: opens the web. **FFI**: core's `reset_password` isn't exported | `screens/AuthScreens.kt:252` | #1170 |
-| Auth | Sign in with the browser (PKCE) | missing (FFI `start_browser_sign_in` unused; check the loopback redirect from a Custom Tab) | — | #1170 |
+| Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
+| Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |
+| Auth | Sign in with the browser (PKCE) | in flight: core and the web page hand the code back in an app link (`start_app_browser_sign_in`, `finish_browser_sign_in`, `return=android`, `appBrowserLogin`), not a loopback listener, which a frozen background app can't answer; Android's screen next | — | #1170 |
 | Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
 | Auth | Join a community by invite link or code | done: "Add a community" sheet (dock "+", sheet foot, empty state); core reads the link and refuses another server's | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
 | Auth | Create a community | done: same sheet, core's field rules, shown only with the permission | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
@@ -235,7 +235,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
-| Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
+| Auth and onboarding | 8 | 0 | 0 | 1 | 1 |
 | Communities and channels | 9 | 1 | 1 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
@@ -246,16 +246,15 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **91** | **5** | **39** | **5** | **8** |
+| **Total** | **93** | **5** | **36** | **6** | **8** |
 
 ## 2. Polish problems found in the code
 
 All are in #1193 unless another issue is named.
 
-- **"On the web" dead ends.** (Creating and joining communities: done, #1165.)
-  `screens/AuthScreens.kt:252`, `:255`, `:260`
-  (register and forgot password open the browser, "Accounts and password resets open in your web
-  browser", #1170). `screens/AuthScreens.kt:181` (finish setup on the web) stays by decision.
+- **"On the web" dead ends.** (Creating and joining communities: done, #1165; registering and
+  resetting a password: done, #1202.) `screens/AuthScreens.kt:181` (finish setup on the web) stays
+  by decision.
 - **UI text outside the shared text objects.** Most screen text lives in `*Text` objects shared
   with the tests, but these are inline: `screens/AuthScreens.kt:83,133,135,148,215,260,283-304`;
   `screens/LoungeScreens.kt:229-232,337,346`; `screens/SettingsScreens.kt:355-416,577-599,694,756,874-914`;
@@ -287,12 +286,14 @@ All are in #1193 unless another issue is named.
 
 ## 3. Rust work first
 
-- **`reset_password`**: core has it (`semaphore-core/src/commands/onboarding.rs:197`);
-  `semaphore-ffi/src/onboarding.rs` doesn't export it. Needed by #1170.
+- **`reset_password`** (**done**, #1202): `semaphore-ffi/src/onboarding.rs` exports it.
 - **Search paging** (**done**, #1171): `semaphore-ffi/src/reading.rs` exports core's cached, paged
   `search_results` / `load_more_search`, as desktop reads them.
-- **Browser sign-in redirect**: desktop's PKCE flow redirects to a loopback listener. If that
-  doesn't work from an Android Custom Tab, core needs an app-scheme redirect. Check first in #1170.
+- **Browser sign-in redirect** (**done**, #1170): desktop's PKCE flow redirects to a loopback
+  listener, which Android can't count on (a backgrounded app is frozen while the Custom Tab is in
+  front, and the user isn't brought back). Core's app-link attempt (`start_app_browser_sign_in`,
+  `finish_browser_sign_in`) has the web page hand the code to the app's package in an `intent:` URL
+  (`return=android`; servers say `appBrowserLogin`).
 - **Idle on the wire**: backend and core (#1070) before Android can show anyone idle.
 
 Everything else on this list has its FFI calls already.
@@ -342,7 +343,7 @@ Start nothing that touches `ChatScreen.kt` or `LoungeScreens.kt` until both Andr
 | 13 | Share target; take a photo | #1178 | manifest, new picker sheet, attach sheet | done |
 | 14 | Mentions: load older, dismiss | #1180 | `InboxStore.kt`, `InboxScreen.kt` | after 11 (`InboxScreen`) |
 | 15 | Audio player | #1176 | kit `Attachment.kt`, `ChatScreen.kt` attachments | after 3 |
-| 16 | Register, reset password, browser sign-in | #1170 | **FFI `reset_password` first**, `AuthScreens.kt`, `AppModel.kt` | parallel with all in-app units |
+| 16 | Register, reset password, browser sign-in | #1170 | `AuthScreens.kt`, `AuthStore.kt`, `AppModel.kt`, manifest | register and reset done (#1202); browser sign-in: core and web first, then Android |
 
 ### Wave 3: calls
 

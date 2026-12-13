@@ -294,6 +294,52 @@ describe('useDesktopLogin', () => {
 
     expect(result.current.phase).toBe('cancelled');
     expect(result.current.password).toBe('p');
-    await waitFor(() => expect(result.current.params?.port).toBe(51234));
+    await waitFor(() =>
+      expect(result.current.params).toEqual({ challenge, state, app: 'desktop', port: 51234 }),
+    );
+  });
+
+  it('for the Android app, hands the code to its package and offers it again only after approving', async () => {
+    const android = `challenge=${challenge}&state=${state}&return=android`;
+    const intent = `intent://sign-in?code=${code}&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`;
+    const { result, redirect } = renderDesktopLogin(android);
+    expect(result.current.canReturnToApp).toBe(false);
+    act(() => result.current.returnToApp());
+    expect(redirect).not.toHaveBeenCalled();
+
+    await typePassword(result);
+    await approveAndSettle(result);
+
+    expect(authorizeBody).toEqual({ codeChallenge: challenge, codeChallengeMethod: 'S256', password: 'hunter2' });
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledWith(intent);
+    expect(result.current.phase).toBe('handing-over');
+    expect(result.current.canReturnToApp).toBe(true);
+
+    act(() => result.current.returnToApp());
+    expect(redirect).toHaveBeenCalledTimes(2);
+    expect(redirect).toHaveBeenLastCalledWith(intent);
+  });
+
+  it('for the Android app, cancel goes to its package too, with no way back offered', async () => {
+    const { result, redirect } = renderDesktopLogin(`challenge=${challenge}&state=${state}&return=android`);
+
+    act(() => result.current.cancel());
+
+    expect(redirect).toHaveBeenCalledWith(
+      `intent://sign-in?error=access_denied&state=${state}#Intent;scheme=semaphore;package=app.semaphorechat.android;end`,
+    );
+    expect(result.current.phase).toBe('cancelled');
+    expect(result.current.canReturnToApp).toBe(false);
+  });
+
+  it('never offers the way back to the desktop app', async () => {
+    const { result, redirect } = renderDesktopLogin();
+    await typePassword(result);
+    await approveAndSettle(result);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(result.current.canReturnToApp).toBe(false);
+    act(() => result.current.returnToApp());
+    expect(redirect).toHaveBeenCalledTimes(1);
   });
 });

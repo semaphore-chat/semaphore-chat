@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   gifSearchEnabled: false,
   passwordResetEnabled: false,
   desktopBrowserLogin: true,
+  appBrowserLogin: true,
 };
 
 const loginFailure = (status: number): HttpHandler =>
