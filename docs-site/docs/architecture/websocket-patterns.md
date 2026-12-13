@@ -99,6 +99,7 @@ Ask these five questions for each new WebSocket event:
 | `USER_PROFILE_UPDATED` | `presenceHandlers.ts` | Infrequent, profile cached in multiple places |
 | `DM_VOICE_CALL_STARTED` | `voiceHandlers.ts` | Conservative: always refetch initial state |
 | `FRIEND_REQUEST_SENT/ACCEPTED/DECLINED/CANCELLED`, `FRIEND_REMOVED` | `friendHandlers.ts` | Ids only; the server decides which row lands in whose list |
+| `USER_BLOCKS_CHANGED` | `friendHandlers.ts` | Sent only to the blocker's own sockets (another device); refetches the block list and each "is blocked" read. The `blocked` flag is not written: events can arrive out of order |
 | `DM_GROUP_CREATED/MEMBER_ADDED/MEMBER_LEFT` | `dmGroupHandlers.ts` | Structural; the DM list and the group's member list both change |
 | `NOTIFICATIONS_READ`, `NOTIFICATION_DISMISSED` | `notificationHandlers.ts` | Scope, not rows, so the list and the badge refetch |
 | `INSTANCE_ROLES_UPDATED` | `roleHandlers.ts` | Feeds the instance-role gate behind Admin and community creation |

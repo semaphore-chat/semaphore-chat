@@ -211,6 +211,8 @@ pub enum DmCallState {
     InThisCall,
     /// In another call, which has to be left first.
     InOtherCall,
+    /// A 1:1 DM with someone this user blocked: no call can start.
+    Blocked,
 }
 
 impl DmCallState {
@@ -223,6 +225,15 @@ impl DmCallState {
             VoiceStatus::Connecting if here => Self::Joining,
             _ if here => Self::InThisCall,
             _ => Self::InOtherCall,
+        }
+    }
+
+    /// The DM's partner is blocked (`Core::dm_blocked_partner`): the buttons that would start a
+    /// call are off. A call already going on is left as it is.
+    pub fn blocked(self, blocked: bool) -> Self {
+        match self {
+            Self::Idle | Self::NotReady if blocked => Self::Blocked,
+            state => state,
         }
     }
 }
@@ -244,10 +255,10 @@ fn call_button(
 ) -> impl IntoElement {
     let sem = cx.sem();
     let disabled = !matches!(state, DmCallState::Idle);
-    let tip = if state == DmCallState::InOtherCall {
-        "Leave current call first"
-    } else {
-        label
+    let tip = match state {
+        DmCallState::InOtherCall => "Leave current call first",
+        DmCallState::Blocked => "You can't call a user you blocked",
+        _ => label,
     };
     let hover = sem
         .role
@@ -384,6 +395,9 @@ mod tests {
             DmCallState::NotReady
         );
         assert_eq!(DmCallState::of(&voice, "dm-1", true), DmCallState::Idle);
+        assert_eq!(DmCallState::Idle.blocked(true), DmCallState::Blocked);
+        assert_eq!(DmCallState::NotReady.blocked(true), DmCallState::Blocked);
+        assert_eq!(DmCallState::Idle.blocked(false), DmCallState::Idle);
         voice.status = VoiceStatus::Connecting;
         voice.room = Some(VoiceRoom::Dm {
             dm_group_id: "dm-1".into(),
@@ -392,6 +406,10 @@ mod tests {
         voice.status = VoiceStatus::Connected;
         assert_eq!(
             DmCallState::of(&voice, "dm-1", true),
+            DmCallState::InThisCall
+        );
+        assert_eq!(
+            DmCallState::InThisCall.blocked(true),
             DmCallState::InThisCall
         );
         assert_eq!(

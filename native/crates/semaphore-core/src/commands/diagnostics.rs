@@ -125,17 +125,34 @@ fn capped(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
+/// A message as the report carries it: no token, password, URL query or invite code
+/// ([`crate::redact::redact`]), and no network address ([`crate::redact::redact_addresses`]).
+fn report_safe(text: &str) -> String {
+    let redacted = crate::redact::redact(text);
+    crate::redact::redact_addresses(&redacted).into_owned()
+}
+
+/// The LiveKit host as the report carries it: a name stays (it is the server the user signed in
+/// to), an IP literal (`192.168.1.5`, `[2001:db8::1]`) becomes `<addr>`.
+fn report_host(host: &str) -> String {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        return "<addr>".to_owned();
+    }
+    report_safe(host)
+}
+
 /// The report's text for a view. Every message is redacted again here: a report is pasted into
 /// issues, whatever wrote the failure or the event.
 fn report_text(view: &VoiceDiagnosticsView) -> String {
     use std::fmt::Write as _;
     let mut report = String::from("Semaphore voice diagnostics\n");
     let _ = writeln!(report, "Status: {:?}", view.status);
-    let _ = writeln!(
-        report,
-        "Server: {}",
-        view.server_host.as_deref().unwrap_or("unknown")
-    );
+    let server = view
+        .server_host
+        .as_deref()
+        .map_or_else(|| "unknown".to_owned(), report_host);
+    let _ = writeln!(report, "Server: {server}");
     if let Some(media) = &view.media {
         let number = |value: Option<u32>, unit: &str| {
             value.map_or_else(|| "unknown".to_owned(), |value| format!("{value} {unit}"))
@@ -177,26 +194,69 @@ fn report_text(view: &VoiceDiagnosticsView) -> String {
             failure.class,
             failure.duration_ms,
             failure.at_ms,
-            crate::redact::redact(&failure.message)
+            report_safe(&failure.message)
         );
     }
     report.push_str("Events:\n");
     for event in &view.events {
         // Redacted again here: a report is pasted into issues, whatever wrote the event.
-        let _ = writeln!(
-            report,
-            "  {} {}",
-            event.at_ms,
-            crate::redact::redact(&event.message)
-        );
+        let _ = writeln!(report, "  {} {}", event.at_ms, report_safe(&event.message));
     }
     report
 }
 
 #[cfg(test)]
 mod tests {
-    use super::report_text;
+    use super::{report_host, report_text};
     use crate::model::{JoinFailure, JoinFailureClass, VoiceDiagnosticEvent, VoiceDiagnosticsView};
+
+    #[test]
+    fn the_copied_report_masks_network_addresses() {
+        let view = VoiceDiagnosticsView {
+            server_host: Some("192.168.1.5".into()),
+            last_failure: Some(JoinFailure {
+                class: JoinFailureClass::MediaUnreachable,
+                message: "could not connect to 10.0.0.7:7880 or [2001:db8::1]:7881".into(),
+                duration_ms: 812,
+                at_ms: 5,
+            }),
+            events: vec![
+                VoiceDiagnosticEvent {
+                    at_ms: 6,
+                    message: "Cand[1:udp:16843009:1.2.3.x:5000:typ srflx raddr 0.0.0.0 rport 0]"
+                        .into(),
+                },
+                VoiceDiagnosticEvent {
+                    at_ms: 7,
+                    message: "ice failed on fe80::1%wlan0 and 2001:db8:1:x:x:x:x:x".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let report = report_text(&view);
+        assert!(report.contains("Server: <addr>\n"), "{report}");
+        assert!(report.contains("typ srflx"), "{report}");
+        for address in [
+            "192.168", "10.0.0.7", "2001:db8", "1.2.3.x", "0.0.0.0", "fe80", ":7880", ":5000",
+        ] {
+            assert!(!report.contains(address), "{address} in {report}");
+        }
+    }
+
+    #[test]
+    fn the_report_keeps_a_host_name_and_masks_an_ip_literal() {
+        assert_eq!(report_host("lk.example.org"), "lk.example.org");
+        assert_eq!(report_host("localhost"), "localhost");
+        assert_eq!(report_host("203.0.113.9"), "<addr>");
+        assert_eq!(report_host("[2001:db8::1]"), "<addr>");
+        assert_eq!(report_host("[::1]"), "<addr>");
+        assert_eq!(report_host("::1"), "<addr>");
+        let report = report_text(&VoiceDiagnosticsView {
+            server_host: Some("lk.example.org".into()),
+            ..Default::default()
+        });
+        assert!(report.contains("Server: lk.example.org\n"), "{report}");
+    }
 
     #[test]
     fn the_copied_report_redacts_raw_messages() {

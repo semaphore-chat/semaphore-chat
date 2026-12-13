@@ -207,6 +207,12 @@ interface RoomGateway {
     /** The room as it is now. */
     fun snapshot(): Snapshot
 
+    /** Both peer connections' WebRTC stats now, for the call details sheet. */
+    data class Stats(val publisher: List<RtcStat>, val subscriber: List<RtcStat>)
+
+    /** The room's stats now, or null outside a room. */
+    suspend fun stats(): Stats?
+
     /** How a remote audio track plays from the moment it is subscribed (see [Playback]). */
     fun setPlayback(playback: Playback)
 }

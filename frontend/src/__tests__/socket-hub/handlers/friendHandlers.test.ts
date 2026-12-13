@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
-import { handleFriendshipChanged } from '../../../socket-hub/handlers/friendHandlers';
+import { handleFriendshipChanged, handleUserBlocksChanged } from '../../../socket-hub/handlers/friendHandlers';
 
 describe('friendHandlers', () => {
   it('invalidates exactly the three queries the Friends UI reads', () => {
@@ -19,5 +19,19 @@ describe('friendHandlers', () => {
       [{ queryKey: [{ _id: 'friendsControllerGetPendingRequests' }] }],
       [{ queryKey: [{ _id: 'friendsControllerGetFriendshipStatus' }] }],
     ]);
+  });
+
+  it('a block or unblock refetches the block reads only, never writing the flag (events can arrive out of order)', () => {
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const write = vi.spyOn(queryClient, 'setQueryData');
+
+    handleUserBlocksChanged({ blockedUserId: 'user-b', blocked: true }, queryClient);
+
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: [{ _id: 'userControllerGetBlockedUsers' }] }],
+      [{ queryKey: [{ _id: 'userControllerIsUserBlocked' }] }],
+    ]);
+    expect(write).not.toHaveBeenCalled();
   });
 });

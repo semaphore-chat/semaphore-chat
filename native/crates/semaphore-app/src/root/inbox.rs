@@ -154,12 +154,12 @@ pub(super) fn dm_conversation(
         DmHeaderState::Ready(row) => Some(dm_placeholder(row)),
         _ => None,
     };
-    // W4: the call buttons follow the call.
+    // W4: the call buttons follow the call; a 1:1 DM with someone I blocked can't start one.
     let ready = matches!(header.read(cx).state(), DmHeaderState::Ready(_));
-    let call = root
-        .read(cx)
-        .core()
-        .map(|core| semaphore_ui::voice::DmCallState::of(&core.voice(), dm_id, ready));
+    let call = root.read(cx).core().map(|core| {
+        semaphore_ui::voice::DmCallState::of(&core.voice(), dm_id, ready)
+            .blocked(core.dm_blocked_partner(dm_id.to_owned()).is_some())
+    });
     header.update(cx, |header, cx| header.set_call_state(call, cx));
     pane.update(cx, |pane, cx| {
         pane.show(conversation, None, None, window, cx);

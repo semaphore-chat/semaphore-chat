@@ -441,6 +441,14 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new("dms-header-blocked", |_, window, cx| {
+            header_story(
+                DmHeaderState::Ready(mixed_rows()[0].clone()),
+                Some(crate::voice::DmCallState::Blocked),
+                window,
+                cx,
+            )
+        }),
         Story::new("dms-header-unavailable", |_, window, cx| {
             header_story(DmHeaderState::Unavailable, None, window, cx)
         }),

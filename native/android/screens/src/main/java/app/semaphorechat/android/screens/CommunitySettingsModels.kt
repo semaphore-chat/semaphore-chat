@@ -30,6 +30,16 @@ data class CommunityRights(
     val updateChannel: Boolean = false,
     /** DELETE_CHANNEL: Delete channel. */
     val deleteChannel: Boolean = false,
+    /** CREATE_ROLE: Create role. */
+    val createRole: Boolean = false,
+    /** UPDATE_ROLE: a role's editor, Move up, Move down and Reset default roles. */
+    val updateRole: Boolean = false,
+    /** DELETE_ROLE: Delete role. */
+    val deleteRole: Boolean = false,
+    /** CREATE_MEMBER and DELETE_MEMBER: a private channel's members (Settings > Private channels). */
+    val managePrivateMembers: Boolean = false,
+    /** MANAGE_WEBHOOKS: a text channel's webhooks. */
+    val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
     /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
@@ -46,6 +56,8 @@ enum class CommunitySection(val title: String) {
     Overview("Overview"),
     Invites("Invites"),
     Channels("Channels"),
+    PrivateChannels("Private channels"),
+    Roles("Roles"),
     Moderation("Moderation"),
     ;
 
@@ -53,7 +65,10 @@ enum class CommunitySection(val title: String) {
         // The web's `overview`: whoever can edit it or delete the community.
         Overview -> rights.updateCommunity || rights.deleteCommunity
         Invites -> rights.createInvite
-        Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel
+        // Webhooks live on a channel's page, so MANAGE_WEBHOOKS alone opens the list too.
+        Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
+        PrivateChannels -> rights.managePrivateMembers
+        Roles -> rights.createRole || rights.updateRole || rights.deleteRole
         // The desktop's: the ban list or the log.
         Moderation -> rights.viewBans || rights.viewModerationLog
     }

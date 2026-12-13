@@ -8,8 +8,8 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::model::{
-    ConnectionQuality, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
+    ConnectionQuality, LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView,
+    ScreenShareRequest, ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, MediaEngine, ScreenShareStarted};
 use std::sync::Arc;
@@ -109,6 +109,10 @@ pub trait MediaEngineHost: Send + Sync {
     fn set_participant_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
     /// The same for the audio of their screen share, which is kept apart from the mic's.
     fn set_screen_share_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
+    /// What the engine measures about the call now, for the call details panel: candidate types
+    /// (never addresses), RTT, loss, jitter, what video we send, the audio codec and bitrates.
+    /// `None` outside a call or when it can't tell. Core asks on `refresh_voice_diagnostics`.
+    async fn diagnostics(&self) -> Option<MediaDiagnostics>;
 }
 
 /// The call's state, as the engine sees it.
@@ -279,7 +283,7 @@ fn logged(what: &str, result: Result<(), MediaError>) {
 }
 
 /// Core's `MediaEngine`, over the host's [`MediaEngineHost`]. The methods core leaves to the
-/// platform (`play_soundboard`, `diagnostics`, `stop_soundboard`) stay core's defaults.
+/// platform (`play_soundboard`, `stop_soundboard`) stay core's defaults.
 pub struct ForeignMedia(Arc<dyn MediaEngineHost>);
 
 impl ForeignMedia {
@@ -346,6 +350,10 @@ impl MediaEngine for ForeignMedia {
             self.0.set_screen_share_volume(identity, percent),
         );
     }
+
+    async fn diagnostics(&self) -> Option<MediaDiagnostics> {
+        self.0.diagnostics().await
+    }
 }
 
 #[uniffi::export]
@@ -391,6 +399,8 @@ mod tests {
         early_report: Mutex<Option<MediaReport>>,
         /// The core to report into, for `early_report`.
         core: Mutex<Option<Weak<SemaphoreCore>>>,
+        /// What `diagnostics` measures.
+        diagnostics: Mutex<Option<MediaDiagnostics>>,
     }
 
     #[async_trait]
@@ -471,6 +481,10 @@ mod tests {
             _percent: u32,
         ) -> Result<(), MediaError> {
             Ok(())
+        }
+
+        async fn diagnostics(&self) -> Option<MediaDiagnostics> {
+            self.diagnostics.lock().unwrap().clone()
         }
     }
 
@@ -918,6 +932,24 @@ mod tests {
                     .map(|tracks| tracks.video_sid.as_str()),
                 Some("share-video")
             );
+        });
+    }
+
+    #[test]
+    fn diagnostics_come_from_the_host() {
+        runtime().block_on(async {
+            let measured = MediaDiagnostics {
+                candidate_types: vec!["relay".into()],
+                rtt_ms: Some(42),
+                ..MediaDiagnostics::default()
+            };
+            let host = Arc::new(RecordingHost {
+                diagnostics: Mutex::new(Some(measured.clone())),
+                ..RecordingHost::default()
+            });
+            assert_eq!(ForeignMedia::new(host).diagnostics().await, Some(measured));
+            let silent = ForeignMedia::new(Arc::new(RecordingHost::default()));
+            assert_eq!(silent.diagnostics().await, None);
         });
     }
 

@@ -141,7 +141,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
 | Voice | Share audio as its own track | missing | — | #995 |
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
-| Voice | Voice diagnostics sheet, join-failure report | missing (FFI `voice_diagnostics` unused) | — | #1185 |
+| Voice | Voice diagnostics sheet, join-failure report | done: Call options › Call details (engine stats through `MediaEngineHost.diagnostics`, Copy report); classified failed-join alert with Retry and Details; core sends the join-failure report | `screens/CallDetails.kt`, `app/voice/StatsSummary.kt` | #1185 |
 | Voice | Keep awake during a call | done | `app/KeepAwake.kt:24` | |
 | Voice | Call notification with mute / camera / stop share | done (Android only) | `app/CallNotification.kt:101` | |
 | Voice | Screen source picker | n/a: Android's MediaProjection consent picks | `app/voice/ScreenConsent.kt:16` | |
@@ -189,9 +189,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Overview: name, description, avatar, banner, delete | done: the draft with the unsaved-changes bar (as Profile), icon and banner pickers with upload progress, fields disabled without UPDATE_COMMUNITY, Delete community with the name typed (the kit ConfirmDialog's `phrase`) | `screens/CommunitySettingsScreens.kt`, `app/CommunityOverviewStore.kt` | #1186 |
 | Community admin | Invites: create, copy, delete | done: the settings shell (a section per right, closed when the right goes) and Invites (every invite of the community's the user may see, status, uses, expiry, creator; Delete where the server allows it) | `screens/CommunitySettingsScreens.kt`, `app/CommunitySettingsHost.kt` | #1186 |
 | Community admin | Channels: create, edit, delete, reorder | done: Settings > Channels (text channels and voice rooms in order; a row's sheet moves it up or down one place with its position shown, opens Edit channel, and deletes after a question, never `general`), Create channel (type, name, private) from there, the home's "+" on Channels and the community menu, and Edit channel (name, slowmode, private with the channel's MANAGE_CHANNEL_PERMISSIONS, delete) with the unsaved-changes bar. There is no topic: no layer has one | `screens/ChannelSettingsScreens.kt`, `app/CommunityChannelsStore.kt` | #1187 |
-| Community admin | Private channel membership | missing | — | #1187 |
-| Community admin | Webhooks | missing | — | #1187 |
-| Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
+| Community admin | Private channel membership | done: Settings > Private channels (with CREATE_MEMBER and DELETE_MEMBER) lists the private channels; a channel's Members lists who is in it, removes after a question, and adds from the community's members not in it yet, searched by name or username. Edit channel links to it for a private channel | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
+| Community admin | Webhooks | done: a text channel's Webhooks (from its row's sheet in Settings > Channels or Edit channel; MANAGE_WEBHOOKS alone opens Settings > Channels for it): the list, Delete after a question, Create webhook (name, optional avatar URL) and the new URL shown once, held in memory only; Copy URL marks the clip sensitive on Android 13+, and Back or Done before copying asks "You haven't copied the webhook URL. Close anyway?" | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
+| Community admin | Roles: editor, reorder, reset | done: Settings > Roles (highest first, Member last; a row's sheet moves it up or down one place with its position shown, opens Edit role or View role, and deletes after a question), Create role, the editor (name, locked on a default role; a switch per permission in the web's groups, the ones the user doesn't hold off; unknown ones kept under Other) with the unsaved-changes bar, Reset default roles behind a question. Every lock and reason is core's (`RoleRow` flags; the owner skips rank). No colour or hoist: no layer has them | `screens/RoleSettingsScreens.kt`, `app/CommunityRolesStore.kt` | #1188 |
 | Community admin | Role assignment | missing | — | #1188 |
 | Community admin | Channel permission overrides | missing | — | #1188 |
 | Community admin | Members tab | missing | — | #1189 |
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 3 | 1 | 12 | 0 | 0 |
+| Community settings, moderation | 9 | 1 | 6 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **79** | **5** | **51** | **5** | **8** |
+| **Total** | **85** | **5** | **45** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

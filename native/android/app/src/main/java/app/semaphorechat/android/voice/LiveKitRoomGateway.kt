@@ -49,15 +49,21 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import livekit.org.webrtc.RTCStatsReport
 import uniffi.semaphore.ConnectionQuality
 
 /**
@@ -347,6 +353,20 @@ class LiveKitRoomGateway(
         participants = emptyList(),
     )
 
+    override suspend fun stats(): RoomGateway.Stats? {
+        // Each callback fires once; one that never comes (no transport yet) is given up on.
+        val publisher = CompletableDeferred<List<RtcStat>>()
+        val subscriber = CompletableDeferred<List<RtcStat>>()
+        lifetime.whileLive {
+            room.getPublisherRTCStats { report -> publisher.complete(statsOf(report)) }
+            room.getSubscriberRTCStats { report -> subscriber.complete(statsOf(report)) }
+        } ?: return null
+        return bothSidesStats(publisher, subscriber, STATS_TIMEOUT_MS)
+    }
+
+    private fun statsOf(report: RTCStatsReport): List<RtcStat> =
+        report.statsMap.values.map { RtcStat(id = it.id, type = it.type, members = it.members) }
+
     private fun snapshotOf(room: Room): RoomGateway.Snapshot {
         val local = room.localParticipant
         val self = local.identity?.value ?: ""
@@ -625,6 +645,23 @@ internal fun audioOptions(settings: MediaSettings) = LocalAudioTrackOptions(
 )
 
 private const val TAG = "LiveKitRoomGateway"
+
+/** How long the call details sheet waits for a peer connection's stats. */
+private const val STATS_TIMEOUT_MS = 2_000L
+
+/**
+ * Both peer connections' stats, each given [timeoutMs] on its own: a side that never answers is
+ * an empty list, not the whole read. Both waits start together, so the read takes one timeout.
+ */
+internal suspend fun bothSidesStats(
+    publisher: Deferred<List<RtcStat>>,
+    subscriber: Deferred<List<RtcStat>>,
+    timeoutMs: Long,
+): RoomGateway.Stats = coroutineScope {
+    val publisherSide = async { withTimeoutOrNull(timeoutMs) { publisher.await() } ?: emptyList() }
+    val subscriberSide = async { withTimeoutOrNull(timeoutMs) { subscriber.await() } ?: emptyList() }
+    RoomGateway.Stats(publisher = publisherSide.await(), subscriber = subscriberSide.await())
+}
 
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
     LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT

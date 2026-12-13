@@ -574,6 +574,25 @@ impl ConversationPane {
                 });
             }
             ComposerEvent::CancelEdit { .. } => self.finish_edit(window, cx),
+            // Unblock on a blocked DM's notice. Core's block list changes with it, and
+            // `ViewKey::Friends` opens the composer again (`on_core`).
+            ComposerEvent::Unblock { user_id } => {
+                let composer = composer.downgrade();
+                let settled_id = user_id.clone();
+                self.exec.run(
+                    window,
+                    cx,
+                    async move { core.unblock_user(user_id).await },
+                    move |_, result, window, cx| {
+                        let result = result.map_err(|error| error.to_string());
+                        composer
+                            .update(cx, |composer, cx| {
+                                composer.unblock_settled(&settled_id, result, window, cx)
+                            })
+                            .ok();
+                    },
+                );
+            }
             // The user's own dictionary: core shows it at once, and the app's spelling hears of
             // it through `ViewChanged { Dictionary }` (`root/spelling.rs`).
             ComposerEvent::AddToDictionary { word } => {

@@ -45,6 +45,11 @@ pub enum Availability {
     Banned {
         reason: Option<String>,
     },
+    /// A 1:1 DM with someone this user blocked (`Core::dm_blocked_partner`): a notice with
+    /// Unblock in place of the field. Nothing says whether the other side blocked this user.
+    Blocked {
+        user_id: String,
+    },
 }
 
 impl Default for Availability {
@@ -198,6 +203,9 @@ pub enum ComposerEvent {
     },
     /// Edit mode's cancel, or Escape: the owner closes the editor.
     CancelEdit { message_id: String },
+    /// Unblock on a blocked DM's notice: `Core::unblock_user`, then `Composer::unblock_settled`.
+    /// The notice stays, busy, until the owner hands over the new availability.
+    Unblock { user_id: String },
     /// "Add to dictionary" on a misspelled word: `Core::add_dictionary_word`. The composer stops
     /// marking it at once.
     AddToDictionary { word: String },
