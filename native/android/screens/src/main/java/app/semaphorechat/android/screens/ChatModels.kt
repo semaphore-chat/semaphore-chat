@@ -267,6 +267,15 @@ data class DmCallModel(
     val elsewhere: String? = null,
 )
 
+/** The notice in place of the composer in a one-to-one DM with someone the reader blocked (#1259). */
+object BlockedDmText {
+    const val NOTICE = "You can't send messages to a user you blocked."
+    const val UNBLOCK = "Unblock"
+
+    /** A refused Unblock: the chat's problem line, in words about the unblock. */
+    const val UNBLOCK_FAILED = "Couldn't unblock. Try again."
+}
+
 /** The call buttons' names (TalkBack reads them; the header shows only icons). */
 object DmCallText {
     const val VOICE = "Start voice call"
@@ -295,7 +304,17 @@ object ComposerCaps {
 }
 
 /** Why the reader can't post: which picture goes with the line. */
-enum class BlockedKind { NoPermission, ReadOnly, TimedOut }
+sealed interface BlockedKind {
+    data object NoPermission : BlockedKind
+    data object ReadOnly : BlockedKind
+    data object TimedOut : BlockedKind
+
+    /**
+     * A one-to-one DM with [userId], whom the reader blocked (#1259): the notice offers Unblock,
+     * [busy] while it is on its way. A block the other way round is never shown.
+     */
+    data class BlockedUser(val userId: String, val busy: Boolean = false) : BlockedKind
+}
 
 /** Whether the composer shows, or the line that stands in for it. */
 sealed interface ComposerAccess {

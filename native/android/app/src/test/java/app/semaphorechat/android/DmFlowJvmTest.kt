@@ -9,8 +9,12 @@ package app.semaphorechat.android
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.screens.BlockedDmText
+import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
+import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.InboxCounts
 import app.semaphorechat.android.screens.InboxRowItem
 import app.semaphorechat.android.screens.InboxTab
@@ -247,6 +251,85 @@ class DmFlowJvmTest {
             assertTrue(model.back())
             assertEquals(Route.Inbox, model.navigator.top)
         } finally {
+            assertTrue(host.flush(2_000u))
+            pipe.close()
+            scope.cancel()
+            host.shutdown()
+        }
+    }
+
+    /**
+     * #1259: in a 1:1 DM with someone the reader blocks, the composer gives way to the notice
+     * (BlockedUser, naming them) and a reply being written ends; a group DM keeps its composer;
+     * Unblock (through the friends store) brings the composer back.
+     */
+    @Test
+    fun aBlockedOneToOneDmShowsTheNoticeAndUnblockReopensIt() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(Files.createTempDirectory("semaphore-dm-blocked").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM DM blocked test", "0.0.0"),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val core = host.core()
+        val store = CoreStore(core, scope, pipe.events)
+        val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
+        val blocked = mutableSetOf<String>()
+        try {
+            runBlocking { core.signIn(url, "me", "pw") }
+            until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
+            model.openInbox()
+            until("the inbox's DMs") { (store.inbox.state.value.dms as? Load.Ready)?.value?.isNotEmpty() == true }
+            val dms = (store.inbox.state.value.dms as Load.Ready).value
+            val one = dms.last { !it.isGroup }
+            val group = dms.first { it.isGroup }
+            val partner = one.people.single().id
+
+            model.openDm(one.id)
+            val chat = model.dmChat(one.id)
+            chat.open()
+            until("the conversation's first page") { chat.state.value.face == ChatFace.Ready }
+            val composer = model.dmComposer(one.id)
+            val groupComposer = model.dmComposer(group.id)
+            until("the composer open before any block") { composer.state.value.access == ComposerAccess.Open }
+
+            // A reply on its way when the block lands: it ends with the composer.
+            val message = chat.state.value.messages.last { it.id != null }
+            composer.reply(message.id!!, message.author, words(message))
+            assertTrue(composer.state.value.mode is ComposerMode.Replying)
+
+            runBlocking { core.blockUser(partner) }
+            blocked += partner
+            until("the notice naming the blocked partner") {
+                composer.state.value.access == ComposerAccess.Blocked(BlockedDmText.NOTICE, BlockedKind.BlockedUser(partner))
+            }
+            until("the reply ended") { composer.state.value.mode == ComposerMode.Normal }
+            // A group DM keeps its composer when one of its members is blocked: this 1:1's
+            // partner is in no group here, so block a member of dm-launch (samira, aiko, diego).
+            val member = group.people.first { it.name == "Samira" }
+            runBlocking { core.blockUser(member.id) }
+            blocked += member.id
+            groupComposer.refresh(blocks = true)
+            assertEquals("a group DM with a blocked member", ComposerAccess.Open, groupComposer.state.value.access)
+            runBlocking { core.unblockUser(member.id) }
+            blocked -= member.id
+
+            // Unblock, as the notice's button does: the composer comes back.
+            store.friends.unblock(partner, onRefused = { error("unblock refused: $it") })
+            until("the composer open again") { composer.state.value.access == ComposerAccess.Open }
+            blocked -= partner
+            assertEquals(ComposerAccess.Open, groupComposer.state.value.access)
+            chat.leave()
+        } finally {
+            // Leave the shared fake server as the next test expects it.
+            blocked.forEach { runCatching { runBlocking { core.unblockUser(it) } } }
             assertTrue(host.flush(2_000u))
             pipe.close()
             scope.cancel()
