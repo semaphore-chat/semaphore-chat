@@ -70,6 +70,9 @@ class ChatFormat(
     /** A day with its year, "Mar 12, 2025": a profile's "Member since". */
     fun date(ms: Long): String = zoned(ms).format(shortOtherYear)
 
+    /** A moment, near or ahead: the clock today ("8:19 PM"), else the day too ("Mar 12, 2027, 8:19 PM"). */
+    fun moment(ms: Long): String = if (day(ms) == day(nowMs())) time(ms) else "${date(ms)}, ${time(ms)}"
+
     companion object {
         /** A fixed clock in UTC, for stories and tests. */
         fun fixed(nowMs: Long, use24Hour: Boolean = false) = ChatFormat(ZoneOffset.UTC, use24Hour) { nowMs }

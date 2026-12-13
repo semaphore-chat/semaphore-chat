@@ -75,6 +75,7 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             createInvite = view.caps.createInvite,
             updateCommunity = view.caps.updateCommunity,
             deleteCommunity = view.caps.deleteCommunity,
+            moderate = view.caps.kick || view.caps.timeout || view.caps.ban,
         )
     } else {
         null
