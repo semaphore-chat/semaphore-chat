@@ -26,6 +26,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ConnectionState
+import uniffi.semaphore.CoreException
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -94,8 +97,11 @@ class InboxPagingFlowJvmTest {
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // More than a page (50) of mentions. Zero-padded, so no text is part of another; the
+        // mention's own span joins the words.
+        val seeded = (1..SEEDED).map { "paging mention %03d".format(it) }
+        val core = host.core()
         try {
-            val core = host.core()
             val store = CoreStore(core, scope, pipe.events)
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("sign-in and the socket") {
@@ -105,10 +111,8 @@ class InboxPagingFlowJvmTest {
             until("the channels listed") { core.communities().any { c -> core.channels(c.id).any { it.name == "clips" } } }
             val clips = core.communities().flatMap { core.channels(it.id) }.first { it.name == "clips" }.id
 
-            // More than a page (50) of mentions, made before the inbox first reads the list. Not
-            // broadcast: the first read fetches them, so core's first page is a full one.
-            // Zero-padded, so no text is part of another; the mention's own span joins the words.
-            val seeded = (1..SEEDED).map { "paging mention %03d".format(it) }
+            // Made before the inbox first reads the list. Not broadcast: the first read fetches
+            // them, so core's first page is a full one.
             for (text in seeded) {
                 control("advance_clock", """{"ms":1}""")
                 control(
@@ -168,15 +172,59 @@ class InboxPagingFlowJvmTest {
             inbox.openOptions(unread.id)
             inbox.markRead(unread.id)
             until("the mention read") { mentions().first { it.id == unread.id }.read && inbox.state.value.options == null }
-
-            // The fake server is shared by the run's later tests: the seeded mentions go again.
-            runBlocking {
-                for (row in all) if (seeded.any { it in row.preview } && row.id != dismissed.id) core.dismissNotification(row.id)
-            }
         } finally {
+            // The fake server is shared by the run's later tests (DmFlowJvmTest checks #design's
+            // mentions): whatever this test armed or seeded goes again, however it ended.
+            useUpFaults()
+            dismissSeeded(core, seeded)
             scope.cancel()
             pipe.close()
             host.shutdown()
+        }
+    }
+
+    /**
+     * Uses up a `fail_route` fault this test armed and no request took: the gate takes it before
+     * the sign-in check, so a request with no token does (and is refused, harmlessly, if none was).
+     */
+    private fun useUpFaults() {
+        for ((method, path) in listOf("GET" to "/api/notifications", "POST" to "/api/notifications/none/dismiss")) {
+            try {
+                val connection = URI("$server$path").toURL().openConnection() as HttpURLConnection
+                connection.requestMethod = method
+                connection.responseCode
+                connection.disconnect()
+            } catch (_: java.io.IOException) {
+                // Nothing armed is left to take.
+            }
+        }
+    }
+
+    /** Dismisses every seeded mention core can list, reading every page first. Never throws. */
+    private fun dismissSeeded(core: SemaphoreCoreInterface, seeded: List<String>) {
+        if (core.session() !is SessionState.SignedIn) return
+        try {
+            runBlocking {
+                until("the notifications read") { core.notifications().state !is LoadState.Loading }
+                repeat(MAX_PAGES) {
+                    if (!core.notifications().hasMore) return@repeat
+                    try {
+                        core.loadMoreNotifications()
+                    } catch (_: CoreException) {
+                        // A refused page: the next turn asks again.
+                    }
+                }
+                for (row in core.notifications().rows) {
+                    if (seeded.none { it in row.preview }) continue
+                    try {
+                        core.dismissNotification(row.id)
+                    } catch (_: CoreException) {
+                        // Left behind: one row more for the later tests, which is all it costs.
+                    }
+                }
+            }
+        } catch (_: IllegalStateException) {
+            // The list never loaded: nothing to dismiss through it.
         }
     }
 

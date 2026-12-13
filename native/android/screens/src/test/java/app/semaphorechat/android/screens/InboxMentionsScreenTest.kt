@@ -81,6 +81,12 @@ class InboxMentionsScreenTest {
     }
 
     @Test
+    fun aLongListAtItsTopDoesNotAskYet() {
+        show(mentions((1..30).map { mention("m$it") }).copy(hasMore = true))
+        assertEquals(emptyList<String>(), log)
+    }
+
+    @Test
     fun theAllTabPagesTooButMessagesDoesNot() {
         show(mentions(listOf(mention("a")), InboxTab.All).copy(hasMore = true))
         assertEquals(listOf("more"), log)

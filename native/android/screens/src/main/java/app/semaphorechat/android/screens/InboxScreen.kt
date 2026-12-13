@@ -228,8 +228,10 @@ private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatF
         // Near the end with more to read: the next page (the store ignores a second ask while one is out).
         val nearEnd by remember(listState) {
             derivedStateOf {
-                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                last >= listState.layoutInfo.totalItemsCount - 1 - MENTIONS_PAGE_AHEAD
+                // Not before the first measure, when the list has no items yet and looks ended.
+                val info = listState.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                info.totalItemsCount > 0 && last >= info.totalItemsCount - 1 - MENTIONS_PAGE_AHEAD
             }
         }
         LaunchedEffect(nearEnd, pages, inbox.hasMore, inbox.loadingMore, inbox.moreFailed, rows.size) {

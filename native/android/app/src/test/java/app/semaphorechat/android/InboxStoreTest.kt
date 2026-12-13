@@ -234,14 +234,30 @@ class InboxStoreTest {
     }
 
     @Test
-    fun aSignOutClosesTheSheetAndALateAnswerDoesNotReopenIt() = runTest {
-        val core = FakeInbox().apply { rows = listOf(row("1")); gate = CompletableDeferred(); failure = CoreException.Failed("no") }
+    fun anAnswerFromBeforeASignOutDoesNotTouchTheSameSheetAfterSigningBackIn() = runTest {
+        val first = CompletableDeferred<Unit>()
+        val core = FakeInbox().apply { rows = listOf(row("1")); gate = first; failure = CoreException.Failed("late") }
         val store = shown(core)
         store.openOptions("1")
         store.dismiss("1")
         runCurrent()
+        // Signed out (the sheet closes), back in, and the same mention's Dismiss on its way again.
         store.refresh(signedIn = false, meId = null, counts = true, dms = true, notifications = true)
-        core.gate!!.complete(Unit)
+        assertNull(store.state.value.options)
+        store.watch()
+        store.refresh(signedIn = true, meId = "me", counts = true, dms = true, notifications = true)
+        val second = CompletableDeferred<Unit>()
+        core.gate = second
+        store.openOptions("1")
+        store.dismiss("1")
+        runCurrent()
+        // The first call's refusal answers now: it belongs to the old session, so the new sheet
+        // stays busy with its own call.
+        first.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(MentionOptions("1", busy = MentionAction.Dismiss), store.state.value.options)
+        core.failure = null
+        second.complete(Unit)
         advanceUntilIdle()
         assertNull(store.state.value.options)
     }

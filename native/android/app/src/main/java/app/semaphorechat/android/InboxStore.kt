@@ -276,8 +276,9 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
             } catch (failure: CoreException) {
                 failureLine(failure)
             }
-            if (session != started) return@launch
-            modelState.update { it.copy(loadingMore = false, moreFailed = failed) }
+            // Checked inside the update: a sign-out bumps the session before it resets the model,
+            // so a page that answers across one never writes into the fresh model.
+            modelState.update { if (session != started) it else it.copy(loadingMore = false, moreFailed = failed) }
         }
     }
 
@@ -306,8 +307,8 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
             } catch (failure: CoreException) {
                 failureLine(failure)
             }
-            if (session != started) return@launch
             modelState.update { model ->
+                if (session != started) return@update model
                 val open = model.options?.takeIf { it.id == id && it.busy == action } ?: return@update model
                 model.copy(options = if (error == null) null else open.copy(busy = null, failed = action, error = error))
             }
