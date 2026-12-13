@@ -42,6 +42,16 @@ data class CommunityRights(
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
+    /** CREATE_MEMBER: Settings > Members' Add members. */
+    val addMembers: Boolean = false,
+    /** CREATE_ALIAS_GROUP: Create group. */
+    val createAliasGroup: Boolean = false,
+    /** UPDATE_ALIAS_GROUP: rename a mention group. */
+    val updateAliasGroup: Boolean = false,
+    /** UPDATE_ALIAS_GROUP_MEMBER: change who is in a mention group. */
+    val manageAliasMembers: Boolean = false,
+    /** DELETE_ALIAS_GROUP: Delete group. */
+    val deleteAliasGroup: Boolean = false,
     /** UPDATE_MEMBER: a member's Manage roles and a role's Members add and remove (#1188). */
     val assignRoles: Boolean = false,
     /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
@@ -60,6 +70,8 @@ enum class CommunitySection(val title: String) {
     Channels("Channels"),
     PrivateChannels("Private channels"),
     Roles("Roles"),
+    Members("Members"),
+    MentionGroups("Mention groups"),
     Moderation("Moderation"),
     ;
 
@@ -71,6 +83,9 @@ enum class CommunitySection(val title: String) {
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
         Roles -> rights.createRole || rights.updateRole || rights.deleteRole
+        // The web's: adding, moderating, or giving roles (a row's Manage roles, #1188).
+        Members -> rights.addMembers || rights.moderate || rights.assignRoles
+        MentionGroups -> rights.createAliasGroup || rights.updateAliasGroup || rights.manageAliasMembers || rights.deleteAliasGroup
         // The desktop's: the ban list or the log.
         Moderation -> rights.viewBans || rights.viewModerationLog
     }

@@ -85,8 +85,13 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             manageWebhooks = view.caps.manageWebhooks,
             moderate = view.caps.kick || view.caps.timeout || view.caps.ban,
             assignRoles = view.caps.assignRoles,
-        viewBans = view.caps.viewBans,
-        viewModerationLog = view.caps.viewModerationLog,
+            addMembers = view.caps.addMembers,
+            createAliasGroup = view.caps.createAliasGroup,
+            updateAliasGroup = view.caps.updateAliasGroup,
+            manageAliasMembers = view.caps.manageAliasMembers,
+            deleteAliasGroup = view.caps.deleteAliasGroup,
+            viewBans = view.caps.viewBans,
+            viewModerationLog = view.caps.viewModerationLog,
         )
     } else {
         null

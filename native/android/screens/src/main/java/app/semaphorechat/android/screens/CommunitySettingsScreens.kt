@@ -256,6 +256,8 @@ private fun CommunitySection.icon() = when (this) {
     CommunitySection.Channels -> Icons.Hash
     CommunitySection.PrivateChannels -> Icons.Lock
     CommunitySection.Roles -> Icons.ShieldUser
+    CommunitySection.Members -> Icons.Users
+    CommunitySection.MentionGroups -> Icons.AtSign
     CommunitySection.Moderation -> Icons.Shield
 }
 

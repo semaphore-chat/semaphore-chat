@@ -235,6 +235,8 @@ class AppModel(
                 // Role assignment while a Manage roles or a role's Members page is.
                 store.keepRoleAssign { navigator.stack.value }
                 store.keepChannelPages { navigator.stack.value }
+                // Settings > Members while its page is; mention groups while theirs or an editor is.
+                store.keepMembersPages { navigator.stack.value }
                 // Settings > Moderation lives while its page is on the stack.
                 store.keepModerationSettings { navigator.stack.value }
             }
