@@ -197,6 +197,23 @@ fn states_body(window: &mut Window, cx: &mut App) -> AnyElement {
             full("notice-read", "", window, cx)
                 .notice(ComposerNotice::new("This channel is read only").icon(LoungeIcon::Eye)),
         ),
+        (
+            "Notice with an action: a blocked DM, Unblock at the end",
+            full("notice-action", "", window, cx).notice(
+                ComposerNotice::new("You can't send messages to a user you blocked.")
+                    .icon(LoungeIcon::Lock)
+                    .action("Unblock", |_, _| {}),
+            ),
+        ),
+        (
+            "Notice with an action, busy: Unblock on its way",
+            full("notice-action-busy", "", window, cx).notice(
+                ComposerNotice::new("You can't send messages to a user you blocked.")
+                    .icon(LoungeIcon::Lock)
+                    .action("Unblock", |_, _| {})
+                    .busy(true),
+            ),
+        ),
     ];
     div()
         .flex()
@@ -212,7 +229,7 @@ fn states_body(window: &mut Window, cx: &mut App) -> AnyElement {
                         vec![column(
                             [
                                 "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10",
-                                "c11", "c12", "c13", "c14", "c15", "c16", "c17",
+                                "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19",
                             ][index],
                             vec![composer.into_any_element()],
                         )],

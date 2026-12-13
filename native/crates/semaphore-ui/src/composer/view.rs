@@ -51,6 +51,9 @@ const ERROR_ALERT: &str = "composer-error-alert";
 /// What the thread's composer says when files are dragged over it, or dropped on it.
 const THREAD_NO_FILES: &str = "Files can't be attached to a thread reply";
 const SEND_FAILED: &str = "Failed to send message. Please try again.";
+/// A 1:1 DM with someone this user blocked (Discord's wording, as the web's).
+pub const BLOCKED_NOTICE: &str = "You can't send messages to a user you blocked.";
+const UNBLOCK_FAILED: &str = "Couldn't unblock this user. Please try again.";
 
 pub struct ComposerConfig {
     pub conversation: Conversation,
@@ -84,6 +87,8 @@ pub struct Composer {
     source: Rc<dyn MentionSource>,
     drafts: Entity<DraftStore>,
     availability: Availability,
+    /// Unblock was pressed and core hasn't answered: the notice's button is busy.
+    unblocking: bool,
     max_file_bytes: u64,
 
     attachments: Vec<PendingAttachment>,
@@ -153,6 +158,7 @@ impl Composer {
             source: config.source,
             drafts: config.drafts,
             availability: Availability::default(),
+            unblocking: false,
             max_file_bytes: config.max_file_bytes.unwrap_or(MAX_FILE_BYTES),
             attachments: Vec::new(),
             reply: None,
@@ -373,12 +379,62 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let was_open = self.can_compose();
+        if !matches!(availability, Availability::Blocked { .. }) {
+            self.unblocking = false;
+        }
+        // A block landing ends a reply: the notice takes its place, and it shouldn't come back
+        // after an unblock.
+        if matches!(availability, Availability::Blocked { .. }) && self.reply.take().is_some() {
+            self.save_draft(cx);
+        }
         self.availability = availability;
         if self.can_compose() && !was_open {
             self.focus(window, cx);
         }
         self.refresh_menu(window, cx);
         self.start_ticker(window, cx);
+        cx.notify();
+    }
+
+    /// Core answered the Unblock: on success the owner's next availability opens the field; a
+    /// failure says so and lets Unblock be pressed again.
+    pub fn unblock_settled(
+        &mut self,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.unblocking {
+            return;
+        }
+        if let Err(message) = result {
+            self.unblocking = false;
+            let error = if message.is_empty() {
+                UNBLOCK_FAILED.to_owned()
+            } else {
+                message
+            };
+            self.show_error(error, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether Unblock is on its way.
+    pub fn is_unblocking(&self) -> bool {
+        self.unblocking
+    }
+
+    pub(super) fn unblock(&mut self, cx: &mut Context<Self>) {
+        let Availability::Blocked { user_id } = &self.availability else {
+            return;
+        };
+        if self.unblocking {
+            return;
+        }
+        self.unblocking = true;
+        cx.emit(ComposerEvent::Unblock {
+            user_id: user_id.clone(),
+        });
         cx.notify();
     }
 
@@ -998,17 +1054,27 @@ impl Composer {
                 "You're banned from this community".to_owned(),
                 reason.clone(),
             ),
+            Availability::Blocked { .. } => (LoungeIcon::Lock, BLOCKED_NOTICE.to_owned(), None),
             Availability::Open { .. } => (LoungeIcon::Lock, String::new(), None),
         }
     }
 
-    fn notice(&self, cx: &App) -> ComposerNotice {
+    fn notice(&self, cx: &mut Context<Self>) -> ComposerNotice {
         let (icon, copy, reason) = self.notice_copy(cx);
         let text = match reason {
             Some(reason) => format!("{copy}. Reason: {reason}"),
             None => copy,
         };
-        ComposerNotice::new(text).icon(icon)
+        let notice = ComposerNotice::new(text).icon(icon);
+        if !matches!(self.availability, Availability::Blocked { .. }) {
+            return notice;
+        }
+        let this = cx.entity().downgrade();
+        notice
+            .action("Unblock", move |_, cx| {
+                this.update(cx, |this, cx| this.unblock(cx)).ok();
+            })
+            .busy(self.unblocking)
     }
 
     fn open_emoji(&mut self, cx: &mut Context<Self>) {

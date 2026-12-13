@@ -90,6 +90,7 @@ struct Log {
     edits: Vec<(String, MessageDraft, Option<Vec<String>>)>,
     cancels: Vec<String>,
     dictionary: Vec<String>,
+    unblocks: Vec<String>,
 }
 
 struct Rig {
@@ -209,6 +210,7 @@ fn open_mode(
                         ComposerEvent::AddToDictionary { word } => {
                             log.dictionary.push(word.clone())
                         }
+                        ComposerEvent::Unblock { user_id } => log.unblocks.push(user_id.clone()),
                     }
                 })
                 .detach();
@@ -1199,6 +1201,128 @@ fn a_denied_user_gets_a_notice_and_no_field(cx: &mut TestAppContext) {
         rig.with(cx, |_, window, _| window.find(id).focused()),
         Some(true)
     );
+}
+
+fn blocked() -> Availability {
+    Availability::Blocked {
+        user_id: "user-aiko".into(),
+    }
+}
+
+fn unblocking(rig: &Rig, cx: &mut TestAppContext) -> bool {
+    rig.with(cx, |composer, _, cx| composer.read(cx).is_unblocking())
+}
+
+#[gpui_kit::test]
+fn a_blocked_dm_shows_a_notice_with_unblock(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.typed(cx, "kept");
+    let id = rig.field_id(cx);
+    rig.availability(cx, blocked());
+    let (label, field, button) = rig.with(cx, |_, window, _| {
+        let notice = window.find(part("notice"));
+        let button = window.find(part("notice-action"));
+        (
+            notice.label().map(str::to_owned),
+            window.try_find(id.clone()),
+            (button.role(), button.label().map(str::to_owned)),
+        )
+    });
+    assert_eq!(
+        label.as_deref(),
+        Some("You can't send messages to a user you blocked.")
+    );
+    assert!(field.is_none());
+    assert_eq!(button, (Some(Role::Button), Some("Unblock".to_owned())));
+    rig.press(cx, "enter");
+    assert_eq!(rig.sends(), 0);
+
+    // Unblock asks the owner once; the button is busy until it answers.
+    rig.click(cx, part("notice-action"));
+    assert_eq!(rig.log.borrow().unblocks, ["user-aiko"]);
+    assert!(unblocking(&rig, cx));
+    rig.click(cx, part("notice-action"));
+    assert_eq!(
+        rig.log.borrow().unblocks.len(),
+        1,
+        "a busy Unblock ignores presses"
+    );
+
+    // The block list changed: the field is back with the draft, and focused.
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.unblock_settled(Ok(()), window, cx)
+        })
+    });
+    rig.availability(cx, Availability::default());
+    assert!(!unblocking(&rig, cx));
+    assert_eq!(rig.value(cx), "kept", "the draft waits");
+    assert_eq!(
+        rig.with(cx, |_, window, _| window.find(id).focused()),
+        Some(true)
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_unblock_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.availability(cx, blocked());
+    rig.click(cx, part("notice-action"));
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.unblock_settled(Err(String::new()), window, cx)
+        })
+    });
+    assert!(!unblocking(&rig, cx));
+    assert_eq!(
+        rig.with(cx, |composer, _, cx| composer
+            .read(cx)
+            .error()
+            .map(|error| error.to_string())),
+        Some("Couldn't unblock this user. Please try again.".to_owned())
+    );
+    rig.click(cx, part("notice-action"));
+    assert_eq!(rig.log.borrow().unblocks.len(), 2);
+}
+
+#[gpui_kit::test]
+fn unblock_is_in_the_tab_order(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.availability(cx, blocked());
+    // The notice's button is the only stop the composer has left: the next stop is Unblock.
+    rig.with(cx, |_, window, cx| window.focus_next(cx));
+    assert_eq!(
+        rig.with(cx, |_, window, _| window
+            .find(part("notice-action"))
+            .focused()),
+        Some(true)
+    );
+}
+
+#[gpui_kit::test]
+fn a_block_landing_cancels_a_reply(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.set_reply(
+                Some(ReplyTarget {
+                    message_id: "m1".into(),
+                    author_name: "Aiko".into(),
+                    snippet: "hi".into(),
+                }),
+                window,
+                cx,
+            )
+        });
+    });
+    rig.availability(cx, blocked());
+    rig.availability(cx, Availability::default());
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find_by_label("Cancel reply").is_none()
+    }));
+    rig.typed(cx, "after");
+    rig.press(cx, "enter");
+    assert_eq!(rig.last_draft().reply_to_message_id, None);
 }
 
 #[gpui_kit::test]
