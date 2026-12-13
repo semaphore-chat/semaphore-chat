@@ -49,9 +49,9 @@ interface ChannelAccessBackend {
 /** The community's members as core has them; [truncated]: only its first 1000. */
 data class CommunityPeople(val people: Load<List<PersonRow>>, val truncated: Boolean = false)
 
-private fun person(user: UserView) = personRow(user.id, user.username, user.displayName, user.avatarFileId)
+internal fun userPersonRow(user: UserView) = personRow(user.id, user.username, user.displayName, user.avatarFileId)
 
-private fun <T> loaded(state: LoadState, rows: List<T>, empty: Boolean = rows.isEmpty()): Load<List<T>> = when (state) {
+internal fun <T> loaded(state: LoadState, rows: List<T>, empty: Boolean = rows.isEmpty()): Load<List<T>> = when (state) {
     LoadState.Ready -> Load.Ready(rows)
     is LoadState.Failed -> if (empty) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows)
     LoadState.Loading -> if (empty) Load.Loading else Load.Ready(rows)
@@ -61,14 +61,14 @@ private fun <T> loaded(state: LoadState, rows: List<T>, empty: Boolean = rows.is
 class CoreChannelAccess(private val core: SemaphoreCoreInterface) : ChannelAccessBackend {
     override fun privateMembers(channelId: String): Load<List<PersonRow>> {
         val view = core.privateMembers(channelId)
-        return loaded(view.state, view.members.map { person(it.user) })
+        return loaded(view.state, view.members.map { userPersonRow(it.user) })
     }
 
     override fun communityMembers(communityId: String): CommunityPeople {
         // The load state first: a list landing between the reads must not be an empty Ready.
         val state = core.loadState(ViewKey.Members(communityId))
         val list = core.members(communityId)
-        return CommunityPeople(loaded(state, list?.members.orEmpty().map { person(it.user) }, empty = list == null), list?.truncated == true)
+        return CommunityPeople(loaded(state, list?.members.orEmpty().map { userPersonRow(it.user) }, empty = list == null), list?.truncated == true)
     }
 
     override suspend fun addPrivateMember(channelId: String, userId: String) = core.addPrivateMember(channelId, userId)

@@ -248,6 +248,33 @@ class NavigatorTest {
     }
 
     @Test
+    fun aMentionGroupsEditorSitsOverItsListAndClosesWithItOrAlone() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.MentionGroups)
+        navigator.openMentionGroupSettings("c1", "g1")
+        navigator.openMentionGroupSettings("c1", "g1")
+        assertEquals(Route.MentionGroupSettings("c1", "g1"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(4, navigator.stack.value.size)
+        // Another section closing leaves it.
+        navigator.closeCommunitySettings("c1", CommunitySection.Members)
+        assertEquals(Route.MentionGroupSettings("c1", "g1"), navigator.top)
+        // Saved or deleted: it goes, Back's place is the list; another group's changes nothing.
+        navigator.closeMentionGroupSettings("c1", "g9")
+        navigator.closeMentionGroupSettings("c1", "g1")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.MentionGroups), navigator.top)
+        // Mention groups closing takes New mention group with it.
+        navigator.openMentionGroupSettings("c1", null)
+        navigator.closeCommunitySettings("c1", CommunitySection.MentionGroups)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        // With nothing under it: the community's home.
+        navigator.reset(Route.MentionGroupSettings("c1", null))
+        navigator.closeMentionGroupSettings("c1", null)
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
     fun aRoleEditorSitsOverRolesAndClosesWithItOrItsRole() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.openCommunitySettings("c1")

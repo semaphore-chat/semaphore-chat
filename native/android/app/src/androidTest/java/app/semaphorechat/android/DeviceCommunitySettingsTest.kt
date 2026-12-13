@@ -39,6 +39,12 @@ import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.MembersSettingsTags
+import app.semaphorechat.android.screens.MembersSettingsText
+import app.semaphorechat.android.screens.MentionGroupText
+import app.semaphorechat.android.screens.ModAction
+import app.semaphorechat.android.screens.ModerationDialogKind
+import app.semaphorechat.android.screens.ModerationText
 import app.semaphorechat.android.screens.PrivateMembersText
 import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.RoleSettingsTags
@@ -119,6 +125,11 @@ class DeviceCommunitySettingsTest {
     private fun tap(matcher: SemanticsMatcher) {
         waitFor(matcher)
         compose.onNode(matcher).whenStill(compose).performClick()
+    }
+
+    private fun scrollTo(matcher: SemanticsMatcher) {
+        waitFor(matcher)
+        compose.onNode(matcher).performScrollTo()
     }
 
     /** The fake server's control API, over a plain socket. */
@@ -511,6 +522,70 @@ class DeviceCommunitySettingsTest {
         tap(hasContentDescription(SoundText.deleteLabel("device horn")))
         tap(hasText(SoundText.DELETE) and hasClickAction())
         gone(hasText("device horn"))
+        closeAndAwaitDetach(owner)
+    }
+
+    /**
+     * Settings > Members and Settings > Mention groups, as the owner: zara kicked from her row's
+     * actions and added back with Add members; a mention group made with her, renamed, deleted.
+     */
+    @Test
+    fun anOwnerAddsAMemberAndManagesAMentionGroup() {
+        val server = argument("server")
+        val owner = signedInAs(server, "me")
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Members)))
+
+        // Her row (the filter finds her), then Kick from its actions.
+        type(MembersSettingsTags.FILTER, "zara")
+        val memberRow = SemanticsMatcher("a member's row") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(MembersSettingsTags.member("")) == true
+        }
+        val zaraRow = memberRow and hasText("zara", substring = true, ignoreCase = true) and hasClickAction()
+        tap(zaraRow)
+        val kick = hasTestTag(ModerationText.rowTag(ModAction.Kick)) and hasClickAction()
+        tap(kick)
+        val dialog = hasTestTag(ModerationText.DIALOG_TAG)
+        waitFor(dialog)
+        tap(hasText(ModerationText.confirm(ModerationDialogKind.Kick)) and hasClickAction() and hasAnyAncestor(dialog))
+        gone(dialog)
+        waitFor(hasText(MembersSettingsText.NO_MATCH))
+
+        // Add members: found by username, added, and back in the list.
+        type(MembersSettingsTags.SEARCH, "zara")
+        tap(hasText(MembersSettingsText.ADD_BUTTON) and hasClickAction())
+        waitFor(hasText(MembersSettingsText.ADDED))
+        gone(hasText(MembersSettingsText.NO_MATCH))
+        back(owner)
+
+        // Mention groups: a new one with zara in it.
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.MentionGroups)))
+        tap(hasTestTag(MembersSettingsTags.GROUP_CREATE))
+        type(MembersSettingsTags.GROUP_NAME, "device-group")
+        type(MembersSettingsTags.GROUP_SEARCH, "zara")
+        tap(hasTestTag(MembersSettingsTags.GROUP_ALL))
+        waitFor(hasText(MentionGroupText.selected(1)))
+        // At the form's foot, below the fold on a phone: scrolled to first.
+        scrollTo(hasTestTag(MembersSettingsTags.GROUP_SUBMIT))
+        tap(hasTestTag(MembersSettingsTags.GROUP_SUBMIT))
+        val made = hasText(MentionGroupText.handle("device-group")) and hasClickAction()
+        waitFor(made)
+        waitFor(hasText(MentionGroupText.members(1)))
+
+        // Renamed from its editor's bar.
+        tap(made)
+        type(MembersSettingsTags.GROUP_NAME, "device-crew")
+        tap(hasTestTag(SettingsTags.SAVE))
+        val renamed = hasText(MentionGroupText.handle("device-crew")) and hasClickAction()
+        waitFor(renamed)
+
+        // Deleted, asked first: gone from the list.
+        tap(renamed)
+        scrollTo(hasTestTag(MembersSettingsTags.GROUP_DELETE))
+        tap(hasTestTag(MembersSettingsTags.GROUP_DELETE))
+        tap(hasText(MentionGroupText.DELETE) and hasClickAction() and !hasTestTag(MembersSettingsTags.GROUP_DELETE))
+        gone(renamed)
         closeAndAwaitDetach(owner)
     }
 }

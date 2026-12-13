@@ -501,6 +501,7 @@ pub(crate) fn remove_from_community(inner: &Inner, community_id: &str, user_id: 
         .kicked
         .insert((community_id.to_owned(), user_id.to_owned()));
     crate::rbac::remove_member(inner, community_id, user_id);
+    crate::admin::remove_added_member(inner, community_id, user_id);
     let voice_channels: Vec<String> = inner
         .scenario
         .community(community_id)

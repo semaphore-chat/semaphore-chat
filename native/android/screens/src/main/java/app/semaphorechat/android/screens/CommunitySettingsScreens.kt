@@ -258,6 +258,8 @@ private fun CommunitySection.icon() = when (this) {
     CommunitySection.Roles -> Icons.ShieldUser
     CommunitySection.CustomEmoji -> Icons.Smile
     CommunitySection.Soundboard -> Icons.Volume2
+    CommunitySection.Members -> Icons.Users
+    CommunitySection.MentionGroups -> Icons.AtSign
     CommunitySection.Moderation -> Icons.Shield
 }
 
