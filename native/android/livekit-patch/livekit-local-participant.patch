@@ -1,0 +1,56 @@
+--- a/io/livekit/android/room/participant/LocalParticipant.kt
++++ b/io/livekit/android/room/participant/LocalParticipant.kt
+@@ -706,12 +706,18 @@
+             track.clearSimulcastCodecs()
+         }
+ 
++        // On the RTC thread, after an isDisposed check there: dispose() runs on that thread too,
++        // and MediaStreamTrack.id() read off it can read a track freed meanwhile (#1296).
+         val cid = try {
+-            track.rtcTrack.id()
++            track.withRTCTrack(null) { id() }
+         } catch (e: Exception) {
+             onPublishFailure(TrackException.PublishException("Failed to get track id", e))
+             return null
+         }
++        if (cid == null) {
++            onPublishFailure(TrackException.PublishException("Attempting to publish a disposed track"))
++            return null
++        }
+ 
+         // For fast publish, we can negotiate PC and request add track at the same time
+         var senderTransceiver: SenderTransceiverHandle? = null
+@@ -1437,6 +1443,11 @@
+         )
+ 
+         scope.launch {
++            // On the RTC thread, as in publishTrackImpl (#1296).
++            val simulcastCid = track.withRTCTrack(null) { id() } ?: run {
++                LKLog.w { "track disposed, not publishing additional codec $codec" }
++                return@launch
++            }
+             val transceiver = engine.createSenderTransceiver(track.rtcTrack, transceiverInit)?.transceiver
+             if (transceiver == null) {
+                 LKLog.w { "couldn't create new transceiver! $codec" }
+@@ -1480,7 +1491,7 @@
+             }
+             val publishJob = async {
+                 engine.addTrack(
+-                    cid = simulcastTrack.rtcTrack.id(),
++                    cid = simulcastCid,
+                     name = existingPublication.name,
+                     kind = existingPublication.kind.toProto(),
+                     stream = options.stream,
+@@ -1653,9 +1664,11 @@
+ internal fun LocalParticipant.publishTracksInfo(): List<LivekitRtc.TrackPublishedResponse> {
+     return trackPublications.values.mapNotNull { trackPub ->
+         val track = trackPub.track ?: return@mapNotNull null
++        // On the RTC thread, as in publishTrackImpl (#1296); a disposed track has no id to report.
++        val cid = track.withRTCTrack(null) { id() } ?: return@mapNotNull null
+ 
+         LivekitRtc.TrackPublishedResponse.newBuilder()
+-            .setCid(track.rtcTrack.id())
++            .setCid(cid)
+             .setTrack(trackPub.trackInfo)
+             .build()
+     }

@@ -1,11 +1,15 @@
 // Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
 //
-// One class of the LiveKit Android SDK, patched: io.livekit.android.room.PeerConnectionTransport
-// from the SDK's v2.31.0 tag with livekit/client-sdk-android#1091 applied (livekit-pr-1091.patch).
-// Without it the SDK can add a queued ICE candidate to a PeerConnection it has already disposed, a
-// native crash that takes the whole app down (#1258, livekit/client-sdk-android#1090).
+// Two source files of the LiveKit Android SDK, patched, from its v2.31.0 tag:
+// - io.livekit.android.room.PeerConnectionTransport with livekit/client-sdk-android#1091 applied
+//   (livekit-pr-1091.patch). Without it the SDK can add a queued ICE candidate to a PeerConnection
+//   it has already disposed (#1258, livekit/client-sdk-android#1090).
+// - io.livekit.android.room.participant.LocalParticipant, trimmed to the class and the file's
+//   top-level functions, with a track's id read on the RTC thread (livekit-local-participant.patch).
+//   Without it a room closing mid-publish can free the track under the read (#1296).
+// Both are native crashes that take the whole app down.
 //
-// This module only compiles that file against the SDK it patches. Nothing depends on it as a
+// This module only compiles those files against the SDK they patch. Nothing depends on it as a
 // library: app/build.gradle.kts swaps the compiled classes into the SDK's AAR with an artifact
 // transform (the "LiveKit patch" section of native/android/README.md).
 
@@ -48,8 +52,8 @@ kotlin {
     }
 }
 
-// The patched file uses the SDK's `internal` declarations (the RTC thread helpers, the SDP
-// extensions), as it does inside the SDK: the SDK's classes are a friend module of this one.
+// The patched files use the SDK's `internal` declarations (the RTC thread helpers, the SDP
+// extensions), as they do inside the SDK: the SDK's classes are a friend module of this one.
 tasks.withType<KotlinCompile>().configureEach {
     friendPaths.from(libraries.filter { it.path.contains("livekit-android-$patchedLiveKitVersion") })
 }
