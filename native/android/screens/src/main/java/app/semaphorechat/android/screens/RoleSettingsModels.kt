@@ -244,6 +244,7 @@ object RoleText {
     const val SAVE_FAILED = "Couldn't save the role. Try again."
     const val CREATE_FAILED = "Couldn't create the role. Try again."
     const val SAVED = "Role updated."
+    const val CHANGED_WHILE_SAVING = "This role changed while saving. Check it and save again."
     const val CREATE_HINT = "Name the role and turn on its permissions."
     const val PERMISSIONS = "Permissions"
     const val RANK = "This role ranks at or above yours."
@@ -256,6 +257,7 @@ object RoleText {
     const val OTHER_GROUP = "other"
 
     fun count(n: Int) = "Roles ($n)"
+    fun recheckFailed(message: String) = "Couldn't check the change: $message"
     fun position(place: ChannelPlace) = "Position ${place.label}"
     fun deleteTitle(name: String) = "Delete $name?"
     fun moveFailed(name: String) = "Couldn't move $name. Try again."

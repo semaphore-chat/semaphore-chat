@@ -202,7 +202,8 @@ fun RoleEditScreen(form: Load<RoleEditForm>, actions: RoleEditActions, onBack: (
     SettingsFrame(
         title = ready?.let { it.role?.name ?: RoleText.NEW } ?: RoleText.EDIT,
         onBack = onBack,
-        dirty = ready?.dirty == true,
+        // A save on its way doesn't hold Back: the store keeps it until it lands.
+        dirty = ready?.dirty == true && !ready.saving,
         onFlag = actions.onFlag,
         bar = ready?.takeIf { it.dirty }?.let { current ->
             {

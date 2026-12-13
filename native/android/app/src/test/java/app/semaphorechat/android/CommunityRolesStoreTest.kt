@@ -47,6 +47,8 @@ class CommunityRolesStoreTest {
         /** What the server has, shown once [land]ed. */
         var server = shown
         var failing: Load.Failed? = null
+        /** Core's last read of the roles failed, its rows still shown. */
+        var readFailure: String? = null
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
         val calls = mutableListOf<String>()
@@ -56,8 +58,10 @@ class CommunityRolesStoreTest {
         }
 
         override fun rights(communityId: String) = rights
-        override fun roles(communityId: String): Load<RolesInfo> =
-            failing ?: Load.Ready(RolesInfo(shown, setOf("KICK_USER", "SPEAK", "VIDEO"), canCreate = true, canReorder = true, canResetDefaults = true))
+        override fun roles(communityId: String) = RolesRead(
+            failing ?: Load.Ready(RolesInfo(shown, setOf("KICK_USER", "SPEAK", "VIDEO"), canCreate = true, canReorder = true, canResetDefaults = true)),
+            readFailure ?: failing?.message,
+        )
         override fun catalog() = listOf(PermissionGroupItem("voice", listOf("SPEAK", "VIDEO")), PermissionGroupItem("moderation", listOf("KICK_USER")))
 
         private suspend fun call(what: String) {
@@ -205,6 +209,73 @@ class CommunityRolesStoreTest {
         assertFalse(form.dirty)
         assertEquals("Pit crew", form.draft.name)
         assertEquals(RoleText.SAVED, form.notice)
+    }
+
+    @Test
+    fun anotherAdminsVersionLandingEndsTheSaveAndKeepsTheDraftUnsaved() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setName("crew", "Pit crew")
+        store.save("crew")
+        advanceUntilIdle()
+        // Someone else's change to the role is what core reads next.
+        core.server = core.server.map { if (it.id == "crew") it.copy(name = "Road crew", actions = listOf("VIDEO")) else it }
+        core.land()
+        store.refresh(setOf(ViewKey.Roles("c1")), requested = false)
+        val form = store.form("crew")
+        assertFalse(form.saving)
+        assertEquals(RoleText.CHANGED_WHILE_SAVING, form.saveError)
+        assertEquals("Pit crew", form.draft.name)
+        assertTrue(form.dirty)
+        // The draft takes input again and saves against the new version.
+        store.setAction("crew", "VIDEO", true)
+        store.save("crew")
+        advanceUntilIdle()
+        assertEquals("update crew Pit crew [SPEAK, VIDEO]", core.calls.last())
+    }
+
+    @Test
+    fun aFailedReReadEndsAnAcceptedSaveWithCoresWords() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setName("crew", "Pit crew")
+        core.gate = CompletableDeferred()
+        store.save("crew")
+        runCurrent()
+        // The server takes it; core's read after fails, its old rows still shown.
+        core.readFailure = "The server didn't answer."
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        val form = store.form("crew")
+        assertFalse(form.saving)
+        assertEquals(RoleText.recheckFailed("The server didn't answer."), form.saveError)
+        assertEquals("Pit crew", form.draft.name)
+    }
+
+    @Test
+    fun aFailedReReadEndsAnAcceptedMove() = runTest {
+        val core = FakeBackend().apply { readFailure = "The server didn't answer." }
+        val store = store(core)
+        store.move("crew", up = true)
+        advanceUntilIdle()
+        assertNull(store.state.page().moving)
+        assertEquals(RoleText.recheckFailed("The server didn't answer."), store.state.page().moveError)
+    }
+
+    @Test
+    fun anActionTheCatalogDoesntListIsKeptOnSave() = runTest {
+        val core = FakeBackend()
+        core.shown = core.shown.map { if (it.id == "crew") it.copy(actions = listOf("SPEAK", "FUTURE_X")) else it }
+        core.server = core.shown
+        val store = store(core)
+        store.openEditor("crew")
+        assertEquals("other", store.form("crew").groups.last().id)
+        store.setAction("crew", "VIDEO", true)
+        store.save("crew")
+        advanceUntilIdle()
+        assertEquals(listOf("update crew null [FUTURE_X, SPEAK, VIDEO]"), core.calls)
     }
 
     @Test

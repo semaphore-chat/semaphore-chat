@@ -43,7 +43,7 @@ import uniffi.semaphore.RoleDraft as CoreRoleDraft
 interface RolesBackend {
     /** The user's rights in the community, or null until core knows them. */
     fun rights(communityId: String): CommunityRights?
-    fun roles(communityId: String): Load<RolesInfo>
+    fun roles(communityId: String): RolesRead
     fun catalog(): List<PermissionGroupItem>
     /** The new role's id. */
     suspend fun createRole(communityId: String, name: String, actions: List<String>): String
@@ -58,7 +58,7 @@ interface RolesBackend {
 /** [RolesBackend] over core. */
 class CoreRoles(private val core: SemaphoreCoreInterface) : RolesBackend {
     override fun rights(communityId: String) = communityRights(core.communityPermissions(communityId))
-    override fun roles(communityId: String) = rolesInfo(core.roles(communityId))
+    override fun roles(communityId: String) = core.roles(communityId).let { RolesRead(rolesInfo(it), rolesFailure(it)) }
     override fun catalog() = core.permissionCatalog().map { PermissionGroupItem(it.id, it.actions) }
     override suspend fun createRole(communityId: String, name: String, actions: List<String>) =
         core.createRole(communityId, CoreRoleDraft(name, actions))
@@ -68,6 +68,15 @@ class CoreRoles(private val core: SemaphoreCoreInterface) : RolesBackend {
     override suspend fun reorderRoles(communityId: String, roleIds: List<String>) = core.reorderRoles(communityId, roleIds)
     override suspend fun resetDefaultRoles(communityId: String) = core.resetDefaultRoles(communityId)
 }
+
+/**
+ * A read of core's roles: the list as shown, and core's last read failing ([failure], its words)
+ * even when the list still shows what came before (a change waiting on that read must end).
+ */
+data class RolesRead(val list: Load<RolesInfo>, val failure: String? = null)
+
+/** Core's failed read of the roles, in words, or null. */
+fun rolesFailure(view: RolesView): String? = (view.state as? LoadState.Failed)?.error?.let { errorText(it.code, it.message) }
 
 /** Core's roles as the settings name them: what is known is shown, a failure only with nothing. */
 fun rolesInfo(view: RolesView): Load<RolesInfo> {
@@ -118,6 +127,8 @@ data class RoleEditState(
      */
     val saving: Boolean = false,
     val landing: Boolean = false,
+    /** The role as it was when the save went: core's list changing from it ends the wait. */
+    val before: RoleItem? = null,
     val saveError: String? = null,
     val flagged: Boolean = false,
     val notice: String? = null,
@@ -242,26 +253,53 @@ class CommunityRolesStore(
 
     fun read() {
         val rights = backend.rights(communityId)
-        val listed = backend.roles(communityId)
+        val read = backend.roles(communityId)
         val catalog = state.value.catalog.ifEmpty { backend.catalog() }
-        state.update { current -> landed(current.copy(rights = rights, listed = listed, catalog = catalog)) }
+        state.update { current -> landed(current.copy(rights = rights, listed = read.list, catalog = catalog), read.failure) }
     }
 
-    /** What core's list now shows lets go of: the moved order, the saved draft, the deleted roles. */
-    private fun landed(current: RolesAdminState): RolesAdminState {
-        val list = (current.listed as? Load.Ready)?.value ?: return current
+    /**
+     * What core's list now shows lets go of: the moved order, the saved draft, the deleted roles.
+     * A change the server took waits for core's list to change from what it was; core failing to
+     * read the roles ([failure]) ends the wait too, with that failure.
+     */
+    private fun landed(current: RolesAdminState, failure: String?): RolesAdminState {
+        val list = (current.listed as? Load.Ready)?.value
+        if (list == null) {
+            if (failure == null) return current
+            return current.copy(
+                move = current.move?.takeUnless { it.answered },
+                moveError = if (current.move?.answered == true) RoleText.recheckFailed(failure) else current.moveError,
+                edit = current.edit?.let { if (it.landing) it.copy(landing = false, saveError = RoleText.recheckFailed(failure)) else it },
+            )
+        }
         val order = list.roles.filterNot { it.fixed }.map { it.id }
-        val move = current.move?.takeUnless { it.answered && (order == it.to || order != it.from) }
+        var moveError = current.moveError
+        val move = current.move?.let { move ->
+            when {
+                !move.answered -> move
+                order == move.to || order != move.from -> null
+                failure != null -> null.also { moveError = RoleText.recheckFailed(failure) }
+                else -> move
+            }
+        }
         val ids = list.roles.mapTo(HashSet()) { it.id }
         val edit = current.edit?.let { edit ->
             val role = edit.roleId?.let { id -> list.role(id) }
-            if (edit.landing && (role == null || edit.draft == null || roleChanges(role, edit.draft).count == 0)) {
-                edit.copy(landing = false, draft = null, tried = false, notice = RoleText.SAVED)
-            } else {
-                edit
+            val draft = edit.draft
+            val before = edit.before
+            when {
+                !edit.landing -> edit
+                role == null || draft == null || roleChanges(role, draft).count == 0 ->
+                    edit.copy(landing = false, before = null, draft = null, tried = false, notice = RoleText.SAVED)
+                // Someone else's version landed: the draft stays, unsaved, to check and save again.
+                before != null && (role.name != before.name || role.actions.toSet() != before.actions.toSet()) ->
+                    edit.copy(landing = false, before = null, saveError = RoleText.CHANGED_WHILE_SAVING)
+                failure != null -> edit.copy(landing = false, before = null, saveError = RoleText.recheckFailed(failure))
+                else -> edit
             }
         }
-        return current.copy(move = move, edit = edit, deleted = current.deleted.filterTo(HashSet()) { it in ids })
+        return current.copy(move = move, moveError = moveError, edit = edit, deleted = current.deleted.filterTo(HashSet()) { it in ids })
     }
 
     /** Core's burst named [views] ([requested]: a refresh asks for everything). */
@@ -447,7 +485,7 @@ class CommunityRolesStore(
                 patch = changes.name to changes.actions
             }
             send = draft
-            current.copy(edit = edit.copy(tried = true, saving = true, saveError = null, flagged = false))
+            current.copy(edit = edit.copy(tried = true, saving = true, saveError = null, flagged = false, before = saved))
         }
         val draft = send ?: return
         scope.launch {
