@@ -163,7 +163,7 @@ fun TextField(
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .semantics {
                     contentDescription = label
-                    if (required) stateDescription = "Required"
+                    if (required) stateDescription = KitText.REQUIRED
                     if (error != null) error(error)
                     if (contentType != null) this.contentType = contentType.autofill
                 },

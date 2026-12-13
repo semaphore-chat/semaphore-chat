@@ -178,7 +178,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Settings | Profile of another user | done (the profile sheet) | `screens/ProfileSheet.kt` | #1157 |
 | Settings | Notifications, Voice & video, Appearance, Privacy, Sessions, Updates | done | `screens/SettingsModels.kt:20` | |
 | Settings | Self-update from the signed feed | done (Android only) | `app/UpdateController.kt:42` | |
-| Settings | About: version, licence, source, third-party licences | missing | `screens/UpdateModels.kt:99` | #1193 |
+| Settings | About: version, licence, source, third-party licences | done: Settings > About (the version, AGPL-3.0-only, Source code in the browser, the bundled libraries with their licences) and the version at the foot of Settings | `screens/SettingsScreens.kt` (`AboutScreen`), `app/SettingsHost.kt` | #1193 |
 | Settings | Keyboard shortcuts sheet | n/a (phone) | — | |
 | Settings | Desktop app tab (close to tray, backend URL) | n/a (desktop only) | — | |
 
@@ -242,11 +242,11 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Voice, video, replay | 21 | 0 | 6 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 7 | 1 | 2 | 0 | 1 |
-| Profile and settings | 4 | 0 | 1 | 0 | 2 |
+| Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **105** | **5** | **25** | **5** | **8** |
+| **Total** | **106** | **5** | **24** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
@@ -256,34 +256,30 @@ All are in #1193 unless another issue is named.
   `screens/AuthScreens.kt:252`, `:255`, `:260`
   (register and forgot password open the browser, "Accounts and password resets open in your web
   browser", #1170). `screens/AuthScreens.kt:181` (finish setup on the web) stays by decision.
-- **UI text outside the shared text objects.** Most screen text lives in `*Text` objects shared
-  with the tests, but these are inline: `screens/AuthScreens.kt:83,133,135,148,215,260,283-304`;
-  `screens/LoungeScreens.kt:229-232,337,346`; `screens/SettingsScreens.kt:355-416,577-599,694,756,874-914`;
-  `screens/VoiceScreens.kt:140,203-241,339-340`; `screens/MessageActionSheets.kt:215`;
-  `screens/UpdateBanner.kt:108`; `app/IncomingCallNotification.kt:239`; kit
-  `Button.kt:114,226`, `TextField.kt:148`, `Alert.kt:112`, `Overlays.kt:91`,
-  `chat/MessageRow.kt:237`, `chat/ReactionChip.kt:124`, `chat/Composer.kt:242`,
-  `voice/CallBar.kt:124`, `voice/AudioOutputSheet.kt:37`.
+- **UI text outside the shared text objects.** Done: the inline literals named here now live in
+  their `*Text` objects (`AuthText`, `StartText`, `LoungeText`, `VoiceCallText`, `SettingsText`,
+  `AboutText`, the kit's `KitText` and the chat/voice components' objects).
 - **TODO / FIXME:** none in `native/android/*/src/main`.
-- **Error states with no way on.** The All communities sheet's failure has no Try again
-  (`screens/LoungeScreens.kt:416`); "Semaphore Chat didn't start" has no action
-  (`screens/AuthScreens.kt:289`; its handlers are no-ops at `app/MainActivity.kt:223-224`).
+- **Error states with no way on.** Done: the All communities sheet's failure has Try again (the
+  store's retry); "Semaphore Chat didn't start" has Try again (it starts the core again) and Use
+  another server (it starts the core and opens the server picker).
 - **Loading/empty/error states.** The screens have them (Lounge, inbox, chat, thread, settings
   sections, people picker). The reaction people sheet has an empty line but no loading or error
   state (`screens/MessageActionSheets.kt:208-215`); it reads core's cache, so this is minor.
-- **Off-system toast.** "Message copied" is a platform `Toast` (`app/MainActivity.kt:913`), not
-  a kit notice.
+- **Off-system toast.** "Message copied" is still a platform `Toast` (`app/MainActivity.kt:913`):
+  the kit has no notice or snackbar component, so it stays until one exists.
 - **Settings rows that do nothing:** none found; every row in `SettingsSection` opens a screen.
 - **Back handling.** Back pops the app's stack (`app/MainActivity.kt:269`), overlays take it first
   (kit `Dialog.kt:62`, `Overlays.kt:56`), the composer's reply/edit mode and emoji panel close on
   Back (`screens/ChatScreen.kt:490-491`), unsaved settings flag instead of leaving
   (`screens/SettingsScreens.kt:104`), and a focused share returns to the grid
-  (`screens/VoiceScreens.kt:94`). Gap: predictive back is not enabled
-  (`android:enableOnBackInvokedCallback` missing in `app/src/main/AndroidManifest.xml`; targetSdk
-  35 at `app/build.gradle.kts:22`), so there is no back preview, and a jump to a mention or a
-  notification tap during sign-in no longer loses its target (#1052, fixed with #1177).
-- **No version shown anywhere** (`screens/UpdateModels.kt:99` lists no current version) and no
-  licence or third-party licence screen.
+  (`screens/VoiceScreens.kt:94`). Predictive back is enabled
+  (`android:enableOnBackInvokedCallback="true"` on the application, targetSdk 35 at
+  `app/build.gradle.kts:22`), and every handler is Compose's `BackHandler` (no `onBackPressed`
+  override), so the preview works. A jump to a mention or a notification tap during sign-in no
+  longer loses its target (#1052, fixed with #1177).
+- **Version and licences.** Done: the version is at the foot of Settings and on Settings > About,
+  with the licence, the source link and the third-party licences.
 
 ## 3. Rust work first
 

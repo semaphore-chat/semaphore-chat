@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.KitText
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.focusRing
 import app.semaphorechat.android.kit.kitTextStyle
@@ -55,6 +56,8 @@ object ReactionText {
     fun name(label: String, count: Int) = "$label reaction, ${count.coerceAtLeast(0)}"
     /** Spoken for a chip that is the reader's. */
     const val MINE = "You reacted"
+    /** A long press's spoken name: who reacted. */
+    const val SHOW_PEOPLE = "Show who reacted"
     /** The label of a community emoji this build can't draw yet. */
     const val CUSTOM_LABEL = "Custom emoji"
     /** What it is drawn as meanwhile (the web's unknown custom emoji). */
@@ -119,9 +122,9 @@ fun ReactionChip(
                 toggleableState = ToggleableState(mine)
                 stateDescription = listOfNotNull(
                     if (mine) ReactionText.MINE else null,
-                    if (busy) "Busy" else null,
+                    if (busy) KitText.BUSY else null,
                 ).joinToString(", ")
-                if (onShowPeople != null) onLongClick(label = "Show who reacted") { onShowPeople(); true }
+                if (onShowPeople != null) onLongClick(label = ReactionText.SHOW_PEOPLE) { onShowPeople(); true }
             }
             .combinedClickable(
                 interactionSource = interaction,

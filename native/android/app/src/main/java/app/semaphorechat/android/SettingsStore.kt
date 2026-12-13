@@ -978,7 +978,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.open()
             SettingsSection.Sessions -> sessions.open()
             SettingsSection.Profile -> profile.open()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates -> Unit
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
         onOpened()
     }
@@ -989,7 +989,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.hide()
             SettingsSection.Sessions -> sessions.hide()
             SettingsSection.Profile -> profile.hide()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates -> Unit
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
     }
 
@@ -999,7 +999,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.close()
             SettingsSection.Sessions -> sessions.close()
             SettingsSection.Profile -> profile.close()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates -> Unit
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
     }
 

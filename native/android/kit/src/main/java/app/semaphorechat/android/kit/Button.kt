@@ -111,7 +111,7 @@ fun Button(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-            .semantics { if (busy) stateDescription = "Busy" }
+            .semantics { if (busy) stateDescription = KitText.BUSY }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -223,7 +223,7 @@ fun IconButton(
                 // The count is part of the name: a bell with 3 on it is not just "Notifications".
                 contentDescription = iconButtonName(label, current, badge)
                 if (selected != null) this.selected = isSelected
-                if (busy) stateDescription = "Busy"
+                if (busy) stateDescription = KitText.BUSY
             }
             .clickable(
                 interactionSource = interaction,
