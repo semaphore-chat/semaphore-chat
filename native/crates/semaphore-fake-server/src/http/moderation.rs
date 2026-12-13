@@ -243,7 +243,7 @@ pub(crate) fn control(inner: &Inner, name: &str, request: &Value) -> Option<Resp
 // ----- W5: bans, timeouts and the moderation log ------------------------------------------------
 //
 // `moderation/moderation.service.ts`: moderating someone needs a role that strictly outranks
-// theirs, with no way past that for the instance owner (#679); lifting needs it not to be your own
+// theirs, which the instance owner skips (#722, but never for themselves); lifting needs it not to be your own
 // and not set by a higher rank, which the owner skips.
 
 fn w5_routes() -> Router<Arc<Inner>> {
@@ -330,11 +330,7 @@ fn may_moderate(
     user_id: &str,
     verb: &str,
 ) -> Result<(), W5Refusal> {
-    let outranks = rbac::community(inner, community_id, |state, _| {
-        state.outranks(actor, user_id)
-    })
-    .unwrap_or(false);
-    if !outranks {
+    if !rbac::may_moderate(inner, actor, community_id, user_id) {
         return Err(rbac::refuse(
             403,
             "FORBIDDEN",
