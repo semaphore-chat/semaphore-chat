@@ -405,6 +405,3 @@ class CommunityOverviewStore(
     }
 }
 
-/** A failed call's line: core's (the server's words), else [fallback]. */
-private fun failureText(failure: CoreException, fallback: String): String =
-    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback

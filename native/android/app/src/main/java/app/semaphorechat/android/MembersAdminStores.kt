@@ -107,10 +107,6 @@ class CoreMembersAdmin(private val core: SemaphoreCoreInterface, private val me:
     override suspend fun setGroupMembers(groupId: String, memberIds: List<String>) = core.setAliasGroupMembers(groupId, memberIds)
 }
 
-/** A failed call's line: core's (the server's words), else [fallback]. */
-private fun failureText(failure: CoreException, fallback: String): String =
-    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
-
 /** How long Add members waits after the last key before it searches (the desktop's and the web's). */
 const val MEMBER_SEARCH_DEBOUNCE_MS = 300L
 

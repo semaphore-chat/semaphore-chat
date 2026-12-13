@@ -822,7 +822,7 @@ impl Core {
     ) -> Result<T, CoreError> {
         let result = result.map_err(|error: BackendError| {
             let shown = error.view();
-            (shown, self.backend_failed(error))
+            (shown, self.backend_refused(error))
         });
         let landed = self.write(|state, now| {
             if state.session_epoch != epoch {
