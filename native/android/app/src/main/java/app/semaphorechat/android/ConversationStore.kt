@@ -22,6 +22,7 @@ import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatConnection
 import app.semaphorechat.android.screens.ChatText
 import app.semaphorechat.android.screens.UploadModel
+import app.semaphorechat.android.screens.SeenByModel
 import app.semaphorechat.android.screens.UnreadModel
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
@@ -375,6 +376,10 @@ class ConversationStore(
     @Volatile
     private var cachedRights: MessageRights? = null
     private val meId: String? by lazy { (core.session() as? SessionState.SignedIn)?.me?.id }
+    /** "Seen by" as last read from core ([readSeen]), the message it was read for, and whether to read it again. Under [lock]. */
+    private var seen: SeenByModel? = null
+    private var seenFor: String? = null
+    private var seenStale = true
 
     private val stateFlow = MutableStateFlow(ChatModel())
     val state: StateFlow<ChatModel> = stateFlow
@@ -388,6 +393,7 @@ class ConversationStore(
         // A page `load_newer` brought toward the present lands at the end too: that is history.
         if (away && wasAtLiveEdge) newCount += arrived
         mapped = mapper.map(rows, meId)
+        seenStale = true
         // Rows arriving while the first page loads mean it is there.
         if (face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
         publish()
@@ -401,6 +407,7 @@ class ConversationStore(
     fun refresh(connection: ConnectionState, views: Set<ViewKey> = emptySet(), requested: Boolean = false) = synchronized(lock) {
         this.connection = connection
         if (requested || rightsViewsChanged(views)) cachedRights = readRights()
+        if (requested || seenViewsChanged(views)) seenStale = true
         if (emojiViewsChanged(views)) {
             // `Mentionables` also fires for member searches: only a different list is a change.
             // Otherwise every @mention search would redraw reactions and re-read the picker.
@@ -434,6 +441,21 @@ class ConversationStore(
     private fun customEmoji(id: String): CustomEmojiRef? {
         val known = customEmojis ?: readCustomEmojis()?.also { customEmojis = it } ?: return null
         return known[id]
+    }
+
+    /**
+     * Whether [views] changed "Seen by": the DM's read marks, its messages' readers, or the profile
+     * of someone named (a name arrives after the marks that name them).
+     */
+    private fun seenViewsChanged(views: Set<ViewKey>): Boolean {
+        val dm = (conversation as? Conversation.DirectMessage)?.id ?: return false
+        if (views.isEmpty()) return false
+        val named = seen?.readers?.map { it.id }.orEmpty()
+        return views.any { view ->
+            (view is ViewKey.DmPeerReads && view.dmGroupId == dm) ||
+                (view is ViewKey.SeenBy && view.conversation == conversation) ||
+                (view is ViewKey.Profile && view.userId in named)
+        }
     }
 
     /** Whether [views] changed what [readRights] reads: the community's channels or this channel's moderation. */
@@ -919,6 +941,41 @@ class ConversationStore(
         return UnreadModel(afterKey = marker.afterSeq, count = marker.unreadCount.toInt())
     }
 
+    /**
+     * "Seen by" for a DM: who has read the reader's own newest message (sent, not removed), as
+     * desktop's `own_latest`. Only at the live edge: away from it, the newest own row loaded isn't
+     * the newest there is. Read from core again only when the message changes or [seenStale]; an
+     * answer for another message, one still loading or failed, or nobody, is no line. Under [lock].
+     */
+    private fun readSeen(atLiveEdge: Boolean): SeenByModel? {
+        val target = if (conversation is Conversation.DirectMessage && atLiveEdge) {
+            rows.lastOrNull { it.mine && !it.removed && it.sendState == SendState.Sent && it.id != null }
+        } else {
+            null
+        }
+        val id = target?.id
+        if (target == null || id == null) {
+            seen = null
+            seenFor = null
+            return null
+        }
+        if (id == seenFor && !seenStale) return seen?.takeIf { it.messageKey == target.seq }
+        seenFor = id
+        seenStale = false
+        val view = runCatching { core.seenBy(conversation, id) }.getOrNull()
+        seen = view
+            ?.takeIf { it.messageId == id && it.state is LoadState.Ready && it.readers.isNotEmpty() }
+            ?.let { answer ->
+                SeenByModel(
+                    messageKey = target.seq,
+                    messageId = id,
+                    readers = answer.readers.map(::reactionPerson),
+                    count = maxOf(answer.count.toInt(), answer.readers.size + answer.more.toInt()),
+                )
+            }
+        return seen
+    }
+
     /** Builds the state from what is held and what core says now. Under [lock]. */
     private fun publish() {
         val atLiveEdge = core.atLiveEdge(conversation)
@@ -957,6 +1014,7 @@ class ConversationStore(
             focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
             unread = readUnread(),
             landing = landing,
+            seen = readSeen(atLiveEdge),
         )
         // Core drops a name once its typing goes quiet, without an event: look again soon.
         if (typingNames.isNotEmpty() && typingCheck?.isActive != true) {

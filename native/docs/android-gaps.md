@@ -96,7 +96,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Typing stops after 5 s idle | partial | `app/Composer.kt:423` | #1162 |
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
 | Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
-| Messaging | DM "Seen by" | missing (FFI `seen_by`, `dm_peer_reads` unused) | — | #1173 |
+| Messaging | DM "Seen by" | done: under my newest sent message in a DM or group, live; a group's line opens everyone in a sheet (DMs only, as the web) | `app/ConversationStore.kt` (`readSeen`), `kit/kit/chat/ChatBits.kt` (`SeenLine`), `screens/MessageActionSheets.kt` (`SeenBySheet`) | #1173 |
 | Messaging | TalkBack announcement of new messages | missing | `screens/ChatScreen.kt:729` | #1193 |
 | Messaging | Message length limit and counter | missing (all clients) | — | #1167 |
 | Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
@@ -231,22 +231,22 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 ### Counts
 
-Rows are the features above; a row with an issue that is a bug counts as partial.
+Rows are the features above, counted by the first word of their status (recounted from the rows for #1173).
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
 | Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
-| Communities and channels | 9 | 1 | 1 | 2 | 0 |
-| Messaging | 20 | 2 | 12 | 2 | 1 |
+| Communities and channels | 11 | 0 | 0 | 2 | 0 |
+| Messaging | 30 | 1 | 3 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 19 | 0 | 8 | 0 | 1 |
+| Voice, video, replay | 20 | 0 | 7 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
-| Notifications | 6 | 1 | 3 | 0 | 1 |
+| Notifications | 7 | 0 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
-| Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **91** | **5** | **39** | **5** | **8** |
+| Platform | 6 | 0 | 1 | 0 | 1 |
+| **Total** | **107** | **2** | **26** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
