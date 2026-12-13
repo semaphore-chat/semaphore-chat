@@ -315,8 +315,9 @@ class LiveKitMediaEngine(
     override fun switchCamera() {
         launchEngine("the camera could not be switched") {
             val next = cameraFacing.other()
-            gateway.switchCamera(next)
-            cameraFacing = next
+            // Only a switch the room made is the call's camera: no track, or a failed switch,
+            // leaves the next flip where it was.
+            if (gateway.switchCamera(next)) cameraFacing = next
         }
     }
 
@@ -717,13 +718,19 @@ class LiveKitMediaEngine(
         val snapshot = gateway.snapshot()
         // Our share as the room has it: its sid changes when the SDK republishes it after a reconnect.
         val screen = snapshot.localScreen?.takeIf { screenOn }
+        // Under push to talk our ring follows the mic's own level, as desktop's does, rather than
+        // the server's active speaker (which lags): held and above the threshold.
+        val selfSpeaking = if (settings.inputMode == InputMode.PushToTalk) {
+            val level = gateway.micState()?.level
+            pttHeld && level != null && level > settings.sensitivity
+        } else {
+            snapshot.localSpeaking
+        }
         val self = MediaParticipant(
             identity = snapshot.localIdentity,
             isSelf = true,
             name = snapshot.localName,
-            // Our ring follows the gate: with push to talk closed, we are not shown speaking.
-            speaking = snapshot.localSpeaking &&
-                (settings.inputMode != InputMode.PushToTalk || pttHeld),
+            speaking = selfSpeaking,
             muted = muted || deafened,
             deafened = deafened,
             camera = snapshot.localCamera?.cameraView(),

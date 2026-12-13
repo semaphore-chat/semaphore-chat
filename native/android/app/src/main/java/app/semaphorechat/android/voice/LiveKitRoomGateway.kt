@@ -195,10 +195,10 @@ class LiveKitRoomGateway(
     }
 
     /** The camera's capturer takes the position now; the engine keeps it for the next publish. */
-    override suspend fun switchCamera(facing: CameraFacing) {
-        val local = runCatching { liveRoom().localParticipant }.getOrNull() ?: return
-        val track = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
-        track.switchCamera(position = facing.toCameraPosition())
+    override suspend fun switchCamera(facing: CameraFacing): Boolean {
+        val local = runCatching { liveRoom().localParticipant }.getOrNull() ?: return false
+        val track = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return false
+        return runCatching { track.switchCamera(position = facing.toCameraPosition()) }.isSuccess
     }
 
     private fun CameraFacing.toCameraPosition(): CameraPosition = when (this) {
@@ -263,7 +263,7 @@ class LiveKitRoomGateway(
     }
 
     /** The mic's level and whether its gate is sending, or null when no audio is being captured. */
-    fun micState(): MicState? = mic.state()
+    override fun micState(): MicState? = mic.state()
 
     /**
      * Tells the engine when the network turns metered or unmetered (Wi-Fi to mobile data, a

@@ -258,20 +258,34 @@ private fun CallControls(
         verticalAlignment = Alignment.Top,
     ) {
         if (model.pushToTalk) {
-            // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.
-            CallControlButton(
-                // A plain mic while it can talk; the crossed one only when muted, as Mute shows it.
-                icon = if (pushToTalkButtonEnabled(model)) Icons.Mic else Icons.MicOff,
-                label = pushToTalkButtonLabel(model),
-                caption = pushToTalkCaption(model),
-                style = if (model.pushToTalkHeld) CallControlStyle.Active else CallControlStyle.Normal,
-                stateDescription = pushToTalkButtonState(model),
-                enabled = pushToTalkButtonEnabled(model),
-                held = model.pushToTalkHeld,
-                onHold = onPushToTalk,
-                // TalkBack's click toggles the hold through onHold; a plain tap does nothing else.
-                onClick = {},
-            )
+            if (pushToTalkCanHold(model)) {
+                // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.
+                CallControlButton(
+                    icon = Icons.Mic,
+                    label = pushToTalkButtonLabel(model),
+                    caption = pushToTalkCaption(model),
+                    style = if (model.pushToTalkHeld) CallControlStyle.Active else CallControlStyle.Normal,
+                    stateDescription = pushToTalkButtonState(model),
+                    enabled = pushToTalkButtonEnabled(model),
+                    held = model.pushToTalkHeld,
+                    onHold = onPushToTalk,
+                    // TalkBack's click toggles the hold through onHold; a plain tap does nothing else.
+                    onClick = {},
+                )
+            } else {
+                // The mic is muted or not allowed: the talk button is a tap that unmutes or asks
+                // for the permission, as Mute is. A moderator's mute leaves it disabled.
+                CallControlButton(
+                    icon = Icons.MicOff,
+                    label = micButtonLabel(model),
+                    caption = "Muted",
+                    style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+                    stateDescription = pushToTalkButtonState(model),
+                    enabled = pushToTalkButtonEnabled(model),
+                    dimWhenDisabled = !model.serverMuted,
+                    onClick = onMute,
+                )
+            }
         } else {
             CallControlButton(
                 icon = if (off) Icons.MicOff else Icons.Mic,

@@ -186,11 +186,18 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     onPushToTalk = hold, pushToTalkHeld = true,
                 )
             }
-            Labelled("Muted: the talk button is disabled") {
+            Labelled("Muted: a tap unmutes") {
                 CallBar(
                     "Lounge", "Connected · 5 here", muted = true, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
-                    onPushToTalk = hold, pushToTalkHeld = false, pushToTalkEnabled = false,
+                    onPushToTalk = hold, pushToTalkHeld = false,
+                )
+            }
+            Labelled("No mic permission: a tap asks for it") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = false, micAllowed = false,
                 )
             }
         }

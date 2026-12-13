@@ -492,6 +492,31 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun aFailedCameraFlipKeepsTheChosenCamera() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        runCurrent()
+
+        gateway.switchCameraSucceeds = false
+        engine.switchCamera()
+        runCurrent()
+        assertEquals("asked for the back camera", listOf(CameraFacing.Back), gateway.cameraSwitches)
+
+        engine.setCamera(false)
+        engine.setCamera(true)
+        runCurrent()
+        assertEquals("the failed flip did not become the call's camera", listOf(CameraFacing.Back), gateway.cameraSwitches)
+
+        gateway.switchCameraSucceeds = true
+        engine.switchCamera()
+        runCurrent()
+        assertEquals("the next flip still goes to the back camera", listOf(CameraFacing.Back, CameraFacing.Back), gateway.cameraSwitches)
+    }
+
+    @Test
     fun rejoinPublishesTheChosenCamera() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())
@@ -532,26 +557,60 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
-    fun theSpeakingRingFollowsThePushToTalkGate() = runTest {
+    fun theSpeakingRingFollowsTheLocalMicLevelUnderPushToTalk() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
         val engine = newEngine(gateway, core)
         runCurrent()
         engine.connect("wss://livekit.example", "token", 1u)
-        engine.setMediaSettings(MediaSettings(inputMode = InputMode.PushToTalk))
+        engine.setMediaSettings(MediaSettings(inputMode = InputMode.PushToTalk, sensitivity = 20))
         gateway.setSpeaking(setOf("me"))
         runCurrent()
-        assertFalse("closed: not shown speaking", core.reports.last().second.participants.first { it.isSelf }.speaking)
+        fun selfSpeaking() = core.reports.last().second.participants.first { it.isSelf }.speaking
 
+        assertFalse("closed: not shown speaking", selfSpeaking())
+
+        gateway.micStateNow = MicState(level = 40f, sending = true)
         engine.setPushToTalkHeld(true)
         runCurrent()
         assertEquals(true, gateway.pushToTalkHeld)
-        assertTrue("held: shown speaking", core.reports.last().second.participants.first { it.isSelf }.speaking)
+        assertTrue("held and above the threshold: shown speaking", selfSpeaking())
+
+        gateway.micStateNow = MicState(level = 5f, sending = true)
+        gateway.setSpeaking(setOf("me"))
+        runCurrent()
+        assertFalse("held but below the threshold: not shown speaking", selfSpeaking())
 
         engine.setPushToTalkHeld(false)
         runCurrent()
         assertEquals(false, gateway.pushToTalkHeld)
-        assertFalse("released: not shown speaking", core.reports.last().second.participants.first { it.isSelf }.speaking)
+        assertFalse("released: not shown speaking", selfSpeaking())
+
+        // Voice activity still follows the server's active speaker.
+        engine.setMediaSettings(MediaSettings(inputMode = InputMode.VoiceActivity))
+        gateway.setSpeaking(setOf("me"))
+        runCurrent()
+        assertTrue("voice activity: the server's speaker", selfSpeaking())
+    }
+
+    @Test
+    fun aNewCallStartsWithTheTalkButtonReleased() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setMediaSettings(MediaSettings(inputMode = InputMode.PushToTalk))
+        engine.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(true, gateway.pushToTalkHeld)
+
+        engine.disconnect()
+        runCurrent()
+        assertEquals("the call's end releases the gate", false, gateway.pushToTalkHeld)
+
+        engine.connect("wss://livekit.example", "token", 2u)
+        runCurrent()
+        assertEquals("a new call starts with it released", false, gateway.pushToTalkHeld)
     }
 
     @Test

@@ -312,11 +312,19 @@ class MicProcessorTest {
     }
 
     @Test
-    fun aNewCallUnderPushToTalkDoesNotStartHolding() {
-        // The hold is the button's, not the call's: a new call starts with it released.
+    fun aNewCallUnderPushToTalkNeedsTheButton() {
+        // The hold is the button's, not the call's: a new call from the processor alone never
+        // opens the gate, and the engine closes the button's hold in connect/disconnect.
         mic.update(inputVolume = 100, sensitivity = 0, pushToTalk = true)
+        val tone = Tone(1_000.0, 10_000.0)
+        assertTrue("no hold: silent", run(tone.next(480)).all { it == 0f })
         mic.newCall()
-        assertTrue(run(Tone(1_000.0, 10_000.0).next(480)).all { it == 0f })
+        assertTrue("a new call alone does not open it", run(tone.next(480)).all { it == 0f })
+
+        mic.setPushToTalkHeld(true)
+        assertTrue("held: it sends", run(tone.next(480)).any { it != 0f })
+        mic.setPushToTalkHeld(false)
+        assertTrue("released: silent again", run(tone.next(480)).all { it == 0f })
     }
 
     @Test

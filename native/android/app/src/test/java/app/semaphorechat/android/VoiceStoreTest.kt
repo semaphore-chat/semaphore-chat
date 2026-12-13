@@ -408,6 +408,23 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun goingToTheBackgroundReleasesTheTalkButton() = runTest {
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall()), settings = settings, engineControls = engine)
+        runCurrent()
+        voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(listOf(true), engine.holds)
+
+        voice.backgrounded()
+        runCurrent()
+
+        assertEquals("the mic must not stay open behind the app", listOf(true, false), engine.holds)
+        assertEquals(false, voice.call.value?.pushToTalkHeld)
+    }
+
+    @Test
     fun theFlipGoesToTheEngine() = runTest {
         val engine = FakeEngineControls()
         val voice = voice(FakeVoiceCore(view = samCall()), engineControls = engine)

@@ -71,6 +71,10 @@ fun CallBar(
     onPushToTalk: ((Boolean) -> Unit)? = null,
     pushToTalkHeld: Boolean = false,
     pushToTalkEnabled: Boolean = true,
+    /** The device lets the call use the microphone: false makes the talk button ask for it. */
+    micAllowed: Boolean = true,
+    /** A moderator muted you: the talk button cannot unmute that. */
+    serverMuted: Boolean = false,
     /** Your camera is published: the strip offers the flip. */
     cameraOn: Boolean = false,
     onFlipCamera: (() -> Unit)? = null,
@@ -127,16 +131,31 @@ fun CallBar(
             LocalKitSurface provides if (Kit.surface == KitSurface.Fill) KitSurface.Surface else KitSurface.Fill,
             LocalContentColor provides palette.text) {
             if (onPushToTalk != null) {
-                IconButton(
-                    // A plain mic while it can talk; the crossed one only when muted, as Mute shows it.
-                    icon = if (pushToTalkEnabled) Icons.Mic else Icons.MicOff,
-                    label = PUSH_TO_TALK_BUTTON,
-                    onClick = {},
-                    onHold = onPushToTalk,
-                    held = pushToTalkHeld,
-                    selected = pushToTalkHeld,
-                    enabled = pushToTalkEnabled,
-                )
+                if (!muted && micAllowed && !serverMuted) {
+                    IconButton(
+                        icon = Icons.Mic,
+                        label = PUSH_TO_TALK_BUTTON,
+                        onClick = {},
+                        onHold = onPushToTalk,
+                        held = pushToTalkHeld,
+                        selected = pushToTalkHeld,
+                        enabled = pushToTalkEnabled,
+                    )
+                } else {
+                    // The mic is muted or not allowed: a tap unmutes or asks for the permission.
+                    // A moderator's mute leaves the button disabled.
+                    IconButton(
+                        icon = Icons.MicOff,
+                        label = when {
+                            serverMuted -> MUTED_BY_MODERATOR
+                            !micAllowed -> MIC_PERMISSION_BUTTON
+                            else -> UNMUTE_BUTTON
+                        },
+                        onClick = onMute,
+                        selected = muted,
+                        enabled = pushToTalkEnabled && !serverMuted,
+                    )
+                }
             } else {
                 IconButton(
                     icon = if (muted) Icons.MicOff else Icons.Mic,

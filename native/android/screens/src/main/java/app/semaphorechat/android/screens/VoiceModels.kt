@@ -121,32 +121,42 @@ fun micButtonLabel(model: VoiceCallModel): String = when {
 /** The talk button's accessible name: pressing it is holding it down, in words TalkBack reads. */
 const val PUSH_TO_TALK_LABEL = PUSH_TO_TALK_BUTTON
 const val PUSH_TO_TALK_HELD_LABEL = "Talking"
-const val PUSH_TO_TALK_MUTED_LABEL = "Mic muted"
 
-/** The talk button's name: "Talking" while held, and why it is dead while the mic is off. */
+/**
+ * Whether the talk button holds the mic open now. With the mic muted or not allowed the button
+ * cannot hold anything: it is a tap that unmutes or asks for the permission instead (as Mute is),
+ * and a moderator's mute leaves it disabled.
+ */
+fun pushToTalkCanHold(model: VoiceCallModel): Boolean = model.micAllowed && !micOff(model)
+
+/** The talk button's name: "Talking" while held, or the mute button's when a tap unmutes. */
 fun pushToTalkButtonLabel(model: VoiceCallModel): String = when {
-    micOff(model) -> PUSH_TO_TALK_MUTED_LABEL
+    !pushToTalkCanHold(model) -> micButtonLabel(model)
     model.pushToTalkHeld -> PUSH_TO_TALK_HELD_LABEL
     else -> PUSH_TO_TALK_LABEL
 }
 
 /** What shows under the talk button. */
 fun pushToTalkCaption(model: VoiceCallModel): String = when {
-    micOff(model) -> "Muted"
+    !pushToTalkCanHold(model) -> "Muted"
     model.pushToTalkHeld -> "Talking"
     else -> "Hold"
 }
 
 /** The talk button's state, as TalkBack reads it. */
 fun pushToTalkButtonState(model: VoiceCallModel): String = when {
-    micOff(model) -> "Muted"
+    model.serverMuted -> "Muted by a moderator"
+    !pushToTalkCanHold(model) -> "Muted"
     model.pushToTalkHeld -> "Talking"
     else -> "Not talking"
 }
 
-/** The talk button works once connected, for a mic the call may use (not muted or moderated). */
+/**
+ * The talk button works once connected: held when the mic can talk, or tapped to unmute or ask for
+ * the permission. A moderator's mute cannot be lifted here, so the button stays disabled.
+ */
 fun pushToTalkButtonEnabled(model: VoiceCallModel): Boolean =
-    model.status != CallStatus.Connecting && model.micAllowed && !micOff(model)
+    model.status != CallStatus.Connecting && !model.serverMuted
 
 /** The camera button's name while the device has not given the app the CAMERA permission. */
 const val CAMERA_PERMISSION_LABEL = "Allow the camera to turn on"

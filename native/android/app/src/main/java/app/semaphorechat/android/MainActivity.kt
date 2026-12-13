@@ -898,6 +898,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
                     pushToTalkHeld = current.pushToTalkHeld,
                     pushToTalkEnabled = pushToTalkButtonEnabled(current),
+                    micAllowed = current.micAllowed,
+                    serverMuted = current.serverMuted,
                     cameraOn = current.cameraOn,
                     onFlipCamera = voice::switchCamera,
                 )

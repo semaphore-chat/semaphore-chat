@@ -219,9 +219,9 @@ interface RoomGateway {
 
     /**
      * Captures from [facing] from now on (and after a camera off/on, if its track was replaced).
-     * Does nothing outside a call or with no camera published.
+     * Returns false when there is no camera track to switch, or the switch failed.
      */
-    suspend fun switchCamera(facing: CameraFacing)
+    suspend fun switchCamera(facing: CameraFacing): Boolean
 
     /**
      * Settings > Voice & video, for this call and the next: the mic's processing (live, on the
@@ -258,6 +258,12 @@ interface RoomGateway {
 
     /** The room as it is now. */
     fun snapshot(): Snapshot
+
+    /**
+     * The mic's level (0..100) and gate state now, or null when no audio is being captured; the
+     * engine's own speaking ring under push to talk follows its local level.
+     */
+    fun micState(): MicState? = null
 
     /** Both peer connections' WebRTC stats now, for the call details sheet. */
     data class Stats(val publisher: List<RtcStat>, val subscriber: List<RtcStat>)

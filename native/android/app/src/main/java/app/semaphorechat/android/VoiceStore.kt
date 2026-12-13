@@ -797,6 +797,7 @@ class VoiceStore(
         if (!pushToTalkHeld) return
         pushToTalkHeld = false
         engineControls.setPushToTalkHeld(false)
+        callState.value = callState.value?.copy(pushToTalkHeld = false)
     }
 
     /** The room the app is in, for the call bar to open and for a retry. */
@@ -1314,9 +1315,15 @@ class VoiceStore(
         work.launch { closeDetailsNow() }
     }
 
-    /** The app went to the background: the open sheet stops asking for numbers. */
+    /**
+     * The app went to the background: the open sheet stops asking for numbers, and a held talk
+     * button is released (the same path as a mute), so no mic keeps sending under the service.
+     */
     fun backgrounded() {
-        work.launch { closeDetailsNow() }
+        work.launch {
+            releasePushToTalk()
+            closeDetailsNow()
+        }
     }
 
     private fun closeDetailsNow() {
