@@ -9,7 +9,9 @@ package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
@@ -333,7 +335,12 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
         modifier = Modifier.testTag(ChannelSettingsTags.EDIT_NAME),
     )
     if (channel.type == ChannelType.Text) {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        // Laid out as the Private switch's row: the name and what it does, the picker at the end.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Column(Modifier.weight(1f)) {
+                Text(ChannelText.SLOWMODE, tone = if (editable) TextTone.Default else TextTone.Dim)
+                Text(ChannelText.SLOWMODE_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
             SelectField(
                 form.draft.slowmodeSeconds.toString(),
                 { actions.onSlowmode(it.toInt()) },
@@ -342,7 +349,6 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
                 enabled = editable,
                 modifier = Modifier.testTag(ChannelSettingsTags.EDIT_SLOWMODE),
             )
-            Text(ChannelText.SLOWMODE_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
     }
     Switch(
