@@ -462,7 +462,7 @@ class WebhooksActions(
 )
 
 object WebhookText {
-    const val DESCRIPTION = "Webhooks let other apps post messages here. Anyone with a webhook's URL can post as it."
+    const val COPIED_LABEL = "Copied"
     const val CREATE = "Create webhook"
     const val NAME = "Name"
     const val NAME_PLACEHOLDER = "Build bot"
@@ -488,6 +488,7 @@ object WebhookText {
     const val DELETE_FAILED = "Couldn't delete the webhook. Try again."
 
     fun count(n: Int) = "Webhooks ($n)"
+    fun description(channel: String) = "Webhooks let other apps post messages in $channel. Anyone with a webhook's URL can post as it."
     fun deleteTitle(name: String) = "Delete $name?"
     fun deleteLabel(name: String) = "Delete $name"
     fun created(date: String) = "Created $date"

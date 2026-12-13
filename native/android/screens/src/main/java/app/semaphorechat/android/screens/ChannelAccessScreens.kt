@@ -149,7 +149,8 @@ fun ChannelMembersScreen(model: ChannelMembersModel, actions: ChannelMembersActi
                 }
             }
         }
-        SettingsGroup(PrivateMembersText.ADD) {
+        // Adding waits for the members: who can be added depends on them.
+        if (model.members is Load.Ready) SettingsGroup(PrivateMembersText.ADD) {
             TextField(
                 model.query,
                 actions.onQuery,
@@ -228,12 +229,14 @@ private fun Candidates(model: ChannelMembersModel, actions: ChannelMembersAction
 @Composable
 fun WebhooksScreen(model: WebhooksModel, actions: WebhooksActions, onBack: () -> Unit) {
     SettingsFrame(
-        title = if (model.channel.name.isEmpty()) ChannelText.WEBHOOKS else "${channelLabel(model.channel)} · ${ChannelText.WEBHOOKS}",
+        title = ChannelText.WEBHOOKS,
         onBack = onBack,
         dirty = model.unsaved,
         onFlag = actions.onLeave,
     ) {
-        Text(WebhookText.DESCRIPTION, tone = TextTone.Secondary)
+        // The channel's name, once its list has loaded.
+        val label = if (model.channel.name.isEmpty()) "this channel" else channelLabel(model.channel)
+        Text(WebhookText.description(label), tone = TextTone.Secondary)
         model.secret?.let { SecretCard(it, actions) }
         SettingsGroup(WebhookText.CREATE) {
             TextField(
@@ -335,16 +338,18 @@ private fun SecretCard(secret: WebhookSecret, actions: WebhooksActions) {
         Text(secret.url, variant = TextVariant.Meta)
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), modifier = Modifier.fillMaxWidth()) {
             Button(
-                WebhookText.COPY,
+                if (secret.copied) WebhookText.COPIED_LABEL else WebhookText.COPY,
                 onClick = { actions.onCopy(secret.url) },
                 variant = ButtonVariant.Primary,
                 startIcon = if (secret.copied) Icons.Check else Icons.Copy,
+                fullWidth = true,
                 modifier = Modifier.weight(1f).testTag(ChannelAccessTags.SECRET_COPY),
             )
             Button(
                 WebhookText.DONE,
                 onClick = actions.onDone,
                 variant = ButtonVariant.Ghost,
+                fullWidth = true,
                 modifier = Modifier.weight(1f).testTag(ChannelAccessTags.SECRET_DONE),
             )
         }
