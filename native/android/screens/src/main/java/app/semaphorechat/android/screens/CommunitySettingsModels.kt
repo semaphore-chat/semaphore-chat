@@ -30,6 +30,12 @@ data class CommunityRights(
     val updateChannel: Boolean = false,
     /** DELETE_CHANNEL: Delete channel. */
     val deleteChannel: Boolean = false,
+    /** CREATE_ROLE: Create role. */
+    val createRole: Boolean = false,
+    /** UPDATE_ROLE: a role's editor, Move up, Move down and Reset default roles. */
+    val updateRole: Boolean = false,
+    /** DELETE_ROLE: Delete role. */
+    val deleteRole: Boolean = false,
 )
 
 /**
@@ -40,6 +46,7 @@ enum class CommunitySection(val title: String) {
     Overview("Overview"),
     Invites("Invites"),
     Channels("Channels"),
+    Roles("Roles"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
@@ -47,6 +54,7 @@ enum class CommunitySection(val title: String) {
         Overview -> rights.updateCommunity || rights.deleteCommunity
         Invites -> rights.createInvite
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel
+        Roles -> rights.createRole || rights.updateRole || rights.deleteRole
     }
 }
 

@@ -159,6 +159,7 @@ class CoreStore(
     private val communityAdmins = LinkedHashSet<CommunityAdminStore>()
     private val channelAdmins = HashMap<String, CommunityChannelsStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
+    private val roleAdmins = HashMap<String, CommunityRolesStore>()
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
@@ -382,6 +383,38 @@ class CoreStore(
         }
     }
 
+    /**
+     * A community's roles settings (Settings > Roles, the role editor, Create role), one per
+     * community while one of those pages is on the stack: it outlives the activity, so a rotation
+     * keeps a draft, an open sheet and a call on its way. [keepCommunityRoles] drops the rest.
+     */
+    fun communityRoles(communityId: String): CommunityRolesStore {
+        var made: CommunityRolesStore? = null
+        val store = synchronized(roleAdmins) {
+            roleAdmins.getOrPut(communityId) { CommunityRolesStore(communityId, CoreRoles(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities with Settings > Roles or a role's editor on [stack] (read under the same
+     * lock as [communityRoles], so a store made after its route was pushed is never dropped) keep
+     * theirs; only an editor on it keeps its draft, and only a Roles page on it its sheet and questions.
+     */
+    fun keepCommunityRoles(stack: () -> List<Route>) = synchronized(roleAdmins) {
+        val routes = stack()
+        val pages = routes.mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Roles }?.communityId
+        }
+        val editors = routes.filterIsInstance<Route.RoleSettings>()
+        roleAdmins.keys.retainAll(pages + editors.map { it.communityId })
+        roleAdmins.values.forEach { store ->
+            store.forgetEditor(editors.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.roleId })
+            if (store.communityId !in pages) store.leavePage()
+        }
+    }
+
     /** A channel's pins list, read now and on every burst until [closePins]. */
     fun pins(channelId: String): PinsStore {
         val store = PinsStore(channelId, CorePins(core), scope)
@@ -550,6 +583,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(roleAdmins) { roleAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()

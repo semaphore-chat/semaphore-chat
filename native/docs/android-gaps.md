@@ -191,7 +191,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Channels: create, edit, delete, reorder | done: Settings > Channels (text channels and voice rooms in order; a row's sheet moves it up or down one place with its position shown, opens Edit channel, and deletes after a question, never `general`), Create channel (type, name, private) from there, the home's "+" on Channels and the community menu, and Edit channel (name, slowmode, private with the channel's MANAGE_CHANNEL_PERMISSIONS, delete) with the unsaved-changes bar. There is no topic: no layer has one | `screens/ChannelSettingsScreens.kt`, `app/CommunityChannelsStore.kt` | #1187 |
 | Community admin | Private channel membership | missing | — | #1187 |
 | Community admin | Webhooks | missing | — | #1187 |
-| Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
+| Community admin | Roles: editor, reorder, reset | done: Settings > Roles (highest first, Member last; a row's sheet moves it up or down one place with its position shown, opens Edit role or View role, and deletes after a question), Create role, the editor (name, locked on a default role; a switch per permission in the web's groups, the ones the user doesn't hold off; unknown ones kept under Other) with the unsaved-changes bar, Reset default roles behind a question. Every lock and reason is core's (`RoleRow` flags; the owner skips rank). No colour or hoist: no layer has them | `screens/RoleSettingsScreens.kt`, `app/CommunityRolesStore.kt` | #1188 |
 | Community admin | Role assignment | missing | — | #1188 |
 | Community admin | Channel permission overrides | missing | — | #1188 |
 | Community admin | Members tab | missing | — | #1189 |

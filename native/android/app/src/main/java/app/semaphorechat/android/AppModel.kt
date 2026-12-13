@@ -228,6 +228,8 @@ class AppModel(
                 store.keepOverviews { navigator.stack.value.filterIsInstance<Route.CommunitySettings>().mapTo(HashSet()) { it.communityId } }
                 // A community's channel settings live while it is on the stack, a draft while its page is.
                 store.keepCommunityChannels { navigator.stack.value }
+                // Its roles settings while their pages are, a role's draft while its editor is.
+                store.keepCommunityRoles { navigator.stack.value }
             }
         }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.

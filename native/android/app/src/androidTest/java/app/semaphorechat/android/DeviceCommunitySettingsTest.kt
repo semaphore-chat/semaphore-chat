@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -33,6 +34,8 @@ import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.OverviewText
+import app.semaphorechat.android.screens.RoleSettingsTags
+import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.SettingsTags
 import java.io.File
 import java.net.InetSocketAddress
@@ -60,6 +63,8 @@ import org.junit.runner.RunWith
  *   can use opens the settings).
  * - me again (#1187): Create channel from the home's "+" opens the new channel; Settings >
  *   Channels renames it and sets its slowmode, moves it up and deletes it.
+ * - me again (#1188): Settings > Roles creates a role with a permission, moves it, renames it and
+ *   deletes it from its editor.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -229,6 +234,61 @@ class DeviceCommunitySettingsTest {
         tap(hasTestTag(ChannelSettingsTags.DELETE))
         tap(hasText(ChannelText.DELETE) and hasClickAction() and !hasTestTag(ChannelSettingsTags.DELETE))
         gone(renamed)
+        closeAndAwaitDetach(owner)
+    }
+
+    /** The open roles row sheet's "Position 3 of 7", as (3, 7). */
+    private fun rolePosition(): Pair<Int, Int> {
+        val line = hasText("Position ", substring = true) and hasAnyAncestor(hasTestTag(RoleSettingsTags.SHEET))
+        waitFor(line)
+        val (at, of) = texts(line).first { it.startsWith("Position ") }.removePrefix("Position ").split(" of ")
+        return at.toInt() to of.toInt()
+    }
+
+    @Test
+    fun anOwnerCreatesMovesRenamesAndDeletesARole() {
+        val server = argument("server")
+        val owner = signedInAs(server, "me")
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+
+        // Create role: a name and one permission; the page closes and the list has it.
+        tap(hasTestTag(RoleSettingsTags.CREATE))
+        type(RoleSettingsTags.EDIT_NAME, "device-role")
+        val pin = hasTestTag(RoleSettingsTags.action("PIN_MESSAGE"))
+        waitFor(pin)
+        compose.onNode(pin).performScrollTo()
+        compose.onNode(pin).whenStill(compose).performClick()
+        tap(hasTestTag(SettingsTags.SAVE))
+        gone(hasTestTag(RoleSettingsTags.EDIT_NAME))
+        val made = hasText("device-role") and hasClickAction()
+        tap(made)
+
+        // One place, and the sheet stays open on it once core's list shows it.
+        val (at, of) = rolePosition()
+        if (at > 1) {
+            tap(hasTestTag(RoleSettingsTags.MOVE_UP))
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { rolePosition() == (at - 1) to of }
+        } else {
+            tap(hasTestTag(RoleSettingsTags.MOVE_DOWN))
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { rolePosition() == (at + 1) to of }
+        }
+
+        // Edit role: a new name, saved.
+        tap(hasTestTag(RoleSettingsTags.EDIT))
+        type(RoleSettingsTags.EDIT_NAME, "device-renamed-role")
+        tap(hasTestTag(SettingsTags.SAVE))
+        waitFor(hasText(RoleText.SAVED))
+        gone(hasTestTag(SettingsTags.SAVE))
+
+        // Delete it from its editor: asked first, then the page closes and the list is without it.
+        compose.onNode(hasTestTag(RoleSettingsTags.EDIT_DELETE)).performScrollTo()
+        compose.onNode(hasTestTag(RoleSettingsTags.EDIT_DELETE)).whenStill(compose).performClick()
+        tap(hasText(RoleText.DELETE) and hasClickAction() and !hasTestTag(RoleSettingsTags.EDIT_DELETE))
+        gone(hasTestTag(RoleSettingsTags.EDIT_NAME))
+        waitFor(hasTestTag(RoleSettingsTags.CREATE))
+        gone(hasText("device-renamed-role") and hasClickAction())
         closeAndAwaitDetach(owner)
     }
 
