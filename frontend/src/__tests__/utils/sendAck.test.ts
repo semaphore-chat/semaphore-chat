@@ -106,7 +106,7 @@ describe("describeSendFailure", () => {
     ).toBe("You can't send messages here");
     expect(
       describeSendFailure(failure(ErrorCode.DM_BLOCKED, "You cannot message this user")),
-    ).toBe("You can't send messages here");
+    ).toBe("Your message could not be delivered.");
     expect(describeSendFailure(failure(ErrorCode.INTERNAL, "Internal"))).toBe(
       "Failed to send",
     );

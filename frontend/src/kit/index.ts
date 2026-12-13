@@ -163,6 +163,7 @@ export type {
   ComposerDropTarget,
   ComposerMode,
   ComposerNotice,
+  ComposerNoticeAction,
   ComposerPopup,
   ComposerProps,
 } from './chat/Composer';

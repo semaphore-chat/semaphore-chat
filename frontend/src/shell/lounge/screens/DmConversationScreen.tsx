@@ -47,6 +47,7 @@ import {
 import { useConversation, type Conversation } from '../../../data/chat/useConversation';
 import { createEditingStore } from '../../../data/chat/editingStore';
 import { useReplyAndEdit } from '../../../data/chat/useReplyAndEdit';
+import { useDmBlockedPartner } from '../../../data/chat/useDmBlockedPartner';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
 import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall';
@@ -191,6 +192,8 @@ function DmHeader({
   const title = unavailable ? 'Conversation' : (groupName ?? null);
   // One join at a time, and nothing to start while the group (and its name) is unknown or this call is coming back.
   const callBusy = groupName === undefined || call.mode === 'joining' || call.mode === 'rejoining' || call.pending;
+  // A 1:1 DM with someone the reader blocked: no call to start or join (as Discord, which greys them; #1259).
+  const blocked = useDmBlockedPartner(dmGroupId) !== null;
   const inCall = call.mode === 'available' || call.mode === 'ringing';
   const voiceLabel = inCall ? 'Join call' : 'Start call';
   const videoLabel = inCall ? 'Join with video' : 'Start video call';
@@ -253,7 +256,7 @@ function DmHeader({
               icon="Phone"
               label={voiceLabel}
               variant="ghost"
-              disabled={callBusy}
+              disabled={callBusy || blocked}
               aria-describedby={describedBy}
               onClick={() => onCall(voicePress)}
             />
@@ -261,7 +264,7 @@ function DmHeader({
               icon="Video"
               label={videoLabel}
               variant="ghost"
-              disabled={callBusy}
+              disabled={callBusy || blocked}
               aria-describedby={describedBy}
               onClick={() => onCall(() => call.start({ video: true }))}
             />
@@ -388,6 +391,14 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   onReplyRef.current = onReply;
   const replyFromRow = useCallback((message: Message) => onReplyRef.current(message), []);
   const onEdit = useCallback((message: Message) => editing.start(message.id), [editing]);
+  // A block of the partner lands (here or from another device): an edit open in place is cancelled, as the reply is
+  // by the composer, which now shows the blocked notice (#1259).
+  const blocked = useDmBlockedPartner(dmGroupId) !== null;
+  useEffect(() => {
+    if (!blocked) return;
+    const open = editing.current();
+    if (open !== null) editing.stop(open);
+  }, [blocked, editing]);
 
   // ↑ in the empty composer: the reader's newest editable message opens in place, scrolled into view.
   const orderedRef = useRef(conversation.orderedMessages);

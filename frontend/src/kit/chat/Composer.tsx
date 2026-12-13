@@ -53,6 +53,15 @@ export interface ComposerNotice {
   /** "You can't send messages in #announcements", "You're timed out for 4 more minutes". */
   text: string;
   icon?: IconName;
+  /** A way out, drawn as a small Button at the end of the notice: "Unblock" in a DM with someone the reader blocked. */
+  action?: ComposerNoticeAction;
+}
+
+export interface ComposerNoticeAction {
+  label: string;
+  onClick: () => void;
+  /** Under way: the button shows its spinner and ignores presses. */
+  busy?: boolean;
 }
 
 /** Files are being dragged over the conversation: the composer shows where they go. */
@@ -278,6 +287,8 @@ const NoticeBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Su
   };
 });
 
+const NoticeText = styled('span')({ flex: 1, minWidth: 0 });
+
 /** Above the composer, over the bottom of the conversation, inset like the field. */
 const Above = styled('div', { shouldForwardProp: transientProps })<{ $inline: boolean }>(({ $inline }) => ({
   position: 'absolute',
@@ -444,7 +455,14 @@ export function Composer({
       {notice !== undefined ? (
         <NoticeBox $on={on}>
           <Icon name={notice.icon ?? 'Info'} size="md" tone="secondary" />
-          <span>{notice.text}</span>
+          <NoticeText>{notice.text}</NoticeText>
+          {notice.action !== undefined && (
+            <SurfaceContext value={inside}>
+              <Button variant="soft" size="sm" loading={notice.action.busy === true} onClick={notice.action.onClick}>
+                {notice.action.label}
+              </Button>
+            </SurfaceContext>
+          )}
         </NoticeBox>
       ) : (
         <Row>
