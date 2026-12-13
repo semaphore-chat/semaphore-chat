@@ -49,9 +49,9 @@ interface ChannelAccessBackend {
 /** The community's members as core has them; [truncated]: only its first 1000. */
 data class CommunityPeople(val people: Load<List<PersonRow>>, val truncated: Boolean = false)
 
-private fun person(user: UserView) = personRow(user.id, user.username, user.displayName, user.avatarFileId)
+internal fun person(user: UserView) = personRow(user.id, user.username, user.displayName, user.avatarFileId)
 
-private fun <T> loaded(state: LoadState, rows: List<T>, empty: Boolean = rows.isEmpty()): Load<List<T>> = when (state) {
+internal fun <T> loaded(state: LoadState, rows: List<T>, empty: Boolean = rows.isEmpty()): Load<List<T>> = when (state) {
     LoadState.Ready -> Load.Ready(rows)
     is LoadState.Failed -> if (empty) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows)
     LoadState.Loading -> if (empty) Load.Loading else Load.Ready(rows)

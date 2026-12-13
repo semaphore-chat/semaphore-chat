@@ -196,7 +196,7 @@ private fun Results(mode: PickerMode, model: PeoplePickerModel, actions: PeopleP
 
 /** The row's check: a ring, filled with a tick once picked (the web's `Checkbox`). */
 @Composable
-private fun SelectMark(picked: Boolean) {
+internal fun SelectMark(picked: Boolean) {
     val palette = Kit.palette
     Box(
         modifier = Modifier

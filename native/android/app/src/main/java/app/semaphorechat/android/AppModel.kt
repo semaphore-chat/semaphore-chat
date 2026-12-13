@@ -231,6 +231,8 @@ class AppModel(
                 // A community's channel settings live while it is on the stack, a draft while its page is.
                 store.keepCommunityChannels { navigator.stack.value }
                 store.keepChannelPages { navigator.stack.value }
+                // Settings > Members while its page is; mention groups while theirs or an editor is.
+                store.keepMembersPages { navigator.stack.value }
             }
         }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.

@@ -165,6 +165,8 @@ class CoreStore(
     private val channelMembers = HashMap<String, ChannelMembersStore>()
     private val webhookPages = HashMap<String, WebhooksStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
+    private val memberAdmins = HashMap<String, MembersAdminStore>()
+    private val mentionGroupStores = HashMap<String, MentionGroupsStore>()
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
@@ -423,6 +425,62 @@ class CoreStore(
         synchronized(webhookPages) { webhookPages.keys.retainAll(open(ChannelPage.Webhooks)) }
     }
 
+    private fun membersAdminBackend() = CoreMembersAdmin(core) { (sessionState.value as? SessionState.SignedIn)?.me?.id }
+
+    /**
+     * A community's Settings > Members, one per community while that page is on the stack: it
+     * outlives the activity, so a rotation keeps the search and an add on its way.
+     * [keepMembersPages] drops the rest.
+     */
+    fun membersAdmin(communityId: String): MembersAdminStore {
+        var made: MembersAdminStore? = null
+        val store = synchronized(memberAdmins) {
+            memberAdmins.getOrPut(communityId) { MembersAdminStore(communityId, membersAdminBackend(), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * A community's mention groups (Settings > Mention groups and a group's editor), one per
+     * community while one of those pages is on the stack. [keepMembersPages] drops the rest.
+     */
+    fun mentionGroups(communityId: String): MentionGroupsStore {
+        var made: MentionGroupsStore? = null
+        val store = synchronized(mentionGroupStores) {
+            mentionGroupStores.getOrPut(communityId) { MentionGroupsStore(communityId, membersAdminBackend(), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities with Settings > Members on [stack] keep that store, and only those with
+     * Settings > Mention groups or a group's editor on it keep theirs (read under the stores'
+     * locks, so one made after its route was pushed is never dropped); only an editor on the stack
+     * keeps its draft.
+     */
+    fun keepMembersPages(stack: () -> List<Route>) {
+        synchronized(memberAdmins) {
+            val pages = stack().mapNotNullTo(HashSet()) { route ->
+                (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Members }?.communityId
+            }
+            memberAdmins.values.filter { it.communityId !in pages }.forEach { it.leavePage() }
+            memberAdmins.keys.retainAll(pages)
+        }
+        synchronized(mentionGroupStores) {
+            val routes = stack()
+            val pages = routes.mapNotNullTo(HashSet()) { route ->
+                (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.MentionGroups }?.communityId
+            }
+            val editors = routes.filterIsInstance<Route.MentionGroupSettings>()
+            mentionGroupStores.keys.retainAll(pages + editors.map { it.communityId })
+            mentionGroupStores.values.forEach { store ->
+                store.forgetEditor(editors.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.groupId })
+            }
+        }
+    }
+
     /** A channel's pins list, read now and on every burst until [closePins]. */
     fun pins(channelId: String): PinsStore {
         val store = PinsStore(channelId, CorePins(core), scope)
@@ -594,6 +652,8 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(webhookPages) { webhookPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(memberAdmins) { memberAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(mentionGroupStores) { mentionGroupStores.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()

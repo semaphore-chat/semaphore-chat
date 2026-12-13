@@ -33,11 +33,20 @@ class CommunitySettingsModelsTest {
         assertEquals(listOf(CommunitySection.Overview), CommunityRights(deleteCommunity = true).sections())
         assertEquals(
             CommunitySection.entries,
-            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true, managePrivateMembers = true).sections(),
+            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true, managePrivateMembers = true, addMembers = true, deleteAliasGroup = true).sections(),
         )
         // Webhooks live on a channel's page: MANAGE_WEBHOOKS alone opens Channels.
         assertEquals(listOf(CommunitySection.Channels), CommunityRights(manageWebhooks = true).sections())
         assertEquals(listOf(CommunitySection.PrivateChannels), CommunityRights(managePrivateMembers = true).sections())
+        // Members: adding or moderating; Mention groups: any of its four rights.
+        assertEquals(listOf(CommunitySection.Members), CommunityRights(moderate = true).sections())
+        assertEquals(listOf(CommunitySection.Members), CommunityRights(addMembers = true).sections())
+        listOf(
+            CommunityRights(createAliasGroup = true),
+            CommunityRights(updateAliasGroup = true),
+            CommunityRights(manageAliasMembers = true),
+            CommunityRights(deleteAliasGroup = true),
+        ).forEach { assertEquals(listOf(CommunitySection.MentionGroups), it.sections()) }
         val deleteOnly = CommunityMenuModel.of(CommunityRights(deleteCommunity = true))
         assertTrue(deleteOnly.settings && !deleteOnly.invite)
         assertTrue(CommunityRights().sections().isEmpty())

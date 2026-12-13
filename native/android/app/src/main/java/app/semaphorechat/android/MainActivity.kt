@@ -700,6 +700,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             is Route.Settings -> SettingsHost(model, route, updates)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
             is Route.ChannelSettings -> ChannelSettingsHost(model, route)
+            is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {
@@ -1173,7 +1174,7 @@ private fun SignedInNotifications(model: AppModel) {
 /** A text channel's chat, over its [ConversationStore], opened when the screen shows. */
 /** The phone's 12/24-hour setting and zone, read when the screen shows. */
 @Composable
-private fun rememberChatFormat(context: Context): ChatFormat = remember(context) {
+internal fun rememberChatFormat(context: Context): ChatFormat = remember(context) {
     ChatFormat(ZoneId.systemDefault(), android.text.format.DateFormat.is24HourFormat(context)) { System.currentTimeMillis() }
 }
 

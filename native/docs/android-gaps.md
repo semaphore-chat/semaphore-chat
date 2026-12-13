@@ -194,8 +194,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
 | Community admin | Role assignment | missing | — | #1188 |
 | Community admin | Channel permission overrides | missing | — | #1188 |
-| Community admin | Members tab | missing | — | #1189 |
-| Community admin | Mention groups | missing | — | #1189 |
+| Community admin | Members tab | done: Settings > Members (with CREATE_MEMBER, or KICK, TIMEOUT or BAN): the members with their top role and when they joined, a name or username filter, a row opening the member's actions (kick, timeout, ban as core allows, and their profile), and Add members (a username search with Add); role assignment from here comes with #1188 | `screens/MembersSettingsScreens.kt`, `app/MembersAdminStores.kt`, `app/MembersSettingsHost.kt` | #1189 |
+| Community admin | Mention groups | done: Settings > Mention groups lists "@name" with its member count; a group's editor (or New mention group) has the name (the server's rule), the members picked from the community with a search and Select all, Save or Create group, and Delete group behind a question; each part by its own right | `screens/MembersSettingsScreens.kt`, `screens/MentionGroupsModels.kt`, `app/MembersAdminStores.kt` | #1189 |
 | Community admin | Custom emoji management | missing | — | #1189 |
 | Community admin | Soundboard management | missing | — | #1189 |
 | Moderation | Kick, ban, timeout from a member | done: a Moderation group on the member's profile and a long press on their row in the members sheet; Kick, Timeout (presets) or Remove timeout, Ban (permanent or a preset length), each with an optional reason; an action their rank stops shows disabled with why | `screens/ModerationSheets.kt`, `app/ModerationStore.kt`, `app/ModerationHosts.kt` | #1190 |
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 5 | 1 | 10 | 0 | 0 |
+| Community settings, moderation | 7 | 1 | 8 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **79** | **5** | **51** | **5** | **8** |
+| **Total** | **81** | **5** | **49** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

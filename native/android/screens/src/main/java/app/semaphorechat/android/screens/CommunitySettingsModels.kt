@@ -36,6 +36,16 @@ data class CommunityRights(
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
+    /** CREATE_MEMBER: Settings > Members' Add members. */
+    val addMembers: Boolean = false,
+    /** CREATE_ALIAS_GROUP: Create group. */
+    val createAliasGroup: Boolean = false,
+    /** UPDATE_ALIAS_GROUP: rename a mention group. */
+    val updateAliasGroup: Boolean = false,
+    /** UPDATE_ALIAS_GROUP_MEMBER: change who is in a mention group. */
+    val manageAliasMembers: Boolean = false,
+    /** DELETE_ALIAS_GROUP: Delete group. */
+    val deleteAliasGroup: Boolean = false,
 )
 
 /**
@@ -47,6 +57,8 @@ enum class CommunitySection(val title: String) {
     Invites("Invites"),
     Channels("Channels"),
     PrivateChannels("Private channels"),
+    Members("Members"),
+    MentionGroups("Mention groups"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
@@ -56,6 +68,9 @@ enum class CommunitySection(val title: String) {
         // Webhooks live on a channel's page, so MANAGE_WEBHOOKS alone opens the list too.
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
+        // The web's also counts UPDATE_MEMBER; this page has no role assignment yet (#1188).
+        Members -> rights.addMembers || rights.moderate
+        MentionGroups -> rights.createAliasGroup || rights.updateAliasGroup || rights.manageAliasMembers || rights.deleteAliasGroup
     }
 }
 

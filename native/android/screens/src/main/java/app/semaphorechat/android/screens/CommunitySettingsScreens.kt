@@ -255,6 +255,8 @@ private fun CommunitySection.icon() = when (this) {
     CommunitySection.Invites -> Icons.Link
     CommunitySection.Channels -> Icons.Hash
     CommunitySection.PrivateChannels -> Icons.Lock
+    CommunitySection.Members -> Icons.Users
+    CommunitySection.MentionGroups -> Icons.AtSign
 }
 
 // ----- Invites -------------------------------------------------------------------------------------
