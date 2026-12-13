@@ -17,16 +17,21 @@ import app.semaphorechat.android.kit.stories.voiceRoom
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.MicSettingsSheet
+import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
+import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.VoiceCallModel
 import app.semaphorechat.android.screens.VoiceCallScreen
 import app.semaphorechat.android.screens.VoiceRoomItem
+import app.semaphorechat.android.screens.removeError
+import app.semaphorechat.android.screens.serverMuteError
 
 private val none: () -> Unit = {}
 
@@ -50,6 +55,17 @@ private fun call(
 
 private fun CLEAN(n: Int): List<VoiceParticipant> =
     voiceRoom(n).map { it.copy(muted = false, deafened = false, serverMuted = false, speaking = false) }
+
+/** A call with the options sheet open on [id], as a moderator when [moderator]. */
+private fun sheetOn(
+    people: List<VoiceParticipant>,
+    id: String,
+    moderator: Boolean = false,
+    state: ParticipantSheetState = ParticipantSheetState(id),
+) = call(people = people).copy(
+    moderation = if (moderator) CallModeration(canServerMute = true, canRemove = true) else CallModeration(),
+    sheet = state,
+)
 
 private val PEOPLE = listOf(
     PersonItem("u-1", "Priya Raman", speaking = true),
@@ -175,6 +191,43 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-share-not-allowed") {
         Call(call(people = CLEAN(3)).copy(mayShare = false))
+    },
+    // Someone's options in the call (ParticipantSheet): member and moderator views.
+    Story("screen-voice-sheet-member") { Call(sheetOn(CLEAN(4), "u-1")) },
+    Story("screen-voice-sheet-member-stream") {
+        val people = sharing(CLEAN(3), 1).map { if (it.id == "u-1") it.copy(shareAudio = true, volumePercent = 150, streamVolumePercent = 60) else it }
+        Call(sheetOn(people, "u-1"))
+    },
+    Story("screen-voice-sheet-muted-for-me") {
+        val people = CLEAN(3).map { if (it.id == "u-2") it.copy(volumePercent = 0, speaking = true) else it }
+        Call(sheetOn(people, "u-2"))
+    },
+    Story("screen-voice-sheet-self") { Call(sheetOn(CLEAN(3), "u-0", moderator = true)) },
+    Story("screen-voice-sheet-moderator") { Call(sheetOn(CLEAN(4), "u-1", moderator = true)) },
+    Story("screen-voice-sheet-moderator-server-muted") {
+        val people = voiceRoom(6).map { if (it.id == "u-5") it.copy(shareAudio = false) else it }
+        Call(sheetOn(people, "u-5", moderator = true))
+    },
+    Story("screen-voice-sheet-mute-failed") {
+        Call(sheetOn(CLEAN(3), "u-1", moderator = true, state = ParticipantSheetState("u-1", muteError = serverMuteError("Sam Okafor", true))))
+    },
+    Story("screen-voice-sheet-remove-confirm") {
+        Call(sheetOn(CLEAN(3), "u-1", moderator = true, state = ParticipantSheetState("u-1", removal = RemovalState())))
+    },
+    Story("screen-voice-sheet-remove-failed") {
+        Call(
+            sheetOn(
+                CLEAN(3),
+                "u-1",
+                moderator = true,
+                state = ParticipantSheetState("u-1", removal = RemovalState(error = removeError("Sam Okafor"))),
+            ),
+        )
+    },
+    Story("screen-voice-sheet-long-name") {
+        val long = "An extraordinarily long display name that will not fit on one line"
+        val people = sharing(CLEAN(2), 1).map { if (it.id == "u-1") it.copy(name = long, shareAudio = true, muted = true, deafened = true) else it }
+        Call(sheetOn(people, "u-1", moderator = true))
     },
     Story("screen-voice-prejoin") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))

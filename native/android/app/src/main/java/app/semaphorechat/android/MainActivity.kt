@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.screens.FriendsSummary
+import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
@@ -101,6 +102,7 @@ import app.semaphorechat.android.screens.CommunityLeaveActions
 import app.semaphorechat.android.screens.CommunityLeaveModel
 import app.semaphorechat.android.screens.CommunityMenuActions
 import app.semaphorechat.android.screens.CommunityMenuModel
+import app.semaphorechat.android.screens.CreateOrigin
 import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.LeavePhase
@@ -472,6 +474,25 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // Friends' Add friend search, over the Friends screen.
     var addingFriend by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     val openProfile: (String) -> Unit = { profileUser = it }
+    // Someone's options in a call (a tap of their tile, or a long press of any of theirs).
+    val participantActions =
+        ParticipantActions(
+            open = voice::openParticipant,
+            close = voice::closeParticipant,
+            setVolume = voice::setVolume,
+            saveVolume = voice::saveVolume,
+            setStreamVolume = voice::setStreamVolume,
+            saveStreamVolume = voice::saveStreamVolume,
+            setMutedForMe = voice::setMutedForMe,
+            viewProfile = { id ->
+                voice.closeParticipant()
+                profileUser = id
+            },
+            serverMute = voice::serverMute,
+            askRemove = voice::askRemove,
+            cancelRemove = voice::cancelRemove,
+            confirmRemove = voice::confirmRemove,
+        )
 
     Box {
         val route = stack.last()
@@ -576,10 +597,16 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 // list isn't Ready, and that must not drop an open Invite people with it.
                 val admin = route.id?.let { rememberCommunityAdmin(model, it) }
                 val adminState = admin?.let { store -> store.model.collectOnMain().value }
-                val menuActions = remember(admin, home?.community?.name) {
+                // Create channel (the "+" on "Channels" and the menu's row), from its own store:
+                // made only for someone with CREATE_CHANNEL here (the admin store's rights), so an
+                // ordinary member's home reads no channel settings on every burst.
+                val canCreateChannel = adminState?.rights?.createChannel == true
+                val channelAdmin = route.id?.takeIf { canCreateChannel }?.let { rememberCommunityChannels(model, it) }
+                val menuActions = remember(admin, channelAdmin, home?.community?.name) {
                     CommunityMenuActions(
                         onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
                         onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
+                        onCreateChannel = channelAdmin?.let { store -> { store.openCreate(CreateOrigin.Home) } },
                     )
                 }
                 LoungeScreen(
@@ -610,6 +637,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     menuActions = menuActions,
                 )
                 if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
+                if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
             }
             Route.Inbox -> {
                 val communities by model.store.communities.collectOnMain()
@@ -653,6 +681,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
             is Route.Settings -> SettingsHost(model, route, updates)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
+            is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {
@@ -706,6 +735,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
+                    participants = participantActions,
                 )
             }
             is Route.Channel -> {
@@ -791,6 +821,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
+                    participants = participantActions,
                 )
             }
         }

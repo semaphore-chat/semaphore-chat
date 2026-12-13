@@ -135,6 +135,17 @@ impl VoiceBackend for HttpBackend {
             ResponseValue::from_response(response).await
         })
     }
+
+    async fn livekit_controller_remove_participant(
+        &self,
+        channel_id: String,
+        body: wire::RemoveParticipantDto,
+    ) -> BackendResult<wire::SuccessResponseDto> {
+        // Unlike mute, the backend answers 200 here (`@HttpCode(HttpStatus.OK)`), as the spec says.
+        let channel_id = channel_id.as_str();
+        let body = &body;
+        rpc!(self, c => c.livekit_controller_remove_participant(channel_id, body))
+    }
 }
 
 /// Declines a ringing DM call with the decline token its ring push carried

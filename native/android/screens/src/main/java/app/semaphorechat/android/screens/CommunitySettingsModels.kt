@@ -24,6 +24,12 @@ data class CommunityRights(
     val updateCommunity: Boolean = false,
     /** DELETE_COMMUNITY: Overview's Delete community. */
     val deleteCommunity: Boolean = false,
+    /** CREATE_CHANNEL: Create channel (Settings > Channels, the home's "+" and the menu's row). */
+    val createChannel: Boolean = false,
+    /** UPDATE_CHANNEL: a channel's Move up, Move down and Edit channel. */
+    val updateChannel: Boolean = false,
+    /** DELETE_CHANNEL: Delete channel. */
+    val deleteChannel: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
 )
@@ -35,12 +41,14 @@ data class CommunityRights(
 enum class CommunitySection(val title: String) {
     Overview("Overview"),
     Invites("Invites"),
+    Channels("Channels"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
         // The web's `overview`: whoever can edit it or delete the community.
         Overview -> rights.updateCommunity || rights.deleteCommunity
         Invites -> rights.createInvite
+        Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel
     }
 }
 
@@ -53,6 +61,8 @@ fun CommunityRights.sections(): List<CommunitySection> = CommunitySection.entrie
  */
 data class CommunityMenuModel(
     val invite: Boolean = false,
+    /** CREATE_CHANNEL: the menu's Create channel and the home's "+". */
+    val createChannel: Boolean = false,
     val settings: Boolean = false,
     /** The rights are known: what the menu shows now is final (the sheet's tag says so, for tests). */
     val known: Boolean = false,
@@ -60,6 +70,7 @@ data class CommunityMenuModel(
     companion object {
         fun of(rights: CommunityRights?) = CommunityMenuModel(
             invite = rights?.createInvite == true,
+            createChannel = rights?.createChannel == true,
             settings = rights?.sections()?.isNotEmpty() == true,
             known = rights != null,
         )
@@ -67,7 +78,11 @@ data class CommunityMenuModel(
 }
 
 /** The community menu's rows: null hides a row. */
-class CommunityMenuActions(val onInvite: (() -> Unit)? = null, val onSettings: (() -> Unit)? = null)
+class CommunityMenuActions(
+    val onInvite: (() -> Unit)? = null,
+    val onSettings: (() -> Unit)? = null,
+    val onCreateChannel: (() -> Unit)? = null,
+)
 
 // ----- invites ---------------------------------------------------------------------------------
 

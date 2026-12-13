@@ -493,6 +493,41 @@ async fn server_mute_refuses_myself_an_unknown_channel_and_a_bad_body() {
 }
 
 #[tokio::test]
+async fn remove_from_call_answers_200_and_refuses_as_a_server_mute_does() {
+    let (_server, client, base) = showcase().await;
+    let squad = id("vc-squad");
+    let path = format!("/api/livekit/channels/{squad}/remove-participant");
+    let (status, body) = post(
+        &client,
+        &base,
+        &path,
+        json!({ "participantIdentity": id("u-priya") }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["success"], true);
+    let (status, _) = post(
+        &client,
+        &base,
+        &path,
+        json!({ "participantIdentity": id("me") }),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let unknown = uuid::Uuid::from_u128(3);
+    let (status, _) = post(
+        &client,
+        &base,
+        &format!("/api/livekit/channels/{unknown}/remove-participant"),
+        json!({ "participantIdentity": id("u-priya") }),
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, _) = post(&client, &base, &path, json!({})).await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
 async fn a_kick_tells_the_member_ends_their_call_and_unlists_them() {
     let (server, client, base) = showcase().await;
     let couch = id("c-couch");
