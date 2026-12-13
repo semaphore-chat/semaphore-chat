@@ -1563,6 +1563,48 @@ describe('UserService', () => {
         'Cannot block yourself',
       );
       expect(mockDatabase.$transaction).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    const blockEvents = () =>
+      eventEmitter.emit.mock.calls.filter(
+        ([event]) => event === RoomEvents.USER_BLOCKS_CHANGED,
+      );
+
+    it("announces the block to the blocker's own sessions, naming the blocker, not the blocked user, as the recipient", async () => {
+      await service.blockUser(BLOCKER, BLOCKED);
+
+      expect(blockEvents()).toEqual([
+        [
+          RoomEvents.USER_BLOCKS_CHANGED,
+          { blockerId: BLOCKER, blockedUserId: BLOCKED, blocked: true },
+        ],
+      ]);
+    });
+
+    it('announces no block change when the transaction fails', async () => {
+      tx.userBlock.createMany.mockRejectedValue(new Error('db down'));
+
+      await expect(service.blockUser(BLOCKER, BLOCKED)).rejects.toThrow(
+        'db down',
+      );
+      expect(blockEvents()).toEqual([]);
+    });
+
+    it("announces an unblock to the blocker's own sessions", async () => {
+      mockDatabase.userBlock.deleteMany.mockResolvedValue({ count: 1 });
+
+      await service.unblockUser(BLOCKER, BLOCKED);
+
+      expect(mockDatabase.userBlock.deleteMany).toHaveBeenCalledWith({
+        where: { blockerId: BLOCKER, blockedId: BLOCKED },
+      });
+      expect(blockEvents()).toEqual([
+        [
+          RoomEvents.USER_BLOCKS_CHANGED,
+          { blockerId: BLOCKER, blockedUserId: BLOCKED, blocked: false },
+        ],
+      ]);
     });
   });
 });

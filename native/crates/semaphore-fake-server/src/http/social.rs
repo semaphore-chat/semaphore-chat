@@ -6,6 +6,7 @@
 //! Blocking (`backend/src/user`): block, unblock and the list of blocked users. A block also
 //! deletes any friendship and pending request between the two, either way. That is the backend
 //! after the web Friends page's change to `blockUser`; before it, a block left the friendship.
+//! Block and unblock each send `userBlocksChanged` to my own sockets, never to the other user.
 
 use super::dms::bad_id;
 use super::json_response;
@@ -374,8 +375,19 @@ async fn block(State(inner): State<Arc<Inner>>, Path(user_id): Path<String>) -> 
         !((row.user_a_id == me && row.user_b_id == user_id)
             || (row.user_a_id == user_id && row.user_b_id == me))
     });
+    drop(data);
+    blocks_changed(&inner, &me, &user_id, true);
     // A POST: Nest answers 201.
     json_response(StatusCode::CREATED, json!({ "success": true }))
+}
+
+/// `userBlocksChanged`: to the blocker's own sockets only, as the backend sends it.
+fn blocks_changed(inner: &Inner, me: &str, user_id: &str, blocked: bool) {
+    inner.emit_to_user(
+        me,
+        "userBlocksChanged",
+        json!({ "blockedUserId": user_id, "blocked": blocked }),
+    );
 }
 
 /// `unblockUser`: no-op if not blocked.
@@ -388,5 +400,7 @@ async fn unblock(State(inner): State<Arc<Inner>>, Path(user_id): Path<String>) -
     data.social
         .blocks
         .retain(|(blocker, blocked)| !(blocker == &me && blocked == &user_id));
+    drop(data);
+    blocks_changed(&inner, &me, &user_id, false);
     success()
 }

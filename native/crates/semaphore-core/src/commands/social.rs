@@ -287,7 +287,8 @@ impl Core {
             // Read again even though the server echoes the change to this user too (that event
             // reads it as well, so an own change reads it twice): the echo is not guaranteed (a
             // socket that is up in name only, a server or fake that sends none), and a list that
-            // waits on it would show a stale row. Block and unblock have no event at all.
+            // waits on it would show a stale row. Block and unblock are echoed the same way, as
+            // `userBlocksChanged` to this user's own sockets.
             let key = keys::op(keys::FRIENDS);
             state.failed_queries.remove(&key);
             if state.invalidate(&key).is_empty() {

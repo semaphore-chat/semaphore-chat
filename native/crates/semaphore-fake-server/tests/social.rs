@@ -704,6 +704,34 @@ async fn friend_and_dm_group_changes_send_no_socket_events() {
     assert!(heard.iter().all(Vec::is_empty), "{heard:?}");
 }
 
+#[tokio::test]
+async fn block_and_unblock_tell_only_the_blockers_own_sockets() {
+    let (server, client, base) = showcase().await;
+    let mut me = connect_as(&base, &id("me")).await;
+    let mut priya = connect_as(&base, &id("u-priya")).await;
+    let path = format!("/api/users/block/{}", id("u-priya"));
+    let (status, body) = post(&client, &base, &path, Value::Null).await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = request(&client, reqwest::Method::DELETE, &base, &path, None, true).await;
+    assert_eq!(status, 200, "{body}");
+    let heard = settle(&server, &mut [&mut me, &mut priya]).await;
+    assert_eq!(
+        heard[0],
+        vec![
+            (
+                "userBlocksChanged".to_owned(),
+                json!({ "blockedUserId": id("u-priya"), "blocked": true })
+            ),
+            (
+                "userBlocksChanged".to_owned(),
+                json!({ "blockedUserId": id("u-priya"), "blocked": false })
+            ),
+        ]
+    );
+    // The user blocked hears nothing.
+    assert!(heard[1].is_empty(), "{heard:?}");
+}
+
 // ----- notifications ---------------------------------------------------------------------------
 
 #[tokio::test]

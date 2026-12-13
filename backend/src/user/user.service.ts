@@ -31,7 +31,10 @@ import {
   PermissionsCacheService,
 } from '../roles/permissions-cache.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { RoomEvents } from '@/rooms/room-subscription.events';
+import {
+  RoomEvents,
+  type UserBlocksChangedEvent,
+} from '@/rooms/room-subscription.events';
 import { UserEntity } from './dto/user-response.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
@@ -841,6 +844,7 @@ export class UserService {
         actorId: blockerId,
       });
     }
+    this.announceBlocksChanged(blockerId, blockedId, true);
   }
 
   /**
@@ -850,6 +854,24 @@ export class UserService {
     await this.databaseService.userBlock.deleteMany({
       where: { blockerId, blockedId },
     });
+    this.announceBlocksChanged(blockerId, blockedId, false);
+  }
+
+  /**
+   * Tells the blocker's own sessions (their other devices too) that their block list changed.
+   * Only the blocker hears it: the user blocked or unblocked is never told.
+   */
+  private announceBlocksChanged(
+    blockerId: string,
+    blockedUserId: string,
+    blocked: boolean,
+  ): void {
+    const event: UserBlocksChangedEvent = {
+      blockerId,
+      blockedUserId,
+      blocked,
+    };
+    this.eventEmitter.emit(RoomEvents.USER_BLOCKS_CHANGED, event);
   }
 
   /**

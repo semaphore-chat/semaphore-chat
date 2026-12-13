@@ -19074,6 +19074,21 @@
           "userBId"
         ]
       },
+      "UserBlocksChangedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "blockedUserId": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blockedUserId",
+          "blocked"
+        ]
+      },
       "CommunityUpdatedPayloadDto": {
         "type": "object",
         "properties": {

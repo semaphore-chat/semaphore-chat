@@ -139,6 +139,8 @@ pub enum ServerEvent {
     UpdateMessage(types::UpdateMessagePayloadDto),
     /// `userBanned`
     UserBanned(types::UserBannedPayloadDto),
+    /// `userBlocksChanged`
+    UserBlocksChanged(types::UserBlocksChangedPayloadDto),
     /// `userKicked`
     UserKicked(types::UserKickedPayloadDto),
     /// `userOffline`
@@ -276,6 +278,7 @@ impl ServerEvent {
             "tokenExpiring" => decode_payload(name, payload, ServerEvent::TokenExpiring),
             "updateMessage" => decode_payload(name, payload, ServerEvent::UpdateMessage),
             "userBanned" => decode_payload(name, payload, ServerEvent::UserBanned),
+            "userBlocksChanged" => decode_payload(name, payload, ServerEvent::UserBlocksChanged),
             "userKicked" => decode_payload(name, payload, ServerEvent::UserKicked),
             "userOffline" => decode_payload(name, payload, ServerEvent::UserOffline),
             "userOnline" => decode_payload(name, payload, ServerEvent::UserOnline),

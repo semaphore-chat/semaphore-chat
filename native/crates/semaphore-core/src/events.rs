@@ -939,7 +939,10 @@ impl State {
             | ServerEvent::FriendRequestAccepted(_)
             | ServerEvent::FriendRequestCancelled(_)
             | ServerEvent::FriendRequestDeclined(_)
-            | ServerEvent::FriendRequestSent(_) => {
+            | ServerEvent::FriendRequestSent(_)
+            // This user blocked or unblocked someone, maybe on another device: the block list
+            // (with the friends) is read again, and with it an open DM's composer notice (#1259).
+            | ServerEvent::UserBlocksChanged(_) => {
                 self.invalidate(&keys::op(keys::FRIENDS));
             }
             // An instance role assignment: the next read of the instance roles (W6's screens, and
