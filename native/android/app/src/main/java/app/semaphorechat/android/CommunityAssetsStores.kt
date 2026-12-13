@@ -130,8 +130,9 @@ class CoreCommunityAssets(private val core: SemaphoreCoreInterface) : CommunityA
 }
 
 /**
- * Runs a change; when core refuses it, the refusal carries the server's own words from the view's
- * op ([AdminOp.error], set as the change ends), not the thrown error's "CODE (status): " form.
+ * Runs a change; a failure with the "CODE (status): " form carries the server's own words from the
+ * view's op ([AdminOp.error], set as the change ends) instead. A server refusal
+ * ([CoreException.Refused]) already has them and passes through as it is.
  */
 private suspend fun refused(op: () -> AdminOp, kind: AdminActionKind, change: suspend () -> Unit) {
     try {
@@ -141,10 +142,6 @@ private suspend fun refused(op: () -> AdminOp, kind: AdminActionKind, change: su
         throw CoreException.Failed(errorText(shown.code, shown.message))
     }
 }
-
-/** A failed call's line: core's (the server's words), else [fallback]. */
-private fun failureText(failure: CoreException, fallback: String): String =
-    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
 
 /** Reads a picked file under [limit]: its bytes, or why not ([tooLarge] for a file past it). */
 private sealed interface Read {
