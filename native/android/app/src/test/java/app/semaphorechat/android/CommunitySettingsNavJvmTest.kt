@@ -10,12 +10,19 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Route
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
 import uniffi.semaphore.CommunityRow
@@ -46,9 +53,9 @@ class CommunitySettingsNavJvmTest {
         override fun set(server: String, communityId: String) = Unit
     }
 
-    private inner class Harness {
+    private inner class Harness(dispatcher: CoroutineDispatcher = Dispatchers.Default) {
         val pipe = EventPipe()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
         val rows = AtomicReference(listOf(row("c-lumen"), row("c-trail")))
         val listState = AtomicReference<LoadState>(LoadState.Ready)
         val session = AtomicReference<SessionState>(SessionState.SignedOut)
@@ -71,14 +78,19 @@ class CommunitySettingsNavJvmTest {
             }
         }
 
-        /** Lumen's settings, at its Invites page, over its home. */
-        fun inLumensInvites() {
+        /** Signed in, at Lumen's home (the Lounge's pick). */
+        fun inLumen() {
             // Signed in only now, after AppModel's init has put up its first screen (Connect: no
             // server was saved): its reset can't land after the Lounge's.
             session.set(SessionState.SignedIn(UserView("u-me", "me", null, null)))
             pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
             until("the Lounge's pick") { navigator.top == Route.Community("c-lumen") }
             model.openCommunity("c-lumen")
+        }
+
+        /** Lumen's settings, at its Invites page, over its home. */
+        fun inLumensInvites() {
+            inLumen()
             navigator.openCommunitySettings("c-lumen")
             navigator.openCommunitySection("c-lumen", CommunitySection.Invites)
             assertEquals(Route.CommunitySettings("c-lumen", CommunitySection.Invites), navigator.top)
@@ -95,14 +107,17 @@ class CommunitySettingsNavJvmTest {
         }
     }
 
-    private fun withHarness(block: Harness.() -> Unit) {
-        val run = Harness()
+    private fun withHarness(dispatcher: CoroutineDispatcher = Dispatchers.Default, block: Harness.() -> Unit) {
+        val run = Harness(dispatcher)
         try {
             run.block()
         } finally {
             run.close()
         }
     }
+
+    /** Runs [block] on [thread], AppModel's only one, after all it was given before; returns what [block] does. */
+    private fun <T> on(thread: ExecutorService, block: () -> T): T = thread.submit(Callable { block() }).get(15, TimeUnit.SECONDS)
 
     @Test
     fun theListLosingTheCommunityFirstLeavesItsSettingsForTheNextCommunity() = withHarness {
@@ -165,6 +180,34 @@ class CommunitySettingsNavJvmTest {
         // The settings close: the form goes, and the next visit starts afresh.
         navigator.closeCommunitySettings("c-lumen")
         until("a fresh form") { model.store.communityOverview("c-lumen") !== form }
+    }
+
+    // The settings opened and closed again before the pruning collector ran once: the stack is the
+    // very list it last saw, a value navigator.stack doesn't send again. The form must still go
+    // (it stayed, and the next visit got the closed settings' draft; on CI, now and then, the
+    // test above timed out on it).
+    @Test
+    fun settingsOpenedAndClosedBetweenTwoPrunesStillDropTheForm() {
+        val thread = Executors.newSingleThreadExecutor()
+        val dispatcher = thread.asCoroutineDispatcher()
+        try {
+            withHarness(dispatcher) {
+                inLumen()
+                // Everything given to AppModel's thread so far has run: pruning has seen Lumen's home.
+                on(thread) {}
+                val form = on(thread) {
+                    navigator.openCommunitySettings("c-lumen")
+                    navigator.openCommunitySection("c-lumen", CommunitySection.Invites)
+                    model.store.communityOverview("c-lumen").also { navigator.closeCommunitySettings("c-lumen") }
+                }
+                assertEquals(listOf(Route.Community("c-lumen")), navigator.stack.value)
+                // Pruning's turn for those changes, if it got one, has run.
+                on(thread) {}
+                assertNotSame(form, on(thread) { model.store.communityOverview("c-lumen") })
+            }
+        } finally {
+            dispatcher.close()
+        }
     }
 
     private companion object {

@@ -59,9 +59,10 @@ object ChannelSettingsTags {
     fun type(type: ChannelType) = "channel-type-${type.name}"
     const val MEMBERS = "channel-members"
     const val WEBHOOKS = "channel-webhooks"
+    const val PERMISSIONS = "channel-permissions"
 }
 
-/** A channel's other pages, where the user may open them: its Members (private) and Webhooks (text). */
+/** A channel's other pages, where the user may open them: its Permissions, Members (private) and Webhooks (text). */
 @Composable
 private fun ChannelPageRows(
     members: Boolean,
@@ -69,7 +70,19 @@ private fun ChannelPageRows(
     onMembers: () -> Unit,
     onWebhooks: () -> Unit,
     described: Boolean = false,
+    permissions: Boolean = false,
+    onPermissions: () -> Unit = {},
 ) {
+    if (permissions) {
+        ListRow(
+            ChannelPermissionsText.TITLE,
+            secondary = if (described) ChannelPermissionsText.ROW else null,
+            leading = { Icon(Icons.Shield, size = IconSize.Md) },
+            chevron = true,
+            onClick = onPermissions,
+            modifier = Modifier.testTag(ChannelSettingsTags.PERMISSIONS),
+        )
+    }
     if (members) {
         ListRow(
             ChannelText.MEMBERS,
@@ -290,6 +303,11 @@ private fun ChannelRowSheet(channel: ChannelAdminItem?, all: List<ChannelAdminIt
                 actions.onOpen(null)
                 actions.onWebhooks(channel.id)
             },
+            permissions = canManagePermissions(channel),
+            onPermissions = {
+                actions.onOpen(null)
+                actions.onPermissions(channel.id)
+            },
         )
         if (canDeleteChannel(channel, model.rights)) {
             Button(
@@ -408,9 +426,17 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
         enabled = editable && form.canChangePrivate,
         modifier = Modifier.testTag(ChannelSettingsTags.EDIT_PRIVATE),
     )
-    if (form.canMembers || form.canWebhooks) {
+    if (form.canMembers || form.canWebhooks || form.canPermissions) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-            ChannelPageRows(form.canMembers, form.canWebhooks, actions.onMembers, actions.onWebhooks, described = true)
+            ChannelPageRows(
+                form.canMembers,
+                form.canWebhooks,
+                actions.onMembers,
+                actions.onWebhooks,
+                described = true,
+                permissions = form.canPermissions,
+                onPermissions = actions.onPermissions,
+            )
         }
     }
     if (form.canDelete) {

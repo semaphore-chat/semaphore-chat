@@ -21,6 +21,8 @@ import app.semaphorechat.android.screens.ChannelEditScreen
 import app.semaphorechat.android.screens.ChannelMembersActions
 import app.semaphorechat.android.screens.ChannelMembersScreen
 import app.semaphorechat.android.screens.ChannelPage
+import app.semaphorechat.android.screens.ChannelPermissionsActions
+import app.semaphorechat.android.screens.ChannelPermissionsScreen
 import app.semaphorechat.android.screens.ChannelRights
 import app.semaphorechat.android.screens.ChannelType
 import app.semaphorechat.android.screens.ChannelsPageActions
@@ -81,6 +83,7 @@ internal fun ChannelsHost(model: AppModel, communityId: String, onRetry: () -> U
             onEdit = { model.navigator.openChannelSettings(communityId, it) },
             onMembers = { model.navigator.openChannelSettings(communityId, it, ChannelPage.Members) },
             onWebhooks = { model.navigator.openChannelSettings(communityId, it, ChannelPage.Webhooks) },
+            onPermissions = { model.navigator.openChannelSettings(communityId, it, ChannelPage.Permissions) },
             onAskDelete = store::askDelete,
             onConfirmDelete = store::confirmDelete,
             onCancelDelete = store::cancelDelete,
@@ -91,12 +94,13 @@ internal fun ChannelsHost(model: AppModel, communityId: String, onRetry: () -> U
     CreateChannelSheetHost(model, store)
 }
 
-/** Route.ChannelSettings: Edit channel, or the channel's Members or Webhooks. */
+/** Route.ChannelSettings: Edit channel, or the channel's Members, Webhooks or Permissions. */
 @Composable
 fun ChannelSettingsHost(model: AppModel, route: Route.ChannelSettings) = when (route.page) {
     ChannelPage.Edit -> ChannelEditHost(model, route)
     ChannelPage.Members -> ChannelMembersHost(model, route)
     ChannelPage.Webhooks -> WebhooksHost(model, route)
+    ChannelPage.Permissions -> ChannelPermissionsHost(model, route)
 }
 
 /**
@@ -133,6 +137,7 @@ private fun ChannelEditHost(model: AppModel, route: Route.ChannelSettings) {
             onRetry = model.store::retry,
             onMembers = { model.navigator.openChannelSettings(route.communityId, id, ChannelPage.Members) },
             onWebhooks = { model.navigator.openChannelSettings(route.communityId, id, ChannelPage.Webhooks) },
+            onPermissions = { model.navigator.openChannelSettings(route.communityId, id, ChannelPage.Permissions) },
         )
     }
     ChannelEditScreen(state.editForm(id), actions, onBack = { model.back() })
@@ -193,6 +198,29 @@ private fun ChannelMembersHost(model: AppModel, route: Route.ChannelSettings) {
         )
     }
     ChannelMembersScreen(state.page(channel), actions, onBack = { model.back() })
+}
+
+/**
+ * A channel's Permissions. It closes when the channel goes or core says the user lost its
+ * MANAGE_CHANNEL_PERMISSIONS (not while core hasn't read the channel's rights yet).
+ */
+@Composable
+private fun ChannelPermissionsHost(model: AppModel, route: Route.ChannelSettings) {
+    val channel = channelFor(model, route, { channel, _ -> channel.managePermissions != false }) { true }
+    val store = remember(route.channelId) { model.store.permissionsPage(route.communityId, route.channelId) }
+    val state by store.model.collectOnMain()
+    val actions = remember(store) {
+        ChannelPermissionsActions(
+            onChoose = store::pick,
+            onPoster = store::poster,
+            onAttach = store::setAttach,
+            onReset = store::reset,
+            onSave = store::save,
+            onFlag = store::flag,
+            onRetry = model.store::retry,
+        )
+    }
+    ChannelPermissionsScreen(state.page(channel), actions, onBack = { model.back() })
 }
 
 /** A text channel's Webhooks; a new one's URL stays in [WebhooksStore], in memory only. */
