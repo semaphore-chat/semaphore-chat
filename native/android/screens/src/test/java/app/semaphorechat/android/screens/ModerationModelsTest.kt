@@ -134,6 +134,10 @@ class ModerationModelsTest {
     fun theGroupWaitsForCoreAndSaysUntilWhenTheyAreTimedOut() {
         val format = ChatFormat.fixed(now)
         assertNull(memberModeration(Load.Loading, format).rows)
+        assertNull(memberModeration(Load.Loading, format).failed)
+        val failed = memberModeration(Load.Failed("Network down"), format)
+        assertNull(failed.rows)
+        assertEquals("Network down", failed.failed)
         assertNull(memberModeration(null, format).rows)
         val later = memberModeration(Load.Ready(all.copy(timedOutUntilMs = now + 60 * 60_000)), format)
         assertEquals(ModerationText.timedOut(format.time(now + 60 * 60_000)), later.timedOut)

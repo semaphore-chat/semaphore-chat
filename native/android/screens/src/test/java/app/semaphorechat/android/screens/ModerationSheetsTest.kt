@@ -116,6 +116,27 @@ class ModerationSheetsTest {
     }
 
     @Test
+    fun aFailedCheckShowsWhyAndTriesAgainInsteadOfASkeletonForever() {
+        var retries = 0
+        themed {
+            MemberActionsSheet(
+                open = true,
+                name = "Bo",
+                model = MemberModerationModel(rows = null, failed = "Network down"),
+                onProfile = {},
+                onAction = {},
+                onClose = {},
+                onRetry = { retries++ },
+            )
+        }
+        rule.onNodeWithText(ModerationText.CHECK_FAILED).assertExists()
+        rule.onNodeWithText("Network down").assertExists()
+        rule.onNodeWithText(ModerationText.VIEW_PROFILE).assertExists()
+        rule.onNodeWithText(ModerationText.TRY_AGAIN).performClick()
+        assertEquals(1, retries)
+    }
+
+    @Test
     fun theBanDialogSwitchesToTemporaryAndPicksALength() {
         val calls = mutableListOf<String>()
         themed {

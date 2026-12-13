@@ -73,6 +73,7 @@ fun MemberActionsHost(model: AppModel, communityId: String, format: ChatFormat, 
         },
         onAction = { action -> store.open(dialogFor(action), open.key, open.name) },
         onClose = store::closeMenu,
+        onRetry = model.store::retry,
     )
 }
 

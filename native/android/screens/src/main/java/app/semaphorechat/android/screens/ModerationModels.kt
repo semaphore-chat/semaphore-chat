@@ -200,6 +200,8 @@ object ModerationText {
     const val SELF = "You can't moderate yourself"
     const val MISSING = "You don't have permission"
     const val CHECKING = "Checking what you can do"
+    const val CHECK_FAILED = "Couldn't check what you can do"
+    const val TRY_AGAIN = "Try again"
     const val REASON = "Reason (optional)"
     const val REASON_PLACEHOLDER = "Shown in the moderation log"
     const val REASON_TOO_LONG = "Keep the reason to $REASON_MAX characters"
@@ -272,10 +274,13 @@ data class MemberModerationModel(
     val rows: List<ModerationRow>?,
     /** "Timed out until 8:19 PM", while they are. */
     val timedOut: String? = null,
+    /** Core couldn't check what the user may do: why, to show with Try again (rows are null). */
+    val failed: String? = null,
 )
 
 /** The group's model from core's [target] (null: not known yet), with times through [format]. */
 fun memberModeration(target: Load<ModerationTarget>?, format: ChatFormat): MemberModerationModel {
+    if (target is Load.Failed) return MemberModerationModel(rows = null, failed = target.message)
     val ready = (target as? Load.Ready)?.value ?: return MemberModerationModel(rows = null)
     return MemberModerationModel(moderationRows(ready), ready.timedOutUntilMs?.let { ModerationText.timedOut(format.moment(it)) })
 }

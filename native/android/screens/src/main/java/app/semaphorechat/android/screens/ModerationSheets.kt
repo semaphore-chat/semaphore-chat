@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
@@ -95,7 +96,8 @@ fun ColumnScope.ProfileModeration(model: MemberModerationModel, onAction: (ModAc
 /**
  * A member's actions from a long press on their row in the members sheet (the desktop's
  * moderation menu, as a phone sheet): View profile, then the moderation rows. While core checks
- * what the user may do, a skeleton row stands in for them.
+ * what the user may do, a skeleton row stands in for them; if that check failed, the error with
+ * Try again ([onRetry]).
  */
 @Composable
 fun MemberActionsSheet(
@@ -105,11 +107,19 @@ fun MemberActionsSheet(
     onProfile: () -> Unit,
     onAction: (ModAction) -> Unit,
     onClose: () -> Unit,
+    onRetry: () -> Unit = {},
 ) {
     Sheet(open = open, onClose = onClose, title = name) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ListRow(ModerationText.VIEW_PROFILE, leading = { Icon(Icons.User, size = IconSize.Md) }, onClick = onProfile)
-            if (model.rows == null) {
+            if (model.failed != null) {
+                Alert(
+                    AlertSeverity.Danger,
+                    title = ModerationText.CHECK_FAILED,
+                    message = model.failed,
+                    action = AlertAction(ModerationText.TRY_AGAIN, onRetry),
+                )
+            } else if (model.rows == null) {
                 Skeleton(SkeletonShape.TextLines(2), Modifier.fillMaxWidth())
             } else {
                 ModerationRows(model, onAction)

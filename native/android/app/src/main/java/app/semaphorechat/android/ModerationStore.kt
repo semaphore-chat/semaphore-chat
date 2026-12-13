@@ -17,6 +17,7 @@ import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.reasonError
 import app.semaphorechat.android.screens.reasonForSend
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -103,6 +104,15 @@ data class MemberMenu(val key: TargetKey, val name: String)
 data class OpenModerationDialog(val key: TargetKey, val model: ModerationDialogModel)
 
 /**
+ * The waits before asking again about a timeout whose end has passed while the server still
+ * reports it (a device clock ahead of the server's): 30 s, 2 min, 5 min, then no more.
+ */
+val TIMEOUT_RECHECK_MS = listOf(30_000L, 120_000L, 300_000L)
+
+/** A watched member's timeout timer: the end it waits for, re-asks used up, and its job. */
+private class Timer(val until: Long, val tries: Int, val job: Job?)
+
+/**
  * Moderating members (#1190): what this user may do to each member shown (their profile, their
  * long-press sheet), read now and on core's bursts that name them; the long-press sheet; and the
  * one moderation dialog with its draft. It lives in [CoreStore], so a rotation keeps a half-typed
@@ -110,11 +120,13 @@ data class OpenModerationDialog(val key: TargetKey, val model: ModerationDialogM
  *
  * While a member is watched and timed out, a timer waits for the timeout's end and then asks core
  * to read it again ([ModerationBackend.timeoutElapsed]); unwatching (the sheet closing) cancels it.
+ * If the server still reports the same end after that (this device's clock runs ahead of the
+ * server's), it asks again after [TIMEOUT_RECHECK_MS]'s waits, then gives up: never a loop.
  */
 class ModerationStore(private val backend: ModerationBackend, private val scope: CoroutineScope) {
     private val lock = Any()
     private val watchers = HashMap<TargetKey, Int>()
-    private val timers = HashMap<TargetKey, Pair<Long, Job>>()
+    private val timers = HashMap<TargetKey, Timer>()
 
     private val targetState = MutableStateFlow<Map<TargetKey, Load<ModerationTarget>>>(emptyMap())
     private val menuState = MutableStateFlow<MemberMenu?>(null)
@@ -143,7 +155,7 @@ class ModerationStore(private val backend: ModerationBackend, private val scope:
                 return
             }
             watchers -= key
-            timers.remove(key)?.second?.cancel()
+            timers.remove(key)?.job?.cancel()
         }
         targetState.update { it - key }
     }
@@ -173,27 +185,53 @@ class ModerationStore(private val backend: ModerationBackend, private val scope:
         }
     }
 
-    /** The timer for [key]'s timeout ending at [until] (null: none). Under [lock]. */
+    /**
+     * The timer for [key]'s timeout ending at [until] (null: none). Under [lock].
+     *
+     * A new end is waited for by this device's clock. The same end read again once its timer has
+     * fired means the server still says they are timed out: asked again after the next of
+     * [TIMEOUT_RECHECK_MS], and no more once those are used up. An end this clock has already
+     * passed when first read starts on those waits too, rather than asking at once.
+     */
     private fun schedule(key: TargetKey, until: Long?) {
         val running = timers[key]
-        if (running?.first == until) return
-        running?.second?.cancel()
-        timers -= key
-        // Already over by this device's clock while the server still says otherwise (a clock that
-        // is off): asking again would only hear the same, over and over. No timer then.
-        if (until == null || until <= backend.now()) return
-        val job = scope.launch {
-            delay(until - backend.now())
-            synchronized(lock) { if (timers[key]?.first == until) timers -= key }
+        if (until == null) {
+            running?.job?.cancel()
+            timers -= key
+            return
+        }
+        // Its timer still waiting for this end.
+        if (running?.until == until && running.job != null) return
+        running?.job?.cancel()
+        val fresh = running?.until != until
+        val now = backend.now()
+        val (wait, tries) = when {
+            fresh && until > now -> (until - now) to 0
+            else -> {
+                val tries = if (fresh) 0 else running!!.tries
+                if (tries >= TIMEOUT_RECHECK_MS.size) {
+                    timers[key] = Timer(until, tries, job = null)
+                    return
+                }
+                TIMEOUT_RECHECK_MS[tries] to tries + 1
+            }
+        }
+        lateinit var timer: Timer
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            delay(wait)
+            // Fired: the next read of this end (core's, from the ask below) may set the next wait.
+            synchronized(lock) { if (timers[key] === timer) timers[key] = Timer(until, tries, job = null) }
             backend.timeoutElapsed(key.communityId)
         }
-        timers[key] = until to job
+        timer = Timer(until, tries, job)
+        timers[key] = timer
+        job.start()
     }
 
     private fun reset() {
         synchronized(lock) {
             watchers.clear()
-            timers.values.forEach { it.second.cancel() }
+            timers.values.forEach { it.job?.cancel() }
             timers.clear()
         }
         targetState.value = emptyMap()

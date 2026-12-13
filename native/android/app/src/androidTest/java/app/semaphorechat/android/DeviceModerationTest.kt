@@ -50,12 +50,14 @@ import org.junit.runner.RunWith
 
 /**
  * Moderation on the emulator (#1190), through the real activity and screens, the FFI and the fake
- * server's moderation routes, in Couch Co-op. `me` is only a Member there, so the test first makes
- * them a Moderator (the fake's `act_as` control) and puts them back at the end:
- * - a long press on zara's row in the members sheet: Timeout, then (re-read from the server)
- *   Remove timeout;
+ * server's moderation routes, in Couch Co-op. The scenario's `me` owns the instance, and an owner
+ * passes every permission check, so the test signs in as pri instead: an ordinary user, made a
+ * Moderator (KICK_USER and TIMEOUT_USER, not BAN_USER) with the fake's `act_as` control, and put
+ * back at the end:
+ * - a long press on zara's row in the members sheet: Kick and Timeout, no Ban (a Moderator can't);
+ *   Timeout, then (re-read from the server) Remove timeout;
  * - Samira, the community's admin, outranks a Moderator: her actions show, off, with why;
- * - zara's profile: Ban with a reason, and the profile closes once she is gone.
+ * - zara's profile: Kick with a reason, and the profile closes once she is gone.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -120,8 +122,8 @@ class DeviceModerationTest {
         }
     }
 
-    private fun actAs(server: String, community: String, role: String) =
-        control(server, "act_as", """{"communityId":"$community","roleIds":["${entity(role)}"]}""")
+    private fun actAs(server: String, community: String, user: String, role: String) =
+        control(server, "act_as", """{"communityId":"$community","userId":"$user","roleIds":["${entity(role)}"]}""")
 
     private fun closeAndAwaitDetach(scenario: ActivityScenario<MainActivity>) {
         val detached = CountDownLatch(1)
@@ -174,20 +176,31 @@ class DeviceModerationTest {
         compose.onNode(member(name)).whenStill(compose).performTouchInput { longClick() }
     }
 
+    /** No row for [action] anywhere on screen (merged or not). */
+    private fun noRow(action: ModAction) {
+        assertTrue(compose.onAllNodes(hasTestTag(ModerationText.rowTag(action)), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
     @Test
-    fun aModeratorTimesOutLiftsItAndBansFromTheMembersAndTheProfile() {
+    fun aModeratorTimesOutAndLiftsItFromTheMembersAndKicksFromTheProfile() {
         val server = argument("server")
         val community = argument("community")
-        actAs(server, community, "role-moderator-c-couch")
+        val pri = argument("author")
+        actAs(server, community, pri, "role-moderator-c-couch")
+        control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
         runBlocking { SemaphoreHost.shutdownForTest() }
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
-            DeviceSignIn.signIn(compose, server)
+            DeviceSignIn.signIn(compose, server, user = "pri")
             openMembers()
 
-            // zara's long press: Timeout, at its default length, with no reason.
+            // zara's long press: Kick and Timeout, and no Ban, which a Moderator lacks.
             longPress("zara")
+            waitFor(row(ModAction.Kick))
+            waitFor(row(ModAction.Timeout))
+            noRow(ModAction.Ban)
+            // Timeout, at its default length, with no reason.
             tap(row(ModAction.Timeout))
             waitFor(dialog)
             tap(confirm(ModerationDialogKind.Timeout))
@@ -202,31 +215,34 @@ class DeviceModerationTest {
 
             // Samira runs the community: a Moderator can't touch her, and is told why.
             longPress("Samira")
-            waitFor(row(ModAction.Ban))
-            compose.onNode(row(ModAction.Ban)).assertIsNotEnabled()
+            waitFor(row(ModAction.Kick))
+            compose.onNode(row(ModAction.Kick)).assertIsNotEnabled()
+            compose.onNode(row(ModAction.Timeout)).assertIsNotEnabled()
+            noRow(ModAction.Ban)
             waitFor(hasText(ModerationText.RANK))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitUnmerged(list)
 
-            // zara's profile: Ban, with a reason; she's gone, and so is her profile.
+            // zara's profile: Kick, with a reason; she's gone, and so is her profile.
             compose.onNode(list, useUnmergedTree = true).performScrollToNode(hasText("zara"))
             tap(member("zara"))
             waitFor(hasTestTag(ProfileText.SHEET_TAG))
             // The group is at the profile's foot, below the fold on a phone: a tap aimed there
             // would land on the scrim and close the sheet.
-            waitFor(row(ModAction.Ban))
-            compose.onNode(row(ModAction.Ban)).performScrollTo()
-            tap(row(ModAction.Ban))
+            waitFor(row(ModAction.Kick))
+            compose.onNode(row(ModAction.Kick)).performScrollTo()
+            noRow(ModAction.Ban)
+            tap(row(ModAction.Kick))
             waitFor(dialog)
             val reason = hasSetTextAction() and hasAnyAncestor(hasTestTag(ModerationText.REASON_TAG))
             waitUnmerged(reason)
             compose.onNode(reason, useUnmergedTree = true).performTextReplacement("device test")
-            tap(confirm(ModerationDialogKind.Ban))
+            tap(confirm(ModerationDialogKind.Kick))
             gone(dialog)
             gone(hasTestTag(ProfileText.SHEET_TAG))
         } finally {
-            // The rest of the run expects `me` as the scenario has them.
-            actAs(server, community, "role-member-c-couch")
+            // The rest of the run expects pri as the scenario has her.
+            actAs(server, community, pri, "role-member-c-couch")
             closeAndAwaitDetach(scenario)
         }
     }

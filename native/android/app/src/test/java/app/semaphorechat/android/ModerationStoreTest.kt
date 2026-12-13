@@ -53,8 +53,12 @@ class ModerationStoreTest {
         override suspend fun removeTimeout(communityId: String, userId: String, reason: String?) = call("untimeout $userId $reason")
         override fun timeoutPresets() = listOf(60, 300, 600, 3_600)
         override fun banPresets() = listOf(3_600, 86_400, 604_800)
+        /** What core does after [timeoutElapsed]: reads again, and the store hears of it. */
+        var onElapsed: () -> Unit = {}
+
         override fun timeoutElapsed(communityId: String) {
             elapsed += communityId to now()
+            onElapsed()
         }
         override fun now() = start + scope.testScheduler.currentTime
     }
@@ -139,15 +143,58 @@ class ModerationStoreTest {
     }
 
     @Test
-    fun anEndThisClockHasPassedSetsNoTimerSoNothingLoops() = runTest {
+    fun anEndThisClockHasPassedIsAskedAboutAFewTimesThenNoMore() = runTest {
         val core = Fake(this, start)
         core.target = Load.Ready(ModerationTarget(timedOutUntilMs = start - 5))
         val store = ModerationStore(core, backgroundScope)
+        core.onElapsed = { store.refresh(setOf(ViewKey.ModerationTarget("c1", "u-bo")), requested = false, signedIn = true) }
         store.watch(bo)
-        store.refresh(setOf(ViewKey.ModerationTarget("c1", "u-bo")), requested = false, signedIn = true)
-        advanceTimeBy(60_000)
         runCurrent()
-        assertTrue(core.elapsed.isEmpty())
+        assertTrue("not at once", core.elapsed.isEmpty())
+        advanceTimeBy(60 * 60_000)
+        runCurrent()
+        assertEquals(listOf(30_000L, 150_000L, 450_000L).map { "c1" to start + it }, core.elapsed)
+    }
+
+    @Test
+    fun aClockAheadOfTheServersAsksAgainAfterTheEndThenStops() = runTest {
+        val core = Fake(this, start)
+        val end = start + 10 * 60_000
+        // The server still reports the same end after this device's clock passes it.
+        core.target = Load.Ready(ModerationTarget(canRemoveTimeout = true, timedOutUntilMs = end))
+        val store = ModerationStore(core, backgroundScope)
+        core.onElapsed = { store.refresh(setOf(ViewKey.ModerationTarget("c1", "u-bo")), requested = false, signedIn = true) }
+        store.watch(bo)
+        // An unrelated burst while waiting doesn't move or add a timer.
+        store.refresh(emptySet(), requested = true, signedIn = true)
+        advanceTimeBy(10 * 60_000 + 30_000 + 1)
+        runCurrent()
+        assertEquals(listOf("c1" to end, "c1" to end + 30_000), core.elapsed)
+        // The server catches up: no timeout, no more asks.
+        core.target = Load.Ready(ModerationTarget(canTimeout = true))
+        advanceTimeBy(60 * 60_000)
+        runCurrent()
+        assertEquals(listOf("c1" to end, "c1" to end + 30_000, "c1" to end + 150_000), core.elapsed)
+        assertTrue(store.targets.value[bo].let { it is Load.Ready && it.value.timedOutUntilMs == null })
+    }
+
+    @Test
+    fun aServerThatNeverCatchesUpIsAskedThreeTimesAfterTheEnd() = runTest {
+        val core = Fake(this, start)
+        val end = start + 60_000
+        core.target = Load.Ready(ModerationTarget(timedOutUntilMs = end))
+        val store = ModerationStore(core, backgroundScope)
+        core.onElapsed = { store.refresh(setOf(ViewKey.ModerationTarget("c1", "u-bo")), requested = false, signedIn = true) }
+        store.watch(bo)
+        advanceTimeBy(24 * 60 * 60_000L)
+        runCurrent()
+        assertEquals(listOf(0L, 30_000L, 150_000L, 450_000L).map { "c1" to end + it }, core.elapsed)
+        // A new end from the server starts over.
+        core.target = Load.Ready(ModerationTarget(timedOutUntilMs = core.now() + 60_000))
+        store.refresh(setOf(ViewKey.ModerationTarget("c1", "u-bo")), requested = false, signedIn = true)
+        advanceTimeBy(60_001)
+        runCurrent()
+        assertEquals(5, core.elapsed.size)
     }
 
     @Test

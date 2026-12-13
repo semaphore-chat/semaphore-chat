@@ -126,6 +126,9 @@ val MODERATION_STORIES: List<Story> = listOf(
     // The long press on a member row.
     Story("moderation-member-sheet") { Menu(group(ALL)) },
     Story("moderation-member-sheet-checking") { Menu(MemberModerationModel(null)) },
+    Story("moderation-member-sheet-failed") {
+        Menu(memberModeration(Load.Failed("Couldn't reach the server. Check your connection."), FORMAT))
+    },
     Story("moderation-member-sheet-outranked") {
         Menu(MemberModerationModel(listOf(ModerationRow(ModAction.Kick, Blocked.Rank), ModerationRow(ModAction.Timeout, Blocked.Rank), ModerationRow(ModAction.Ban, Blocked.Rank))))
     },
