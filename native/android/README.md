@@ -417,12 +417,13 @@ range`, #1044, #1262). Loaded emulators hit it often. Without prewarm, the threa
 `StartRecording`, after `InitRecording` has finished. The only cost is a little mic start-up time
 at publish: frames recorded before `InitRecording` were thrown away anyway. `LiveKitAudioOptionsTest`
 checks that prewarm stays off. `DeviceAudioInitRaceTest` is a stress loop for the race. On a
-4-core local emulator it did not crash in 60 rounds with prewarm on, so it proves nothing there,
-and the default run skips it:
+4-core local emulator it did not crash in 60 rounds with prewarm on, so it proves nothing there.
+It is a `@StressTest`, which `android-device-test.sh` leaves out of its default run (a skipped test
+fails that run). Run it by naming it, or add `stress=true` to `ANDROID_TEST_ARGS` for a full run
+with it:
 
 ```
-ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest \
-  ANDROID_TEST_ARGS="audioInitRace=true" native/scripts/android-device-test.sh
+ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest native/scripts/android-device-test.sh
 ```
 
 ## Screen share

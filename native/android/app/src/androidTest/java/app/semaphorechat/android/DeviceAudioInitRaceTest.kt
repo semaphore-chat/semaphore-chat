@@ -42,16 +42,16 @@ import org.junit.runner.RunWith
  * crashed"), which fails the run.
  *
  * It is a stress loop, not a reproduction: with prewarm on, 60 rounds on a 4-core local emulator
- * never crashed (CI's loaded runners hit the race in the voice tests). So the default run skips
- * it; run it with `audioInitRace=true`:
+ * never crashed (CI's loaded runners hit the race in the voice tests). So it is a [StressTest],
+ * left out of the default run; run it by naming it:
  *
  * ```
- * ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest \
- *   ANDROID_TEST_ARGS="audioInitRace=true" native/scripts/android-device-test.sh
+ * ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest native/scripts/android-device-test.sh
  * ```
  *
- * `audioInitRaceRuns=<n>` changes the number of rounds.
+ * `ANDROID_TEST_ARGS="audioInitRaceRuns=<n>"` changes the number of rounds.
  */
+@StressTest
 @RunWith(AndroidJUnit4::class)
 class DeviceAudioInitRaceTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -65,7 +65,6 @@ class DeviceAudioInitRaceTest {
 
     @Test
     fun aNewRoomsFirstMicSurvivesAStarvedWorkerThread() {
-        assumeTrue("a stress loop: run with ANDROID_TEST_ARGS=\"audioInitRace=true\"", arguments.getString("audioInitRace") == "true")
         val url = arguments.getString("livekitUrl").orEmpty()
         val key = arguments.getString("livekitKey").orEmpty()
         val secret = arguments.getString("livekitSecret").orEmpty()
