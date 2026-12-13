@@ -100,6 +100,10 @@ class DeviceModerationTest {
 
     private fun gone(matcher: SemanticsMatcher) = DeviceUi.waitUntilDoesNotExist(compose, matcher, DeviceSignIn.timeoutMs)
 
+    /** A Community settings section, scrolled to first: the list runs past the fold on a phone. */
+    private fun openSection(section: CommunitySection) =
+        DeviceUi.tapListRow(compose, hasTestTag(CommunitySettingsTags.section(section)), DeviceSignIn.timeoutMs)
+
     private fun tap(matcher: SemanticsMatcher) {
         waitFor(matcher)
         compose.onNode(matcher).whenStill(compose).performClick()
@@ -277,7 +281,7 @@ class DeviceModerationTest {
             tap(hasContentDescription(LoungeText.menuLabel(DeviceSignIn.FIRST_COMMUNITY)))
             waitFor(hasTestTag(CommunitySettingsTags.MENU_READY))
             tap(hasTestTag(CommunitySettingsTags.MENU_SETTINGS))
-            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Moderation)))
+            openSection(CommunitySection.Moderation)
 
             // Bans, the first tab: noah, with the reason, and Unban.
             val banned = hasTestTag(ModerationSettingsText.banTag(noah))

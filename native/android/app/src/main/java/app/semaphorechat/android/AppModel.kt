@@ -241,6 +241,8 @@ class AppModel(
                 store.keepMembersPages { navigator.stack.value }
                 // Settings > Moderation lives while its page is on the stack.
                 store.keepModerationSettings { navigator.stack.value }
+                // Settings > Custom emoji and Soundboard while their pages are (a preview stops with its page).
+                store.keepAssetPages { navigator.stack.value }
             }
         }
         // The call's soundboard lives while the call is in its community.

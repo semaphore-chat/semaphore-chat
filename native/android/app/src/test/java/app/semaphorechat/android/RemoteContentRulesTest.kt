@@ -140,6 +140,15 @@ class RemoteContentRulesTest {
                     .filter { it in text }
                     .forEach { found -> fail("SoundboardDecoder.kt must not use $found") }
             }
+            if (file.name == "SoundPreview.kt") {
+                // The soundboard preview and its length reader, fed from memory only: the bytes core
+                // fetched (or the picked clip's), through its own BytesDataSource.
+                assertEquals(2, Regex("setDataSource").findAll(text).count())
+                text = text.replace("made.setDataSource(BytesDataSource(bytes))", "").replace("retriever.setDataSource(BytesDataSource(bytes))", "")
+                listOf("MediaPlayer.create", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("SoundPreview.kt must not use $found") }
+            }
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }
         assertEquals(emptyList<String>(), found)
