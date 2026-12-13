@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.chat.RemotePicture
 import app.semaphorechat.android.kit.chat.RemoteKind
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.LinkCard
+import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.chat.GifEmbed
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +62,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -95,6 +100,7 @@ import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
 import app.semaphorechat.android.kit.chat.ListSeparatorVariant
 import app.semaphorechat.android.kit.chat.UnreadBar
+import app.semaphorechat.android.kit.chat.SeenLine
 import androidx.compose.runtime.DisposableEffect
 import app.semaphorechat.android.kit.Tabs
 import app.semaphorechat.android.kit.TabItem
@@ -119,6 +125,9 @@ import app.semaphorechat.android.kit.chat.ReactionChip
 import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.AudioTile
 import app.semaphorechat.android.kit.chat.FileTile
 import app.semaphorechat.android.kit.chat.MediaTile
 import app.semaphorechat.android.kit.chat.UploadTile
@@ -152,11 +161,48 @@ object ChatText {
     const val UNREAD = "New"
     const val COULDNT_MARK_READ = "Couldn't mark the conversation as read. Try again."
 
+    /** How many names "Seen by" spells out before "+N" (desktop's `LINE_NAMES`). */
+    const val SEEN_NAMES = 2
+
+    /** "Seen by Ava, Ben": the first [SEEN_NAMES] readers. */
+    fun seenNames(seen: SeenByModel): String = "Seen by " + seen.readers.take(SEEN_NAMES).joinToString(", ") { it.name }
+
+    /** The readers past the names on the line, never fewer than core counted. */
+    private fun seenRest(seen: SeenByModel): Int = (seen.count - seen.readers.take(SEEN_NAMES).size).coerceAtLeast(0)
+
+    /** "+3" after the names, or null when they are everyone. */
+    fun seenMore(seen: SeenByModel): String? = seenRest(seen).takeIf { it > 0 }?.let { "+$it" }
+
+    /** What TalkBack reads: "Seen by Ava, Ben and 3 more". */
+    fun seenLabel(seen: SeenByModel): String {
+        val rest = seenRest(seen)
+        return if (rest > 0) "${seenNames(seen)} and $rest more" else seenNames(seen)
+    }
+
+    /** The sheet's title: "Seen by Ava" for one, else "Seen by 4". */
+    fun seenTitle(seen: SeenByModel): String =
+        if (seen.count == 1 && seen.readers.isNotEmpty()) "Seen by ${seen.readers[0].name}" else "Seen by ${seen.count}"
+
     /** The unread bar: "12 new messages since 3:42 PM", or without the time when it isn't loaded. */
     fun unreadSince(count: Int, since: String?): String {
         val messages = if (count == 1) "1 new message" else "$count new messages"
         return if (since == null) messages else "$messages since $since"
     }
+
+    /** What TalkBack says for several arriving messages: "3 new messages" (#1193). */
+    fun newMessages(count: Int) = "$count new messages"
+
+    /** What TalkBack says for one: "Ava: hello", or just the words when nobody is named. */
+    fun newMessage(author: String, preview: String) = if (author.isEmpty()) preview else "$author: $preview"
+
+    /** The preview of a message whose only words are its files. */
+    const val SENT_ATTACHMENT = "Sent an attachment"
+
+    /** The preview of a message with nothing to read. */
+    const val NEW_MESSAGE = "New message"
+
+    /** The live region the announcements are read from, for the tests. */
+    const val ANNOUNCEMENT_TAG = "chat-announcement"
 }
 
 /** The line at the top of a conversation's history: a channel's, or a DM's. */
@@ -312,6 +358,10 @@ class ChatActions(
     val onGifRetry: () -> Unit = {},
     /** The GIF notice's Allow: pictures from other sites on (the Privacy setting). */
     val onGifAllow: () -> Unit = {},
+    /** An audio attachment's Play, Pause, Resume or replay, by its file id. */
+    val onAudioPlayPause: (String) -> Unit = {},
+    /** An audio attachment's seek bar moved, by its file id and the position in ms. */
+    val onAudioSeek: (String, Long) -> Unit = { _, _ -> },
 )
 
 /** The composer's GIF tab, when the server offers GIF search: the search's text, and what it shows (null until shown). */
@@ -372,6 +422,8 @@ fun ChatScreen(
     gifs: GifTab? = null,
     /** The panel opens on its GIF tab (a story's). */
     initialGifTab: Boolean = false,
+    /** The audio attachment playing (or loading, paused or failed), if any: its row shows this. */
+    audio: AudioPlayback = AudioPlayback(),
 ) {
     // The message whose actions are open, by its row key, and whether Delete's question shows.
     var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
@@ -405,6 +457,54 @@ fun ChatScreen(
             actions.onEditEnded()
         }
     }
+    // TalkBack's announcement of messages arriving while the reader is scrolled up (#1193):
+    // MessageAnnouncer decides, the polite live region in the root Box says it, and a timer is the
+    // desktop's two-second window. A landing (a page of history, a conversation opened again) is a
+    // reset: the batch it interrupts is dropped, and its timer says nothing.
+    val announcer = remember { MessageAnnouncer() }
+    var announcement by remember { mutableStateOf("") }
+    val announcementTimer = remember { mutableStateOf<Job?>(null) }
+    val lastLanding = remember { mutableStateOf(chat.landing) }
+    // Away as it was before this change: rows landing at the live edge move the list's anchor for
+    // a frame (the newest row slides in below), which must not read as the reader having scrolled up.
+    val lastAway = remember { mutableStateOf(false) }
+    val announceScope = rememberCoroutineScope()
+    // The Jump to latest control's signal: the list has moved off its newest row.
+    val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(chat.messages, away, chat.atLiveEdge, chat.face, chat.landing) {
+        if (chat.landing != lastLanding.value) {
+            lastLanding.value = chat.landing
+            announcer.reset()
+            announcementTimer.value?.cancel()
+            announcementTimer.value = null
+        }
+        val awayBefore = lastAway.value
+        lastAway.value = away
+        // A detached list is not away from the live edge but at it: its newer pages are history.
+        val windowStarted = announcer.observe(
+            chat.messages,
+            away = awayBefore && chat.atLiveEdge,
+            loading = chat.face != ChatFace.Ready,
+        )
+        if (windowStarted) {
+            val epoch = announcer.epoch()
+            announcementTimer.value = announceScope.launch(UiDispatcher) {
+                delay(ANNOUNCEMENT_WINDOW_MS)
+                announcementTimer.value = null
+                val said = announcer.flush(epoch) ?: return@launch
+                // A live region only says a change: clear it, then set the words a frame later.
+                announcement = ""
+                delay(ANNOUNCEMENT_SETTLE_MS)
+                announcement = said.text
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            announcementTimer.value?.cancel()
+            announcementTimer.value = null
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
@@ -434,7 +534,7 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it.key }
+                        ChatList(chatStartLine(header), chat, format, actions, listState, away, audio) { actionKey = it.key }
                     }
                 }
             }
@@ -463,6 +563,16 @@ fun ChatScreen(
             }
         }
     }
+    // What "3 new messages" or "Ava: hello" is read from: a polite live region with no look.
+    Box(
+        Modifier
+            .size(Tokens.Space.Xs)
+            .testTag(ChatText.ANNOUNCEMENT_TAG)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = announcement
+            },
+    )
     AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
     MessageActionsSheet(
         actionMessage,
@@ -893,12 +1003,20 @@ private fun ChatList(
     format: ChatFormat,
     actions: ChatActions,
     listState: LazyListState,
+    /** The reader scrolled off the newest row (the screen's, shared with the announcements). */
+    away: Boolean,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
     val unreadAfter = chat.unread?.afterKey
     val entries = remember(chat.messages, format, unreadAfter) { chatEntries(chat.messages, format, unreadAfter).asReversed() }
     val dividerIndex = remember(entries) { entries.indexOfFirst { it is ChatEntry.Unread } }
     val scope = rememberCoroutineScope()
+    // "Seen by"'s list of everyone, opened from its line; it closes when the line goes.
+    var seenOpen by rememberSaveable { mutableStateOf(false) }
+    val showSeen = { seenOpen = true }
+    val seenGone = chat.seen == null
+    LaunchedEffect(seenGone) { if (seenGone) seenOpen = false }
 
     // Read at composition, before the new rows are laid out: was the newest row on screen?
     val newest = chat.messages.lastOrNull()?.key
@@ -950,7 +1068,6 @@ private fun ChatList(
 
     // Everything read from the list is keyed on it, and every effect on the actions: one call site
     // shows one channel, then another (a #mention, then Back), each with its own list and actions.
-    val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     LaunchedEffect(away, actions) { actions.onAwayChanged(away) }
     LaunchedEffect(newest, away, chat.atLiveEdge, placed, actions) {
         if (placed && !away && chat.atLiveEdge) {
@@ -985,7 +1102,16 @@ private fun ChatList(
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
                     is ChatEntry.Unread -> ListSeparator(ChatText.UNREAD, ListSeparatorVariant.Unread)
-                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, onMessageActions)
+                    is ChatEntry.Message -> MessageItem(
+                        entry,
+                        format,
+                        actions,
+                        chat.rights,
+                        audio,
+                        onMessageActions,
+                        seen = chat.seen?.takeIf { it.messageKey == entry.message.key },
+                        onShowSeen = showSeen,
+                    )
                 }
             }
             item(key = "top", contentType = "top") { ListTop(startLine, chat, actions.onLoadOlder) }
@@ -1015,6 +1141,7 @@ private fun ChatList(
             )
         }
     }
+    SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false })
 }
 
 /** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */
@@ -1044,9 +1171,14 @@ internal fun MessageItem(
     format: ChatFormat,
     actions: ChatActions,
     rights: MessageRights,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
     /** Inside a thread: no "N replies" link (the thread's own count is the divider) and no nested thread. */
     inThread: Boolean = false,
+    /** "Seen by" when this is the reader's own newest message in a DM. */
+    seen: SeenByModel? = null,
+    /** A tap on "Seen by" in a group DM: everyone who has seen it. */
+    onShowSeen: () -> Unit = {},
 ) {
     val message = entry.message
     // A GIF message draws the GIF instead of its link while pictures from other sites are on and
@@ -1084,7 +1216,7 @@ internal fun MessageItem(
                     cards.forEach { card ->
                         LinkCard(card.site, card.title, card.description, card.imageUrl, onOpen = { actions.onOpenLink(card.url) })
                     }
-                    if (hasFiles) Attachments(message, actions)
+                    if (hasFiles) Attachments(message, actions, audio)
                 }
             }
         },
@@ -1117,6 +1249,17 @@ internal fun MessageItem(
         // action for one without.
         onLongPress = messageActions(message, rights)?.let { { onMessageActions(message) } },
         onOpenThread = message.id?.takeIf { !inThread && message.replyCount > 0 && !message.removed }?.let { { actions.onOpenThread(message) } },
+        seen = seen?.let { line ->
+            {
+                SeenLine(
+                    ChatText.seenNames(line),
+                    ChatText.seenMore(line),
+                    label = ChatText.seenLabel(line),
+                    // One reader is all the line says; with more, a tap lists them.
+                    onShow = onShowSeen.takeIf { line.count > 1 },
+                )
+            }
+        },
     )
 }
 
@@ -1136,7 +1279,7 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
 
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
-private fun Attachments(message: ChatMessage, actions: ChatActions) {
+private fun Attachments(message: ChatMessage, actions: ChatActions, audio: AudioPlayback) {
     val media = message.attachments.filter { it.look != AttachmentLook.File }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         message.attachments.forEach { file ->
@@ -1146,8 +1289,16 @@ private fun Attachments(message: ChatMessage, actions: ChatActions) {
                 if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
             }
             val size = fileSizeText(file.sizeBytes)
-            when (file.look) {
-                AttachmentLook.File -> FileTile(file.name, size, if (file.mimeType.startsWith("audio/")) Icons.Music else Icons.Paperclip, open)
+            when {
+                // A sound plays in the row (the app's one player); it is not handed to another app.
+                file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
+                    name = file.name,
+                    size = size,
+                    state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
+                    onPlayPause = { actions.onAudioPlayPause(file.fileId) },
+                    onSeek = { actions.onAudioSeek(file.fileId, it) },
+                )
+                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open)
                 else -> MediaTile(
                     file.fileId,
                     file.name,

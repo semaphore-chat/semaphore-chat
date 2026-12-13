@@ -31,6 +31,7 @@ import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
 import app.semaphorechat.android.kit.chat.ListSeparatorVariant
 import app.semaphorechat.android.kit.chat.UnreadBar
+import app.semaphorechat.android.kit.chat.SeenLine
 import app.semaphorechat.android.kit.chat.JumpToLatest
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.MessageQuote
@@ -55,6 +56,10 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.chat.AttachmentImages
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.AudioText
+import app.semaphorechat.android.kit.chat.AudioTile
 import app.semaphorechat.android.kit.chat.FileTile
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
@@ -199,6 +204,28 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    // The inline audio player (#1176), laid out like the file card above and below it: idle with
+    // the file's size, loading, playing mid-way, paused, ended with its length, failed, and a long
+    // name at phone width.
+    Story("kit-audio-rows") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                AudioTile("theme.ogg", "625 KB", AudioPlayback("a-1"), onPlayPause = {}, onSeek = {})
+                AudioTile("take-two.ogg", "1.2 MB", AudioPlayback("a-2", AudioPhase.Loading), onPlayPause = {}, onSeek = {})
+                AudioTile("voice memo.ogg", "1.2 MB", AudioPlayback("a-3", AudioPhase.Playing, 42_000, 185_000), onPlayPause = {}, onSeek = {})
+                AudioTile("paused take.ogg", "2.8 MB", AudioPlayback("a-4", AudioPhase.Paused, 12_000, 240_000), onPlayPause = {}, onSeek = {})
+                AudioTile("finished.ogg", "620 KB", AudioPlayback("a-5", AudioPhase.Ended, 185_000, 185_000), onPlayPause = {}, onSeek = {})
+                AudioTile("broken.ogg", "640 KB", AudioPlayback("a-6", AudioPhase.Failed, error = AudioText.FAILED), onPlayPause = {}, onSeek = {})
+                AudioTile(
+                    "a recording name long enough that it cannot fit on one phone line at all.ogg",
+                    "940 KB",
+                    AudioPlayback("a-7", AudioPhase.Idle, durationMs = 7_200_000),
+                    onPlayPause = {},
+                    onSeek = {},
+                )
+            }
+        }
+    },
     Story("kit-message-text") {
         WithImages { ChatPage { Column(Modifier.padding(horizontal = Tokens.Space.Md)) { MessageText(RICH_PIECES) } } }
     },
@@ -336,6 +363,26 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 UnreadBar("128 new messages since Yesterday", onJump = {}, onMarkRead = {})
                 UnreadBar("40 new messages", onJump = {}, onMarkRead = {})
                 UnreadBar("12 new messages since Friday, September 18, 2025 at a very late hour", onJump = {}, onMarkRead = {})
+            }
+        }
+    },
+    // "Seen by" (desktop's SeenLine): one reader, two, more than fit ("+N" never cut), names too
+    // long for the width, a tappable one (group DMs), and under its message row.
+    Story("kit-seen-line") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                SeenLine("Seen by Priya Raman", null)
+                SeenLine("Seen by Sam, Noor", null, onShow = {})
+                SeenLine("Seen by Sam, Noor", "+12", onShow = {})
+                SeenLine("Seen by Bartholomew Fitzgerald-Wainwright, Maximiliana Oyelaran-Castellanos", "+3", onShow = {})
+                MessageRow(
+                    author = "You",
+                    authorColourId = "u-me",
+                    time = "8:41 PM",
+                    pieces = words("Shout if the headings feel tight."),
+                    replyCount = 2,
+                    seen = { SeenLine("Seen by Priya Raman", null) },
+                )
             }
         }
     },

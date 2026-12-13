@@ -153,6 +153,19 @@ class AuthScreensTest {
         assertEquals(listOf("submit", "new", "sign-in"), taps)
     }
 
+    @Test
+    fun aStartThatFailedOffersRetryAndAnotherServer() {
+        var retried = 0
+        var other = 0
+        show { StartScreen(StartState.StartFailed("the secret store could not be read"), onRetry = { retried++ }, onOtherServer = { other++ }) }
+        rule.onNodeWithText(StartText.FAILED_TITLE).assertExists()
+        rule.onNodeWithText("the secret store could not be read").assertExists()
+        rule.onNodeWithText(StartText.TRY_AGAIN).performClick()
+        rule.onNodeWithText(StartText.OTHER_SERVER).performClick()
+        assertEquals(1, retried)
+        assertEquals(1, other)
+    }
+
     private fun holds(label: String, type: ContentType) =
         rule.onNodeWithContentDescription(label).assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, type))
 

@@ -20,6 +20,7 @@ import {
   MembershipFactory,
 } from '@/test-utils';
 import { MarkAsReadDto } from './dto/mark-as-read.dto';
+import { Prisma } from '@prisma/client';
 
 const EXCLUDE_THREAD_REPLIES = { parentMessageId: null };
 
@@ -459,6 +460,126 @@ describe('ReadReceiptsService', () => {
       await expect(service.markAsRead(userId, dto)).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    describe('create race (P2002)', () => {
+      const uniqueViolation = () =>
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        });
+
+      it('re-reads the concurrently created channel receipt and advances it when the incoming message is newer', async () => {
+        const newMessageId = 'message-raced-new';
+        const existingMessageId = 'message-raced-existing';
+        const message = MessageFactory.build({
+          id: newMessageId,
+          channelId,
+          sentAt: new Date('2024-01-03'),
+        });
+        const racedReceipt = ReadReceiptFactory.buildForChannel({
+          userId,
+          channelId,
+          lastReadMessageId: existingMessageId,
+        });
+        const currentWatermarkMessage = MessageFactory.build({
+          id: existingMessageId,
+          channelId,
+          sentAt: new Date('2024-01-02'),
+        });
+        const updatedReceipt = ReadReceiptFactory.buildForChannel({
+          userId,
+          channelId,
+          lastReadMessageId: newMessageId,
+        });
+
+        const dto: MarkAsReadDto = {
+          lastReadMessageId: newMessageId,
+          channelId,
+        };
+
+        mockDatabase.message.findUnique
+          .mockResolvedValueOnce(message) // Validate incoming message
+          .mockResolvedValueOnce(currentWatermarkMessage); // Fetch current watermark
+        mockDatabase.readReceipt.findFirst
+          .mockResolvedValueOnce(null) // Nothing before the create
+          .mockResolvedValueOnce(racedReceipt); // The winner's receipt
+        mockDatabase.readReceipt.create.mockRejectedValue(uniqueViolation());
+        mockDatabase.readReceipt.update.mockResolvedValue(updatedReceipt);
+
+        const result = await service.markAsRead(userId, dto);
+
+        expect(result).toEqual(updatedReceipt);
+        expect(mockDatabase.readReceipt.findFirst).toHaveBeenLastCalledWith({
+          where: { userId, channelId },
+        });
+        expect(mockDatabase.readReceipt.update).toHaveBeenCalledWith({
+          where: { id: racedReceipt.id },
+          data: {
+            lastReadMessageId: newMessageId,
+            lastReadAt: expect.any(Date),
+          },
+        });
+      });
+
+      it('keeps the concurrently created DM receipt when the incoming message is older', async () => {
+        const olderMessageId = 'message-raced-older';
+        const existingMessageId = 'message-raced-existing';
+        const message = MessageFactory.buildDirectMessage({
+          id: olderMessageId,
+          directMessageGroupId: dmGroupId,
+          sentAt: new Date('2024-01-01'),
+        });
+        const racedReceipt = ReadReceiptFactory.buildForDirectMessageGroup({
+          userId,
+          directMessageGroupId: dmGroupId,
+          lastReadMessageId: existingMessageId,
+        });
+        const currentWatermarkMessage = MessageFactory.buildDirectMessage({
+          id: existingMessageId,
+          directMessageGroupId: dmGroupId,
+          sentAt: new Date('2024-01-02'),
+        });
+
+        const dto: MarkAsReadDto = {
+          lastReadMessageId: olderMessageId,
+          directMessageGroupId: dmGroupId,
+        };
+
+        mockDatabase.message.findUnique
+          .mockResolvedValueOnce(message) // Validate incoming message
+          .mockResolvedValueOnce(currentWatermarkMessage); // Fetch current watermark
+        mockDatabase.readReceipt.findFirst
+          .mockResolvedValueOnce(null) // Nothing before the create
+          .mockResolvedValueOnce(racedReceipt); // The winner's receipt
+        mockDatabase.readReceipt.create.mockRejectedValue(uniqueViolation());
+
+        const result = await service.markAsRead(userId, dto);
+
+        expect(result).toEqual(racedReceipt);
+        expect(mockDatabase.readReceipt.findFirst).toHaveBeenLastCalledWith({
+          where: { userId, directMessageGroupId: dmGroupId },
+        });
+        expect(mockDatabase.readReceipt.update).not.toHaveBeenCalled();
+      });
+
+      it('still throws a non-P2002 create error', async () => {
+        const message = MessageFactory.build({ id: messageId, channelId });
+
+        const dto: MarkAsReadDto = {
+          lastReadMessageId: messageId,
+          channelId,
+        };
+
+        mockDatabase.message.findUnique.mockResolvedValue(message);
+        mockDatabase.readReceipt.findFirst.mockResolvedValue(null);
+        mockDatabase.readReceipt.create.mockRejectedValue(new Error('db down'));
+
+        await expect(service.markAsRead(userId, dto)).rejects.toThrow(
+          'db down',
+        );
+        expect(mockDatabase.readReceipt.update).not.toHaveBeenCalled();
+      });
     });
   });
 

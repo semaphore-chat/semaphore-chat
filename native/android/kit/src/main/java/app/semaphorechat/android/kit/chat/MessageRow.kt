@@ -67,6 +67,8 @@ object ChatKitText {
     const val NOT_SENT = "Not sent"
     const val EDITED = "(edited)"
     const val REMOVED = "Message removed"
+    /** A reply's quote whose original was deleted. */
+    const val QUOTE_DELETED = "Original message was deleted"
     const val RETRY = "Retry"
     const val DELETE = "Delete"
     /** The row's long press, as the custom action TalkBack lists. */
@@ -85,7 +87,7 @@ object ChatKitText {
  * drops the avatar and the header. [mentioned] tints it and draws the mention rail. A pending row
  * is dimmed and says "Sending…"; a failed one says why it wasn't sent, with Retry ([onRetry], busy
  * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
- * build does not draw yet. [onOpenThread] makes "N replies" open the thread.
+ * build does not draw yet. [onOpenThread] makes "N replies" open the thread; [seen] goes under it.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -116,6 +118,8 @@ fun MessageRow(
     authorPicture: String? = null,
     /** A tap on the author's name or avatar: their profile. A long press there still opens the actions. */
     onAuthor: (() -> Unit)? = null,
+    /** "Seen by" ([SeenLine]) under the reader's own newest message, below the thread link. */
+    seen: (@Composable () -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -241,6 +245,7 @@ fun MessageRow(
                     Text(ChatKitText.replies(replyCount), variant = TextVariant.Small, tone = TextTone.Accent)
                 }
             }
+            if (!removed) seen?.invoke()
             if (state is RowState.Failed) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     Icon(Icons.CircleAlert, size = IconSize.Xs, colour = palette.danger)
@@ -269,7 +274,7 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Reply, size = IconSize.Xs)
         if (quote.deleted) {
-            Text("Original message was deleted", variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
+            Text(ChatKitText.QUOTE_DELETED, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
         } else {
             // The name gets up to 40% of the line, the words the rest.
             Text(quote.author, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true, modifier = Modifier.weight(0.4f, fill = false))

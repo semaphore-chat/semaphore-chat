@@ -254,6 +254,23 @@ private fun ColumnScope.DeleteQuestion(
 }
 
 /**
+ * Who has seen the reader's own newest message in a group DM (desktop's "Seen by" tooltip, the
+ * web's `SeenByTooltip`): each reader by name, earliest first, then "and N more". Read-only.
+ */
+@Composable
+internal fun SeenBySheet(seen: SeenByModel?, onClose: () -> Unit) {
+    Sheet(open = seen != null, onClose = onClose, title = seen?.let(ChatText::seenTitle) ?: "") {
+        if (seen == null) return@Sheet
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            seen.readers.forEach { person ->
+                ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true, picture = person.avatarFileId) })
+            }
+            if (seen.more > 0) Text(MessageActionText.more(seen.more), tone = TextTone.Secondary)
+        }
+    }
+}
+
+/**
  * Who reacted (the web's `ReactionPeopleSheet`): one group for each reaction, the asked one first,
  * its people by name and then "and N more". Read-only.
  */
@@ -265,7 +282,7 @@ internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Un
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
         ) {
-            if (people.groups.isEmpty()) Text("No reactions.", tone = TextTone.Secondary)
+            if (people.groups.isEmpty()) Text(MessageActionText.NO_REACTIONS, tone = TextTone.Secondary)
             people.groups.forEach { group ->
                 Column {
                     if (group.customFileId != null) {

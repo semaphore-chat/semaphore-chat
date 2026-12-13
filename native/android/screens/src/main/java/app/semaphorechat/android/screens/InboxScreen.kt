@@ -154,6 +154,7 @@ private fun InboxFrame(
         onOpenSettings = onOpenSettings,
         onSignOut = onSignOut,
         onAddCommunity = onAddCommunity,
+        onRetry = actions.onRetry,
     ) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
             InboxPane(inbox, format, actions, friends)

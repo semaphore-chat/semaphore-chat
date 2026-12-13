@@ -12,6 +12,11 @@ import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Sheet
 
+/** The sheet's texts, shared with the tests. */
+object AudioOutputText {
+    const val TITLE = "Audio output"
+}
+
 /**
  * The icon for an output. The set has no phone or Bluetooth glyph, so the earpiece shares the
  * speaker's and Bluetooth the headphones'; the row's name says which.
@@ -34,7 +39,7 @@ fun AudioOutputSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Sheet(open = open, onClose = onClose, title = "Audio output", modifier = modifier) {
+    Sheet(open = open, onClose = onClose, title = AudioOutputText.TITLE, modifier = modifier) {
         options.forEach { option ->
             val selected = option.id == selectedId
             ListRow(

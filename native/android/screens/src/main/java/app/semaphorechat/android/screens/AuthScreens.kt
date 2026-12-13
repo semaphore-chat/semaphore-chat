@@ -47,10 +47,18 @@ import app.semaphorechat.android.kit.TextVariant
 const val INSECURE_NOTICE =
     "Not encrypted — messages and passwords can be read on the network."
 
+/** The signed-out screens' wordmark, shared with the tests. */
+object AuthText {
+    const val WORDMARK = "Semaphore Chat"
+}
+
 /** The connect screen's button and field texts, shared with the tests. */
 object ConnectText {
     const val TITLE = "Connect to a server"
+    const val INTRO = "Enter the address of your Semaphore Chat server."
     const val FIELD = "Server address"
+    const val PROTOCOL = "Protocol"
+    const val HOST_PLACEHOLDER = "chat.example.com"
     const val CONNECT = "Connect"
     const val CONTINUE = "Continue"
     const val FINISH_SETUP = "Finish setup on the web"
@@ -82,6 +90,16 @@ object BrowserSignInText {
     const val NO_BROWSER = "Couldn't open a browser. Try again, or sign in with your password."
 }
 
+/** The start screen's texts, shared with the tests. */
+object StartText {
+    const val STARTING = "Starting"
+    const val FAILED_TITLE = "Semaphore Chat didn't start"
+    const val TRY_AGAIN = "Try again"
+    const val OTHER_SERVER = "Use another server"
+
+    fun signingIn(server: String) = "Signing in to $server"
+}
+
 /** The signed-out screens' frame: the wordmark, then one island, centred and scrolling. */
 @Composable
 private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
@@ -98,7 +116,7 @@ private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
             modifier = Modifier.widthIn(max = Tokens.Layout.DialogSm).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
         ) {
-            Text("Semaphore Chat", variant = TextVariant.Title, tone = TextTone.Secondary)
+            Text(AuthText.WORDMARK, variant = TextVariant.Title, tone = TextTone.Secondary)
             Island { Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg), content = content) }
         }
     }
@@ -148,9 +166,9 @@ fun ConnectScreen(
 ) {
     AuthFrame {
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
-        Text("Enter the address of your Semaphore Chat server.", tone = TextTone.Secondary)
+        Text(ConnectText.INTRO, tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
-        Text("Server address", variant = TextVariant.Meta, tone = TextTone.Secondary)
+        Text(ConnectText.FIELD, variant = TextVariant.Meta, tone = TextTone.Secondary)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
@@ -163,7 +181,7 @@ fun ConnectScreen(
                     SelectOption("https", "https://"),
                     SelectOption("http", "http://"),
                 ),
-                label = "Protocol",
+                label = ConnectText.PROTOCOL,
                 enabled = !state.probing,
             )
             Box(modifier = Modifier.weight(1f)) {
@@ -172,7 +190,7 @@ fun ConnectScreen(
                     onValueChange = onUrlChange,
                     label = ConnectText.FIELD,
                     labelHidden = true,
-                    placeholder = "chat.example.com",
+                    placeholder = ConnectText.HOST_PLACEHOLDER,
                     type = TextFieldType.Url,
                     enabled = !state.probing,
                     imeAction = ImeAction.Done,
@@ -625,8 +643,9 @@ fun ResetPasswordScreen(
 fun hostOf(url: String): String = url.substringAfter("://").trimEnd('/')
 
 /**
- * Starting: the core starting and the session restoring, or why they didn't. An unreachable
- * server keeps the stored session: [onRetry] tries again, [onOtherServer] goes to connect.
+ * Starting: the core starting and the session restoring, or why they didn't. A failure keeps the
+ * screen here with a way on: [onRetry] starts it again, [onOtherServer] goes to the server picker
+ * (and starts the core again to get there). An unreachable server keeps the stored session.
  */
 @Composable
 fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit) {
@@ -639,28 +658,32 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
         ) {
-            Text("Semaphore Chat", variant = TextVariant.Title, heading = true)
+            Text(AuthText.WORDMARK, variant = TextVariant.Title, heading = true)
             when (state) {
-                StartState.Starting -> Spinner(size = SpinnerSize.Md, label = "Starting")
+                StartState.Starting -> Spinner(size = SpinnerSize.Md, label = StartText.STARTING)
                 is StartState.Restoring -> {
-                    Spinner(size = SpinnerSize.Md, label = "Signing in to ${hostOf(state.server)}")
+                    Spinner(size = SpinnerSize.Md, label = StartText.signingIn(hostOf(state.server)))
                 }
-                is StartState.StartFailed -> Alert(
-                    AlertSeverity.Danger,
-                    title = "Semaphore Chat didn't start",
-                    message = state.message,
-                    announce = false,
-                )
+                is StartState.StartFailed -> {
+                    Alert(
+                        AlertSeverity.Danger,
+                        title = StartText.FAILED_TITLE,
+                        message = state.message,
+                        announce = false,
+                        action = AlertAction(StartText.TRY_AGAIN, onRetry),
+                    )
+                    Row { Button(StartText.OTHER_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
+                }
                 is StartState.Unreachable -> {
                     val (title, message) = startUnreachableText(state)
                     Alert(
                         AlertSeverity.Warning,
                         title = title,
                         message = message,
-                        action = AlertAction("Try again", onRetry),
+                        action = AlertAction(StartText.TRY_AGAIN, onRetry),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row { Button("Use another server", onClick = onOtherServer, variant = ButtonVariant.Text) }
+                    Row { Button(StartText.OTHER_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
             }
         }

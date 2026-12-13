@@ -157,6 +157,8 @@ class DeviceNotifyTest {
             val session = checkNotNull(SemaphoreHost.current())
             val core = session.host.core()
             val me = (core.session() as SessionState.SignedIn).me.id
+            // Sign-in lands before the channel lists do: wait for the channel's community to list it.
+            until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channel } } }
             val community = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
 
             // Home: the activity stops, and core stays connected.

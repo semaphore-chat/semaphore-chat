@@ -109,7 +109,7 @@ fun Alert(
             if (onClose != null) {
                 IconButton(
                     icon = Icons.X,
-                    label = "Dismiss",
+                    label = KitText.DISMISS,
                     onClick = onClose,
                     size = ButtonSize.Sm,
                     modifier = Modifier.offset(y = if (oneLine) Tokens.Space.None else -Tokens.Space.Sm),

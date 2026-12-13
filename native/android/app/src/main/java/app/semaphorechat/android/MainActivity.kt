@@ -117,6 +117,8 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.FullscreenWindow
+import app.semaphorechat.android.screens.NoFullscreenWindow
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsSection
@@ -311,13 +313,21 @@ private fun AppRoot() {
     val context = LocalContext.current
     var session by remember { mutableStateOf(SemaphoreHost.current()) }
     var startError by remember { mutableStateOf<String?>(null) }
+    // A start that failed can be tried again; there is no navigator before the core, so "Use
+    // another server" starts it again and then goes to Connect ([pickServer]).
+    var startAttempt by remember { mutableStateOf(0) }
+    var pickServer by remember { mutableStateOf(false) }
     // The start returns from a worker: carry on on the main thread (see UiDispatcher).
-    LaunchedEffect(Unit) {
+    LaunchedEffect(startAttempt) {
         if (session == null) {
+            startError = null
             withContext(UiDispatcher) {
                 runCatching { SemaphoreHost.get(context) }
                     .onSuccess { session = it }
-                    .onFailure { startError = it.message ?: it.javaClass.name }
+                    .onFailure {
+                        pickServer = false
+                        startError = it.message ?: it.javaClass.name
+                    }
             }
         }
     }
@@ -327,14 +337,24 @@ private fun AppRoot() {
             KitRoot {
                 StartScreen(
                     startError?.let { StartState.StartFailed(it) } ?: StartState.Starting,
-                    onRetry = {},
-                    onOtherServer = {},
+                    onRetry = { startAttempt++ },
+                    onOtherServer = {
+                        pickServer = true
+                        startAttempt++
+                    },
                 )
             }
         }
         return
     }
     val model = loaded.model
+    // "Use another server" asked while the core was down: the picker, once it is up.
+    LaunchedEffect(loaded) {
+        if (pickServer) {
+            pickServer = false
+            model.useAnotherServer()
+        }
+    }
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
         // Avatars and community icons everywhere in the app, from the session's own loader.
@@ -362,6 +382,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
     val ui = rememberCoroutineScope()
+    // The window a share goes fullscreen in (landscape, no bars, screen on): the activity's.
+    val fullscreenWindow: FullscreenWindow = remember(context) {
+        (context.findActivity() as? ComponentActivity)?.let(::ActivityFullscreenWindow) ?: NoFullscreenWindow
+    }
     // The update check and install, process-wide: a rotation during a download keeps it.
     val updates = remember(context) { UpdateHost.get(context) }
     val updateState by updates.state.collectOnMain()
@@ -756,7 +780,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 )
             }
             Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
-            is Route.Settings -> SettingsHost(model, route, updates)
+            is Route.Settings -> SettingsHost(model, route, updates, openWeb)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
             is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
@@ -765,6 +789,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             is Route.MemberRoles -> MemberRolesHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
+            Route.Licences -> LicencesHost(model)
             is Route.Dm -> {
                 LaunchedEffect(Unit) { model.store.watchInbox() }
                 val dms by model.store.inbox.dms.collectOnMain()
@@ -818,6 +843,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onShare = onShare,
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
             is Route.Channel -> {
@@ -906,6 +932,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
                     onSoundboard = onSoundboard,
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
         }
@@ -1375,6 +1402,15 @@ private fun ConversationChat(
     }
     val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
     val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
+    // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
+    val chatAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext, CHAT_AUDIO) }
+    val audioEngines = remember(session) { AudioEngines { id -> MediaPlayerAudio(RangeDataSource(session.files.ranges, id)) } }
+    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope) }
+    val audioState by audioPlayer.model.collectOnMain()
+    DisposableEffect(audioPlayer) { onDispose { audioPlayer.stop() } }
+    // Joining a call takes the sound: a row that plays would speak over the people in it.
+    val voiceCall by session.voice.call.collectOnMain()
+    LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
@@ -1479,6 +1515,8 @@ private fun ConversationChat(
             onGifMore = gifStore::loadMore,
             onGifRetry = { model.store.retry() },
             onGifAllow = { session.model.remoteContent?.set(true) },
+            onAudioPlayPause = audioPlayer::toggle,
+            onAudioSeek = audioPlayer::seek,
         )
     }
     // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
@@ -1514,9 +1552,10 @@ private fun ConversationChat(
                 onAttachingChange = { attaching = it },
                 emoji = chat.emoji,
                 gifs = gifTab,
+                audio = audioState,
             )
         } else {
-            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab)
+            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab, audio = audioState)
         }
         viewerState.open?.let { (media, index) ->
             MediaViewerHost(

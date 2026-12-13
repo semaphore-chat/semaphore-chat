@@ -184,6 +184,21 @@ data class ThreadHeaderModel(
  */
 data class UnreadModel(val afterKey: Long?, val count: Int)
 
+/**
+ * "Seen by" under the reader's own newest message in a DM (core's `seen_by`): the row it goes
+ * under ([messageKey], [messageId]), the first readers by name (at most 15, earliest first), and
+ * [count], everyone who read it, named or not. Null when nobody has.
+ */
+data class SeenByModel(
+    val messageKey: Long,
+    val messageId: String,
+    val readers: List<ReactionPerson>,
+    val count: Int,
+) {
+    /** Readers counted but not named. */
+    val more: Int get() = (count - readers.size).coerceAtLeast(0)
+}
+
 data class ChatModel(
     val face: ChatFace = ChatFace.Loading,
     /** Oldest first. */
@@ -220,6 +235,8 @@ data class ChatModel(
      * so a conversation opened again never places from the last visit's rows and divider.
      */
     val landing: Int = 1,
+    /** "Seen by" under the reader's own newest message; DMs only. */
+    val seen: SeenByModel? = null,
 )
 
 /**

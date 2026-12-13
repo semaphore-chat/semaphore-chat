@@ -53,8 +53,11 @@ fun shareTileAction(focused: Boolean): String = if (focused) "Back to all tiles"
  * One screen share as a tile (the web's screen-share `MediaTile`): the whole screen, letterboxed
  * rather than cropped, with "Sam's screen" on a strip along the bottom. Before the first frame,
  * and for your own share (a preview of your screen would only mirror itself), a placeholder says
- * whose screen it is. [onClick] opens it large, or back; null for a tile that does not. A long
- * press calls [onLongClick] (the sharer's options, [TILE_OPTIONS_ACTION]), as Discord has it.
+ * whose screen it is. [onClick] opens it large, or back; null for a tile that does not, and
+ * [clickLabel] is what TalkBack says a press does. A long press calls [onLongClick] (the sharer's
+ * options, [TILE_OPTIONS_ACTION]), as Discord has it. [showName] off hides the strip along the
+ * bottom (a fullscreen view says the name in its own overlay); [showActionIcon] off hides the
+ * corner icon when a real button sits there instead.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -63,6 +66,9 @@ fun ScreenShareTile(
     modifier: Modifier = Modifier,
     focused: Boolean = false,
     compact: Boolean = false,
+    showName: Boolean = true,
+    showActionIcon: Boolean = true,
+    clickLabel: String = shareTileAction(focused),
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -95,7 +101,7 @@ fun ScreenShareTile(
                 contentDescription = description
                 if (onClick != null) {
                     role = Role.Button
-                    onClick(label = shareTileAction(focused)) { onClick(); true }
+                    onClick(label = clickLabel) { onClick(); true }
                 }
                 if (onLongClick != null) onLongClick(label = TILE_OPTIONS_ACTION) { onLongClick(); true }
             },
@@ -130,7 +136,7 @@ fun ScreenShareTile(
                 )
             }
         }
-        if (onClick != null && !compact) {
+        if (onClick != null && !compact && showActionIcon) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -147,19 +153,21 @@ fun ScreenShareTile(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(palette.standOutFill(Kit.surface))
-                .padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),
-        ) {
-            Text(
-                person.screenName(),
-                variant = if (compact) TextVariant.Small else TextVariant.Meta,
-                tone = TextTone.Default,
-                truncate = true,
-            )
+        if (showName) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(palette.standOutFill(Kit.surface))
+                    .padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),
+            ) {
+                Text(
+                    person.screenName(),
+                    variant = if (compact) TextVariant.Small else TextVariant.Meta,
+                    tone = TextTone.Default,
+                    truncate = true,
+                )
+            }
         }
     }
 }
