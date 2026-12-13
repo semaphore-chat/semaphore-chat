@@ -12,6 +12,7 @@ enum class ChannelPage(val section: CommunitySection) {
     Edit(CommunitySection.Channels),
     Members(CommunitySection.PrivateChannels),
     Webhooks(CommunitySection.Channels),
+    Permissions(CommunitySection.Channels),
 }
 
 /** A channel's kind as the settings name it: a text channel or a voice room. */
@@ -117,9 +118,16 @@ fun canManageMembers(channel: ChannelAdminItem, rights: ChannelRights): Boolean 
 /** A text channel's Webhooks is offered with MANAGE_WEBHOOKS (voice rooms have none). */
 fun canManageWebhooks(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.webhooks && channel.type == ChannelType.Text
 
-/** Some page of [channel]'s can be opened: Edit channel, its Members or its Webhooks. */
+/**
+ * A channel's Permissions is offered with the channel's MANAGE_CHANNEL_PERMISSIONS (core's channel
+ * capability, as the web's editor gates its Permissions tab); not while core hasn't read it.
+ */
+fun canManagePermissions(channel: ChannelAdminItem): Boolean = channel.managePermissions == true
+
+/** Some page of [channel]'s can be opened: Edit channel, its Members, Webhooks or Permissions. */
 fun canOpenChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
-    rights.update || canDeleteChannel(channel, rights) || canManageMembers(channel, rights) || canManageWebhooks(channel, rights)
+    rights.update || canDeleteChannel(channel, rights) || canManageMembers(channel, rights) || canManageWebhooks(channel, rights) ||
+        canManagePermissions(channel)
 
 /** Delete channel is offered with DELETE_CHANNEL, never on `general` (the web's `canDeleteChannel`). */
 fun canDeleteChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.delete && channel.name != "general"
@@ -196,6 +204,7 @@ class ChannelsPageActions(
     val onEdit: (String) -> Unit = {},
     val onMembers: (String) -> Unit = {},
     val onWebhooks: (String) -> Unit = {},
+    val onPermissions: (String) -> Unit = {},
     val onAskDelete: (String) -> Unit = {},
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
@@ -230,6 +239,8 @@ data class ChannelEditForm(
     val canMembers: Boolean = false,
     /** A text channel, and MANAGE_WEBHOOKS: the Webhooks row. */
     val canWebhooks: Boolean = false,
+    /** The channel's MANAGE_CHANNEL_PERMISSIONS: the Permissions row. */
+    val canPermissions: Boolean = false,
     val nameError: String? = null,
     val changes: Int = 0,
     val saving: Boolean = false,
@@ -260,6 +271,7 @@ class ChannelEditActions(
     val onRetry: () -> Unit = {},
     val onMembers: () -> Unit = {},
     val onWebhooks: () -> Unit = {},
+    val onPermissions: () -> Unit = {},
 )
 
 object ChannelText {
