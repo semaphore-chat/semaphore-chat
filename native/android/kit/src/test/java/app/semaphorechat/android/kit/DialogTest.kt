@@ -11,10 +11,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import app.semaphorechat.android.kit.stories.StoryPalettes
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -144,5 +149,54 @@ class DialogTest {
         compose.onNodeWithText("Rename group").assertExists()
         compose.onNodeWithText("A field goes here").assertExists()
         compose.onNodeWithText("Save").assertExists()
+    }
+
+    @Test
+    fun aTypedConfirmWaitsForThePhrase() {
+        var typed by mutableStateOf("")
+        var confirmed = 0
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    ConfirmDialog(
+                        open = true,
+                        title = "Delete Lumen Studio?",
+                        description = "Its channels, messages, roles and files go for everyone.",
+                        confirmLabel = "Delete community",
+                        onConfirm = { confirmed++ },
+                        onCancel = {},
+                        phrase = ConfirmPhrase("Lumen Studio", typed, { typed = it }, label = "Community name"),
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Type \u201cLumen Studio\u201d to confirm.").assertExists()
+        compose.onNodeWithText("Delete community").assertIsNotEnabled()
+        compose.onNodeWithText("Delete community").performClick()
+        assertEquals(0, confirmed)
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(CONFIRM_PHRASE_TAG)), useUnmergedTree = true).performTextInput("lumen studio")
+        compose.onNodeWithText("Delete community").assertIsNotEnabled()
+        typed = "  Lumen Studio "
+        compose.onNodeWithText("Delete community").assertIsEnabled()
+        compose.onNodeWithText("Delete community").performClick()
+        assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun aPhraseIsTheSameTextWithoutTheSpacesAroundIt() {
+        listOf(
+            Triple("Northwind", "Northwind", true),
+            Triple("  Northwind  ", "Northwind", true),
+            Triple("Northwind", "  Northwind ", true),
+            Triple("northwind", "Northwind", false),
+            Triple("Northwin", "Northwind", false),
+            Triple("", "Northwind", false),
+            Triple("", "", false),
+            Triple("  ", "  ", false),
+            Triple("Caf\u00e9", "Caf\u00e9", true),
+            Triple("Cafe", "Caf\u00e9", false),
+            Triple("Cafe\u0301", "Caf\u00e9", false),
+            Triple("\ud83d\ude80 Launch", "\ud83d\ude80 Launch", true),
+        ).forEach { (typed, phrase, ok) -> assertEquals("$typed vs $phrase", ok, confirmsPhrase(typed, phrase)) }
     }
 }

@@ -214,11 +214,12 @@ object ProfileLimits {
 object PictureRules {
     val TYPES = listOf("image/jpeg", "image/png", "image/gif", "image/webp")
     const val MAX_BYTES = 10L * 1024 * 1024
+    const val TOO_LARGE = "Pick an image of 10 MB or less."
 
     /** Why a picked file can't be a picture, or null when it can (the web's `checkPicture`). */
     fun problem(mimeType: String, sizeBytes: Long?): String? = when {
         mimeType !in TYPES -> "Pick a JPEG, PNG, GIF or WebP image."
-        sizeBytes != null && sizeBytes > MAX_BYTES -> "Pick an image of 10 MB or less."
+        sizeBytes != null && sizeBytes > MAX_BYTES -> TOO_LARGE
         else -> null
     }
 }

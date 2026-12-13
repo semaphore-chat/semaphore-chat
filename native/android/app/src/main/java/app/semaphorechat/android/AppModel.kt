@@ -221,6 +221,13 @@ class AppModel(
         scope.launch { startState.collect { watchNetwork(it is StartState.Unreachable) } }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
+        // A community's Overview form lives while its settings are open (a rotation keeps it).
+        scope.launch {
+            navigator.stack.collect {
+                // The stack as it is now, not as emitted: a later push may have made a form already.
+                store.keepOverviews { navigator.stack.value.filterIsInstance<Route.CommunitySettings>().mapTo(HashSet()) { it.communityId } }
+            }
+        }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
         store.communityAdd.onOpenCommunity = { id ->
             allOpenState.value = false
@@ -230,6 +237,8 @@ class AppModel(
             store.notices.collect { notice ->
                 if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
                 if (notice is CoreNotice.ChannelRemoved) navigator.closeChannel(notice.channelId)
+                // Its settings go with it.
+                if (notice is CoreNotice.CommunityRemoved) navigator.closeCommunitySettings(notice.communityId)
             }
         }
         voice?.let { voice ->
@@ -238,8 +247,7 @@ class AppModel(
             voice.onJoined = ::openVoiceRoom
             scope.launch {
                 voice.call.collect { call ->
-                    val top = navigator.top
-                    if (call == null && (top is Route.Voice || top is Route.DmCall)) navigator.pop()
+                    if (call == null) navigator.popIf { it is Route.Voice || it is Route.DmCall }
                 }
             }
         }
@@ -571,12 +579,14 @@ class AppModel(
     private fun onCommunities(communities: Load<List<CommunitySummary>>) {
         val list = (communities as? Load.Ready)?.value ?: return
         forgetLeave { id -> list.any { it.id == id } }
-        val shown = navigator.community
-        val top = navigator.top
-        if (top is Route.Community && top.id == null || shown != null && list.none { it.id == shown }) {
-            val remembered = server?.let(lastCommunity::get)
-            val pick = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
-            navigator.reset(Route.Community(pick?.id))
+        val remembered = server?.let(lastCommunity::get)
+        val pick = list.firstOrNull { it.id == remembered } ?: list.firstOrNull()
+        // The check and the reset in one step: this runs on its own thread, beside the session's
+        // collector and a kick's notice, and what they push or close in between is neither reset
+        // over nor lost (CommunitySettingsNavJvmTest).
+        navigator.resetIf(Route.Community(pick?.id)) { top ->
+            val shown = Navigator.communityOf(top)
+            top is Route.Community && top.id == null || shown != null && list.none { it.id == shown }
         }
         // A link that waited for this list: opened now, or the no-access notice.
         synchronized(linkLock) { awaitingList.also { awaitingList = null } }?.let(::goApp)

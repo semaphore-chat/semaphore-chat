@@ -141,6 +141,32 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun aSignOutClearsTheVolumesTheAccountSet() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setParticipantVolume("bob", 0u)
+        engine.setScreenShareVolume("bob", 0u)
+        runCurrent()
+        val before = gateway.subscribe("bob")
+        val beforeShare = gateway.subscribe("bob", screenShareAudio = true)
+        runCurrent()
+        assertEquals(0.0, before.volume, 0.0001)
+
+        engine.sessionEnded()
+        runCurrent()
+        assertEquals("a track already playing goes back to full", 1.0, before.volume, 0.0001)
+        assertEquals(1.0, beforeShare.volume, 0.0001)
+
+        val late = gateway.subscribe("bob")
+        val lateShare = gateway.subscribe("bob", screenShareAudio = true)
+        runCurrent()
+        assertEquals("the next account hears bob at the default", 1.0, late.volume, 0.0001)
+        assertEquals(1.0, lateShare.volume, 0.0001)
+    }
+
+    @Test
     fun volumeAppliesToLateTracks() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())

@@ -1,0 +1,230 @@
+// Semaphore Chat's Android client. Copyright (C) 2026 the Semaphore Chat authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
+// is distributed without any warranty. See LICENSE.md at the repository root.
+
+package app.semaphorechat.android
+
+import android.content.ClipboardManager
+import android.view.View
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.CommunitySection
+import app.semaphorechat.android.screens.CommunitySettingsTags
+import app.semaphorechat.android.screens.InviteText
+import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.OverviewText
+import app.semaphorechat.android.screens.SettingsTags
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The community menu and its settings on the emulator, against the fake server
+ * android-device-test.sh runs, in Couch Co-op:
+ * - me, the instance owner: Invite people makes (or reuses) a link, Copy puts it on the
+ *   clipboard, Community settings > Invites deletes it, and Overview renames the community.
+ * - pri, a Member: the menu has Leave community only.
+ * - dropbear, in the "mods" role (CREATE_INVITE, no admin): Invite people and Leave community,
+ *   and Community settings with Invites as its one section (the web's rule: a section the user
+ *   can use opens the settings).
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class DeviceCommunitySettingsTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val arguments = InstrumentationRegistry.getArguments()
+
+    @Before
+    fun initNativeLib() {
+        NativeLib.init(context)
+    }
+
+    @Before
+    fun noNotificationPrompt() {
+        context.getSharedPreferences(NotificationPermission.PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(NotificationPermission.ASKED, true).commit()
+    }
+
+    private fun argument(name: String): String {
+        val value = arguments.getString(name)
+        assumeTrue("native/scripts/android-device-test.sh passes -e $name", value != null)
+        return value!!
+    }
+
+    private fun waitFor(matcher: SemanticsMatcher, timeoutMs: Long = DeviceSignIn.timeoutMs) {
+        DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
+    }
+
+    private fun gone(matcher: SemanticsMatcher) = DeviceUi.waitUntilDoesNotExist(compose, matcher, DeviceSignIn.timeoutMs)
+
+    private fun tap(matcher: SemanticsMatcher) {
+        waitFor(matcher)
+        compose.onNode(matcher).whenStill(compose).performClick()
+    }
+
+    /** The fake server's control API, over a plain socket. */
+    private fun control(server: String, name: String, json: String) {
+        val url = URI(server)
+        val body = json.toByteArray(Charsets.UTF_8)
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
+            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
+                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                write(body)
+                flush()
+            }
+            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            assertTrue("the fake server refused $name: $response", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
+        }
+    }
+
+    private fun closeAndAwaitDetach(scenario: ActivityScenario<MainActivity>) {
+        val detached = CountDownLatch(1)
+        scenario.onActivity { activity ->
+            activity.window.decorView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) = detached.countDown()
+            })
+        }
+        scenario.close()
+        check(detached.await(30, TimeUnit.SECONDS)) { "the closed activity's window was never detached" }
+        runBlocking { SemaphoreHost.shutdownForTest() }
+    }
+
+    /** A fresh app signed in as [user]. */
+    private fun signedInAs(server: String, user: String): ActivityScenario<MainActivity> {
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server, user = user)
+        return scenario
+    }
+
+    private val menu = hasContentDescription(LoungeText.menuLabel(DeviceSignIn.FIRST_COMMUNITY))
+    private val leave = hasTestTag("community-leave")
+    private val invite = hasTestTag(CommunitySettingsTags.MENU_INVITE)
+    private val settings = hasTestTag(CommunitySettingsTags.MENU_SETTINGS)
+
+    /** Opens the menu and waits for its rights (the rows wait for them): Leave is there at once. */
+    private fun openMenu(expectInvite: Boolean) {
+        tap(menu)
+        waitFor(leave)
+        waitFor(hasTestTag(CommunitySettingsTags.MENU_READY))
+        if (expectInvite) waitFor(invite)
+    }
+
+    private fun back(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    private fun texts(matcher: SemanticsMatcher): List<String> =
+        compose.onNode(matcher).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+
+    /** Overview's name to [name], saved with the unsaved-changes bar's Save. */
+    private fun rename(name: String) {
+        val field = hasSetTextAction() and hasAnyAncestor(hasTestTag(CommunitySettingsTags.OVERVIEW_NAME))
+        waitFor(hasTestTag(CommunitySettingsTags.OVERVIEW_NAME))
+        // The kit's field merges its editable text into the tagged node: reach it unmerged.
+        compose.onNode(field, useUnmergedTree = true).performTextReplacement(name)
+        tap(hasTestTag(SettingsTags.SAVE))
+        waitFor(hasText(OverviewText.SAVED))
+        gone(hasTestTag(SettingsTags.SAVE))
+    }
+
+    @Test
+    fun anOwnerInvitesCopiesDeletesAndRenamesAMemberOnlyLeavesAndAModInvites() {
+        val server = argument("server")
+
+        // me: Invite people's link, copied.
+        val owner = signedInAs(server, "me")
+        openMenu(expectInvite = true)
+        waitFor(settings)
+        tap(invite)
+        // The sheet's panel merges its text: the link is one of the sheet's lines.
+        val sheet = hasText("/#/join/", substring = true) and hasAnyAncestor(hasTestTag(CommunitySettingsTags.INVITE_SHEET))
+        waitFor(sheet)
+        val url = texts(sheet).first { "/#/join/" in it }
+        val code = url.substringAfterLast('/')
+        tap(hasTestTag(CommunitySettingsTags.INVITE_COPY))
+        var clip = ""
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+            owner.onActivity { activity ->
+                clip = activity.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+            }
+            clip == url
+        }
+        assertEquals(url, clip)
+        back(owner)
+        gone(hasTestTag(CommunitySettingsTags.INVITE_SHEET))
+
+        // Community settings > Invites: the link is listed; deleting it takes it out.
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Invites)))
+        val row = hasTestTag(CommunitySettingsTags.invite(code))
+        tap(row)
+        tap(hasTestTag(CommunitySettingsTags.INVITE_DELETE))
+        tap(hasText(InviteText.DELETE) and hasClickAction() and !hasTestTag(CommunitySettingsTags.INVITE_DELETE))
+        gone(row)
+
+        // Overview: a new name saves, and shows on the community's settings; then the old one back.
+        back(owner)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        rename("Couch Co-op HQ")
+        back(owner)
+        waitFor(hasText("Couch Co-op HQ"))
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        rename(DeviceSignIn.FIRST_COMMUNITY)
+        closeAndAwaitDetach(owner)
+
+        // pri, a Member: Leave community only.
+        control(server, "sign_in_as", """{"username":"pri","userId":"${argument("author")}"}""")
+        val member = signedInAs(server, "pri")
+        openMenu(expectInvite = false)
+        // Once her rights are known, the menu is final.
+        waitFor(hasTestTag(CommunitySettingsTags.MENU_READY))
+        assertTrue(compose.onAllNodes(invite).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(settings).fetchSemanticsNodes().isEmpty())
+        closeAndAwaitDetach(member)
+
+        // dropbear, a mod with CREATE_INVITE: Invite people and Leave (and settings > Invites).
+        control(server, "sign_in_as", """{"username":"dropbear","userId":"${argument("mod")}"}""")
+        val mod = signedInAs(server, "dropbear")
+        openMenu(expectInvite = true)
+        waitFor(settings)
+        closeAndAwaitDetach(mod)
+    }
+}

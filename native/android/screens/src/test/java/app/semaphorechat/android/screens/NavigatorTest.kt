@@ -199,6 +199,22 @@ class NavigatorTest {
     }
 
     @Test
+    fun communitySettingsAreTheirCommunitysAndCloseToItsHome() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Invites)
+        assertEquals("a community's settings are that community's", "c1", navigator.community)
+        navigator.closeCommunitySettings("c1", CommunitySection.Invites)
+        assertEquals(Route.CommunitySettings("c1"), navigator.top)
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1")), navigator.stack.value)
+        // Closed with nothing under them: the community's home.
+        navigator.reset(Route.CommunitySettings("c2"))
+        navigator.closeCommunitySettings("c2")
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+    }
+
+    @Test
     fun friendsSitOverTheInboxAndAMessageFromThereReturnsToFriends() {
         val navigator = Navigator(Route.Inbox)
         navigator.openFriends()
@@ -215,5 +231,20 @@ class NavigatorTest {
         navigator.openCommunity("c1")
         navigator.openFriends()
         assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+    }
+
+    @Test
+    fun resetIfAndPopIfDecideOnTheTopTheyChange() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.CommunitySettings("c1"))
+        assertFalse(navigator.resetIf(Route.Community("c2")) { Navigator.communityOf(it) == "c2" })
+        assertEquals(Route.CommunitySettings("c1"), navigator.top)
+        assertTrue(navigator.resetIf(Route.Community("c2")) { Navigator.communityOf(it) == "c1" })
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+        navigator.push(Route.Voice("c2", "lounge"))
+        assertFalse(navigator.popIf { it is Route.DmCall })
+        assertTrue(navigator.popIf { it is Route.Voice })
+        assertFalse("never past the root", navigator.popIf { true })
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
     }
 }
