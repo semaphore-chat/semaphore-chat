@@ -133,6 +133,7 @@ object MessageActionText {
     const val REMOVAL_LINE = "Moderators can still see it, with the reason."
     const val CANCEL = "Cancel"
     const val REACTIONS_TITLE = "Reactions"
+    const val NO_REACTIONS = "No reactions."
     fun more(count: Int) = "and $count more"
     const val DISMISS = "Dismiss"
     const val COULDNT_REACT = "Couldn't update the reaction. Try again."

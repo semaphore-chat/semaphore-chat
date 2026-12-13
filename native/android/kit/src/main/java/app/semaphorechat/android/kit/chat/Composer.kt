@@ -83,6 +83,8 @@ object ComposerText {
     const val FIELD_TAG = "composer-field"
     const val BANNER_TAG = "composer-banner"
     const val NOTICE_TAG = "composer-notice"
+    /** The second line of a refusal that gives a reason ("Reason: slow mode is on"). */
+    fun reason(reason: String) = "Reason: $reason"
     fun placeholder(channel: String) = if (channel.isEmpty()) "Message" else "Message #$channel"
     const val COUNTER_TAG = "composer-counter"
     /** The counter's spoken words, as the desktop's `ComposerCounter::spoken`. */
@@ -290,7 +292,7 @@ fun ComposerNotice(
             Icon(icon, size = IconSize.Sm)
             Column(Modifier.weight(1f)) {
                 Text(text, variant = TextVariant.Small, tone = TextTone.Secondary)
-                reason?.let { Text("Reason: $it", variant = TextVariant.Small, tone = TextTone.Dim) }
+                reason?.let { Text(ComposerText.reason(it), variant = TextVariant.Small, tone = TextTone.Dim) }
             }
         }
         action?.let {

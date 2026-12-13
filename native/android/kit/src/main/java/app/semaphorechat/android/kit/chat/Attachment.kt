@@ -214,7 +214,7 @@ fun UploadTile(
 }
 
 @Composable
-private fun TileFrame(modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+internal fun TileFrame(modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Md)
     Row(

@@ -103,6 +103,7 @@ class RemoteContentRulesTest {
      *
      * `VideoPlayback.kt` may call `setDataSource`, but only with its own [RangeDataSource]: the
      * player reads the bytes core fetched (`file_range`, the session's server), never a URL.
+     * `AudioPlayer.kt` likewise, for a chat audio attachment's inline player.
      * `SoundboardDecoder.kt` likewise: its extractor reads only the clip bytes core handed it.
      */
     @Test
@@ -130,6 +131,16 @@ class RemoteContentRulesTest {
                 listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
                     .filter { it in text }
                     .forEach { found -> fail("VideoPlayback.kt must not use $found") }
+            }
+            if (file.name == "AudioPlayer.kt") {
+                // The chat's audio player, fed from memory: `setDataSource(source)` with a
+                // MediaDataSource over core's ranged reads.
+                assertTrue(text.contains("class MediaPlayerAudio(private val source: MediaDataSource)"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("player.setDataSource(source)", "")
+                listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("AudioPlayer.kt must not use $found") }
             }
             if (file.name == "SoundboardDecoder.kt") {
                 // The extractor, fed from memory: the clip bytes core fetched for a sound.

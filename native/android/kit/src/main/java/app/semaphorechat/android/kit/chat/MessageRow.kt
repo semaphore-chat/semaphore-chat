@@ -67,6 +67,8 @@ object ChatKitText {
     const val NOT_SENT = "Not sent"
     const val EDITED = "(edited)"
     const val REMOVED = "Message removed"
+    /** A reply's quote whose original was deleted. */
+    const val QUOTE_DELETED = "Original message was deleted"
     const val RETRY = "Retry"
     const val DELETE = "Delete"
     /** The row's long press, as the custom action TalkBack lists. */
@@ -272,7 +274,7 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Reply, size = IconSize.Xs)
         if (quote.deleted) {
-            Text("Original message was deleted", variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
+            Text(ChatKitText.QUOTE_DELETED, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
         } else {
             // The name gets up to 40% of the line, the words the rest.
             Text(quote.author, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true, modifier = Modifier.weight(0.4f, fill = false))

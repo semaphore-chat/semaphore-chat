@@ -83,12 +83,16 @@ object LoungeText {
     const val BACK = "Back to the community"
     const val FIND = "Find a community"
     const val NO_MATCH = "No community matches that."
+    const val NO_COMMUNITIES_TITLE = "No communities yet"
+    const val TRY_AGAIN = "Try again"
+    const val JOIN = "Join"
     const val LEAVE = "Leave community"
     const val LEAVE_BODY = "You'll lose access to its channels and messages. To come back, you'll need a new invite."
     const val LEAVE_IN_CALL = "You'll also leave the voice call."
     fun menuLabel(name: String) = "$name, community menu"
     fun leaveTitle(name: String) = if (name.isBlank()) "Leave this community?" else "Leave ${name.trim()}?"
     fun leaveBody(inCall: Boolean) = if (inCall) "$LEAVE_BODY $LEAVE_IN_CALL" else LEAVE_BODY
+    fun talking(names: String) = "Talking: $names"
 }
 
 /**
@@ -180,6 +184,7 @@ fun LoungeScreen(
             onOpenSettings = onOpenSettings,
             onSignOut = onSignOut,
             onAddCommunity = onAddCommunity,
+            onRetry = onRetry,
         ) {
             Pane(
                 communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers,
@@ -246,6 +251,8 @@ internal fun LoungeFrame(
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
+    /** The list failed to load: the sheet's Try again reads it again. */
+    onRetry: () -> Unit,
     pane: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -276,6 +283,7 @@ internal fun LoungeFrame(
             onOpenSettings = onOpenSettings,
             onSignOut = onSignOut,
             onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+            onRetry = onRetry,
         )
     }
 }
@@ -302,7 +310,7 @@ private fun Pane(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
                 message = communities.message,
-                action = AlertAction("Try again", onRetry),
+                action = AlertAction(LoungeText.TRY_AGAIN, onRetry),
             )
             communities is Load.Ready && communities.value.isEmpty() -> NoCommunities(onAddCommunity, canCreateCommunity)
             else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
@@ -320,7 +328,7 @@ private fun NoCommunities(onAdd: ((CommunityAddStart) -> Unit)?, canCreate: Bool
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("No communities yet", variant = TextVariant.Title, heading = true)
+        Text(LoungeText.NO_COMMUNITIES_TITLE, variant = TextVariant.Title, heading = true)
         Text(if (canCreate) LoungeText.NO_COMMUNITIES else LoungeText.NO_COMMUNITIES_JOIN, tone = TextTone.Secondary)
         if (onAdd != null) {
             // Stacked: side by side, the two labels don't fit a phone's width.
@@ -410,7 +418,7 @@ private fun CommunityHome(
                     AlertSeverity.Danger,
                     title = LoungeText.CHANNELS_FAILED,
                     message = channels.message,
-                    action = AlertAction("Try again", onRetry),
+                    action = AlertAction(LoungeText.TRY_AGAIN, onRetry),
                 )
             }
             is Load.Ready -> {
@@ -495,7 +503,7 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
             Icon(Icons.Volume2, size = IconSize.Md)
             Box(Modifier.weight(1f)) { Text(room.name, variant = TextVariant.Name, truncate = true) }
             if (onJoin != null) {
-                Button("Join", onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
+                Button(LoungeText.JOIN, onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
@@ -504,7 +512,7 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
         }
         val talking = room.people.filter { it.speaking }.map { it.name }
         if (talking.isNotEmpty()) {
-            Text("Talking: ${talkingLine(talking)}", variant = TextVariant.Meta, tone = TextTone.Accent, truncate = true)
+            Text(LoungeText.talking(talkingLine(talking)), variant = TextVariant.Meta, tone = TextTone.Accent, truncate = true)
         }
     }
 }
@@ -585,11 +593,17 @@ private fun AllCommunitiesSheet(
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onAdd: (() -> Unit)? = null,
+    onRetry: () -> Unit,
 ) {
-    Sheet(open = open, onClose = onClose, title = LoungeText.ALL) {
+    Sheet(open = open, onClose = onClose, title = LoungeText.ALL, modifier = Modifier.testTag(LoungeTags.SHEET)) {
         val all = (communities as? Load.Ready)?.value
         when {
-            all == null && communities is Load.Failed -> Alert(AlertSeverity.Danger, communities.message)
+            all == null && communities is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                communities.message,
+                title = LoungeText.COMMUNITIES_FAILED,
+                action = AlertAction(LoungeText.TRY_AGAIN, onRetry),
+            )
             all == null -> repeat(DOCK_SKELETONS) { Skeleton(SkeletonShape.TextLines()) }
             all.isEmpty() -> Text(LoungeText.NO_COMMUNITIES, tone = TextTone.Secondary)
             else -> {
@@ -691,4 +705,6 @@ object LoungeTags {
     const val SIGN_OUT = "sheet-sign-out"
     /** The "+" on the home's "Channels" title (CREATE_CHANNEL). */
     const val CREATE_CHANNEL = "home-create-channel"
+    /** The "All communities" sheet, for tests that must tell its controls from the pane's. */
+    const val SHEET = "all-communities-sheet"
 }
