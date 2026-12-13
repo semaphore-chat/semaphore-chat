@@ -177,8 +177,8 @@ class LiveKitRoomGateway(
         // [subscriptions]), so a camera or a share nobody watches costs nothing.
         liveRoom().connect(url, token, ConnectOptions(autoSubscribe = false))
         // The permission event may have arrived during the connect handshake; read it again.
-        val canPublish = liveRoom().localParticipant.permissions?.canPublish == true
-        permissions.set(RoomGateway.Permissions(canPublish))
+        val granted = liveRoom().localParticipant.permissions
+        permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
     }
 
     override fun disconnect() {
@@ -543,7 +543,10 @@ class LiveKitRoomGateway(
             is RoomEvent.TrackUnmuted ->
                 send(RoomGateway.Event.MutedChanged(event.participant.identity?.value ?: "", false))
             is RoomEvent.ParticipantPermissionsChanged -> {
-                val granted = RoomGateway.Permissions(event.newPermissions?.canPublish == true)
+                val granted = RoomGateway.Permissions.of(
+                    event.newPermissions?.canPublish == true,
+                    event.newPermissions?.canPublishSources?.map { it.name },
+                )
                 permissions.set(granted)
                 send(RoomGateway.Event.LocalPermissionsChanged(granted))
             }
@@ -589,6 +592,7 @@ class LiveKitRoomGateway(
 
     override fun setPlayback(playback: RoomGateway.Playback) {
         this.playback.set(playback)
+        soundboard.renderGain = playback.soundboardVolume.toFloat()
     }
 
     private fun send(event: RoomGateway.Event) {

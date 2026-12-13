@@ -4,11 +4,14 @@ package app.semaphorechat.android.voice
 
 import app.semaphorechat.android.screens.CallSoundboardText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -165,5 +168,93 @@ class SoundboardEngineTest {
         runCurrent()
         assertEquals(1, gateway.soundboardStops)
         assertNull(core.reports.last().second.local.soundboard)
+    }
+
+    @Test
+    fun aGrantsSourcesDecideTheMic() {
+        assertTrue(RoomGateway.Permissions.of(true, null).canPublishMicrophone)
+        assertTrue("no listed sources is every source", RoomGateway.Permissions.of(true, emptyList()).canPublishMicrophone)
+        assertTrue(RoomGateway.Permissions.of(true, listOf("CAMERA", "MICROPHONE")).canPublishMicrophone)
+        val serverMuted = RoomGateway.Permissions.of(true, listOf("CAMERA", "SCREEN_SHARE", "SCREEN_SHARE_AUDIO"))
+        assertTrue("video still goes out", serverMuted.canPublish)
+        assertFalse(serverMuted.canPublishMicrophone)
+        assertFalse(RoomGateway.Permissions.of(false, emptyList()).canPublishMicrophone)
+    }
+
+    @Test
+    fun aServerMuteThatKeepsVideoEndsTheSoundForGood() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = engine(gateway, core, CountingDecoder())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.playSoundboard("s1", ByteArray(2))
+
+        // The backend's server mute for a member who may share: canPublish stays, the mic's source goes.
+        gateway.canPublishMicrophone = false
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions.of(true, listOf("CAMERA", "SCREEN_SHARE"))))
+        runCurrent()
+        assertEquals(1, gateway.soundboardStops)
+        assertNull(core.reports.last().second.local.soundboard)
+        assertEquals(CallSoundboardText.CANT_SPEAK, refused { engine.playSoundboard("s2", ByteArray(1)) })
+
+        // Lifted: nothing comes back on its own.
+        gateway.canPublishMicrophone = null
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions.of(true, emptyList())))
+        runCurrent()
+        assertEquals(1, gateway.soundboardPlays.size)
+        assertNull(core.reports.last().second.local.soundboard)
+    }
+
+    @Test
+    fun decodedSoundsAreKeptByTheirSizeAndForgottenWithTheCall() = runTest {
+        val gateway = FakeRoomGateway()
+        val decoder = CountingDecoder()
+        val engine = engine(gateway, FakeCore(), decoder)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val big = ByteArray(4_000_000)
+        engine.playSoundboard("s1", big)
+        engine.playSoundboard("s2", big)
+        assertEquals(2, decoder.decodes)
+        engine.playSoundboard("s2", big)
+        assertEquals("the newest is kept", 2, decoder.decodes)
+        engine.playSoundboard("s1", big)
+        assertEquals("two of them don't fit: the older went", 3, decoder.decodes)
+
+        engine.disconnect()
+        engine.connect("wss://livekit.example", "token", 2u)
+        engine.playSoundboard("s1", ByteArray(2))
+        assertEquals("a new call decodes again", 4, decoder.decodes)
+    }
+
+    @Test
+    fun ourOwnSoundFollowsTheOutputVolume() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = engine(gateway, FakeCore(), CountingDecoder())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setMediaSettings(MediaSettings(outputVolume = 50))
+        runCurrent()
+        assertEquals(0.5, gateway.playback.soundboardVolume, 1e-9)
+    }
+
+    @Test
+    fun aSoundTappedInOneCallNeverPlaysIntoTheNext() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = engine(gateway, FakeCore(), CountingDecoder())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        // The decode waits its turn on its own dispatcher; the call ends and another starts meanwhile.
+        val play = async { runCatching { engine.playSoundboard("s1", ByteArray(2)) } }
+        launch {
+            engine.disconnect()
+            engine.connect("wss://livekit.example", "token", 2u)
+        }
+        runCurrent()
+        val failure = play.await().exceptionOrNull()
+        assertTrue("refused, not played: $failure", failure is MediaException.Failed)
+        assertEquals(CallSoundboardText.NOT_IN_CALL, (failure as MediaException.Failed).reason)
+        assertTrue(gateway.soundboardPlays.isEmpty())
     }
 }

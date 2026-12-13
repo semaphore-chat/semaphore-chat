@@ -74,13 +74,30 @@ interface RoomGateway {
         val micVolumes: Map<String, Double> = emptyMap(),
         val shareVolumes: Map<String, Double> = emptyMap(),
         val defaultVolume: Double = 1.0,
+        /** Our own soundboard sound as we hear it: Settings > Output volume, 0 to 2. */
+        val soundboardVolume: Double = 1.0,
     ) {
         fun volume(identity: String, screenShareAudio: Boolean): Double =
             (if (screenShareAudio) shareVolumes else micVolumes)[identity] ?: defaultVolume
     }
 
-    /** What the room lets us publish. */
-    data class Permissions(val canPublish: Boolean)
+    /**
+     * What the room lets us publish. A server mute keeps [canPublish] for a member who may still
+     * share video, and takes only the microphone out of the allowed sources: [canPublishMicrophone]
+     * says whether the mic (and with it the soundboard, mixed into it) may go out.
+     */
+    data class Permissions(val canPublish: Boolean, val canPublishMicrophone: Boolean = canPublish) {
+        companion object {
+            /**
+             * From LiveKit's grant, its sources by name (`Track.Source.name`): no listed sources
+             * means every source.
+             */
+            fun of(canPublish: Boolean, sources: Collection<String>?) = Permissions(
+                canPublish = canPublish,
+                canPublishMicrophone = canPublish && (sources.isNullOrEmpty() || "MICROPHONE" in sources),
+            )
+        }
+    }
 
     /**
      * One remote publication, audio or video, subscribed or not. The room connects with

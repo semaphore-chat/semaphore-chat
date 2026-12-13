@@ -139,9 +139,21 @@ class LiveKitMediaEngine(
     /** Each play's number: a stop or a newer play makes an older one's end do nothing. */
     private var soundTurn = 0
 
-    /** Decoded sounds by id, the most recently played last; a few, since each is a few MB. */
-    private val clips = object : LinkedHashMap<String, SoundboardClip>(KEPT_CLIPS, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SoundboardClip>?) = size > KEPT_CLIPS
+    /**
+     * Decoded sounds by id, the most recently played last, for this call only: as many as fit in
+     * [KEPT_SAMPLES] samples (a 30 s sound at 48 kHz is 5.8 MB of floats).
+     */
+    private val clips = object : LinkedHashMap<String, SoundboardClip>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SoundboardClip>?): Boolean {
+            var kept = values.sumOf { it.samples.size.toLong() }
+            val each = entries.iterator()
+            // Drop the least recently played until the rest fit, keeping the newest even if it alone doesn't.
+            while (kept > KEPT_SAMPLES && size > 1) {
+                kept -= each.next().value.samples.size
+                each.remove()
+            }
+            return false
+        }
     }
 
     init {
@@ -210,6 +222,7 @@ class LiveKitMediaEngine(
         cameraOn = false
         endShare()
         endSound()
+        clips.clear()
         videoDemands = emptyList()
         gateway.disconnect()
     }
@@ -381,6 +394,7 @@ class LiveKitMediaEngine(
      */
     override suspend fun playSoundboard(soundId: String, bytes: ByteArray) = onEngine {
         soundRefusal()?.let { throw MediaException.Failed(reason = it) }
+        val forCall = call
         val clip = clips[soundId] ?: try {
             withContext(decoding) { decoder.decode(bytes) }
         } catch (cancelled: CancellationException) {
@@ -388,8 +402,10 @@ class LiveKitMediaEngine(
         } catch (failed: Exception) {
             throw MediaException.Failed(reason = failed.message ?: CallSoundboardText.UNREADABLE)
         }.also { clips[soundId] = it }
-        // The decode let other work run: the call may have ended, or the mic gone off, meanwhile.
+        // The decode let other work run: the call may have ended (or another begun), or the mic
+        // gone off, meanwhile. A sound tapped in one call never plays into the next.
         soundRefusal()?.let { throw MediaException.Failed(reason = it) }
+        if (call != forCall) throw MediaException.Failed(reason = CallSoundboardText.NOT_IN_CALL)
         val turn = ++soundTurn
         gateway.playSoundboard(clip) {
             launchEngine("the end of a soundboard sound was not handled") { soundEnded(turn) }
@@ -410,7 +426,7 @@ class LiveKitMediaEngine(
         call == null || link !is Link.Connected -> CallSoundboardText.NOT_IN_CALL
         deafened -> CallSoundboardText.DEAFENED
         muted -> CallSoundboardText.MUTED
-        !gateway.snapshot().permissions.canPublish -> CallSoundboardText.CANT_SPEAK
+        !gateway.snapshot().permissions.canPublishMicrophone -> CallSoundboardText.CANT_SPEAK
         else -> null
     }
 
@@ -495,8 +511,9 @@ class LiveKitMediaEngine(
                 }
             }
             is RoomGateway.Event.LocalPermissionsChanged -> {
-                // No longer allowed to speak: the sound goes with the mic.
-                if (!event.permissions.canPublish) endSound()
+                // No longer allowed to speak (a server mute takes only the mic's source): the
+                // sound goes with the mic, and does not come back when the mute is lifted.
+                if (!event.permissions.canPublishMicrophone) endSound()
                 syncMic()
             }
             // Data saver follows the network mid-call: the gateway sizes the camera again.
@@ -605,6 +622,7 @@ class LiveKitMediaEngine(
                 micVolumes = volumes.mapValues { volume(it.value) * output },
                 shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
                 defaultVolume = output,
+                soundboardVolume = output,
             ),
         )
         for (participant in gateway.snapshot().participants) {
@@ -720,7 +738,7 @@ class LiveKitMediaEngine(
     private companion object {
         const val TAG = "SemaphoreVoice"
 
-        /** Decoded sounds kept at once. */
-        const val KEPT_CLIPS = 8
+        /** Decoded samples kept at once, across sounds: about 24 MB of floats. */
+        const val KEPT_SAMPLES = 6_000_000L
     }
 }

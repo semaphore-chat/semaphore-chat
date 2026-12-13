@@ -132,4 +132,49 @@ class SoundboardMixerTest {
         assertEquals(1_000f, frame.get(0))
         assertTrue("the gate judged the mic, not the sound", (mic.state()?.level ?: 0f) < 1f)
     }
+
+    @Test
+    fun ourPlayoutFollowsTheOutputVolumeAndTheCallHearsItAsIs() {
+        val mixer = SoundboardMixer()
+        mixer.renderGain = 0.5f
+        mixer.play(SoundboardClip(FloatArray(10) { 1_000f }, 48_000)) {}
+        val heard = FloatArray(2)
+        mixer.mixRender(heard, 2, 48_000)
+        assertEquals(500f, heard[0])
+        val sent = FloatArray(2)
+        mixer.mixCapture(sent, 2, 48_000)
+        assertEquals(1_000f, sent[0])
+    }
+
+    @Test
+    fun onlySixteenBitAndFloatPcmAreRead() {
+        val collector = PcmCollector()
+        val bytes = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.nativeOrder())
+        for (other in listOf(android.media.AudioFormat.ENCODING_PCM_8BIT, android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED, android.media.AudioFormat.ENCODING_PCM_32BIT)) {
+            try {
+                collector.add(bytes.duplicate(), 1, other)
+                org.junit.Assert.fail("encoding $other should be refused")
+            } catch (refused: IllegalArgumentException) {
+                assertEquals(app.semaphorechat.android.screens.CallSoundboardText.UNREADABLE, refused.message)
+            }
+        }
+        bytes.asShortBuffer().put(shortArrayOf(100, 200))
+        collector.add(bytes.duplicate().limit(4) as java.nio.ByteBuffer, 1, android.media.AudioFormat.ENCODING_PCM_16BIT)
+        assertEquals(2, collector.size)
+    }
+
+    @Test
+    fun aDecodePastItsDeadlineIsRefused() {
+        var now = 1_000L
+        val deadline = DecodeDeadline({ now }, 5_000L)
+        now += 5_000L
+        deadline.check()
+        now += 1
+        try {
+            deadline.check()
+            org.junit.Assert.fail("past the deadline")
+        } catch (refused: IllegalArgumentException) {
+            assertEquals(app.semaphorechat.android.screens.CallSoundboardText.UNREADABLE, refused.message)
+        }
+    }
 }

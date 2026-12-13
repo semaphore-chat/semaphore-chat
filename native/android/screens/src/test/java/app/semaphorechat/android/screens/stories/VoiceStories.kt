@@ -432,8 +432,9 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-soundboard-muted") {
         Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.MUTED))
     },
-    Story("screen-voice-soundboard-server-muted-playing") {
-        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), playing = "s1", blocked = CallSoundboardText.SERVER_MUTED))
+    // A server mute ends the sound playing: what's left is the reason, nothing playing.
+    Story("screen-voice-soundboard-server-muted") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.SERVER_MUTED))
     },
     Story("screen-voice-soundboard-narrow") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS)), width = 320) },
     Story("screen-voice-soundboard-landscape") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS), playing = "m2"), height = 360) },

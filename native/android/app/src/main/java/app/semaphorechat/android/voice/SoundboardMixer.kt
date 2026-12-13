@@ -48,6 +48,9 @@ class SoundboardMixer {
     @Volatile private var playing: Playing? = null
     private var turns = 0
 
+    /** How loud we hear our own sound: Settings > Output volume (0 to 2). The call hears it as is. */
+    @Volatile var renderGain = 1f
+
     /** Starts [clip], replacing any sound playing. [onEnd] runs once, on an audio thread, when it plays out. */
     @Synchronized
     fun play(clip: SoundboardClip, onEnd: () -> Unit) {
@@ -78,7 +81,7 @@ class SoundboardMixer {
     fun mixRender(frame: FloatArray, count: Int, rate: Int): Boolean {
         val now = playing ?: return false
         if (now.ended) return false
-        mixInto(now.clip, now.render, frame, count, rate)
+        mixInto(now.clip, now.render, frame, count, rate, renderGain)
         return true
     }
 
@@ -99,10 +102,17 @@ class SoundboardMixer {
     companion object {
         /**
          * Adds [clip] from [place] into [frame][0 until count], resampled to [rate] by linear
-         * interpolation, clipped to 16 bits. Returns whether any of the clip is left after these
-         * samples.
+         * interpolation, scaled by [gain], clipped to 16 bits. Returns whether any of the clip is
+         * left after these samples.
          */
-        internal fun mixInto(clip: SoundboardClip, place: Cursor, frame: FloatArray, count: Int, rate: Int): Boolean {
+        internal fun mixInto(
+            clip: SoundboardClip,
+            place: Cursor,
+            frame: FloatArray,
+            count: Int,
+            rate: Int,
+            gain: Float = 1f,
+        ): Boolean {
             val samples = clip.samples
             if (rate <= 0 || samples.isEmpty()) return false
             val step = clip.rate.toDouble() / rate
@@ -114,7 +124,7 @@ class SoundboardMixer {
                 val fraction = (position - index).toFloat()
                 val next = if (index < last) samples[index + 1] else samples[index]
                 val sample = samples[index] + (next - samples[index]) * fraction
-                frame[i] = (frame[i] + sample).coerceIn(-32_768f, 32_767f)
+                frame[i] = (frame[i] + sample * gain).coerceIn(-32_768f, 32_767f)
                 position += step
                 i++
             }

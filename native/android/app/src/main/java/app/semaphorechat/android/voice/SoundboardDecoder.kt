@@ -20,8 +20,11 @@ fun interface SoundboardDecoder {
  * the server takes (MP3, WAV, OGG, WebM and AAC) all have a decoder on every Android this app
  * runs on. Channels are averaged to mono; the clip keeps the file's rate, and the mixer resamples.
  */
-class PlatformSoundboardDecoder : SoundboardDecoder {
+class PlatformSoundboardDecoder(
+    private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+) : SoundboardDecoder {
     override fun decode(bytes: ByteArray): SoundboardClip {
+        val deadline = DecodeDeadline(nowMs, DEADLINE_MS)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -44,6 +47,7 @@ class PlatformSoundboardDecoder : SoundboardDecoder {
             var inputDone = false
             var outputDone = false
             while (!outputDone) {
+                deadline.check()
                 if (!inputDone) {
                     val index = codec.dequeueInputBuffer(TIMEOUT_US)
                     if (index >= 0) {
@@ -76,6 +80,7 @@ class PlatformSoundboardDecoder : SoundboardDecoder {
                         codec.releaseOutputBuffer(index, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                         if (out.size > MAX_SECONDS * rate) throw IllegalArgumentException(CallSoundboardText.TOO_LONG)
+                        if (out.size > MAX_SAMPLES) throw IllegalArgumentException(CallSoundboardText.TOO_LONG)
                     }
                 }
             }
@@ -106,12 +111,26 @@ class PlatformSoundboardDecoder : SoundboardDecoder {
         override fun close() = Unit
     }
 
-    private companion object {
+    internal companion object {
         const val TIMEOUT_US = 10_000L
 
-        /** Longer than any sound the server takes (1 MiB); a file that decodes longer is refused. */
-        const val MAX_SECONDS = 60
+        /** The server takes sounds up to 30 s; a file that decodes longer is refused. */
+        const val MAX_SECONDS = 30
 
+        /** 30 s at 96 kHz, whatever rate a file claims. */
+        const val MAX_SAMPLES = 30 * 96_000
+
+        /** A decode that takes longer than this is a codec that hangs: the file is refused. */
+        const val DEADLINE_MS = 5_000L
+    }
+}
+
+/** A wall-clock limit on one decode: [check] refuses the file once [limitMs] have passed. */
+internal class DecodeDeadline(private val nowMs: () -> Long, private val limitMs: Long) {
+    private val end = nowMs() + limitMs
+
+    fun check() {
+        if (nowMs() > end) throw IllegalArgumentException(CallSoundboardText.UNREADABLE)
     }
 }
 
@@ -121,9 +140,15 @@ internal class PcmCollector {
     var size = 0
         private set
 
-    /** Adds [buffer]'s interleaved frames of [channels] in [encoding] (16-bit or float PCM). */
+    /**
+     * Adds [buffer]'s interleaved frames of [channels] in [encoding]: 16-bit or float PCM, the two
+     * a decoder hands out by default; any other (8-bit, 24-bit, 32-bit integer) is refused.
+     */
     fun add(buffer: java.nio.ByteBuffer, channels: Int, encoding: Int) {
         val perChannel = maxOf(1, channels)
+        if (encoding != AudioFormat.ENCODING_PCM_FLOAT && encoding != AudioFormat.ENCODING_PCM_16BIT) {
+            throw IllegalArgumentException(CallSoundboardText.UNREADABLE)
+        }
         if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
             val floats = buffer.asFloatBuffer()
             while (floats.remaining() >= perChannel) {

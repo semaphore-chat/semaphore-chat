@@ -78,6 +78,9 @@ class FakeRoomGateway : RoomGateway {
     /** Runs inside [connect] once it is recorded, for a test that cancels a connect mid-flight. */
     var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
+
+    /** Null: follows [canPublish]. False: a server mute that keeps video (no MICROPHONE source). */
+    var canPublishMicrophone: Boolean? = null
     var localIdentity = "me"
     var localName = "Me"
 
@@ -414,7 +417,7 @@ class FakeRoomGateway : RoomGateway {
         localName = localName,
         localSpeaking = localIdentity in speaking,
         localQuality = ConnectionQuality.GOOD,
-        permissions = RoomGateway.Permissions(canPublish),
+        permissions = RoomGateway.Permissions(canPublish, canPublishMicrophone ?: canPublish),
         participants = participants.values.map { participant ->
             RoomGateway.Participant(
                 identity = participant.identity,
