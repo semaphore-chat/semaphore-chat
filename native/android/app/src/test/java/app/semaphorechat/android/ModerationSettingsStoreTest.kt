@@ -183,9 +183,10 @@ class ModerationSettingsStoreTest {
     fun theSoonestTimeoutsEndAsksCoreAndAServerBehindGetsCappedReAsks() = runTest {
         val core = Fake(this, start)
         val end = start + 60_000
+        val later = start + 10 * 60_000
         core.timeouts = Load.Ready(
             listOf(
-                TimeoutItem(bo, ada, null, start, start + 10 * 60_000, canLift = true),
+                TimeoutItem(bo, ada, null, start, later, canLift = true),
                 TimeoutItem(ada, bo, null, start, end, canLift = true),
             ),
         )
@@ -197,9 +198,62 @@ class ModerationSettingsStoreTest {
         runCurrent()
         assertTrue(core.elapsed.isEmpty())
         // The server never drops it: at its end, then 30 s, 2 min and 5 min later, then no more.
+        // Once that end has no re-asks left, the next one is followed instead.
         advanceTimeBy(24 * 60 * 60_000L)
         runCurrent()
-        assertEquals(listOf(end, end + 30_000, end + 150_000, end + 450_000), core.elapsed)
+        assertEquals(
+            listOf(end, end + 30_000, end + 150_000, end + 450_000) +
+                listOf(later, later + 30_000, later + 150_000, later + 450_000),
+            core.elapsed,
+        )
+    }
+
+    @Test
+    fun nothingIsReadOrTimedOnceThePageIsGone() = runTest {
+        val core = Fake(this, start)
+        core.timeouts = Load.Ready(listOf(TimeoutItem(bo, ada, null, start, start + 60_000, canLift = true)))
+        core.log = LogRead(Load.Ready(listOf(LogItem("1", LogKind.Ban, ada, bo, null, start))), total = 3)
+        val store = ModerationSettingsStore("c1", core, backgroundScope)
+        core.onElapsed = { store.refresh(setOf(ViewKey.Timeouts("c1")), requested = false) }
+        store.open()
+        store.select(ModerationTab.Log)
+        core.moreGate = CompletableDeferred()
+        store.more()
+        runCurrent()
+        store.select(ModerationTab.Timeouts)
+        store.dispose()
+        core.reads.clear()
+        // A page from before the page closed lands: no read, and no timer armed again.
+        core.moreGate!!.complete(Unit)
+        runCurrent()
+        assertTrue(core.reads.isEmpty())
+        advanceTimeBy(24 * 60 * 60_000L)
+        runCurrent()
+        assertTrue(core.elapsed.isEmpty())
+        // Nor does a burst.
+        store.refresh(setOf(ViewKey.Timeouts("c1")), requested = false)
+        assertTrue(core.reads.isEmpty())
+        advanceTimeBy(24 * 60 * 60_000L)
+        runCurrent()
+        assertTrue(core.elapsed.isEmpty())
+    }
+
+    @Test
+    fun aFailureFromTheOldFilterIsNotShownUnderTheNewOne() = runTest {
+        val core = Fake(this, start)
+        core.log = LogRead(Load.Ready(listOf(LogItem("1", LogKind.Ban, ada, bo, null, start))), total = 3)
+        val store = ModerationSettingsStore("c1", core, backgroundScope)
+        store.open()
+        store.select(ModerationTab.Log)
+        core.moreGate = CompletableDeferred()
+        core.moreFails = "Too many requests"
+        store.more()
+        runCurrent()
+        store.setFilter(LogKind.Ban)
+        runCurrent()
+        core.moreGate!!.complete(Unit)
+        runCurrent()
+        assertNull(store.model.value.log.moreError)
     }
 
     @Test

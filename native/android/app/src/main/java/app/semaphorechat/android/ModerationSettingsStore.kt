@@ -155,6 +155,12 @@ class ModerationSettingsStore(
 
     private val timer = TimeoutEndTimer(scope, backend::now) { backend.timeoutElapsed(communityId) }
 
+    /** The page left the stack: nothing read after it (nor a timer re-armed). */
+    private var disposed = false
+
+    /** The timeout ends whose capped re-asks are used up, so the next soonest is followed instead. */
+    private val spentEnds = mutableSetOf<Long>()
+
     /** The page is shown: its rights, then the tab's list. */
     fun open() {
         readRights()
@@ -170,6 +176,7 @@ class ModerationSettingsStore(
 
     /** Core's burst named [views] ([requested]: a refresh asks for everything). */
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
+        if (disposed) return
         val all = requested || ViewKey.Session in views
         val rights = all || ViewKey.InstancePermissions in views ||
             views.any { it is ViewKey.CommunityPermissions && it.communityId == communityId }
@@ -193,6 +200,8 @@ class ModerationSettingsStore(
     fun more() {
         val log = state.value.log
         if (!log.hasMore || log.loadingMore) return
+        // The filter the page belongs to: a failure from it must not show under another.
+        val filter = log.filter
         state.update { it.copy(log = it.log.copy(loadingMore = true, moreError = null)) }
         scope.launch {
             val error = try {
@@ -201,13 +210,19 @@ class ModerationSettingsStore(
             } catch (failure: CoreException) {
                 failureText(failure, ModerationSettingsText.MORE_FAILED)
             }
-            state.update { it.copy(log = it.log.copy(moreError = error)) }
+            if (disposed) return@launch
+            if (state.value.log.filter == filter) {
+                state.update { it.copy(log = it.log.copy(moreError = error)) }
+            }
             readTab()
         }
     }
 
     /** The page left the stack: nothing more to wait for. */
-    fun dispose() = timer.cancel()
+    fun dispose() {
+        disposed = true
+        cancelTimer()
+    }
 
     private fun readRights() {
         val rights = backend.rights(communityId) ?: return
@@ -218,25 +233,26 @@ class ModerationSettingsStore(
     }
 
     private fun readTab() {
+        if (disposed) return
         val current = state.value
         val tabs = current.tabs ?: return
         if (current.tab !in tabs) {
-            timer.cancel()
+            cancelTimer()
             return
         }
         when (current.tab) {
             ModerationTab.Bans -> {
-                timer.cancel()
+                cancelTimer()
                 val bans = backend.bans(communityId)
                 state.update { it.copy(bans = bans) }
             }
             ModerationTab.Timeouts -> {
                 val timeouts = backend.timeouts(communityId)
                 state.update { it.copy(timeouts = timeouts) }
-                timer.follow((timeouts as? Load.Ready)?.value?.minOfOrNull { it.expiresAtMs })
+                followTimeoutEnds((timeouts as? Load.Ready)?.value.orEmpty().map { it.expiresAtMs })
             }
             ModerationTab.Log -> {
-                timer.cancel()
+                cancelTimer()
                 val log = backend.log(communityId)
                 state.update {
                     it.copy(
@@ -250,6 +266,27 @@ class ModerationSettingsStore(
                     )
                 }
             }
+        }
+    }
+
+    private fun cancelTimer() {
+        spentEnds.clear()
+        timer.cancel()
+    }
+
+    /** Waits for the soonest timeout end, then the next once one's capped re-asks are gone. */
+    private fun followTimeoutEnds(ends: List<Long>) {
+        if (ends.isEmpty()) {
+            cancelTimer()
+            return
+        }
+        val live = ends.toSet()
+        // An end no longer listed has nothing left to ask about: one back later starts over.
+        spentEnds.retainAll(live)
+        for (end in live.sorted()) {
+            if (end in spentEnds) continue
+            if (timer.follow(end)) return
+            spentEnds += end
         }
     }
 }

@@ -41,13 +41,14 @@ class TimeoutEndTimer(
     /** Waiting for [until]; null once it fired (or with nothing to wait for). */
     private var job: Job? = null
 
-    fun follow(end: Long?) {
+    /** Whether a wait is set for [end]; false with nothing to wait for (null, or its re-asks used up). */
+    fun follow(end: Long?): Boolean {
         synchronized(lock) {
             if (end == null) {
                 stop()
-                return
+                return false
             }
-            if (until == end && job != null) return
+            if (until == end && job != null) return true
             job?.cancel()
             job = null
             val fresh = until != end
@@ -58,7 +59,7 @@ class TimeoutEndTimer(
                 end - current
             } else {
                 if (fresh) tries = 0
-                if (tries >= TIMEOUT_RECHECK_MS.size) return
+                if (tries >= TIMEOUT_RECHECK_MS.size) return false
                 TIMEOUT_RECHECK_MS[tries].also { tries++ }
             }
             lateinit var mine: Job
@@ -70,6 +71,7 @@ class TimeoutEndTimer(
             }
             job = mine
             mine.start()
+            return true
         }
     }
 
