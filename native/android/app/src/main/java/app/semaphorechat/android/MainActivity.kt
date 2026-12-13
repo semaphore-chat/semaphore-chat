@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.screens.selfQuality
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
@@ -841,6 +842,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     busy = current.status.busy(),
                     onOpen = model::openCurrentCall,
+                    quality = current.selfQuality(),
                 )
             }
             // A newer release from the signed feed: a non-blocking row, on every screen but the

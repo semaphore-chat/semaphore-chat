@@ -373,6 +373,16 @@ object SemaphoreHost {
                     }
             },
         )
+        // The call's sound cues (#1183), as this phone's Call sounds setting allows.
+        val callSounds = CallSoundsStore(PrefsCallSoundsStorage(app))
+        CallCues(
+            events = events.observed,
+            calling = calling(voice.call),
+            scope = modelScope,
+            settings = { callSounds.settings.value },
+            inCallAudio = { inCallAudio(app) },
+            player = SoundPoolCuePlayer(app),
+        )
         val incoming = IncomingCalls(
             read = { core.incomingCall() },
             events = events.observed,
@@ -425,6 +435,7 @@ object SemaphoreHost {
             onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
             voiceSettings = voiceSettings,
+            callSounds = callSounds,
             ringing = incoming.ring,
             remoteContent = remoteContent,
             pictures = pictures,
