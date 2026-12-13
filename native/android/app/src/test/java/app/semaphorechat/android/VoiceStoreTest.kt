@@ -82,10 +82,28 @@ class VoiceStoreTest {
 
         override fun prejoin(communityId: String, channelId: String): VoicePreJoinView = prejoin
 
+        /** Core's debug view; a failing join with [failureOnJoin] records it as core does. */
+        var diag = uniffi.semaphore.VoiceDiagnosticsView(VoiceStatus.DISCONNECTED, "lk.example.org", null, null, emptyList())
+        var failureOnJoin: uniffi.semaphore.JoinFailure? = null
+        var refreshes = 0
+
+        private fun failJoin(message: String): Nothing {
+            failureOnJoin?.let { diag = diag.copy(lastFailure = it) }
+            throw IllegalStateException(message)
+        }
+
+        override fun diagnostics() = diag
+
+        override fun diagnosticsReport() = "Semaphore voice diagnostics\nStatus: ${diag.status}"
+
+        override suspend fun refreshDiagnostics() {
+            refreshes++
+        }
+
         override suspend fun join(channelId: String, options: VoiceJoinOptions) {
             log += "join"
             joins += channelId to options
-            joinFails?.let { throw IllegalStateException(it) }
+            joinFails?.let { failJoin(it) }
             view = endsDuringJoin ?: connected(muted = options.muted, deafened = options.deafened)
         }
 
@@ -94,7 +112,7 @@ class VoiceStoreTest {
         override suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions) {
             log += "joinDm"
             dmJoins += dmGroupId to options
-            joinFails?.let { throw IllegalStateException(it) }
+            joinFails?.let { failJoin(it) }
             view = endsDuringJoin ?: connected(muted = options.muted, deafened = options.deafened)
                 .copy(channelId = null, room = VoiceRoom.Dm(dmGroupId))
         }
@@ -993,7 +1011,8 @@ class VoiceStoreTest {
         joinSquad(voice)
 
         assertEquals(listOf("start", "join", "stop"), log)
-        assertEquals("no route", voice.joinError.value)
+        assertEquals("no route", voice.joinError.value?.message)
+        assertNull("core did not classify it", voice.joinError.value?.kind)
         assertNotNull("the sheet stays for another try", voice.prejoin.value)
         assertTrue(joined.isEmpty())
     }
@@ -1455,6 +1474,135 @@ class VoiceStoreTest {
         assertTrue(callBarVisible(Route.Dm("dm"), call))
     }
 
+
+    // ----- the failed-join alert and the call details sheet (#1185) ---------------------------
+
+    private fun failure(cls: uniffi.semaphore.JoinFailureClass, at: Long) =
+        uniffi.semaphore.JoinFailure(cls, "dial wss://10.0.0.7:7880 refused", 812uL, at.toULong())
+
+    @Test
+    fun aClassifiedJoinFailureShowsItsClassAndRetriesTheSameJoin() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply {
+            joinFails = "dial wss://10.0.0.7:7880 refused"
+            failureOnJoin = failure(uniffi.semaphore.JoinFailureClass.MEDIA_UNREACHABLE, 5)
+        }
+        val voice = voice(core)
+        joinSquad(voice, muted = true)
+        val notice = voice.joinError.value!!
+        assertEquals(app.semaphorechat.android.screens.JoinFailureKind.MediaUnreachable, notice.kind)
+        assertEquals("Can't connect to voice", notice.title)
+        assertFalse("the alert shows the class's words, not the address", notice.message.contains("10.0.0.7"))
+        assertTrue(notice.retry)
+
+        core.joinFails = null
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(2, core.joins.size)
+        assertEquals("the same mute", true, core.joins.last().second.muted)
+        assertNull(voice.joinError.value)
+        assertNotNull(voice.call.value)
+    }
+
+    @Test
+    fun aStaleFailureIsNotThisJoinsClass() = runTest {
+        val old = failure(uniffi.semaphore.JoinFailureClass.PERMISSION, 1)
+        val core = FakeVoiceCore(view = disconnected()).apply {
+            diag = diag.copy(lastFailure = old)
+            joinFails = "the call was left while joining"
+            // Superseded: core keeps the earlier failure.
+            failureOnJoin = old
+        }
+        val voice = voice(core)
+        joinSquad(voice)
+        assertNull(voice.joinError.value?.kind)
+        assertEquals("the call was left while joining", voice.joinError.value?.message)
+    }
+
+    @Test
+    fun aNotAllowedFailureOffersNoRetry() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply {
+            joinFails = "FORBIDDEN"
+            failureOnJoin = failure(uniffi.semaphore.JoinFailureClass.PERMISSION, 9)
+        }
+        val voice = voice(core)
+        joinSquad(voice)
+        assertFalse(voice.joinError.value!!.retry)
+    }
+
+    @Test
+    fun aFailedDmJoinRetriesTheDm() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply {
+            joinFails = "timeout"
+            failureOnJoin = failure(uniffi.semaphore.JoinFailureClass.SERVER_UNREACHABLE, 3)
+        }
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        assertNull("no pre-join sheet: the app shows the alert on its own", voice.prejoin.value)
+        assertEquals(app.semaphorechat.android.screens.JoinFailureKind.ServerUnreachable, voice.joinError.value?.kind)
+        core.joinFails = null
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(listOf("dm-priya", "dm-priya"), core.dmJoins.map { it.first })
+        assertNotNull(voice.call.value)
+    }
+
+    @Test
+    fun theDetailsSheetRefreshesWhileOpenAndStopsWhenClosed() = runTest {
+        val core = FakeVoiceCore()
+        core.diag = core.diag.copy(
+            status = VoiceStatus.CONNECTED,
+            media = uniffi.semaphore.MediaDiagnostics(listOf("relay"), 40u, 1.5f, 3u, null, "opus", 64u, 32u),
+            events = listOf(uniffi.semaphore.VoiceDiagnosticEvent(1uL, "join failed (MediaUnreachable): wss://10.0.0.7")),
+        )
+        val voice = voice(core)
+        runCurrent()
+        voice.openDetails()
+        runCurrent()
+        val model = voice.details.value!!
+        assertEquals(CallStatus.Connected, model.status)
+        assertEquals(40, model.media?.rttMs)
+        assertEquals("lk.example.org", model.serverHost)
+        assertNotNull("the call's own state too", model.call)
+        assertEquals(1, core.refreshes)
+        testScheduler.advanceTimeBy(DETAILS_REFRESH_MS * 3)
+        runCurrent()
+        assertEquals(4, core.refreshes)
+        voice.closeDetails()
+        runCurrent()
+        assertNull(voice.details.value)
+        testScheduler.advanceTimeBy(DETAILS_REFRESH_MS * 5)
+        runCurrent()
+        assertEquals("closed: no more refreshes", 4, core.refreshes)
+        assertTrue(voice.detailsReport().startsWith("Semaphore voice diagnostics"))
+    }
+
+    @Test
+    fun theDetailsModelKeepsOnlyTheFailuresClass() {
+        val view = uniffi.semaphore.VoiceDiagnosticsView(
+            VoiceStatus.DISCONNECTED,
+            null,
+            null,
+            failure(uniffi.semaphore.JoinFailureClass.MEDIA_UNREACHABLE, 7),
+            emptyList(),
+        )
+        val model = callDetailsModel(view, null)
+        assertEquals(
+            app.semaphorechat.android.screens.FailedJoinDetails(app.semaphorechat.android.screens.JoinFailureKind.MediaUnreachable, 812, 7),
+            model.lastFailure,
+        )
+        assertFalse(model.toString().contains("10.0.0.7"))
+        assertNull(model.call)
+    }
+
+    @Test
+    fun everyCoreClassHasAKind() {
+        uniffi.semaphore.JoinFailureClass.entries.forEach { it.toKind() }
+        assertEquals(
+            app.semaphorechat.android.screens.JoinFailureKind.entries.size,
+            uniffi.semaphore.JoinFailureClass.entries.map { it.toKind() }.toSet().size,
+        )
+    }
 }
 
 // ----- views the fake core hands the store ------------------------------------------------

@@ -49,6 +49,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +59,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import livekit.org.webrtc.RTCStatsReport
 import uniffi.semaphore.ConnectionQuality
 
 /**
@@ -347,6 +350,22 @@ class LiveKitRoomGateway(
         participants = emptyList(),
     )
 
+    override suspend fun stats(): RoomGateway.Stats? {
+        // Each callback fires once; one that never comes (no transport yet) is given up on.
+        val publisher = CompletableDeferred<List<RtcStat>>()
+        val subscriber = CompletableDeferred<List<RtcStat>>()
+        lifetime.whileLive {
+            room.getPublisherRTCStats { report -> publisher.complete(statsOf(report)) }
+            room.getSubscriberRTCStats { report -> subscriber.complete(statsOf(report)) }
+        } ?: return null
+        return withTimeoutOrNull(STATS_TIMEOUT_MS) {
+            RoomGateway.Stats(publisher = publisher.await(), subscriber = subscriber.await())
+        }
+    }
+
+    private fun statsOf(report: RTCStatsReport): List<RtcStat> =
+        report.statsMap.values.map { RtcStat(id = it.id, type = it.type, members = it.members) }
+
     private fun snapshotOf(room: Room): RoomGateway.Snapshot {
         val local = room.localParticipant
         val self = local.identity?.value ?: ""
@@ -625,6 +644,9 @@ internal fun audioOptions(settings: MediaSettings) = LocalAudioTrackOptions(
 )
 
 private const val TAG = "LiveKitRoomGateway"
+
+/** How long the call details sheet waits for a peer connection's stats. */
+private const val STATS_TIMEOUT_MS = 2_000L
 
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
     LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT

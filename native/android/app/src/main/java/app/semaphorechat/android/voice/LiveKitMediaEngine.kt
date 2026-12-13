@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.MediaDiagnostics
 import uniffi.semaphore.MediaEngineHost
 import uniffi.semaphore.MediaException
 import uniffi.semaphore.MediaLocal
@@ -63,6 +64,8 @@ class LiveKitMediaEngine(
     private val core: MediaEngineCore,
     scope: CoroutineScope,
     private val log: VoiceLog = VoiceLog { message, error -> Log.e(TAG, message, error) },
+    /** Milliseconds on a monotonic clock, for the bitrates. */
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : MediaEngineHost {
     /**
      * Where the engine's state lives: [scope]'s dispatcher cut down to one task at a time. The
@@ -118,6 +121,9 @@ class LiveKitMediaEngine(
     private var lastReport: MediaReport? = null
     private var rejoin: Job? = null
 
+    /** The byte totals of the last [diagnostics], for its bitrates; a new call starts again. */
+    private var statsTotals: StatsTotals? = null
+
     /** Set while [disconnect] runs: a disconnect of our own is not one to rejoin. */
     private var leaving = false
 
@@ -145,6 +151,7 @@ class LiveKitMediaEngine(
         this@LiveKitMediaEngine.url = url
         link = Link.Connecting
         lastReport = null
+        statsTotals = null
         cameraOn = false
         endShare()
         videoDemands = emptyList()
@@ -181,10 +188,30 @@ class LiveKitMediaEngine(
         url = null
         link = Link.Disconnected(null)
         lastReport = null
+        statsTotals = null
         cameraOn = false
         endShare()
         videoDemands = emptyList()
         gateway.disconnect()
+    }
+
+    /**
+     * The call's numbers for the call details sheet, from the room's WebRTC stats
+     * ([StatsSummary]). Null outside a connected call, or when the stats could not be read.
+     */
+    override suspend fun diagnostics(): MediaDiagnostics? = onEngine {
+        if (call == null || link != Link.Connected) return@onEngine null
+        val stats = try {
+            gateway.stats()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            log.error("the call's stats could not be read", failed)
+            null
+        } ?: return@onEngine null
+        val (summary, totals) = StatsSummary.summarize(stats.publisher, stats.subscriber, statsTotals, clock())
+        statsTotals = totals
+        summary
     }
 
     /**

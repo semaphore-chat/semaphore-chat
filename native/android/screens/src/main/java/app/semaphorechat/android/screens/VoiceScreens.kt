@@ -87,6 +87,8 @@ fun VoiceCallScreen(
     onShare: () -> Unit = {},
     focusedShare: String? = null,
     participants: ParticipantActions = ParticipantActions(),
+    /** The overflow (Call options); none without it. */
+    onMore: (() -> Unit)? = null,
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     // A share that ended (or someone who left) takes its large view with it.
@@ -109,7 +111,7 @@ fun VoiceCallScreen(
     }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            CallHeader(model, onOutput)
+            CallHeader(model, onOutput, onMore)
             callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }
             }
@@ -150,7 +152,7 @@ fun VoiceCallScreen(
 }
 
 @Composable
-private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit) {
+private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit, onMore: (() -> Unit)?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { CallTitle(model) }
         // Your connection, always shown in a call (desktop's bar has it too).
@@ -163,6 +165,9 @@ private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit) {
             onClick = onOutput,
             enabled = model.status != CallStatus.Connecting,
         )
+        // The call's options (Call details), open while it connects too: a slow join is when the
+        // details help.
+        onMore?.let { IconButton(icon = Icons.EllipsisVertical, label = CallDetailsText.MORE, onClick = it) }
     }
 }
 

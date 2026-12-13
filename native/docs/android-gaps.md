@@ -141,7 +141,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
 | Voice | Share audio as its own track | missing | — | #995 |
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
-| Voice | Voice diagnostics sheet, join-failure report | missing (FFI `voice_diagnostics` unused) | — | #1185 |
+| Voice | Voice diagnostics sheet, join-failure report | done: Call options › Call details (engine stats through `MediaEngineHost.diagnostics`, Copy report); classified failed-join alert with Retry and Details; core sends the join-failure report | `screens/CallDetails.kt`, `app/voice/StatsSummary.kt` | #1185 |
 | Voice | Keep awake during a call | done | `app/KeepAwake.kt:24` | |
 | Voice | Call notification with mute / camera / stop share | done (Android only) | `app/CallNotification.kt:101` | |
 | Voice | Screen source picker | n/a: Android's MediaProjection consent picks | `app/voice/ScreenConsent.kt:16` | |

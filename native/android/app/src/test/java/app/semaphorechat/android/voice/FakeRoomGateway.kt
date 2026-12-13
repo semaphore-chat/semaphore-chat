@@ -231,6 +231,15 @@ class FakeRoomGateway : RoomGateway {
         this.playback = playback
     }
 
+    /** What [stats] returns; a test sets it. Null outside a room. */
+    var nextStats: RoomGateway.Stats? = null
+    var statsFailure: Exception? = null
+
+    override suspend fun stats(): RoomGateway.Stats? {
+        statsFailure?.let { throw it }
+        return nextStats
+    }
+
     /** Every remote publication forgets its subscription, as a new room session would. */
     fun forgetSubscriptions() {
         participants.values.forEach { p -> (p.audio + p.video).forEach { it.forget() } }
