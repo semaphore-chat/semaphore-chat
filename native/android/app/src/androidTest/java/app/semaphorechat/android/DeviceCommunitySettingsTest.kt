@@ -25,9 +25,12 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.ChannelSettingsTags
+import app.semaphorechat.android.screens.ChannelText
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
+import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.SettingsTags
@@ -55,6 +58,8 @@ import org.junit.runner.RunWith
  * - dropbear, in the "mods" role (CREATE_INVITE, no admin): Invite people and Leave community,
  *   and Community settings with Invites as its one section (the web's rule: a section the user
  *   can use opens the settings).
+ * - me again (#1187): Create channel from the home's "+" opens the new channel; Settings >
+ *   Channels renames it and sets its slowmode, moves it up and deletes it.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -162,6 +167,69 @@ class DeviceCommunitySettingsTest {
         tap(hasTestTag(SettingsTags.SAVE))
         waitFor(hasText(OverviewText.SAVED))
         gone(hasTestTag(SettingsTags.SAVE))
+    }
+
+    /** The text inside the kit field tagged [tag] replaced by [text] (the field merges it into the tagged node). */
+    private fun type(tag: String, text: String) {
+        val field = hasSetTextAction() and hasAnyAncestor(hasTestTag(tag))
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+            compose.onAllNodes(field, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(field, useUnmergedTree = true).performTextReplacement(text)
+    }
+
+    /** The open row sheet's "Position 3 of 7", as (3, 7): the sheet merges its text, so it is one of the sheet's lines. */
+    private fun position(): Pair<Int, Int> {
+        val line = hasText("Position ", substring = true) and hasAnyAncestor(hasTestTag(ChannelSettingsTags.SHEET))
+        waitFor(line)
+        val (at, of) = texts(line).first { it.startsWith("Position ") }.removePrefix("Position ").split(" of ")
+        return at.toInt() to of.toInt()
+    }
+
+    @Test
+    fun anOwnerCreatesEditsMovesAndDeletesAChannel() {
+        val server = argument("server")
+        val owner = signedInAs(server, "me")
+        // The home's "+" on "Channels": a text channel made there opens.
+        tap(hasTestTag(LoungeTags.CREATE_CHANNEL))
+        type(ChannelSettingsTags.CREATE_NAME, "device-made")
+        tap(hasTestTag(ChannelSettingsTags.CREATE_SUBMIT))
+        gone(hasTestTag(ChannelSettingsTags.CREATE_SHEET))
+        waitFor(hasText("device-made", substring = true))
+        back(owner)
+        waitFor(menu)
+
+        // Settings > Channels: it's there, last of the text channels.
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+        val made = hasText("device-made") and hasClickAction()
+        tap(made)
+        val (at, of) = position()
+        assertEquals("a new channel goes last", of, at)
+
+        // Move up: one place, and the sheet stays open on it.
+        tap(hasTestTag(ChannelSettingsTags.MOVE_UP))
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { position() == (at - 1) to of }
+
+        // Edit channel: a new name and 30 seconds' slowmode, saved.
+        tap(hasTestTag(ChannelSettingsTags.EDIT))
+        type(ChannelSettingsTags.EDIT_NAME, "device-renamed")
+        tap(hasTestTag(ChannelSettingsTags.EDIT_SLOWMODE))
+        tap(hasText("30 seconds") and hasClickAction())
+        tap(hasTestTag(SettingsTags.SAVE))
+        waitFor(hasText(ChannelText.SAVED))
+        gone(hasTestTag(SettingsTags.SAVE))
+        back(owner)
+        waitFor(hasText(ChannelText.slowmodeOn(30)))
+
+        // Delete it from its row: asked first, then gone from the list.
+        val renamed = hasText("device-renamed") and hasClickAction()
+        tap(renamed)
+        tap(hasTestTag(ChannelSettingsTags.DELETE))
+        tap(hasText(ChannelText.DELETE) and hasClickAction() and !hasTestTag(ChannelSettingsTags.DELETE))
+        gone(renamed)
+        closeAndAwaitDetach(owner)
     }
 
     @Test

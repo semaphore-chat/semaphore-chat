@@ -188,7 +188,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 |---|---|---|---|---|
 | Community admin | Overview: name, description, avatar, banner, delete | done: the draft with the unsaved-changes bar (as Profile), icon and banner pickers with upload progress, fields disabled without UPDATE_COMMUNITY, Delete community with the name typed (the kit ConfirmDialog's `phrase`) | `screens/CommunitySettingsScreens.kt`, `app/CommunityOverviewStore.kt` | #1186 |
 | Community admin | Invites: create, copy, delete | done: the settings shell (a section per right, closed when the right goes) and Invites (every invite of the community's the user may see, status, uses, expiry, creator; Delete where the server allows it) | `screens/CommunitySettingsScreens.kt`, `app/CommunitySettingsHost.kt` | #1186 |
-| Community admin | Channels: create, edit, delete, reorder | missing | — | #1187 |
+| Community admin | Channels: create, edit, delete, reorder | done: Settings > Channels (text channels and voice rooms in order; a row's sheet moves it up or down one place with its position shown, opens Edit channel, and deletes after a question, never `general`), Create channel (type, name, private) from there, the home's "+" on Channels and the community menu, and Edit channel (name, slowmode, private with the channel's MANAGE_CHANNEL_PERMISSIONS, delete) with the unsaved-changes bar. There is no topic: no layer has one | `screens/ChannelSettingsScreens.kt`, `app/CommunityChannelsStore.kt` | #1187 |
 | Community admin | Private channel membership | missing | — | #1187 |
 | Community admin | Webhooks | missing | — | #1187 |
 | Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 2 | 1 | 13 | 0 | 0 |
+| Community settings, moderation | 3 | 1 | 12 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **76** | **5** | **54** | **5** | **8** |
+| **Total** | **77** | **5** | **53** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
