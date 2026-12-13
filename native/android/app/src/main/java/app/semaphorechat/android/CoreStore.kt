@@ -653,6 +653,10 @@ class CoreStore(
         val store = PinsStore(channelId, CorePins(core), scope)
         synchronized(pinLists) { pinLists += store }
         store.read()
+        // As [watch]: the read above runs on the caller's thread, and the fetch it started can land
+        // (and the collector read it into the store) before it writes, so it writes the Loading it
+        // saw over that Ready, and no later burst corrects it. Read again on the collector, after it.
+        onCollector { if (synchronized(pinLists) { store in pinLists }) store.read() }
         return store
     }
 
