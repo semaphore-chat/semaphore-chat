@@ -14,8 +14,9 @@
  * last message (`onEditLastMessage`).
  *
  * A DM group's composer (`target: { kind: 'dm', dmGroupId }`) is the old DM composer's: its own draft (`dm:<id>`),
- * always available, typing to the group, and the `@` list filtered locally from the group's members
- * (`useDmMentionList`); no channels, alias groups or custom emoji to resolve.
+ * available unless it is a 1:1 DM with someone the reader blocked (then a notice with Unblock, `useDmBlockedPartner`),
+ * typing to the group, and the `@` list filtered locally from the group's members (`useDmMentionList`); no channels,
+ * alias groups or custom emoji to resolve.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -43,6 +44,7 @@ import { useMentionableUserIds } from './useMentionableUserIds';
 import { useFileAttachments } from './useFileAttachments';
 import { useMentionHandling } from './useMentionHandling';
 import { useDmMentionList } from './useDmMentionList';
+import { useDmBlockedPartner } from './useDmBlockedPartner';
 import { draftLength, useMessageLimit } from './messageLimit';
 import { chatTargetContext, chatTargetId, chatTargetIds, resolveChatTarget, type ChatTargetArgs } from './chatTarget';
 
@@ -57,10 +59,25 @@ export function formatTimeLeft(ms: number): string {
   return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
 }
 
-export type ComposerNoticeKind = 'read-only' | 'no-permission' | 'timed-out' | 'banned';
+export type ComposerNoticeKind = 'read-only' | 'no-permission' | 'timed-out' | 'banned' | 'blocked';
 
-/** Why the reader cannot write here, in the old composer's words (`ComposerUnavailableNotice`). */
-export function composerNotice(availability: ComposerAvailability): { kind: ComposerNoticeKind; text: string } | null {
+/** Why the reader cannot write here. `blocked` carries the partner to unblock. */
+export type ComposerNoticeModel =
+  | { kind: Exclude<ComposerNoticeKind, 'blocked'>; text: string }
+  | { kind: 'blocked'; text: string; partnerId: string };
+
+export const BLOCKED_DM_NOTICE = "You can't send messages to a user you blocked.";
+
+/**
+ * Why the reader cannot write here, in the old composer's words (`ComposerUnavailableNotice`). `blocked` is the 1:1
+ * DM partner the reader blocked (`useDmBlockedPartner`; never set for a group DM or a channel): the notice offers
+ * Unblock (#1259).
+ */
+export function composerNotice(
+  availability: ComposerAvailability,
+  blocked: { partnerId: string } | null = null,
+): ComposerNoticeModel | null {
+  if (blocked !== null) return { kind: 'blocked', text: BLOCKED_DM_NOTICE, partnerId: blocked.partnerId };
   const reason = availability.reason ? ` Reason: ${availability.reason}` : '';
   switch (availability.state) {
     case 'read-only': {
@@ -167,7 +184,9 @@ export function useChannelComposer({
     communityId: isChannel ? communityId : undefined,
     thread: thread !== undefined,
   });
-  const canCompose = availability.state === 'ok';
+  // A 1:1 DM with someone the reader blocked: a notice with Unblock instead of the field (#1259).
+  const blockedPartner = useDmBlockedPartner(target.kind === 'dm' ? id : undefined);
+  const canCompose = availability.state === 'ok' && blockedPartner === null;
   const canAttach = availability.canAttach ?? true;
   const { handleKeyPress: emitTyping, sendTypingStop } = useTypingEmitter(thread ? {} : chatTargetIds(target));
   const keepUntilSent = thread !== undefined;
@@ -444,7 +463,7 @@ export function useChannelComposer({
     /** Over the limit: nothing sends. */
     over: length.over,
     remaining: length.remaining,
-    notice: composerNotice(availability),
+    notice: composerNotice(availability, blockedPartner),
     channelName: availability.channelName,
     attach: {
       allowed: canAttach,

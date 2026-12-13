@@ -62,6 +62,7 @@ export const handlerRegistry: {
   [ServerEvents.FRIEND_REQUEST_DECLINED]: [friendHandlers.handleFriendshipChanged],
   [ServerEvents.FRIEND_REQUEST_CANCELLED]: [friendHandlers.handleFriendshipChanged],
   [ServerEvents.FRIEND_REMOVED]: [friendHandlers.handleFriendshipChanged],
+  [ServerEvents.USER_BLOCKS_CHANGED]: [friendHandlers.handleUserBlocksChanged],
 
   // DM groups
   [ServerEvents.DM_GROUP_CREATED]: [dmGroupHandlers.handleDmGroupCreated],

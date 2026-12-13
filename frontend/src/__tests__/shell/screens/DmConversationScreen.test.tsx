@@ -39,6 +39,11 @@ const state = vi.hoisted(() => ({
   groupErrors: {} as Record<string, unknown>,
   presence: {} as Record<string, boolean>,
   conversationCalls: [] as string[],
+  blocked: new Set<string>(),
+}));
+
+vi.mock('../../../data/chat/useDmBlockedPartner', () => ({
+  useDmBlockedPartner: (id: string | undefined) => (id !== undefined && state.blocked.has(id) ? { partnerId: 'u-aiko' } : null),
 }));
 
 vi.mock('../../../data/chat/useConversation', () => ({
@@ -218,6 +223,7 @@ beforeEach(() => {
   forgetRouteMemory();
   state.conversationCalls.length = 0;
   state.groupPending.clear();
+  state.blocked.clear();
   state.groupErrors = {};
   state.presence = { 'u-aiko': true };
   openProfile.mockClear();
@@ -262,6 +268,13 @@ describe('DmConversation', () => {
     expect(screen.getByRole('button', { name: 'Join with video' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start call' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Start video call' })).toBeNull();
+  });
+
+  it('a 1:1 with someone the reader blocked offers no call to start (#1259)', () => {
+    state.blocked.add('dm-a');
+    setup();
+    expect(screen.getByRole('button', { name: 'Start call' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start video call' })).toBeDisabled();
   });
 
   it('the header offers no call to start while the group is loading', () => {

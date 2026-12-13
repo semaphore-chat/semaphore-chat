@@ -61,10 +61,11 @@ export function emitSend(
 export function describeSendFailure(error: Error | undefined): string {
   if (error instanceof SendFailedError) {
     switch (error.errorCode) {
-      // A blocked DM gets the wording the web used before it had a code of its own.
       case ErrorCode.FORBIDDEN:
-      case ErrorCode.DM_BLOCKED:
         return "You can't send messages here";
+      // A DM the server refuses for a block: who blocked whom is never said (Discord's wording; #1259).
+      case ErrorCode.DM_BLOCKED:
+        return "Your message could not be delivered.";
       case ErrorCode.VALIDATION_FAILED:
       case ErrorCode.INTERNAL:
       case ErrorCode.UNKNOWN:

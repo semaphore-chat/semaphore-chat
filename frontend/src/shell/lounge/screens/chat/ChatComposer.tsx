@@ -38,6 +38,7 @@ import { tooLongText } from '../../../../data/chat/messageLimit';
 import { chatTargetContext, type ChatTarget } from '../../../../data/chat/chatTarget';
 import { useThreadReplySend } from '../../../../data/chat/useThreadReplySend';
 import { useTouchFirst } from '../../../../data/touchFirst';
+import { useFriendActions } from '../../../../data/friends';
 import { useMessageFileUpload } from '../../../../hooks/useMessageFileUpload';
 import type { MentionSuggestion } from '../../../../hooks/useMentionAutocomplete';
 import type { Message, Span } from '../../../../types/message.type';
@@ -50,6 +51,7 @@ const NOTICE_ICON: Record<ComposerNoticeKind, IconName> = {
   'no-permission': 'Lock',
   'timed-out': 'Shield',
   banned: 'Lock',
+  blocked: 'Lock',
 };
 
 function toSuggestion(mention: MentionSuggestion): Suggestion {
@@ -139,8 +141,36 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const listId = `${useId()}-mentions`;
   const optionId = useCallback((index: number) => `${listId}-${index}`, [listId]);
 
+  // A 1:1 DM with someone the reader blocked (#1259): the notice offers Unblock; once the block list refetches the
+  // field comes back. A reply open when the block lands is cancelled (the edit in place is the screen's).
+  const blockedPartnerId = composer.notice?.kind === 'blocked' ? composer.notice.partnerId : null;
+  const { unblock } = useFriendActions();
+  const [unblocking, setUnblocking] = useState(false);
+  const onUnblock = useCallback(async () => {
+    if (blockedPartnerId === null) return;
+    setUnblocking(true);
+    try {
+      await unblock(blockedPartnerId);
+    } catch {
+      onError("Couldn't unblock. Try again.");
+    } finally {
+      setUnblocking(false);
+    }
+  }, [blockedPartnerId, unblock, onError]);
+  const replying = replyTo !== null;
+  useEffect(() => {
+    if (blockedPartnerId !== null && replying) onCancelReply();
+  }, [blockedPartnerId, replying, onCancelReply]);
   const notice: ComposerNotice | undefined =
-    composer.notice === null ? undefined : { text: composer.notice.text, icon: NOTICE_ICON[composer.notice.kind] };
+    composer.notice === null
+      ? undefined
+      : {
+          text: composer.notice.text,
+          icon: NOTICE_ICON[composer.notice.kind],
+          ...(blockedPartnerId === null
+            ? {}
+            : { action: { label: 'Unblock', onClick: () => void onUnblock(), busy: unblocking } }),
+        };
   const { attach, mentions } = composer;
 
   // Dropped files go to this composer's tray.
