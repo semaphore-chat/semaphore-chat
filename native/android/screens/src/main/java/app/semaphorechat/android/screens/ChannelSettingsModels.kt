@@ -349,6 +349,8 @@ data class ChannelMembersModel(
     val members: Load<List<PersonRow>> = Load.Loading,
     /** Community members who can be added, already filtered by [query]; Loading while the community's list is. */
     val candidates: Load<List<PersonRow>> = Load.Loading,
+    /** Core read only the community's first 1000 members: the rest can't be found here. */
+    val truncated: Boolean = false,
     val query: String = "",
     /** The people being added now. */
     val adding: Set<String> = emptySet(),
@@ -386,6 +388,7 @@ object PrivateMembersText {
     const val REMOVE = "Remove"
     const val REMOVE_BODY = "They stop seeing the channel and its messages."
     const val REMOVE_FAILED = "Couldn't remove them. Try again."
+    const val TRUNCATED = "Only the community's first 1000 members can be found here."
 
     fun description(channel: String) = "Who sees $channel, besides admins."
     fun count(n: Int) = "Members ($n)"
@@ -440,8 +443,8 @@ data class WebhooksModel(
     val deleting: Boolean = false,
     val deleteError: String? = null,
 ) {
-    /** Leaving now would lose a URL never copied. */
-    val unsaved: Boolean get() = secret != null && !secret.copied
+    /** Leaving now would lose a URL never copied, or one still on its way. */
+    val unsaved: Boolean get() = creating || (secret != null && !secret.copied)
 }
 
 class WebhooksActions(

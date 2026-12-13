@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -103,6 +104,18 @@ class ChannelAccessScreensTest {
             )
         }
         rule.onNodeWithText("Missing permission").assertExists()
+    }
+
+    @Test
+    fun aTruncatedCommunitySaysOnlyItsFirstMembersCanBeFound() {
+        val model = mutableStateOf(ChannelMembersModel(secret, Load.Ready(listOf(ada)), Load.Ready(listOf(bob))))
+        show { ChannelMembersScreen(model.value, ChannelMembersActions(), {}) }
+        rule.onAllNodesWithText(PrivateMembersText.TRUNCATED).assertCountEquals(0)
+        model.value = model.value.copy(truncated = true)
+        rule.onNodeWithText(PrivateMembersText.TRUNCATED).performScrollTo().assertExists()
+        // With no match too: the note says why someone may be missing.
+        model.value = model.value.copy(query = "zed", candidates = Load.Ready(emptyList()))
+        rule.onNodeWithText(PrivateMembersText.TRUNCATED).performScrollTo().assertExists()
     }
 
     @Test

@@ -188,6 +188,7 @@ private fun Candidates(model: ChannelMembersModel, actions: ChannelMembersAction
             val all = candidates.value
             if (all.isEmpty()) {
                 Text(if (model.query.isBlank()) PrivateMembersText.ALL_IN else PrivateMembersText.NO_MATCH, tone = TextTone.Secondary)
+                if (model.truncated) Text(PrivateMembersText.TRUNCATED, variant = TextVariant.Meta, tone = TextTone.Secondary)
                 return
             }
             val shown = all.take(ADD_CANDIDATES_SHOWN)
@@ -214,6 +215,9 @@ private fun Candidates(model: ChannelMembersModel, actions: ChannelMembersAction
             }
             if (all.size > shown.size) {
                 Text(PrivateMembersText.more(shown.size, all.size), variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
+            if (model.truncated) {
+                Text(PrivateMembersText.TRUNCATED, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
         }
     }

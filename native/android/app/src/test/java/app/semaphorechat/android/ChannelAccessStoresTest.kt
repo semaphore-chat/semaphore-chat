@@ -35,6 +35,7 @@ class ChannelAccessStoresTest {
         var members = mutableListOf(PersonRow("ada", "Ada", "@ada"))
         var hooks = mutableListOf(WebhookItem("w1", "CI"))
         var communityLoad: Load<List<PersonRow>>? = null
+        var truncated = false
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
         var memberReads = 0
@@ -46,7 +47,7 @@ class ChannelAccessStoresTest {
             memberReads++
             return Load.Ready(members.toList())
         }
-        override fun communityMembers(communityId: String) = communityLoad ?: Load.Ready(community)
+        override fun communityMembers(communityId: String) = CommunityPeople(communityLoad ?: Load.Ready(community), truncated)
         override suspend fun addPrivateMember(channelId: String, userId: String) {
             gate?.await()
             fails?.let { throw CoreException.Failed(it) }
@@ -270,6 +271,50 @@ class ChannelAccessStoresTest {
         store.done()
         assertFalse(store.confirmClose())
         assertNull(store.model.value.secret)
+    }
+
+    @Test
+    fun theCommunitysCapReachesThePage() = runTest {
+        val core = FakeBackend().apply { truncated = true }
+        val store = members(core)
+        assertTrue(store.model.value.page(channel).truncated)
+        core.truncated = false
+        store.read()
+        assertFalse(store.model.value.page(channel).truncated)
+    }
+
+    @Test
+    fun backDuringACreateWaitsForTheUrlThenAsks() = runTest {
+        val core = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = webhooks(core)
+        store.setName("Deploys")
+        store.create()
+        runCurrent()
+        // On its way: the page counts as unsaved, and Back doesn't leave (the URL would be lost).
+        assertTrue(store.model.value.page(channel).unsaved)
+        assertFalse(store.leave())
+        assertFalse(store.model.value.confirmClose)
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        // The URL landed: the question, and "Close anyway" leaves.
+        assertEquals("Deploys", store.model.value.secret?.name)
+        assertTrue(store.model.value.confirmClose)
+        assertTrue(store.confirmClose())
+    }
+
+    @Test
+    fun backDuringACreateThatFailsStaysWithTheError() = runTest {
+        val core = FakeBackend().apply { gate = CompletableDeferred(); fails = "Webhooks can only be created for text channels" }
+        val store = webhooks(core)
+        store.setName("Deploys")
+        store.create()
+        runCurrent()
+        assertFalse(store.leave())
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(store.model.value.confirmClose)
+        assertEquals("Webhooks can only be created for text channels", store.model.value.createError)
+        assertTrue(store.leave())
     }
 
     @Test

@@ -7,7 +7,9 @@
 
 package app.semaphorechat.android
 
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -219,5 +221,23 @@ private fun WebhooksHost(model: AppModel, route: Route.ChannelSettings) {
             onRetry = model.store::retry,
         )
     }
+    SecureWindow(state.secret != null)
     WebhooksScreen(state.page(channel), actions, onBack = { model.back() })
+}
+
+/**
+ * While [secure] (a webhook's URL on screen), the window is FLAG_SECURE: no screenshots, and a
+ * blank Recents thumbnail. The flag goes when the URL does, or with the page.
+ */
+@Composable
+internal fun SecureWindow(secure: Boolean) {
+    val window = LocalContext.current.findActivity()?.window
+    DisposableEffect(window, secure) {
+        if (secure && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        } else {
+            onDispose {}
+        }
+    }
 }

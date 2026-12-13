@@ -116,6 +116,8 @@ class CoreStore(
     private val onRefreshed: () -> Unit = {},
     /** The reader's recent emoji, given to every conversation's picker. */
     private val recentEmoji: RecentEmoji? = null,
+    /** Members' and Webhooks' calls on core; a fake in the tests. */
+    private val channelAccess: (SemaphoreCoreInterface) -> ChannelAccessBackend = ::CoreChannelAccess,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -390,7 +392,7 @@ class CoreStore(
     fun channelMembers(communityId: String, channelId: String): ChannelMembersStore {
         var made: ChannelMembersStore? = null
         val store = synchronized(channelMembers) {
-            channelMembers.getOrPut(channelId) { ChannelMembersStore(channelId, communityId, CoreChannelAccess(core), scope).also { made = it } }
+            channelMembers.getOrPut(channelId) { ChannelMembersStore(channelId, communityId, channelAccess(core), scope).also { made = it } }
         }
         made?.read()
         return store
@@ -403,7 +405,7 @@ class CoreStore(
     fun webhooks(channelId: String): WebhooksStore {
         var made: WebhooksStore? = null
         val store = synchronized(webhookPages) {
-            webhookPages.getOrPut(channelId) { WebhooksStore(channelId, CoreChannelAccess(core), scope).also { made = it } }
+            webhookPages.getOrPut(channelId) { WebhooksStore(channelId, channelAccess(core), scope).also { made = it } }
         }
         made?.read()
         return store

@@ -37,7 +37,7 @@ import uniffi.semaphore.ViewKey
 interface ChannelAccessBackend {
     fun privateMembers(channelId: String): Load<List<PersonRow>>
     /** The community's members, who can be added. */
-    fun communityMembers(communityId: String): Load<List<PersonRow>>
+    fun communityMembers(communityId: String): CommunityPeople
     suspend fun addPrivateMember(channelId: String, userId: String)
     suspend fun removePrivateMember(channelId: String, userId: String)
     fun webhooks(channelId: String): Load<List<WebhookItem>>
@@ -45,6 +45,9 @@ interface ChannelAccessBackend {
     suspend fun createWebhook(channelId: String, name: String, avatarUrl: String?): Pair<String, String>
     suspend fun deleteWebhook(channelId: String, webhookId: String)
 }
+
+/** The community's members as core has them; [truncated]: only its first 1000. */
+data class CommunityPeople(val people: Load<List<PersonRow>>, val truncated: Boolean = false)
 
 private fun person(user: UserView) = personRow(user.id, user.username, user.displayName, user.avatarFileId)
 
@@ -61,11 +64,11 @@ class CoreChannelAccess(private val core: SemaphoreCoreInterface) : ChannelAcces
         return loaded(view.state, view.members.map { person(it.user) })
     }
 
-    override fun communityMembers(communityId: String): Load<List<PersonRow>> {
+    override fun communityMembers(communityId: String): CommunityPeople {
         // The load state first: a list landing between the reads must not be an empty Ready.
         val state = core.loadState(ViewKey.Members(communityId))
         val list = core.members(communityId)
-        return loaded(state, list?.members.orEmpty().map { person(it.user) }, empty = list == null)
+        return CommunityPeople(loaded(state, list?.members.orEmpty().map { person(it.user) }, empty = list == null), list?.truncated == true)
     }
 
     override suspend fun addPrivateMember(channelId: String, userId: String) = core.addPrivateMember(channelId, userId)
@@ -91,6 +94,7 @@ private fun failureText(failure: CoreException, fallback: String): String =
 data class ChannelMembersState(
     val members: Load<List<PersonRow>> = Load.Loading,
     val community: Load<List<PersonRow>> = Load.Loading,
+    val truncated: Boolean = false,
     val query: String = "",
     val adding: Set<String> = emptySet(),
     val addError: String? = null,
@@ -106,7 +110,7 @@ data class ChannelMembersState(
             inside == null || community !is Load.Ready -> Load.Loading
             else -> Load.Ready(addCandidates(community.value, inside, query))
         }
-        return ChannelMembersModel(channel, members, candidates, query, adding, addError, confirmRemove, removing, removeError)
+        return ChannelMembersModel(channel, members, candidates, truncated, query, adding, addError, confirmRemove, removing, removeError)
     }
 }
 
@@ -127,7 +131,7 @@ class ChannelMembersStore(
     fun read() {
         val members = backend.privateMembers(channelId)
         val community = backend.communityMembers(communityId)
-        state.update { it.copy(members = members, community = community) }
+        state.update { it.copy(members = members, community = community.people, truncated = community.truncated) }
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
@@ -200,6 +204,8 @@ data class WebhooksState(
     val confirmClose: Boolean = false,
     /** The question came from Back: confirming it leaves the page too. */
     val closeLeaves: Boolean = false,
+    /** Back while the create was on its way: the question comes once its URL lands. */
+    val leaveAsked: Boolean = false,
     /** Held as asked: core drops the row at once and puts it back if the server refuses. */
     val confirmDelete: WebhookItem? = null,
     val deleting: Boolean = false,
@@ -251,11 +257,19 @@ class WebhooksStore(
             try {
                 val (id, url) = backend.createWebhook(channelId, name, draft.avatarUrl.trim().ifEmpty { null })
                 state.update {
-                    it.copy(creating = false, draft = WebhookDraft(), secret = WebhookSecret(id, name, url), confirmClose = false)
+                    // Back was pressed while it was on its way: ask now, and "Close anyway" leaves.
+                    it.copy(
+                        creating = false,
+                        draft = WebhookDraft(),
+                        secret = WebhookSecret(id, name, url),
+                        confirmClose = it.leaveAsked,
+                        closeLeaves = it.leaveAsked,
+                        leaveAsked = false,
+                    )
                 }
             } catch (failure: CoreException) {
                 val message = failureText(failure, WebhookText.CREATE_FAILED)
-                state.update { it.copy(creating = false, createError = message) }
+                state.update { it.copy(creating = false, createError = message, leaveAsked = false) }
             }
             read()
         }
@@ -273,15 +287,23 @@ class WebhooksStore(
         }
     }
 
-    /** Back: true when the page may go now; with a URL never copied, the question instead. */
+    /**
+     * Back: true when the page may go now. With a URL never copied, the question instead; with a
+     * create on its way, nothing yet (leaving would drop its URL), and the question once it lands.
+     */
     fun leave(): Boolean {
         var go = true
         state.update {
-            if (it.secret != null && !it.secret.copied) {
-                go = false
-                it.copy(confirmClose = true, closeLeaves = true)
-            } else {
-                it
+            when {
+                it.creating -> {
+                    go = false
+                    it.copy(leaveAsked = true)
+                }
+                it.secret != null && !it.secret.copied -> {
+                    go = false
+                    it.copy(confirmClose = true, closeLeaves = true)
+                }
+                else -> it
             }
         }
         return go

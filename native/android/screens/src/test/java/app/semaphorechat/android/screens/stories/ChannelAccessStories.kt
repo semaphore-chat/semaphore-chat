@@ -87,6 +87,10 @@ val CHANNEL_ACCESS_STORIES: List<Story> = listOf(
     Story("channel-members-community-loading") { Members(MEMBERS_PAGE.copy(candidates = Load.Loading)) },
     Story("channel-members-adding") { Members(MEMBERS_PAGE.copy(adding = setOf("u-linus"))) },
     Story("channel-members-add-failed") { Members(MEMBERS_PAGE.copy(addError = "User is not a member of this community")) },
+    Story("channel-members-truncated") { Members(MEMBERS_PAGE.copy(truncated = true)) },
+    Story("channel-members-truncated-no-match") {
+        Members(MEMBERS_PAGE.copy(truncated = true, query = "zed", candidates = Load.Ready(emptyList())))
+    },
     Story("channel-members-many") {
         Members(MEMBERS_PAGE.copy(candidates = Load.Ready((1..30).map { PersonRow("u-$it", "Member $it", "@member$it") })))
     },
