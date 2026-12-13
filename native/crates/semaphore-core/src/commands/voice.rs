@@ -46,13 +46,6 @@ fn url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
-fn room_label(room: &VoiceRoom) -> String {
-    match room {
-        VoiceRoom::Channel { channel_id, .. } => format!("channel {channel_id}"),
-        VoiceRoom::Dm { dm_group_id } => format!("DM {dm_group_id}"),
-    }
-}
-
 /// The voice event log's name for a room. Never its id: the log is attached to reports.
 fn room_kind(room: &VoiceRoom) -> &'static str {
     match room {
@@ -324,7 +317,7 @@ impl Core {
             }
             state.view_changed(ViewKey::Voice);
             state.ensure_query(State::room_presence_key(&room));
-            state.w4_log(now, format!("joining {}", room_label(&room)));
+            state.w4_log(now, format!("joining {}", room_kind(&room)));
             (state.voice.muted, state.voice.deafened, state.call, room)
         });
         log::info!(
