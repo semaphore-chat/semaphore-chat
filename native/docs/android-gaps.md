@@ -130,9 +130,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
 | Voice | Push to talk (hold-to-talk button); camera flip | missing | `screens/VoiceScreens.kt:185` | #1057 |
-| Voice | Per-user volume, mute for me, stream volume | missing (FFI `set_participant_volume`, `set_screen_share_volume` unused) | — | #1181 |
+| Voice | Per-user volume, mute for me, stream volume | done (a tap or long press of a tile; kept on the phone per signed-in account) | `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1181 |
 | Voice | Server mute shown and enforced | done | `screens/VoiceModels.kt:80` | |
-| Voice | Moderator server mute / remove from call | missing (FFI `server_mute`, `kick_member` unused) | — | #1181 |
+| Voice | Moderator server mute / remove from call | done (removal from the call only, `remove_from_call`; community kick is #1190) | `screens/ParticipantSheet.kt`, `app/VoiceStore.kt` | #1181 |
 | Voice | DM calls, incoming call ring and screen | done | `app/VoiceStore.kt:107`, `app/IncomingCallActivity.kt:31` | |
 | Voice | DM calls through Telecom (Bluetooth, car) | missing | `app/IncomingCallNotification.kt` | #1008 |
 | Voice | Soundboard playback | missing (FFI `soundboard`, `play_sound` unused) | `screens/VoiceScreens.kt:185` | #1182 |
@@ -239,14 +239,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 9 | 1 | 1 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 15 | 0 | 12 | 0 | 1 |
+| Voice, video, replay | 17 | 0 | 10 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 2 | 1 | 13 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **72** | **5** | **58** | **5** | **8** |
+| **Total** | **76** | **5** | **54** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

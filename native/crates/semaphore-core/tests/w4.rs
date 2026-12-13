@@ -616,7 +616,54 @@ async fn a_moderator_mutes_someone_in_the_call() {
     );
     rig.backend.w4.fail_next("mute", refusal(403, "FORBIDDEN"));
     let error = rig.core.server_mute("bob".into(), false).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }));
+    // The server's reason ("You can only server mute someone you outrank") is passed on.
+    assert!(
+        matches!(&error, CoreError::Refused { code, message } if code == "FORBIDDEN" && message == "refused: FORBIDDEN"),
+        "{error:?}"
+    );
+    rig.backend
+        .w4
+        .fail_next("mute", refusal(500, "INTERNAL_SERVER_ERROR"));
+    let error = rig.core.server_mute("bob".into(), false).await.unwrap_err();
+    assert!(matches!(error, CoreError::Failed { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_moderator_removes_someone_from_the_call() {
+    let rig = in_channel_call(&[ME, "bob"]).await;
+    rig.core.remove_from_call("bob".into()).await.unwrap();
+    assert!(
+        rig.backend
+            .w4
+            .calls()
+            .contains(&format!("remove {VOICE} bob"))
+    );
+    rig.backend
+        .w4
+        .fail_next("remove", refusal(403, "FORBIDDEN"));
+    let error = rig.core.remove_from_call("bob".into()).await.unwrap_err();
+    assert!(
+        matches!(&error, CoreError::Refused { message, .. } if message == "refused: FORBIDDEN"),
+        "{error:?}"
+    );
+    rig.backend
+        .w4
+        .fail_next("remove", refusal(500, "INTERNAL_SERVER_ERROR"));
+    let error = rig.core.remove_from_call("bob".into()).await.unwrap_err();
+    assert!(matches!(error, CoreError::Failed { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn remove_from_call_needs_a_channel_call() {
+    let rig = in_dm_call(&[ME]).await;
+    assert!(rig.core.remove_from_call("bob".into()).await.is_err());
+    assert!(
+        !rig.backend
+            .w4
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("remove"))
+    );
 }
 
 #[tokio::test]

@@ -502,6 +502,7 @@ class AppModel(
                 server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
                 store.communityAdd.server = server
+                voice?.server = server
                 // This sign-in is Create an account's, with the link's code: it joined already.
                 val registeredWith = auth.register.value?.takeIf { it.busy }?.inviteCode?.trim()
                 signInState.value = null
@@ -558,6 +559,7 @@ class AppModel(
                 val url = server
                 server = null
                 store.communityAdd.server = null
+                voice?.server = null
                 remoteContent?.serverChanged(null)
                 onSignedOut()
                 allOpenState.value = false

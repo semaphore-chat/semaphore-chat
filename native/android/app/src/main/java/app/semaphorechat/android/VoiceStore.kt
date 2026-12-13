@@ -14,13 +14,18 @@ import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinAction
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.PrejoinModel
+import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.removeError
+import app.semaphorechat.android.screens.serverMuteError
 import app.semaphorechat.android.voice.AudioOutput
 import app.semaphorechat.android.voice.AudioOutputs
 import java.text.DateFormat
@@ -45,6 +50,7 @@ import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ScreenShareRequest
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.VideoDemand
@@ -91,6 +97,24 @@ interface VoiceCore {
     fun retryReplay()
 
     suspend fun refreshPresence()
+
+    /** How loud someone plays here, 0 to 200 percent: core hands it to the engine at once. */
+    fun setParticipantVolume(identity: String, percent: Int) = Unit
+
+    /** The same for their screen share's audio. */
+    fun setScreenShareVolume(identity: String, percent: Int) = Unit
+
+    /** What we may do to others in this channel's call (core's `voice_moderation_caps`). */
+    fun moderation(channelId: String): CallModeration = CallModeration()
+
+    /** A moderator's mute or unmute of someone in this channel call. */
+    suspend fun serverMute(identity: String, mute: Boolean) = Unit
+
+    /** Takes someone out of this channel call only: they may join again. */
+    suspend fun removeFromCall(identity: String) = Unit
+
+    /** Our user id while signed in: whose kept volumes are used. */
+    fun meId(): String? = null
 }
 
 /** [VoiceCore] over the generated [SemaphoreCore]. */
@@ -123,6 +147,23 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun retryReplay() = core.retryReplay()
 
     override suspend fun refreshPresence() = core.refreshVoicePresence()
+
+    override fun setParticipantVolume(identity: String, percent: Int) =
+        core.setParticipantVolume(identity, clampVolume(percent).toUInt())
+
+    override fun setScreenShareVolume(identity: String, percent: Int) =
+        core.setScreenShareVolume(identity, clampVolume(percent).toUInt())
+
+    // Removal needs the same right as a server mute (`MUTE_PARTICIPANT`), and the server checks
+    // rank for both.
+    override fun moderation(channelId: String): CallModeration =
+        core.voiceModerationCaps(channelId).let { CallModeration(canServerMute = it.canServerMute, canRemove = it.canServerMute) }
+
+    override suspend fun serverMute(identity: String, mute: Boolean) = core.serverMute(identity, mute)
+
+    override suspend fun removeFromCall(identity: String) = core.removeFromCall(identity)
+
+    override fun meId(): String? = (core.session() as? SessionState.SignedIn)?.me?.id
 }
 
 /**
@@ -143,6 +184,9 @@ interface CallPlatform {
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
+    /** Where this device keeps the volumes set per person; null keeps them in memory only. */
+    val volumes: ParticipantVolumeStorage? get() = null
+
     companion object {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
@@ -157,6 +201,8 @@ interface CallPlatform {
 
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
+    override val volumes: ParticipantVolumeStorage = PrefsParticipantVolumes(context)
+
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean =
         withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted, cameraOn) }
@@ -364,7 +410,8 @@ fun voiceCallModel(
         .map { participant ->
             VoiceParticipant(
                 id = participant.user.id,
-                name = personName(participant.user.displayName, participant.user.username),
+                // Someone only the media engine knows may come with no name: their identity, then.
+                name = personName(participant.user.displayName, participant.user.username).ifBlank { participant.identity },
                 self = participant.isSelf,
                 speaking = participant.speaking,
                 muted = participant.muted,
@@ -376,6 +423,9 @@ fun voiceCallModel(
                 // Our own share is never drawn: a preview of the screen would only mirror itself.
                 screenVideo = participant.screenShare?.takeIf { !participant.isSelf }?.let { videoSurface(it.trackSid) },
                 picture = participant.user.avatarFileId,
+                volumePercent = participant.volumePercent.toInt(),
+                streamVolumePercent = participant.screenShareVolumePercent.toInt(),
+                shareAudio = participant.screenShare != null && participant.screenShareAudio,
             )
         }
         .sortedBy { if (it.self) 0 else 1 }
@@ -557,11 +607,36 @@ class VoiceStore(
     /** Whether a [CallService] start was issued for the current call (stopped once, when it goes). */
     private var serviceUp = false
 
+    /** The volumes kept per person on this device, pushed into core before every join. */
+    private val volumes: ParticipantVolumeStorage = platform.volumes ?: MemoryParticipantVolumes()
+
+    /**
+     * The server signed in to (AppModel sets it, as it does the community-add store's): with our
+     * user id, the account the kept volumes belong to.
+     */
+    @Volatile var server: String? = null
+
+    /** The signed-in account's key for the kept volumes; null when not signed in. */
+    private fun account(): String? {
+        val server = server ?: return null
+        val me = runCatching { core.meId() }.getOrNull() ?: return null
+        return accountKey(server, me)
+    }
+
+    /** Someone's options sheet, while open; dropped when they leave the call. */
+    private var sheet: ParticipantSheetState? = null
+
+    /** The channel of the call we are in, for its moderation rights' change events. */
+    @Volatile private var callChannelId: String? = null
+
     init {
         voiceHost.follow(events, { core.view().status })
         work.launch {
             events.filterIsInstance<CoreEvent.ViewChanged>()
-                .filter { it.view == ViewKey.Voice }
+                .filter { event ->
+                    val view = event.view
+                    view == ViewKey.Voice || (view is ViewKey.ChannelModeration && view.channelId == callChannelId)
+                }
                 .collect { refresh() }
         }
         work.launch { refresh() }
@@ -809,9 +884,137 @@ class VoiceStore(
         onJoined(room)
     }
 
-    private suspend fun joinRoom(room: CallRoomRef, options: VoiceJoinOptions) = when (room) {
+    private suspend fun joinRoom(room: CallRoomRef, options: VoiceJoinOptions) {
+        applyKeptVolumes()
+        joinRoomNow(room, options)
+    }
+
+    /** Before any join: the volumes kept per person, as desktop's `prepare_join` does. */
+    private fun applyKeptVolumes() {
+        val account = account() ?: return
+        val kept = runCatching { volumes.load(account) }.getOrDefault(ParticipantVolumes())
+        kept.user.forEach { (id, percent) -> core.setParticipantVolume(id, percent) }
+        kept.stream.forEach { (id, percent) -> core.setScreenShareVolume(id, percent) }
+    }
+
+    private suspend fun joinRoomNow(room: CallRoomRef, options: VoiceJoinOptions) = when (room) {
         is VoiceRoomRef -> core.join(room.channelId, options)
         is DmCallRef -> core.joinDm(room.dmGroupId, options)
+    }
+
+    // ---- Someone's options in the call (ParticipantSheet). ----
+
+    /** Opens the options sheet on [id]: a tap of their tile, or a long press of any of theirs. */
+    fun openParticipant(id: String) {
+        work.launch {
+            sheet = ParticipantSheetState(id)
+            publishSheet()
+        }
+    }
+
+    fun closeParticipant() {
+        work.launch {
+            if (sheet == null) return@launch
+            sheet = null
+            publishSheet()
+        }
+    }
+
+    /** A volume while the slider moves: heard at once, kept by [saveVolume]. */
+    fun setVolume(id: String, percent: Int) {
+        work.launch { core.setParticipantVolume(id, clampVolume(percent)) }
+    }
+
+    /** Keeps the volume [id] now has (the slider let go). */
+    fun saveVolume(id: String) {
+        work.launch {
+            val now = participant(id)?.volumePercent?.toInt() ?: return@launch
+            val account = account() ?: return@launch
+            runCatching { volumes.saveUser(account, id, now) }
+        }
+    }
+
+    fun setStreamVolume(id: String, percent: Int) {
+        work.launch { core.setScreenShareVolume(id, clampVolume(percent)) }
+    }
+
+    fun saveStreamVolume(id: String) {
+        work.launch {
+            val now = participant(id)?.screenShareVolumePercent?.toInt() ?: return@launch
+            val account = account() ?: return@launch
+            runCatching { volumes.saveStream(account, id, now) }
+        }
+    }
+
+    /** "Mute for me": silence, or back to 100% (desktop's and the web's toggle), kept at once. */
+    fun setMutedForMe(id: String, muted: Boolean) {
+        val percent = if (muted) 0 else 100
+        work.launch {
+            core.setParticipantVolume(id, percent)
+            val account = account() ?: return@launch
+            runCatching { volumes.saveUser(account, id, percent) }
+        }
+    }
+
+    /** A moderator's server mute or unmute: the sheet closes once it went through. */
+    fun serverMute(id: String, mute: Boolean) {
+        work.launch {
+            val name = participantName(id)
+            sheet = sheet?.takeIf { it.id == id }?.copy(muteError = null)
+            publishSheet()
+            val failure = runCatching { core.serverMute(id, mute) }.exceptionOrNull()
+            if (sheet?.id != id) return@launch
+            // The server's reason when it gave one ("You can only server mute someone you outrank").
+            sheet = if (failure != null) sheet?.copy(muteError = coreErrorText(failure) ?: serverMuteError(name, mute)) else null
+            publishSheet()
+        }
+    }
+
+    /** "Remove from call" pressed: the confirm comes up. */
+    fun askRemove(id: String) {
+        work.launch {
+            sheet = sheet?.takeIf { it.id == id }?.copy(removal = RemovalState()) ?: return@launch
+            publishSheet()
+        }
+    }
+
+    fun cancelRemove() {
+        work.launch {
+            val current = sheet ?: return@launch
+            if (current.removal?.busy == true) return@launch
+            sheet = current.copy(removal = null)
+            publishSheet()
+        }
+    }
+
+    /** The confirm's Remove: the sheet closes once the server took them out, or says why not. */
+    fun confirmRemove() {
+        work.launch {
+            val current = sheet ?: return@launch
+            val removal = current.removal
+            if (removal == null || removal.busy) return@launch
+            val id = current.id
+            val name = participantName(id)
+            sheet = current.copy(removal = RemovalState(busy = true))
+            publishSheet()
+            val failure = runCatching { core.removeFromCall(id) }.exceptionOrNull()
+            if (sheet?.id != id) return@launch
+            sheet = if (failure != null) {
+                sheet?.copy(removal = RemovalState(error = coreErrorText(failure) ?: removeError(name)))
+            } else {
+                null
+            }
+            publishSheet()
+        }
+    }
+
+    private fun participant(id: String) = core.view().participants.firstOrNull { it.identity == id }
+
+    private fun participantName(id: String): String =
+        callState.value?.participants?.firstOrNull { it.id == id }?.name ?: "them"
+
+    private fun publishSheet() {
+        callState.value = callState.value?.copy(sheet = sheet)
     }
 
     /** Mute or unmute, as core decides: a moderator's mute refuses the unmute. */
@@ -984,7 +1187,10 @@ class VoiceStore(
         }
         // A room that lets us only listen has no mic to ask the permission for.
         val micAllowed = lastMicAllowed || !view.local.maySpeak
-        callState.value = voiceCallModel(
+        val channelId = (view.room as? VoiceRoom.Channel)?.channelId
+        callChannelId = channelId
+        val moderation = channelId?.let { runCatching { core.moderation(it) }.getOrNull() } ?: CallModeration()
+        val model = voiceCallModel(
             view,
             callRoomName,
             output,
@@ -993,6 +1199,9 @@ class VoiceStore(
             videoSurface = videoSurface,
             waitingFor = callRoomName,
         )
+        // Someone who left takes their open sheet with them.
+        if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
+        callState.value = model?.copy(moderation = moderation, sheet = sheet)
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) stopService()
