@@ -118,6 +118,8 @@ class CoreStore(
     private val recentEmoji: RecentEmoji? = null,
     /** Members' and Webhooks' calls on core; a fake in the tests. */
     private val channelAccess: (SemaphoreCoreInterface) -> ChannelAccessBackend = ::CoreChannelAccess,
+    /** A channel's Permissions' calls on core; a fake in the tests. */
+    private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -164,6 +166,8 @@ class CoreStore(
     /** Open Members pages (by channel), and open Webhooks pages: the latter hold a new webhook's URL, in memory only. */
     private val channelMembers = HashMap<String, ChannelMembersStore>()
     private val webhookPages = HashMap<String, WebhooksStore>()
+    /** Open Permissions pages, by channel: each holds its unsaved preset choice and a save on its way. */
+    private val permissionPages = HashMap<String, ChannelPermissionsStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
     private val memberAdmins = HashMap<String, MembersAdminStore>()
     private val mentionGroupStores = HashMap<String, MentionGroupsStore>()
@@ -517,13 +521,24 @@ class CoreStore(
         return store
     }
 
-    /** Only the Members and Webhooks pages on [stack] (read under each map's lock) keep their stores. */
+    /** A channel's Permissions page, while it is on the stack ([keepChannelPages]). */
+    fun permissionsPage(communityId: String, channelId: String): ChannelPermissionsStore {
+        var made: ChannelPermissionsStore? = null
+        val store = synchronized(permissionPages) {
+            permissionPages.getOrPut(channelId) { ChannelPermissionsStore(channelId, communityId, channelPermissions(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /** Only the Members, Webhooks and Permissions pages on [stack] (read under each map's lock) keep their stores. */
     fun keepChannelPages(stack: () -> List<Route>) {
         fun open(page: ChannelPage) = stack().mapNotNullTo(HashSet()) { route ->
             (route as? Route.ChannelSettings)?.takeIf { it.page == page }?.channelId
         }
         synchronized(channelMembers) { channelMembers.keys.retainAll(open(ChannelPage.Members)) }
         synchronized(webhookPages) { webhookPages.keys.retainAll(open(ChannelPage.Webhooks)) }
+        synchronized(permissionPages) { permissionPages.keys.retainAll(open(ChannelPage.Permissions)) }
     }
 
     private fun membersAdminBackend() = CoreMembersAdmin(core) { (sessionState.value as? SessionState.SignedIn)?.me?.id }
@@ -759,6 +774,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(roleAssigns) { roleAssigns.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(webhookPages) { webhookPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(permissionPages) { permissionPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(memberAdmins) { memberAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(mentionGroupStores) { mentionGroupStores.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }

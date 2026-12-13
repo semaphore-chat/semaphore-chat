@@ -224,8 +224,10 @@ class AppModel(
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
         // A community's Overview form lives while its settings are open (a rotation keeps it).
+        // On every change (revisions, not the stack: settings opened and closed again before this
+        // ran leave an equal stack, which the stack's flow would not send).
         scope.launch {
-            navigator.stack.collect {
+            navigator.revisions.collect {
                 // The stack as it is now, not as emitted: a later push may have made a form already.
                 store.keepOverviews { navigator.stack.value.filterIsInstance<Route.CommunitySettings>().mapTo(HashSet()) { it.communityId } }
                 // A community's channel settings live while it is on the stack, a draft while its page is.

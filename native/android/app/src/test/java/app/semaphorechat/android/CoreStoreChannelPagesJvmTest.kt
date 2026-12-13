@@ -8,6 +8,10 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelPage
+import app.semaphorechat.android.screens.ChannelPermissionsInfo
+import app.semaphorechat.android.screens.PresetCard
+import app.semaphorechat.android.screens.PresetChoice
+import app.semaphorechat.android.screens.PresetRole
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.PersonRow
@@ -27,7 +31,7 @@ import uniffi.semaphore.CoreListener
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.WallClock
 
-/** CoreStore keeps a Members or Webhooks page's store only while its route is on the stack: a webhook's URL goes with the page. */
+/** CoreStore keeps a Members, Webhooks or Permissions page's store only while its route is on the stack: a webhook's URL goes with the page. */
 class CoreStoreChannelPagesJvmTest {
     private object Clock : WallClock {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
@@ -47,6 +51,14 @@ class CoreStoreChannelPagesJvmTest {
         override suspend fun deleteWebhook(channelId: String, webhookId: String) = Unit
     }
 
+    private object Permissions : ChannelPermissionsBackend {
+        override fun read(communityId: String, channelId: String) = PermissionsRead(
+            Load.Ready(ChannelPermissionsInfo(PresetChoice(PresetCard.Normal), editable = true, roles = listOf(PresetRole("mods", "Mods", belowMe = true)))),
+        )
+        override fun preview(channelId: String, choice: PresetChoice) = emptyList<String>()
+        override suspend fun save(channelId: String, choice: PresetChoice) = Unit
+    }
+
     private fun until(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + 15_000_000_000
         while (!condition()) {
@@ -58,7 +70,7 @@ class CoreStoreChannelPagesJvmTest {
     @Test
     fun aPoppedWebhooksPageTakesItsUrlAndQuestionWithIt() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val store = CoreStore(SemaphoreCore(Clock, Quiet), scope, EventPipe().events, channelAccess = { Access })
+        val store = CoreStore(SemaphoreCore(Clock, Quiet), scope, EventPipe().events, channelAccess = { Access }, channelPermissions = { Permissions })
         try {
             val base = listOf(Route.Community("c1"), Route.CommunitySettings("c1", CommunitySection.Channels))
             val webhooksPage = Route.ChannelSettings("c1", "t1", ChannelPage.Webhooks)
@@ -84,6 +96,17 @@ class CoreStoreChannelPagesJvmTest {
             val members = store.channelMembers("c1", "p1")
             store.keepChannelPages { stack }
             assertNotSame(members, store.channelMembers("c1", "p1"))
+            // A Permissions page keeps its unsaved choice while on the stack, and only then.
+            val permissionsPage = Route.ChannelSettings("c1", "t1", ChannelPage.Permissions)
+            val permissions = store.permissionsPage("c1", "t1")
+            permissions.pick(PresetCard.ReadOnly)
+            stack = base + permissionsPage
+            store.keepChannelPages { stack }
+            assertSame(permissions, store.permissionsPage("c1", "t1"))
+            assertEquals(PresetCard.ReadOnly, permissions.model.value.draft?.card)
+            stack = base
+            store.keepChannelPages { stack }
+            assertNull(store.permissionsPage("c1", "t1").model.value.draft)
         } finally {
             scope.cancel()
         }
