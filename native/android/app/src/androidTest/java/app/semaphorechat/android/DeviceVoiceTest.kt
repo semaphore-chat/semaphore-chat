@@ -26,6 +26,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.CallDetailsText
+import app.semaphorechat.android.screens.CallSoundboardText
 import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.MUTE_FOR_ME
 import app.semaphorechat.android.screens.REMOVE_FROM_CALL
@@ -108,6 +109,18 @@ class DeviceVoiceTest {
         const val SHARE_HELD_MS = 5_000L
 
         const val TAG = "DeviceVoiceTest"
+
+        /** How long a soundboard sound may take to be heard, and then to stop being heard. */
+        const val SOUND_WAIT_MS = 8_000L
+
+        /** A Visualizer's silence, in millibels. */
+        const val SILENT_MB = -9_600
+
+        /** The output mix with nothing playing stays below this (-96 dB is silence). */
+        const val QUIET_MB = -8_000
+
+        /** A sound playing reads above this: 20 dB over the quiet line, whatever its level. */
+        const val HEARD_MB = -6_000
 
     }
 
@@ -667,6 +680,91 @@ class DeviceVoiceTest {
             assertTrue("LiveKit sees our microphone muted", muted)
         } finally {
             leaveAndClose(scenario)
+        }
+    }
+
+    /**
+     * The soundboard (#1182) in a real call: the header's button opens the community's sounds, a
+     * press of Airhorn (1 s of a 440 Hz tone) goes into our mic, and LiveKit reports us speaking
+     * while it plays and not after, with the emulator's microphone silent. The same press plays it
+     * on our side through the call's playout: with the demo turned down to 0, the output mix is
+     * silent until the sound, as a Visualizer on it measures.
+     */
+    @Test
+    fun soundboardPlaysIntoTheCallAndHere() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        var failure: Throwable? = null
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            awaitPublishedMic()
+            awaitDemoMic()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
+            fun speaking() = core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
+            // Only our own sound on the playout: the demo's voice is turned down to nothing.
+            core.setParticipantVolume(demo, 0u)
+            val visualizer = android.media.audiofx.Visualizer(0).apply {
+                enabled = false
+                measurementMode = android.media.audiofx.Visualizer.MEASUREMENT_MODE_PEAK_RMS
+                enabled = true
+            }
+            try {
+                fun peakOver(ms: Long, until: () -> Boolean = { false }): Int {
+                    val measured = android.media.audiofx.Visualizer.MeasurementPeakRms()
+                    var peak = SILENT_MB
+                    val end = System.currentTimeMillis() + ms
+                    while (System.currentTimeMillis() < end && !until()) {
+                        visualizer.getMeasurementPeakRms(measured)
+                        peak = maxOf(peak, measured.mPeak)
+                        Thread.sleep(50)
+                    }
+                    return peak
+                }
+                // The join chime and the demo's voice (until its volume of 0 lands) still play out
+                // after joining: wait, bounded, for a quiet half second before the sound.
+                val quietBy = System.currentTimeMillis() + SOUND_WAIT_MS
+                var quiet = peakOver(500)
+                while (quiet > QUIET_MB && System.currentTimeMillis() < quietBy) quiet = peakOver(500)
+                assertFalse("silent mic, nothing playing: LiveKit hears no one from us", speaking())
+
+                compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
+                DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
+                compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
+
+                // The playout is measured over the whole sound: from the tap until LiveKit has heard
+                // us speak and then stop, and a moment after.
+                var heard = false
+                val playing = peakOver(SOUND_WAIT_MS) { speaking().also { if (it) heard = true }.not() && heard }
+                val tail = peakOver(500)
+                assertTrue("LiveKit reports us speaking while Airhorn plays. Engine errors: ${engineErrors()}", heard)
+                DeviceUi.waitUntil(compose, SOUND_WAIT_MS) { !speaking() }
+                assertFalse("and not once it has played out", speaking())
+                assertTrue("before the sound our playout is silent: $quiet mB", quiet <= QUIET_MB)
+                assertTrue("our own playout carries the sound: ${maxOf(playing, tail)} mB", maxOf(playing, tail) > HEARD_MB)
+            } finally {
+                visualizer.release()
+            }
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
+        } finally {
+            // The sheet covers the call controls: close it, then leave. A failure while leaving
+            // must not hide the one that ended the test.
+            try {
+                if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+                    DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                        compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
+                    }
+                }
+                leaveAndClose(scenario)
+            } catch (cleanup: Throwable) {
+                failure?.addSuppressed(cleanup) ?: throw cleanup
+            }
         }
     }
 

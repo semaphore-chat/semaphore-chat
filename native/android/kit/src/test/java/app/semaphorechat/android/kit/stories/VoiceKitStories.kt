@@ -32,6 +32,8 @@ import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.QualityBars
 import app.semaphorechat.android.kit.voice.label
 import app.semaphorechat.android.kit.voice.ScreenShareTile
+import app.semaphorechat.android.kit.voice.SoundTile
+import app.semaphorechat.android.kit.voice.SoundTileState
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTile
 import app.semaphorechat.android.kit.voice.VoiceParticipant
@@ -87,6 +89,20 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                 CallControlButton(Icons.MicOff, "Unmute", caption = "Muted", onClick = none, style = CallControlStyle.Active, stateDescription = "Muted")
                 CallControlButton(Icons.PhoneOff, "Leave call", caption = "Leave", onClick = none, style = CallControlStyle.Danger)
                 CallControlButton(Icons.Volume2, "Audio output", caption = "Output", onClick = none, enabled = false)
+            }
+        }
+    },
+    Story("kit-sound-tile") {
+        Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                Box(Modifier.weight(1f)) { SoundTile("Airhorn", "\uD83D\uDCEF", onClick = none) }
+                Box(Modifier.weight(1f)) { SoundTile("Crickets", null, onClick = none) }
+                Box(Modifier.weight(1f)) { SoundTile("Rimshot", "\uD83E\uDD41", onClick = none, state = SoundTileState.Starting) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                Box(Modifier.weight(1f)) { SoundTile("Sad trombone", "\uD83C\uDFBA", onClick = none, state = SoundTileState.Playing) }
+                Box(Modifier.weight(1f)) { SoundTile("Applause", "\uD83D\uDC4F", onClick = none, enabled = false) }
+                Box(Modifier.weight(1f)) { SoundTile("A sound with a name far too long", "\uD83D\uDD14", onClick = none) }
             }
         }
     },

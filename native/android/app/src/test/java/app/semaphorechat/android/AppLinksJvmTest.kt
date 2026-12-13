@@ -384,4 +384,40 @@ class AppLinksJvmTest {
             executor.shutdownNow()
         }
     }
+
+    /**
+     * A call's Answer tapped in the same gap (session signed in, collector not run yet) is held and
+     * answered once the model catches up, not dropped.
+     */
+    @Test
+    fun aCallTapInTheSignInGapIsKept() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val first = launch()
+        try { signIn(first, url) } finally { first.close() }
+
+        val executor = Executors.newSingleThreadExecutor()
+        val modelScope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+        val run = launch(modelScope)
+        try {
+            until("the connect screen") { run.model.navigator.top == Route.Connect }
+            val hold = CountDownLatch(1)
+            val held = CountDownLatch(1)
+            executor.execute {
+                held.countDown()
+                hold.await(timeoutMs, TimeUnit.MILLISECONDS)
+            }
+            assertTrue(held.await(timeoutMs, TimeUnit.MILLISECONDS))
+            runBlocking { run.host.core().signIn(url, "me", "pw") }
+            until("the store's signed-in session") { run.store.session.value is SessionState.SignedIn }
+            val now = System.currentTimeMillis()
+            val ring = Ring("dm-gap", "Priya", "u-priya", "Priya", false, now, now + 30_000, null)
+            run.model.callTapped(CallTap(ring, answer = true))
+            hold.countDown()
+            until("the answer request") { run.model.answerRequest.value == AnswerRequest("dm-gap", "Priya") }
+        } finally {
+            run.close()
+            executor.shutdownNow()
+        }
+    }
 }

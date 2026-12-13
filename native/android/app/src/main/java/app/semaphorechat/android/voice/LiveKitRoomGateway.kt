@@ -84,15 +84,18 @@ class LiveKitRoomGateway(
 ) : RoomGateway {
     private val appContext = context.applicationContext
 
+    /** The soundboard sound playing, mixed into the mic's frames and into what we hear (#1182). */
+    private val soundboard = SoundboardMixer()
+
     /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
-    private val mic = MicProcessor()
+    private val mic = MicProcessor(soundboard = soundboard)
 
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
 
     private val room = LiveKit.create(
         appContext,
-        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic)),
+        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic, soundboard.renderProcessor)),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
         // and decode, and a tile that leaves the grid stops asking.
@@ -174,8 +177,8 @@ class LiveKitRoomGateway(
         // [subscriptions]), so a camera or a share nobody watches costs nothing.
         liveRoom().connect(url, token, ConnectOptions(autoSubscribe = false))
         // The permission event may have arrived during the connect handshake; read it again.
-        val canPublish = liveRoom().localParticipant.permissions?.canPublish == true
-        permissions.set(RoomGateway.Permissions(canPublish))
+        val granted = liveRoom().localParticipant.permissions
+        permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
     }
 
     override fun disconnect() {
@@ -540,7 +543,10 @@ class LiveKitRoomGateway(
             is RoomEvent.TrackUnmuted ->
                 send(RoomGateway.Event.MutedChanged(event.participant.identity?.value ?: "", false))
             is RoomEvent.ParticipantPermissionsChanged -> {
-                val granted = RoomGateway.Permissions(event.newPermissions?.canPublish == true)
+                val granted = RoomGateway.Permissions.of(
+                    event.newPermissions?.canPublish == true,
+                    event.newPermissions?.canPublishSources?.map { it.name },
+                )
                 permissions.set(granted)
                 send(RoomGateway.Event.LocalPermissionsChanged(granted))
             }
@@ -580,8 +586,13 @@ class LiveKitRoomGateway(
         else -> false
     }
 
+    override fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit) = soundboard.play(clip, onEnd)
+
+    override fun stopSoundboard(): Boolean = soundboard.stop()
+
     override fun setPlayback(playback: RoomGateway.Playback) {
         this.playback.set(playback)
+        soundboard.renderGain = playback.soundboardVolume.toFloat()
     }
 
     private fun send(event: RoomGateway.Event) {
@@ -625,7 +636,8 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
 
 /**
  * The room's audio: call routing ([AudioType.CallAudioType]), [mic] after WebRTC's own
- * processing, and no mic prewarm.
+ * processing, [render] before what plays (the soundboard's sound, [SoundboardMixer]), and no mic
+ * prewarm.
  *
  * Prewarm (LiveKit's default) starts WebRTC's `AudioRecordJavaThread` when the mic is enabled,
  * before WebRTC's native `InitRecording`. In webrtc-sdk 150.7871.x the thread starts handing
@@ -635,9 +647,9 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
  * `AudioRecordJava` thread (`span:521 ... index out of range`, #1044, #1262). Without prewarm the
  * thread only starts in native `StartRecording`, after `InitRecording` has finished.
  */
-internal fun liveKitAudioOptions(mic: AudioProcessorInterface) = AudioOptions(
+internal fun liveKitAudioOptions(mic: AudioProcessorInterface, render: AudioProcessorInterface? = null) = AudioOptions(
     audioOutputType = AudioType.CallAudioType(),
-    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic),
+    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic, renderPreProcessor = render),
     disableAudioPrewarming = true,
 )
 
