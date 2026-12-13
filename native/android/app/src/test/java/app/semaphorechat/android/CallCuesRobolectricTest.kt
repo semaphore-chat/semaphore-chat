@@ -16,7 +16,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -25,8 +24,10 @@ import java.io.File
 /**
  * The call cues' player against Android's own SoundPool and AudioManager (Robolectric's shadows):
  * the call's audio, no audio focus taken from the call, and the bundled files (#1183).
+ * [NativeSharingTestRunner]: the cues name core's `SoundCue`, and a sandbox copy of the bindings
+ * would take over core's callbacks and break every later JVM flow test.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class CallCuesRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()
