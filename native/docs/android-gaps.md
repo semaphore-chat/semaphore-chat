@@ -97,7 +97,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
 | Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
 | Messaging | DM "Seen by" | done: under my newest sent message in a DM or group, live; a group's line opens everyone in a sheet (DMs only, as the web) | `app/ConversationStore.kt` (`readSeen`), `kit/kit/chat/ChatBits.kt` (`SeenLine`), `screens/MessageActionSheets.kt` (`SeenBySheet`) | #1173 |
-| Messaging | TalkBack announcement of new messages | missing | `screens/ChatScreen.kt:729` | #1193 |
+| Messaging | TalkBack announcement of new messages | done: a polite live region says "Author: preview" for one message arriving while the reader is scrolled up, or "N new messages" for a burst in the 2 s window, as the web and desktop do | `screens/MessageAnnouncer.kt`, `screens/ChatScreen.kt` | #1193 |
 | Messaging | Message length limit and counter | missing (all clients) | — | #1167 |
 | Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
 
@@ -237,7 +237,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 |---|---|---|---|---|---|
 | Auth and onboarding | 6 | 0 | 3 | 0 | 1 |
 | Communities and channels | 10 | 1 | 0 | 2 | 0 |
-| Messaging | 29 | 2 | 3 | 2 | 1 |
+| Messaging | 30 | 2 | 2 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 23 | 0 | 4 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
@@ -246,7 +246,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **109** | **5** | **21** | **5** | **8** |
+| **Total** | **110** | **5** | **20** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
