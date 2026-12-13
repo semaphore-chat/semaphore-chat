@@ -172,8 +172,12 @@ class VoiceStoreTest {
         /** Set to make the next mute or removal a refusal the server explained. */
         var refusal: String? = null
 
+        /** The phone's one media engine, when a test wants the volumes to reach it as they do in the app. */
+        var engine: app.semaphorechat.android.voice.LiveKitMediaEngine? = null
+
         override fun setParticipantVolume(identity: String, percent: Int) {
             log += "volume"
+            engine?.setParticipantVolume(identity, percent.toUInt())
             volumes += "user $identity $percent"
             view = view.copy(
                 participants = view.participants.map { if (it.identity == identity) it.copy(volumePercent = percent.toUInt()) else it },
@@ -182,6 +186,7 @@ class VoiceStoreTest {
 
         override fun setScreenShareVolume(identity: String, percent: Int) {
             log += "volume"
+            engine?.setScreenShareVolume(identity, percent.toUInt())
             volumes += "stream $identity $percent"
             view = view.copy(
                 participants = view.participants.map {
@@ -322,6 +327,63 @@ class VoiceStoreTest {
         val again = FakeVoiceCore(view = disconnected())
         joinSquad(voice(again, platform))
         assertEquals(listOf("user u-sam 0"), again.volumes)
+    }
+
+    @Test
+    fun twoAccountsSharingOneEngineDoNotShareVolumes() = runTest {
+        val gateway = app.semaphorechat.android.voice.FakeRoomGateway()
+        val engine = app.semaphorechat.android.voice.LiveKitMediaEngine(
+            gateway,
+            object : app.semaphorechat.android.voice.MediaEngineCore {
+                override fun ingestMediaReport(call: ULong, report: uniffi.semaphore.MediaReport) = Unit
+                override suspend fun voiceToken(): String = "token"
+            },
+            backgroundScope,
+            app.semaphorechat.android.voice.VoiceLog { _, _ -> },
+        )
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val platform = FakePlatform()
+
+        // Account A silences Sam and his share, and lets go of both sliders (kept for A).
+        val a = voice(FakeVoiceCore(view = samCall()).apply { this.engine = engine }, platform)
+        runCurrent()
+        a.setVolume("u-sam", 0)
+        a.saveVolume("u-sam")
+        a.setStreamVolume("u-sam", 0)
+        a.saveStreamVolume("u-sam")
+        runCurrent()
+        val heard = gateway.subscribe("u-sam")
+        val heardShare = gateway.subscribe("u-sam", screenShareAudio = true)
+        runCurrent()
+        assertEquals(0.0, heard.volume, 0.0001)
+        assertEquals(0.0, heardShare.volume, 0.0001)
+
+        // Sign-out, as SemaphoreHost wires it: the voice store, then the engine that outlives the account.
+        a.sessionEnded()
+        engine.sessionEnded()
+        runCurrent()
+
+        // Account B signs in on the same engine and joins a call with Sam: the default, not A's.
+        val b = voice(FakeVoiceCore(view = disconnected()).apply { me = "u-other"; this.engine = engine }, platform)
+        joinSquad(b)
+        val bMic = gateway.subscribe("u-sam")
+        val bShare = gateway.subscribe("u-sam", screenShareAudio = true)
+        runCurrent()
+        assertEquals("B hears Sam at 100%", 1.0, bMic.volume, 0.0001)
+        assertEquals("B hears the share at 100%", 1.0, bShare.volume, 0.0001)
+
+        // B signs out; A signs in again and their saved volumes come back.
+        b.sessionEnded()
+        engine.sessionEnded()
+        runCurrent()
+        val again = voice(FakeVoiceCore(view = disconnected()).apply { this.engine = engine }, platform)
+        joinSquad(again)
+        val aMic = gateway.subscribe("u-sam")
+        val aShare = gateway.subscribe("u-sam", screenShareAudio = true)
+        runCurrent()
+        assertEquals("A's kept volume is back", 0.0, aMic.volume, 0.0001)
+        assertEquals("A's kept stream volume is back", 0.0, aShare.volume, 0.0001)
     }
 
     @Test

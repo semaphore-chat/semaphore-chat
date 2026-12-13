@@ -468,7 +468,7 @@ core passes it on as `CoreException.Refused`), or a plain "Couldn't..." line. Th
 are a device preference like desktop's (`app/ParticipantVolumes.kt`, file `participant_volumes`),
 kept per signed-in account (the server and our user id), so another account on the phone does
 not inherit them: a slider is heard while it moves and kept when it is let go, and `VoiceStore`
-pushes the account's kept ones into core before every join. `DeviceVoiceTest.participantSheetKeepsAVolumeAndSendsModeratorActions`
+pushes the account's kept ones into core before every join. Per-user volumes are saved per account, and `LiveKitMediaEngine.sessionEnded()` clears the engine's live volumes at sign-out so the next account starts from its own. `DeviceVoiceTest.participantSheetKeepsAVolumeAndSendsModeratorActions`
 sets a volume on the LiveKit demo from its tile, checks a fresh core plays them at it again, and
 checks the fake server got the mute and the removal.
 
