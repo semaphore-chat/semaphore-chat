@@ -1301,6 +1301,9 @@ private fun ConversationChat(
             onCall = { video -> latestCall?.onCall?.invoke(video) },
             onOpenCall = { latestCall?.onOpenCall?.invoke() },
             onDeclineCall = { latestCall?.onDecline?.invoke() },
+            // The notice in a DM with someone blocked (#1259): the composer comes back once core's
+            // block list drops them; a refusal shows on the chat's problem line.
+            onUnblock = { userId -> model.store.friends.unblock(userId, onRefused = chat::showProblem) },
             onReact = chat::react,
             onCopy = { text -> copyToClipboard(context, "message", text, MessageActionText.COPIED) },
             onCopyLink = linkOf?.let { link ->

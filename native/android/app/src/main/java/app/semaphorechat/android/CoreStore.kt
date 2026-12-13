@@ -501,7 +501,9 @@ class CoreStore(
         synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.
         val composers = synchronized(composers) { composers.values.toList() }
-        composers.forEach { it.refresh() }
+        // A DM's blocked partner (#1259) is read again when the block list or the DM list changed.
+        val blocks = requested || ViewKey.Friends in views || ViewKey.DirectMessages in views
+        composers.forEach { it.refresh(blocks) }
         val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance

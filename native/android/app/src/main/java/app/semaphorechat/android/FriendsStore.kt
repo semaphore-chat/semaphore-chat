@@ -191,13 +191,17 @@ class FriendsStore(
      * Runs one change asked on [profile]'s sheet, or on the Friends screen when null; a refusal
      * says so there (the rows come back from core as they were).
      */
-    private fun change(profile: String?, call: suspend () -> Unit): Job {
-        clearError(profile)
+    private fun change(profile: String?, onRefused: ((String) -> Unit)? = null, call: suspend () -> Unit): Job {
+        if (onRefused == null) clearError(profile)
         return launchAction { current ->
             try {
                 call()
             } catch (error: CoreException) {
-                if (current()) refused(profile, error)
+                when {
+                    !current() -> Unit
+                    onRefused != null -> onRefused(errorText("", error.message.orEmpty()))
+                    else -> refused(profile, error)
+                }
             }
         }
     }
@@ -206,8 +210,12 @@ class FriendsStore(
     fun accept(friendshipId: String, profile: String? = null) = change(profile) { backend.accept(friendshipId) }
     fun decline(friendshipId: String, profile: String? = null) = change(profile) { backend.decline(friendshipId) }
     fun cancel(friendshipId: String, profile: String? = null) = change(profile) { backend.cancel(friendshipId) }
-    fun unblock(userId: String, fromProfile: Boolean = false) =
-        change(userId.takeIf { fromProfile }) { backend.unblock(userId) }
+    /**
+     * Unblock [userId], from their profile ([fromProfile]), the Friends screen, or the notice in
+     * their DM, whose refusal goes to [onRefused] (the chat's problem line) instead (#1259).
+     */
+    fun unblock(userId: String, fromProfile: Boolean = false, onRefused: ((String) -> Unit)? = null) =
+        change(userId.takeIf { fromProfile }, onRefused) { backend.unblock(userId) }
 
     /**
      * Add friend, from [userId]'s profile ([fromProfile]) or a search row: the row spins until
