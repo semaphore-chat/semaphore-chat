@@ -57,7 +57,10 @@ interface MembersAdminBackend {
     suspend fun setGroupMembers(groupId: String, memberIds: List<String>)
 }
 
-/** Core's members as Settings > Members lists them, each once (a list read again can name someone twice). */
+/**
+ * Core's members as Settings > Members lists them, each once: core never merges the lists it
+ * reads, so this only guards against a server that lists someone twice.
+ */
 fun memberAdminRows(list: MemberList, meId: String?): List<MemberAdminRow> = list.members.distinctBy { it.user.id }.map { member ->
     MemberAdminRow(
         person = person(member.user),
@@ -370,7 +373,10 @@ class MentionGroupsStore(
     }
 
     private fun readGroup() {
-        val id = state.value.editor?.groupId ?: return
+        val editor = state.value.editor ?: return
+        // A delete has core drop the group; reading it again would ask the server for a gone one.
+        if (editor.deleting || editor.done) return
+        val id = editor.groupId ?: return
         val group = backend.group(id)
         state.update { if (it.editor?.groupId == id) it.copy(group = group) else it }
     }
@@ -406,8 +412,12 @@ class MentionGroupsStore(
         if (editor != null && editor.groupId !in keep && !editor.saving && !editor.deleting) current.copy(editor = null, group = null) else current
     }
 
+    /**
+     * [change] to the editor on screen, while it is still [groupId]'s: a call's late answer never
+     * replaces another group's draft, and a stale action never opens one.
+     */
     private fun edit(groupId: String?, change: (MentionGroupEditor) -> MentionGroupEditor) = state.update { current ->
-        val editor = current.editor?.takeIf { it.groupId == groupId } ?: MentionGroupEditor(groupId)
+        val editor = current.editor?.takeIf { it.groupId == groupId } ?: return@update current
         current.copy(editor = change(editor))
     }
 
@@ -452,6 +462,8 @@ class MentionGroupsStore(
         if (form.saving) return
         val error = mentionGroupNameError(form.name)
         val renamed = groupId != null && form.canRename && form.name.trim() != form.savedName
+        // A name typed before the rename right went: it can't be sent, and the save must say so.
+        val lostRename = groupId != null && !form.canRename && form.name.trim() != form.savedName
         val selection = form.selected.toList()
         val repick = groupId != null && form.canPick && form.changes > (if (renamed) 1 else 0)
         if (groupId == null) {
@@ -487,7 +499,14 @@ class MentionGroupsStore(
             }
             readGroups()
             if (groupId != null) readGroup()
-            edit(groupId) { if (failure == null) it.copy(saving = false, done = true) else it.copy(saving = false, saveError = failure) }
+            edit(groupId) {
+                when {
+                    failure != null -> it.copy(saving = false, saveError = failure)
+                    // The members are in; the name stays unsaved, and the form says why.
+                    lostRename -> it.copy(name = null, saving = false, saveError = MentionGroupText.NO_LONGER_RENAME)
+                    else -> it.copy(saving = false, done = true)
+                }
+            }
         }
     }
 

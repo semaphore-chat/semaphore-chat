@@ -155,6 +155,7 @@ object MentionGroupText {
     const val DELETE = "Delete group"
     const val DELETE_BODY = "Mentions of it stop notifying anyone. It can't be undone."
     const val DELETE_FAILED = "Couldn't delete the group"
+    const val NO_LONGER_RENAME = "You can no longer rename this group."
     const val NO_LONGER = "You can no longer manage mention groups."
 
     fun handle(name: String) = "@$name"

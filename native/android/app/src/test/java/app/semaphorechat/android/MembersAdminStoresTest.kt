@@ -506,6 +506,70 @@ class MembersAdminStoresTest {
     }
 
     @Test
+    fun aSaveAnsweringAfterAnotherGroupOpenedNeverTouchesItsDraft() = runTest {
+        val core = FakeBackend().apply {
+            gate = CompletableDeferred()
+            groups += MentionGroupItem("g9", "ops", 0)
+        }
+        val store = groupsStore(core)
+        store.openEditor(null)
+        store.setName(null, "team")
+        store.save(null)
+        runCurrent()
+        assertTrue(store.form(null).saving)
+        // Back out and open another group while the create is still on its way.
+        store.openEditor("g9")
+        store.setName("g9", "ops team")
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("create team []"), core.calls)
+        assertEquals("g9", store.model.value.editor!!.groupId)
+        assertEquals("ops team", store.form("g9").name)
+        assertFalse(store.form("g9").saving)
+        assertFalse(store.model.value.editor!!.done)
+    }
+
+    @Test
+    fun aRefreshDuringOrAfterADeleteDoesNotReadTheGroup() = runTest {
+        val core = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = groupsStore(core)
+        store.openEditor("g1")
+        store.askDelete("g1")
+        store.confirmDelete("g1")
+        runCurrent()
+        val reads = core.groupReads
+        store.refresh(setOf(ViewKey.AliasGroup("g1")), requested = false)
+        assertEquals(reads, core.groupReads)
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(store.model.value.editor!!.done)
+        store.refresh(emptySet(), requested = true)
+        assertEquals(reads, core.groupReads)
+    }
+
+    @Test
+    fun aNameDraftLeftWithoutTheRenameRightIsKeptBackWithItsReason() = runTest {
+        val core = FakeBackend()
+        val store = groupsStore(core)
+        store.openEditor("g1")
+        store.setName("g1", "designers")
+        store.toggle("g1", "bob")
+        core.rights = CommunityRights(manageAliasMembers = true)
+        store.refresh(setOf(ViewKey.CommunityPermissions("c1")), requested = false)
+        val form = store.form("g1")
+        assertFalse(form.canRename)
+        assertTrue(form.canPick)
+        store.save("g1")
+        advanceUntilIdle()
+        assertEquals(listOf("members g1 [ada, bob]"), core.calls)
+        val after = store.form("g1")
+        assertEquals(MentionGroupText.NO_LONGER_RENAME, after.saveError)
+        assertEquals("design", after.name)
+        assertFalse(after.saving)
+        assertFalse(store.model.value.editor!!.done)
+    }
+
+    @Test
     fun anotherGroupsEditorStartsAfresh() = runTest {
         val core = FakeBackend().apply { groups += MentionGroupItem("g9", "ops", 0) }
         val store = groupsStore(core)

@@ -584,6 +584,49 @@ async fn adding_a_member_lists_them_tells_them_and_takes_them_out_of_the_search(
 }
 
 #[tokio::test]
+async fn a_member_kicked_and_added_back_is_listed_once_with_their_new_row() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let grace = id("u-grace");
+    server.act_as(&couch, None, &["role-community-admin-c-couch"]);
+    let (status, before) = get(&client, &base, &format!("/api/community/admin/{couch}")).await;
+    assert_eq!(status, 200, "{before}");
+    let count = before["memberCount"].as_i64().expect("a member count");
+    let (status, body) = post(
+        &client,
+        &base,
+        &format!("/api/moderation/kick/{couch}/{grace}"),
+        json!({ "reason": "test" }),
+    )
+    .await;
+    assert!(status < 300, "{status} {body}");
+    let (status, added) = post(
+        &client,
+        &base,
+        "/api/membership",
+        json!({ "communityId": couch, "userId": grace }),
+    )
+    .await;
+    assert_eq!(status, 201, "{added}");
+    let (_, page) = get(
+        &client,
+        &base,
+        &format!("/api/membership/community/{couch}?limit=500"),
+    )
+    .await;
+    let rows: Vec<&Value> = page["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|member| member["userId"] == grace.as_str())
+        .collect();
+    assert_eq!(rows.len(), 1, "one row: {page}");
+    assert_eq!(rows[0]["id"], added["id"], "the row the add made");
+    let (_, after) = get(&client, &base, &format!("/api/community/admin/{couch}")).await;
+    assert_eq!(after["memberCount"].as_i64(), Some(count));
+}
+
+#[tokio::test]
 async fn leaving_tells_the_leaver_apart_and_the_owner_is_refused() {
     let (server, client, base) = showcase().await;
     let couch = id("c-couch");
