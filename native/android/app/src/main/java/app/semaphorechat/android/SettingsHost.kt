@@ -174,6 +174,8 @@ private fun VoiceSettingsHost(model: AppModel) {
         return
     }
     val settings by store.settings.collectOnMain()
+    val sounds = model.callSounds
+    val callSounds by (sounds?.settings ?: NO_CALL_SOUNDS).collectOnMain()
     var mic by remember { mutableStateOf<MicState?>(null) }
     LaunchedEffect(store) {
         while (isActive) {
@@ -191,9 +193,11 @@ private fun VoiceSettingsHost(model: AppModel) {
             onOutputVolume = store::setOutputVolume,
             onMicQuality = { store.setMicPreset(MicPreset.valueOf(it.name)) },
             onDataSaver = store::setDataSaver,
+            onCallSounds = { sounds?.setEnabled(it) },
+            onCallSound = { row, on -> sounds?.setRow(row, on) },
         )
     }
-    VoiceSettingsScreen(voiceSettingsModel(settings, mic), actions, onBack = model::back)
+    VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds), actions, onBack = model::back)
 }
 
 /** The stored settings and the mic's level and gate, as the section shows them. */
@@ -211,6 +215,8 @@ fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsM
 )
 
 private const val METER_REFRESH_MS = 100L
+
+private val NO_CALL_SOUNDS = kotlinx.coroutines.flow.MutableStateFlow(app.semaphorechat.android.screens.CallSoundsModel())
 
 /** The profile section, with the system's image picker behind Change avatar and Change banner. */
 @Composable

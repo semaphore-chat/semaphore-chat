@@ -1,0 +1,154 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android
+
+import app.semaphorechat.android.screens.CallSoundRow
+import app.semaphorechat.android.screens.CallSoundsModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.SoundCue
+import uniffi.semaphore.ViewKey
+
+/** Which of core's cues the phone plays, and when (#1183). */
+class CallCuesTest {
+    private val on = CallSoundsModel()
+
+    @Test
+    fun eachCueHasTheWebAndDesktopFileAndThePhoneSkipsTheRingAndTheEnd() {
+        val expected = mapOf(
+            SoundCue.USER_JOINED to R.raw.cue_user_joined,
+            SoundCue.USER_LEFT to R.raw.cue_user_left,
+            SoundCue.CONNECTED to R.raw.cue_connected,
+            SoundCue.MIC_MUTED to R.raw.cue_mic_muted,
+            SoundCue.MIC_UNMUTED to R.raw.cue_mic_unmuted,
+            SoundCue.SCREEN_SHARE_STARTED to R.raw.cue_share_started,
+            SoundCue.SCREEN_SHARE_STOPPED to R.raw.cue_share_stopped,
+            SoundCue.SCREEN_SHARE_FAILED to R.raw.cue_share_failed,
+        )
+        SoundCue.entries.forEach { cue -> assertEquals(cue.name, expected[cue], cueToPlay(cue, on, inCall = true)) }
+        // The phone's own ringtone rings; and nothing plays once a call is over (its audio goes
+        // mid-sound, and the tail could reach the loudspeaker).
+        listOf(SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP, SoundCue.DISCONNECTED, SoundCue.CALL_ENDED).forEach {
+            assertNull(it.name, cueSound(it))
+            assertNull(it.name, cueRow(it))
+        }
+    }
+
+    @Test
+    fun eachCueBelongsToDesktopsRow() {
+        assertEquals(CallSoundRow.JoinLeave, cueRow(SoundCue.USER_JOINED))
+        assertEquals(CallSoundRow.JoinLeave, cueRow(SoundCue.USER_LEFT))
+        assertEquals(CallSoundRow.Connected, cueRow(SoundCue.CONNECTED))
+        assertEquals(CallSoundRow.MicMuted, cueRow(SoundCue.MIC_MUTED))
+        assertEquals(CallSoundRow.MicUnmuted, cueRow(SoundCue.MIC_UNMUTED))
+        assertEquals(CallSoundRow.ShareStarted, cueRow(SoundCue.SCREEN_SHARE_STARTED))
+        assertEquals(CallSoundRow.ShareStopped, cueRow(SoundCue.SCREEN_SHARE_STOPPED))
+        assertEquals(CallSoundRow.ShareFailed, cueRow(SoundCue.SCREEN_SHARE_FAILED))
+        assertEquals("connection", CallSoundRow.Connected.key)
+    }
+
+    @Test
+    fun aRowSwitchedOffTheSwitchOffOrNoCallPlaysNothing() {
+        val joinOff = CallSoundsModel(off = setOf(CallSoundRow.JoinLeave))
+        assertNull(cueToPlay(SoundCue.USER_JOINED, joinOff, inCall = true))
+        assertNull(cueToPlay(SoundCue.USER_LEFT, joinOff, inCall = true))
+        assertEquals(R.raw.cue_mic_muted, cueToPlay(SoundCue.MIC_MUTED, joinOff, inCall = true))
+        SoundCue.entries.forEach {
+            assertNull(it.name, cueToPlay(it, CallSoundsModel(enabled = false), inCall = true))
+            assertNull(it.name, cueToPlay(it, on, inCall = false))
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun corePlaysThroughThePlayerWhileACallIsUpAndThePlayerGoesWithIt() = runTest(UnconfinedTestDispatcher()) {
+        val events = MutableSharedFlow<CoreEvent>()
+        val call = MutableStateFlow<String?>(null)
+        var settings = CallSoundsModel()
+        val player = FakeCuePlayer()
+        val cues = CallCues(events, calling(call), backgroundScope, { settings }, player)
+
+        events.emit(CoreEvent.Sound(SoundCue.MIC_MUTED))
+        assertEquals("no call, no sound", emptyList<Int>(), player.played)
+        assertEquals(0, player.preloads)
+        assertEquals("nothing to let go before a call", 0, player.releases)
+        call.value = "lounge"
+        assertEquals(1, player.preloads)
+        call.value = "lounge again"
+        assertEquals("one load per call", 1, player.preloads)
+
+        events.emit(CoreEvent.Sound(SoundCue.CONNECTED))
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        events.emit(CoreEvent.Sound(SoundCue.INCOMING_RING_START))
+        settings = CallSoundsModel(off = setOf(CallSoundRow.MicMuted))
+        events.emit(CoreEvent.Sound(SoundCue.MIC_MUTED))
+        events.emit(CoreEvent.Sound(SoundCue.MIC_UNMUTED))
+        events.emit(CoreEvent.Sound(SoundCue.DISCONNECTED))
+        assertEquals(listOf(R.raw.cue_connected, R.raw.cue_mic_unmuted), player.played)
+
+        // A cue still loading is asked again: switched off meanwhile, or the call over, it's dropped.
+        assertTrue(player.wanted.last()())
+        settings = CallSoundsModel(off = setOf(CallSoundRow.MicUnmuted))
+        assertFalse(player.wanted.last()())
+        settings = CallSoundsModel()
+        call.value = null
+        assertFalse(player.wanted.last()())
+        assertEquals("the call over, the player let go", 1, player.releases)
+
+        call.value = "next"
+        assertEquals("made again for the next call", 2, player.preloads)
+        cues.close()
+        assertEquals(2, player.releases)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aPlayerThatThrowsIsLoggedNotFatal() = runTest(UnconfinedTestDispatcher()) {
+        val events = MutableSharedFlow<CoreEvent>()
+        val call = MutableStateFlow<String?>("lounge")
+        val player = object : CuePlayer {
+            var asked = 0
+            override fun preload() = throw IllegalStateException("no audio")
+            override fun play(sound: Int, stillWanted: () -> Boolean) {
+                asked++
+                throw IllegalStateException("no audio")
+            }
+            override fun release() = throw IllegalStateException("no audio")
+        }
+        val cues = CallCues(events, calling(call), backgroundScope, { CallSoundsModel() }, player)
+        events.emit(CoreEvent.Sound(SoundCue.USER_JOINED))
+        events.emit(CoreEvent.Sound(SoundCue.USER_LEFT))
+        assertEquals("the collector survives a throw", 2, player.asked)
+        call.value = null
+        cues.close()
+    }
+
+    private class FakeCuePlayer : CuePlayer {
+        var preloads = 0
+        var releases = 0
+        val played = mutableListOf<Int>()
+        val wanted = mutableListOf<() -> Boolean>()
+
+        override fun preload() {
+            preloads++
+        }
+
+        override fun play(sound: Int, stillWanted: () -> Boolean) {
+            played += sound
+            wanted += stillWanted
+        }
+
+        override fun release() {
+            releases++
+        }
+    }
+}

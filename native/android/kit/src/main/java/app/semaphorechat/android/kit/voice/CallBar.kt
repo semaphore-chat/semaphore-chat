@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,7 +47,8 @@ import app.semaphorechat.android.kit.standOutFill
  * The strip shown while you are in a call and looking at something else: the room's name, the
  * call's [status] ("Connecting…", "Reconnecting voice (3)…", or what the caller says when it is
  * fine), and mute, deafen and leave. [busy] puts a spinner where the call's icon is (connecting
- * or reconnecting). [onOpen] makes the left side open the call.
+ * or reconnecting). [onOpen] makes the left side open the call. A poor or lost [quality] shows
+ * its bars in the call icon's place.
  */
 @Composable
 fun CallBar(
@@ -60,6 +62,8 @@ fun CallBar(
     modifier: Modifier = Modifier,
     busy: Boolean = false,
     onOpen: (() -> Unit)? = null,
+    /** Your connection: the strip shows the bars only when it is in trouble. */
+    quality: CallQuality = CallQuality.Unknown,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
@@ -96,6 +100,9 @@ fun CallBar(
         ) {
             if (busy) {
                 Spinner(size = SpinnerSize.Sm)
+            } else if (quality.isTrouble()) {
+                // A poor or lost connection takes the call icon's place: the status keeps its room.
+                Box(Modifier.size(IconSize.Lg.side), contentAlignment = Alignment.Center) { QualityBars(quality) }
             } else {
                 Icon(Icons.Volume2, size = IconSize.Lg, colour = palette.positive)
             }

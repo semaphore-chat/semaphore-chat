@@ -22,12 +22,15 @@ import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.AudioOutputSheet
 import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
 import app.semaphorechat.android.kit.voice.ParticipantGrid
+import app.semaphorechat.android.kit.voice.QualityBars
+import app.semaphorechat.android.kit.voice.label
 import app.semaphorechat.android.kit.voice.ScreenShareTile
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTile
@@ -149,6 +152,36 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                 )
             }
         }
+    },
+    Story("kit-quality-bars") {
+        Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+            CallQuality.entries.forEach { quality ->
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                    QualityBars(quality)
+                    Text(quality.name + " · " + quality.label())
+                }
+            }
+        }
+    },
+    Story("kit-call-bar-poor-connection") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Poor") {
+                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, quality = CallQuality.Poor)
+            }
+            Labelled("Lost, long name") {
+                CallBar(
+                    "A voice room with a name too long to fit on a phone",
+                    "Connected · 12 here",
+                    muted = true, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, quality = CallQuality.Lost,
+                )
+            }
+        }
+    },
+    Story("kit-participant-grid-quality") {
+        Grid(4, voiceRoom(4).mapIndexed { i, p -> p.copy(quality = if (i == 1) CallQuality.Poor else if (i == 3) CallQuality.Lost else p.quality) })
+    },
+    Story("kit-participant-grid-quality-12") {
+        Grid(12, voiceRoom(12).mapIndexed { i, p -> p.copy(quality = if (i % 4 == 1) CallQuality.Poor else if (i % 4 == 3) CallQuality.Lost else p.quality) })
     },
     Story("kit-participant-grid-1") { Grid(1) },
     Story("kit-participant-grid-2") { Grid(2) },
