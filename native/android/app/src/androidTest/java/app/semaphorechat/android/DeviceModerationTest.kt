@@ -68,7 +68,7 @@ import org.junit.runner.RunWith
  *
  * And Settings > Moderation (#1190, part 2), as pri made a Community Admin (VIEW_BAN_LIST,
  * UNBAN_USER and VIEW_MODERATION_LOGS, no BAN_USER): a ban the owner made (the fake's
- * `moderate_as`, as a Community Admin for that moment) is listed, Unban with a reason lifts it, and the log records it.
+ * `moderate_as`) is listed, Unban with a reason lifts it, and the log records it.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -264,12 +264,8 @@ class DeviceModerationTest {
         val community = argument("community")
         val pri = argument("author")
         val noah = entity("u-noah")
-        // The ban to lift: the owner's, made while they outrank noah (the fake, like core today,
-        // holds an owner to the rank rule), then back to the Member the rest of the run expects.
-        val me = entity("me")
-        actAs(server, community, me, "role-community-admin-c-couch")
-        control(server, "moderate_as", """{"moderatorId":"$me","action":"ban","communityId":"$community","userId":"$noah","reason":"device test"}""")
-        actAs(server, community, me, "role-member-c-couch")
+        // The ban to lift: the instance owner's (past rank, as the server lets them, #1278).
+        control(server, "moderate_as", """{"moderatorId":"${entity("me")}","action":"ban","communityId":"$community","userId":"$noah","reason":"device test"}""")
         actAs(server, community, pri, "role-community-admin-c-couch")
         control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
         runBlocking { SemaphoreHost.shutdownForTest() }
