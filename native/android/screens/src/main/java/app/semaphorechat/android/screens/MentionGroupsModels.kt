@@ -61,7 +61,7 @@ data class MentionGroupRights(
  */
 fun groupCandidates(community: List<PersonRow>, group: List<PersonRow>, query: String): List<PersonRow> {
     val known = community.mapTo(HashSet()) { it.id }
-    val all = community + group.filter { it.id !in known }
+    val all = (community + group.filter { it.id !in known }).distinctBy { it.id }
     val needle = query.trim().removePrefix("@").lowercase()
     if (needle.isEmpty()) return all
     return all.filter { it.name.lowercase().contains(needle) || it.handle?.lowercase()?.contains(needle) == true }

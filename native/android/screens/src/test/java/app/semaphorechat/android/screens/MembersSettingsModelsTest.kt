@@ -36,6 +36,8 @@ class MembersSettingsModelsTest {
         assertEquals(listOf(cy), groupCandidates(listOf(ada, bob, cy), emptyList(), "@CYR"))
         assertEquals(listOf(ada, far), groupCandidates(listOf(ada, bob), listOf(far), "a"))
         assertEquals(emptyList<PersonRow>(), groupCandidates(listOf(ada), emptyList(), "zed"))
+        // Someone the community's list names twice is offered once.
+        assertEquals(listOf(ada, bob), groupCandidates(listOf(ada, bob, ada), emptyList(), ""))
     }
 
     @Test

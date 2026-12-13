@@ -23,6 +23,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -110,6 +111,11 @@ class DeviceCommunitySettingsTest {
     private fun tap(matcher: SemanticsMatcher) {
         waitFor(matcher)
         compose.onNode(matcher).whenStill(compose).performClick()
+    }
+
+    private fun scrollTo(matcher: SemanticsMatcher) {
+        waitFor(matcher)
+        compose.onNode(matcher).performScrollTo()
     }
 
     /** The fake server's control API, over a plain socket. */
@@ -395,7 +401,10 @@ class DeviceCommunitySettingsTest {
 
         // Her row (the filter finds her), then Kick from its actions.
         type(MembersSettingsTags.FILTER, "zara")
-        val zaraRow = hasText("zara", substring = true, ignoreCase = true) and hasClickAction() and !hasTestTag(MembersSettingsTags.FILTER)
+        val memberRow = SemanticsMatcher("a member's row") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(MembersSettingsTags.member("")) == true
+        }
+        val zaraRow = memberRow and hasText("zara", substring = true, ignoreCase = true) and hasClickAction()
         tap(zaraRow)
         val kick = hasTestTag(ModerationText.rowTag(ModAction.Kick)) and hasClickAction()
         tap(kick)
@@ -419,6 +428,8 @@ class DeviceCommunitySettingsTest {
         type(MembersSettingsTags.GROUP_SEARCH, "zara")
         tap(hasTestTag(MembersSettingsTags.GROUP_ALL))
         waitFor(hasText(MentionGroupText.selected(1)))
+        // At the form's foot, below the fold on a phone: scrolled to first.
+        scrollTo(hasTestTag(MembersSettingsTags.GROUP_SUBMIT))
         tap(hasTestTag(MembersSettingsTags.GROUP_SUBMIT))
         val made = hasText(MentionGroupText.handle("device-group")) and hasClickAction()
         waitFor(made)
@@ -433,6 +444,7 @@ class DeviceCommunitySettingsTest {
 
         // Deleted, asked first: gone from the list.
         tap(renamed)
+        scrollTo(hasTestTag(MembersSettingsTags.GROUP_DELETE))
         tap(hasTestTag(MembersSettingsTags.GROUP_DELETE))
         tap(hasText(MentionGroupText.DELETE) and hasClickAction() and !hasTestTag(MembersSettingsTags.GROUP_DELETE))
         gone(renamed)

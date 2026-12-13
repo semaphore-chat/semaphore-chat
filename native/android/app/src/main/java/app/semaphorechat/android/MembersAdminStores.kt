@@ -57,8 +57,8 @@ interface MembersAdminBackend {
     suspend fun setGroupMembers(groupId: String, memberIds: List<String>)
 }
 
-/** Core's members as Settings > Members lists them. */
-fun memberAdminRows(list: MemberList, meId: String?): List<MemberAdminRow> = list.members.map { member ->
+/** Core's members as Settings > Members lists them, each once (a list read again can name someone twice). */
+fun memberAdminRows(list: MemberList, meId: String?): List<MemberAdminRow> = list.members.distinctBy { it.user.id }.map { member ->
     MemberAdminRow(
         person = person(member.user),
         role = member.displayRole?.name,
