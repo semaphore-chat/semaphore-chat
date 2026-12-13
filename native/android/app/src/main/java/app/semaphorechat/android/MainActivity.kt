@@ -731,6 +731,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onRetry = model.store::retry,
                         onNewMessage = { composing = true },
                         onOpenFriends = model::openFriends,
+                        onLoadMore = model.store.inbox::loadMore,
+                        onMentionOptions = model.store.inbox::openOptions,
+                        onCloseOptions = model.store.inbox::closeOptions,
+                        onMarkRead = model.store.inbox::markRead,
+                        onDismiss = model.store.inbox::dismiss,
                     )
                 }
                 InboxScreen(

@@ -200,7 +200,7 @@ class CoreStore(
     val gifs = GifStore(core, scope)
 
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
-    val inbox = InboxStore(core, scope)
+    val inbox = InboxStore(CoreInbox(core), scope)
 
     /** Friends, requests and blocked people: read once [watchFriends] was called (#1174). */
     val friends = FriendsStore(CoreFriends(core), scope)
@@ -657,6 +657,10 @@ class CoreStore(
         val store = PinsStore(channelId, CorePins(core), scope)
         synchronized(pinLists) { pinLists += store }
         store.read()
+        // As [watch]: the read above runs on the caller's thread, and the fetch it started can land
+        // (and the collector read it into the store) before it writes, so it writes the Loading it
+        // saw over that Ready, and no later burst corrects it. Read again on the collector, after it.
+        onCollector { if (synchronized(pinLists) { store in pinLists }) store.read() }
         return store
     }
 

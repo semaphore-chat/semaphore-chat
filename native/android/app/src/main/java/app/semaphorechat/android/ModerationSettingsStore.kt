@@ -291,5 +291,3 @@ class ModerationSettingsStore(
     }
 }
 
-private fun failureText(failure: CoreException, fallback: String): String =
-    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback

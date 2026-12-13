@@ -13,9 +13,12 @@ import app.semaphorechat.android.screens.DmPerson
 import app.semaphorechat.android.screens.InboxCounts
 import app.semaphorechat.android.screens.InboxModel
 import app.semaphorechat.android.screens.InboxTab
+import app.semaphorechat.android.screens.InboxText
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MentionItem
+import app.semaphorechat.android.screens.MentionAction
 import app.semaphorechat.android.screens.MentionKind
+import app.semaphorechat.android.screens.MentionOptions
 import app.semaphorechat.android.screens.dmName
 import app.semaphorechat.android.screens.dmPreview
 import app.semaphorechat.android.screens.errorText
@@ -34,6 +37,7 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.NotificationList
 import uniffi.semaphore.NotificationRow
+import uniffi.semaphore.RailCounts
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.UserView
 
@@ -106,6 +110,32 @@ fun inboxDms(list: DmList, meId: String?): Load<List<DmItem>> = loadOf(list.stat
 fun inboxMentions(list: NotificationList): Load<List<MentionItem>> =
     loadOf(list.state, list.rows.filter(::isMentionNotification).map(::mentionItem))
 
+/** The calls the inbox makes on core; a fake in the unit tests. */
+interface InboxBackend {
+    fun railCounts(): RailCounts
+    fun inboxMentions(): UInt
+    fun dmList(): DmList
+    fun notifications(): NotificationList
+    suspend fun loadMoreNotifications()
+    suspend fun markNotificationRead(id: String)
+    suspend fun markAllNotificationsRead()
+    suspend fun dismissNotification(id: String)
+    fun retryFailed()
+}
+
+/** [InboxBackend] over core. */
+class CoreInbox(private val core: SemaphoreCoreInterface) : InboxBackend {
+    override fun railCounts() = core.railCounts()
+    override fun inboxMentions() = core.inboxMentions()
+    override fun dmList() = core.dmList()
+    override fun notifications() = core.notifications()
+    override suspend fun loadMoreNotifications() = core.loadMoreNotifications()
+    override suspend fun markNotificationRead(id: String) = core.markNotificationRead(id)
+    override suspend fun markAllNotificationsRead() = core.markAllNotificationsRead()
+    override suspend fun dismissNotification(id: String) = core.dismissNotification(id)
+    override fun retryFailed() = core.retryFailed()
+}
+
 /**
  * The inbox as Compose state. [counts] are the dock's Inbox badge, on every screen: core's unread
  * DMs plus the mentions waiting in text channels ([SemaphoreCoreInterface.inboxMentions]), never
@@ -116,14 +146,23 @@ fun inboxMentions(list: NotificationList): Load<List<MentionItem>> =
  *
  * CoreStore calls [refresh] on its collector after each burst with the views the burst changed; a
  * burst that changed none of them reads nothing, and a StateFlow drops an equal value.
+ *
+ * Mentions page as the list nears its end ([loadMore]); core adds the page to its list, and the
+ * next [refresh] shows it. A mention's long press opens its options ([openOptions]): Mark as read
+ * and Dismiss, each busy in the sheet until core has it, closing it once done or showing the
+ * server's words. A call that answers after a sign-out changes nothing.
  */
-class InboxStore(private val core: SemaphoreCoreInterface, private val scope: CoroutineScope) {
+class InboxStore(private val core: InboxBackend, private val scope: CoroutineScope) {
     private val countsState = MutableStateFlow(InboxCounts())
     private val modelState = MutableStateFlow(InboxModel())
     private val dmsState = MutableStateFlow<Map<String, DmRow>>(emptyMap())
 
     @Volatile
     private var watched = false
+
+    /** Bumped on each sign-out: a call started before it changes nothing after it. */
+    @Volatile
+    private var session = 0L
 
     /** The dock's Inbox badge and the tabs' counts. */
     val counts: StateFlow<InboxCounts> = countsState
@@ -153,6 +192,7 @@ class InboxStore(private val core: SemaphoreCoreInterface, private val scope: Co
      */
     fun refresh(signedIn: Boolean, meId: String?, counts: Boolean, dms: Boolean, notifications: Boolean) {
         if (!signedIn) {
+            session++
             watched = false
             countsState.value = InboxCounts()
             dmsState.value = emptyMap()
@@ -177,13 +217,15 @@ class InboxStore(private val core: SemaphoreCoreInterface, private val scope: Co
         } else {
             null
         }
-        val freshMentions = if (notifications) inboxMentions(core.notifications()) else null
+        val notificationList = if (notifications) core.notifications() else null
+        val freshMentions = notificationList?.let(::inboxMentions)
         if (freshCounts == null && freshDms == null && freshMentions == null) return
         modelState.update {
             it.copy(
                 counts = freshCounts ?: it.counts,
                 dms = freshDms ?: it.dms,
                 mentions = freshMentions ?: it.mentions,
+                hasMore = notificationList?.hasMore ?: it.hasMore,
             )
         }
     }
@@ -216,6 +258,74 @@ class InboxStore(private val core: SemaphoreCoreInterface, private val scope: Co
                 modelState.update { it.copy(markingAll = false) }
             }
         }
+    }
+
+    /**
+     * The list neared its end: core reads the next page of notifications. Nothing while one is on
+     * its way, with none left, or before the inbox is shown; a failure stays until asked again.
+     */
+    fun loadMore() {
+        val model = modelState.value
+        if (!watched || !model.hasMore || model.loadingMore) return
+        val started = session
+        modelState.update { it.copy(loadingMore = true, moreFailed = null) }
+        scope.launch {
+            val failed = try {
+                core.loadMoreNotifications()
+                null
+            } catch (failure: CoreException) {
+                failureLine(failure)
+            }
+            // Checked inside the update: a sign-out bumps the session before it resets the model,
+            // so a page that answers across one never writes into the fresh model.
+            modelState.update { if (session != started) it else it.copy(loadingMore = false, moreFailed = failed) }
+        }
+    }
+
+    /** A mention's long press (or its options button): its options sheet. */
+    fun openOptions(id: String) = modelState.update { it.copy(options = MentionOptions(id)) }
+
+    /** The sheet closed: a call still on its way finishes, but no longer shows. */
+    fun closeOptions() = modelState.update { it.copy(options = null) }
+
+    /** The sheet's "Mark as read". */
+    fun markRead(id: String) = act(id, MentionAction.MarkRead) { core.markNotificationRead(id) }
+
+    /** The sheet's "Dismiss": off the list once the server agrees. */
+    fun dismiss(id: String) = act(id, MentionAction.Dismiss) { core.dismissNotification(id) }
+
+    /** Runs [action] for the open sheet's mention [id]: busy, then closed, or the server's words. */
+    private fun act(id: String, action: MentionAction, call: suspend () -> Unit) {
+        val options = modelState.value.options
+        if (options == null || options.id != id || options.busy != null) return
+        val started = session
+        modelState.update { it.copy(options = options.copy(busy = action, failed = null, error = null)) }
+        scope.launch {
+            val error = try {
+                call()
+                null
+            } catch (failure: CoreException) {
+                failureLine(failure)
+            }
+            modelState.update { model ->
+                if (session != started) return@update model
+                val open = model.options?.takeIf { it.id == id && it.busy == action } ?: return@update model
+                model.copy(options = if (error == null) null else open.copy(busy = null, failed = action, error = error))
+            }
+        }
+    }
+
+    /**
+     * A failed call's line: the server's words (a refusal's or a failure's), else a plain line.
+     * The same rule as the shared `failureText` (#1305); a member, so it never clashes with it.
+     */
+    private fun failureLine(failure: CoreException): String {
+        val words = when (failure) {
+            is CoreException.Refused -> failure.refusalMessage
+            is CoreException.Failed -> failure.failureMessage
+            else -> null
+        }
+        return words?.takeIf { it.isNotBlank() } ?: InboxText.TRY_LATER
     }
 
     /** Fetches what failed again. */
