@@ -136,7 +136,7 @@ fun pickPreset(presets: List<Int>, wanted: Int?, default: Int): Int? =
 // ----- dialogs ---------------------------------------------------------------------------------
 
 /** Which moderation dialog is open. Unban joins them with the ban list (#1190, part 2). */
-enum class ModerationDialogKind { Kick, Timeout, RemoveTimeout, Ban }
+enum class ModerationDialogKind { Kick, Timeout, RemoveTimeout, Ban, Unban }
 
 /** The dialog an action opens. */
 fun dialogFor(action: ModAction): ModerationDialogKind = when (action) {
@@ -212,6 +212,7 @@ object ModerationText {
     const val CANCEL = "Cancel"
     const val KICK_FAILED = "Couldn't kick them. Try again."
     const val BAN_FAILED = "Couldn't ban them. Try again."
+    const val UNBAN_FAILED = "Couldn't lift the ban. Try again."
     const val TIMEOUT_FAILED = "Couldn't time them out. Try again."
     const val REMOVE_TIMEOUT_FAILED = "Couldn't remove the timeout. Try again."
     const val GROUP_TAG = "moderation-group"
@@ -239,12 +240,14 @@ object ModerationText {
         ModerationDialogKind.Timeout -> "Timeout $name"
         ModerationDialogKind.RemoveTimeout -> "Remove timeout for $name"
         ModerationDialogKind.Ban -> "Ban $name"
+        ModerationDialogKind.Unban -> "Unban $name"
     }
 
     fun sentence(kind: ModerationDialogKind, permanent: Boolean) = when (kind) {
         ModerationDialogKind.Kick -> "They will be removed from the community but can rejoin with an invite link."
         ModerationDialogKind.Timeout -> "They won't be able to send messages in this community for the chosen length."
         ModerationDialogKind.RemoveTimeout -> "They will be able to send messages again right away."
+        ModerationDialogKind.Unban -> "They can rejoin the community with an invite link."
         ModerationDialogKind.Ban ->
             if (permanent) {
                 "They will be removed from the community and can't rejoin."
@@ -258,6 +261,7 @@ object ModerationText {
         ModerationDialogKind.Timeout -> "Timeout"
         ModerationDialogKind.RemoveTimeout -> "Remove timeout"
         ModerationDialogKind.Ban -> "Ban"
+        ModerationDialogKind.Unban -> "Unban"
     }
 
     fun failed(kind: ModerationDialogKind) = when (kind) {
@@ -265,6 +269,7 @@ object ModerationText {
         ModerationDialogKind.Timeout -> TIMEOUT_FAILED
         ModerationDialogKind.RemoveTimeout -> REMOVE_TIMEOUT_FAILED
         ModerationDialogKind.Ban -> BAN_FAILED
+        ModerationDialogKind.Unban -> UNBAN_FAILED
     }
 }
 

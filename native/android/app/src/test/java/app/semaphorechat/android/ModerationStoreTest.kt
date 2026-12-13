@@ -51,6 +51,7 @@ class ModerationStoreTest {
         override suspend fun ban(communityId: String, userId: String, seconds: Int?, reason: String?) = call("ban $userId $seconds $reason")
         override suspend fun timeout(communityId: String, userId: String, seconds: Int, reason: String?) = call("timeout $userId $seconds $reason")
         override suspend fun removeTimeout(communityId: String, userId: String, reason: String?) = call("untimeout $userId $reason")
+        override suspend fun unban(communityId: String, userId: String, reason: String?) = call("unban $userId $reason")
         override fun timeoutPresets() = listOf(60, 300, 600, 3_600)
         override fun banPresets() = listOf(3_600, 86_400, 604_800)
         /** What core does after [timeoutElapsed]: reads again, and the store hears of it. */

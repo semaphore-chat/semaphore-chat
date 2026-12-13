@@ -166,6 +166,7 @@ class CoreStore(
     private val webhookPages = HashMap<String, WebhooksStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
     private val roleAdmins = HashMap<String, CommunityRolesStore>()
+    private val moderationPages = HashMap<String, ModerationSettingsStore>()
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
@@ -357,6 +358,28 @@ class CoreStore(
      */
     fun keepOverviews(open: () -> Set<String>) {
         synchronized(overviews) { overviews.keys.retainAll(open()) }
+    }
+
+    /**
+     * A community's Settings > Moderation (#1190), one per community while that page is on the
+     * stack: it outlives the activity (the tab, the filter, a page on its way).
+     * [keepModerationSettings] drops the rest.
+     */
+    fun moderationSettings(communityId: String): ModerationSettingsStore = synchronized(moderationPages) {
+        moderationPages.getOrPut(communityId) { ModerationSettingsStore(communityId, CoreModerationLists(core), scope) }
+    }
+
+    /**
+     * Only the communities whose Settings > Moderation is on [stack] (read under the same lock as
+     * [moderationSettings], so a page made after its route was pushed is never dropped) keep theirs.
+     */
+    fun keepModerationSettings(stack: () -> List<Route>) = synchronized(moderationPages) {
+        val open = stack().mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Moderation }?.communityId
+        }
+        val gone = moderationPages.filterKeys { it !in open }
+        gone.values.forEach { it.dispose() }
+        moderationPages.keys.removeAll(gone.keys)
     }
 
     /**
@@ -626,6 +649,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
+        if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(roleAdmins) { roleAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }

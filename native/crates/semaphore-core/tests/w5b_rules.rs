@@ -8,8 +8,9 @@ use common::w5b::{refusal, role_json, user_roles_json};
 use common::*;
 use semaphore_core::commands::presets::{self, Role};
 use semaphore_core::model::{
-    AdminActionKind, BanDuration, BanRequest, ChannelPreset, LoadState, NotAllowed, OverwriteRow,
-    OverwriteTarget, RoleBlock, RoleDraft, RolePatch, RoleRow, TimeoutRequest,
+    AdminActionKind, BanDuration, BanRequest, ChannelPreset, LoadState, ModerationActionKind,
+    NotAllowed, OverwriteRow, OverwriteTarget, RoleBlock, RoleDraft, RolePatch, RoleRow,
+    TimeoutRequest,
 };
 use serde_json::{Value, json};
 
@@ -1157,4 +1158,70 @@ async fn a_log_entry_names_its_message_when_the_server_does() {
         .map(|row| row.target_message_id.as_deref())
         .collect();
     assert_eq!(ids, [Some("m1"), None]);
+}
+
+/// One moderation log entry, as the server's contract has it.
+fn log_entry(id: &str, action: &str) -> Value {
+    json!({
+        "id": id, "communityId": COMMUNITY, "moderatorId": ME, "targetUserId": null,
+        "action": action, "reason": null, "metadata": null,
+        "createdAt": "2026-09-22T18:00:00Z", "moderator": null, "targetUser": null,
+    })
+}
+
+#[tokio::test]
+async fn a_page_of_the_old_filter_stays_out_of_the_new_one() {
+    let mut rig = owner_with(|_| {}).await;
+    script(&rig, &[]);
+    rig.backend.w5b.answer(
+        "logs comm - 50 0",
+        json!({ "total": 3, "logs": [log_entry("old-1", "KICK_USER"), log_entry("old-2", "KICK_USER")] }),
+    );
+    rig.backend.w5b.answer(
+        "logs comm BAN_USER 50 0",
+        json!({ "total": 1, "logs": [log_entry("ban-1", "BAN_USER")] }),
+    );
+    rig.backend.w5b.answer(
+        "logs comm - 50 2",
+        json!({ "total": 3, "logs": [log_entry("old-3", "KICK_USER")] }),
+    );
+    rig.core.moderation_log(COMMUNITY.into());
+    rig.settle().await;
+
+    // Load more is on its way when the filter changes and its first page arrives.
+    let release = rig.backend.w5b.hold("logs comm - 50 2");
+    let more = rig.core.more_moderation_log(COMMUNITY.into());
+    let (more, ()) = tokio::join!(more, async {
+        while rig.backend.w5b.count("logs") < 2 {
+            tokio::task::yield_now().await;
+        }
+        rig.core
+            .set_moderation_log_filter(COMMUNITY.into(), Some(ModerationActionKind::Ban));
+        rig.core.run_until_idle().await;
+        let view = rig.core.moderation_log(COMMUNITY.into());
+        assert_eq!(
+            view.rows
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ban-1"],
+            "the new filter's page"
+        );
+        assert_eq!(view.total, 1);
+        assert!(view.loading_more, "the old page is still on its way");
+        release.send(()).unwrap();
+    });
+    more.unwrap();
+
+    let view = rig.core.moderation_log(COMMUNITY.into());
+    assert_eq!(
+        view.rows
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["ban-1"],
+        "the old filter's page did not land"
+    );
+    assert_eq!(view.total, 1, "nor its count");
+    assert!(!view.loading_more, "and Load more is over");
 }

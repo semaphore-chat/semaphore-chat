@@ -42,6 +42,10 @@ data class CommunityRights(
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
+    /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
+    val viewBans: Boolean = false,
+    /** VIEW_MODERATION_LOGS: Settings > Moderation's Log. */
+    val viewModerationLog: Boolean = false,
 )
 
 /**
@@ -54,6 +58,7 @@ enum class CommunitySection(val title: String) {
     Channels("Channels"),
     PrivateChannels("Private channels"),
     Roles("Roles"),
+    Moderation("Moderation"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
@@ -64,6 +69,8 @@ enum class CommunitySection(val title: String) {
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
         Roles -> rights.createRole || rights.updateRole || rights.deleteRole
+        // The desktop's: the ban list or the log.
+        Moderation -> rights.viewBans || rights.viewModerationLog
     }
 }
 
