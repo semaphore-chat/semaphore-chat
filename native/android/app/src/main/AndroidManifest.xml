@@ -54,6 +54,22 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="market" />
         </intent>
+        <!-- Sign in with browser (#1170) pins its Custom Tab to the browser that serves them
+             (CustomTabsClient.getPackageName): it lists the browsers and asks which serve Custom
+             Tabs, which Android 11+ answers only for what is declared here. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
         <!-- The attach sheet's Take a photo and Record a video (#1178): shown only when a camera
              app answers. -->
         <intent>
@@ -97,6 +113,25 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Sign in with browser comes back here (#1170): the server's page sends the browser to an
+             intent for this package, app.semaphorechat.android://sign-in?code=…&state=…. A scheme of
+             its own (RFC 8252 section 7.1), so the link never opens a second MainActivity over the
+             browser tab; core checks it against the attempt it waits on, and the code is useless
+             without core's PKCE verifier. It shows nothing and brings MainActivity back. -->
+        <activity
+            android:name=".BrowserSignInActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="app.semaphorechat.android" android:host="sign-in" />
+            </intent-filter>
         </activity>
 
         <!-- Share into the app from other apps (#1178): text, pictures, videos, audio and files

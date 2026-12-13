@@ -21,6 +21,7 @@ import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.ParticipantSheetState
@@ -189,6 +190,28 @@ val VOICE_STORIES: List<Story> = listOf(
         }.mapIndexed { i, p -> if (i == 3) p.copy(serverMuted = true) else p }
         Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
     },
+    Story("screen-voice-camera-flip") {
+        val people = CLEAN(4).map { it.copy(cameraTrack = "cam-${it.id}", video = FakeVideoSurface) }
+        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+    },
+    Story("screen-voice-push-to-talk") {
+        Call(call(people = CLEAN(4)).copy(pushToTalk = true))
+    },
+    Story("screen-voice-push-to-talk-held") {
+        Call(call(people = CLEAN(4)).copy(pushToTalk = true, pushToTalkHeld = true))
+    },
+    Story("screen-voice-push-to-talk-muted") {
+        // Muted under push to talk: the talk button is a tap that unmutes.
+        Call(call(people = CLEAN(4)).copy(muted = true, pushToTalk = true))
+    },
+    Story("screen-voice-push-to-talk-no-permission") {
+        // No mic permission: the talk button is a tap that asks for it.
+        Call(call(people = CLEAN(4)).copy(micAllowed = false, pushToTalk = true))
+    },
+    Story("screen-voice-push-to-talk-server-muted") {
+        // A moderator's mute cannot be lifted here: the talk button stays disabled.
+        Call(call(people = CLEAN(4)).copy(serverMuted = true, pushToTalk = true))
+    },
     Story("screen-voice-speaking") { Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(speaking = i == 1 || i == 3) })) },
     Story("screen-voice-muted-deafened") {
         Call(
@@ -259,6 +282,24 @@ val VOICE_STORIES: List<Story> = listOf(
             if (i == 1) p.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder") else p
         }
         Call(call(people = people).copy(mayShare = true), focused = "u-1")
+    },
+    // A share alone on the screen (#994), with its call controls up and hidden. The story sizes are
+    // phones held upright (the harness has no landscape size), so the letterboxing shows sideways.
+    Story("screen-voice-share-fullscreen") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(call(people = people), people[1], onExit = none, onMute = none, onDeafen = none, onLeave = none)
+    },
+    Story("screen-voice-share-fullscreen-no-controls") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(
+            call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            controlsVisible = false,
+        )
     },
     Story("screen-voice-sharing-self") {
         Call(call(people = sharing(CLEAN(3), 0)).copy(sharing = true, mayShare = true))

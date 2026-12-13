@@ -7,8 +7,10 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -24,12 +26,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +50,7 @@ import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Spinner
@@ -53,15 +59,23 @@ import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.standOutFill
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
+import app.semaphorechat.android.kit.voice.CallTile
 import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.QualityBars
+import app.semaphorechat.android.kit.voice.SWITCH_CAMERA
+import app.semaphorechat.android.kit.voice.ScreenShareTile
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTileRequest
+import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.icon
+import app.semaphorechat.android.kit.voice.shownName
+import app.semaphorechat.android.kit.voice.tileDemand
+import kotlinx.coroutines.delay
 
 /** The call screen's control names and states, shared with the tests. */
 object VoiceCallText {
@@ -80,7 +94,13 @@ object VoiceCallText {
     const val LEAVE = "Leave"
     const val OPEN_SETTINGS = "Open settings"
     const val NOT_NOW = "Not now"
+    const val EXIT_FULLSCREEN = "Exit fullscreen"
+    const val SHOW_CONTROLS = "Show controls"
+    const val HIDE_CONTROLS = "Hide controls"
 }
+
+/** How long a fullscreen share's controls stay up without a touch. */
+const val FULLSCREEN_CONTROLS_MS = 3_000L
 
 /**
  * The voice room while you are in it, or joining (the web's `RoomCall` and `RoomControls`): the
@@ -90,8 +110,10 @@ object VoiceCallText {
  * Leave works.
  *
  * A press of someone's screen share shows it large ([FocusedShare]) until it is pressed again, Back
- * is pressed, or the share ends. [focusedShare] opens a story on it. A press of someone's tile, or a
- * long press of any tile, opens their options ([ParticipantSheet], through [participants]).
+ * is pressed, or the share ends. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
+ * again on Back, its exit button, or when the share or the call ends. [focusedShare] opens a story
+ * on it. A press of someone's tile, or a long press of any tile, opens their options
+ * ([ParticipantSheet], through [participants]).
  */
 @Composable
 fun VoiceCallScreen(
@@ -110,14 +132,27 @@ fun VoiceCallScreen(
     onMore: (() -> Unit)? = null,
     /** Opens the soundboard (#1182); no button without it (a DM call, or no right to see sounds). */
     onSoundboard: (() -> Unit)? = null,
+    /** The push-to-talk button went down (true) or up, was cancelled, or left the screen (false). */
+    onPushToTalk: (Boolean) -> Unit = {},
+    /** Switches to the other camera; the button shows while your camera is on. */
+    onFlipCamera: () -> Unit = {},
+    /** The activity's window while a share is fullscreen; the app supplies it, stories leave it alone. */
+    fullscreenWindow: FullscreenWindow = NoFullscreenWindow,
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
-    // A share that ended (or someone who left) takes its large view with it.
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    // A share that ended (or someone who left) takes its large view with it, fullscreen included.
     val sharer = model.participants.firstOrNull { it.id == focusedId && it.screenTrack != null && !it.self }
     // Forget the focus once its sharer is gone: the same person sharing again opens in the grid,
-    // not large by itself.
-    LaunchedEffect(sharer == null) { if (sharer == null) focusedId = null }
-    BackHandler(enabled = sharer != null) { focusedId = null }
+    // not large by itself. A call that ends lets go of the share too.
+    LaunchedEffect(sharer == null, model.status) {
+        if (sharer == null || model.status == CallStatus.Disconnected) {
+            focusedId = null
+            fullscreen = false
+        }
+    }
+    // Back from the large view returns to the grid; fullscreen handles its own Back.
+    BackHandler(enabled = sharer != null && !fullscreen) { focusedId = null }
     // Leaving the call view watches nothing: its tiles' cameras and shares (and share audio) stop
     // downloading until it is open again. Here, not in the grid, so switching between the grid and
     // the large share does not drop and resubscribe a stream.
@@ -130,9 +165,23 @@ fun VoiceCallScreen(
             sheetActions.close()
         }
     }
+    if (fullscreen && sharer != null) {
+        FullscreenShare(
+            model,
+            sharer,
+            fullscreenWindow,
+            onExit = { fullscreen = false },
+            onMute = onMute,
+            onDeafen = onDeafen,
+            onLeave = onLeave,
+            modifier = modifier,
+            onVideoTiles = onVideoTiles,
+        )
+        return
+    }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            CallHeader(model, onOutput, onMore, onSoundboard)
+            CallHeader(model, onOutput, onMore, onSoundboard, onFlipCamera)
             callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }
             }
@@ -156,6 +205,7 @@ fun VoiceCallScreen(
                         onBack = { focusedId = null },
                         onVideoTiles = onVideoTiles,
                         onOpenPerson = participants.open,
+                        onFullscreen = { fullscreen = true },
                     )
                 } else {
                     ParticipantGrid(
@@ -166,19 +216,168 @@ fun VoiceCallScreen(
                     )
                 }
             }
-            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave)
+            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk)
         }
         ParticipantSheet(model, participants)
     }
 }
 
+/**
+ * One share alone, filling the screen (Discord's mobile fullscreen stream): the screen letterboxed
+ * rather than cropped, with the call's mute, deafen and leave in an overlay and the sharer's name
+ * and an exit button above them. A tap on the share toggles the overlay, which hides itself after
+ * [FULLSCREEN_CONTROLS_MS] without a touch. While it is open, [window] turns the activity landscape,
+ * hides the system bars and keeps the screen on, and Back leaves to the large view.
+ */
 @Composable
-private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit, onMore: (() -> Unit)?, onSoundboard: (() -> Unit)? = null) {
+fun FullscreenShare(
+    model: VoiceCallModel,
+    sharer: VoiceParticipant,
+    window: FullscreenWindow = NoFullscreenWindow,
+    onExit: () -> Unit,
+    onMute: () -> Unit,
+    onDeafen: () -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+    onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
+    /** The controls start up; a story shows the share alone with false. */
+    controlsVisible: Boolean = true,
+) {
+    var controls by rememberSaveable { mutableStateOf(controlsVisible) }
+    var touched by remember { mutableIntStateOf(0) }
+    val currentWindow by rememberUpdatedState(window)
+    DisposableEffect(Unit) {
+        currentWindow.enter()
+        // Back, the exit button, the share ending and the call ending all leave this composition.
+        onDispose { currentWindow.exit() }
+    }
+    LaunchedEffect(controls, touched) {
+        if (controls) {
+            delay(FULLSCREEN_CONTROLS_MS)
+            controls = false
+        }
+    }
+    BackHandler(enabled = true) { onExit() }
+    val palette = Kit.palette
+    BoxWithConstraints(modifier.fillMaxSize().background(palette.standOutFill(Kit.surface))) {
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.roundToPx() }
+        val heightPx = with(density) { maxHeight.roundToPx() }
+        // The share fills the screen at its own size: the video letterboxes itself.
+        val demand = tileDemand(CallTile.Screen(sharer), widthPx, heightPx, focused = true)
+        LaunchedEffect(demand) { onVideoTiles(listOfNotNull(demand)) }
+        ScreenShareTile(
+            sharer,
+            Modifier.fillMaxSize(),
+            focused = true,
+            compact = true,
+            showName = false,
+            clickLabel = if (controls) VoiceCallText.HIDE_CONTROLS else VoiceCallText.SHOW_CONTROLS,
+            onClick = {
+                touched++
+                controls = !controls
+            },
+        )
+        if (controls) {
+            val ready = model.status != CallStatus.Connecting
+            val off = micOff(model)
+            Island(
+                modifier = Modifier.align(Alignment.TopCenter).padding(Tokens.Space.Md),
+                padding = SurfacePadding.Md,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                ) {
+                    IconButton(
+                        icon = Icons.X,
+                        label = VoiceCallText.EXIT_FULLSCREEN,
+                        onClick = {
+                            touched++
+                            onExit()
+                        },
+                    )
+                    Text(
+                        sharer.shownName(),
+                        variant = TextVariant.Title,
+                        heading = true,
+                        truncate = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Island(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(Tokens.Space.Md),
+                padding = SurfacePadding.Md,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    CallControlButton(
+                        icon = if (off) Icons.MicOff else Icons.Mic,
+                        label = micButtonLabel(model),
+                        caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
+                        style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+                        stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
+                        enabled = ready && !model.serverMuted,
+                        dimWhenDisabled = !model.serverMuted,
+                        onClick = {
+                            touched++
+                            onMute()
+                        },
+                    )
+                    CallControlButton(
+                        icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
+                        label = if (model.deafened) VoiceCallText.UNDEAFEN else VoiceCallText.DEAFEN,
+                        caption = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.DEAFEN,
+                        style = if (model.deafened) CallControlStyle.Active else CallControlStyle.Normal,
+                        stateDescription = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.HEARING,
+                        enabled = ready,
+                        onClick = {
+                            touched++
+                            onDeafen()
+                        },
+                    )
+                    CallControlButton(
+                        icon = Icons.PhoneOff,
+                        label = VoiceCallText.LEAVE_CALL,
+                        caption = VoiceCallText.LEAVE,
+                        style = CallControlStyle.Danger,
+                        onClick = {
+                            touched++
+                            onLeave()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallHeader(
+    model: VoiceCallModel,
+    onOutput: () -> Unit,
+    onMore: (() -> Unit)?,
+    onSoundboard: (() -> Unit)? = null,
+    onFlipCamera: () -> Unit = {},
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { CallTitle(model) }
         // Your connection, always shown in a call (desktop's bar has it too).
         if (model.status == CallStatus.Connected || model.status == CallStatus.Reconnecting) {
             QualityBars(model.selfQuality(), Modifier.padding(horizontal = Tokens.Space.Sm))
+        }
+        // With your camera on, the call bar can point the other camera at the room.
+        if (model.cameraOn) {
+            IconButton(
+                icon = Icons.SwitchCamera,
+                label = SWITCH_CAMERA,
+                onClick = onFlipCamera,
+                enabled = model.status != CallStatus.Connecting,
+            )
         }
         // Beside the output, as Discord has it: the controls' row is full on a narrow phone.
         onSoundboard?.let {
@@ -246,6 +445,7 @@ private fun CallControls(
     onCamera: () -> Unit,
     onShare: () -> Unit,
     onLeave: () -> Unit,
+    onPushToTalk: (Boolean) -> Unit,
 ) {
     val ready = model.status != CallStatus.Connecting
     // Core's ParticipantView reports you muted only for your own mute: deafening leaves the mic on.
@@ -255,16 +455,47 @@ private fun CallControls(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Top,
     ) {
-        CallControlButton(
-            icon = if (off) Icons.MicOff else Icons.Mic,
-            label = micButtonLabel(model),
-            caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
-            style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
-            enabled = ready && !model.serverMuted,
-            dimWhenDisabled = !model.serverMuted,
-            onClick = onMute,
-        )
+        if (model.pushToTalk) {
+            if (pushToTalkCanHold(model)) {
+                // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.
+                CallControlButton(
+                    icon = Icons.Mic,
+                    label = pushToTalkButtonLabel(model),
+                    caption = pushToTalkCaption(model),
+                    style = if (model.pushToTalkHeld) CallControlStyle.Active else CallControlStyle.Normal,
+                    stateDescription = pushToTalkButtonState(model),
+                    enabled = pushToTalkButtonEnabled(model),
+                    held = model.pushToTalkHeld,
+                    onHold = onPushToTalk,
+                    // TalkBack's click toggles the hold through onHold; a plain tap does nothing else.
+                    onClick = {},
+                )
+            } else {
+                // The mic is muted or not allowed: the talk button is a tap that unmutes or asks
+                // for the permission, as Mute is. A moderator's mute leaves it disabled.
+                CallControlButton(
+                    icon = Icons.MicOff,
+                    label = micButtonLabel(model),
+                    caption = VoiceCallText.MUTED,
+                    style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+                    stateDescription = pushToTalkButtonState(model),
+                    enabled = pushToTalkButtonEnabled(model),
+                    dimWhenDisabled = !model.serverMuted,
+                    onClick = onMute,
+                )
+            }
+        } else {
+            CallControlButton(
+                icon = if (off) Icons.MicOff else Icons.Mic,
+                label = micButtonLabel(model),
+                caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
+                style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+                stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
+                enabled = ready && !model.serverMuted,
+                dimWhenDisabled = !model.serverMuted,
+                onClick = onMute,
+            )
+        }
         CallControlButton(
             icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
             label = if (model.deafened) VoiceCallText.UNDEAFEN else VoiceCallText.DEAFEN,

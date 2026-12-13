@@ -5143,6 +5143,16 @@ pub mod types {
     ///`PublicSettingsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PublicSettingsResponseDto {
+        /**The Android app can sign in through the browser: the web page's
+        `/#/desktop-login?return=android` hands the code back to the app with an
+        intent for its package instead of a loopback redirect. Older servers
+        don't send it: the app hides the button for them. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "appBrowserLogin",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub app_browser_login: ::std::option::Option<bool>,
         /**The desktop app can sign in through the browser (POST
         /auth/desktop/authorize and /auth/desktop/token). Older servers don't
         send it: the app hides the button for them.*/

@@ -1,7 +1,8 @@
 /**
  * The Lounge's desktop sign-in screen (shell/lounge/auth/DesktopLoginScreen.tsx) on the real kit:
  * the confirm card with its warning, the account still loading, the two refusals the server can send,
- * a link that cannot work, the hand-over, the cancelled state, a long account name and the light theme.
+ * a link that cannot work, the hand-over, the cancelled state, a long account name and the light theme,
+ * and the same card for the Android app's link (`return=android`), with its "Return to the app".
  *
  * The failure stories submit the real form against the mock server's refusal, so the alert is the one
  * the app shows, not a fixture.
@@ -23,6 +24,12 @@ import { bigCommunityScenario } from '../fixtures/scenarios';
 import { withHangingEndpoint } from '../fixtures/edge/states';
 
 const LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&port=51234`;
+
+const ANDROID_LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&return=android`;
+
+const approved: HttpHandler = http.post('/api/auth/desktop/authorize', () =>
+  HttpResponse.json({ code: 'k'.repeat(43), expiresInSeconds: 60 }),
+);
 
 const approveRefused = (status: number): HttpHandler =>
   http.post('/api/auth/desktop/authorize', () =>
@@ -48,6 +55,8 @@ interface StoryOptions {
   approve?: HttpHandler;
   /** Fills the password once the card is up and submits it: the refusal stories. */
   fill?: boolean;
+  /** The submit button `fill` presses: the app the link is for. */
+  submit?: string;
   initialPhase?: DesktopLoginPhase;
   initialPassword?: string;
 }
@@ -59,6 +68,7 @@ function story({
   profileRequest,
   approve,
   fill,
+  submit = 'Sign in to the desktop app',
   initialPhase,
   initialPassword,
 }: StoryOptions = {}): LadleStoryComponent {
@@ -82,7 +92,7 @@ function story({
         </AuthenticatedShell>
       </KitFrameStage>
       {fill && (
-        <AutoFill fields={{ password: 'correct horse' }} submit="Sign in to the desktop app" />
+        <AutoFill fields={{ password: 'correct horse' }} submit={submit} />
       )}
     </PublicShell>
   );
@@ -130,3 +140,24 @@ export const DesktopLoginCancelled = story({ initialPhase: 'cancelled' });
 
 /** The screen in the light theme. */
 export const DesktopLoginLight = story({ mode: 'light' });
+
+const android = (options: StoryOptions = {}) =>
+  story({ search: ANDROID_LINK, submit: 'Sign in to the Android app', ...options });
+
+/** The Android app's link: the same card, naming the Android app and the phone. */
+export const DesktopLoginAndroidConfirm = android();
+
+/** The Android card at phone width with a long account name. */
+export const DesktopLoginAndroidLongName = android({ scenario: longNameScenario });
+
+/**
+ * Approved for the Android app: the browser was sent to the app, and "Return to the app" hands the
+ * code over again if the app didn't open by itself.
+ */
+export const DesktopLoginAndroidReturnToApp = android({ approve: approved, fill: true });
+
+/** A refusal for the Android app names it in the screen's own copy. */
+export const DesktopLoginAndroidApproveFailed = android({ approve: approveRefused(500), fill: true });
+
+/** Cancelled for the Android app: the app stops waiting; no way back is offered. */
+export const DesktopLoginAndroidCancelled = android({ initialPhase: 'cancelled' });

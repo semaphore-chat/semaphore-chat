@@ -4,6 +4,7 @@ package app.semaphorechat.android
 
 import android.app.Application
 import android.content.Context
+import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicPreset
 import app.semaphorechat.android.voice.MicState
@@ -45,6 +46,7 @@ class VoiceSettingsStoreRobolectricTest {
         assertEquals(100, defaults.outputVolume)
         assertEquals(MicPreset.High, defaults.micPreset)
         assertEquals(false, defaults.dataSaver)
+        assertEquals("voice activity until chosen", InputMode.VoiceActivity, defaults.inputMode)
     }
 
     @Test
@@ -58,10 +60,12 @@ class VoiceSettingsStoreRobolectricTest {
             outputVolume = 35,
             micPreset = MicPreset.Music,
             dataSaver = true,
+            inputMode = InputMode.PushToTalk,
         )
         PrefsVoiceSettingsStorage(context).save(changed)
         assertEquals(changed, PrefsVoiceSettingsStorage(context).load())
         assertEquals("music", prefs.getString(PrefsVoiceSettingsStorage.MIC_QUALITY, null))
+        assertEquals("pushtotalk", prefs.getString(PrefsVoiceSettingsStorage.INPUT_MODE, null))
         assertEquals(PrefsVoiceSettingsStorage.VERSION, prefs.getInt(PrefsVoiceSettingsStorage.VERSION_KEY, 0))
     }
 
@@ -71,6 +75,7 @@ class VoiceSettingsStoreRobolectricTest {
             .putString(PrefsVoiceSettingsStorage.NOISE_SUPPRESSION, "yes")
             .putString(PrefsVoiceSettingsStorage.SENSITIVITY, "loud")
             .putString(PrefsVoiceSettingsStorage.MIC_QUALITY, "lossless")
+            .putString(PrefsVoiceSettingsStorage.INPUT_MODE, "shouting")
             .putInt(PrefsVoiceSettingsStorage.DATA_SAVER, 1)
             .putInt(PrefsVoiceSettingsStorage.OUTPUT_VOLUME, 60)
             .commit()
@@ -122,13 +127,30 @@ class VoiceSettingsStoreRobolectricTest {
         store.setOutputVolume(50)
         store.setMicPreset(MicPreset.Standard)
         store.setDataSaver(true)
+        store.setInputMode(InputMode.PushToTalk)
 
-        val expected = MediaSettings(false, false, false, 33, 150, 50, MicPreset.Standard, true)
+        val expected = MediaSettings(
+            false, false, false, 33, 150, 50, MicPreset.Standard, true,
+            inputMode = InputMode.PushToTalk,
+        )
         assertEquals(expected, store.settings.value)
         assertEquals(expected, storage.stored)
-        assertEquals(8, storage.saves)
-        assertEquals(8, applied.size)
+        assertEquals(9, storage.saves)
+        assertEquals(9, applied.size)
         assertEquals(expected, applied.last())
+    }
+
+    @Test
+    fun theInputModeRoundTripsAndDefaultsToVoiceActivity() {
+        val storage = MemoryStorage()
+        val applied = mutableListOf<MediaSettings>()
+        val store = VoiceSettingsStore(storage, { applied += it })
+        store.setInputMode(InputMode.PushToTalk)
+        assertEquals(InputMode.PushToTalk, store.settings.value.inputMode)
+        assertEquals(InputMode.PushToTalk, storage.stored.inputMode)
+        assertEquals(InputMode.PushToTalk, PrefsVoiceSettingsStorage(context).also { it.save(storage.stored) }.load().inputMode)
+        store.setInputMode(InputMode.VoiceActivity)
+        assertEquals(InputMode.VoiceActivity, applied.last().inputMode)
     }
 
     @Test
@@ -166,6 +188,11 @@ class VoiceSettingsStoreRobolectricTest {
         assertEquals(9, model.sensitivity)
         assertEquals(app.semaphorechat.android.screens.MicQualityChoice.Music, model.micQuality)
         assertEquals(true, model.dataSaver)
+        assertEquals(app.semaphorechat.android.screens.InputModeChoice.VoiceActivity, model.inputMode)
+        assertEquals(
+            app.semaphorechat.android.screens.InputModeChoice.PushToTalk,
+            voiceSettingsModel(MediaSettings(inputMode = InputMode.PushToTalk), null).inputMode,
+        )
         assertEquals(4f, model.level)
         assertEquals("the meter follows the gate, not the level", true, model.sending)
         assertEquals(false, voiceSettingsModel(MediaSettings(), null).sending)

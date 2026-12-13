@@ -1,8 +1,10 @@
 //! W3's registering, forgot password, invites, sign in with browser and creating communities.
 //!
-//! `Core::set_loopback` isn't exported: a mobile app would sign in with browser through its OS's
-//! web authentication session and a custom scheme, not a loopback listener, so over UniFFI
-//! `start_browser_sign_in` stays unavailable until that variant exists.
+//! `Core::set_loopback` isn't exported: a mobile app in the background can be frozen while the
+//! browser is in front, so it signs in with browser through an app link instead
+//! ([`SemaphoreCore::start_app_browser_sign_in`], then [`SemaphoreCore::finish_browser_sign_in`]
+//! with the `app.semaphorechat.android://sign-in?...` link the browser sends back). Over UniFFI the loopback
+//! `start_browser_sign_in` stays unavailable.
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
@@ -103,6 +105,7 @@ pub struct ServerInfo {
     pub password_reset: bool,
     pub registration: RegistrationMode,
     pub browser_sign_in: bool,
+    pub app_browser_sign_in: bool,
     pub gif_search: bool,
     pub needs_setup: bool,
 }
@@ -430,6 +433,22 @@ impl SemaphoreCore {
 
     pub async fn start_browser_sign_in(&self) -> Result<String, CoreError> {
         self.run(move |core| async move { core.start_browser_sign_in().await })
+            .await
+    }
+
+    /// Starts a browser sign-in whose code comes back in an app link: `Core::start_app_browser_sign_in`.
+    /// Returns the URL to open in a Custom Tab. It carries the attempt's `state`: open it, never
+    /// log it. Refused on a server whose `ServerInfo::app_browser_sign_in` is false.
+    pub async fn start_app_browser_sign_in(&self) -> Result<String, CoreError> {
+        self.run(move |core| async move { core.start_app_browser_sign_in().await })
+            .await
+    }
+
+    /// The `app.semaphorechat.android://sign-in?...` link the browser sent back: `Core::finish_browser_sign_in`.
+    /// Says whether it was the waiting attempt's; the outcome is `browser_sign_in`'s. Never log
+    /// `url`: it holds the code and `state`.
+    pub async fn finish_browser_sign_in(&self, url: String) -> bool {
+        self.run(move |core| async move { core.finish_browser_sign_in(url).await })
             .await
     }
 

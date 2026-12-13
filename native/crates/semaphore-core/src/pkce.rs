@@ -94,7 +94,36 @@ pub(crate) fn check_callback(request: &LoopbackRequest, port: u16, state: &Secre
         .target
         .split_once('?')
         .unwrap_or((request.target.as_str(), ""));
-    if path != "/callback" || query.contains('#') {
+    if path != "/callback" {
+        return Callback::Bad;
+    }
+    check_query(query, state)
+}
+
+/// The app link the sign-in page hands the code back in:
+/// `app.semaphorechat.android://sign-in?code=...&state=...`. A scheme of its own, after the app's
+/// reverse domain name (RFC 8252 section 7.1), not the `semaphore://` one other links use: only the
+/// app's sign-in receiver answers it, so the link never opens a second copy of the app over the
+/// browser tab.
+pub(crate) const APP_CALLBACK: &str = "app.semaphorechat.android://sign-in";
+
+/// Checks an app link against the attempt it reached: exactly [`APP_CALLBACK`]`?...` (scheme
+/// and host in either case, as an intent may carry them), with the attempt's `state`, each
+/// parameter once. Anything else is `Bad`.
+pub(crate) fn check_app_callback(url: &str, state: &Secret) -> Callback {
+    let Some((head, query)) = url.split_once('?') else {
+        return Callback::Bad;
+    };
+    if !head.eq_ignore_ascii_case(APP_CALLBACK) {
+        return Callback::Bad;
+    }
+    check_query(query, state)
+}
+
+/// A callback's query: the attempt's `state`, and a code of the right shape or the page's
+/// `error=access_denied`, each parameter once. No fragment.
+fn check_query(query: &str, state: &Secret) -> Callback {
+    if query.contains('#') {
         return Callback::Bad;
     }
     let mut given_state = None;
@@ -127,6 +156,16 @@ pub(crate) fn check_callback(request: &LoopbackRequest, port: u16, state: &Secre
 pub(crate) fn sign_in_url(server_url: &str, challenge: &str, state: &Secret, port: u16) -> String {
     format!(
         "{}/#/desktop-login?challenge={challenge}&state={}&port={port}",
+        server_url.trim_end_matches('/'),
+        state.expose()
+    )
+}
+
+/// As [`sign_in_url`], for an attempt whose code comes back in an app link: the page hands it to
+/// the Android app's package (`return=android`), never to a URL from the link.
+pub(crate) fn app_sign_in_url(server_url: &str, challenge: &str, state: &Secret) -> String {
+    format!(
+        "{}/#/desktop-login?challenge={challenge}&state={}&return=android",
         server_url.trim_end_matches('/'),
         state.expose()
     )
@@ -254,5 +293,64 @@ mod tests {
             sign_in_url("https://chat.example/", "CH", &state, 4100),
             format!("https://chat.example/#/desktop-login?challenge=CH&state={STATE}&port=4100")
         );
+    }
+
+    #[test]
+    fn the_app_url_asks_the_page_for_the_android_app() {
+        let state = Secret::new(STATE.into());
+        assert_eq!(
+            app_sign_in_url("https://chat.example/", "CH", &state),
+            format!(
+                "https://chat.example/#/desktop-login?challenge=CH&state={STATE}&return=android"
+            )
+        );
+    }
+
+    #[test]
+    fn only_the_app_link_with_the_attempts_state_counts() {
+        let state = Secret::new(STATE.into());
+        let check = |url: &str| check_app_callback(url, &state);
+        assert_eq!(
+            check(&format!(
+                "app.semaphorechat.android://sign-in?code={CODE}&state={STATE}"
+            )),
+            Callback::Code(Secret::new(CODE.into()))
+        );
+        assert_eq!(
+            check(&format!(
+                "APP.SemaphoreChat.Android://Sign-In?state={STATE}&code={CODE}"
+            )),
+            Callback::Code(Secret::new(CODE.into()))
+        );
+        assert_eq!(
+            check(&format!(
+                "app.semaphorechat.android://sign-in?error=access_denied&state={STATE}"
+            )),
+            Callback::Denied
+        );
+        for bad in [
+            // Another attempt's state, or none.
+            format!(
+                "app.semaphorechat.android://sign-in?code={CODE}&state=s7ateS7ateS7ateS7ateS7ateS7ateS7ateS7ate999"
+            ),
+            format!("app.semaphorechat.android://sign-in?code={CODE}"),
+            // Another host or scheme, a path, no query.
+            format!("app.semaphorechat.android://join?code={CODE}&state={STATE}"),
+            // The `semaphore://` links' scheme is not the sign-in's.
+            format!("semaphore://sign-in?code={CODE}&state={STATE}"),
+            format!("app.semaphorechat.android://sign-in/x?code={CODE}&state={STATE}"),
+            format!("https://sign-in?code={CODE}&state={STATE}"),
+            "app.semaphorechat.android://sign-in".into(),
+            // A parameter twice, a fragment, a code of the wrong shape, both a code and an error.
+            format!("app.semaphorechat.android://sign-in?code={CODE}&code={CODE}&state={STATE}"),
+            format!("app.semaphorechat.android://sign-in?code={CODE}&state={STATE}#x"),
+            format!("app.semaphorechat.android://sign-in?code=short&state={STATE}"),
+            format!(
+                "app.semaphorechat.android://sign-in?code={CODE}&error=access_denied&state={STATE}"
+            ),
+            format!("app.semaphorechat.android://sign-in?error=other&state={STATE}"),
+        ] {
+            assert_eq!(check(&bad), Callback::Bad, "{bad}");
+        }
     }
 }

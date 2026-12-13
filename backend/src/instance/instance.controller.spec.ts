@@ -66,6 +66,7 @@ describe('InstanceController', () => {
         gifSearchEnabled: false,
         passwordResetEnabled: false,
         desktopBrowserLogin: true,
+        appBrowserLogin: true,
       });
     });
 

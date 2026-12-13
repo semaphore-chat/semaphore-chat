@@ -121,7 +121,13 @@ class AppModel(
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
     /** Create an account, Forgot password and Reset password, over sign-in. */
-    val auth = AuthStore(CoreAuth(core), scope, navigator, onCreatedNotSignedIn = ::createdNotSignedIn)
+    val auth = AuthStore(
+        CoreAuth(core),
+        scope,
+        navigator,
+        browserView = store.browserSignIn,
+        onCreatedNotSignedIn = ::createdNotSignedIn,
+    )
 
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
     private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
@@ -361,7 +367,10 @@ class AppModel(
         }
     }
 
-    fun useAnotherServer() = toConnect(lastServer.orEmpty(), notice = null)
+    fun useAnotherServer() {
+        auth.clearBrowserNote()
+        toConnect(lastServer.orEmpty(), notice = null)
+    }
 
     private fun toConnect(url: String, notice: String?) {
         connectState.value = savedConnectState(url, notice)
@@ -511,6 +520,7 @@ class AppModel(
     }
 
     fun changeServer() {
+        auth.clearBrowserNote()
         if (!navigator.pop()) navigator.reset(Route.Connect)
     }
 
@@ -527,6 +537,7 @@ class AppModel(
                 val registeredWith = auth.register.value?.takeIf { it.busy }?.inviteCode?.trim()
                 signInState.value = null
                 auth.clear()
+                auth.clearBrowserNote()
                 startState.value = StartState.Starting
                 // The held invite link is decided before the Lounge shows, so its sheet is there with it.
                 synchronized(linkLock) { pendingInvite.also { pendingInvite = null } }
@@ -576,6 +587,7 @@ class AppModel(
                 }
                 answerState.value = null
                 recents.clear()
+                auth.clearBrowserNote()
                 val url = server
                 server = null
                 store.communityAdd.server = null
@@ -1248,6 +1260,7 @@ class AppModel(
             name = info.name,
             canRegister = info.registration != RegistrationMode.CLOSED,
             passwordReset = info.passwordReset,
+            browserSignIn = info.appBrowserSignIn,
         )
     }
 }

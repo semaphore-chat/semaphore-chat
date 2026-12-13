@@ -151,6 +151,55 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun theTalkButtonSaysWhatTheMicIsDoing() {
+        fun call(
+            held: Boolean = false,
+            muted: Boolean = false,
+            serverMuted: Boolean = false,
+            micAllowed: Boolean = true,
+            status: CallStatus = CallStatus.Connected,
+        ) = VoiceCallModel(
+            "Lounge",
+            status,
+            emptyList(),
+            muted = muted,
+            serverMuted = serverMuted,
+            micAllowed = micAllowed,
+            pushToTalk = true,
+            pushToTalkHeld = held,
+        )
+
+        assertEquals("Hold to talk", pushToTalkButtonLabel(call()))
+        assertEquals("Hold", pushToTalkCaption(call()))
+        assertEquals("Not talking", pushToTalkButtonState(call()))
+        assertEquals(true, pushToTalkButtonEnabled(call()))
+        assertEquals(true, pushToTalkCanHold(call()))
+
+        assertEquals("Talking", pushToTalkButtonLabel(call(held = true)))
+        assertEquals("Talking", pushToTalkCaption(call(held = true)))
+        assertEquals("Talking", pushToTalkButtonState(call(held = true)))
+
+        // Muted stays muted, but a tap can unmute: the talk button becomes the mute button.
+        assertEquals("Unmute", pushToTalkButtonLabel(call(held = true, muted = true)))
+        assertEquals("Muted", pushToTalkCaption(call(held = true, muted = true)))
+        assertEquals("Muted", pushToTalkButtonState(call(held = true, muted = true)))
+        assertEquals(false, pushToTalkCanHold(call(muted = true)))
+        assertEquals("a muted button can still be tapped", true, pushToTalkButtonEnabled(call(muted = true)))
+
+        // Without the mic permission a tap asks for it.
+        assertEquals(MIC_PERMISSION_LABEL, pushToTalkButtonLabel(call(micAllowed = false)))
+        assertEquals(false, pushToTalkCanHold(call(micAllowed = false)))
+        assertEquals(true, pushToTalkButtonEnabled(call(micAllowed = false)))
+
+        // A moderator's mute cannot be lifted from here: the button stays disabled.
+        assertEquals("Muted by a moderator", pushToTalkButtonLabel(call(serverMuted = true)))
+        assertEquals("Muted by a moderator", pushToTalkButtonState(call(serverMuted = true)))
+        assertEquals(false, pushToTalkButtonEnabled(call(serverMuted = true)))
+
+        assertEquals(false, pushToTalkButtonEnabled(call(status = CallStatus.Connecting)))
+    }
+
+    @Test
     fun descriptionSaysEverythingTrue() {
         assertEquals("Priya", VoiceParticipant("a", "Priya").description())
         assertEquals("You, speaking", VoiceParticipant("a", "Priya", self = true, speaking = true).description())

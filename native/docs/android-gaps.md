@@ -34,9 +34,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Auth | Password sign-in | done | `screens/AuthScreens.kt:205` | |
 | Auth | Session restore; unreachable and expired handling | done | `screens/AuthScreens.kt:273` | |
 | Auth | Sign out (with confirm) | done | `screens/SettingsScreens.kt:284` | |
-| Auth | Registration (server mode, invite code) | done: "Create an account" in the app (username, email, password, invite code), checked by core's rules | `screens/AuthScreens.kt:321`, `app/AuthStore.kt` (`submitRegister`) (#1202) | #1170 |
-| Auth | Forgot / reset password | done: "Forgot your password?" sends the link, and a pasted reset link finishes in the app (FFI `reset_password`) | `screens/AuthScreens.kt:424`, `:511` (#1202) | #1170 |
-| Auth | Sign in with the browser (PKCE) | missing (FFI `start_browser_sign_in` unused; check the loopback redirect from a Custom Tab) | — | #1170 |
+| Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
+| Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |
+| Auth | Sign in with the browser (PKCE) | done: a Custom Tab opens the server's page; it hands the code back in an `app.semaphorechat.android://sign-in` link to `BrowserSignInActivity`, not a loopback listener, which a frozen background app can't answer; shown only where the server says `appBrowserLogin` | `screens/AuthScreens.kt` (`BrowserSignInPanel`), `app/AuthStore.kt`, `app/BrowserSignInActivity.kt` | #1170 |
 | Auth | First-run instance setup | n/a: finished on the web, as on desktop (owner decision) | `screens/AuthScreens.kt:181` | |
 | Auth | Join a community by invite link or code | done: "Add a community" sheet (dock "+", sheet foot, empty state); core reads the link and refuses another server's | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
 | Auth | Create a community | done: same sheet, core's field rules, shown only with the permission | `screens/CommunityAddSheet.kt`, `app/CommunityAddStore.kt` | |
@@ -97,7 +97,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
 | Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
 | Messaging | DM "Seen by" | done: under my newest sent message in a DM or group, live; a group's line opens everyone in a sheet (DMs only, as the web) | `app/ConversationStore.kt` (`readSeen`), `kit/kit/chat/ChatBits.kt` (`SeenLine`), `screens/MessageActionSheets.kt` (`SeenBySheet`) | #1173 |
-| Messaging | TalkBack announcement of new messages | missing | `screens/ChatScreen.kt:729` | #1193 |
+| Messaging | TalkBack announcement of new messages | done: a polite live region says "Author: preview" for one message arriving while the reader is scrolled up, or "N new messages" for a burst in the 2 s window, as the web and desktop do | `screens/MessageAnnouncer.kt`, `screens/ChatScreen.kt` | #1193 |
 | Messaging | Message length limit and counter | done: the server's `maxMessageLength` counter by Send in its last tenth, Send off over it | `app/Composer.kt:958`, `screens/ChatScreen.kt:727` (#1230) | #1167 |
 | Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
 
@@ -121,7 +121,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Mute, deafen | done | `screens/VoiceScreens.kt:185` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
-| Voice | Immersive landscape view of a share | missing | `screens/VoiceScreens.kt:94` | #994 |
+| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
@@ -129,7 +129,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
 | Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
-| Voice | Push to talk (hold-to-talk button); camera flip | missing | `screens/VoiceScreens.kt:185` | #1057 |
+| Voice | Push to talk (hold-to-talk button); camera flip | done: Settings > Voice & video > Input mode (voice activity or push to talk, stored on the phone); with push to talk the call bar's talk button opens the mic only while held, a muted mic stays muted, and the ring follows the gate; with the camera on, the call bar's flip switches the phone's camera for the call (a rejoin and a camera off/on keep it) | `app/voice/MicProcessor.kt`, `app/voice/LiveKitMediaEngine.kt`, `screens/VoiceScreens.kt`, `screens/SettingsScreens.kt` | #1057 |
 | Voice | Per-user volume, mute for me, stream volume | done (a tap or long press of a tile; kept on the phone per signed-in account) | `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1181 |
 | Voice | Server mute shown and enforced | done | `screens/VoiceModels.kt:80` | |
 | Voice | Moderator server mute / remove from call | done (removal from the call only, `remove_from_call`; community kick is #1190) | `screens/ParticipantSheet.kt`, `app/VoiceStore.kt` | #1181 |
@@ -235,26 +235,26 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 
 | Area | Done | Partial | Missing | In flight | n/a |
 |---|---|---|---|---|---|
-| Auth and onboarding | 8 | 0 | 1 | 0 | 1 |
+| Auth and onboarding | 9 | 0 | 0 | 0 | 1 |
 | Communities and channels | 13 | 0 | 0 | 0 | 0 |
-| Messaging | 35 | 0 | 1 | 0 | 1 |
+| Messaging | 36 | 0 | 0 | 0 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 21 | 0 | 6 | 0 | 1 |
+| Voice, video, replay | 23 | 0 | 4 | 0 | 1 |
 | Presence | 2 | 0 | 1 | 0 | 0 |
 | Notifications | 10 | 0 | 0 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 16 | 0 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **123** | **0** | **17** | **0** | **8** |
+| **Total** | **127** | **0** | **13** | **0** | **8** |
 
 ## 2. Polish problems found in the code
 
 All are in #1193 unless another issue is named.
 
-- **"On the web" dead ends.** Creating and joining communities are done (#1165), and so are
-  creating an account and resetting a password (#1202). Sign in with the browser still opens the
-  web (#1170). `screens/AuthScreens.kt:181` (finish setup on the web) stays by decision.
+- **"On the web" dead ends.** (Creating and joining communities: done, #1165; registering and
+  resetting a password: done, #1202.) `screens/AuthScreens.kt:181` (finish setup on the web) stays
+  by decision.
 - **UI text outside the shared text objects.** Done: the inline literals named here now live in
   their `*Text` objects (`AuthText`, `StartText`, `LoungeText`, `VoiceCallText`, `SettingsText`,
   `AboutText`, the kit's `KitText` and the chat/voice components' objects).
@@ -287,8 +287,11 @@ All are in #1193 unless another issue is named.
   exports it, and the app's Forgot password uses it.
 - **Search paging** (**done**, #1171): `semaphore-ffi/src/reading.rs` exports core's cached, paged
   `search_results` / `load_more_search`, as desktop reads them.
-- **Browser sign-in redirect**: desktop's PKCE flow redirects to a loopback listener. If that
-  doesn't work from an Android Custom Tab, core needs an app-scheme redirect. Check first in #1170.
+- **Browser sign-in redirect** (**done**, #1170): desktop's PKCE flow redirects to a loopback
+  listener, which Android can't count on (a backgrounded app is frozen while the Custom Tab is in
+  front, and the user isn't brought back). Core's app-link attempt (`start_app_browser_sign_in`,
+  `finish_browser_sign_in`) has the web page hand the code to the app's package in an `intent:` URL
+  (`return=android`; servers say `appBrowserLogin`).
 - **Idle on the wire**: backend and core (#1070) before Android can show anyone idle.
 
 Everything else on this list has its FFI calls already.
@@ -335,7 +338,7 @@ Avatar pictures (#1197), the member list (#1194), the pending reply quote (#1169
 | 13 | Share target; take a photo | #1178 | manifest, new picker sheet, attach sheet | done |
 | 14 | Mentions: load older, dismiss | #1180 | `InboxStore.kt`, `InboxScreen.kt` | after 11 (`InboxScreen`) |
 | 15 | Audio player | #1176 | kit `Attachment.kt`, `ChatScreen.kt` attachments | after 3 |
-| 16 | Register, reset password, browser sign-in | #1170 | **FFI `reset_password` first**, `AuthScreens.kt`, `AppModel.kt` | parallel with all in-app units |
+| 16 | Register, reset password, browser sign-in | #1170 | `AuthScreens.kt`, `AuthStore.kt`, `AppModel.kt`, manifest | done: register and reset (#1202); browser sign-in in an app link |
 
 ### Wave 3: calls
 
