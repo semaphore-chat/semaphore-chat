@@ -188,4 +188,40 @@ class AuthScreensTest {
         holds(ResetText.PASSWORD, ContentType.NewPassword)
         holds(ResetText.CONFIRM, ContentType.NewPassword)
     }
+
+    @Test
+    fun browserSignInShowsOnlyWhereOfferedAndFollowsTheAttempt() {
+        var state by mutableStateOf(SignInState(server))
+        var browser by mutableStateOf<BrowserSignIn>(BrowserSignIn.Idle)
+        val taps = mutableListOf<String>()
+        show {
+            SignInScreen(
+                state, {}, {}, {}, {}, {}, {},
+                browser = browser,
+                onBrowser = { taps += "browser" },
+                onCancelBrowser = { taps += "cancel" },
+            )
+        }
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+
+        state = SignInState(server.copy(browserSignIn = true))
+        rule.onNodeWithText(BrowserSignInText.BUTTON).performScrollTo().performClick()
+        rule.onNodeWithText(BrowserSignInText.HELP).assertExists()
+
+        browser = BrowserSignIn.Waiting
+        rule.onNodeWithText(BrowserSignInText.WAITING).assertExists()
+        rule.onNodeWithText(BrowserSignInText.OPEN_AGAIN).performScrollTo().performClick()
+        rule.onNodeWithText(BrowserSignInText.CANCEL).performScrollTo().performClick()
+        assertEquals(listOf("browser", "browser", "cancel"), taps)
+        // The password form stays usable while the browser is open.
+        rule.onNode(hasText(SignInText.USERNAME)).assertExists()
+
+        browser = BrowserSignIn.Redeeming
+        rule.onNodeWithText(BrowserSignInText.SIGNING_IN).assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+
+        browser = BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT)
+        rule.onNodeWithText(BrowserSignInText.TIMED_OUT).assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertExists()
+    }
 }

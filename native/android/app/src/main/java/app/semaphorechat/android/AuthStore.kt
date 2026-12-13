@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.BrowserSignIn
+import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.ForgotState
 import app.semaphorechat.android.screens.ForgotText
 import app.semaphorechat.android.screens.Navigator
@@ -24,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.BrowserSignInFailure
+import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.RegisterForm
 import uniffi.semaphore.RegisterRequirements
@@ -44,6 +48,17 @@ interface AuthBackend {
     suspend fun forgotPassword(email: String)
 
     suspend fun resetPassword(token: String, newPassword: String)
+
+    /**
+     * Starts sign in with browser (the app-link kind) and returns the page to open: it carries the
+     * attempt's `state`, so it is opened, never logged or kept.
+     */
+    suspend fun startBrowserSignIn(): String
+
+    /** The sign-in link the browser sent back; whether it was the waiting attempt's. Never logged. */
+    suspend fun finishBrowserSignIn(link: String): Boolean
+
+    fun cancelBrowserSignIn()
 }
 
 /** [AuthBackend] over the exported core. */
@@ -58,6 +73,12 @@ class CoreAuth(private val core: SemaphoreCoreInterface) : AuthBackend {
     override suspend fun forgotPassword(email: String) = core.forgotPassword(email)
 
     override suspend fun resetPassword(token: String, newPassword: String) = core.resetPassword(token, newPassword)
+
+    override suspend fun startBrowserSignIn(): String = core.startAppBrowserSignIn()
+
+    override suspend fun finishBrowserSignIn(link: String): Boolean = core.finishBrowserSignIn(link)
+
+    override fun cancelBrowserSignIn() = core.cancelBrowserSignIn()
 }
 
 /** The rules core keeps for the forms, as plain functions so a test can run without the library. */
@@ -118,19 +139,36 @@ private fun RegistrationMode.toScreen(): Registration = when (this) {
     RegistrationMode.CLOSED -> Registration.Closed
 }
 
+/** Core's attempt as the sign-in screen shows it; a refusal in the server's words. */
+internal fun BrowserSignInView.toScreen(): BrowserSignIn = when (this) {
+    BrowserSignInView.Idle -> BrowserSignIn.Idle
+    is BrowserSignInView.Waiting -> BrowserSignIn.Waiting
+    BrowserSignInView.Redeeming -> BrowserSignIn.Redeeming
+    is BrowserSignInView.Failed -> when (val reason = reason) {
+        BrowserSignInFailure.Denied -> BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true)
+        BrowserSignInFailure.TimedOut -> BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT)
+        is BrowserSignInFailure.Refused -> BrowserSignIn.Failed(errorText(reason.error.code, reason.error.message))
+        is BrowserSignInFailure.ListenFailed -> BrowserSignIn.Failed(BrowserSignInText.FAILED)
+        BrowserSignInFailure.NotOffered -> BrowserSignIn.Failed(BrowserSignInText.NOT_OFFERED)
+    }
+}
+
 /** A failed call's line: core's (the server's words), else [fallback]. */
 private fun failureText(failure: CoreException, fallback: String): String =
     (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
 
 /**
  * The signed-out account screens over sign-in: Create an account, Forgot password and Reset
- * password. Registering signs in, and the session takes the app on from there (AppModel).
+ * password, and sign in with browser on sign-in itself. Registering (or the browser's code) signs
+ * in, and the session takes the app on from there (AppModel).
  */
 class AuthStore(
     private val backend: AuthBackend,
     private val scope: CoroutineScope,
     private val navigator: Navigator,
     private val rules: AuthRules = AuthRules.Core,
+    /** Core's sign-in-with-browser attempt (CoreStore.browserSignIn); none in a test without one. */
+    private val browserView: StateFlow<BrowserSignInView> = MutableStateFlow(BrowserSignInView.Idle),
     /**
      * The account was made but the sign-in after it failed: sign-in, with this username and
      * [ACCOUNT_CREATED], is where to go on. Registering again would find the name taken.
@@ -145,6 +183,19 @@ class AuthStore(
     val forgot: StateFlow<ForgotState?> = forgotState
     val reset: StateFlow<ResetState?> = resetState
 
+    private val browserState = MutableStateFlow(browserView.value.toScreen())
+
+    /** Sign in with browser, as the sign-in screen shows it. */
+    val browser: StateFlow<BrowserSignIn> = browserState
+
+    /**
+     * The tap whose page is still being asked for (0: none). While it is, core's view doesn't
+     * replace Opening; a later tap or a cancel makes an earlier one's answer stale.
+     */
+    @Volatile
+    private var opening = 0L
+    private var taps = 0L
+
     /** Register was pressed once: the field errors follow the typing from then on. */
     private var attempted = false
 
@@ -152,6 +203,8 @@ class AuthStore(
     private var token: String? = null
 
     init {
+        // Core's attempt, on this scope: each read is its newest state.
+        scope.launch { browserView.collect { if (opening == 0L) browserState.value = it.toScreen() } }
         // Leaving Reset password (Back, or any way off it) drops the token it was for.
         scope.launch {
             // On every change: Reset password opened and left before this ran leaves the stack it
@@ -173,6 +226,53 @@ class AuthStore(
         resetState.value = null
         attempted = false
         token = null
+    }
+
+    // ----- sign in with browser ---------------------------------------------------------------
+
+    /**
+     * "Sign in with browser" (or "Open the browser again", which starts a new attempt): asks core
+     * for the page and [open]s it in a browser tab over the app, once core waits for it.
+     */
+    fun startBrowserSignIn(open: (String) -> Unit) {
+        if (browserState.value == BrowserSignIn.Opening || browserState.value == BrowserSignIn.Redeeming) return
+        val tap = ++taps
+        opening = tap
+        browserState.value = BrowserSignIn.Opening
+        scope.launch {
+            val page = try {
+                backend.startBrowserSignIn()
+            } catch (failure: CoreException) {
+                if (opening != tap) return@launch
+                opening = 0L
+                // Core said why (not offered) in its view; else the call's own words.
+                val view = browserView.value.toScreen()
+                browserState.value = view as? BrowserSignIn.Failed ?: BrowserSignIn.Failed(failureText(failure, BrowserSignInText.FAILED))
+                return@launch
+            }
+            // Cancelled, or tapped again, while the page was asked for: nothing to open.
+            if (opening != tap) return@launch
+            opening = 0L
+            // Core waits for this attempt now (its view says so a moment later, through
+            // CoreStore): Waiting until core's next view, which takes over from here.
+            browserState.value = BrowserSignIn.Waiting
+            open(page)
+        }
+    }
+
+    /** Cancel, while the browser is open: core stops waiting for it. */
+    fun cancelBrowserSignIn() {
+        opening = 0L
+        backend.cancelBrowserSignIn()
+        browserState.value = browserView.value.toScreen()
+    }
+
+    /**
+     * The browser came back (BrowserSignInActivity): core checks the link against its attempt and
+     * signs in with the code. Anything not the waiting attempt's changes nothing.
+     */
+    fun finishBrowserSignIn(link: String) {
+        scope.launch { backend.finishBrowserSignIn(link) }
     }
 
     // ----- register --------------------------------------------------------------------------

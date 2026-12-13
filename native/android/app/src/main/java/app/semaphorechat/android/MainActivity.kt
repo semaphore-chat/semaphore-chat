@@ -532,6 +532,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             Route.SignIn -> {
                 val state by model.signIn.collectOnMain()
+                val browser by model.auth.browser.collectOnMain()
                 state?.let {
                     SignInScreen(
                         it,
@@ -541,6 +542,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onChangeServer = model::changeServer,
                         onForgot = model::openForgot,
                         onRegister = model::openRegister,
+                        browser = browser,
+                        onBrowser = {
+                            model.auth.startBrowserSignIn { page ->
+                                // The page carries the attempt's state: opened, never logged.
+                                SemaphoreHost.browserOpenerForTest?.invoke(page) ?: openInTab(context, page)
+                            }
+                        },
+                        onCancelBrowser = model.auth::cancelBrowserSignIn,
                     )
                 }
             }

@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.BrowserSignIn
+import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.ForgotText
 import app.semaphorechat.android.screens.RegisterField
 import app.semaphorechat.android.screens.Registration
@@ -23,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -110,6 +113,20 @@ class AuthFlowJvmTest {
         assertEquals(200, connection.responseCode)
         connection.disconnect()
     }
+
+    /** A control's JSON answer, as text. */
+    private fun controlAnswer(name: String, body: String): String {
+        val connection = URI("$server/__control/$name").toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.outputStream.use { it.write(body.toByteArray()) }
+        assertEquals(200, connection.responseCode)
+        return connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }.also { connection.disconnect() }
+    }
+
+    private fun param(query: String, name: String): String =
+        query.split('&').first { it.startsWith("$name=") }.substringAfter('=')
 
     /** Connect to the fake server (plain http: past the warning) and land on sign-in. */
     private fun toSignIn(model: AppModel, url: String) {
@@ -212,6 +229,56 @@ class AuthFlowJvmTest {
             until("the Lounge") { model.navigator.top is Route.Community }
         } finally {
             resetting.close()
+        }
+    }
+
+    /**
+     * Sign in with browser over the real core: the page core hands out asks the web page for the
+     * Android app; a link with another attempt's state does nothing; Cancel on the page comes back
+     * as cancelled; a new attempt, approved on the server (the fake server plays the browser's
+     * approval), comes back with its code and signs in.
+     */
+    @Test
+    fun signInWithTheBrowserFinishesWithTheLinkTheBrowserSendsBack() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val run = launch(Files.createTempDirectory("semaphore-browser").toFile())
+        try {
+            val model = run.model
+            toSignIn(model, url)
+            assertTrue("the fake server offers it", model.signIn.value!!.server.browserSignIn)
+
+            val opened = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            model.auth.startBrowserSignIn { opened.set(it) }
+            until("core's answer") { model.auth.browser.value != BrowserSignIn.Opening }
+            assertEquals(BrowserSignIn.Waiting, model.auth.browser.value)
+            until("the page to open") { opened.get() != null }
+            var page = opened.get()
+            assertTrue(page!!, page!!.startsWith("${url.trimEnd('/')}/#/desktop-login?"))
+            var query = page!!.substringAfter('?')
+            assertEquals("android", param(query, "return"))
+
+            // Another attempt's link changes nothing; the page's Cancel comes back as cancelled.
+            val code43 = "c0deC0deC0deC0deC0deC0deC0deC0deC0deC0de_-x"
+            assertFalse(runBlocking { run.host.core().finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=$code43&state=nope") })
+            assertEquals(BrowserSignIn.Waiting, model.auth.browser.value)
+            model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?error=access_denied&state=${param(query, "state")}")
+            until("the cancel") { model.auth.browser.value is BrowserSignIn.Failed }
+            assertEquals(BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true), model.auth.browser.value)
+
+            // Again, approved this time.
+            opened.set(null)
+            model.auth.startBrowserSignIn { opened.set(it) }
+            until("the second page") { opened.get() != null }
+            page = opened.get()
+            query = page!!.substringAfter('?')
+            val answer = controlAnswer("approve_desktop", """{"challenge":"${param(query, "challenge")}"}""")
+            val code = Regex("\"code\":\"([A-Za-z0-9_-]{43})\"").find(answer)!!.groupValues[1]
+            model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=$code&state=${param(query, "state")}")
+            until("the Lounge after the browser's code") { model.navigator.top is Route.Community }
+            assertEquals(BrowserSignIn.Idle, model.auth.browser.value)
+        } finally {
+            run.close()
         }
     }
 }

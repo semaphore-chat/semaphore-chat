@@ -98,6 +98,25 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- Sign in with browser comes back here (#1170): the server's page sends the browser to an
+             intent for this package, app.semaphorechat.android://sign-in?code=…&state=…. A scheme of
+             its own (RFC 8252 section 7.1), so the link never opens a second MainActivity over the
+             browser tab; core checks it against the attempt it waits on, and the code is useless
+             without core's PKCE verifier. It shows nothing and brings MainActivity back. -->
+        <activity
+            android:name=".BrowserSignInActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="app.semaphorechat.android" android:host="sign-in" />
+            </intent-filter>
+        </activity>
+
         <!-- Share into the app from other apps (#1178): text, pictures, videos, audio and files
              (no */*, which would put the app in every share sheet, contacts and events included).
              It shows nothing: it checks the share and hands it to MainActivity in the app's own

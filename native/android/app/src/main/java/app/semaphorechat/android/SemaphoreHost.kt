@@ -41,6 +41,12 @@ import uniffi.semaphore_mobile.start
  * it. Built on first use and kept for the life of the process, so an activity recreated on
  * rotation finds the same ones.
  */
+/**
+ * Where the sign-in page hands sign in with browser's code back (core's `APP_CALLBACK`): a scheme
+ * of the app's own, which only BrowserSignInActivity answers.
+ */
+const val BROWSER_SIGN_IN_LINK = "app.semaphorechat.android://sign-in"
+
 object SemaphoreHost {
     private val lock = Mutex()
 
@@ -151,6 +157,27 @@ object SemaphoreHost {
         } ?: return
         started.model.openAppLink(link)
     }
+
+    /**
+     * The browser came back from sign in with browser (BrowserSignInActivity's link): core checks
+     * it against the attempt it waits on. With no session running the attempt died with the
+     * process, so the link is dropped. Never logged: it holds the sign-in code and `state`.
+     */
+    fun finishBrowserSignIn(link: String) {
+        if (!isBrowserSignInLink(link)) return
+        synchronized(lifecycle) { session }?.model?.auth?.finishBrowserSignIn(link)
+    }
+
+    /** The sign-in receiver's scheme and host (core checks the rest). */
+    internal fun isBrowserSignInLink(link: String): Boolean =
+        link.startsWith("$BROWSER_SIGN_IN_LINK?", ignoreCase = true)
+
+    /**
+     * Opens sign in with browser's page; a device test swaps it to catch the page instead of
+     * opening a browser (the emulator image has none).
+     */
+    @Volatile
+    var browserOpenerForTest: ((String) -> Unit)? = null
 
     /** A `semaphore://` address, the only kind another app may hand us. */
     internal fun isDeepLink(link: String): Boolean = link.startsWith("semaphore://", ignoreCase = true)

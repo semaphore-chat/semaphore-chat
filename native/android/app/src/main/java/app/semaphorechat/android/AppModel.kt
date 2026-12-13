@@ -121,7 +121,13 @@ class AppModel(
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
     /** Create an account, Forgot password and Reset password, over sign-in. */
-    val auth = AuthStore(CoreAuth(core), scope, navigator, onCreatedNotSignedIn = ::createdNotSignedIn)
+    val auth = AuthStore(
+        CoreAuth(core),
+        scope,
+        navigator,
+        browserView = store.browserSignIn,
+        onCreatedNotSignedIn = ::createdNotSignedIn,
+    )
 
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
     private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
@@ -1243,6 +1249,7 @@ class AppModel(
             name = info.name,
             canRegister = info.registration != RegistrationMode.CLOSED,
             passwordReset = info.passwordReset,
+            browserSignIn = info.appBrowserSignIn,
         )
     }
 }
