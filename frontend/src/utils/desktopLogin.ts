@@ -10,7 +10,9 @@
  *   browser is in front, so the page hands the code to it in an `intent:` URL
  *   pinned to its package ([ANDROID_APP_PACKAGE]), which opens
  *   `app.semaphorechat.android://sign-in?code=…&state=…` (the scheme only its
- *   sign-in receiver answers, RFC 8252 section 7.1) in the app and nowhere else.
+ *   sign-in receiver answers, RFC 8252 section 7.1). Browsers that honour
+ *   `package=` (Chrome) hand it to that app only; the code is useless anyway
+ *   without the app's PKCE verifier.
  *
  * Neither target is ever taken from the link, so the page can't be turned
  * into an open redirect.
@@ -19,8 +21,8 @@
 export const DESKTOP_LOGIN_PATH = "/desktop-login";
 
 /**
- * The Android app's package: the only app the page hands an Android sign-in
- * code to. A fork that ships the app under another applicationId
+ * The Android app's package: the app the page hands an Android sign-in code
+ * to (pinned in the `intent:` URL, for browsers that honour `package=`). A fork that ships the app under another applicationId
  * (native/android/app/build.gradle.kts) changes this one constant.
  */
 export const ANDROID_APP_PACKAGE = "app.semaphorechat.android";

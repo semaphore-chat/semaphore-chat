@@ -477,6 +477,40 @@ async fn an_app_link_attempt_times_out_and_a_late_link_is_ignored() {
     assert_eq!(b.rig.backend.w3.count("redeem"), 0);
 }
 
+/// The link's own expiry check, apart from the deadline's timer: with the wall clock past the
+/// deadline and tokio's time not moved (the timer has not fired), a valid link still fails the
+/// attempt as timed out and redeems nothing.
+#[tokio::test(start_paused = true)]
+async fn a_valid_link_after_the_deadline_times_out_even_before_the_timer_fires() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    b.rig
+        .backend
+        .w3
+        .answer("redeem", json!({ "accessToken": "a.b.c" }));
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    b.rig
+        .clock
+        .advance(semaphore_core::commands::browser_sign_in::BROWSER_SIGN_IN_TIMEOUT_MS + 1);
+    assert!(matches!(
+        core.browser_sign_in(),
+        BrowserSignInView::Waiting { .. }
+    ));
+    assert!(
+        !core
+            .finish_browser_sign_in(app_link(CODE, &query(&url, "state")))
+            .await
+    );
+    assert_eq!(
+        core.browser_sign_in(),
+        BrowserSignInView::Failed {
+            reason: BrowserSignInFailure::TimedOut
+        }
+    );
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+    assert!(!matches!(core.session(), SessionState::SignedIn { .. }));
+}
+
 #[tokio::test]
 async fn a_second_app_link_attempt_replaces_the_first_and_cancel_ends_it() {
     let b = app_rig(Some(true)).await;
