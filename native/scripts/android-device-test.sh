@@ -37,7 +37,9 @@
 #                           "LiveKit patch"), to see a test fail without it. The build's JVM tests
 #                           still run on the patched SDK (the patch's own JVM tests would fail).
 #   ANDROID_TEST_ARGS       more `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`
-#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest.
+#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest. Without
+#                           ANDROID_TEST_CLASS, the run leaves out @StressTest classes unless
+#                           these include stress=true.
 #
 # Why the servers share the emulator's container: inside an emulator, 10.0.2.2 is QEMU's user-mode
 # network's alias for the *emulator process's* own loopback. A server in a second container is a
@@ -349,6 +351,12 @@ narrow_args=()
 [ -n "${ANDROID_TEST_CLASS:-}" ] && narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$ANDROID_TEST_CLASS")
 [ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && narrow_args+=(-Psemaphore.livekitPatch=off)
 for arg in ${ANDROID_TEST_ARGS:-}; do narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.$arg"); done
+# Stress loops (@StressTest, e.g. DeviceAudioInitRaceTest) are opt-in. The default run leaves them
+# out rather than skipping them, since a skip fails the run (below). Naming classes in
+# ANDROID_TEST_CLASS runs what was named; `stress=true` in ANDROID_TEST_ARGS keeps them in.
+if [ -z "${ANDROID_TEST_CLASS:-}" ] && [[ " ${ANDROID_TEST_ARGS:-} " != *" stress=true "* ]]; then
+  narrow_args+=(-Pandroid.testInstrumentationRunnerArguments.notAnnotation=app.semaphorechat.android.StressTest)
+fi
 
 echo "=== gradle connectedDebugAndroidTest"
 results="$APP/build/outputs/androidTest-results"
