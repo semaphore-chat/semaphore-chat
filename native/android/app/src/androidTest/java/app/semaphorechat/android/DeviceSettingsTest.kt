@@ -143,7 +143,8 @@ class DeviceSettingsTest {
             // Back to the list, then Sign out: the question first, nothing signed out yet.
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             until("the list again") { model.navigator.top == Route.Settings() }
-            compose.onNode(hasTestTag(SettingsTags.SIGN_OUT_ROW)).whenStill(compose).performClick()
+            // Below the fold on a phone (About sits above it): scroll it in, then tap.
+            DeviceUi.tapListRow(compose, hasTestTag(SettingsTags.SIGN_OUT_ROW), DeviceSignIn.timeoutMs)
             waitFor(hasText(SettingsText.SIGN_OUT_TITLE))
             assertTrue(model.store.session.value is uniffi.semaphore.SessionState.SignedIn)
             compose.onNode(hasText(SettingsText.SIGN_OUT) and hasClickAction()).whenStill(compose).performClick()

@@ -295,13 +295,21 @@ private fun AppRoot() {
     val context = LocalContext.current
     var session by remember { mutableStateOf(SemaphoreHost.current()) }
     var startError by remember { mutableStateOf<String?>(null) }
+    // A start that failed can be tried again; there is no navigator before the core, so "Use
+    // another server" starts it again and then goes to Connect ([pickServer]).
+    var startAttempt by remember { mutableStateOf(0) }
+    var pickServer by remember { mutableStateOf(false) }
     // The start returns from a worker: carry on on the main thread (see UiDispatcher).
-    LaunchedEffect(Unit) {
+    LaunchedEffect(startAttempt) {
         if (session == null) {
+            startError = null
             withContext(UiDispatcher) {
                 runCatching { SemaphoreHost.get(context) }
                     .onSuccess { session = it }
-                    .onFailure { startError = it.message ?: it.javaClass.name }
+                    .onFailure {
+                        pickServer = false
+                        startError = it.message ?: it.javaClass.name
+                    }
             }
         }
     }
@@ -311,14 +319,24 @@ private fun AppRoot() {
             KitRoot {
                 StartScreen(
                     startError?.let { StartState.StartFailed(it) } ?: StartState.Starting,
-                    onRetry = {},
-                    onOtherServer = {},
+                    onRetry = { startAttempt++ },
+                    onOtherServer = {
+                        pickServer = true
+                        startAttempt++
+                    },
                 )
             }
         }
         return
     }
     val model = loaded.model
+    // "Use another server" asked while the core was down: the picker, once it is up.
+    LaunchedEffect(loaded) {
+        if (pickServer) {
+            pickServer = false
+            model.useAnotherServer()
+        }
+    }
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
         // Avatars and community icons everywhere in the app, from the session's own loader.
@@ -720,7 +738,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 )
             }
             Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
-            is Route.Settings -> SettingsHost(model, route, updates)
+            is Route.Settings -> SettingsHost(model, route, updates, openWeb)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
             is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
@@ -729,6 +747,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             is Route.MemberRoles -> MemberRolesHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
+            Route.Licences -> LicencesHost(model)
             is Route.Dm -> {
                 LaunchedEffect(Unit) { model.store.watchInbox() }
                 val dms by model.store.inbox.dms.collectOnMain()

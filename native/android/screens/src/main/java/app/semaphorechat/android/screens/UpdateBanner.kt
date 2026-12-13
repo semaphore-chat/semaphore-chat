@@ -105,7 +105,7 @@ fun UpdateBanner(
             else -> Unit
         }
         if (state is UpdateState.Failed && update == null) {
-            Text("Check the release page for the new version.", variant = TextVariant.Meta, tone = TextTone.Dim)
+            Text(UpdateText.CHECK_RELEASE_PAGE, variant = TextVariant.Meta, tone = TextTone.Dim)
         }
     }
 }
