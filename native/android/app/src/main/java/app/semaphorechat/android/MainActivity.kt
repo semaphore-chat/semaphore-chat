@@ -1339,6 +1339,15 @@ private fun ConversationChat(
     }
     val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
     val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
+    // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
+    val chatAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext, CHAT_AUDIO) }
+    val audioEngines = remember(session) { AudioEngines { id -> MediaPlayerAudio(RangeDataSource(session.files.ranges, id)) } }
+    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope) }
+    val audioState by audioPlayer.model.collectOnMain()
+    DisposableEffect(audioPlayer) { onDispose { audioPlayer.stop() } }
+    // Joining a call takes the sound: a row that plays would speak over the people in it.
+    val voiceCall by session.voice.call.collectOnMain()
+    LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
@@ -1443,6 +1452,8 @@ private fun ConversationChat(
             onGifMore = gifStore::loadMore,
             onGifRetry = { model.store.retry() },
             onGifAllow = { session.model.remoteContent?.set(true) },
+            onAudioPlayPause = audioPlayer::toggle,
+            onAudioSeek = audioPlayer::seek,
         )
     }
     // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
@@ -1478,9 +1489,10 @@ private fun ConversationChat(
                 onAttachingChange = { attaching = it },
                 emoji = chat.emoji,
                 gifs = gifTab,
+                audio = audioState,
             )
         } else {
-            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab)
+            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab, audio = audioState)
         }
         viewerState.open?.let { (media, index) ->
             MediaViewerHost(

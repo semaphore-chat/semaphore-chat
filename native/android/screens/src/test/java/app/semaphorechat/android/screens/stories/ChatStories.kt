@@ -17,6 +17,8 @@ import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.MentionSuggestion
 import app.semaphorechat.android.screens.SuggestionKind
 import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.kit.chat.PieceStyle
@@ -110,8 +112,9 @@ private fun Chat(
     composer: ComposerModel = ComposerModel(),
     attaching: Boolean = false,
     actions: ChatActions = ChatActions(),
+    audio: AudioPlayback = AudioPlayback(),
 ) {
-    WithImages { ChatScreen(header, chat, FORMAT, actions, draft = draft, composer = composer, attaching = attaching) }
+    WithImages { ChatScreen(header, chat, FORMAT, actions, draft = draft, composer = composer, attaching = attaching, audio = audio) }
 }
 
 /** Every kind of file on a row, and a send whose files are still on their way. */
@@ -216,6 +219,16 @@ val CHAT_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-chat-attachments") { Chat(ready(WITH_FILES)) },
+    // Inline audio (#1176): the row of the take playing mid-way, and idle, failed and long-name rows.
+    Story("screen-chat-audio") {
+        val sounds = listOf(
+            AttachmentModel("aud-1", "take-one.ogg", "audio/ogg", 640_000, AttachmentLook.File),
+            AttachmentModel("aud-2", "take-two.mp3", "audio/mpeg", 1_240_000, AttachmentLook.File),
+            AttachmentModel("aud-3", "damaged.ogg", "audio/ogg", 120_000, AttachmentLook.File),
+            AttachmentModel("aud-4", "a recording name long enough that it cannot fit on one phone line at all.ogg", "audio/ogg", 940_000, AttachmentLook.File),
+        )
+        Chat(ready(listOf(message(70, "Sam", "u-sam", 9, text("The two takes")).copy(attachments = sounds))), audio = AudioPlayback("aud-2", AudioPhase.Playing, 42_000, 185_000))
+    },
     // With a camera app: Take a photo and Record a video (#1178).
     Story("screen-chat-attach-sheet") { Chat(ready(CONVERSATION), attaching = true, actions = ChatActions(onTakePhoto = {}, onRecordVideo = {})) },
     // No camera app on the phone: the camera rows are hidden.
