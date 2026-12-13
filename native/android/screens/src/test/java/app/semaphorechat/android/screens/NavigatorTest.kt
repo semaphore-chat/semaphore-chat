@@ -280,6 +280,31 @@ class NavigatorTest {
     }
 
     @Test
+    fun aChannelsMembersAndWebhooksCloseWithTheirOwnSection() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.PrivateChannels)
+        navigator.openChannelSettings("c1", "p1", ChannelPage.Members)
+        assertEquals(Route.ChannelSettings("c1", "p1", ChannelPage.Members), navigator.top)
+        // Channels closing leaves Members (it belongs to Private channels).
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(Route.ChannelSettings("c1", "p1", ChannelPage.Members), navigator.top)
+        navigator.closeCommunitySettings("c1", CommunitySection.PrivateChannels)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        // Edit channel, then its Webhooks over it: closing only Webhooks keeps the editor.
+        navigator.openCommunitySection("c1", CommunitySection.Channels)
+        navigator.openChannelSettings("c1", "t1")
+        navigator.openChannelSettings("c1", "t1", ChannelPage.Webhooks)
+        navigator.closeChannelSettings("t1", ChannelPage.Webhooks)
+        assertEquals(Route.ChannelSettings("c1", "t1"), navigator.top)
+        // The channel gone: every page of it goes.
+        navigator.openChannelSettings("c1", "t1", ChannelPage.Webhooks)
+        navigator.closeChannelSettings("t1")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Channels), navigator.top)
+        assertEquals("c1", Navigator.communityOf(Route.ChannelSettings("c1", "t1", ChannelPage.Webhooks)))
+    }
+
+    @Test
     fun friendsSitOverTheInboxAndAMessageFromThereReturnsToFriends() {
         val navigator = Navigator(Route.Inbox)
         navigator.openFriends()

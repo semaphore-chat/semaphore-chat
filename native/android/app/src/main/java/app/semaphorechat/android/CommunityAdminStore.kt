@@ -81,6 +81,8 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             createRole = view.caps.createRole,
             updateRole = view.caps.updateRole,
             deleteRole = view.caps.deleteRole,
+            managePrivateMembers = view.caps.managePrivateMembers,
+            manageWebhooks = view.caps.manageWebhooks,
             moderate = view.caps.kick || view.caps.timeout || view.caps.ban,
         )
     } else {

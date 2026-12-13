@@ -680,6 +680,14 @@ impl ConversationPane {
     }
 
     fn availability(&self, cx: &App) -> Availability {
+        // A 1:1 DM with someone I blocked: the notice with Unblock (core reads the block list).
+        if let Some(Conversation::DirectMessage { id }) = &self.conversation
+            && let Some(partner) = self.core.dm_blocked_partner(id.clone())
+        {
+            return Availability::Blocked {
+                user_id: partner.id,
+            };
+        }
         let channel_name = self.channel.as_ref().map(|row| row.name.clone());
         let Some(permissions) = self
             .channel
@@ -702,6 +710,7 @@ impl ConversationPane {
 
     fn apply_availability(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let availability = self.availability(cx);
+        self.end_edit_if_blocked(&availability, window, cx);
         let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
         if let Some(composer) = &self.composer {
             composer.update(cx, |composer, cx| {
@@ -802,8 +811,9 @@ impl ConversationPane {
             CoreEvent::ViewChanged {
                 view: ViewKey::AliasGroups { .. },
             } => self.refresh_composer(cx),
+            // A DM's members, or my block list: suggestions, and whether the partner is blocked.
             CoreEvent::ViewChanged {
-                view: ViewKey::DirectMessages,
+                view: ViewKey::DirectMessages | ViewKey::Friends,
             } if self.mentions.dm_id.borrow().is_some() => self.refresh_composer(cx),
             _ => {}
         }
@@ -816,15 +826,33 @@ impl ConversationPane {
             return;
         };
         let availability = self.availability(cx);
+        let this = cx.entity().downgrade();
         cx.defer(move |cx| {
             window
                 .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.end_edit_if_blocked(&availability, window, cx)
+                    })
+                    .ok();
                     composer.update(cx, |composer, cx| {
                         composer.set_availability(availability, window, cx)
                     });
                 })
                 .ok();
         });
+    }
+
+    /// A block landing while a message is being edited in place closes the editor: nothing can
+    /// be sent to that DM any more.
+    fn end_edit_if_blocked(
+        &mut self,
+        availability: &Availability,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(availability, Availability::Blocked { .. }) && self.editing.is_some() {
+            self.finish_edit(window, cx);
+        }
     }
 
     /// Applies ops to the mirror. True if the reply quotes changed.

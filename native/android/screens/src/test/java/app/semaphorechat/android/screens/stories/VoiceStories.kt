@@ -33,6 +33,16 @@ import app.semaphorechat.android.screens.VoiceCallScreen
 import app.semaphorechat.android.screens.VoiceRoomItem
 import app.semaphorechat.android.screens.removeError
 import app.semaphorechat.android.screens.serverMuteError
+import app.semaphorechat.android.screens.CallDetailsEvent
+import app.semaphorechat.android.screens.CallDetailsModel
+import app.semaphorechat.android.screens.CallDetailsSheet
+import app.semaphorechat.android.screens.CallMediaDetails
+import app.semaphorechat.android.screens.CallMenuSheet
+import app.semaphorechat.android.screens.FailedJoinDetails
+import app.semaphorechat.android.screens.JoinFailureAlert
+import app.semaphorechat.android.screens.JoinFailureKind
+import app.semaphorechat.android.screens.JoinFailureNotice
+import java.time.ZoneId
 
 private val none: () -> Unit = {}
 
@@ -73,6 +83,31 @@ private val PEOPLE = listOf(
     PersonItem("u-2", "Sam Okafor"),
     PersonItem("u-3", "Noor Haddad"),
 )
+
+/** A fixed moment, shown in UTC, so the shots don't depend on the clock or the zone. */
+private const val AT = 1_765_532_096_000L
+
+private val DETAILS = CallDetailsModel(
+    call = call(people = CLEAN(4).map { if (it.self) it.copy(quality = CallQuality.Good) else it }),
+    status = CallStatus.Connected,
+    serverHost = "livekit.example.org",
+    media = CallMediaDetails(listOf("host", "srflx"), 38, 0.4f, 6, Triple(1280, 720, 30), "opus", 142, 96),
+    events = listOf(
+        CallDetailsEvent(AT, "joining channel"),
+        CallDetailsEvent(AT + 812, "connected"),
+        CallDetailsEvent(AT + 61_000, "join failed (ServerUnreachable): wss://lk/rtc refused"),
+        CallDetailsEvent(AT + 64_000, "connected"),
+    ),
+)
+
+/** The call under the details sheet, as it opens over it. */
+@Composable
+private fun Details(model: CallDetailsModel) {
+    Box(Modifier.fillMaxSize()) {
+        model.call?.let { Call(it) } ?: Column(Modifier.padding(Tokens.Space.Lg)) { Text("The community under the sheet") }
+        CallDetailsSheet(open = true, model = model, onCopy = none, onClose = none, zone = ZoneId.of("UTC"))
+    }
+}
 
 @Composable
 private fun Prejoin(model: PrejoinModel) {
@@ -275,5 +310,70 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-ended") {
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { CallEndedNotice(CallEndedModel("Lounge", whileReconnecting = false), none, none) }
+    },
+    // Call details (#1185): the overflow, the sheet in its states, and the failed-join alert.
+    Story("screen-voice-overflow") {
+        VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onMore = none)
+    },
+    Story("screen-voice-call-menu") {
+        Box(Modifier.fillMaxSize()) {
+            VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onMore = none)
+            CallMenuSheet(open = true, onCallDetails = none, onClose = none)
+        }
+    },
+    Story("screen-voice-details") { Details(DETAILS) },
+    Story("screen-voice-details-measuring") {
+        Details(DETAILS.copy(media = null, events = DETAILS.events.take(2), call = DETAILS.call?.copy(status = CallStatus.Connecting), status = CallStatus.Connecting))
+    },
+    Story("screen-voice-details-trouble") {
+        val trouble = call(people = CLEAN(3).map { if (it.self) it.copy(quality = CallQuality.Poor) else it }, status = CallStatus.Reconnecting, attempt = 3)
+            .copy(muted = true, deafened = true, serverMuted = true, error = "The connection dropped; rejoining.")
+        Details(
+            DETAILS.copy(
+                call = trouble,
+                status = CallStatus.Reconnecting,
+                media = CallMediaDetails(listOf("relay"), 412, 12.4f, 48, null, "opus", 18, 4),
+                lastFailure = FailedJoinDetails(JoinFailureKind.MediaUnreachable, 15_200, AT),
+            ),
+        )
+    },
+    Story("screen-voice-details-no-call") {
+        Details(
+            CallDetailsModel(
+                serverHost = "livekit.example.org",
+                lastFailure = FailedJoinDetails(JoinFailureKind.MediaUnreachable, 10_412, AT + 9_000),
+                events = listOf(
+                    CallDetailsEvent(AT, "joining channel"),
+                    CallDetailsEvent(AT + 9_000, "join failed (MediaUnreachable): could not reach wss://10.0.0.7:7880"),
+                ),
+            ),
+        )
+    },
+    Story("screen-voice-details-long-log") {
+        Details(DETAILS.copy(events = (0 until 40).map { CallDetailsEvent(AT + it * 61_000L, if (it % 2 == 0) "connected" else "joining channel") }))
+    },
+    Story("screen-voice-join-failed") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            JoinFailureAlert(JoinFailureNotice(JoinFailureKind.MediaUnreachable, "raw"), none, none, none)
+        }
+    },
+    Story("screen-voice-join-failed-not-allowed") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            JoinFailureAlert(JoinFailureNotice(JoinFailureKind.Permission, "raw"), none, none, none)
+        }
+    },
+    Story("screen-voice-join-failed-unclassified") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            JoinFailureAlert(JoinFailureNotice(null, "Couldn't start the call service."), none, none, none)
+        }
+    },
+    Story("screen-voice-prejoin-join-failed") {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(Tokens.Space.Lg)) { Text("The community under the sheet") }
+            Sheet(open = true, onClose = none, title = "Lounge") {
+                JoinFailureAlert(JoinFailureNotice(JoinFailureKind.ServerUnreachable, "raw"), none, none, none)
+                PrejoinContent(PrejoinModel("Lounge", PEOPLE, JoinMode.Full), onJoin = {})
+            }
+        }
     },
 )

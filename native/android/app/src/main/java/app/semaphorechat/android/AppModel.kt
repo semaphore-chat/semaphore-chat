@@ -232,6 +232,7 @@ class AppModel(
                 store.keepCommunityChannels { navigator.stack.value }
                 // Its roles settings while their pages are, a role's draft while its editor is.
                 store.keepCommunityRoles { navigator.stack.value }
+                store.keepChannelPages { navigator.stack.value }
             }
         }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.

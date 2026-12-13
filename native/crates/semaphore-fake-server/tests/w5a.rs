@@ -1423,7 +1423,7 @@ async fn a_kicked_member_leaves_the_list_and_a_role_change_shows_on_it() {
         .map(|r| r["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"Moderator"), "{names:?}");
-    // The owner meets the rank rule too (#679): it kicks as the community's admin.
+    // The owner kicks as the community's admin here (rank isn't in its way either: #722).
     server.act_as(&couch, None, &["role-community-admin-c-couch"]);
     let (status, body) = post(
         &client,

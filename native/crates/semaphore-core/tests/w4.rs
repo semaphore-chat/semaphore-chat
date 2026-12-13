@@ -2025,10 +2025,9 @@ async fn the_diagnostics_report_is_plain_text_without_tokens() {
     assert!(report.contains("Server: livekit"), "{report}");
     assert!(report.contains("RTT: 40 ms"), "{report}");
     assert!(report.contains("Candidates: relay"), "{report}");
-    assert!(
-        report.contains(&format!("joining channel {VOICE}")),
-        "{report}"
-    );
+    assert!(report.contains("joining channel\n"), "{report}");
+    // No room id: the report is pasted into issues.
+    assert!(!report.contains(VOICE), "{report}");
     assert!(!report.contains("token"), "{report}");
 }
 

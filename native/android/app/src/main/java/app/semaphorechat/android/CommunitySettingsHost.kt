@@ -115,6 +115,7 @@ fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
         CommunitySection.Overview -> OverviewHost(model.store.communityOverview(route.communityId), onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Invites -> InvitesHost(store, state, name, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Channels -> ChannelsHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
+        CommunitySection.PrivateChannels -> PrivateChannelsHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Roles -> RolesHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
     }
     InviteSheetHost(store, name)

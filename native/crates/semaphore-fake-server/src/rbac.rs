@@ -8,7 +8,8 @@
 //! - [`allows`]: the instance owner may do anything (`RbacGuard`); anyone else what the union of
 //!   their community roles holds.
 //! - Rank: a user's best (lowest) position; no role ranks below everyone. Moderation needs a strict
-//!   outrank, and the backend gives the instance owner no way past that (#679): neither does this.
+//!   outrank, but the instance owner moderates past it, themselves excepted (`assertMayModerate`,
+//!   #722): see [`may_moderate`].
 //! - Bans, timeouts, channel overrides and the moderation log live here too.
 //!
 //! Lock order: `accounts` before `rbac`; `rbac` is never held with `data`, `admin` or `calls`.
@@ -274,6 +275,18 @@ pub(crate) fn community_of_channel(inner: &Inner, channel_id: &str) -> Option<St
     // W5-A's view of the channels: the scenario's, created communities', and those made, moved
     // or deleted over the API. Takes `admin` and `accounts`: never call it holding `rbac`.
     crate::admin::channel_of(inner, channel_id).map(|(community, _)| community.id)
+}
+
+/// `ModerationService.assertMayModerate`: the instance owner may ban, kick and time out anyone but
+/// themselves; everyone else needs a role strictly outranking the target's (and not themselves).
+pub(crate) fn may_moderate(inner: &Inner, actor: &str, community_id: &str, target: &str) -> bool {
+    if is_owner(inner, actor) && target != actor {
+        return true;
+    }
+    community(inner, community_id, |state, _| {
+        state.outranks(actor, target)
+    })
+    .unwrap_or(false)
 }
 
 /// The instance owner, whom `RbacGuard` lets past every community check.

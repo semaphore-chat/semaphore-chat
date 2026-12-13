@@ -7,7 +7,9 @@
 
 package app.semaphorechat.android
 
+import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.os.Build
 import android.view.View
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.ChannelAccessTags
 import app.semaphorechat.android.screens.ChannelSettingsTags
 import app.semaphorechat.android.screens.ChannelText
 import app.semaphorechat.android.screens.CommunitySection
@@ -33,10 +36,12 @@ import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.PrivateMembersText
 import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.RoleSettingsTags
 import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.SettingsTags
+import app.semaphorechat.android.screens.WebhookText
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -63,6 +68,9 @@ import org.junit.runner.RunWith
  *   can use opens the settings).
  * - me again (#1187): Create channel from the home's "+" opens the new channel; Settings >
  *   Channels renames it and sets its slowmode, moves it up and deletes it.
+ * - me again (#1187, part 2): a private channel's Members adds pri and removes her; its
+ *   Webhooks makes one, whose URL asks before Back drops it and copies as sensitive, and
+ *   deletes it.
  * - me again (#1188): Settings > Roles creates a role with a permission, moves it, renames it and
  *   deletes it from its editor.
  */
@@ -289,6 +297,77 @@ class DeviceCommunitySettingsTest {
         gone(hasTestTag(RoleSettingsTags.EDIT_NAME))
         waitFor(hasTestTag(RoleSettingsTags.CREATE))
         gone(hasText("device-renamed-role") and hasClickAction())
+        closeAndAwaitDetach(owner)
+    }
+
+    @Test
+    fun anOwnerManagesAPrivateChannelsMembersAndItsWebhooks() {
+        val server = argument("server")
+        val pri = argument("author")
+        val owner = signedInAs(server, "me")
+        // A private text channel, from the home's "+".
+        tap(hasTestTag(LoungeTags.CREATE_CHANNEL))
+        type(ChannelSettingsTags.CREATE_NAME, "device-private")
+        tap(hasTestTag(ChannelSettingsTags.CREATE_PRIVATE))
+        tap(hasTestTag(ChannelSettingsTags.CREATE_SUBMIT))
+        gone(hasTestTag(ChannelSettingsTags.CREATE_SHEET))
+        waitFor(hasText("device-private", substring = true))
+        back(owner)
+        waitFor(menu)
+
+        // Settings > Private channels > its Members: add pri, then remove her (asked first).
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.PrivateChannels)))
+        tap(hasText("device-private") and hasClickAction())
+        type(ChannelAccessTags.SEARCH, "pri")
+        tap(hasTestTag(ChannelAccessTags.add(pri)))
+        waitFor(hasTestTag(ChannelAccessTags.member(pri)))
+        tap(hasTestTag(ChannelAccessTags.remove(pri)))
+        tap(hasText(PrivateMembersText.REMOVE) and hasClickAction())
+        gone(hasTestTag(ChannelAccessTags.member(pri)))
+        back(owner)
+        back(owner)
+
+        // Settings > Channels > its row > Webhooks: make one; its URL is shown once.
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+        val row = hasText("device-private") and hasClickAction()
+        tap(row)
+        tap(hasTestTag(ChannelSettingsTags.WEBHOOKS))
+        type(ChannelAccessTags.WEBHOOK_NAME, "device-hook")
+        tap(hasTestTag(ChannelAccessTags.WEBHOOK_CREATE))
+        waitFor(hasTestTag(ChannelAccessTags.SECRET))
+        // Back with it never copied: asked first; Cancel keeps it.
+        back(owner)
+        waitFor(hasText(WebhookText.CLOSE_BODY))
+        tap(hasText("Cancel") and hasClickAction())
+        gone(hasText(WebhookText.CLOSE_BODY))
+        tap(hasTestTag(ChannelAccessTags.SECRET_COPY))
+        var clip = ""
+        var sensitive = false
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+            owner.onActivity { activity ->
+                val clipboard = activity.getSystemService(ClipboardManager::class.java)
+                clip = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                sensitive = clipboard?.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+            }
+            "/api/webhooks/" in clip
+        }
+        assertTrue("an absolute URL: $clip", clip.startsWith("http"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assertTrue("copied as sensitive", sensitive)
+        // Copied: Done closes it without asking.
+        tap(hasTestTag(ChannelAccessTags.SECRET_DONE))
+        gone(hasTestTag(ChannelAccessTags.SECRET))
+        tap(hasContentDescription(WebhookText.deleteLabel("device-hook")))
+        tap(hasText(WebhookText.DELETE) and hasClickAction())
+        gone(hasContentDescription(WebhookText.deleteLabel("device-hook")))
+
+        // Tidy up: the channel goes.
+        back(owner)
+        tap(row)
+        tap(hasTestTag(ChannelSettingsTags.DELETE))
+        tap(hasText(ChannelText.DELETE) and hasClickAction() and !hasTestTag(ChannelSettingsTags.DELETE))
+        gone(row)
         closeAndAwaitDetach(owner)
     }
 

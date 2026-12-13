@@ -1600,7 +1600,7 @@ drag events belong to the conversation (ChatPane's `dropZone`).
 |`onPasteFiles`|function|none|Files pasted into the field.|
 |`dropTarget`|`active`, `label`|none|Files are dragged over the conversation: the drop look.|
 |`banner`|`kind` (`reply`, `editing`), `title`, `detail`, `cancelLabel`, `onCancel`|none|The reply or editing strip.|
-|`notice`|`text`, `icon`|none|Replaces the field.|
+|`notice`|`text`, `icon`, `action` (`label`, `onClick`, `busy`)|none|Replaces the field. `action` is a way out, a small soft Button at the end of the notice (Unblock in a 1:1 DM with someone the reader blocked); `busy` shows its spinner.|
 |`attachments`|kit pieces|none|The tray of queued files.|
 |`popup`|`listId`, `activeId`|none|A suggestion list is open: the field is its combobox input.|
 |`suggestions`|a SuggestionList|none|The open list, drawn over the conversation just above the composer, across its width. Not under a `notice`.|

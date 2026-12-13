@@ -9,6 +9,9 @@
  * it (Join call), its ring, your own call coming back, a join moving you from another call, and the header's call
  * buttons while it joins. In the call (C4 V3d): the call inline at the top (split, full on a phone), full size,
  * hidden ("Show the call" in the header), a group's absent members ringing or declined, a focused share, light.
+ * Blocked (#1259): a 1:1 with someone you blocked (the composer's notice with Unblock, the call buttons off), Unblock
+ * under way, and a send the server refused because they blocked you (the failed row says only that it was not
+ * delivered).
  */
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import type { Room } from 'livekit-client';
@@ -31,6 +34,9 @@ import { KitFrameStage } from '../fixtures/kitStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
 import { loungeInboxHandlers } from '../fixtures/loungeInbox';
+import { useInjectOptimisticMessages } from '../fixtures/edge/chat';
+import { describeSendFailure, SendFailedError } from '../../utils/sendAck';
+import { ErrorCode } from '@semaphore-chat/shared';
 
 const route = LOUNGE_ROUTES.find((candidate) => candidate.path === DM_CONVERSATION_PATH)!;
 
@@ -138,6 +144,8 @@ const dmHandlers: HttpHandler[] = [
     const person = PEOPLE[String(params.id)];
     return person ? HttpResponse.json({ id: params.id, avatarUrl: null, ...person }) : HttpResponse.json({}, { status: 404 });
   }),
+  // Nobody is blocked unless a story says so.
+  http.get('/api/users/blocked/:userId', () => HttpResponse.json({ blocked: false })),
   http.get('/api/file/:id/thumbnail', () => new HttpResponse(PICTURE_SVG, { headers: { 'Content-Type': 'image/svg+xml' } })),
 ];
 
@@ -156,6 +164,8 @@ interface CallStory {
   ringing?: { declined?: string[] };
   /** A button of the inline call to press once it shows (its size: "Hide the call", "Make the call full size"). */
   press?: string;
+  /** Something else the story mounts inside the frame (a driver that injects rows). */
+  extra?: ReactNode;
 }
 
 /** The server's DM voice presence, which `useCallPeople` reads while you are not in the call. */
@@ -203,13 +213,15 @@ function Ring({ dmGroupId, declined = [] }: { dmGroupId: string; declined?: stri
   return <></>;
 }
 
-/** Presses a button (by its accessible name) once it shows: a size the inline call starts at only on a press. */
+/** Presses a button (by its aria-label or its text) once it shows: a size the inline call starts at only on a press. */
 function Press({ label }: { label: string }): JSX.Element {
   useEffect(() => {
     let frames = 0;
     let handle = 0;
     const look = () => {
-      const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      const button =
+        document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
+        Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === label);
       if (button) {
         button.click();
         return;
@@ -254,6 +266,7 @@ function FrameOnly({ mode, dmGroupId, call }: { mode: ModeName; dmGroupId: strin
           {call.recovering && <Recovering dmGroupId={dmGroupId} />}
           {call.ringing && <Ring dmGroupId={dmGroupId} {...(call.ringing.declined ? { declined: call.ringing.declined } : {})} />}
           {call.press !== undefined && <Press label={call.press} />}
+          {call.extra}
           <div ref={root} style={{ display: 'contents' }}>
             <LoungeFrame choice={{ kind: 'lounge', route, params: { dmGroupId } }} rootRef={root} />
           </div>
@@ -399,3 +412,44 @@ export const InCallGroupAbsent = story('dm-squad', 'dark', [], {
   room: createMediaRoom(persona('me'), [persona('u-dropbear')]),
   voiceState: dmVoiceState('dm-squad', 'dropbear, pri'),
 });
+
+// --- blocked (#1259) -----------------------------------------------------------------------------------------------
+
+/** You blocked gracie: the block read says so; Unblock answers once the button was pressed (or never, `hold`). */
+const blockedHandlers = ({ hold = false }: { hold?: boolean } = {}): HttpHandler[] => {
+  let blocked = true;
+  return [
+    http.get('/api/users/blocked/:userId', () => HttpResponse.json({ blocked })),
+    http.delete('/api/users/block/:userId', async () => {
+      if (hold) await delay('infinite');
+      blocked = false;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ];
+};
+
+/** A 1:1 with someone you blocked: the composer gives way to the notice with Unblock, and the call buttons are off. */
+export const Blocked = story('dm-gracie', 'dark', blockedHandlers());
+
+/** The same, light. */
+export const BlockedLight = story('dm-gracie', 'light', blockedHandlers());
+
+/** Unblock pressed, the server not answered yet: the button is busy. */
+export const BlockedUnblocking = story('dm-gracie', 'dark', blockedHandlers({ hold: true }), {
+  press: 'Unblock',
+});
+
+function TheyBlockedMeDriver(): JSX.Element {
+  useInjectOptimisticMessages({ dmId: 'dm-gracie' }, [
+    {
+      text: 'see you friday?',
+      status: 'failed',
+      sendError: describeSendFailure(new SendFailedError(ErrorCode.DM_BLOCKED, 'You cannot message this user')),
+    },
+  ]);
+  return <></>;
+}
+
+/** gracie blocked you: nothing says so, the composer stays, and a refused send reads "Your message could not be
+ *  delivered." with Retry and Delete. */
+export const TheyBlockedMe = story('dm-gracie', 'dark', [], { extra: <TheyBlockedMeDriver /> });

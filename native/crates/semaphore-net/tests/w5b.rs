@@ -140,7 +140,7 @@ async fn give_me_a_role(server: &FakeServer, me: &Client, actions: &[&str]) -> S
 }
 
 #[tokio::test]
-async fn the_owner_passes_every_gate_but_not_the_moderation_rank_rule() {
+async fn the_owner_passes_every_gate_and_the_moderation_rank_rule() {
     let server = server().await;
     let me = signed_in(&server, "me").await;
     let couch = id("c-couch");
@@ -150,7 +150,7 @@ async fn the_owner_passes_every_gate_but_not_the_moderation_rank_rule() {
     .await;
     let caps = me.core.community_permissions(couch.clone()).caps;
     assert!(caps.ban && caps.update_role && caps.manage_webhooks && caps.create_invite);
-    // `me` is only a Member there, and the server lets no owner past the rank rule (#679).
+    // `me` is only a Member there, but the instance owner moderates past rank (#722).
     until("the target", || {
         me.core
             .moderation_target(couch.clone(), id("u-priya"))
@@ -159,9 +159,9 @@ async fn the_owner_passes_every_gate_but_not_the_moderation_rank_rule() {
     })
     .await;
     let priya = me.core.moderation_target(couch.clone(), id("u-priya"));
-    assert_eq!(priya.not_allowed, Some(NotAllowed::Rank));
-    assert!(!priya.can_ban);
-    let refused = me
+    assert_eq!(priya.not_allowed, None);
+    assert!(priya.can_ban);
+    let banned = me
         .core
         .ban_member(
             couch.clone(),
@@ -172,7 +172,7 @@ async fn the_owner_passes_every_gate_but_not_the_moderation_rank_rule() {
             },
         )
         .await;
-    assert!(refused.is_err(), "the server agrees");
+    assert!(banned.is_ok(), "the server agrees: {banned:?}");
 
     // The roles, highest first, as the owner may manage them all.
     until("roles", || {

@@ -103,6 +103,22 @@ const STATES: { label: string; props: Shown }[] = [
   { label: 'Notice: no permission', props: { notice: { text: "You can't send messages in #announcements", icon: 'Lock' } } },
   { label: 'Notice: timed out', props: { notice: { text: "You're timed out for 4 more minutes", icon: 'Shield' } } },
   { label: 'Notice: read only', props: { notice: { text: 'This channel is read only', icon: 'Eye' } } },
+  {
+    label: 'Notice with an action (a DM with someone you blocked)',
+    props: {
+      notice: { text: "You can't send messages to a user you blocked.", icon: 'Lock', action: { label: 'Unblock', onClick: noop } },
+    },
+  },
+  {
+    label: 'Notice with an action, busy (unblocking)',
+    props: {
+      notice: {
+        text: "You can't send messages to a user you blocked.",
+        icon: 'Lock',
+        action: { label: 'Unblock', onClick: noop, busy: true },
+      },
+    },
+  },
 ];
 
 const Body = () => (
@@ -119,7 +135,7 @@ const Body = () => (
 
 /**
  * Empty, typing, the three caps, reply and editing banners, save mode, inline, attachments, sending, attach
- * unavailable, and the three notices.
+ * unavailable, the three notices, and a notice with an action (resting and busy).
  */
 export const States = () => (
   <OnPalette palette={PALETTES[0]}>

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.CallDetailsText
 import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.MUTE_FOR_ME
 import app.semaphorechat.android.screens.REMOVE_FROM_CALL
@@ -321,6 +322,66 @@ class DeviceVoiceTest {
         } finally {
             leaveAndClose(again)
             volumes.edit().clear().commit()
+        }
+    }
+
+    /**
+     * Call details in a real call (#1185): the call view's overflow opens Call options, then the
+     * sheet; the engine's WebRTC stats reach core (candidate types and a round trip, read from the
+     * room's peer connections), and Copy report puts core's report on the clipboard without a
+     * token in it.
+     */
+    @Test
+    fun callDetailsShowTheEnginesNumbersAndCopyTheReport() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+        val scenario = joinSquadUp(server)
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            compose.onNode(hasContentDescription(CallDetailsText.MORE)).whenStill(compose).performClick()
+            val item = hasText(CallDetailsText.TITLE) and hasClickAction()
+            DeviceUi.waitUntilAtLeastOneExists(compose, item, DeviceSignIn.timeoutMs)
+            compose.onNode(item).whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(CallDetailsText.COPY), DeviceSignIn.timeoutMs)
+
+            // The sheet refreshes every second: the engine's numbers come from the room's stats.
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                val media = core.voiceDiagnostics().media
+                media != null && media.candidateTypes.isNotEmpty() && media.rttMs != null
+            }
+            val media = checkNotNull(core.voiceDiagnostics().media)
+            Log.i(TAG, "call details: $media")
+            assertTrue(
+                "only candidate types, never an address: ${media.candidateTypes}",
+                media.candidateTypes.all { it in setOf("host", "srflx", "prflx", "relay") },
+            )
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Round trip"), DeviceSignIn.timeoutMs)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(media.candidateTypes.first(), substring = true), DeviceSignIn.timeoutMs)
+
+            compose.onNode(hasText(CallDetailsText.COPY) and hasClickAction()).whenStill(compose).performClick()
+            var copied = ""
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    copied = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                }
+                copied.startsWith("Semaphore voice diagnostics")
+            }
+            Log.i(TAG, "copied report:\n$copied")
+            assertTrue(copied, copied.contains("Status: Connected"))
+            assertTrue(copied, copied.contains("Candidates: "))
+            assertTrue(copied, copied.contains("RTT: "))
+            for (secret in listOf("eyJ", "access_token", "Bearer", "token=")) {
+                assertFalse("$secret in the report: $copied", copied.contains(secret))
+            }
+            // Back closes the sheet, not the call.
+            shell("input keyevent 4")
+            DeviceUi.waitUntilDoesNotExist(compose, hasText(CallDetailsText.COPY), DeviceSignIn.timeoutMs)
+            assertEquals(VoiceStatus.CONNECTED, core.voice().status)
+        } finally {
+            if (DeviceUi.exists(compose, hasText(CallDetailsText.COPY))) shell("input keyevent 4")
+            leaveAndClose(scenario)
         }
     }
 
