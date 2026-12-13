@@ -701,6 +701,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
             is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             is Route.RoleSettings -> RoleSettingsHost(model, route)
+            is Route.RoleMembers -> RoleMembersHost(model, route)
+            is Route.MemberRoles -> MemberRolesHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {

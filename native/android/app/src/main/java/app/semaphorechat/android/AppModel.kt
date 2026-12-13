@@ -232,6 +232,8 @@ class AppModel(
                 store.keepCommunityChannels { navigator.stack.value }
                 // Its roles settings while their pages are, a role's draft while its editor is.
                 store.keepCommunityRoles { navigator.stack.value }
+                // Role assignment while a Manage roles or a role's Members page is.
+                store.keepRoleAssign { navigator.stack.value }
                 store.keepChannelPages { navigator.stack.value }
                 // Settings > Moderation lives while its page is on the stack.
                 store.keepModerationSettings { navigator.stack.value }

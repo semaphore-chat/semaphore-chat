@@ -22,7 +22,12 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.semantics.SemanticsProperties.ToggleableState as Toggle
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
@@ -36,6 +41,9 @@ import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
 import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.MembersText
+import app.semaphorechat.android.screens.ModerationText
+import app.semaphorechat.android.screens.RoleAssignTags
 import app.semaphorechat.android.screens.PrivateMembersText
 import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.RoleSettingsTags
@@ -73,6 +81,8 @@ import org.junit.runner.RunWith
  *   deletes it.
  * - me again (#1188): Settings > Roles creates a role with a permission, moves it, renames it and
  *   deletes it from its editor.
+ * - me again (#1188, part B): a new role's Members adds pri and removes her; then pri's Manage
+ *   roles, from her long press in the members sheet, gives her the role and takes it away.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -243,6 +253,91 @@ class DeviceCommunitySettingsTest {
         tap(hasText(ChannelText.DELETE) and hasClickAction() and !hasTestTag(ChannelSettingsTags.DELETE))
         gone(renamed)
         closeAndAwaitDetach(owner)
+    }
+
+    /** The home's members sheet, tried again if a tap lands while the restored route settles (DeviceModerationTest's). */
+    private fun openMembers() {
+        val list = hasTestTag(MembersText.LIST_TAG)
+        val open = hasClickAction() and (hasText(" online", substring = true) or hasText(MembersText.OPEN))
+        repeat(3) { attempt ->
+            if (compose.onAllNodes(list, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) return
+            tap(open)
+            try {
+                DeviceUi.waitUntil(compose, 10_000) { compose.onAllNodes(list, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                return
+            } catch (e: AssertionError) {
+                if (attempt == 2) throw e
+            }
+        }
+    }
+
+    @Test
+    fun anOwnerGivesARoleFromItsMembersAndFromAMembersManageRoles() {
+        val server = argument("server")
+        val pri = argument("author")
+        val owner = signedInAs(server, "me")
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+
+        // A role to give: a name and one permission.
+        tap(hasTestTag(RoleSettingsTags.CREATE))
+        type(RoleSettingsTags.EDIT_NAME, "device-assign")
+        val pin = hasTestTag(RoleSettingsTags.action("PIN_MESSAGE"))
+        waitFor(pin)
+        compose.onNode(pin).performScrollTo()
+        compose.onNode(pin).whenStill(compose).performClick()
+        tap(hasTestTag(SettingsTags.SAVE))
+        gone(hasTestTag(RoleSettingsTags.EDIT_NAME))
+        val made = hasText("device-assign") and hasClickAction()
+
+        // Its row > Members: add pri, she shows as holding it; remove her, she's back among the rest.
+        tap(made)
+        tap(hasTestTag(RoleSettingsTags.MEMBERS))
+        type(RoleAssignTags.SEARCH, "pri")
+        tap(hasTestTag(RoleAssignTags.add(pri)))
+        waitFor(hasTestTag(RoleAssignTags.holder(pri)))
+        gone(hasTestTag(RoleAssignTags.add(pri)))
+        tap(hasTestTag(RoleAssignTags.remove(pri)))
+        gone(hasTestTag(RoleAssignTags.holder(pri)))
+        waitFor(hasTestTag(RoleAssignTags.add(pri)))
+        back(owner)
+        waitFor(hasTestTag(RoleSettingsTags.CREATE))
+        back(owner)
+        back(owner)
+        waitFor(menu)
+
+        // pri's long press in the members sheet > Manage roles: tick the role, then untick it.
+        openMembers()
+        val list = hasTestTag(MembersText.LIST_TAG)
+        compose.onNode(list, useUnmergedTree = true).performScrollToNode(hasText("pri"))
+        val priRow = hasText("pri") and hasClickAction()
+        waitFor(priRow)
+        compose.onNode(priRow).whenStill(compose).performTouchInput { longClick() }
+        tap(hasTestTag(ModerationText.MANAGE_ROLES_TAG) and hasClickAction())
+        val box = hasText("device-assign") and hasClickAction()
+        waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off))
+        compose.onNode(box).performScrollTo()
+        tap(box)
+        waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.On) and isEnabledNode())
+        tap(box)
+        waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off) and isEnabledNode())
+        back(owner)
+
+        // Tidy: the role goes, so the other tests' role counts hold.
+        waitFor(menu)
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+        tap(made)
+        tap(hasTestTag(RoleSettingsTags.DELETE))
+        tap(hasText(RoleText.DELETE) and hasClickAction() and !hasTestTag(RoleSettingsTags.DELETE))
+        gone(made)
+        closeAndAwaitDetach(owner)
+    }
+
+    private fun isEnabledNode() = SemanticsMatcher("is enabled") {
+        !it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
     }
 
     /** The open roles row sheet's "Position 3 of 7", as (3, 7). */

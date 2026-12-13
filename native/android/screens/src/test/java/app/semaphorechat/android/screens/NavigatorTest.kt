@@ -280,6 +280,62 @@ class NavigatorTest {
     }
 
     @Test
+    fun aRolesMembersSitsOverItsOpenerAndClosesWithRolesOrItsRole() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Roles)
+        navigator.openRoleSettings("c1", "mods")
+        navigator.openRoleMembers("c1", "mods")
+        navigator.openRoleMembers("c1", "mods")
+        assertEquals(Route.RoleMembers("c1", "mods"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(5, navigator.stack.value.size)
+        // Another role's changes nothing; its own role gone, Back's place is the editor.
+        navigator.closeRoleMembers("c1", "crew")
+        assertEquals(Route.RoleMembers("c1", "mods"), navigator.top)
+        navigator.closeRoleMembers("c1", "mods")
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        // Another section closing leaves it; Roles closing takes it.
+        navigator.openRoleMembers("c1", "mods")
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(Route.RoleMembers("c1", "mods"), navigator.top)
+        navigator.closeCommunitySettings("c1", CommunitySection.Roles)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        navigator.reset(Route.RoleMembers("c1", "x"))
+        navigator.closeRoleMembers("c1", "x")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
+    fun aMembersManageRolesClosesForThemForEveryoneOrWithTheSettings() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openMemberRoles("c1", "ada")
+        assertEquals(Route.MemberRoles("c1", "ada"), navigator.top)
+        assertEquals("c1", navigator.community)
+        // Someone else leaving changes nothing; they leaving closes it.
+        navigator.closeMemberRoles("c1", "bo")
+        assertEquals(Route.MemberRoles("c1", "ada"), navigator.top)
+        navigator.closeMemberRoles("c1", "ada")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        // The right gone: every member's goes; another community's stays.
+        navigator.openMemberRoles("c2", "cy")
+        navigator.openMemberRoles("c1", "ada")
+        navigator.openMemberRoles("c1", "bo")
+        navigator.closeMemberRoles("c1")
+        assertEquals(listOf(Route.Community("c1"), Route.MemberRoles("c2", "cy")), navigator.stack.value)
+        // A section closing leaves it; all the community's settings closing takes it.
+        navigator.openCommunitySettings("c1")
+        navigator.openMemberRoles("c1", "ada")
+        navigator.closeCommunitySettings("c1", CommunitySection.Roles)
+        assertEquals(Route.MemberRoles("c1", "ada"), navigator.top)
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1"), Route.MemberRoles("c2", "cy")), navigator.stack.value)
+        navigator.reset(Route.MemberRoles("c1", "x"))
+        navigator.closeMemberRoles("c1", "x")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
     fun aChannelsMembersAndWebhooksCloseWithTheirOwnSection() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.openCommunitySettings("c1")

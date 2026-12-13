@@ -42,6 +42,8 @@ data class CommunityRights(
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
+    /** UPDATE_MEMBER: a member's Manage roles and a role's Members add and remove (#1188). */
+    val assignRoles: Boolean = false,
     /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
     val viewBans: Boolean = false,
     /** VIEW_MODERATION_LOGS: Settings > Moderation's Log. */
