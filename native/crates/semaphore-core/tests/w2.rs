@@ -1712,3 +1712,105 @@ async fn a_friend_event_reads_nothing_while_no_list_was_read() {
     assert_eq!(rig.backend.w2.count("requests"), 0);
     assert_eq!(rig.backend.w2.count("blocked"), 0);
 }
+
+// --- A blocked one-to-one DM (#1259) ---
+
+#[tokio::test]
+async fn a_dm_partner_i_blocked_is_named_and_a_group_never_is() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(ALICE, "alice")]));
+    // The first read asks for the block list too, so the DM screen needs no Friends visit.
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("blocked"), 1);
+    let partner = rig.core.dm_blocked_partner(DM_ALICE.into()).unwrap();
+    assert_eq!(partner.id, ALICE);
+    // ALICE is in the group too, but a block doesn't stop a group DM.
+    assert_eq!(rig.core.dm_blocked_partner(GROUP.into()), None);
+    assert_eq!(rig.core.dm_blocked_partner("unknown".into()), None);
+}
+
+#[tokio::test]
+async fn a_dm_partner_not_blocked_is_none() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(DAVE, "dave")]));
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+}
+
+#[tokio::test]
+async fn blocking_and_unblocking_here_name_and_clear_the_dm_partner() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+
+    rig.backend.w2.answer("block", json!({ "success": true }));
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(ALICE, "alice")]));
+    rig.events.take();
+    rig.core.block_user(ALICE.into()).await.unwrap();
+    rig.core.run_until_idle().await;
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(
+        rig.core
+            .dm_blocked_partner(DM_ALICE.into())
+            .map(|user| user.id),
+        Some(ALICE.to_owned())
+    );
+
+    rig.backend.w2.answer("unblock", json!({ "success": true }));
+    rig.backend.w2.answer("blocked", json!([]));
+    rig.core.unblock_user(ALICE.into()).await.unwrap();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+}
+
+#[tokio::test]
+async fn a_block_on_another_device_reads_the_block_list_again() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+    let reads = rig.backend.w2.count("blocked");
+
+    // Blocked on the phone: only this user's sessions hear it.
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(ALICE, "alice")]));
+    rig.events.take();
+    rig.core.ingest(event(
+        "userBlocksChanged",
+        json!({ "blockedUserId": ALICE, "blocked": true }),
+    ));
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("blocked"), reads + 1);
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(
+        rig.core
+            .dm_blocked_partner(DM_ALICE.into())
+            .map(|user| user.id),
+        Some(ALICE.to_owned())
+    );
+
+    // And unblocked there.
+    rig.backend.w2.answer("blocked", json!([]));
+    rig.core.ingest(event(
+        "userBlocksChanged",
+        json!({ "blockedUserId": ALICE, "blocked": false }),
+    ));
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+}

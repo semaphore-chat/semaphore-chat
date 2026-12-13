@@ -77,7 +77,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
 | Messaging | GIF picker (the emoji panel's GIFs tab) | done | `kit/kit/chat/GifPicker.kt`, `app/GifStore.kt` | #1060 |
 | Messaging | Edit message | done | `app/Composer.kt:740` | |
-| Messaging | Delete message | done (no moderator reason: see moderation) | `app/ConversationStore.kt:695` | #1190 |
+| Messaging | Delete message | done (a moderator's removal asks for a reason, #1190) | `app/ConversationStore.kt` | |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
 | Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
@@ -198,9 +198,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Mention groups | missing | — | #1189 |
 | Community admin | Custom emoji management | missing | — | #1189 |
 | Community admin | Soundboard management | missing | — | #1189 |
-| Moderation | Kick, ban, timeout from a member | missing | — | #1190 |
+| Moderation | Kick, ban, timeout from a member | done: a Moderation group on the member's profile and a long press on their row in the members sheet; Kick, Timeout (presets) or Remove timeout, Ban (permanent or a preset length), each with an optional reason; an action their rank stops shows disabled with why | `screens/ModerationSheets.kt`, `app/ModerationStore.kt`, `app/ModerationHosts.kt` | #1190 |
 | Moderation | Ban list, timeout list, moderation log | missing | — | #1190 |
-| Moderation | Reason when removing someone else's message | missing | `screens/MessageActionSheets.kt:185` | #1190 |
+| Moderation | Reason when removing someone else's message | done: the delete question asks for one when it is a moderator's removal | `screens/MessageActionSheets.kt` | #1190 |
 | Moderation | Permission-gated actions | partial: messages only (`MessageRights`) | `screens/MessageActions.kt:40` | #1186–#1190 |
 
 ### Instance admin

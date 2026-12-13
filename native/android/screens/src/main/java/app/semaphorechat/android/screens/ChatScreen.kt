@@ -272,6 +272,8 @@ class ChatActions(
     val onCopyLink: ((ChatMessage) -> Unit)? = null,
     /** Deletes a message, once the sheet's question was answered. */
     val onDelete: (String) -> Unit = {},
+    /** A moderator's removal of someone else's message, with the reason typed (null: none). */
+    val onRemove: (String, String?) -> Unit = { id, _ -> onDelete(id) },
     val onPin: (String) -> Unit = {},
     val onUnpin: (String) -> Unit = {},
     /** Who reacted: the message id, and the reaction whose group comes first (null: the message's order). */

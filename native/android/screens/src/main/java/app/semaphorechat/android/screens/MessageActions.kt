@@ -25,6 +25,8 @@ data class MessageActionsModel(
     /** A sent message has a link to copy ("Copy message link"). */
     val canCopyLink: Boolean = false,
     val canDelete: Boolean,
+    /** Delete is a moderator's removal of someone else's message: it asks for a reason (#1190). */
+    val removal: Boolean = false,
     val pin: PinAction?,
     val seeReactions: Boolean,
 ) {
@@ -57,6 +59,7 @@ fun messageActions(
         canCopy = message.state != MessageState.Pending && message.copyText.isNotEmpty(),
         canCopyLink = sent,
         canDelete = sent && (message.mine || (!rights.inDm && rights.removeAny)),
+        removal = sent && !message.mine && !rights.inDm && rights.removeAny,
         pin = when {
             !sent || rights.inDm -> null
             message.pinned -> PinAction.Unpin.takeIf { rights.unpin }
@@ -127,6 +130,7 @@ object MessageActionText {
     fun confirmReplies(count: Int) =
         "This message has $count thread ${if (count == 1) "reply" else "replies"}. Deleting it will also delete all replies."
     const val CONFIRM_DELETE = "Delete"
+    const val REMOVAL_LINE = "Moderators can still see it, with the reason."
     const val CANCEL = "Cancel"
     const val REACTIONS_TITLE = "Reactions"
     fun more(count: Int) = "and $count more"

@@ -236,6 +236,40 @@ impl Core {
         })
     }
 
+    /// The other member of a one-to-one DM, if this user blocked them: the composer shows a notice
+    /// with Unblock in its place (#1259). `None` for a group (a block doesn't stop a group DM),
+    /// before the DM list or the block list has loaded, or when they aren't blocked.
+    ///
+    /// It never says whether the other member blocked this user: the server doesn't announce
+    /// that, and a send to them fails as undelivered, as on Discord. The block list is the
+    /// friends query's (`FRIENDS`), read here if nothing has read it yet; `ViewKey::Friends` and
+    /// `ViewKey::DirectMessages` say when to read again (a block or unblock on another device
+    /// arrives as `userBlocksChanged`).
+    pub fn dm_blocked_partner(&self, dm_id: String) -> Option<UserView> {
+        self.write(|state, _| {
+            state.ensure_dms();
+            let friends = keys::op(keys::FRIENDS);
+            state.ensure_query(friends.clone());
+            let group = state
+                .cache
+                .dm_groups(&keys::op(keys::DMS))?
+                .iter()
+                .find(|group| group.id == dm_id)?;
+            if group.is_group {
+                return None;
+            }
+            let me = state.me_id();
+            let partner = group.members.iter().find(|member| member.user_id != me)?;
+            let blocked = state
+                .cache
+                .friends(&friends)?
+                .blocked
+                .iter()
+                .any(|user| user.id == partner.user_id);
+            blocked.then(|| member_view(partner))
+        })
+    }
+
     /// Completions for what's typed after `@` in a DM or group DM: its members whose display name
     /// or username contains the query, as the web's `useDmMentionList` filters them. Each is
     /// inserted as `@username`. Empty until the list has the group; `ViewKey::DirectMessages` says

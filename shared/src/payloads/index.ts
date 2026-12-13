@@ -36,6 +36,7 @@ export {
   type MemberAddedToCommunityPayload,
   type MemberLeftCommunityPayload,
   type FriendshipPayload,
+  type UserBlocksChangedPayload,
   type DmGroupCreatedPayload,
   type DmGroupMemberAddedPayload,
   type DmGroupMemberLeftPayload,

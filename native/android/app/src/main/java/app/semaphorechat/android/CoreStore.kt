@@ -178,6 +178,9 @@ class CoreStore(
     /** Friends, requests and blocked people: read once [watchFriends] was called (#1174). */
     val friends = FriendsStore(CoreFriends(core), scope)
 
+    /** Moderating members (#1190): what may be done to each shown, the long-press sheet and the dialog. */
+    val moderation = ModerationStore(CoreModeration(core), scope)
+
     /**
      * The settings sections (notifications, sessions, profile), each read only while it is shown:
      * [openSettings] and [closeSettings] say which.
@@ -549,6 +552,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
+        moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)

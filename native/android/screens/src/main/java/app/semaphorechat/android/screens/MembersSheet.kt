@@ -47,7 +47,15 @@ private const val SKELETON_ROWS = 8
  * profile ([onOpen], with their id).
  */
 @Composable
-fun MembersSheet(open: Boolean, model: MembersModel, onRetry: () -> Unit, onClose: () -> Unit, onOpen: (String) -> Unit = {}) {
+fun MembersSheet(
+    open: Boolean,
+    model: MembersModel,
+    onRetry: () -> Unit,
+    onClose: () -> Unit,
+    onOpen: (String) -> Unit = {},
+    /** A long press on a row: the member's actions (moderation, #1190); null: rows have none. */
+    onLongPress: ((MemberItem) -> Unit)? = null,
+) {
     Sheet(open = open, onClose = onClose, title = MembersText.TITLE) {
         val ready = (model.members as? Load.Ready)?.value
         onlineCount(model)?.let { Text(MembersText.around(it), variant = TextVariant.Meta, tone = TextTone.Secondary) }
@@ -67,14 +75,14 @@ fun MembersSheet(open: Boolean, model: MembersModel, onRetry: () -> Unit, onClos
             is Load.Ready -> if (members.value.isEmpty()) {
                 Text(MembersText.EMPTY, tone = TextTone.Secondary, modifier = Modifier.padding(Tokens.Space.Sm))
             } else {
-                MemberList(groupMembers(members.value), onOpen)
+                MemberList(groupMembers(members.value), onOpen, onLongPress)
             }
         }
     }
 }
 
 @Composable
-private fun MemberList(groups: List<MemberGroup>, onOpen: (String) -> Unit) {
+private fun MemberList(groups: List<MemberGroup>, onOpen: (String) -> Unit, onLongPress: ((MemberItem) -> Unit)?) {
     LazyColumn(
         Modifier.fillMaxWidth().testTag(MembersText.LIST_TAG),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
@@ -91,13 +99,15 @@ private fun MemberList(groups: List<MemberGroup>, onOpen: (String) -> Unit) {
                     Text(MembersText.groupTitle(group), variant = TextVariant.Section, tone = TextTone.Secondary)
                 }
             }
-            items(group.members, key = { it.id }) { member -> MemberRow(member) { onOpen(member.id) } }
+            items(group.members, key = { it.id }) { member ->
+                MemberRow(member, onLongPress?.let { press -> { press(member) } }) { onOpen(member.id) }
+            }
         }
     }
 }
 
 @Composable
-private fun MemberRow(member: MemberItem, onOpen: () -> Unit) {
+private fun MemberRow(member: MemberItem, onLongPress: (() -> Unit)?, onOpen: () -> Unit) {
     val offline = !member.online
     ListRow(
         member.name,
@@ -120,5 +130,7 @@ private fun MemberRow(member: MemberItem, onOpen: () -> Unit) {
         trailing = member.role?.let { role -> { Pill(role, small = true) } },
         capTrailing = true,
         onClick = onOpen,
+        onLongClick = onLongPress,
+        longClickLabel = onLongPress?.let { ModerationText.MORE_ACTIONS },
     )
 }

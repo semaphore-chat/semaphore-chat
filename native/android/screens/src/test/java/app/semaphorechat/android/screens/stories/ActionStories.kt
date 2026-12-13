@@ -176,6 +176,8 @@ val ACTION_STORIES: List<Story> = listOf(
     Story("screen-actions-read-only") { Chat(ready(THREAD, MessageRights(canReact = false)), actionsFor = 3) },
     Story("screen-actions-more-hook") { Chat(ready(THREAD), actionsFor = 1, moreHook = true) },
     Story("screen-actions-delete-confirm") { Chat(ready(THREAD), actionsFor = 2, confirming = true) },
+    // A moderator removing someone else's message gives a reason (#1190).
+    Story("screen-actions-removal-confirm") { Chat(ready(THREAD, MODERATOR), actionsFor = 3, confirming = true) },
     Story("screen-actions-delete-replies") {
         Chat(ready(THREAD.map { if (it.key == 2L) it.copy(replyCount = 3) else it }), actionsFor = 2, confirming = true)
     },
