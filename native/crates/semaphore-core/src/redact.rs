@@ -22,6 +22,12 @@
 //!
 //! This is defence in depth, not the only rule: the places that log never put message text, a
 //! token or a full server address in a line in the first place.
+//!
+//! Network addresses are a separate pass, [`redact_addresses`]: the app's log sink and the voice
+//! diagnostics report use it; `redact` alone leaves an address in place.
+
+mod addresses;
+pub use addresses::redact_addresses;
 
 /// The longest text redacted; the rest is dropped and marked.
 pub const MAX_INPUT: usize = 8 * 1024;
