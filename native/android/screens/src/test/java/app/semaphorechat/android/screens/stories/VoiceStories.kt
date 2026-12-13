@@ -21,6 +21,7 @@ import app.semaphorechat.android.screens.CallEndedModel
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallEndedNotice
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.screens.FullscreenShare
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.ParticipantSheetState
@@ -281,6 +282,24 @@ val VOICE_STORIES: List<Story> = listOf(
             if (i == 1) p.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder") else p
         }
         Call(call(people = people).copy(mayShare = true), focused = "u-1")
+    },
+    // A share alone on the screen (#994), with its call controls up and hidden. The story sizes are
+    // phones held upright (the harness has no landscape size), so the letterboxing shows sideways.
+    Story("screen-voice-share-fullscreen") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(call(people = people), people[1], onExit = none, onMute = none, onDeafen = none, onLeave = none)
+    },
+    Story("screen-voice-share-fullscreen-no-controls") {
+        val people = sharing(CLEAN(3), 1)
+        FullscreenShare(
+            call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            controlsVisible = false,
+        )
     },
     Story("screen-voice-sharing-self") {
         Call(call(people = sharing(CLEAN(3), 0)).copy(sharing = true, mayShare = true))
