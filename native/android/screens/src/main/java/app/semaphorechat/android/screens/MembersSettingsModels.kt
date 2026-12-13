@@ -88,5 +88,4 @@ object MembersSettingsText {
     const val SEARCHING = "Searching"
 
     fun count(n: Int) = "Members ($n)"
-    fun actions(name: String) = "Actions for $name"
 }

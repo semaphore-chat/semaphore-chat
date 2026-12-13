@@ -100,7 +100,7 @@ val MEMBERS_SETTINGS_STORIES: List<Story> = listOf(
     Story("members-settings-moderate-only") { Members(FULL.copy(canAdd = false)) },
     Story("members-settings-add-only") { Members(FULL.copy(canModerate = false)) },
     Story("members-settings-long") { Members(FULL.copy(members = Load.Ready(MEMBERS + MANY), truncated = true)) },
-    Story("members-settings-filtered") { Members(FULL.copy(filter = "mod")) },
+    Story("members-settings-filtered") { Members(FULL.copy(filter = "ma")) },
     Story("members-settings-filter-no-match") { Members(FULL.copy(filter = "zed")) },
     Story("members-settings-searching") { Members(FULL.copy(search = MemberSearch("pri", Load.Loading))) },
     Story("members-settings-found") { Members(FULL.copy(search = FOUND)) },

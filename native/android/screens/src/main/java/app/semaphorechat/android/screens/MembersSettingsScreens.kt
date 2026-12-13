@@ -201,7 +201,6 @@ private fun MemberRow(member: MemberAdminRow, canModerate: Boolean, actions: Mem
                 if (opens) Icon(Icons.EllipsisVertical, size = IconSize.Md)
             }
         },
-        trailingLabel = if (opens) MembersSettingsText.actions(person.name) else null,
         onClick = if (opens) ({ actions.onOpen(member) }) else null,
         modifier = Modifier.testTag(MembersSettingsTags.member(person.id)),
     )
