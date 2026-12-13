@@ -103,10 +103,15 @@ fun presetBlock(card: PresetCard, chosen: PresetCard, missing: List<String>): St
 /** Normal's "Members can attach files" may be turned off: the server refuses to deny an action the user lacks. */
 fun canTurnOffAttach(info: ChannelPermissionsInfo): Boolean = info.missing[PresetCard.Normal].isNullOrEmpty()
 
-/** The choice after [card] is pressed: a read-only kind with no posters yet starts with the default ones. */
+/**
+ * The choice after [card] is pressed: a read-only kind with no posters yet starts with the default
+ * ones, and Normal picked from another preset starts with attach on (the switch is Normal's; a
+ * read-only kind reads back with it off, and carrying that over would deny files to everyone).
+ */
 fun choosePreset(choice: PresetChoice, card: PresetCard, defaultPosters: List<String>): PresetChoice {
     val posters = if (card.hasPosters && choice.postRoleIds.isEmpty()) defaultPosters else choice.postRoleIds
-    return choice.copy(card = card, postRoleIds = posters).normalized()
+    val attach = if (card == PresetCard.Normal && choice.card != PresetCard.Normal) true else choice.membersCanAttach
+    return choice.copy(card = card, postRoleIds = posters, membersCanAttach = attach).normalized()
 }
 
 /** A poster's switch pressed. */

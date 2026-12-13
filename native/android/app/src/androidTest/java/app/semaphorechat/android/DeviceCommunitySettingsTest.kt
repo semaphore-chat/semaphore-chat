@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.semantics.SemanticsProperties.ToggleableState as Toggle
 import androidx.compose.ui.state.ToggleableState
@@ -36,6 +37,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ChannelAccessTags
 import app.semaphorechat.android.screens.ChannelPage
+import app.semaphorechat.android.screens.ChannelPermissionsTags
 import app.semaphorechat.android.screens.ChannelPermissionsText
 import app.semaphorechat.android.screens.PresetCard
 import app.semaphorechat.android.screens.Route
@@ -318,6 +320,8 @@ class DeviceCommunitySettingsTest {
             waitFor(hasText(ChannelPermissionsText.SAVED))
             gone(hasText(ChannelPermissionsText.POSTERS))
             compose.onNode(preset(PresetCard.Normal)).assertIsSelected()
+            // Read-only reads back with attach off; Normal picked from it lets members attach again.
+            compose.onNode(hasTestTag(ChannelPermissionsTags.ATTACH)).assertIsOn()
         } finally {
             // The rest of the run expects #general as the scenario has it: no overrides.
             val id = channelId

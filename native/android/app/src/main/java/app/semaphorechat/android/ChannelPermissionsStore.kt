@@ -48,8 +48,10 @@ interface ChannelPermissionsBackend {
 }
 
 /**
- * A read of the channel's permissions: the page's data, and core's last read failing ([failure],
- * its words) even while what came before still shows (a save waiting on that read must end).
+ * A read of the channel's permissions: the page's data, and core's last read of the overrides
+ * failing ([failure], its words) even while what came before still shows (a save waiting on that
+ * read must end). A failed read of the roles or the rights fails a first load, but doesn't end a
+ * wait: it isn't the read that shows the save.
  */
 data class PermissionsRead(val info: Load<ChannelPermissionsInfo>, val failure: String? = null)
 
@@ -62,7 +64,7 @@ class CoreChannelPermissions(private val core: SemaphoreCoreInterface) : Channel
         val rolesState = core.roles(communityId).state
         val rightsState = core.communityPermissions(communityId).state
         val view = core.channelOverwrites(channelId)
-        return permissionsRead(view, listOf(view.state, rolesState, rightsState))
+        return permissionsRead(view, listOf(rolesState, rightsState))
     }
 
     override fun preview(channelId: String, choice: PresetChoice): List<String> =
@@ -74,19 +76,28 @@ class CoreChannelPermissions(private val core: SemaphoreCoreInterface) : Channel
     }
 }
 
-/** The page's data from core's view, once every one of [states] is ready; the first failure otherwise. */
-fun permissionsRead(view: ChannelOverwritesView, states: List<LoadState>): PermissionsRead {
-    val failed = states.firstNotNullOfOrNull { it as? LoadState.Failed }?.let { errorText(it.error.code, it.error.message) }
+/**
+ * The page's data from core's view, once it and every one of [others] (the roles, the rights) is
+ * ready; the first failure otherwise. [PermissionsRead.failure] is the overrides' own.
+ */
+fun permissionsRead(view: ChannelOverwritesView, others: List<LoadState>): PermissionsRead {
+    fun words(state: LoadState) = (state as? LoadState.Failed)?.let { errorText(it.error.code, it.error.message) }
+    val states = listOf(view.state) + others
+    val failed = states.firstNotNullOfOrNull(::words)
     val info = when {
         failed != null -> Load.Failed(failed)
         states.any { it == LoadState.Loading } -> Load.Loading
         else -> Load.Ready(permissionsInfo(view))
     }
-    return PermissionsRead(info, failed)
+    return PermissionsRead(info, words(view.state))
 }
 
-fun permissionsInfo(view: ChannelOverwritesView) = ChannelPermissionsInfo(
-    stored = PresetChoice(presetCard(view.detected.preset), view.detected.postRoleIds, view.detected.membersCanAttach).normalized(),
+fun permissionsInfo(view: ChannelOverwritesView): ChannelPermissionsInfo = ChannelPermissionsInfo(
+    // Core reads a read-only kind back with attach off (it denies it to everyone); the switch is
+    // Normal's, so outside Normal it starts on, and picking Normal doesn't take files away.
+    stored = presetCard(view.detected.preset).let { card ->
+        PresetChoice(card, view.detected.postRoleIds, view.detected.membersCanAttach || card != PresetCard.Normal).normalized()
+    },
     overrides = view.overwrites.map { row ->
         OverrideRow(
             target = when (val target = row.target) {
@@ -187,17 +198,14 @@ class ChannelPermissionsStore(
         val was = (current.info as? Load.Ready)?.value
         val info = (read.info as? Load.Ready)?.value
         if (info == null) {
-            // Nothing to show: a failed read ends a wait with that failure; the last set keeps showing meanwhile.
+            // Nothing new to show: the last set keeps showing; the overrides' own failed read ends a wait with its words.
+            if (was == null) return current.copy(info = read.info)
             val failure = read.failure
-            if (was != null && read.info is Load.Loading) return current
-            if (was != null && failure != null) {
-                return if (current.landing) {
-                    current.copy(landing = false, sent = null, before = null, saveError = ChannelPermissionsText.recheckFailed(failure))
-                } else {
-                    current
-                }
+            return if (current.landing && failure != null) {
+                current.copy(landing = false, sent = null, before = null, saveError = ChannelPermissionsText.recheckFailed(failure))
+            } else {
+                current
             }
-            return current.copy(info = read.info)
         }
         var next = current.copy(info = read.info)
         val pickable = info.pickable
@@ -210,7 +218,6 @@ class ChannelPermissionsStore(
                 // Someone else's set landed: the choice stays, unsaved, to check and save again.
                 before != null && !sameChoice(info.stored, before, pickable) ->
                     next.copy(landing = false, sent = null, before = null, saveError = ChannelPermissionsText.CHANGED_WHILE_SAVING)
-                read.failure != null -> next.copy(landing = false, sent = null, before = null, saveError = ChannelPermissionsText.recheckFailed(read.failure))
                 else -> next
             }
             return next

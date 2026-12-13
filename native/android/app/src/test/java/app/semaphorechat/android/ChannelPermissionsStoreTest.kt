@@ -46,6 +46,8 @@ class ChannelPermissionsStoreTest {
         /** What the server has, shown once [land]ed. */
         var server = shown
         var failing: String? = null
+        /** [failing] is the overrides' own read (not the roles' or the rights'). */
+        var overridesFailed = true
         var loading = false
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
@@ -59,7 +61,7 @@ class ChannelPermissionsStoreTest {
 
         override fun read(communityId: String, channelId: String): PermissionsRead {
             val read = when {
-                failing != null -> PermissionsRead(Load.Failed(failing!!), failing)
+                failing != null -> PermissionsRead(Load.Failed(failing!!), failing.takeIf { overridesFailed })
                 loading -> PermissionsRead(Load.Loading)
                 else -> PermissionsRead(
                     Load.Ready(ChannelPermissionsInfo(shown, editable = editable, roles = roles, missing = missing, defaultPosters = listOf("mods"))),
@@ -222,6 +224,28 @@ class ChannelPermissionsStoreTest {
         assertEquals(ChannelPermissionsText.recheckFailed("The server didn't answer."), store.page.saveError)
         // What was shown still shows.
         assertTrue(store.page.info is Load.Ready)
+    }
+
+    @Test
+    fun aFailedReadOfTheRolesDoesntEndTheWait() = runTest {
+        val core = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        store.save()
+        runCurrent()
+        core.gate!!.complete(Unit)
+        // The roles' read failed, the overrides' didn't: still waiting, the set still shown.
+        core.failing = "Couldn't load the roles."
+        core.overridesFailed = false
+        advanceUntilIdle()
+        assertTrue(store.page.saving)
+        assertNull(store.page.saveError)
+        assertTrue(store.page.info is Load.Ready)
+        core.failing = null
+        core.land()
+        store.reread()
+        assertFalse(store.page.saving)
+        assertEquals(ChannelPermissionsText.SAVED, store.page.notice)
     }
 
     @Test
