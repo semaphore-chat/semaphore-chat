@@ -487,6 +487,50 @@ async fn each_moderation_action_says_why_on_its_own() {
     assert_eq!(me.roles_not_allowed, Some(NotAllowed::SelfTarget));
 }
 
+/// `assertMayModerate`: the instance owner moderates past rank (an admin above their own Member
+/// role, or someone with no role), but never themselves; a non-owner still needs a strict outrank.
+#[tokio::test]
+async fn the_instance_owner_moderates_past_rank_but_not_themselves() {
+    for theirs in [
+        vec![role_json("admin", 10, ALL)],
+        vec![member_role()],
+        vec![],
+    ] {
+        let mut rig = owner_with(|_| {}).await;
+        script(&rig, &[member_role()]);
+        script_member(&rig, BOB, &theirs);
+        let view = settled(&mut rig, |rig| {
+            rig.core.moderation_target(COMMUNITY.into(), BOB.into())
+        })
+        .await;
+        assert_eq!(view.state, LoadState::Ready, "{theirs:?}");
+        assert!(
+            view.can_ban && view.can_kick && view.can_timeout,
+            "{theirs:?}"
+        );
+        assert_eq!(view.not_allowed, None, "{theirs:?}");
+        assert_eq!(view.ban_not_allowed, None);
+    }
+    let mut rig = owner_with(|_| {}).await;
+    script(&rig, &[role_json("admin", 10, ALL)]);
+    let me = settled(&mut rig, |rig| {
+        rig.core.moderation_target(COMMUNITY.into(), ME.into())
+    })
+    .await;
+    assert!(!me.can_ban && !me.can_kick && !me.can_timeout);
+    assert_eq!(me.ban_not_allowed, Some(NotAllowed::SelfTarget));
+    assert_eq!(me.timeout_not_allowed, Some(NotAllowed::SelfTarget));
+    // A non-owner Admin (10) over an Admin: still the rank rule.
+    let mut rig = Rig::new().signed_in().await;
+    script(&rig, &[role_json("admin", 10, ALL)]);
+    script_member(&rig, BOB, &[role_json("admin", 10, ALL)]);
+    let view = settled(&mut rig, |rig| {
+        rig.core.moderation_target(COMMUNITY.into(), BOB.into())
+    })
+    .await;
+    assert_eq!(view.ban_not_allowed, Some(NotAllowed::Rank));
+}
+
 // --- Per-action state ---
 
 #[tokio::test]

@@ -10,7 +10,7 @@
 //!   actions a channel's overrides can't change (`CHANNEL_SCOPED_ACTIONS` leaves them out), so the
 //!   community roles decide them exactly.
 //! - Moderating a member needs a role strictly outranking theirs (lower position ranks higher; no
-//!   role ranks below everyone). The member's roles come from `roles/user/{id}/community/{id}`,
+//!   role ranks below everyone); the instance owner moderates past rank, but not themselves. The member's roles come from `roles/user/{id}/community/{id}`,
 //!   one read per member asked about. The server doesn't expose this (#663).
 //! - Creating an invite, and listing the community's, needs community CREATE_INVITE or full
 //!   instance authority (the owner, or every Instance Admin action held;
@@ -324,8 +324,9 @@ impl Core {
                     ..Default::default()
                 };
             }
-            // `canModerate`: a role, strictly better than theirs; the owner gets no way past it.
-            let outranks = me.best != i64::MAX && me.best < them.best;
+            // `assertMayModerate`: the instance owner moderates past rank (anyone but themselves,
+            // handled above); everyone else needs a role strictly better than the target's.
+            let outranks = me.owner || (me.best != i64::MAX && me.best < them.best);
             let (ban, kick, timeout) = (
                 me.has("BAN_USER"),
                 me.has("KICK_USER"),

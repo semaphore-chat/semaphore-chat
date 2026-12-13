@@ -473,7 +473,7 @@ async fn moderating_a_member_needs_a_strictly_higher_role() {
 }
 
 #[tokio::test]
-async fn a_member_only_has_nothing_to_offer_and_the_owner_meets_the_rank_rule() {
+async fn a_member_only_has_nothing_to_offer_and_the_owner_moderates_past_rank() {
     let mut rig = Rig::new().signed_in().await;
     script_me(&rig, &[role_json("member", 100, MEMBER)]);
     script_member(&rig, "pat", &[role_json("member", 100, MEMBER)]);
@@ -482,13 +482,13 @@ async fn a_member_only_has_nothing_to_offer_and_the_owner_meets_the_rank_rule() 
         Some(NotAllowed::Missing)
     );
 
-    // #679: the owner passes the guard, but the server applies the rank rule to them too.
+    // #722: the owner moderates past rank (`assertMayModerate`), with no role of their own.
     let mut rig = owner().await;
     script_me(&rig, &[]);
     script_member(&rig, "pat", &[role_json("member", 100, MEMBER)]);
     let pat = target(&mut rig, "pat").await;
-    assert_eq!(pat.not_allowed, Some(NotAllowed::Rank));
-    assert!(!pat.can_ban && !pat.can_kick && !pat.can_timeout);
+    assert_eq!(pat.not_allowed, None);
+    assert!(pat.can_ban && pat.can_kick && pat.can_timeout);
     // Roles they may change: the owner stands as the top holder there.
     assert!(pat.can_change_roles);
 }
