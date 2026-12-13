@@ -50,6 +50,7 @@ export class InstanceController {
       gifSearchEnabled: Boolean(this.configService.get('GIPHY_API_KEY')),
       passwordResetEnabled: this.mailerService.isEnabled,
       desktopBrowserLogin: true,
+      appBrowserLogin: true,
     };
   }
 
