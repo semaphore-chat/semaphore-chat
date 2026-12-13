@@ -118,10 +118,6 @@ private fun RegistrationMode.toScreen(): Registration = when (this) {
     RegistrationMode.CLOSED -> Registration.Closed
 }
 
-/** A failed call's line: core's (the server's words), else [fallback]. */
-private fun failureText(failure: CoreException, fallback: String): String =
-    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
-
 /**
  * The signed-out account screens over sign-in: Create an account, Forgot password and Reset
  * password. Registering signs in, and the session takes the app on from there (AppModel).
