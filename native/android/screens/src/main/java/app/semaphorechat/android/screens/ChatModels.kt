@@ -271,6 +271,9 @@ data class DmCallModel(
 object BlockedDmText {
     const val NOTICE = "You can't send messages to a user you blocked."
     const val UNBLOCK = "Unblock"
+
+    /** A refused Unblock: the chat's problem line, in words about the unblock. */
+    const val UNBLOCK_FAILED = "Couldn't unblock. Try again."
 }
 
 /** The call buttons' names (TalkBack reads them; the header shows only icons). */

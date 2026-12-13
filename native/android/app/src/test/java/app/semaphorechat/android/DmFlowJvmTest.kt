@@ -281,7 +281,7 @@ class DmFlowJvmTest {
         val core = host.core()
         val store = CoreStore(core, scope, pipe.events)
         val model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
-        var blockedId: String? = null
+        val blocked = mutableSetOf<String>()
         try {
             runBlocking { core.signIn(url, "me", "pw") }
             until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
@@ -306,24 +306,30 @@ class DmFlowJvmTest {
             assertTrue(composer.state.value.mode is ComposerMode.Replying)
 
             runBlocking { core.blockUser(partner) }
-            blockedId = partner
+            blocked += partner
             until("the notice naming the blocked partner") {
                 composer.state.value.access == ComposerAccess.Blocked(BlockedDmText.NOTICE, BlockedKind.BlockedUser(partner))
             }
             until("the reply ended") { composer.state.value.mode == ComposerMode.Normal }
-            // A group DM: a block doesn't stop it.
+            // A group DM keeps its composer when one of its members is blocked: this 1:1's
+            // partner is in no group here, so block a member of dm-launch (samira, aiko, diego).
+            val member = group.people.first { it.name == "Samira" }
+            runBlocking { core.blockUser(member.id) }
+            blocked += member.id
             groupComposer.refresh(blocks = true)
-            assertEquals(ComposerAccess.Open, groupComposer.state.value.access)
+            assertEquals("a group DM with a blocked member", ComposerAccess.Open, groupComposer.state.value.access)
+            runBlocking { core.unblockUser(member.id) }
+            blocked -= member.id
 
             // Unblock, as the notice's button does: the composer comes back.
             store.friends.unblock(partner, onRefused = { error("unblock refused: $it") })
             until("the composer open again") { composer.state.value.access == ComposerAccess.Open }
-            blockedId = null
+            blocked -= partner
             assertEquals(ComposerAccess.Open, groupComposer.state.value.access)
             chat.leave()
         } finally {
             // Leave the shared fake server as the next test expects it.
-            blockedId?.let { runCatching { runBlocking { core.unblockUser(it) } } }
+            blocked.forEach { runCatching { runBlocking { core.unblockUser(it) } } }
             assertTrue(host.flush(2_000u))
             pipe.close()
             scope.cancel()

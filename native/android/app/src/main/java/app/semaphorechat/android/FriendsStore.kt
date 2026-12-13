@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.AddFriendModel
+import app.semaphorechat.android.screens.BlockedDmText
 import app.semaphorechat.android.screens.BlockedItem
 import app.semaphorechat.android.screens.FriendConfirm
 import app.semaphorechat.android.screens.FriendItem
@@ -212,10 +213,14 @@ class FriendsStore(
     fun cancel(friendshipId: String, profile: String? = null) = change(profile) { backend.cancel(friendshipId) }
     /**
      * Unblock [userId], from their profile ([fromProfile]), the Friends screen, or the notice in
-     * their DM, whose refusal goes to [onRefused] (the chat's problem line) instead (#1259).
+     * their DM, whose refusal goes to [onRefused] (the chat's problem line) instead (#1259): the
+     * notice's own words, since a bare [errorText] there is always the generic fallback.
      */
     fun unblock(userId: String, fromProfile: Boolean = false, onRefused: ((String) -> Unit)? = null) =
-        change(userId.takeIf { fromProfile }, onRefused) { backend.unblock(userId) }
+        change(
+            userId.takeIf { fromProfile },
+            onRefused?.let { line -> { _: String -> line(BlockedDmText.UNBLOCK_FAILED) } },
+        ) { backend.unblock(userId) }
 
     /**
      * Add friend, from [userId]'s profile ([fromProfile]) or a search row: the row spins until
