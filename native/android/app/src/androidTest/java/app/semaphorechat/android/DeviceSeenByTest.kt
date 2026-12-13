@@ -157,9 +157,15 @@ class DeviceSeenByTest {
             }
             // The list didn't move off my message as the line grew.
             compose.onNode(hasText(text)).assertIsDisplayed()
+            // The sheet lists each reader once more than the screen behind it shows their name
+            // (as an author in the conversation, say), so the names counted are the sheet's.
+            fun shown(name: String) = compose.onAllNodes(hasText(name)).fetchSemanticsNodes().size
+            val before = seen.readers.associate { it.name to shown(it.name) }
             compose.onNode(hasTestTag(SEEN_LINE_TAG) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText("Seen by 3"))
-            seen.readers.forEach { waitFor(hasText(it.name)) }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                seen.readers.all { shown(it.name) == before.getValue(it.name) + 1 }
+            }
         } finally {
             scenario.close()
             runBlocking { SemaphoreHost.shutdownForTest() }

@@ -393,7 +393,6 @@ class ConversationStore(
         // A page `load_newer` brought toward the present lands at the end too: that is history.
         if (away && wasAtLiveEdge) newCount += arrived
         mapped = mapper.map(rows, meId)
-        seenStale = true
         // Rows arriving while the first page loads mean it is there.
         if (face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
         publish()
@@ -944,8 +943,10 @@ class ConversationStore(
     /**
      * "Seen by" for a DM: who has read the reader's own newest message (sent, not removed), as
      * desktop's `own_latest`. Only at the live edge: away from it, the newest own row loaded isn't
-     * the newest there is. Read from core again only when the message changes or [seenStale]; an
-     * answer for another message, one still loading or failed, or nobody, is no line. Under [lock].
+     * the newest there is. Read from core again only when that message changes (a new one, or one
+     * removed) or [seenStale] (who read it changed: [seenViewsChanged]); other row changes (a
+     * reaction, an edit, a message from them) keep the last answer. An answer for another message,
+     * one still loading or failed, or nobody, is no line. Under [lock].
      */
     private fun readSeen(atLiveEdge: Boolean): SeenByModel? {
         val target = if (conversation is Conversation.DirectMessage && atLiveEdge) {
@@ -959,7 +960,11 @@ class ConversationStore(
             seenFor = null
             return null
         }
-        if (id == seenFor && !seenStale) return seen?.takeIf { it.messageKey == target.seq }
+        if (id == seenFor && !seenStale) {
+            // The same message under a new row key (a reload): the same answer, under that row.
+            seen = seen?.let { if (it.messageKey == target.seq) it else it.copy(messageKey = target.seq) }
+            return seen
+        }
         seenFor = id
         seenStale = false
         val view = runCatching { core.seenBy(conversation, id) }.getOrNull()
