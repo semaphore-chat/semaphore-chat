@@ -121,7 +121,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Mute, deafen | done | `screens/VoiceScreens.kt:185` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
-| Voice | Immersive landscape view of a share | missing | `screens/VoiceScreens.kt:94` | #994 |
+| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
@@ -239,14 +239,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 10 | 1 | 0 | 2 | 0 |
 | Messaging | 29 | 2 | 3 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 21 | 0 | 6 | 0 | 1 |
+| Voice, video, replay | 22 | 0 | 5 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 7 | 1 | 2 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **106** | **5** | **24** | **5** | **8** |
+| **Total** | **108** | **5** | **22** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
