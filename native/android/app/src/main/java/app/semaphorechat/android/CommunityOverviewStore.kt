@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.AdminActionKind
 import uniffi.semaphore.CommunityField as CoreCommunityField
 import uniffi.semaphore.CommunityPatch
 import uniffi.semaphore.CommunitySettingsView
@@ -55,9 +56,10 @@ fun savedOverview(view: CommunitySettingsView): Load<SavedOverview> = when (val 
     else -> Load.Loading
 }
 
-/** The upload core reports for the overview's save, if one is going. */
+/** The upload core reports for the overview's save, if one is going (a sound's goes up on the same view: not ours). */
 fun overviewUpload(view: CommunitySettingsView): OverviewUpload? =
-    view.op.upload?.let { OverviewUpload(it.name, it.sentBytes.toLong(), it.sizeBytes.toLong()) }
+    view.op.upload?.takeIf { view.op.action?.kind == AdminActionKind.UPDATE_COMMUNITY }
+        ?.let { OverviewUpload(it.name, it.sentBytes.toLong(), it.sizeBytes.toLong()) }
 
 /** Core's field errors for a community's name and description (`validate_community`). */
 fun validateOverview(draft: OverviewDraft): Map<OverviewField, String> =
