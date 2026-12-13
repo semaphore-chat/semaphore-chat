@@ -154,6 +154,20 @@ class FriendsStoreTest {
     }
 
     @Test
+    fun aRefusedUnblockFromTheDmNoticeSaysSoInItsOwnWords() = runTest {
+        val backend = FakeFriends().apply { fails = true }
+        val store = store(backend)
+        var line: String? = null
+        store.unblock("u-sam", onRefused = { line = it })
+        advanceUntilIdle()
+        assertEquals(listOf("unblock u-sam"), backend.calls)
+        // The chat's problem line, in words about the unblock: the generic server fallback is not.
+        assertEquals("Couldn't unblock. Try again.", line)
+        assertNull("not the Friends screen's", store.model.value.error)
+        assertNull("not a profile's", store.profileError.value)
+    }
+
+    @Test
     fun aRefusalOnAProfileShowsOnThatProfileOnly() = runTest {
         val backend = FakeFriends().apply { fails = true }
         val store = store(backend)
