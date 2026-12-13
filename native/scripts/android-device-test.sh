@@ -32,9 +32,10 @@
 # Two optional variables narrow a run, for a developer's loop (CI sets neither):
 #   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
 #                           app.semaphorechat.android.DeviceCallTeardownTest
-#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport, without
-#                           native/android/livekit-patch (README.md, "LiveKit patch"), to see a
-#                           test fail without it. The build's JVM tests still run on the patched SDK.
+#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport and
+#                           LocalParticipant, without native/android/livekit-patch (README.md,
+#                           "LiveKit patch"), to see a test fail without it. The build's JVM tests
+#                           still run on the patched SDK (the patch's own JVM tests would fail).
 #   ANDROID_TEST_ARGS       more `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`
 #                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest.
 #
@@ -264,7 +265,9 @@ echo no | avdmanager create avd --force -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_5 
 emulator_pid=$!
 
 echo "=== x86_64 libraries, bindings, APK and the JVM test (android.sh --inner)"
-SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 bash "$NATIVE_DIR/scripts/android.sh" --inner
+# Always on the patched SDK: SEMAPHORE_LIVEKIT_PATCH applies to the APK installed below only.
+SEMAPHORE_LIVEKIT_PATCH= SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 \
+  bash "$NATIVE_DIR/scripts/android.sh" --inner
 
 echo "=== semaphore-fake-server on 127.0.0.1:$FAKE_PORT"
 /cache/target/debug/fake-server --scenario showcase --port "$FAKE_PORT" --bind 127.0.0.1 \

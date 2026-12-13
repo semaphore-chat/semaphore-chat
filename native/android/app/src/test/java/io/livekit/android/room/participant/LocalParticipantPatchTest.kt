@@ -4,8 +4,10 @@ package io.livekit.android.room.participant
 
 import android.app.Application
 import app.semaphorechat.android.NativeSharingTestRunner
+import io.livekit.android.events.ParticipantEvent
 import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.test.MockE2ETest
+import io.livekit.android.test.events.EventCollector
 import io.livekit.android.test.mock.TestData
 import io.livekit.android.test.mock.room.track.createMockLocalAudioTrack
 import io.livekit.android.webrtc.peerconnection.overrideExecutorAndDispatcher
@@ -24,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.AudioTrack
 import org.junit.After
@@ -52,8 +55,10 @@ import org.robolectric.annotation.Config
  * runs RTC work on the caller's thread).
  *
  * `./gradlew :app:testDebugUnitTest -Psemaphore.livekitPatch=off --tests '*LocalParticipantPatchTest'`
- * runs them on the unpatched SDK, where every case but the publish of an already disposed track
- * fails: the dispose lands inside both held reads, and the report throws on a disposed track.
+ * runs them on the unpatched SDK, where the four race cases fail: the dispose lands inside both
+ * held reads, a track disposed after the publish's early checks has its id read anyway, and the
+ * report throws on a disposed track. The publish of an already disposed track and the JNA check
+ * pass either way.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 // The SDK's test base runs Robolectric's own runner, whose sandbox would load a second copy of JNA
@@ -130,6 +135,56 @@ class LocalParticipantPatchTest : MockE2ETest() {
     }
 
     /** Where a held publish runs: off the test's dispatcher, which the held read would block. */
+    /**
+     * An AudioTrack with no native side that, once armed, is disposed by the first call after
+     * [checksBeforeDispose] calls of [isDisposed]: a dispose landing after the SDK's early checks,
+     * just before the id read. It records an [id] read of a disposed track, the read that crashes
+     * on a native one.
+     */
+    private class DisposedMidPublishTrack : AudioTrack(1L) {
+        @Volatile private var checksBeforeDispose = Int.MAX_VALUE
+        @Volatile private var checks = 0
+        @Volatile private var disposed = false
+
+        @Volatile var idReadAfterDispose = false
+            private set
+
+        fun disposeAfterChecks(count: Int) {
+            checks = 0
+            checksBeforeDispose = count
+        }
+
+        /** The dispose lands at the first call, of either kind, past the early checks. */
+        private fun disposeIfDue() {
+            if (checks >= checksBeforeDispose) disposed = true
+        }
+
+        override fun isDisposed(): Boolean {
+            disposeIfDue()
+            checks++
+            return disposed
+        }
+
+        override fun id(): String {
+            disposeIfDue()
+            if (disposed) idReadAfterDispose = true
+            check(!disposed) { "MediaStreamTrack has been disposed." }
+            return TestData.LOCAL_TRACK_PUBLISHED.trackPublished.cid
+        }
+
+        override fun kind(): String = AUDIO_TRACK_KIND
+
+        override fun enabled(): Boolean = true
+
+        override fun setEnabled(enable: Boolean): Boolean = true
+
+        override fun dispose() {
+            disposed = true
+        }
+
+        override fun setVolume(volume: Double) {}
+    }
+
     private val publishing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
@@ -215,6 +270,27 @@ class LocalParticipantPatchTest : MockE2ETest() {
 
         assertFalse(room.localParticipant.publishAudioTrack(track))
         assertEquals(0, room.localParticipant.trackPublications.size)
+    }
+
+    @Test
+    fun aTrackDisposedAfterThePublishsEarlyChecksFailsThePublishWithoutReadingItsId() = runTest {
+        connect()
+        val fake = DisposedMidPublishTrack()
+        val track = createMockLocalAudioTrack(mediaTrack = fake)
+        val events = EventCollector(room.localParticipant.events, coroutineRule.scope)
+        // publishAudioTrack's and publishTrackImpl's own isDisposed checks see it live.
+        fake.disposeAfterChecks(2)
+
+        val published = room.localParticipant.publishAudioTrack(track)
+        advanceUntilIdle()
+
+        assertFalse("the id of a disposed track was read", fake.idReadAfterDispose)
+        assertFalse(published)
+        assertEquals(0, room.localParticipant.trackPublications.size)
+        assertTrue(
+            "no LocalTrackPublicationFailed",
+            events.stopCollecting().any { it is ParticipantEvent.LocalTrackPublicationFailed },
+        )
     }
 
     @Test

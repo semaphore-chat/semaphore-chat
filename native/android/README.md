@@ -408,8 +408,10 @@ How the patch is built:
   real `Room` over the SDK's own test harness (`io.livekit:livekit-android-test`, test-only) with
   a real single RTC thread, holds a fake track's `id()` open during a publish and during
   `publishTracksInfo()`, disposes the track meanwhile as a disconnect does, and checks the dispose
-  waited for the read. Without the patch the dispose lands inside the read in both, and a disposed
-  published track makes `publishTracksInfo()` throw.
+  waited for the read; and disposes a track just after the publish's early checks, which must
+  fail the publish (`LocalTrackPublicationFailed`) without reading its id. Without the patch the
+  dispose lands inside the read in both held cases, the late-disposed track's id is read, and a
+  disposed published track makes `publishTracksInfo()` throw.
 - Both run without the patch with:
 
   ```
@@ -418,7 +420,8 @@ How the patch is built:
 
   or the whole JVM suite with `SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android.sh`.
 - `DeviceCallTeardownTest` is the emulator's loop for a close mid-join, which can hit either race
-  (`SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android-device-test.sh` installs the unpatched SDK).
+  (`SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android-device-test.sh` installs an APK with neither
+  patched file; its JVM stage still runs on the patched SDK).
   The windows are too narrow for it to reproduce either crash reliably; the JVM tests are the proof.
 
 `-Psemaphore.livekitPatch=off` turns both files off together. It is for debug and test builds
