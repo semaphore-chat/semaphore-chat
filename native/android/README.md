@@ -481,6 +481,32 @@ with it:
 ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest native/scripts/android-device-test.sh
 ```
 
+**A call whose publisher never negotiates (#1303).** In CI, `DeviceVoiceTest.cameraPublishesWhenTurnedOn`
+sometimes found no camera on LiveKit although the emulator's camera had opened and delivered
+frames. In those runs the call's sending (publisher) connection made its first offer before the
+server's first offer to the receiving connection was handled, and stayed in `have-local-offer`
+for the whole call: no answer was ever applied, and the camera's offer queued behind it (the SDK
+sets `renegotiate` and waits for that answer). Whether the server never answered or the SDK
+dropped the answer is not known yet, so three things now record it:
+
+- debug builds turn on the LiveKit SDK's log (`SemaphoreApp`), so a refused or stale answer is in
+  the per-test logcat;
+- `android-device-test.sh` runs the test LiveKit server at debug level and saves its whole log as
+  `app/build/outputs/androidTest-results/livekit-server.log` (CI uploads it with the results): it
+  shows each offer the server received and each answer it sent;
+- the camera test fails, not skips, when the camera does not arrive, and its message gives each
+  open peer connection's state (`PeerConnectionLog`, read from libwebrtc's logcat lines). It skips
+  only on a device whose `CameraManager` lists no camera.
+
+`DevicePublishLoopTest` (a `@StressTest`) joins the room 100 times on one session, every other
+join with busy threads loading the CPU, and checks each join's mic reaches LiveKit, logging which
+connection changed state first. Two local runs (200 joins) never had the publisher go first and
+never hung, so it does not reproduce the race on a local emulator:
+
+```
+ANDROID_TEST_CLASS=app.semaphorechat.android.DevicePublishLoopTest native/scripts/android-device-test.sh
+```
+
 ## Screen share
 
 The Share button in a call asks the system for consent every time
