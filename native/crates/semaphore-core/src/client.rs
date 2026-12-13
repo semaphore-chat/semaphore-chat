@@ -74,6 +74,8 @@ pub(crate) enum Effect {
     AutoReadNotifications(Vec<String>),
     /// W3: wait for the browser on this sign-in attempt's listener, then redeem its code.
     BrowserSignIn(u64),
+    /// Time out this app-link sign-in attempt at its deadline, unless it ends first.
+    AppSignInDeadline(u64),
     /// W3: read this invite, before anyone signs in.
     FetchInvite(String),
     /// W4: hold off sleep, or stop holding it. `n` numbers each change, so a quick on-off-on isn't
@@ -779,6 +781,7 @@ impl Core {
             Effect::Idle(idle) => self.send_idle(idle).await,
             Effect::AutoReadNotifications(ids) => self.run_auto_read_notifications(ids).await,
             Effect::BrowserSignIn(attempt) => self.run_browser_sign_in(attempt).await,
+            Effect::AppSignInDeadline(attempt) => self.run_app_sign_in_deadline(attempt).await,
             Effect::FetchInvite(code) => self.fetch_invite(code).await,
             Effect::KeepAwake { on, .. } => self.set_awake(on),
             Effect::StartReplay(call) => self.start_replay(call).await,

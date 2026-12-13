@@ -89,6 +89,7 @@ class AttachmentLimitJvmTest {
                 passwordReset = false,
                 registration = RegistrationMode.INVITE_ONLY,
                 browserSignIn = false,
+                appBrowserSignIn = false,
                 gifSearch = false,
                 needsSetup = false,
             )

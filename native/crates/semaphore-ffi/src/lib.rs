@@ -894,6 +894,13 @@ impl<T> Abandoned for Result<T, CoreError> {
     }
 }
 
+/// A command that says whether it did something: it didn't.
+impl Abandoned for bool {
+    fn abandoned() -> Self {
+        false
+    }
+}
+
 impl Abandoned for () {
     fn abandoned() -> Self {}
 }
@@ -1435,7 +1442,7 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 150, "async exports found");
+        assert_eq!(asyncs, 152, "async exports found");
         assert_eq!(syncs, 117, "sync exports found");
     }
 

@@ -304,6 +304,7 @@ impl Core {
                 _ => RegistrationMode::InviteOnly,
             },
             browser_sign_in: settings.desktop_browser_login,
+            app_browser_sign_in: settings.app_browser_login.unwrap_or(false),
             gif_search: settings.gif_search_enabled,
             needs_setup,
         };

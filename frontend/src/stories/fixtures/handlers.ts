@@ -119,6 +119,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         gifSearchEnabled: false,
         passwordResetEnabled: true,
         desktopBrowserLogin: true,
+        appBrowserLogin: true,
       } satisfies PublicSettingsResponseDto)),
 
     http.get('/api/instance/settings', () =>

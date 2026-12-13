@@ -119,6 +119,7 @@ LoginRegistrationClosed.msw = [
       gifSearchEnabled: false,
       passwordResetEnabled: true,
       desktopBrowserLogin: true,
+      appBrowserLogin: true,
     }),
   ),
   ...(Login.msw ?? []),

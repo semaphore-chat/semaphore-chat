@@ -1,8 +1,9 @@
 /**
- * The browser half of "Sign in with browser" for the desktop app (#442), in the Lounge's look: one
- * card (kit SingleColumn) over data/desktopLogin's phase machine. The link's parameters, the approve
- * call, the code and the hand-over to the app's loopback listener are all headless; this screen only
- * renders the state. The account password is asked for again: a session alone can't approve a device.
+ * The browser half of "Sign in with browser" for the native apps (#442, #1170), in the Lounge's look:
+ * one card (kit SingleColumn) over data/desktopLogin's phase machine. The link's parameters, the
+ * approve call, the code and the hand-over to the app (the desktop app's loopback listener, or the
+ * Android app's package) are all headless; this screen only renders the state and names the app the
+ * link is for. The account password is asked for again: a session alone can't approve a device.
  */
 import type { FormEvent, JSX } from 'react';
 import {
@@ -16,16 +17,23 @@ import {
 } from '../../../kit';
 import { useDesktopLogin, type DesktopLoginErrorKind, type DesktopLoginPhase } from '../../../data/desktopLogin';
 import { usePublicSettings } from '../../../data/auth';
+import { desktopLoginWords } from '../../../utils/desktopLogin';
 
-/** Fixed copy per refusal: a server message is never shown. */
-const REFUSAL_COPY: Record<DesktopLoginErrorKind, string> = {
-  wrongPassword: "That password isn't right. Try again.",
-  rateLimited: 'Too many attempts. Wait a minute, then try again.',
-  sessionEnded:
-    'Your session has ended. Sign in again, then start over from the desktop app.',
-  network: "Couldn't reach the server. Check your connection and try again.",
-  failed: "Couldn't approve the sign-in. Try again, or start over from the desktop app.",
-};
+/** Fixed copy per refusal, for the app the link is for: a server message is never shown. */
+function refusalCopy(kind: DesktopLoginErrorKind, app: string): string {
+  switch (kind) {
+    case 'wrongPassword':
+      return "That password isn't right. Try again.";
+    case 'rateLimited':
+      return 'Too many attempts. Wait a minute, then try again.';
+    case 'sessionEnded':
+      return `Your session has ended. Sign in again, then start over from the ${app}.`;
+    case 'network':
+      return "Couldn't reach the server. Check your connection and try again.";
+    case 'failed':
+      return `Couldn't approve the sign-in. Try again, or start over from the ${app}.`;
+  }
+}
 
 export interface DesktopLoginScreenProps {
   /** Sends the browser to the app's loopback listener. A seam for tests and stories. */
@@ -41,8 +49,23 @@ export function DesktopLoginScreen({
   initialPhase,
   initialPassword,
 }: DesktopLoginScreenProps = {}): JSX.Element {
-  const { params, phase, password, setPassword, user, userLoading, pending, error, errorKind, approve, cancel, notMe, logoutLoading } =
-    useDesktopLogin({ redirect, initialPhase, initialPassword });
+  const {
+    params,
+    phase,
+    password,
+    setPassword,
+    user,
+    userLoading,
+    pending,
+    error,
+    errorKind,
+    approve,
+    cancel,
+    notMe,
+    logoutLoading,
+    canReturnToApp,
+    returnToApp,
+  } = useDesktopLogin({ redirect, initialPhase, initialPassword });
   const settings = usePublicSettings();
   const brand = settings?.name || undefined;
 
@@ -50,14 +73,31 @@ export function DesktopLoginScreen({
     return (
       <SingleColumn brand={brand} title="This sign-in link doesn't work">
         <Text variant="body" tone="secondary" as="p">
-          It&apos;s incomplete or damaged. In the Semaphore Chat desktop app, choose
+          It&apos;s incomplete or damaged. In the Semaphore Chat app, choose
           &ldquo;Sign in with browser&rdquo; again.
         </Text>
       </SingleColumn>
     );
   }
 
+  const words = desktopLoginWords(params.app);
+
   if (phase === 'handing-over') {
+    if (params.app === 'android') {
+      return (
+        <SingleColumn brand={brand} title="Return to the app">
+          <Text variant="body" tone="secondary" as="p">
+            Semaphore Chat is finishing signing you in. If the app didn&apos;t open, tap Return to
+            the app.
+          </Text>
+          {canReturnToApp && (
+            <Button variant="primary" fullWidth onClick={returnToApp}>
+              Return to the app
+            </Button>
+          )}
+        </SingleColumn>
+      );
+    }
     return (
       <SingleColumn brand={brand} title="Return to the desktop app">
         <Text variant="body" tone="secondary" as="p">
@@ -72,7 +112,9 @@ export function DesktopLoginScreen({
     return (
       <SingleColumn brand={brand} title="Sign-in cancelled">
         <Text variant="body" tone="secondary" as="p">
-          The desktop app wasn&apos;t signed in. You can close this tab.
+          {params.app === 'android'
+            ? "The Android app wasn't signed in. You can go back to the app."
+            : "The desktop app wasn't signed in. You can close this tab."}
         </Text>
       </SingleColumn>
     );
@@ -90,12 +132,12 @@ export function DesktopLoginScreen({
   return (
     <SingleColumn
       brand={brand}
-      title="Sign in to the desktop app?"
+      title={`Sign in to the ${words.app}?`}
       lead={
         userLoading ? undefined : (
           // One text node, so a long unbroken username wraps inside the column.
           <span style={{ overflowWrap: 'anywhere' }}>
-            The Semaphore Chat app on this computer will be signed in as{' '}
+            The Semaphore Chat app on this {words.device} will be signed in as{' '}
             <Text variant="bodyStrong" as="span">
               {who}
             </Text>
@@ -123,11 +165,11 @@ export function DesktopLoginScreen({
         </Stack>
       )}
       <Alert severity="warning" announce={false}>
-        Only continue if you just chose &ldquo;Sign in with browser&rdquo; in the desktop app
+        Only continue if you just chose &ldquo;Sign in with browser&rdquo; in the {words.app}{' '}
         yourself. Never continue from a link someone sent you.
       </Alert>
       {error && errorKind ? (
-        <Alert severity="danger">{REFUSAL_COPY[errorKind]}</Alert>
+        <Alert severity="danger">{refusalCopy(errorKind, words.app)}</Alert>
       ) : null}
       <form method="post" onSubmit={handleSubmit}>
         <Stack gap="md">
@@ -155,7 +197,7 @@ export function DesktopLoginScreen({
             loading={pending}
             disabled={!ready}
           >
-            Sign in to the desktop app
+            Sign in to the {words.app}
           </Button>
         </Stack>
       </form>

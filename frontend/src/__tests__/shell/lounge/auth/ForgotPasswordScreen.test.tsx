@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   gifSearchEnabled: false,
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
+  appBrowserLogin: true,
 };
 
 function Here() {

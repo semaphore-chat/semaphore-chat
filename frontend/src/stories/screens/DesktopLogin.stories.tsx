@@ -1,7 +1,8 @@
 /**
- * The browser half of "Sign in with browser" for the desktop app (#442):
- * the page the app opens at /#/desktop-login, where a signed-in user
- * confirms signing the app in as themselves.
+ * The browser half of "Sign in with browser" for the native apps (#442,
+ * #1170): the page the app opens at /#/desktop-login, where a signed-in user
+ * confirms signing the app in as themselves. The Android stories open the
+ * link the Android app sends (`return=android`).
  */
 import { http, HttpResponse } from 'msw';
 import { buildScenario } from '../fixtures/builder';
@@ -28,13 +29,13 @@ const longNameScenario = buildScenario({
 export const ConfirmLongName = defineScreen(longNameScenario, LINK);
 
 /** The server refused to approve (e.g. a session from before sessions were tracked). */
-const clickApprove = () =>
+const clickApprove = (label = 'Sign in to the desktop app') => () =>
   Array.from(document.querySelectorAll('button')).find(
     // It stays disabled until the current user has loaded: a click before then does nothing.
-    (button) => button.textContent === 'Sign in to the desktop app' && !button.disabled,
+    (button) => button.textContent === label && !button.disabled,
   );
 const ApproveWithPassword = () => (
-  <SandboxShell path={LINK} overlay={<ClickOnMount find={clickApprove} />}>
+  <SandboxShell path={LINK} overlay={<ClickOnMount find={clickApprove()} />}>
     <DesktopLoginPage redirect={() => {}} initialPassword="correct horse" />
   </SandboxShell>
 );
@@ -73,3 +74,35 @@ export const Cancelled: LadleStoryComponent = () => (
   </SandboxShell>
 );
 Cancelled.msw = makeHandlers(bigCommunityScenario);
+
+const ANDROID_LINK = `/desktop-login?challenge=${'c'.repeat(43)}&state=${'s'.repeat(43)}&return=android`;
+
+/** The Android app's link: confirm signing the Android app on this phone in. */
+export const AndroidConfirm = defineScreen(bigCommunityScenario, ANDROID_LINK);
+
+/**
+ * Approved for the Android app: the browser was sent to the app, and "Return to the app" hands the
+ * code over again if it didn't open.
+ */
+export const AndroidReturnToApp: LadleStoryComponent = () => (
+  <SandboxShell
+    path={ANDROID_LINK}
+    overlay={<ClickOnMount find={clickApprove('Sign in to the Android app')} />}
+  >
+    <DesktopLoginPage redirect={() => {}} initialPassword="correct horse" />
+  </SandboxShell>
+);
+AndroidReturnToApp.msw = [
+  http.post('/api/auth/desktop/authorize', () =>
+    HttpResponse.json({ code: 'k'.repeat(43), expiresInSeconds: 60 }),
+  ),
+  ...makeHandlers(bigCommunityScenario),
+];
+
+/** Cancelled for the Android app: the app stops waiting. */
+export const AndroidCancelled: LadleStoryComponent = () => (
+  <SandboxShell path={ANDROID_LINK} overlay={null}>
+    <DesktopLoginPage redirect={() => {}} initialPhase="cancelled" />
+  </SandboxShell>
+);
+AndroidCancelled.msw = makeHandlers(bigCommunityScenario);

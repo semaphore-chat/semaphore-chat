@@ -23,6 +23,7 @@ const SETTINGS: PublicSettingsResponseDto = {
   gifSearchEnabled: false,
   passwordResetEnabled: true,
   desktopBrowserLogin: true,
+  appBrowserLogin: true,
 };
 
 const publicSettings = (overrides: Partial<PublicSettingsResponseDto>): HttpHandler =>

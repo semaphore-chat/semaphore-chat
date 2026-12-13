@@ -331,6 +331,263 @@ async fn without_a_loopback_browser_sign_in_is_unavailable() {
 
 // --- The connection probe's setup status ---
 
+// --- Sign in with browser through an app link (Android) ---
+
+struct AppBrowser {
+    rig: Rig,
+    driver: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for AppBrowser {
+    fn drop(&mut self) {
+        self.rig.core.shutdown();
+        self.driver.abort();
+    }
+}
+
+/// A probed server that says `appBrowserLogin` (`Some`) or is older than it (`None`). No loopback:
+/// the app-link way needs none.
+async fn app_rig(app: Option<bool>) -> AppBrowser {
+    let rig = Rig::new();
+    let mut answer = settings(true, "OPEN");
+    if let Some(app) = app {
+        answer["appBrowserLogin"] = json!(app);
+    }
+    rig.backend.w3.answer("public_settings", answer);
+    let info = rig
+        .core
+        .probe_server("http://server/".into())
+        .await
+        .unwrap();
+    assert_eq!(info.app_browser_sign_in, app == Some(true));
+    let driver = drive(&rig.core);
+    AppBrowser { rig, driver }
+}
+
+fn app_link(code: &str, state: &str) -> String {
+    format!("app.semaphorechat.android://sign-in?code={code}&state={state}")
+}
+
+#[tokio::test]
+async fn an_app_link_sign_in_redeems_the_code_with_the_verifier_of_the_challenge() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    b.rig
+        .backend
+        .w3
+        .answer("redeem", json!({ "accessToken": "a.b.c" }));
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    assert!(url.starts_with("http://server/#/desktop-login?"), "{url}");
+    assert_eq!(query(&url, "return"), "android");
+    assert!(!url.contains("port="), "{url}");
+    let state = query(&url, "state");
+    let challenge = query(&url, "challenge");
+    assert!(matches!(
+        core.browser_sign_in(),
+        BrowserSignInView::Waiting { .. }
+    ));
+
+    // A link with another state, or of another shape, changes nothing.
+    assert!(!core.finish_browser_sign_in(app_link(CODE, "nope")).await);
+    assert!(
+        !core
+            .finish_browser_sign_in(format!(
+                "app.semaphorechat.android://join?code={CODE}&state={state}"
+            ))
+            .await
+    );
+    assert!(matches!(
+        core.browser_sign_in(),
+        BrowserSignInView::Waiting { .. }
+    ));
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+
+    assert!(core.finish_browser_sign_in(app_link(CODE, &state)).await);
+    assert!(matches!(core.session(), SessionState::SignedIn { .. }));
+    assert_eq!(core.browser_sign_in(), BrowserSignInView::Idle);
+    // The same link again (a recreated activity) finds no attempt.
+    assert!(!core.finish_browser_sign_in(app_link(CODE, &state)).await);
+    assert_eq!(b.rig.backend.w3.count("redeem"), 1);
+
+    let redeem = b
+        .rig
+        .backend
+        .w3
+        .calls()
+        .into_iter()
+        .find(|call| call.starts_with("redeem "))
+        .unwrap();
+    let parts: Vec<&str> = redeem.split(' ').collect();
+    assert_eq!(parts[1], CODE);
+    let verifier = parts[2];
+    assert_eq!(base64url(&Sha256::digest(verifier.as_bytes())), challenge);
+    no_secret_in(&b.rig.events.take(), &[verifier, &state, CODE]);
+}
+
+#[tokio::test]
+async fn cancel_on_the_page_comes_back_as_denied() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    let state = query(&url, "state");
+    assert!(
+        core.finish_browser_sign_in(format!(
+            "app.semaphorechat.android://sign-in?error=access_denied&state={state}"
+        ))
+        .await
+    );
+    assert_eq!(
+        core.browser_sign_in(),
+        BrowserSignInView::Failed {
+            reason: BrowserSignInFailure::Denied
+        }
+    );
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_link_attempt_times_out_and_a_late_link_is_ignored() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    // Let the driver start the deadline's wait before the clock moves.
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(matches!(
+        core.browser_sign_in(),
+        BrowserSignInView::Waiting { .. }
+    ));
+    tokio::time::advance(std::time::Duration::from_millis(
+        semaphore_core::commands::browser_sign_in::BROWSER_SIGN_IN_TIMEOUT_MS + 1,
+    ))
+    .await;
+    until(|| matches!(core.browser_sign_in(), BrowserSignInView::Failed { .. })).await;
+    assert_eq!(
+        core.browser_sign_in(),
+        BrowserSignInView::Failed {
+            reason: BrowserSignInFailure::TimedOut
+        }
+    );
+    assert!(
+        !core
+            .finish_browser_sign_in(app_link(CODE, &query(&url, "state")))
+            .await
+    );
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+}
+
+/// The link's own expiry check, apart from the deadline's timer: with the wall clock past the
+/// deadline and tokio's time not moved (the timer has not fired), a valid link still fails the
+/// attempt as timed out and redeems nothing.
+#[tokio::test(start_paused = true)]
+async fn a_valid_link_after_the_deadline_times_out_even_before_the_timer_fires() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    b.rig
+        .backend
+        .w3
+        .answer("redeem", json!({ "accessToken": "a.b.c" }));
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    b.rig
+        .clock
+        .advance(semaphore_core::commands::browser_sign_in::BROWSER_SIGN_IN_TIMEOUT_MS + 1);
+    assert!(matches!(
+        core.browser_sign_in(),
+        BrowserSignInView::Waiting { .. }
+    ));
+    assert!(
+        !core
+            .finish_browser_sign_in(app_link(CODE, &query(&url, "state")))
+            .await
+    );
+    assert_eq!(
+        core.browser_sign_in(),
+        BrowserSignInView::Failed {
+            reason: BrowserSignInFailure::TimedOut
+        }
+    );
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+    assert!(!matches!(core.session(), SessionState::SignedIn { .. }));
+}
+
+#[tokio::test]
+async fn a_second_app_link_attempt_replaces_the_first_and_cancel_ends_it() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    let first = core.start_app_browser_sign_in().await.unwrap();
+    let second = core.start_app_browser_sign_in().await.unwrap();
+    assert_ne!(query(&first, "state"), query(&second, "state"));
+    assert!(
+        !core
+            .finish_browser_sign_in(app_link(CODE, &query(&first, "state")))
+            .await
+    );
+    assert!(matches!(
+        core.browser_sign_in(),
+        BrowserSignInView::Waiting { .. }
+    ));
+    core.cancel_browser_sign_in();
+    assert_eq!(core.browser_sign_in(), BrowserSignInView::Idle);
+    assert!(
+        !core
+            .finish_browser_sign_in(app_link(CODE, &query(&second, "state")))
+            .await
+    );
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+}
+
+#[tokio::test]
+async fn a_refused_app_link_code_fails_the_attempt_in_the_servers_words() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    b.rig
+        .backend
+        .w3
+        .fail_next("redeem", error(401, "UNAUTHENTICATED"));
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    assert!(
+        core.finish_browser_sign_in(app_link(CODE, &query(&url, "state")))
+            .await
+    );
+    let BrowserSignInView::Failed {
+        reason: BrowserSignInFailure::Refused { error },
+    } = core.browser_sign_in()
+    else {
+        panic!("{:?}", core.browser_sign_in());
+    };
+    assert_eq!(error.code, "UNAUTHENTICATED");
+    assert_eq!(core.session(), SessionState::SignedOut);
+}
+
+#[tokio::test]
+async fn a_server_without_app_browser_sign_in_says_not_offered() {
+    for app in [None, Some(false)] {
+        let b = app_rig(app).await;
+        assert!(b.rig.core.start_app_browser_sign_in().await.is_err());
+        assert_eq!(
+            b.rig.core.browser_sign_in(),
+            BrowserSignInView::Failed {
+                reason: BrowserSignInFailure::NotOffered
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_app_link_never_finishes_a_loopback_attempt() {
+    let b = browser_rig(true).await;
+    let core = &b.rig.core;
+    let url = core.start_browser_sign_in().await.unwrap();
+    assert!(
+        !core
+            .finish_browser_sign_in(app_link(CODE, &query(&url, "state")))
+            .await
+    );
+    assert!(!b.loopback.last().is_closed());
+    assert_eq!(b.rig.backend.w3.count("redeem"), 0);
+}
+
 #[tokio::test]
 async fn the_probe_learns_an_instance_with_no_users_needs_setup() {
     let rig = Rig::new();

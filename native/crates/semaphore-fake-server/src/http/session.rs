@@ -264,6 +264,7 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "gifSearchEnabled": false,
         "passwordResetEnabled": false,
         "desktopBrowserLogin": true,
+        "appBrowserLogin": true,
     });
     if let Some(object) = settings.as_object_mut() {
         for (key, value) in &crate::lock(&inner.accounts).public_settings {
