@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AdminActionKind
+import uniffi.semaphore.AdminOp
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberRolesView
@@ -72,9 +74,30 @@ private fun notAllowed(reason: NotAllowed?): Blocked? = when (reason) {
     null -> null
 }
 
+/**
+ * The gives (true) and takes (false) core has running on a member's roles, by role: core keeps
+ * them on the member's view however the change was started, and after this app's store for the
+ * page has gone.
+ */
+fun runningRoles(op: AdminOp): Map<String, Boolean> = op.actions
+    .filter { it.busy }
+    .mapNotNull { state ->
+        val role = state.action.targetId ?: return@mapNotNull null
+        when (state.action.kind) {
+            AdminActionKind.ASSIGN_ROLE -> role to true
+            AdminActionKind.UNASSIGN_ROLE -> role to false
+            else -> null
+        }
+    }
+    .toMap()
+
 /** Core's member roles as Manage roles names them (a member always holds Member once known). */
 fun memberRolesRead(view: MemberRolesView) = MemberRolesRead(
-    shown(view.state, MemberRolesInfo(view.held.toSet(), view.changeable.toSet(), notAllowed(view.notAllowed)), empty = view.held.isEmpty()),
+    shown(
+        view.state,
+        MemberRolesInfo(view.held.toSet(), view.changeable.toSet(), notAllowed(view.notAllowed), runningRoles(view.op)),
+        empty = view.held.isEmpty(),
+    ),
     failed(view.state),
 )
 
@@ -155,6 +178,10 @@ data class RoleAssignState(
         val held = (read as? Load.Ready)?.value
         val heldIds = held?.mapTo(HashSet()) { it.id }.orEmpty()
         val avatars = people?.associateBy { it.id }.orEmpty()
+        // Core's holders carry no changes on their way; an open Manage roles read does.
+        val running = members.mapNotNull { (userId, read) ->
+            (read.info as? Load.Ready)?.value?.running?.get(roleId)?.let { userId to it }
+        }.toMap()
         val rows: Load<List<RoleHolderRow>> = when (read) {
             is Load.Ready -> Load.Ready(
                 matchPeople(read.value, query).map { person ->
@@ -162,7 +189,7 @@ data class RoleAssignState(
                     RoleHolderRow(
                         // Core's holders carry no picture: the community's row has it.
                         person.copy(avatarFileId = person.avatarFileId ?: avatars[person.id]?.avatarFileId),
-                        removing = pending[key]?.give == false,
+                        removing = (pending[key]?.give ?: running[person.id]) == false,
                         error = errors[key],
                     )
                 },
@@ -188,7 +215,8 @@ data class RoleAssignState(
             candidates = candidates,
             truncated = community.truncated,
             query = query,
-            adding = pending.filter { it.key.roleId == roleId && it.value.give }.keys.mapTo(HashSet()) { it.userId },
+            adding = pending.filter { it.key.roleId == roleId && it.value.give }.keys.mapTo(HashSet()) { it.userId } +
+                running.filterValues { it }.keys,
             addErrors = errors.filter { it.key.roleId == roleId && it.key.userId !in heldIds }.mapKeys { it.key.userId },
             locked = locked,
         )
@@ -212,6 +240,11 @@ class RoleAssignStore(
     private val scope: CoroutineScope,
 ) {
     private val state = MutableStateFlow(RoleAssignState())
+
+    /** Reads run on a change's coroutine and on core's update thread: the newest one written wins. */
+    private val reads = Any()
+    private var readsStarted = 0L
+    private var readWritten = 0L
 
     val model: StateFlow<RoleAssignState> = state
 
@@ -242,13 +275,32 @@ class RoleAssignStore(
         )
     }
 
+    /**
+     * Reads everything the open pages show. A read that finishes after a newer one was written is
+     * dropped: what it read is older.
+     */
     fun read() {
+        val seq = synchronized(reads) { ++readsStarted }
         val current = state.value
         val rights = backend.rights(communityId)
         val roles = backend.roles(communityId)
         val community = backend.community(communityId)
         val members = current.members.keys.associateWith { backend.memberRoles(communityId, it) }
         val holders = current.holders.keys.associateWith { backend.roleMembers(communityId, it) }
+        synchronized(reads) {
+            if (seq < readWritten) return
+            readWritten = seq
+            write(rights, roles, community, members, holders)
+        }
+    }
+
+    private fun write(
+        rights: CommunityRights?,
+        roles: RolesRead,
+        community: CommunityPeople,
+        members: Map<String, MemberRolesRead>,
+        holders: Map<String, HoldersRead>,
+    ) {
         state.update {
             landed(
                 it.copy(
@@ -316,6 +368,9 @@ class RoleAssignStore(
         var started = false
         state.update { current ->
             if (key in current.pending) return@update current
+            // Core already has this one on its way (started before this store was made).
+            val read = (current.members[userId]?.info as? Load.Ready)?.value
+            if (read != null && roleId in read.running) return@update current
             started = true
             current.copy(pending = current.pending + (key to PendingAssign(give)), errors = current.errors - key)
         }

@@ -22,6 +22,11 @@ data class MemberRolesInfo(
     val changeable: Set<String> = emptySet(),
     /** Why none of their roles may be changed (core's), or null. */
     val notAllowed: Blocked? = null,
+    /**
+     * The gives (true) and takes (false) core has on their way for this member, by role: one
+     * started before this page (or this app's store for it) came back still shows.
+     */
+    val running: Map<String, Boolean> = emptyMap(),
 )
 
 /** A role's row on Manage roles: its box as it shows, and why it is off. */
@@ -57,9 +62,9 @@ fun memberRoleRows(
     }
     MemberRoleRow(
         role = role,
-        checked = pending[role.id] ?: (role.id in member.held),
+        checked = (pending[role.id] ?: member.running[role.id]) ?: (role.id in member.held),
         blocked = blocked,
-        busy = role.id in pending,
+        busy = role.id in pending || role.id in member.running,
         error = errors[role.id],
     )
 }

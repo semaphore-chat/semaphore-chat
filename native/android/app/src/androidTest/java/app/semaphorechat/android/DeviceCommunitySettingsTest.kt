@@ -69,6 +69,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.semaphore.LoadState
 
 /**
  * The community menu and its settings on the emulator, against the fake server
@@ -286,64 +287,78 @@ class DeviceCommunitySettingsTest {
         val server = argument("server")
         val pri = argument("author")
         val owner = signedInAs(server, "me")
-        openMenu(expectInvite = true)
-        tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+        try {
+            openMenu(expectInvite = true)
+            tap(settings)
+            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
 
-        // A role to give: a name and one permission.
-        tap(hasTestTag(RoleSettingsTags.CREATE))
-        type(RoleSettingsTags.EDIT_NAME, "device-assign")
-        val pin = hasTestTag(RoleSettingsTags.action("PIN_MESSAGE"))
-        waitFor(pin)
-        compose.onNode(pin).performScrollTo()
-        compose.onNode(pin).whenStill(compose).performClick()
-        tap(hasTestTag(SettingsTags.SAVE))
-        gone(hasTestTag(RoleSettingsTags.EDIT_NAME))
-        val made = hasText("device-assign") and hasClickAction()
+            // A role to give: a name and one permission.
+            tap(hasTestTag(RoleSettingsTags.CREATE))
+            type(RoleSettingsTags.EDIT_NAME, "device-assign")
+            val pin = hasTestTag(RoleSettingsTags.action("PIN_MESSAGE"))
+            waitFor(pin)
+            compose.onNode(pin).performScrollTo()
+            compose.onNode(pin).whenStill(compose).performClick()
+            tap(hasTestTag(SettingsTags.SAVE))
+            gone(hasTestTag(RoleSettingsTags.EDIT_NAME))
+            val made = hasText("device-assign") and hasClickAction()
 
-        // Its row > Members: add pri, she shows as holding it; remove her, she's back among the rest.
-        tap(made)
-        tap(hasTestTag(RoleSettingsTags.MEMBERS))
-        type(RoleAssignTags.SEARCH, "pri")
-        tap(hasTestTag(RoleAssignTags.add(pri)))
-        waitFor(hasTestTag(RoleAssignTags.holder(pri)))
-        gone(hasTestTag(RoleAssignTags.add(pri)))
-        tap(hasTestTag(RoleAssignTags.remove(pri)))
-        gone(hasTestTag(RoleAssignTags.holder(pri)))
-        waitFor(hasTestTag(RoleAssignTags.add(pri)))
-        back(owner)
-        waitFor(hasTestTag(RoleSettingsTags.CREATE))
-        back(owner)
-        back(owner)
-        waitFor(menu)
+            // Its row > Members: add pri, she shows as holding it; remove her, she's back among the rest.
+            tap(made)
+            tap(hasTestTag(RoleSettingsTags.MEMBERS))
+            type(RoleAssignTags.SEARCH, "pri")
+            tap(hasTestTag(RoleAssignTags.add(pri)))
+            waitFor(hasTestTag(RoleAssignTags.holder(pri)))
+            gone(hasTestTag(RoleAssignTags.add(pri)))
+            tap(hasTestTag(RoleAssignTags.remove(pri)))
+            gone(hasTestTag(RoleAssignTags.holder(pri)))
+            waitFor(hasTestTag(RoleAssignTags.add(pri)))
+            back(owner)
+            waitFor(hasTestTag(RoleSettingsTags.CREATE))
+            back(owner)
+            back(owner)
+            waitFor(menu)
 
-        // pri's long press in the members sheet > Manage roles: tick the role, then untick it.
-        openMembers()
-        val list = hasTestTag(MembersText.LIST_TAG)
-        compose.onNode(list, useUnmergedTree = true).performScrollToNode(hasText("pri"))
-        val priRow = hasText("pri") and hasClickAction()
-        waitFor(priRow)
-        compose.onNode(priRow).whenStill(compose).performTouchInput { longClick() }
-        tap(hasTestTag(ModerationText.MANAGE_ROLES_TAG) and hasClickAction())
-        val box = hasText("device-assign") and hasClickAction()
-        waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off))
-        compose.onNode(box).performScrollTo()
-        tap(box)
-        waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.On) and isEnabledNode())
-        tap(box)
-        waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off) and isEnabledNode())
-        back(owner)
+            // pri's long press in the members sheet > Manage roles: tick the role, then untick it.
+            openMembers()
+            val list = hasTestTag(MembersText.LIST_TAG)
+            compose.onNode(list, useUnmergedTree = true).performScrollToNode(hasText("pri"))
+            val priRow = hasText("pri") and hasClickAction()
+            waitFor(priRow)
+            compose.onNode(priRow).whenStill(compose).performTouchInput { longClick() }
+            tap(hasTestTag(ModerationText.MANAGE_ROLES_TAG) and hasClickAction())
+            val box = hasText("device-assign") and hasClickAction()
+            waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off))
+            compose.onNode(box).performScrollTo()
+            tap(box)
+            waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.On) and isEnabledNode())
+            tap(box)
+            waitFor(box and SemanticsMatcher.expectValue(Toggle, ToggleableState.Off) and isEnabledNode())
+            back(owner)
 
-        // Tidy: the role goes, so the other tests' role counts hold.
-        waitFor(menu)
-        openMenu(expectInvite = true)
-        tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
-        tap(made)
-        tap(hasTestTag(RoleSettingsTags.DELETE))
-        tap(hasText(RoleText.DELETE) and hasClickAction() and !hasTestTag(RoleSettingsTags.DELETE))
-        gone(made)
-        closeAndAwaitDetach(owner)
+            // Tidy: the role goes, so the other tests' role counts hold.
+            waitFor(menu)
+            openMenu(expectInvite = true)
+            tap(settings)
+            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+            tap(made)
+            tap(hasTestTag(RoleSettingsTags.DELETE))
+            tap(hasText(RoleText.DELETE) and hasClickAction() and !hasTestTag(RoleSettingsTags.DELETE))
+            gone(made)
+            closeAndAwaitDetach(owner)
+        } finally {
+            // A failure part way leaves the role for the other tests' counts: core drops it (if it's still there).
+            dropRole("device-assign")
+        }
+    }
+
+    /** Deletes the first community's role [name] through core, if a session is up and the role is there. */
+    private fun dropRole(name: String) = runCatching {
+        val core = SemaphoreHost.current()?.host?.core() ?: return@runCatching
+        val community = core.communities().firstOrNull { it.name == DeviceSignIn.FIRST_COMMUNITY } ?: return@runCatching
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.roles(community.id).state !is LoadState.Loading }
+        val role = core.roles(community.id).roles.firstOrNull { it.name == name } ?: return@runCatching
+        runBlocking { core.deleteRole(community.id, role.id) }
     }
 
     private fun isEnabledNode() = SemanticsMatcher("is enabled") {

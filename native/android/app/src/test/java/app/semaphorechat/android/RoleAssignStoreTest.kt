@@ -31,7 +31,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.AdminAction
+import uniffi.semaphore.AdminActionKind
+import uniffi.semaphore.AdminActionState
+import uniffi.semaphore.AdminOp
 import uniffi.semaphore.CoreException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import uniffi.semaphore.ViewKey
 
 /**
@@ -60,6 +66,10 @@ class RoleAssignStoreTest {
         var notAllowed: Blocked? = null
         /** Core's last read of a member's roles or a role's holders failed (its rows still shown). */
         var readFailure: String? = null
+        /** The gives (true) and takes (false) core has on their way, by member and role. */
+        var running: Map<String, Map<String, Boolean>> = emptyMap()
+        /** The next member read takes what core shows, then waits here before it returns. */
+        var holdNextRead: Pair<CountDownLatch, CountDownLatch>? = null
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
         val calls = mutableListOf<String>()
@@ -70,8 +80,18 @@ class RoleAssignStoreTest {
 
         override fun rights(communityId: String) = rights
         override fun roles(communityId: String) = RolesRead(Load.Ready(RolesInfo(rolesShown)))
-        override fun memberRoles(communityId: String, userId: String) =
-            MemberRolesRead(Load.Ready(MemberRolesInfo(shown[userId].orEmpty(), changeable, notAllowed)), readFailure)
+        override fun memberRoles(communityId: String, userId: String): MemberRolesRead {
+            val read = MemberRolesRead(
+                Load.Ready(MemberRolesInfo(shown[userId].orEmpty(), changeable, notAllowed, running[userId].orEmpty())),
+                readFailure,
+            )
+            holdNextRead?.let { (entered, release) ->
+                holdNextRead = null
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            return read
+        }
         override fun roleMembers(communityId: String, roleId: String) = HoldersRead(
             // Core's holders carry no picture.
             Load.Ready(people.filter { roleId in shown[it.id].orEmpty() }.map { it.copy(avatarFileId = null) }),
@@ -401,5 +421,83 @@ class RoleAssignStoreTest {
         store.keep(users = emptySet(), roles = emptySet())
         store.openRole("crew")
         assertEquals("", store.page("crew").query)
+    }
+
+    @Test
+    fun coresRunningRolesComeFromItsOpOnTheMember() {
+        fun state(kind: AdminActionKind, target: String?, busy: Boolean) =
+            AdminActionState(AdminAction(kind, target), busy, null, null)
+        val op = AdminOp(
+            busy = true,
+            upload = null,
+            error = null,
+            action = null,
+            actions = listOf(
+                state(AdminActionKind.ASSIGN_ROLE, "mods", busy = true),
+                state(AdminActionKind.UNASSIGN_ROLE, "crew", busy = true),
+                // Failed, not running: the box is the user's again.
+                state(AdminActionKind.ASSIGN_ROLE, "admin", busy = false),
+                state(AdminActionKind.ASSIGN_ROLE, null, busy = true),
+            ),
+            finished = emptyList(),
+        )
+        assertEquals(mapOf("mods" to true, "crew" to false), runningRoles(op))
+    }
+
+    @Test
+    fun aGiveCoreStillHasOnItsWayShowsBusyWhenThePageComesBackAndIsNotSentAgain() = runTest {
+        // Back, then Manage roles again before the server answered: a new store, core's op still running.
+        val core = FakeBackend().apply {
+            running = mapOf("ada" to mapOf("mods" to true, "crew" to false))
+        }
+        val store = store(core)
+        store.openMember("ada")
+        val mods = store.row("ada", "mods")
+        assertTrue(mods.checked)
+        assertTrue(mods.busy)
+        assertFalse(mods.enabled)
+        val crew = store.row("ada", "crew")
+        assertFalse(crew.checked)
+        assertFalse(crew.enabled)
+
+        store.change("ada", "mods", give = true)
+        advanceUntilIdle()
+        assertTrue(core.calls.isEmpty())
+        // The role's Members (with Manage roles open) shows the same.
+        store.openRole("mods")
+        assertTrue("ada" in store.page("mods").adding)
+        store.openRole("crew")
+        assertTrue((store.page("crew").holders as Load.Ready).value.single { it.person.id == "ada" }.removing)
+
+        // Core's change ends: the box is the user's again, as core shows it.
+        core.running = emptyMap()
+        core.shown = mapOf("ada" to setOf("member", "mods"), "bo" to setOf("member"), "cy" to setOf("member"))
+        store.refresh(setOf(ViewKey.MemberRoles("c1", "ada")), requested = false)
+        assertTrue(store.row("ada", "mods").checked)
+        assertTrue(store.row("ada", "mods").enabled)
+        assertFalse(store.row("ada", "crew").checked)
+        assertTrue(store.row("ada", "crew").enabled)
+    }
+
+    @Test
+    fun anOlderReadFinishingAfterANewerOneIsDropped() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openMember("ada")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        core.holdNextRead = entered to release
+        // The older read takes what core shows now (no Mods), then stalls.
+        val older = Thread { store.read() }.apply { start() }
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        // Core now shows Mods; a newer read writes it.
+        core.shown = core.shown + ("ada" to setOf("member", "crew", "mods"))
+        store.read()
+        assertTrue(store.row("ada", "mods").checked)
+        // The older read finishes last: what it read is dropped.
+        release.countDown()
+        older.join(10_000)
+        assertFalse(older.isAlive)
+        assertTrue(store.row("ada", "mods").checked)
     }
 }
