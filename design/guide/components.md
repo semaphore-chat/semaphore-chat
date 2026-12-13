@@ -15,14 +15,14 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-five components exist so far: Text, Button, Icon, IconButton, KeyCap,
+Fifty-seven components exist so far: Text, Button, Icon, IconButton, KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
-UnreadBar (Android kit only so far), ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
+UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
 The Android app's Compose kit (`native/android/kit`) has the pieces its first
 screens need, with the same names and options in Compose's style (enums for
@@ -32,7 +32,7 @@ Text, Button, Icon, IconButton, TextField, ListRow, Avatar (with the
 Skeleton, Spinner, Alert, Island, Card, Sheet (a bottom sheet that takes the
 system Back while open), ProfileCover and Dock, DockDivider and DockItem, and in
 `kit/chat` the chat pieces its conversation screens use (MessageRow,
-ListSeparator, JumpToLatest, UnreadBar, TypingLine and the rest). They take the touch values in [Tokens and colour](tokens-and-colour.md)
+ListSeparator, JumpToLatest, UnreadBar, SeenLine, TypingLine and the rest). They take the touch values in [Tokens and colour](tokens-and-colour.md)
 ("Touch density"). Their stories are in
 `native/android/kit/src/test/.../stories/KitStories.kt` (ids `kit-text`,
 `kit-button`, `kit-icon-button`, `kit-text-field`, `kit-list-row`,
@@ -1691,6 +1691,43 @@ message is not loaded, with the time as a list writes it.
 
 Stories: `kit-unread-bar` (Android: dark, light and tinted, short and long
 labels). Android kit only so far: the web and GPUI kits are #1238.
+
+### SeenLine
+
+"Seen by" under the reader's own newest message in a direct message: who has
+read it.
+
+**Use it when** a DM's newest sent message of the reader's has been read by
+someone in it.
+
+**Do not use it when** nobody has read it yet, the message is still sending,
+the list is away from the newest messages, or the conversation is a channel or
+a thread: draw nothing.
+
+One line in the message's column, under its reactions and thread link: an
+`xs` Eye icon, then "Seen by" and the first two readers' names ("Seen by Ava,
+Ben"), then "+N" for everyone else, all in `small` secondary text. The names
+are cut with an ellipsis when they don't fit; "+N" never is. Its accessible
+name is the whole line in words ("Seen by Ava, Ben and 3 more"). Readers are
+listed earliest first. The full list (up to 15 names, then "+N more") shows on
+hover on desktop and in a Sheet on a tap on Android, where the line is a button
+only when more than one person has read the message.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`names`|text|none (required)|"Seen by" and the first two names.|
+|`more`|text|none|"+N": the readers not named.|
+|`label`|text|`names` and `more`|What a screen reader says.|
+|`onShow`|function|none|Show everyone who read it (Android's Sheet); without it the line is not a button.|
+
+Both native clients draw it the same way. Desktop draws it in its message list
+(`semaphore-ui/src/messages/seen.rs`, `SeenLine`, and `row.rs`'s
+`render_seen`, with the full list in a tooltip); Android has it in the Compose
+kit (`kit/chat/ChatBits.kt`). The web marks each read message of the
+reader's with an eye and a tooltip (`SeenByTooltip`), outside the kit. Who has
+read it is core's `seen_by`.
+
+Stories: `kit-seen-line` (Android), and the screens' `screen-chat-dm-seen*`.
 
 ### PanelPane
 

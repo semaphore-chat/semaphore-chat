@@ -106,6 +106,9 @@ class CallTapCoreJvmTest {
             core.pushIncomingCall(ring(30_000).toPushed())
             assertNotNull("core rings", core.incomingCall())
             model.callTapped(CallTap(ring(30_000), answer = true))
+            // A tap in the moment sign-in completes is held and replayed by the session collector
+            // (#1313): wait for the answer it ends in, then check the ring stopped.
+            until("the answer request") { model.answerRequest.value != null }
             assertNull("the ringtone stopped", core.incomingCall())
             assertEquals(AnswerRequest(dm, "Priya"), model.answerRequest.value)
         }
