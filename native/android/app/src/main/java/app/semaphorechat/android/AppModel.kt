@@ -105,6 +105,8 @@ class AppModel(
     val voice: VoiceStore? = null,
     /** Settings > Voice & video, kept on this phone; null without a voice engine. */
     val voiceSettings: VoiceSettingsStore? = null,
+    /** Settings > Voice & video > Call sounds, this phone's own (#1183). */
+    val callSounds: CallSoundsStore? = null,
     /** The DM call ringing in the app ([IncomingCallController.ring]), for the in-app prompt. */
     val ringing: StateFlow<Ring?> = MutableStateFlow(null),
     /** Pictures from other sites and Settings > Privacy (none in a test that doesn't need them). */

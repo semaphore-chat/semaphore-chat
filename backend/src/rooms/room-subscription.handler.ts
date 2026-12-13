@@ -47,6 +47,7 @@ import {
   RoleAssignedEvent,
   RoleUnassignedEvent,
   InstanceRolesUpdatedEvent,
+  UserBlocksChangedEvent,
   UserProfileUpdatedEvent,
 } from './room-subscription.events';
 
@@ -752,6 +753,20 @@ export class RoomSubscriptionHandler {
       friendshipRecipients(event),
       ServerEvents.FRIEND_REMOVED,
       friendshipPayload(event),
+    );
+  }
+
+  @OnEvent(RoomEvents.USER_BLOCKS_CHANGED)
+  onUserBlocksChanged({
+    blockerId,
+    blockedUserId,
+    blocked,
+  }: UserBlocksChangedEvent): void {
+    // The blocker's own room only, never the other user's: being blocked is not announced.
+    this.websocketService.sendToRoom(
+      RoomName.user(blockerId),
+      ServerEvents.USER_BLOCKS_CHANGED,
+      { blockedUserId, blocked },
     );
   }
 

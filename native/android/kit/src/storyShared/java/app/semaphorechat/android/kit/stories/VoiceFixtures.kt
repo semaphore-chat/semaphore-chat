@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.kit.stories
 
+import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 
 private val VOICE_NAMES = listOf(
@@ -19,5 +20,7 @@ fun voiceRoom(count: Int): List<VoiceParticipant> = (0 until count).map { i ->
         muted = i == 3 || i == 4,
         deafened = i == 4,
         serverMuted = i == 5,
+        // A measured, healthy connection: the header's bars show it, the tiles don't.
+        quality = CallQuality.Good,
     )
 }

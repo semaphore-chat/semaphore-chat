@@ -660,6 +660,11 @@ export type FriendshipPayloadDto = {
     userBId: string;
 };
 
+export type UserBlocksChangedPayloadDto = {
+    blockedUserId: string;
+    blocked: boolean;
+};
+
 export type CommunityUpdatedPayloadDto = {
     communityId: string;
     name: string;

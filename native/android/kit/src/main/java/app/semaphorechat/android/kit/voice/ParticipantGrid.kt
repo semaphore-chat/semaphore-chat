@@ -202,10 +202,14 @@ private fun CallTileView(
     val person = tile.person
     when (tile) {
         is CallTile.Person -> PersonPress(person, modifier, onOpenPerson) { inner ->
-            if (person.video != null) {
-                VideoTile(person, bucket, person.video, inner, mirror = person.self)
-            } else {
-                ParticipantTile(person, bucket, inner)
+            Box(inner) {
+                if (person.video != null) {
+                    VideoTile(person, bucket, person.video, Modifier.fillMaxSize(), mirror = person.self)
+                } else {
+                    ParticipantTile(person, bucket, Modifier.fillMaxSize())
+                }
+                // A poor or lost connection, at the tile's top-start corner (desktop's place).
+                TileQuality(person.quality, Modifier.align(Alignment.TopStart).padding(Tokens.Space.Sm))
             }
         }
         is CallTile.Screen -> ScreenShareTile(

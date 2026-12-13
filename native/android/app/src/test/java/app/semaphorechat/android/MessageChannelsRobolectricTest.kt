@@ -228,12 +228,21 @@ class MessageChannelsRobolectricTest {
         // VideoPlayback.kt is the image viewer's video player: it plays a video the user opened
         // (holding audio focus, muted when a call is up), never a message's sound. Only its
         // MediaPlayer is allowed; SoundPool and ToneGenerator stay banned there too.
+        // CallCues.kt plays core's call cues (#1183) on a SoundPool in the call's own audio
+        // (voice-communication usage), never a message's sound: only its SoundPool is allowed.
         val offenders = sources.filter { file ->
             val text = file.readText()
-            val checked = if (file.name == "VideoPlayback.kt") text.replace(Regex("""\bMediaPlayer\b"""), "") else text
+            val checked = when (file.name) {
+                "VideoPlayback.kt" -> text.replace(Regex("""\bMediaPlayer\b"""), "")
+                "CallCues.kt" -> text.replace(Regex("""\bSoundPool\b"""), "")
+                else -> text
+            }
             forbidden.containsMatchIn(checked)
         }.map { it.name }.toList()
         assertEquals(emptyList<String>(), offenders)
+        val cues = File(root, "native/android/app/src/main/java/app/semaphorechat/android/CallCues.kt").readText()
+        assertTrue("the call cues play in the call's audio", cues.contains("USAGE_VOICE_COMMUNICATION"))
+        assertFalse("never a media or notification usage", Regex("USAGE_(MEDIA|NOTIFICATION)").containsMatchIn(cues))
         val ringtones = sources.filter { Regex("\\bplay\\(\\)").containsMatchIn(it.readText()) && it.readText().contains("Ringtone") }.map { it.name }.toList()
         assertEquals("only the call ringer, which checks ringerMode", listOf("IncomingCall.kt"), ringtones)
         assertTrue(File(root, "native/android/app/src/main/java/app/semaphorechat/android/IncomingCall.kt").readText().contains("RINGER_MODE_NORMAL"))

@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 
@@ -224,3 +225,14 @@ fun callEndedMessage(model: CallEndedModel): String =
 
 /** Only a call lost while reconnecting offers Retry. */
 fun CallEndedModel.retry(): Boolean = whileReconnecting
+
+/**
+ * Your own connection, as the call's header shows it: reconnecting while the call is, else what
+ * core says of your participant (unknown until it has measured).
+ */
+fun VoiceCallModel.selfQuality(): CallQuality =
+    if (status == CallStatus.Reconnecting) {
+        CallQuality.Reconnecting
+    } else {
+        participants.firstOrNull { it.self }?.quality ?: CallQuality.Unknown
+    }

@@ -14,6 +14,7 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
+import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallEndedModel
@@ -134,6 +135,13 @@ val VOICE_STORIES: List<Story> = listOf(
             call(people = CLEAN(4)).copy(deafened = true)
                 .let { it.copy(participants = it.participants.map { p -> if (p.self) p.copy(deafened = true) else p }) },
         )
+    },
+    Story("screen-voice-quality-poor") {
+        Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(quality = if (i == 0) CallQuality.Poor else if (i == 2) CallQuality.Lost else p.quality) }))
+    },
+    Story("screen-voice-quality-measuring") { Call(call(people = CLEAN(3).map { it.copy(quality = CallQuality.Unknown) })) },
+    Story("screen-voice-quality-excellent-cameras") {
+        Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(quality = CallQuality.Excellent, cameraTrack = "cam-$i", video = FakeVideoSurface).let { if (i == 1) it.copy(quality = CallQuality.Poor) else it } }))
     },
     Story("screen-voice-reconnecting") { Call(call(people = voiceRoom(5), status = CallStatus.Reconnecting, attempt = 3)) },
     Story("screen-voice-error") {

@@ -34,6 +34,8 @@ export enum RoomEvents {
   FRIEND_REQUEST_DECLINED = 'friendship.request-declined',
   FRIEND_REQUEST_CANCELLED = 'friendship.request-cancelled',
   FRIEND_REMOVED = 'friendship.removed',
+  /** A user blocked or unblocked someone: told to the blocker's own sessions only. */
+  USER_BLOCKS_CHANGED = 'user-block.changed',
   ALIAS_GROUP_CREATED = 'alias-group.created',
   ALIAS_GROUP_UPDATED = 'alias-group.updated',
   ALIAS_GROUP_MEMBER_ADDED = 'alias-group.member-added',
@@ -265,6 +267,14 @@ export interface RoleAssignedEvent {
   userId: string;
   roleId: string;
   roleName: string;
+}
+
+export interface UserBlocksChangedEvent {
+  /** Who blocked or unblocked: the only user told. */
+  blockerId: string;
+  blockedUserId: string;
+  /** True for a block, false for an unblock. */
+  blocked: boolean;
 }
 
 export interface InstanceRolesUpdatedEvent {

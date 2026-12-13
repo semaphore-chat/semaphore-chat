@@ -521,6 +521,34 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 description = VoiceSettingsText.DATA_SAVER_DESCRIPTION,
             )
         }
+        CallSoundsSettings(model.callSounds, actions)
+    }
+}
+
+/**
+ * Settings > Voice & video > Call sounds: one switch for the call's sound cues, then a switch per
+ * cue while it is on (desktop's rows, without the ring, which is the phone's ringtone, and without
+ * disconnected: nothing plays once a call is over).
+ */
+@Composable
+fun CallSoundsSettings(sounds: CallSoundsModel, actions: VoiceSettingsActions) {
+    SettingsGroup(VoiceSettingsText.CALL_SOUNDS) {
+        Switch(
+            checked = sounds.enabled,
+            onCheckedChange = actions.onCallSounds,
+            label = VoiceSettingsText.PLAY_CALL_SOUNDS,
+            description = VoiceSettingsText.CALL_SOUNDS_DESCRIPTION,
+        )
+        // The rows only while the switch is on, as the notification sound's choice.
+        if (sounds.enabled) {
+            CallSoundRow.entries.forEach { row ->
+                Switch(
+                    checked = row !in sounds.off,
+                    onCheckedChange = { actions.onCallSound(row, it) },
+                    label = row.label,
+                )
+            }
+        }
     }
 }
 

@@ -36,6 +36,8 @@ data class CommunityRights(
     val updateRole: Boolean = false,
     /** DELETE_ROLE: Delete role. */
     val deleteRole: Boolean = false,
+    /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
+    val moderate: Boolean = false,
 )
 
 /**
