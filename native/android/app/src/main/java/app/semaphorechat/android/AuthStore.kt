@@ -150,7 +150,9 @@ class AuthStore(
     init {
         // Leaving Reset password (Back, or any way off it) drops the token it was for.
         scope.launch {
-            navigator.stack.collect {
+            // On every change: Reset password opened and left before this ran leaves the stack it
+            // last saw, which the stack's flow would not send again.
+            navigator.revisions.collect {
                 // The stack as it is now, not as it was when this value was sent.
                 if (Route.ResetPassword !in navigator.stack.value && (token != null || resetState.value != null)) {
                     token = null

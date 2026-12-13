@@ -20,6 +20,7 @@ import app.semaphorechat.android.screens.CreateOrigin
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.canDeleteChannel
 import app.semaphorechat.android.screens.canManageMembers
+import app.semaphorechat.android.screens.canManagePermissions
 import app.semaphorechat.android.screens.canManageWebhooks
 import app.semaphorechat.android.screens.channelChanges
 import app.semaphorechat.android.screens.channelLabel
@@ -165,6 +166,7 @@ data class ChannelAdminState(
                 canDelete = canDeleteChannel(channel, channelRights),
                 canMembers = canManageMembers(channel, channelRights),
                 canWebhooks = canManageWebhooks(channel, channelRights),
+                canPermissions = canManagePermissions(channel),
                 nameError = if (edit.tried) channelNameError(draft.name) else null,
                 changes = channelChanges(channel, draft),
                 saving = edit.saving,

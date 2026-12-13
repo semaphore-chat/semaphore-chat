@@ -420,4 +420,20 @@ class NavigatorTest {
         assertFalse("never past the root", navigator.popIf { true })
         assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
     }
+
+    @Test
+    fun revisionsMoveOnWhenTheStackComesBackToTheSameList() {
+        val navigator = Navigator(Route.Community("c1"))
+        val start = navigator.revisions.value
+        navigator.openCommunitySettings("c1")
+        navigator.closeCommunitySettings("c1")
+        // The stack is the list it was, a value its StateFlow skips; the revisions are not.
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        assertEquals(start + 2, navigator.revisions.value)
+        // A change that changes nothing is no revision.
+        navigator.closeCommunitySettings("c1")
+        navigator.push(Route.Community("c1"))
+        assertFalse(navigator.pop())
+        assertEquals(start + 2, navigator.revisions.value)
+    }
 }
