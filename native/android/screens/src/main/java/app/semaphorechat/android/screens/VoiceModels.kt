@@ -55,7 +55,29 @@ data class VoiceCallModel(
     val shareError: String? = null,
     /** A DM call's other person or group: "Calling …" shows while nobody else is in it. */
     val waitingFor: String? = null,
+    /** What we may do to others here (core's `voice_moderation_caps`); nothing in a DM call. */
+    val moderation: CallModeration = CallModeration(),
+    /** Someone's options sheet, while it is open ([ParticipantSheet]). */
+    val sheet: ParticipantSheetState? = null,
 )
+
+/**
+ * What a moderator may do to others in this channel call. Both come from the same right
+ * (`MUTE_PARTICIPANT`); the server also checks rank, so an action shown can still be refused.
+ */
+data class CallModeration(val canServerMute: Boolean = false, val canRemove: Boolean = false)
+
+/** The options sheet open on participant [id]: a failed server mute, and the Remove confirm. */
+data class ParticipantSheetState(
+    val id: String,
+    /** "Couldn't mute Sam": the last server mute or unmute was refused or failed. */
+    val muteError: String? = null,
+    /** The "Remove from call" confirm, while it is up. */
+    val removal: RemovalState? = null,
+)
+
+/** The Remove confirm: running, or refused with [error]. */
+data class RemovalState(val busy: Boolean = false, val error: String? = null)
 
 /** `VoiceView.ended`: the call that is over, and whether it was lost while reconnecting. */
 data class CallEndedModel(val roomName: String, val whileReconnecting: Boolean)

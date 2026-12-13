@@ -70,7 +70,8 @@ import app.semaphorechat.android.kit.voice.icon
  * Leave works.
  *
  * A press of someone's screen share shows it large ([FocusedShare]) until it is pressed again, Back
- * is pressed, or the share ends. [focusedShare] opens a story on it.
+ * is pressed, or the share ends. [focusedShare] opens a story on it. A press of someone's tile, or a
+ * long press of any tile, opens their options ([ParticipantSheet], through [participants]).
  */
 @Composable
 fun VoiceCallScreen(
@@ -84,6 +85,7 @@ fun VoiceCallScreen(
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
     onShare: () -> Unit = {},
     focusedShare: String? = null,
+    participants: ParticipantActions = ParticipantActions(),
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     // A share that ended (or someone who left) takes its large view with it.
@@ -96,7 +98,14 @@ fun VoiceCallScreen(
     // downloading until it is open again. Here, not in the grid, so switching between the grid and
     // the large share does not drop and resubscribe a stream.
     val tiles by rememberUpdatedState(onVideoTiles)
-    DisposableEffect(Unit) { onDispose { tiles(emptyList()) } }
+    val sheetActions by rememberUpdatedState(participants)
+    DisposableEffect(Unit) {
+        onDispose {
+            tiles(emptyList())
+            // Back from the call view takes someone's open options with it.
+            sheetActions.close()
+        }
+    }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
             CallHeader(model, onOutput)
@@ -117,17 +126,25 @@ fun VoiceCallScreen(
                         )
                     }
                 } else if (sharer != null) {
-                    FocusedShare(sharer, model.participants, onBack = { focusedId = null }, onVideoTiles = onVideoTiles)
+                    FocusedShare(
+                        sharer,
+                        model.participants,
+                        onBack = { focusedId = null },
+                        onVideoTiles = onVideoTiles,
+                        onOpenPerson = participants.open,
+                    )
                 } else {
                     ParticipantGrid(
                         model.participants,
                         onVideoTiles = onVideoTiles,
                         onOpenShare = { focusedId = it },
+                        onOpenPerson = participants.open,
                     )
                 }
             }
             CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave)
         }
+        ParticipantSheet(model, participants)
     }
 }
 

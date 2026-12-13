@@ -3,7 +3,8 @@
 package app.semaphorechat.android.kit.voice
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.viewinterop.AndroidView
 import app.semaphorechat.android.design.Icons
@@ -51,8 +53,10 @@ fun shareTileAction(focused: Boolean): String = if (focused) "Back to all tiles"
  * One screen share as a tile (the web's screen-share `MediaTile`): the whole screen, letterboxed
  * rather than cropped, with "Sam's screen" on a strip along the bottom. Before the first frame,
  * and for your own share (a preview of your screen would only mirror itself), a placeholder says
- * whose screen it is. [onClick] opens it large, or back; null for a tile that does not.
+ * whose screen it is. [onClick] opens it large, or back; null for a tile that does not. A long
+ * press calls [onLongClick] (the sharer's options, [TILE_OPTIONS_ACTION]), as Discord has it.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ScreenShareTile(
     person: VoiceParticipant,
@@ -60,6 +64,7 @@ fun ScreenShareTile(
     focused: Boolean = false,
     compact: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
@@ -72,10 +77,16 @@ fun ScreenShareTile(
             .clip(shape)
             .background(palette.standOutFill(Kit.surface))
             .then(
-                if (onClick != null) {
+                if (onClick != null || onLongClick != null) {
                     Modifier
                         .focusRing(interaction, shape)
-                        .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+                        .combinedClickable(
+                            interaction,
+                            indication = null,
+                            role = Role.Button,
+                            onLongClick = onLongClick,
+                            onClick = onClick ?: {},
+                        )
                 } else {
                     Modifier
                 },
@@ -86,6 +97,7 @@ fun ScreenShareTile(
                     role = Role.Button
                     onClick(label = shareTileAction(focused)) { onClick(); true }
                 }
+                if (onLongClick != null) onLongClick(label = TILE_OPTIONS_ACTION) { onLongClick(); true }
             },
     ) {
         // Visible until the first frame arrives (and in a story with no track), and for your own

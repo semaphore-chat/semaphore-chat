@@ -1435,7 +1435,7 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 149, "async exports found");
+        assert_eq!(asyncs, 150, "async exports found");
         assert_eq!(syncs, 116, "sync exports found");
     }
 

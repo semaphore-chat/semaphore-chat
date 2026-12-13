@@ -28,7 +28,16 @@ data class VoiceParticipant(
     val screenVideo: VideoSurface? = null,
     /** Their avatar file id: the tile draws it in place of the initials once it has loaded. */
     val picture: String? = null,
+    /** How loud they play here, 0 to 200 percent; 0 is "Mute for me". */
+    val volumePercent: Int = 100,
+    /** How loud their screen share's audio plays here, 0 to 200 percent. */
+    val streamVolumePercent: Int = 100,
+    /** Their screen share carries audio: the options offer a volume for it. */
+    val shareAudio: Boolean = false,
 )
+
+/** TalkBack's name for opening someone's options from their tile (a tap, or a long press). */
+const val TILE_OPTIONS_ACTION = "Show options"
 
 /** The name a share tile shows: "Sharing your screen" for yours, or "Sam's screen". */
 fun VoiceParticipant.screenName(): String = if (self) "Sharing your screen" else "$name's screen"
