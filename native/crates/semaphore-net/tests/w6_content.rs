@@ -361,7 +361,7 @@ async fn a_plain_user_is_refused() {
     .await;
     let refused = pri.core.force_delete_community(couch).await.unwrap_err();
     match refused {
-        CoreError::Failed { message } => {
+        CoreError::Refused { message, .. } => {
             assert!(message.contains("Forbidden resource"), "{message}")
         }
         other => panic!("expected a refusal, got {other:?}"),
