@@ -233,7 +233,11 @@ interface PlaybackAudio {
 }
 
 /** [PlaybackAudio] over the platform: `AUDIOFOCUS_GAIN_TRANSIENT` for media, and the noisy broadcast. */
-class AndroidPlaybackAudio(private val context: android.content.Context) : PlaybackAudio {
+class AndroidPlaybackAudio(
+    private val context: android.content.Context,
+    /** What the focus request says is playing: the video's sound, or a soundboard preview's. */
+    private val attributes: android.media.AudioAttributes = VIDEO_AUDIO,
+) : PlaybackAudio {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var request: android.media.AudioFocusRequest? = null
     private var noisy: android.content.BroadcastReceiver? = null
@@ -242,7 +246,7 @@ class AndroidPlaybackAudio(private val context: android.content.Context) : Playb
         abandon()
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         val focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(VIDEO_AUDIO)
+            .setAudioAttributes(attributes)
             .setOnAudioFocusChangeListener({ change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) onInterrupt()
             }, main)

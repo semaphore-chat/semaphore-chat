@@ -241,6 +241,8 @@ class AppModel(
                 store.keepMembersPages { navigator.stack.value }
                 // Settings > Moderation lives while its page is on the stack.
                 store.keepModerationSettings { navigator.stack.value }
+                // Settings > Custom emoji and Soundboard while their pages are (a preview stops with its page).
+                store.keepAssetPages { navigator.stack.value }
             }
         }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.

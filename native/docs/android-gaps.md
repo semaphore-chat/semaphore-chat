@@ -196,8 +196,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Channel permission overrides | done: a channel's Permissions (from its row's sheet in Settings > Channels or Edit channel, with the channel's MANAGE_CHANNEL_PERMISSIONS): the presets as on the web and desktop (Normal with "Members can attach files", Read-only and Announcement with the roles that can post, Mods only not offered yet, a stored Custom set in plain words), roles at or above the user locked as kept, a preset the user lacks the actions for off with why, saved whole with the unsaved-changes bar; another admin's change under an unsaved choice is said (last save wins until #1292). Every right is core's (`ChannelOverwritesView`, `build_preset`). The advanced allow/deny grid is #1306 | `screens/ChannelPermissionsScreens.kt`, `app/ChannelPermissionsStore.kt` | #1188 |
 | Community admin | Members tab | done: Settings > Members (with CREATE_MEMBER, UPDATE_MEMBER, or KICK, TIMEOUT or BAN): the members with their top role and when they joined, a name or username filter, a row opening the member's actions (Manage roles, kick, timeout, ban as core allows, and their profile; your own row with UPDATE_MEMBER, for Manage roles), and Add members (a username search with Add) | `screens/MembersSettingsScreens.kt`, `app/MembersAdminStores.kt`, `app/MembersSettingsHost.kt` | #1189 |
 | Community admin | Mention groups | done: Settings > Mention groups lists "@name" with its member count; a group's editor (or New mention group) has the name (the server's rule), the members picked from the community with a search and Select all, Save or Create group, and Delete group behind a question; each part by its own right | `screens/MembersSettingsScreens.kt`, `screens/MentionGroupsModels.kt`, `app/MembersAdminStores.kt` | #1189 |
-| Community admin | Custom emoji management | missing | — | #1189 |
-| Community admin | Soundboard management | missing | — | #1189 |
+| Community admin | Custom emoji management | done: Settings > Custom emoji (MANAGE_EMOJIS): the emoji with their picture, shortcode and who added them, Delete after a question; Upload emoji opens the photo picker, checks the file as the server does (PNG, GIF or WebP, 256KB) and opens a sheet with the picture and a shortcode from the file's name, then uploads with progress; a refusal stays in the sheet in the server's words | `screens/CommunityAssetsScreens.kt`, `app/CommunityAssetsStores.kt` | #1189 |
+| Community admin | Soundboard management | done: Settings > Soundboard (CREATE or DELETE_SOUNDBOARD_SOUND): the sounds with their emoji, Play (fetched and played on this phone only, at media volume, only on a tap, one at a time, stopped by leaving the page, the background or another app's audio; not during a call) and Delete; Add sound opens the file picker, takes Android's names for M4A, MP3 and Opus as the server's types, checks size, type and the 30-second length on the phone, and opens a sheet with a Play for the clip, its name from the file's and an optional emoji | `screens/CommunityAssetsScreens.kt`, `app/CommunityAssetsStores.kt`, `app/SoundPreview.kt` | #1189 |
 | Moderation | Kick, ban, timeout from a member | done: a Moderation group on the member's profile and a long press on their row in the members sheet; Kick, Timeout (presets) or Remove timeout, Ban (permanent or a preset length), each with an optional reason; an action their rank stops shows disabled with why | `screens/ModerationSheets.kt`, `app/ModerationStore.kt`, `app/ModerationHosts.kt` | #1190 |
 | Moderation | Ban list, timeout list, moderation log | done: Settings > Moderation, with Bans and Timeouts (VIEW_BAN_LIST) and Log (VIEW_MODERATION_LOGS) as tabs; Unban or Remove on a row the user may lift, with a reason; the log's filter and Load more; a timeout's end re-reads the list | `screens/ModerationSettingsScreen.kt`, `app/ModerationSettingsStore.kt` | #1190 |
 | Moderation | Reason when removing someone else's message | done: the delete question asks for one when it is a moderator's removal | `screens/MessageActionSheets.kt` | #1190 |
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 13 | 1 | 2 | 0 | 0 |
+| Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **89** | **5** | **41** | **5** | **8** |
+| **Total** | **91** | **5** | **39** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

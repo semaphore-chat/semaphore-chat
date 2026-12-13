@@ -42,6 +42,12 @@ data class CommunityRights(
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
+    /** MANAGE_EMOJIS: Settings > Custom emoji, its Upload emoji and Delete. */
+    val manageEmoji: Boolean = false,
+    /** CREATE_SOUNDBOARD_SOUND: Settings > Soundboard's Add sound. */
+    val createSound: Boolean = false,
+    /** DELETE_SOUNDBOARD_SOUND: a sound's Delete. */
+    val deleteSound: Boolean = false,
     /** CREATE_MEMBER: Settings > Members' Add members. */
     val addMembers: Boolean = false,
     /** CREATE_ALIAS_GROUP: Create group. */
@@ -70,6 +76,8 @@ enum class CommunitySection(val title: String) {
     Channels("Channels"),
     PrivateChannels("Private channels"),
     Roles("Roles"),
+    CustomEmoji("Custom emoji"),
+    Soundboard("Soundboard"),
     Members("Members"),
     MentionGroups("Mention groups"),
     Moderation("Moderation"),
@@ -83,6 +91,8 @@ enum class CommunitySection(val title: String) {
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
         Roles -> rights.createRole || rights.updateRole || rights.deleteRole
+        CustomEmoji -> rights.manageEmoji
+        Soundboard -> rights.createSound || rights.deleteSound
         // The web's: adding, moderating, or giving roles (a row's Manage roles, #1188).
         Members -> rights.addMembers || rights.moderate || rights.assignRoles
         MentionGroups -> rights.createAliasGroup || rights.updateAliasGroup || rights.manageAliasMembers || rights.deleteAliasGroup

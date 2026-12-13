@@ -118,6 +118,8 @@ class CoreStore(
     private val recentEmoji: RecentEmoji? = null,
     /** Members' and Webhooks' calls on core; a fake in the tests. */
     private val channelAccess: (SemaphoreCoreInterface) -> ChannelAccessBackend = ::CoreChannelAccess,
+    /** Custom emoji's and Soundboard's calls on core and the phone's player and readers; fakes in the tests. */
+    private val assets: AssetPlatform = AssetPlatform(),
     /** A channel's Permissions' calls on core; a fake in the tests. */
     private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
@@ -174,6 +176,8 @@ class CoreStore(
     private val roleAdmins = HashMap<String, CommunityRolesStore>()
     private val roleAssigns = HashMap<String, RoleAssignStore>()
     private val moderationPages = HashMap<String, ModerationSettingsStore>()
+    private val emojiPages = HashMap<String, CustomEmojiStore>()
+    private val soundPages = HashMap<String, SoundboardAdminStore>()
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
@@ -387,6 +391,53 @@ class CoreStore(
         val gone = moderationPages.filterKeys { it !in open }
         gone.values.forEach { it.dispose() }
         moderationPages.keys.removeAll(gone.keys)
+    }
+
+    /**
+     * A community's Settings > Custom emoji (#1189), one per community while that page is on the
+     * stack: a picked image and its sheet outlive the activity. [keepAssetPages] drops the rest.
+     */
+    fun customEmoji(communityId: String): CustomEmojiStore {
+        var made: CustomEmojiStore? = null
+        val store = synchronized(emojiPages) {
+            emojiPages.getOrPut(communityId) {
+                CustomEmojiStore(communityId, assets.backend(core), scope, assets.decode).also { made = it }
+            }
+        }
+        made?.read()
+        return store
+    }
+
+    /** A community's Settings > Soundboard (#1189), likewise; leaving it stops its preview. */
+    fun soundboardAdmin(communityId: String): SoundboardAdminStore {
+        var made: SoundboardAdminStore? = null
+        val store = synchronized(soundPages) {
+            soundPages.getOrPut(communityId) {
+                SoundboardAdminStore(communityId, assets.backend(core), scope, assets.previewer(), assets.durationMs).also { made = it }
+            }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities whose Custom emoji or Soundboard page is on [stack] (read under each
+     * map's lock, so a page made after its route was pushed is never dropped) keep their stores.
+     */
+    fun keepAssetPages(stack: () -> List<Route>) {
+        fun open(section: CommunitySection) = stack().mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == section }?.communityId
+        }
+        synchronized(emojiPages) {
+            val gone = emojiPages.filterKeys { it !in open(CommunitySection.CustomEmoji) }
+            gone.values.forEach { it.dispose() }
+            emojiPages.keys.removeAll(gone.keys)
+        }
+        synchronized(soundPages) {
+            val gone = soundPages.filterKeys { it !in open(CommunitySection.Soundboard) }
+            gone.values.forEach { it.dispose() }
+            soundPages.keys.removeAll(gone.keys)
+        }
     }
 
     /**
@@ -755,6 +806,8 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(roleAssigns) { roleAssigns.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(webhookPages) { webhookPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(emojiPages) { emojiPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(soundPages) { soundPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(permissionPages) { permissionPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(memberAdmins) { memberAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(mentionGroupStores) { mentionGroupStores.values.toList() }.forEach { it.refresh(views, requested) }

@@ -7,9 +7,12 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.ReactionText
+import app.semaphorechat.android.kit.chat.ImageLoad
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.os.Build
+import android.graphics.Bitmap
 import android.view.View
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -43,6 +46,8 @@ import app.semaphorechat.android.screens.PresetCard
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ChannelSettingsTags
 import app.semaphorechat.android.screens.ChannelText
+import app.semaphorechat.android.screens.CommunityAssetsTags
+import app.semaphorechat.android.screens.EmojiText
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
@@ -61,8 +66,12 @@ import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.RoleSettingsTags
 import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.SettingsTags
+import app.semaphorechat.android.screens.SoundText
 import app.semaphorechat.android.screens.WebhookText
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -96,6 +105,9 @@ import uniffi.semaphore.LoadState
  *   deletes it.
  * - me again (#1188): Settings > Roles creates a role with a permission, moves it, renames it and
  *   deletes it from its editor.
+ * - me again (#1189, part 2): Settings > Custom emoji uploads a picked PNG under a shortcode, is
+ *   refused a second one under the same shortcode in the server's words, and deletes it; Settings >
+ *   Soundboard previews a picked WAV, adds it, plays it from the list and deletes it.
  * - me again (#1188, part B): a new role's Members adds pri and removes her; then pri's Manage
  *   roles, from her long press in the members sheet, gives her the role and takes it away.
  */
@@ -130,6 +142,10 @@ class DeviceCommunitySettingsTest {
     }
 
     private fun gone(matcher: SemanticsMatcher) = DeviceUi.waitUntilDoesNotExist(compose, matcher, DeviceSignIn.timeoutMs)
+
+    /** A Community settings section, scrolled to first: the list runs past the fold on a phone. */
+    private fun openSection(section: CommunitySection) =
+        DeviceUi.tapListRow(compose, hasTestTag(CommunitySettingsTags.section(section)), DeviceSignIn.timeoutMs)
 
     private fun tap(matcher: SemanticsMatcher) {
         waitFor(matcher)
@@ -245,7 +261,7 @@ class DeviceCommunitySettingsTest {
         // Settings > Channels: it's there, last of the text channels.
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+        openSection(CommunitySection.Channels)
         val made = hasText("device-made") and hasClickAction()
         tap(made)
         val (at, of) = position()
@@ -290,7 +306,7 @@ class DeviceCommunitySettingsTest {
         try {
             openMenu(expectInvite = true)
             tap(settings)
-            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+            openSection(CommunitySection.Channels)
             tap(hasText("general") and hasClickAction())
             tap(hasTestTag(ChannelSettingsTags.PERMISSIONS))
             waitFor(preset(PresetCard.ReadOnly))
@@ -357,7 +373,7 @@ class DeviceCommunitySettingsTest {
         try {
             openMenu(expectInvite = true)
             tap(settings)
-            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+            openSection(CommunitySection.Roles)
 
             // A role to give: a name and one permission.
             tap(hasTestTag(RoleSettingsTags.CREATE))
@@ -407,7 +423,7 @@ class DeviceCommunitySettingsTest {
             waitFor(menu)
             openMenu(expectInvite = true)
             tap(settings)
-            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+            openSection(CommunitySection.Roles)
             tap(made)
             tap(hasTestTag(RoleSettingsTags.DELETE))
             tap(hasText(RoleText.DELETE) and hasClickAction() and !hasTestTag(RoleSettingsTags.DELETE))
@@ -446,7 +462,7 @@ class DeviceCommunitySettingsTest {
         val owner = signedInAs(server, "me")
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+        openSection(CommunitySection.Roles)
 
         // Create role: a name and one permission; the page closes and the list has it.
         tap(hasTestTag(RoleSettingsTags.CREATE))
@@ -505,7 +521,7 @@ class DeviceCommunitySettingsTest {
         // Settings > Private channels > its Members: add pri, then remove her (asked first).
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.PrivateChannels)))
+        openSection(CommunitySection.PrivateChannels)
         tap(hasText("device-private") and hasClickAction())
         type(ChannelAccessTags.SEARCH, "pri")
         tap(hasTestTag(ChannelAccessTags.add(pri)))
@@ -517,7 +533,7 @@ class DeviceCommunitySettingsTest {
         back(owner)
 
         // Settings > Channels > its row > Webhooks: make one; its URL is shown once.
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+        openSection(CommunitySection.Channels)
         val row = hasText("device-private") and hasClickAction()
         tap(row)
         tap(hasTestTag(ChannelSettingsTags.WEBHOOKS))
@@ -587,7 +603,7 @@ class DeviceCommunitySettingsTest {
         // Community settings > Invites: the link is listed; deleting it takes it out.
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Invites)))
+        openSection(CommunitySection.Invites)
         val row = hasTestTag(CommunitySettingsTags.invite(code))
         tap(row)
         tap(hasTestTag(CommunitySettingsTags.INVITE_DELETE))
@@ -596,11 +612,11 @@ class DeviceCommunitySettingsTest {
 
         // Overview: a new name saves, and shows on the community's settings; then the old one back.
         back(owner)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        openSection(CommunitySection.Overview)
         rename("Couch Co-op HQ")
         back(owner)
         waitFor(hasText("Couch Co-op HQ"))
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        openSection(CommunitySection.Overview)
         rename(DeviceSignIn.FIRST_COMMUNITY)
         closeAndAwaitDetach(owner)
 
@@ -622,6 +638,79 @@ class DeviceCommunitySettingsTest {
         closeAndAwaitDetach(mod)
     }
 
+    /** A WAV of [seconds] of quiet 8 kHz 8-bit mono: a clip the emulator's player and length reader both read. */
+    private fun wav(seconds: Int): ByteArray {
+        val samples = 8_000 * seconds
+        return ByteBuffer.allocate(44 + samples).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + samples); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(8_000); putInt(8_000); putShort(1); putShort(8)
+            put("data".toByteArray()); putInt(samples)
+            repeat(samples) { put(128.toByte()) }
+        }.array()
+    }
+
+    @Test
+    fun anOwnerUploadsAndDeletesCustomEmojiAndPreviewsAddsAndDeletesASound() {
+        val server = argument("server")
+        val owner = signedInAs(server, "me")
+        val session = checkNotNull(SemaphoreHost.current())
+        val communityId = session.host.core().communities().first { it.name == DeviceSignIn.FIRST_COMMUNITY }.id
+        openMenu(expectInvite = true)
+        tap(settings)
+        openSection(CommunitySection.CustomEmoji)
+        waitFor(hasTestTag(CommunityAssetsTags.EMOJI_UPLOAD))
+
+        // The photo picker's answer, as the host hands it over: a real PNG.
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
+        val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val emoji = session.model.store.customEmoji(communityId)
+        emoji.pick(PickedFile("Device Blob.png", png.size.toLong(), "image/png") { png })
+        // The shortcode comes from the file's name; Upload sends it and the list draws it.
+        waitFor(hasSetTextAction() and hasText("device_blob"))
+        tap(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+        gone(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+        waitFor(hasText(":device_blob:"))
+        // Its picture, from the session's image cache: drawn in the row, not the fallback glyph.
+        val made = session.host.core().customEmoji(communityId).emojis.single { it.name == "device_blob" }
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.images.image(made.fileId, false, null).value is ImageLoad.Ready }
+        gone(hasText(ReactionText.CUSTOM_EMOJI) and hasAnyAncestor(hasTestTag(CommunityAssetsTags.emoji(made.id))))
+
+        // The same shortcode again: the server refuses it, in its words, and the sheet stays.
+        emoji.pick(PickedFile("Device Blob.png", png.size.toLong(), "image/png") { png })
+        tap(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+        waitFor(hasText("An emoji named \":device_blob:\" already exists in this community"))
+        back(owner)
+        gone(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+
+        // Delete, asked first.
+        tap(hasContentDescription(EmojiText.deleteLabel("device_blob")))
+        tap(hasText(EmojiText.DELETE) and hasClickAction())
+        gone(hasText(":device_blob:"))
+        back(owner)
+
+        // Settings > Soundboard: a picked 3-second WAV, heard before it goes up, then added.
+        openSection(CommunitySection.Soundboard)
+        waitFor(hasTestTag(CommunityAssetsTags.SOUND_ADD))
+        val clip = wav(3)
+        session.model.store.soundboardAdmin(communityId).pick(PickedFile("device horn.wav", clip.size.toLong(), "audio/x-wav") { clip })
+        waitFor(hasSetTextAction() and hasText("device horn"))
+        tap(hasContentDescription(SoundText.play("device horn.wav")))
+        tap(hasContentDescription(SoundText.stop("device horn.wav")))
+        waitFor(hasContentDescription(SoundText.play("device horn.wav")))
+        tap(hasTestTag(CommunityAssetsTags.SOUND_SUBMIT))
+        gone(hasTestTag(CommunityAssetsTags.SOUND_SUBMIT))
+        waitFor(hasText("device horn"))
+
+        // Played from the list (fetched from the server), stopped, then deleted.
+        tap(hasContentDescription(SoundText.play("device horn")))
+        tap(hasContentDescription(SoundText.stop("device horn")))
+        waitFor(hasContentDescription(SoundText.play("device horn")))
+        tap(hasContentDescription(SoundText.deleteLabel("device horn")))
+        tap(hasText(SoundText.DELETE) and hasClickAction())
+        gone(hasText("device horn"))
+        closeAndAwaitDetach(owner)
+    }
+
     /**
      * Settings > Members and Settings > Mention groups, as the owner: zara kicked from her row's
      * actions and added back with Add members; a mention group made with her, renamed, deleted.
@@ -632,7 +721,7 @@ class DeviceCommunitySettingsTest {
         val owner = signedInAs(server, "me")
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Members)))
+        openSection(CommunitySection.Members)
 
         // Her row (the filter finds her), then Kick from its actions.
         type(MembersSettingsTags.FILTER, "zara")
@@ -657,7 +746,7 @@ class DeviceCommunitySettingsTest {
         back(owner)
 
         // Mention groups: a new one with zara in it.
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.MentionGroups)))
+        openSection(CommunitySection.MentionGroups)
         tap(hasTestTag(MembersSettingsTags.GROUP_CREATE))
         type(MembersSettingsTags.GROUP_NAME, "device-group")
         type(MembersSettingsTags.GROUP_SEARCH, "zara")
