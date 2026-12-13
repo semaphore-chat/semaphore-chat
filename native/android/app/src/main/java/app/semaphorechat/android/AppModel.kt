@@ -251,6 +251,8 @@ class AppModel(
                 store.keepAssetPages { navigator.stack.value }
             }
         }
+        // The call's soundboard lives while the call is in its community.
+        voice?.let { calls -> scope.launch { calls.room.collect { store.keepCallSoundboard((it as? VoiceRoomRef)?.communityId) } } }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
         store.communityAdd.onOpenCommunity = { id ->
             allOpenState.value = false
@@ -645,12 +647,15 @@ class AppModel(
 
     /**
      * A ring's notification was tapped (or its Answer, or the full-screen ring's): its DM opens,
-     * with the ring in the app, or the call is answered. Held until a restoring session is signed
-     * in, as a message tap is.
+     * with the ring in the app, or the call is answered. Held until a restoring (or signing-in)
+     * session is signed in, as a message tap is.
      */
     fun callTapped(tap: CallTap) {
         val now = synchronized(linkLock) {
-            if (!wasSignedIn && startState.value is StartState.Restoring) pendingCall = tap
+            // Restoring, or the session signed in and onSession hasn't marked it yet (the same
+            // window openLink keeps its tap through): held, and replayed by onSession.
+            val signingIn = startState.value is StartState.Restoring || store.session.value is SessionState.SignedIn
+            if (!wasSignedIn && signingIn) pendingCall = tap
             wasSignedIn
         }
         if (now) goCall(tap)

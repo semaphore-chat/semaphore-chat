@@ -181,6 +181,10 @@ class CoreStore(
     private val emojiPages = HashMap<String, CustomEmojiStore>()
     private val soundPages = HashMap<String, SoundboardAdminStore>()
 
+    /** The call's soundboard (#1182): one, for the community the call is in. */
+    private var callSoundboardStore: CallSoundboardStore? = null
+    private val callSoundboardLock = Any()
+
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
 
@@ -373,6 +377,20 @@ class CoreStore(
      */
     fun keepOverviews(open: () -> Set<String>) {
         synchronized(overviews) { overviews.keys.retainAll(open()) }
+    }
+
+    /**
+     * The soundboard of the call in [communityId] (#1182): made when the call screen asks, kept
+     * while the call is in that community ([keepCallSoundboard] drops it when the call goes).
+     */
+    fun callSoundboard(communityId: String): CallSoundboardStore = synchronized(callSoundboardLock) {
+        callSoundboardStore?.takeIf { it.communityId == communityId }
+            ?: CallSoundboardStore(communityId, CoreCallSoundboard(core), scope).also { callSoundboardStore = it }
+    }
+
+    /** The call is now in [communityId] (null: no call, or a DM call): any other soundboard goes. */
+    fun keepCallSoundboard(communityId: String?) = synchronized(callSoundboardLock) {
+        if (callSoundboardStore?.communityId != communityId) callSoundboardStore = null
     }
 
     /**
@@ -805,6 +823,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(callSoundboardLock) { callSoundboardStore }?.refresh(views, requested)
         moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }

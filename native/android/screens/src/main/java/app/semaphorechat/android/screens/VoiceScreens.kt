@@ -89,6 +89,8 @@ fun VoiceCallScreen(
     participants: ParticipantActions = ParticipantActions(),
     /** The overflow (Call options); none without it. */
     onMore: (() -> Unit)? = null,
+    /** Opens the soundboard (#1182); no button without it (a DM call, or no right to see sounds). */
+    onSoundboard: (() -> Unit)? = null,
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     // A share that ended (or someone who left) takes its large view with it.
@@ -111,7 +113,7 @@ fun VoiceCallScreen(
     }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            CallHeader(model, onOutput, onMore)
+            CallHeader(model, onOutput, onMore, onSoundboard)
             callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }
             }
@@ -152,12 +154,21 @@ fun VoiceCallScreen(
 }
 
 @Composable
-private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit, onMore: (() -> Unit)?) {
+private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit, onMore: (() -> Unit)?, onSoundboard: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { CallTitle(model) }
         // Your connection, always shown in a call (desktop's bar has it too).
         if (model.status == CallStatus.Connected || model.status == CallStatus.Reconnecting) {
             QualityBars(model.selfQuality(), Modifier.padding(horizontal = Tokens.Space.Sm))
+        }
+        // Beside the output, as Discord has it: the controls' row is full on a narrow phone.
+        onSoundboard?.let {
+            IconButton(
+                icon = Icons.Music,
+                label = CallSoundboardText.OPEN,
+                onClick = it,
+                enabled = model.status != CallStatus.Connecting,
+            )
         }
         IconButton(
             icon = (model.output ?: AudioOutputKind.Speaker).icon(),
