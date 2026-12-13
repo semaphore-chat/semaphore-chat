@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.ReactionText
+import app.semaphorechat.android.kit.chat.ImageLoad
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.os.Build
@@ -488,6 +490,10 @@ class DeviceCommunitySettingsTest {
         tap(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
         gone(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
         waitFor(hasText(":device_blob:"))
+        // Its picture, from the session's image cache: drawn in the row, not the fallback glyph.
+        val made = session.host.core().customEmoji(communityId).emojis.single { it.name == "device_blob" }
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.images.image(made.fileId, false, null).value is ImageLoad.Ready }
+        gone(hasText(ReactionText.CUSTOM_EMOJI) and hasAnyAncestor(hasTestTag(CommunityAssetsTags.emoji(made.id))))
 
         // The same shortcode again: the server refuses it, in its words, and the sheet stays.
         emoji.pick(PickedFile("Device Blob.png", png.size.toLong(), "image/png") { png })

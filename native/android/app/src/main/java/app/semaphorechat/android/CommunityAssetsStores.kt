@@ -104,9 +104,12 @@ class CoreCommunityAssets(private val core: SemaphoreCoreInterface) : CommunityA
     override fun emojiUpload(communityId: String) = uploadText(core.customEmoji(communityId).op, AdminActionKind.ADD_CUSTOM_EMOJI)
 
     override suspend fun addEmoji(communityId: String, name: String, file: CheckedFile) =
-        core.addCustomEmoji(communityId, name, DraftFile(file.name, file.mimeType, file.bytes))
+        refused({ core.customEmoji(communityId).op }, AdminActionKind.ADD_CUSTOM_EMOJI) {
+            core.addCustomEmoji(communityId, name, DraftFile(file.name, file.mimeType, file.bytes))
+        }
 
-    override suspend fun deleteEmoji(communityId: String, emojiId: String) = core.deleteCustomEmoji(communityId, emojiId)
+    override suspend fun deleteEmoji(communityId: String, emojiId: String) =
+        refused({ core.customEmoji(communityId).op }, AdminActionKind.DELETE_CUSTOM_EMOJI) { core.deleteCustomEmoji(communityId, emojiId) }
 
     override fun sounds(communityId: String): Load<List<SoundItem>> {
         val view = core.soundboard(communityId)
@@ -116,11 +119,27 @@ class CoreCommunityAssets(private val core: SemaphoreCoreInterface) : CommunityA
     override fun soundUpload(communityId: String) = uploadText(core.communitySettings(communityId).op, AdminActionKind.ADD_SOUND)
 
     override suspend fun addSound(communityId: String, name: String, emoji: String?, file: CheckedFile) =
-        core.addSound(communityId, SoundDraft(name, emoji, DraftFile(file.name, file.mimeType, file.bytes)))
+        refused({ core.communitySettings(communityId).op }, AdminActionKind.ADD_SOUND) {
+            core.addSound(communityId, SoundDraft(name, emoji, DraftFile(file.name, file.mimeType, file.bytes)))
+        }
 
-    override suspend fun deleteSound(communityId: String, soundId: String) = core.deleteSound(communityId, soundId)
+    override suspend fun deleteSound(communityId: String, soundId: String) =
+        refused({ core.communitySettings(communityId).op }, AdminActionKind.DELETE_SOUND) { core.deleteSound(communityId, soundId) }
 
     override suspend fun file(fileId: String): ByteArray = core.file(fileId, false)
+}
+
+/**
+ * Runs a change; when core refuses it, the refusal carries the server's own words from the view's
+ * op ([AdminOp.error], set as the change ends), not the thrown error's "CODE (status): " form.
+ */
+private suspend fun refused(op: () -> AdminOp, kind: AdminActionKind, change: suspend () -> Unit) {
+    try {
+        change()
+    } catch (failure: CoreException.Failed) {
+        val shown = op().takeIf { it.action?.kind == kind }?.error ?: throw failure
+        throw CoreException.Failed(errorText(shown.code, shown.message))
+    }
 }
 
 /** A failed call's line: core's (the server's words), else [fallback]. */

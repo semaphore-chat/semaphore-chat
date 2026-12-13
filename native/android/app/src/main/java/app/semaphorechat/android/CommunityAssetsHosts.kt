@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.CustomEmojiActions
 import app.semaphorechat.android.screens.CustomEmojiScreen
@@ -81,7 +83,13 @@ fun CustomEmojiHost(model: AppModel, communityId: String, onRetry: () -> Unit, o
             onRetry = onRetry,
         )
     }
-    CustomEmojiScreen(page, actions, onBack)
+    // The emoji's pictures through the session's image cache, as the chat draws them.
+    val images = remember { SemaphoreHost.current()?.images }
+    if (images != null) {
+        CompositionLocalProvider(LocalAttachmentImages provides images) { CustomEmojiScreen(page, actions, onBack) }
+    } else {
+        CustomEmojiScreen(page, actions, onBack)
+    }
 }
 
 /**
