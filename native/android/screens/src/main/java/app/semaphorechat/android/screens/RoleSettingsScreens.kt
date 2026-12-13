@@ -168,6 +168,16 @@ private fun RoleRowSheet(role: RoleItem?, info: RolesInfo?, model: RolesPageMode
             },
             modifier = Modifier.testTag(RoleSettingsTags.EDIT),
         )
+        ListRow(
+            RoleText.MEMBERS,
+            leading = { Icon(Icons.Users, size = IconSize.Md) },
+            chevron = true,
+            onClick = {
+                actions.onOpen(null)
+                actions.onMembers(role.id)
+            },
+            modifier = Modifier.testTag(RoleSettingsTags.MEMBERS),
+        )
         // Delete shows to whoever holds DELETE_ROLE: off, with why, on a role they can't delete.
         if (role.deletable || role.deleteBlocked != RoleBlock.Missing && role.deleteBlocked != null) {
             Button(
@@ -253,6 +263,16 @@ fun RoleEditScreen(form: Load<RoleEditForm>, actions: RoleEditActions, onBack: (
 private fun RoleEditFields(form: RoleEditForm, actions: RoleEditActions) {
     val editable = form.readOnly == null && !form.saving
     form.readOnly?.let { Alert(AlertSeverity.Info, it) }
+    // Who holds it (Discord's Manage Members), for a role that exists.
+    if (form.role != null) {
+        ListRow(
+            RoleText.MEMBERS,
+            leading = { Icon(Icons.Users, size = IconSize.Md) },
+            chevron = true,
+            onClick = actions.onMembers,
+            modifier = Modifier.testTag(RoleSettingsTags.EDIT_MEMBERS),
+        )
+    }
     TextField(
         form.draft.name,
         { actions.onName(it.take(RoleLimits.NAME + 20)) },

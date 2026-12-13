@@ -48,6 +48,8 @@ data class MembersPageModel(
     val canAdd: Boolean = false,
     /** KICK, TIMEOUT or BAN: a member's row opens their actions. */
     val canModerate: Boolean = false,
+    /** UPDATE_MEMBER: every row opens their actions for Manage roles, your own too (#1188). */
+    val canAssignRoles: Boolean = false,
     val search: MemberSearch = MemberSearch(),
     /** Adds on their way. */
     val adding: Set<String> = emptySet(),

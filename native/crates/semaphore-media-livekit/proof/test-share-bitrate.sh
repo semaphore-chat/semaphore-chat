@@ -9,6 +9,7 @@ NATIVE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 openh264="$("$NATIVE/scripts/fetch-openh264.sh" linux-x86_64)"
 export LK_STACK_NAME="${LK_STACK_NAME:-av-share-bitrate-livekit}"
 "$NATIVE/scripts/lk-stack.sh" up 200 >/dev/null
-trap '"$NATIVE/scripts/lk-stack.sh" down' EXIT
+# A failed run prints the server's log tail first: a stalled stream often shows up only there.
+trap 'rc=$?; [ "$rc" -eq 0 ] || "$NATIVE/scripts/lk-stack.sh" logs 300; "$NATIVE/scripts/lk-stack.sh" down' EXIT
 export NATIVE_DOCKER_ARGS="${NATIVE_DOCKER_ARGS:-} -e LK_URL=ws://$LK_STACK_NAME:7880 -e RUST_LOG=warn -e SEMAPHORE_OPENH264_PATH=$openh264 -e SEMAPHORE_OPENH264_REQUIRED=1"
 "$NATIVE/scripts/in-image.sh" nice -n 10 cargo test --locked -p semaphore-media-livekit --test share_bitrate "${@:-}" -- --test-threads=1 --nocapture --skip an_nvenc

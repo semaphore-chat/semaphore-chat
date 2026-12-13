@@ -192,9 +192,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Private channel membership | done: Settings > Private channels (with CREATE_MEMBER and DELETE_MEMBER) lists the private channels; a channel's Members lists who is in it, removes after a question, and adds from the community's members not in it yet, searched by name or username. Edit channel links to it for a private channel | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
 | Community admin | Webhooks | done: a text channel's Webhooks (from its row's sheet in Settings > Channels or Edit channel; MANAGE_WEBHOOKS alone opens Settings > Channels for it): the list, Delete after a question, Create webhook (name, optional avatar URL) and the new URL shown once, held in memory only; Copy URL marks the clip sensitive on Android 13+, and Back or Done before copying asks "You haven't copied the webhook URL. Close anyway?" | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
 | Community admin | Roles: editor, reorder, reset | done: Settings > Roles (highest first, Member last; a row's sheet moves it up or down one place with its position shown, opens Edit role or View role, and deletes after a question), Create role, the editor (name, locked on a default role; a switch per permission in the web's groups, the ones the user doesn't hold off; unknown ones kept under Other) with the unsaved-changes bar, Reset default roles behind a question. Every lock and reason is core's (`RoleRow` flags; the owner skips rank). No colour or hoist: no layer has them | `screens/RoleSettingsScreens.kt`, `app/CommunityRolesStore.kt` | #1188 |
-| Community admin | Role assignment | missing | — | #1188 |
+| Community admin | Role assignment | done: a member's Manage roles (from the Manage roles row on their profile and on the members sheet's long press; your own too) with a box per role, each tap saved on its own as on Discord mobile; a role's Members (from its row's sheet and its editor) lists who holds it with Remove, searches, and adds from the community's members. Each give or take spins until the server answers and core's lists show it; a refusal shows the server's words. Every lock and reason is core's (`MemberRolesView`, `RoleRow.assignable`); a holder who outranks the user is refused by the server, on that row | `screens/RoleAssignScreens.kt`, `app/RoleAssignStore.kt`, `app/RoleAssignHosts.kt` | #1188 |
 | Community admin | Channel permission overrides | missing | — | #1188 |
-| Community admin | Members tab | done: Settings > Members (with CREATE_MEMBER, or KICK, TIMEOUT or BAN): the members with their top role and when they joined, a name or username filter, a row opening the member's actions (kick, timeout, ban as core allows, and their profile), and Add members (a username search with Add); role assignment from here comes with #1188 | `screens/MembersSettingsScreens.kt`, `app/MembersAdminStores.kt`, `app/MembersSettingsHost.kt` | #1189 |
+| Community admin | Members tab | done: Settings > Members (with CREATE_MEMBER, UPDATE_MEMBER, or KICK, TIMEOUT or BAN): the members with their top role and when they joined, a name or username filter, a row opening the member's actions (Manage roles, kick, timeout, ban as core allows, and their profile; your own row with UPDATE_MEMBER, for Manage roles), and Add members (a username search with Add) | `screens/MembersSettingsScreens.kt`, `app/MembersAdminStores.kt`, `app/MembersSettingsHost.kt` | #1189 |
 | Community admin | Mention groups | done: Settings > Mention groups lists "@name" with its member count; a group's editor (or New mention group) has the name (the server's rule), the members picked from the community with a search and Select all, Save or Create group, and Delete group behind a question; each part by its own right | `screens/MembersSettingsScreens.kt`, `screens/MentionGroupsModels.kt`, `app/MembersAdminStores.kt` | #1189 |
 | Community admin | Custom emoji management | missing | — | #1189 |
 | Community admin | Soundboard management | missing | — | #1189 |
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 11 | 1 | 4 | 0 | 0 |
+| Community settings, moderation | 12 | 1 | 3 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **87** | **5** | **43** | **5** | **8** |
+| **Total** | **88** | **5** | **42** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
