@@ -274,7 +274,7 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
                 core.loadMoreNotifications()
                 null
             } catch (failure: CoreException) {
-                failureLine(failure)
+                failureText(failure, InboxText.TRY_LATER)
             }
             // Checked inside the update: a sign-out bumps the session before it resets the model,
             // so a page that answers across one never writes into the fresh model.
@@ -305,7 +305,7 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
                 call()
                 null
             } catch (failure: CoreException) {
-                failureLine(failure)
+                failureText(failure, InboxText.TRY_LATER)
             }
             modelState.update { model ->
                 if (session != started) return@update model
@@ -313,19 +313,6 @@ class InboxStore(private val core: InboxBackend, private val scope: CoroutineSco
                 model.copy(options = if (error == null) null else open.copy(busy = null, failed = action, error = error))
             }
         }
-    }
-
-    /**
-     * A failed call's line: the server's words (a refusal's or a failure's), else a plain line.
-     * The same rule as the shared `failureText` (#1305); a member, so it never clashes with it.
-     */
-    private fun failureLine(failure: CoreException): String {
-        val words = when (failure) {
-            is CoreException.Refused -> failure.refusalMessage
-            is CoreException.Failed -> failure.failureMessage
-            else -> null
-        }
-        return words?.takeIf { it.isNotBlank() } ?: InboxText.TRY_LATER
     }
 
     /** Fetches what failed again. */
