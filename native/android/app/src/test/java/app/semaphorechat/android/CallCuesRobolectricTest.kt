@@ -49,22 +49,49 @@ class CallCuesRobolectricTest {
     }
 
     @Test
-    fun aCueAskedForBeforeItsFileHasLoadedPlaysOnceItHas() {
-        val player = SoundPoolCuePlayer(app)
-        player.play(R.raw.cue_connected)
+    fun aCueAskedForBeforeItsFileHasLoadedPlaysOnceItHasIfStillWantedAndRecent() {
+        var clock = 1_000L
+        var wanted = true
+        val player = SoundPoolCuePlayer(app) { clock }
+        player.play(R.raw.cue_connected) { wanted }
         val pool = player.poolForTest()!!
         assertFalse(shadowOf(pool).wasResourcePlayed(R.raw.cue_connected))
+        clock += SoundPoolCuePlayer.PENDING_MS
         shadowOf(pool).notifyResourceLoaded(R.raw.cue_connected, true)
-        assertTrue(shadowOf(pool).wasResourcePlayed(R.raw.cue_connected))
+        assertTrue("loaded in time and still wanted", shadowOf(pool).wasResourcePlayed(R.raw.cue_connected))
+
+        // Switched off (or the call over) while it loaded: asked again, and dropped.
+        player.play(R.raw.cue_user_joined) { wanted }
+        wanted = false
+        shadowOf(pool).notifyResourceLoaded(R.raw.cue_user_joined, true)
+        assertFalse(shadowOf(pool).wasResourcePlayed(R.raw.cue_user_joined))
+
+        // Loaded too late: about something past, dropped.
+        wanted = true
+        player.play(R.raw.cue_user_left) { wanted }
+        clock += SoundPoolCuePlayer.PENDING_MS + 1
+        shadowOf(pool).notifyResourceLoaded(R.raw.cue_user_left, true)
+        assertFalse(shadowOf(pool).wasResourcePlayed(R.raw.cue_user_left))
     }
 
     @Test
-    fun theCallsAudioModeIsWhatAfterCallCuesWaitOn() {
-        audio.mode = AudioManager.MODE_NORMAL
-        assertFalse(inCallAudio(app))
-        audio.mode = AudioManager.MODE_IN_COMMUNICATION
-        assertTrue(inCallAudio(app))
-        audio.mode = AudioManager.MODE_NORMAL
+    fun theCallOverThePoolIsLetGoAndTheNextCallMakesANewOne() {
+        val player = SoundPoolCuePlayer(app)
+        player.preload()
+        val first = player.poolForTest()!!
+        player.play(R.raw.cue_mic_muted)
+        player.release()
+        assertNull("released", player.poolForTest())
+        // A load the old pool finishes afterwards plays nothing.
+        shadowOf(first).notifyResourceLoaded(R.raw.cue_mic_muted, true)
+        assertFalse(shadowOf(first).wasResourcePlayed(R.raw.cue_mic_muted))
+        player.release() // twice: nothing to do
+        player.preload()
+        val second = player.poolForTest()!!
+        assertTrue("a new pool for the next call", first !== second)
+        SoundPoolCuePlayer.CUE_FILES.forEach { shadowOf(second).notifyResourceLoaded(it, true) }
+        player.play(R.raw.cue_mic_muted)
+        assertTrue(shadowOf(second).wasResourcePlayed(R.raw.cue_mic_muted))
     }
 
     @Test
@@ -94,10 +121,8 @@ class CallCuesRobolectricTest {
         val desktop = File(root, "native/crates/semaphore-app/assets/sounds")
         mapOf(
             "cue_connected.wav" to "asc-fifth.wav",
-            "cue_disconnected.wav" to "desc-fifth.wav",
             "cue_user_joined.wav" to "asc-fourth.wav",
             "cue_user_left.wav" to "desc-fourth.wav",
-            "cue_call_ended.wav" to "desc-arpeggio.wav",
             "cue_mic_muted.wav" to "desc-step.wav",
             "cue_mic_unmuted.wav" to "asc-step.wav",
             "cue_share_started.wav" to "asc-major-third.wav",
@@ -108,6 +133,6 @@ class CallCuesRobolectricTest {
             assertArrayEquals(bundled, File(root, "frontend/public/sounds/$original").readBytes(), bytes)
             assertArrayEquals(bundled, File(desktop, original).readBytes(), bytes)
         }
-        assertEquals(10, SoundPoolCuePlayer.CUE_FILES.size)
+        assertEquals(8, SoundPoolCuePlayer.CUE_FILES.size)
     }
 }

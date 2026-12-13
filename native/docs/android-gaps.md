@@ -136,7 +136,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | DM calls, incoming call ring and screen | done | `app/VoiceStore.kt:107`, `app/IncomingCallActivity.kt:31` | |
 | Voice | DM calls through Telecom (Bluetooth, car) | missing | `app/IncomingCallNotification.kt` | #1008 |
 | Voice | Soundboard playback | missing (FFI `soundboard`, `play_sound` unused) | `screens/VoiceScreens.kt:185` | #1182 |
-| Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); after-call cues only while the call's audio is up; Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
+| Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
 | Voice | Camera publish | done | `app/CallService.kt:73` | |
 | Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
 | Voice | Share audio as its own track | missing | — | #995 |

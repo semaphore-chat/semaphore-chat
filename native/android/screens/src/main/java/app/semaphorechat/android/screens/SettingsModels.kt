@@ -387,12 +387,14 @@ data class VoiceSettingsModel(
 )
 
 /**
- * A row of the call sounds, desktop's `CueRow` without its incoming-call row: on a phone the ring is
- * the phone's own ringtone, which follows the ringer mode. [key] is the stored name.
+ * A row of the call sounds, desktop's `CueRow` without its incoming-call row (on a phone the ring
+ * is the phone's own ringtone, which follows the ringer mode) and without disconnected (a phone
+ * plays nothing once a call is over). [key] is the stored name.
  */
 enum class CallSoundRow(val key: String, val label: String) {
     JoinLeave("join-leave", "Someone joins or leaves"),
-    Connection("connection", "Connected and disconnected"),
+    // Stored as desktop's row; a phone plays no sound once a call is over, so only joining's here.
+    Connected("connection", "You join a call"),
     MicMuted("mic-muted", "Mic muted"),
     MicUnmuted("mic-unmuted", "Mic unmuted"),
     ShareStarted("share-started", "Screen share started"),

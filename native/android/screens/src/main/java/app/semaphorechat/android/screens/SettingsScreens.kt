@@ -520,7 +520,8 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
 
 /**
  * Settings > Voice & video > Call sounds: one switch for the call's sound cues, then a switch per
- * cue while it is on (desktop's rows, without the ring: the phone's ringtone rings).
+ * cue while it is on (desktop's rows, without the ring, which is the phone's ringtone, and without
+ * disconnected: nothing plays once a call is over).
  */
 @Composable
 fun CallSoundsSettings(sounds: CallSoundsModel, actions: VoiceSettingsActions) {
