@@ -1,0 +1,118 @@
+// Semaphore Chat's Android screens. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android.screens
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Channel settings' pure rules: names, slowmode, places, rights and the draft's changes. */
+class ChannelSettingsModelsTest {
+    private val text = listOf(
+        ChannelAdminItem("a", "general"),
+        ChannelAdminItem("b", "clips"),
+        ChannelAdminItem("v", "Lounge", ChannelType.Voice),
+        ChannelAdminItem("c", "news"),
+    )
+
+    @Test
+    fun aNameIsTrimmedAndBetweenOneAndAHundredCharacters() {
+        assertEquals(ChannelText.NAME_EMPTY, channelNameError(""))
+        assertEquals(ChannelText.NAME_EMPTY, channelNameError("   "))
+        assertNull(channelNameError(" a "))
+        assertNull(channelNameError("x".repeat(100)))
+        assertNull(channelNameError(" " + "x".repeat(100) + " "))
+        assertEquals(ChannelText.NAME_LONG, channelNameError("x".repeat(101)))
+    }
+
+    @Test
+    fun slowmodeLabelsUseThePresetOrTheLargestWholeUnit() {
+        assertEquals("Off", slowmodeLabel(0))
+        assertEquals("30 seconds", slowmodeLabel(30))
+        assertEquals("6 hours", slowmodeLabel(21_600))
+        assertEquals("1 second", slowmodeLabel(1))
+        assertEquals("7 seconds", slowmodeLabel(7))
+        assertEquals("3 minutes", slowmodeLabel(180))
+        assertEquals("1 minute", slowmodeLabel(60))
+        assertEquals("4 hours", slowmodeLabel(14_400))
+        assertEquals("90 seconds", slowmodeLabel(90))
+    }
+
+    @Test
+    fun slowmodeOptionsAreThePresetsPlusAnOddValueInItsPlace() {
+        assertEquals(Slowmode.entries.map { it.seconds }, slowmodeOptions(30).map { it.first })
+        val odd = slowmodeOptions(45)
+        assertEquals(Slowmode.entries.size + 1, odd.size)
+        assertEquals(30 to "30 seconds", odd[odd.indexOfFirst { it.first == 45 } - 1])
+        assertEquals("45 seconds", odd.first { it.first == 45 }.second)
+        assertTrue(Slowmode.entries.all { it.seconds <= ChannelLimits.SLOWMODE_MAX })
+    }
+
+    @Test
+    fun aPlaceCountsOnlyTheChannelsOfItsKind() {
+        assertEquals(ChannelPlace(0, 3), channelPlace(text, "a"))
+        assertEquals(ChannelPlace(2, 3), channelPlace(text, "c"))
+        assertEquals(ChannelPlace(0, 1), channelPlace(text, "v"))
+        assertEquals("3 of 3", channelPlace(text, "c")!!.label)
+        assertTrue(channelPlace(text, "a")!!.first)
+        assertTrue(channelPlace(text, "c")!!.last)
+        assertFalse(channelPlace(text, "b")!!.first || channelPlace(text, "b")!!.last)
+        assertNull(channelPlace(text, "missing"))
+    }
+
+    @Test
+    fun generalIsNeverOfferedForDeletion() {
+        val all = ChannelRights(create = true, update = true, delete = true)
+        assertFalse(canDeleteChannel(text[0], all))
+        assertTrue(canDeleteChannel(text[1], all))
+        assertFalse(canDeleteChannel(text[1], all.copy(delete = false)))
+    }
+
+    @Test
+    fun aRowOpensItsSheetOnlyWhenTheSheetHasSomething() {
+        val page = ChannelsPageModel(rights = ChannelRights(create = true))
+        assertFalse(page.actionable(text[1]))
+        assertTrue(page.copy(rights = ChannelRights(delete = true)).actionable(text[1]))
+        assertFalse(page.copy(rights = ChannelRights(delete = true)).actionable(text[0]))
+        assertTrue(page.copy(rights = ChannelRights(update = true)).actionable(text[0]))
+    }
+
+    @Test
+    fun labelsAreHashedForTextOnly() {
+        assertEquals("#clips", channelLabel(text[1]))
+        assertEquals("Lounge", channelLabel(text[2]))
+    }
+
+    @Test
+    fun theDraftCountsEachChangedFieldWithTheNameTrimmed() {
+        val saved = ChannelAdminItem("b", "clips", slowmodeSeconds = 10)
+        assertEquals(0, channelChanges(saved, ChannelEdits.of(saved)))
+        assertEquals(0, channelChanges(saved, ChannelEdits(" clips ", 10, false)))
+        assertEquals(1, channelChanges(saved, ChannelEdits("clips2", 10, false)))
+        assertEquals(3, channelChanges(saved, ChannelEdits("x", 0, true)))
+    }
+
+    @Test
+    fun privateNeedsTheChannelsPermissionsRightToo() {
+        val channel = ChannelAdminItem("b", "clips", managePermissions = true)
+        assertTrue(ChannelEditForm(channel, canEdit = true).canChangePrivate)
+        assertFalse(ChannelEditForm(channel, canEdit = false).canChangePrivate)
+        assertFalse(ChannelEditForm(channel.copy(managePermissions = false), canEdit = true).canChangePrivate)
+        assertFalse(ChannelEditForm(channel.copy(managePermissions = null), canEdit = true).canChangePrivate)
+    }
+
+    @Test
+    fun theChannelsSectionAndTheMenuFollowTheChannelRights() {
+        assertFalse(CommunitySection.Channels in CommunityRights().sections())
+        assertTrue(CommunitySection.Channels in CommunityRights(createChannel = true).sections())
+        assertTrue(CommunitySection.Channels in CommunityRights(updateChannel = true).sections())
+        assertTrue(CommunitySection.Channels in CommunityRights(deleteChannel = true).sections())
+        val menu = CommunityMenuModel.of(CommunityRights(createChannel = true))
+        assertTrue(menu.createChannel)
+        assertTrue(menu.settings)
+        assertFalse(CommunityMenuModel.of(CommunityRights(updateChannel = true)).createChannel)
+        assertFalse(CommunityMenuModel.of(null).createChannel)
+    }
+}
