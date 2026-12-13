@@ -186,6 +186,8 @@ fun LoungeScreen(
                 onAddCommunity, canCreateCommunity, onChannelOptions,
                 onOpenMenu = if (home != null && leaveActions != null) ({ menuOpen = true }) else null,
                 menuOpen = menuOpen,
+                // CREATE_CHANNEL: a "+" on "Channels" (the web's section title).
+                onCreateChannel = menuActions.onCreateChannel?.takeIf { menu.createChannel },
             )
         }
         // Over the frame: the community menu, then the question naming the community and what
@@ -291,10 +293,11 @@ private fun Pane(
     onChannelOptions: ((String) -> Unit)?,
     onOpenMenu: (() -> Unit)?,
     menuOpen: Boolean,
+    onCreateChannel: (() -> Unit)? = null,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, onOpenMenu, menuOpen)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, onOpenMenu, menuOpen, onCreateChannel)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
@@ -355,6 +358,7 @@ private fun CommunityHome(
     onChannelOptions: ((String) -> Unit)?,
     onOpenMenu: (() -> Unit)?,
     menuOpen: Boolean,
+    onCreateChannel: (() -> Unit)?,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -398,7 +402,7 @@ private fun CommunityHome(
                 }
             }
         }
-        sectionTitle(LoungeText.CHANNELS)
+        sectionTitle(LoungeText.CHANNELS, onCreate = onCreateChannel)
         when (val channels = home.channels) {
             Load.Loading -> items(SKELETON_ROWS) { Skeleton(SkeletonShape.TextLines(), Modifier.padding(Tokens.Space.Sm)) }
             is Load.Failed -> item(key = "failed") {
@@ -432,10 +436,26 @@ private fun CommunityHome(
     }
 }
 
-private fun LazyListScope.sectionTitle(title: String) {
+private fun LazyListScope.sectionTitle(title: String, onCreate: (() -> Unit)? = null) {
     item(key = "section-$title") {
-        Box(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Sm, bottom = Tokens.Space.Xs).semantics { heading() }) {
-            Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+        if (onCreate == null) {
+            Box(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Sm, bottom = Tokens.Space.Xs).semantics { heading() }) {
+                Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+            }
+        } else {
+            // The "+" keeps the title's line: the row is the button's height, the title centred on it.
+            Row(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).semantics { heading() }) {
+                    Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+                }
+                IconButton(
+                    Icons.Plus,
+                    label = ChannelText.CREATE,
+                    onClick = onCreate,
+                    size = ButtonSize.Sm,
+                    modifier = Modifier.testTag(LoungeTags.CREATE_CHANNEL),
+                )
+            }
         }
     }
 }
@@ -669,4 +689,6 @@ object LoungeTags {
     const val SHEET_ADD = "sheet-add"
     const val SETTINGS = "sheet-settings"
     const val SIGN_OUT = "sheet-sign-out"
+    /** The "+" on the home's "Channels" title (CREATE_CHANNEL). */
+    const val CREATE_CHANNEL = "home-create-channel"
 }

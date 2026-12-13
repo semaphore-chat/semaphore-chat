@@ -215,6 +215,39 @@ class NavigatorTest {
     }
 
     @Test
+    fun editChannelSitsOverChannelsAndClosesWithItOrItsChannel() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Channels)
+        navigator.openChannelSettings("c1", "ch1")
+        navigator.openChannelSettings("c1", "ch1")
+        assertEquals(Route.ChannelSettings("c1", "ch1"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(4, navigator.stack.value.size)
+        // Another section closing leaves it.
+        navigator.closeCommunitySettings("c1", CommunitySection.Invites)
+        assertEquals(Route.ChannelSettings("c1", "ch1"), navigator.top)
+        // Its channel gone: it goes, Back's place is the list.
+        navigator.closeChannelSettings("ch1")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Channels), navigator.top)
+        // Channels closing takes the channel's page with it.
+        navigator.openChannelSettings("c1", "ch2")
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        navigator.openCommunitySection("c1", CommunitySection.Channels)
+        navigator.openChannelSettings("c1", "ch2")
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1")), navigator.stack.value)
+        // With nothing under it: the community's home.
+        navigator.reset(Route.ChannelSettings("c1", "ch3"))
+        navigator.closeChannelSettings("ch3")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        // Another channel's page changes nothing.
+        navigator.closeChannelSettings("ch9")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
     fun friendsSitOverTheInboxAndAMessageFromThereReturnsToFriends() {
         val navigator = Navigator(Route.Inbox)
         navigator.openFriends()

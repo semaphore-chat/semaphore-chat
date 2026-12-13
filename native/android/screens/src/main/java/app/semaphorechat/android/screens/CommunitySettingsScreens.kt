@@ -54,6 +54,7 @@ object CommunitySettingsTags {
     const val MENU = "community-menu-sheet"
     const val MENU_INVITE = "community-invite"
     const val MENU_SETTINGS = "community-settings"
+    const val MENU_CREATE_CHANNEL = "community-create-channel"
     const val LIST = "community-settings-list"
     const val INVITE_SHEET = "invite-sheet"
     const val INVITE_LINK = "invite-link"
@@ -69,7 +70,7 @@ object CommunitySettingsTags {
     fun invite(code: String) = "invite-row-$code"
 }
 
-/** The community menu's rows above Leave community: Invite people, then Community settings (Discord's order). */
+/** The community menu's rows above Leave community: Invite people, Create channel, then Community settings (Discord's order). */
 @Composable
 internal fun CommunityMenuRows(menu: CommunityMenuModel, actions: CommunityMenuActions, close: () -> Unit) {
     val invite = actions.onInvite
@@ -82,6 +83,18 @@ internal fun CommunityMenuRows(menu: CommunityMenuModel, actions: CommunityMenuA
                 invite()
             },
             modifier = Modifier.testTag(CommunitySettingsTags.MENU_INVITE),
+        )
+    }
+    val create = actions.onCreateChannel
+    if (menu.createChannel && create != null) {
+        ListRow(
+            ChannelText.CREATE,
+            leading = { Icon(Icons.Plus, size = IconSize.Md) },
+            onClick = {
+                close()
+                create()
+            },
+            modifier = Modifier.testTag(CommunitySettingsTags.MENU_CREATE_CHANNEL),
         )
     }
     val settings = actions.onSettings
@@ -240,6 +253,7 @@ fun CommunitySettingsListScreen(
 private fun CommunitySection.icon() = when (this) {
     CommunitySection.Overview -> Icons.Info
     CommunitySection.Invites -> Icons.Link
+    CommunitySection.Channels -> Icons.Hash
 }
 
 // ----- Invites -------------------------------------------------------------------------------------
