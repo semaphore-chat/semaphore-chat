@@ -34,10 +34,18 @@ data class RemoteTrackInfo(
 
 /**
  * Whether each of [tracks] should be subscribed, in order, with [demands] the tiles on screen.
- * Audio mics and the audio soundboard always; a video track while its tile is on screen; a
- * screen's audio while that person's screen tile is on screen; anything else never.
+ * Audio mics always; the soundboard unless [soundboard] is off (Settings > Voice & video,
+ * "Soundboard sounds"); a video track while its tile is on screen; a screen's audio while that
+ * person's screen tile is on screen; anything else never.
+ *
+ * Turning the soundboard off can't silence a sound an Android phone plays: the SDK can only mix it
+ * into that person's mic (#1182).
  */
-fun subscriptions(tracks: List<RemoteTrackInfo>, demands: List<VideoDemand>): List<Boolean> {
+fun subscriptions(
+    tracks: List<RemoteTrackInfo>,
+    demands: List<VideoDemand>,
+    soundboard: Boolean = true,
+): List<Boolean> {
     val demanded = demands.mapTo(mutableSetOf()) { it.trackSid }
     // Whose screen a tile shows: their share's audio comes with it.
     val screensShown = tracks
@@ -46,7 +54,7 @@ fun subscriptions(tracks: List<RemoteTrackInfo>, demands: List<VideoDemand>): Li
     return tracks.map { track ->
         when {
             track.video -> track.sid in demanded
-            track.name == SOUNDBOARD_TRACK_NAME -> true
+            track.name == SOUNDBOARD_TRACK_NAME -> soundboard
             track.source == TrackSource.Microphone -> true
             track.source == TrackSource.ScreenShareAudio -> track.identity in screensShown
             else -> false

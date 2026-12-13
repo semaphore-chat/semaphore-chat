@@ -78,6 +78,9 @@ class FakeRoomGateway : RoomGateway {
     /** Runs inside [connect] once it is recorded, for a test that cancels a connect mid-flight. */
     var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
+
+    /** Null: follows [canPublish]. False: a server mute that keeps video (no MICROPHONE source). */
+    var canPublishMicrophone: Boolean? = null
     var localIdentity = "me"
     var localName = "Me"
 
@@ -229,6 +232,29 @@ class FakeRoomGateway : RoomGateway {
 
     override fun setPlayback(playback: RoomGateway.Playback) {
         this.playback = playback
+    }
+
+    /** Every clip [playSoundboard] got, in order, and the end callback of the one playing. */
+    val soundboardPlays = mutableListOf<SoundboardClip>()
+    var soundboardStops = 0
+        private set
+    private var soundboardEnd: (() -> Unit)? = null
+
+    override fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit) {
+        soundboardPlays += clip
+        soundboardEnd = onEnd
+    }
+
+    override fun stopSoundboard(): Boolean {
+        soundboardStops++
+        val was = soundboardEnd != null
+        soundboardEnd = null
+        return was
+    }
+
+    /** The sound playing plays out, as the mixer's capture side reaching its end. */
+    fun endSoundboard() {
+        soundboardEnd?.also { soundboardEnd = null }?.invoke()
     }
 
     /** What [stats] returns; a test sets it. Null outside a room. */
@@ -391,7 +417,7 @@ class FakeRoomGateway : RoomGateway {
         localName = localName,
         localSpeaking = localIdentity in speaking,
         localQuality = ConnectionQuality.GOOD,
-        permissions = RoomGateway.Permissions(canPublish),
+        permissions = RoomGateway.Permissions(canPublish, canPublishMicrophone ?: canPublish),
         participants = participants.values.map { participant ->
             RoomGateway.Participant(
                 identity = participant.identity,

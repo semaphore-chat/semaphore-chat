@@ -89,8 +89,9 @@ class CommunityAssetsFlowJvmTest {
             try {
                 runBlocking { assets.addEmoji(community, "jvm_blob", file) }
                 fail("the second jvm_blob was accepted")
-            } catch (failure: CoreException.Failed) {
-                assertEquals("An emoji named \":jvm_blob:\" already exists in this community", failure.failureMessage)
+            } catch (failure: CoreException.Refused) {
+                // The server's refusal, its sentence as it is (#1305).
+                assertEquals("An emoji named \":jvm_blob:\" already exists in this community", failure.refusalMessage)
             }
             // Gone again, so the other tests on this server see the showcase's emoji only.
             until("jvm_blob listed") { core.customEmoji(community).emojis.any { it.name == "jvm_blob" } }

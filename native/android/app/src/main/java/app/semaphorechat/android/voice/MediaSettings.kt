@@ -30,6 +30,11 @@ data class MediaSettings(
     val micPreset: MicPreset = MicPreset.High,
     /** On mobile data, our camera goes out at 360p and 15 fps, one layer. */
     val dataSaver: Boolean = false,
+    /**
+     * Others' soundboard sounds play here. Off unsubscribes their `soundboard` track; a sound sent
+     * from an Android phone is in that person's mic and still plays (#1182).
+     */
+    val soundboardSounds: Boolean = true,
 ) {
     /** Every number in its range. */
     fun clamped(): MediaSettings = copy(
