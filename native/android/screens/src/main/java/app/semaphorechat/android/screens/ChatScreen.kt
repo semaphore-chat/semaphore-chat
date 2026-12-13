@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.chat.RemotePicture
 import app.semaphorechat.android.kit.chat.RemoteKind
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.LinkCard
+import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.chat.GifEmbed
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +62,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -180,6 +185,21 @@ object ChatText {
         val messages = if (count == 1) "1 new message" else "$count new messages"
         return if (since == null) messages else "$messages since $since"
     }
+
+    /** What TalkBack says for several arriving messages: "3 new messages" (#1193). */
+    fun newMessages(count: Int) = "$count new messages"
+
+    /** What TalkBack says for one: "Ava: hello", or just the words when nobody is named. */
+    fun newMessage(author: String, preview: String) = if (author.isEmpty()) preview else "$author: $preview"
+
+    /** The preview of a message whose only words are its files. */
+    const val SENT_ATTACHMENT = "Sent an attachment"
+
+    /** The preview of a message with nothing to read. */
+    const val NEW_MESSAGE = "New message"
+
+    /** The live region the announcements are read from, for the tests. */
+    const val ANNOUNCEMENT_TAG = "chat-announcement"
 }
 
 /** The line at the top of a conversation's history: a channel's, or a DM's. */
@@ -428,6 +448,54 @@ fun ChatScreen(
             actions.onEditEnded()
         }
     }
+    // TalkBack's announcement of messages arriving while the reader is scrolled up (#1193):
+    // MessageAnnouncer decides, the polite live region in the root Box says it, and a timer is the
+    // desktop's two-second window. A landing (a page of history, a conversation opened again) is a
+    // reset: the batch it interrupts is dropped, and its timer says nothing.
+    val announcer = remember { MessageAnnouncer() }
+    var announcement by remember { mutableStateOf("") }
+    val announcementTimer = remember { mutableStateOf<Job?>(null) }
+    val lastLanding = remember { mutableStateOf(chat.landing) }
+    // Away as it was before this change: rows landing at the live edge move the list's anchor for
+    // a frame (the newest row slides in below), which must not read as the reader having scrolled up.
+    val lastAway = remember { mutableStateOf(false) }
+    val announceScope = rememberCoroutineScope()
+    // The Jump to latest control's signal: the list has moved off its newest row.
+    val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(chat.messages, away, chat.atLiveEdge, chat.face, chat.landing) {
+        if (chat.landing != lastLanding.value) {
+            lastLanding.value = chat.landing
+            announcer.reset()
+            announcementTimer.value?.cancel()
+            announcementTimer.value = null
+        }
+        val awayBefore = lastAway.value
+        lastAway.value = away
+        // A detached list is not away from the live edge but at it: its newer pages are history.
+        val windowStarted = announcer.observe(
+            chat.messages,
+            away = awayBefore && chat.atLiveEdge,
+            loading = chat.face != ChatFace.Ready,
+        )
+        if (windowStarted) {
+            val epoch = announcer.epoch()
+            announcementTimer.value = announceScope.launch(UiDispatcher) {
+                delay(ANNOUNCEMENT_WINDOW_MS)
+                announcementTimer.value = null
+                val said = announcer.flush(epoch) ?: return@launch
+                // A live region only says a change: clear it, then set the words a frame later.
+                announcement = ""
+                delay(ANNOUNCEMENT_SETTLE_MS)
+                announcement = said.text
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            announcementTimer.value?.cancel()
+            announcementTimer.value = null
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
@@ -457,7 +525,7 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it.key }
+                        ChatList(chatStartLine(header), chat, format, actions, listState, away) { actionKey = it.key }
                     }
                 }
             }
@@ -486,6 +554,16 @@ fun ChatScreen(
             }
         }
     }
+    // What "3 new messages" or "Ava: hello" is read from: a polite live region with no look.
+    Box(
+        Modifier
+            .size(Tokens.Space.Xs)
+            .testTag(ChatText.ANNOUNCEMENT_TAG)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = announcement
+            },
+    )
     AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
     MessageActionsSheet(
         actionMessage,
@@ -916,6 +994,8 @@ private fun ChatList(
     format: ChatFormat,
     actions: ChatActions,
     listState: LazyListState,
+    /** The reader scrolled off the newest row (the screen's, shared with the announcements). */
+    away: Boolean,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
     val unreadAfter = chat.unread?.afterKey
@@ -978,7 +1058,6 @@ private fun ChatList(
 
     // Everything read from the list is keyed on it, and every effect on the actions: one call site
     // shows one channel, then another (a #mention, then Back), each with its own list and actions.
-    val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     LaunchedEffect(away, actions) { actions.onAwayChanged(away) }
     LaunchedEffect(newest, away, chat.atLiveEdge, placed, actions) {
         if (placed && !away && chat.atLiveEdge) {
