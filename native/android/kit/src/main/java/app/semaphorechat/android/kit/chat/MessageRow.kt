@@ -85,7 +85,7 @@ object ChatKitText {
  * drops the avatar and the header. [mentioned] tints it and draws the mention rail. A pending row
  * is dimmed and says "Sending…"; a failed one says why it wasn't sent, with Retry ([onRetry], busy
  * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
- * build does not draw yet. [onOpenThread] makes "N replies" open the thread.
+ * build does not draw yet. [onOpenThread] makes "N replies" open the thread; [seen] goes under it.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -116,6 +116,8 @@ fun MessageRow(
     authorPicture: String? = null,
     /** A tap on the author's name or avatar: their profile. A long press there still opens the actions. */
     onAuthor: (() -> Unit)? = null,
+    /** "Seen by" ([SeenLine]) under the reader's own newest message, below the thread link. */
+    seen: (@Composable () -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -241,6 +243,7 @@ fun MessageRow(
                     Text(ChatKitText.replies(replyCount), variant = TextVariant.Small, tone = TextTone.Accent)
                 }
             }
+            if (!removed) seen?.invoke()
             if (state is RowState.Failed) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     Icon(Icons.CircleAlert, size = IconSize.Xs, colour = palette.danger)
