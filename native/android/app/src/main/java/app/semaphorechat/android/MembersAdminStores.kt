@@ -63,7 +63,7 @@ interface MembersAdminBackend {
  */
 fun memberAdminRows(list: MemberList, meId: String?): List<MemberAdminRow> = list.members.distinctBy { it.user.id }.map { member ->
     MemberAdminRow(
-        person = person(member.user),
+        person = userPersonRow(member.user),
         role = member.displayRole?.name,
         joinedAtMs = member.joinedAtMs,
         me = member.user.id == meId,
@@ -84,7 +84,7 @@ class CoreMembersAdmin(private val core: SemaphoreCoreInterface, private val me:
 
     override fun truncated(communityId: String) = core.members(communityId)?.truncated == true
 
-    override suspend fun searchUsersToAdd(communityId: String, query: String) = core.searchUsersToAdd(communityId, query).map(::person)
+    override suspend fun searchUsersToAdd(communityId: String, query: String) = core.searchUsersToAdd(communityId, query).map(::userPersonRow)
     override suspend fun addMember(communityId: String, userId: String) = core.addMember(communityId, userId)
 
     override fun groups(communityId: String): Load<List<MentionGroupItem>> {
@@ -95,7 +95,7 @@ class CoreMembersAdmin(private val core: SemaphoreCoreInterface, private val me:
     override fun group(groupId: String): Load<MentionGroupDetail> {
         val view = core.aliasGroup(groupId)
         return when (val state = view.state) {
-            LoadState.Ready -> Load.Ready(MentionGroupDetail(view.groupId, view.name, view.members.map(::person)))
+            LoadState.Ready -> Load.Ready(MentionGroupDetail(view.groupId, view.name, view.members.map(::userPersonRow)))
             is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
             LoadState.Loading -> Load.Loading
         }
