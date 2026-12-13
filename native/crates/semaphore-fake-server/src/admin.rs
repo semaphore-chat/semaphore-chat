@@ -175,11 +175,26 @@ pub(crate) fn members(inner: &Inner, community_id: &str) -> Vec<MembershipRespon
     if let Some(added) = lock(&inner.admin).members.get(community_id) {
         members.extend(added.iter().cloned());
     }
+    // One row per user: someone kicked and added back has the scenario's row and the one the add
+    // made, and the newer (last) row is the one that counts.
+    let mut seen = HashSet::new();
+    members.reverse();
+    members.retain(|member| seen.insert(member.user_id.clone()));
+    members.reverse();
     members.retain(|member| crate::rbac::is_member(inner, community_id, &member.user_id));
     for member in &mut members {
         member.roles = crate::rbac::roles_of(inner, community_id, &member.user_id);
     }
     members
+}
+
+/// Takes [user_id]'s row out of the members added over the API: off the community (kicked,
+/// banned or left), a later add starts a row again rather than leaving a stale one behind.
+pub(crate) fn remove_added_member(inner: &Inner, community_id: &str, user_id: &str) {
+    let mut admin = lock(&inner.admin);
+    if let Some(rows) = admin.members.get_mut(community_id) {
+        rows.retain(|row| row.user_id != user_id);
+    }
 }
 
 pub(crate) fn member_ids(inner: &Inner, community_id: &str) -> Vec<String> {

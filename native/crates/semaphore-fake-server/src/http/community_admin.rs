@@ -790,6 +790,13 @@ async fn add_member(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: B
     }
     let row = {
         let mut admin = lock(&inner.admin);
+        // One row per user: someone off the community and added back gets this row, not this one
+        // and an older one.
+        admin
+            .members
+            .entry(community_id.clone())
+            .or_default()
+            .retain(|member| member.user_id != user_id);
         let row = MembershipResponseDto {
             community: None,
             community_id: community_id.clone(),

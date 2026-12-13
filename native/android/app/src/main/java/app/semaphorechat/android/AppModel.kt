@@ -233,6 +233,8 @@ class AppModel(
                 // Its roles settings while their pages are, a role's draft while its editor is.
                 store.keepCommunityRoles { navigator.stack.value }
                 store.keepChannelPages { navigator.stack.value }
+                // Settings > Members while its page is; mention groups while theirs or an editor is.
+                store.keepMembersPages { navigator.stack.value }
                 // Settings > Moderation lives while its page is on the stack.
                 store.keepModerationSettings { navigator.stack.value }
             }
