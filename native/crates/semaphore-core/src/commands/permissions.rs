@@ -2,9 +2,8 @@
 //!
 //! Worked out the way the server decides, so a UI never re-derives RBAC:
 //!
-//! - The instance owner skips RBAC (`RbacGuard`), except the rank rule of ban, kick and timeout,
-//!   which the server applies to them too today (`ModerationService::canModerate`, #679); those
-//!   show refused with `NotAllowed::Rank` until the server changes.
+//! - The instance owner skips RBAC (`RbacGuard`) and the rank rule of ban, kick and timeout too
+//!   (`ModerationService::assertMayModerate`, #722), but never moderates themselves.
 //! - Community actions are the union of the user's community roles (`roles/my/community`). The
 //!   channel-scoped resources of W5 (channel update and delete, webhooks, private members) check
 //!   actions a channel's overrides can't change (`CHANNEL_SCOPED_ACTIONS` leaves them out), so the
