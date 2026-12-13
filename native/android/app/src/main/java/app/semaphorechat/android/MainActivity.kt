@@ -101,6 +101,7 @@ import app.semaphorechat.android.screens.CommunityLeaveActions
 import app.semaphorechat.android.screens.CommunityLeaveModel
 import app.semaphorechat.android.screens.CommunityMenuActions
 import app.semaphorechat.android.screens.CommunityMenuModel
+import app.semaphorechat.android.screens.CreateOrigin
 import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.LeavePhase
@@ -576,10 +577,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 // list isn't Ready, and that must not drop an open Invite people with it.
                 val admin = route.id?.let { rememberCommunityAdmin(model, it) }
                 val adminState = admin?.let { store -> store.model.collectOnMain().value }
-                val menuActions = remember(admin, home?.community?.name) {
+                // Create channel (the "+" on "Channels" and the menu's row), from its own store.
+                val channelAdmin = route.id?.let { rememberCommunityChannels(model, it) }
+                val menuActions = remember(admin, channelAdmin, home?.community?.name) {
                     CommunityMenuActions(
                         onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
                         onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
+                        onCreateChannel = channelAdmin?.let { store -> { store.openCreate(CreateOrigin.Home) } },
                     )
                 }
                 LoungeScreen(
@@ -610,6 +614,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     menuActions = menuActions,
                 )
                 if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
+                if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
             }
             Route.Inbox -> {
                 val communities by model.store.communities.collectOnMain()
@@ -653,6 +658,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
             is Route.Settings -> SettingsHost(model, route, updates)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
+            is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
             is Route.Dm -> {

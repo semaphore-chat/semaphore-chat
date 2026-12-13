@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
@@ -155,6 +156,7 @@ class CoreStore(
      * re-read on core's bursts. Guarded by itself.
      */
     private val communityAdmins = LinkedHashSet<CommunityAdminStore>()
+    private val channelAdmins = HashMap<String, CommunityChannelsStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
@@ -346,6 +348,35 @@ class CoreStore(
         synchronized(overviews) { overviews.keys.retainAll(open()) }
     }
 
+    /**
+     * A community's channel settings (Settings > Channels, Edit channel, Create channel), one per
+     * community while it is on the stack: it outlives the activity, so a rotation keeps a draft,
+     * an open sheet and a call on its way. [keepCommunityChannels] drops the rest.
+     */
+    fun communityChannels(communityId: String): CommunityChannelsStore {
+        var made: CommunityChannelsStore? = null
+        val store = synchronized(channelAdmins) {
+            channelAdmins.getOrPut(communityId) { CommunityChannelsStore(communityId, CoreChannelAdmin(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities on [stack] (read under the same lock as [communityChannels], so a store
+     * made after its route was pushed is never dropped) keep theirs, and only the channels whose
+     * Edit channel is on it keep a draft.
+     */
+    fun keepCommunityChannels(stack: () -> List<Route>) {
+        val kept = synchronized(channelAdmins) {
+            val routes = stack()
+            channelAdmins.keys.retainAll(routes.mapNotNullTo(HashSet()) { Navigator.communityOf(it) })
+            val editing = routes.filterIsInstance<Route.ChannelSettings>().mapTo(HashSet()) { it.channelId }
+            channelAdmins.values.toList() to editing
+        }
+        kept.first.forEach { it.forgetEditor(kept.second) }
+    }
+
     /** A channel's pins list, read now and on every burst until [closePins]. */
     fun pins(channelId: String): PinsStore {
         val store = PinsStore(channelId, CorePins(core), scope)
@@ -513,6 +544,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
