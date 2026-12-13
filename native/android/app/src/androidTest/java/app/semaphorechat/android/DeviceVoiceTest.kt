@@ -696,6 +696,7 @@ class DeviceVoiceTest {
         assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
 
         val scenario = joinSquadUp(server)
+        var failure: Throwable? = null
         try {
             val session = checkNotNull(SemaphoreHost.current())
             val core = session.host.core()
@@ -723,29 +724,47 @@ class DeviceVoiceTest {
                     }
                     return peak
                 }
-                val quiet = peakOver(1_500)
+                // The join chime and the demo's voice (until its volume of 0 lands) still play out
+                // after joining: wait, bounded, for a quiet half second before the sound.
+                val quietBy = System.currentTimeMillis() + SOUND_WAIT_MS
+                var quiet = peakOver(500)
+                while (quiet > QUIET_MB && System.currentTimeMillis() < quietBy) quiet = peakOver(500)
                 assertFalse("silent mic, nothing playing: LiveKit hears no one from us", speaking())
 
                 compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
                 DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
                 compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
 
+                // The playout is measured over the whole sound: from the tap until LiveKit has heard
+                // us speak and then stop, and a moment after.
                 var heard = false
-                val playing = peakOver(SOUND_WAIT_MS) { speaking().also { if (it) heard = true } }
-                val tail = peakOver(1_000)
+                val playing = peakOver(SOUND_WAIT_MS) { speaking().also { if (it) heard = true }.not() && heard }
+                val tail = peakOver(500)
                 assertTrue("LiveKit reports us speaking while Airhorn plays. Engine errors: ${engineErrors()}", heard)
                 DeviceUi.waitUntil(compose, SOUND_WAIT_MS) { !speaking() }
                 assertFalse("and not once it has played out", speaking())
-                assertTrue(
-                    "our own playout carries the sound: silent at $quiet mB, then ${maxOf(playing, tail)} mB",
-                    quiet <= QUIET_MB && maxOf(playing, tail) > HEARD_MB,
-                )
+                assertTrue("before the sound our playout is silent: $quiet mB", quiet <= QUIET_MB)
+                assertTrue("our own playout carries the sound: ${maxOf(playing, tail)} mB", maxOf(playing, tail) > HEARD_MB)
             } finally {
                 visualizer.release()
             }
-            compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
-            leaveAndClose(scenario)
+            // The sheet covers the call controls: close it, then leave. A failure while leaving
+            // must not hide the one that ended the test.
+            try {
+                if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+                    DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                        compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
+                    }
+                }
+                leaveAndClose(scenario)
+            } catch (cleanup: Throwable) {
+                failure?.addSuppressed(cleanup) ?: throw cleanup
+            }
         }
     }
 
