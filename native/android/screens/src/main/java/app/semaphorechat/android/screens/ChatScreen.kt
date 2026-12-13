@@ -95,6 +95,7 @@ import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
 import app.semaphorechat.android.kit.chat.ListSeparatorVariant
 import app.semaphorechat.android.kit.chat.UnreadBar
+import app.semaphorechat.android.kit.chat.SeenLine
 import androidx.compose.runtime.DisposableEffect
 import app.semaphorechat.android.kit.Tabs
 import app.semaphorechat.android.kit.TabItem
@@ -154,6 +155,28 @@ object ChatText {
     /** The unread divider's label (the guide's `ListSeparator` "New"). */
     const val UNREAD = "New"
     const val COULDNT_MARK_READ = "Couldn't mark the conversation as read. Try again."
+
+    /** How many names "Seen by" spells out before "+N" (desktop's `LINE_NAMES`). */
+    const val SEEN_NAMES = 2
+
+    /** "Seen by Ava, Ben": the first [SEEN_NAMES] readers. */
+    fun seenNames(seen: SeenByModel): String = "Seen by " + seen.readers.take(SEEN_NAMES).joinToString(", ") { it.name }
+
+    /** The readers past the names on the line, never fewer than core counted. */
+    private fun seenRest(seen: SeenByModel): Int = (seen.count - seen.readers.take(SEEN_NAMES).size).coerceAtLeast(0)
+
+    /** "+3" after the names, or null when they are everyone. */
+    fun seenMore(seen: SeenByModel): String? = seenRest(seen).takeIf { it > 0 }?.let { "+$it" }
+
+    /** What TalkBack reads: "Seen by Ava, Ben and 3 more". */
+    fun seenLabel(seen: SeenByModel): String {
+        val rest = seenRest(seen)
+        return if (rest > 0) "${seenNames(seen)} and $rest more" else seenNames(seen)
+    }
+
+    /** The sheet's title: "Seen by Ava" for one, else "Seen by 4". */
+    fun seenTitle(seen: SeenByModel): String =
+        if (seen.count == 1 && seen.readers.isNotEmpty()) "Seen by ${seen.readers[0].name}" else "Seen by ${seen.count}"
 
     /** The unread bar: "12 new messages since 3:42 PM", or without the time when it isn't loaded. */
     fun unreadSince(count: Int, since: String?): String {
@@ -909,6 +932,11 @@ private fun ChatList(
     val entries = remember(chat.messages, format, unreadAfter) { chatEntries(chat.messages, format, unreadAfter).asReversed() }
     val dividerIndex = remember(entries) { entries.indexOfFirst { it is ChatEntry.Unread } }
     val scope = rememberCoroutineScope()
+    // "Seen by"'s list of everyone, opened from its line; it closes when the line goes.
+    var seenOpen by rememberSaveable { mutableStateOf(false) }
+    val showSeen = { seenOpen = true }
+    val seenGone = chat.seen == null
+    LaunchedEffect(seenGone) { if (seenGone) seenOpen = false }
 
     // Read at composition, before the new rows are laid out: was the newest row on screen?
     val newest = chat.messages.lastOrNull()?.key
@@ -995,7 +1023,16 @@ private fun ChatList(
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
                     is ChatEntry.Unread -> ListSeparator(ChatText.UNREAD, ListSeparatorVariant.Unread)
-                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, audio, onMessageActions)
+                    is ChatEntry.Message -> MessageItem(
+                        entry,
+                        format,
+                        actions,
+                        chat.rights,
+                        audio,
+                        onMessageActions,
+                        seen = chat.seen?.takeIf { it.messageKey == entry.message.key },
+                        onShowSeen = showSeen,
+                    )
                 }
             }
             item(key = "top", contentType = "top") { ListTop(startLine, chat, actions.onLoadOlder) }
@@ -1025,6 +1062,7 @@ private fun ChatList(
             )
         }
     }
+    SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false })
 }
 
 /** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */
@@ -1058,6 +1096,10 @@ internal fun MessageItem(
     onMessageActions: (ChatMessage) -> Unit,
     /** Inside a thread: no "N replies" link (the thread's own count is the divider) and no nested thread. */
     inThread: Boolean = false,
+    /** "Seen by" when this is the reader's own newest message in a DM. */
+    seen: SeenByModel? = null,
+    /** A tap on "Seen by" in a group DM: everyone who has seen it. */
+    onShowSeen: () -> Unit = {},
 ) {
     val message = entry.message
     // A GIF message draws the GIF instead of its link while pictures from other sites are on and
@@ -1128,6 +1170,17 @@ internal fun MessageItem(
         // action for one without.
         onLongPress = messageActions(message, rights)?.let { { onMessageActions(message) } },
         onOpenThread = message.id?.takeIf { !inThread && message.replyCount > 0 && !message.removed }?.let { { actions.onOpenThread(message) } },
+        seen = seen?.let { line ->
+            {
+                SeenLine(
+                    ChatText.seenNames(line),
+                    ChatText.seenMore(line),
+                    label = ChatText.seenLabel(line),
+                    // One reader is all the line says; with more, a tap lists them.
+                    onShow = onShowSeen.takeIf { line.count > 1 },
+                )
+            }
+        },
     )
 }
 

@@ -25,12 +25,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.Icon
+import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Kit
@@ -113,5 +119,53 @@ fun UnreadBar(
             Text(text, variant = TextVariant.Small, truncate = true, modifier = Modifier.weight(1f))
             Button(markReadText, onClick = onMarkRead, variant = ButtonVariant.Soft, size = ButtonSize.Sm)
         }
+    }
+}
+
+/** [SeenLine]'s test tag. */
+const val SEEN_LINE_TAG = "seen-by"
+
+/** What a tap on [SeenLine] does, for accessibility. */
+const val SEEN_LINE_SHOW = "Show who has seen it"
+
+/**
+ * "Seen by" under the reader's own newest message (desktop's `seen::SeenLine` and `render_seen`,
+ * the web's `SeenByTooltip`): an eye, [names] ("Seen by Ava, Ben", cut with an ellipsis when it
+ * doesn't fit) and [more] ("+3", never cut), in small secondary text. [label] is what TalkBack
+ * reads. With [onShow] a tap lists everyone (desktop shows them on hover).
+ */
+@Composable
+fun SeenLine(
+    names: String,
+    more: String?,
+    modifier: Modifier = Modifier,
+    label: String = listOfNotNull(names, more).joinToString(" "),
+    onShow: (() -> Unit)? = null,
+) {
+    val tone = Kit.palette.textSecondary
+    val tap = if (onShow != null) {
+        Modifier.clickable(role = Role.Button, onClickLabel = SEEN_LINE_SHOW, onClick = onShow)
+    } else {
+        Modifier
+    }
+    Row(
+        modifier
+            .then(tap)
+            // Its own node, not merged into the message row (whose long press merges its words).
+            .semantics(mergeDescendants = true) {}
+            .clearAndSetSemantics {
+                testTag = SEEN_LINE_TAG
+                contentDescription = label
+                if (onShow != null) {
+                    role = Role.Button
+                    onClick(SEEN_LINE_SHOW) { onShow(); true }
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+    ) {
+        Icon(Icons.Eye, size = IconSize.Xs, colour = tone)
+        Text(names, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true, modifier = Modifier.weight(1f, fill = false))
+        if (more != null) Text(more, variant = TextVariant.Small, tone = TextTone.Secondary)
     }
 }

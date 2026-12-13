@@ -96,7 +96,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Typing stops after 5 s idle | partial | `app/Composer.kt:423` | #1162 |
 | Messaging | Mark read | done | `app/ConversationStore.kt:622` | |
 | Messaging | Unread divider and jump to first unread | done | `screens/ChatScreen.kt` (ChatList), `app/ConversationStore.kt` (`readUnread`, `markAllRead`) | #1173 |
-| Messaging | DM "Seen by" | missing (FFI `seen_by`, `dm_peer_reads` unused) | — | #1173 |
+| Messaging | DM "Seen by" | done: under my newest sent message in a DM or group, live; a group's line opens everyone in a sheet (DMs only, as the web) | `app/ConversationStore.kt` (`readSeen`), `kit/kit/chat/ChatBits.kt` (`SeenLine`), `screens/MessageActionSheets.kt` (`SeenBySheet`) | #1173 |
 | Messaging | TalkBack announcement of new messages | missing | `screens/ChatScreen.kt:729` | #1193 |
 | Messaging | Message length limit and counter | missing (all clients) | — | #1167 |
 | Messaging | Composer formatting keys (Ctrl+B/I) | n/a: no keyboard shortcuts on a phone, as Discord mobile | — | |
