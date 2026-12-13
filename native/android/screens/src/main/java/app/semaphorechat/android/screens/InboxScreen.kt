@@ -13,9 +13,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,6 +46,8 @@ import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.ListRow
+import app.semaphorechat.android.kit.Sheet
+import app.semaphorechat.android.kit.Spinner
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
@@ -53,6 +62,9 @@ import app.semaphorechat.android.kit.personColour
 
 private const val INBOX_SKELETON_ROWS = 6
 
+/** How many rows before the end the next page of mentions is asked for. */
+private const val MENTIONS_PAGE_AHEAD = 5
+
 /** What the inbox asks of the app. */
 class InboxActions(
     val onTab: (InboxTab) -> Unit = {},
@@ -65,13 +77,23 @@ class InboxActions(
     val onNewMessage: () -> Unit = {},
     /** The Friends entry: the Friends screen opens. */
     val onOpenFriends: () -> Unit = {},
+    /** Near the end of Mentions or All, and "Try again" after a failed page: older notifications. */
+    val onLoadMore: () -> Unit = {},
+    /** A mention's long press or options button: its sheet opens. */
+    val onMentionOptions: (String) -> Unit = {},
+    val onCloseOptions: () -> Unit = {},
+    /** The sheet's "Mark as read". */
+    val onMarkRead: (String) -> Unit = {},
+    /** The sheet's "Dismiss". */
+    val onDismiss: (String) -> Unit = {},
 )
 
 /**
  * The inbox on a phone (the web's `InboxLeft` as the phone's pane, C4 I1a): its title, the tabs
  * All / Messages / Mentions with their counts, then one list of conversations and mentions, newest
- * first. A conversation opens its chat over the inbox; a mention opens its channel. Above the
- * dock, with the dock's Inbox current. No "New message" yet (D10 PR 2 adds the picker).
+ * first. A conversation opens its chat over the inbox; a mention opens its channel, and its long
+ * press (or its options button) opens a sheet with Mark as read and Dismiss. Mentions and All read
+ * older notifications as the list nears its end. Above the dock, with the dock's Inbox current.
  */
 @Composable
 fun InboxScreen(
@@ -90,6 +112,32 @@ fun InboxScreen(
     onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
     /** The Friends entry above the tabs (online friends, requests waiting); absent: none. */
     friends: FriendsSummary? = null,
+) {
+    Box(Modifier.fillMaxSize()) {
+        InboxFrame(
+            communities, inbox, format, actions, allOpen, sheetQuery, onSheetQuery, onOpenCommunity, onOpenAll,
+            onCloseAll, onOpenSettings, onSignOut, onAddCommunity, friends,
+        )
+        MentionOptionsSheet(inbox, actions)
+    }
+}
+
+@Composable
+private fun InboxFrame(
+    communities: Load<List<CommunitySummary>>,
+    inbox: InboxModel,
+    format: ChatFormat,
+    actions: InboxActions,
+    allOpen: Boolean,
+    sheetQuery: String,
+    onSheetQuery: (String) -> Unit,
+    onOpenCommunity: (String) -> Unit,
+    onOpenAll: () -> Unit,
+    onCloseAll: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
+    onSignOut: (() -> Unit)?,
+    onAddCommunity: ((CommunityAddStart) -> Unit)?,
+    friends: FriendsSummary?,
 ) {
     LoungeFrame(
         communities = communities,
@@ -154,6 +202,7 @@ private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActio
 @Composable
 private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatFormat, actions: InboxActions) {
     val mentions = (inbox.mentions as? Load.Ready)?.value.orEmpty()
+    val pages = inbox.pages()
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         // Only over a list of mentions: an empty tab has nothing to mark.
         if (inbox.tab == InboxTab.Mentions && mentions.isNotEmpty()) {
@@ -166,21 +215,57 @@ private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatF
                 loading = inbox.markingAll,
             )
         }
-        if (rows.isEmpty()) {
+        // Empty only once nothing older is left to read: a first page of DMs alone has no mentions.
+        if (rows.isEmpty() && !pages) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                 Text(InboxText.emptyTitle(inbox.tab), variant = TextVariant.Section, heading = true)
                 Text(InboxText.emptyBody(inbox.tab), variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
             return
         }
+        val listState = rememberLazyListState()
+        val loadMore by rememberUpdatedState(actions.onLoadMore)
+        // Near the end with more to read: the next page (the store ignores a second ask while one is out).
+        val nearEnd by remember(listState) {
+            derivedStateOf {
+                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                last >= listState.layoutInfo.totalItemsCount - 1 - MENTIONS_PAGE_AHEAD
+            }
+        }
+        LaunchedEffect(nearEnd, pages, inbox.hasMore, inbox.loadingMore, inbox.moreFailed, rows.size) {
+            if (nearEnd && pages && inbox.hasMore && !inbox.loadingMore && inbox.moreFailed == null) loadMore()
+        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().testTag(InboxText.LIST_TAG),
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         ) {
             items(rows, key = { it.key }) { row ->
                 when (row) {
                     is InboxRowItem.Dm -> DmRow(row.dm, format) { actions.onOpenDm(row.dm.id) }
-                    is InboxRowItem.Mention -> MentionRow(row.mention, format) { actions.onOpenMention(row.mention.id) }
+                    is InboxRowItem.Mention -> MentionRow(
+                        row.mention,
+                        format,
+                        onClick = { actions.onOpenMention(row.mention.id) },
+                        onOptions = { actions.onMentionOptions(row.mention.id) },
+                    )
+                }
+            }
+            if (pages && inbox.moreFailed != null) {
+                item(key = "more-failed") {
+                    Alert(
+                        AlertSeverity.Danger,
+                        inbox.moreFailed,
+                        title = InboxText.MORE_FAILED,
+                        action = AlertAction(InboxText.TRY_AGAIN, actions.onLoadMore),
+                    )
+                }
+            } else if (pages && (inbox.loadingMore || inbox.hasMore)) {
+                // Shown from the moment the end is near, so the list never looks finished while it isn't.
+                item(key = "more-loading") {
+                    Box(Modifier.fillMaxWidth().padding(Tokens.Space.Md), contentAlignment = Alignment.Center) {
+                        Spinner(label = InboxText.LOADING_MORE)
+                    }
                 }
             }
         }
@@ -216,9 +301,12 @@ private fun DmRow(dm: DmItem, format: ChatFormat, onClick: () -> Unit) {
     )
 }
 
-/** A mention's row (the web's `MentionRow`): "aiko in #general", the words, the time, an @ while unread. */
+/**
+ * A mention's row (the web's `MentionRow`): "aiko in #general", the words, the time, an @ while
+ * unread, and its options button; a long press opens the same options.
+ */
 @Composable
-private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> Unit) {
+private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> Unit, onOptions: () -> Unit) {
     val author = mention.author
     ListRow(
         mention.title,
@@ -237,8 +325,54 @@ private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> 
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
                 Text(format.listTime(mention.atMs), variant = TextVariant.Meta, tone = TextTone.Secondary)
                 if (!mention.read && mention.isMention) Icon(Icons.AtSign, size = IconSize.Sm, colour = Kit.palette.accentText)
+                IconButton(Icons.EllipsisVertical, label = InboxText.OPTIONS, onClick = onOptions, size = ButtonSize.Sm)
             }
         },
         onClick = onClick,
+        onLongClick = onOptions,
+        longClickLabel = InboxText.OPTIONS,
     )
+}
+
+/**
+ * The open mention's sheet (the web's touch menu): Mark as read while unread, and Dismiss, each
+ * busy until core has it; a refusal shows the server's words above them. Closed once the mention
+ * is gone from the list.
+ */
+@Composable
+private fun MentionOptionsSheet(inbox: InboxModel, actions: InboxActions) {
+    val options = inbox.options
+    val mention = options?.let { open -> (inbox.mentions as? Load.Ready)?.value?.firstOrNull { it.id == open.id } }
+    Sheet(
+        open = mention != null,
+        onClose = actions.onCloseOptions,
+        title = mention?.title ?: InboxText.OPTIONS,
+        modifier = Modifier.testTag(InboxText.OPTIONS_TAG),
+    ) {
+        if (options == null || mention == null) return@Sheet
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            val failed = options.failed
+            if (failed != null && options.error != null) {
+                Alert(AlertSeverity.Danger, options.error, title = InboxText.failedTitle(failed))
+            }
+            Column {
+                if (!mention.read) {
+                    ListRow(
+                        InboxText.MARK_READ,
+                        leading = { Icon(Icons.Check, size = IconSize.Md) },
+                        enabled = options.busy == null,
+                        busy = options.busy == MentionAction.MarkRead,
+                        onClick = { actions.onMarkRead(mention.id) },
+                    )
+                }
+                ListRow(
+                    InboxText.DISMISS,
+                    leading = { Icon(Icons.X, size = IconSize.Md) },
+                    enabled = options.busy == null,
+                    busy = options.busy == MentionAction.Dismiss,
+                    onClick = { actions.onDismiss(mention.id) },
+                )
+            }
+        }
+    }
 }

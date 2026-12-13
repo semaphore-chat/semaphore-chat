@@ -159,7 +159,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Notifications | Mentions list, open, mark read, mark all read | done | `screens/InboxScreen.kt:214`, `app/InboxStore.kt:193` | |
-| Notifications | Older notifications; dismiss one | missing (FFI `load_more_notifications`, `dismiss_notification` unused) | `app/InboxStore.kt:180` | #1180 |
+| Notifications | Older notifications; dismiss one | done: Mentions and All read older pages as the list nears its end (a spinner row; a failed page shows the server's words with Try again); a mention's long press or its options button opens a sheet with Mark as read (while unread) and Dismiss, which takes it off once the server agrees (no undo, as on web and desktop; the system notification stays, since a dismiss is not a read) | `screens/InboxScreen.kt` (`MentionOptionsSheet`), `app/InboxStore.kt` (`loadMore`, `dismiss`) | #1180 |
 | Notifications | System notifications for DMs, mentions and channels; tap opens | done | `app/Notifications.kt:224`, `app/MainActivity.kt:762` | |
 | Notifications | Reply and Mark as read actions; conversation style | missing | `app/Notifications.kt:270` | #1179 |
 | Notifications | Push (UnifiedPush) and the connection service | done | `app/Push.kt:721`, `app/ConnectionService.kt:35` | |
@@ -241,12 +241,12 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
 | Voice, video, replay | 19 | 0 | 8 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
-| Notifications | 6 | 1 | 3 | 0 | 1 |
+| Notifications | 7 | 1 | 2 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **91** | **5** | **39** | **5** | **8** |
+| **Total** | **92** | **5** | **38** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
