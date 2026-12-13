@@ -106,7 +106,17 @@ object SoundRules {
         }
     }
 
-    fun emojiError(typed: String): String? = if (typed.trim().length > EMOJI_MAX) EMOJI_LONG else null
+    /** Counted in code points, as the server's gate counts characters (a "📯" is one, not two). */
+    /**
+     * What the emoji field keeps: a few characters past the limit (so the error shows), counted in
+     * code points so a cut never splits one.
+     */
+    fun capEmoji(typed: String): String {
+        val keep = EMOJI_MAX + 8
+        return if (typed.codePointCount(0, typed.length) <= keep) typed else typed.substring(0, typed.offsetByCodePoints(0, keep))
+    }
+
+    fun emojiError(typed: String): String? = typed.trim().let { if (it.codePointCount(0, it.length) > EMOJI_MAX) EMOJI_LONG else null }
 
     /**
      * The type the server takes for what the picker said: Android names an M4A `audio/mp4` (the
@@ -216,6 +226,8 @@ object EmojiText {
     const val LOAD_FAILED = "Couldn't load the custom emoji"
     const val EMPTY = "No custom emoji yet"
     const val UNREADABLE = "Couldn't read that image. Pick it again."
+    /** A pick that waited for the rights, which came without MANAGE_EMOJIS. */
+    const val NOT_ALLOWED = "You can't upload emoji in this community."
     const val ADD_FAILED = "Couldn't upload the emoji. Try again."
     const val DELETE = "Delete"
     const val DELETE_FAILED = "Couldn't delete the emoji. Try again."
@@ -285,6 +297,8 @@ object SoundText {
     const val DESCRIPTION = "Short clips (max 1MB, 30 seconds). Members can play them in voice channels."
     const val ADD = "Add sound"
     const val ADD_HINT = "MP3, WAV, OGG, WebM or AAC"
+    /** A pick that waited for the rights, which came without CREATE_SOUNDBOARD_SOUND. */
+    const val NOT_ALLOWED = "You can't add sounds in this community."
     const val NAME = "Name"
     const val NAME_PLACEHOLDER = "Air horn"
     const val EMOJI = "Emoji (optional)"

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
@@ -193,7 +194,10 @@ class CommunityAssetsScreensTest {
         }
         rule.onNodeWithTag(CommunityAssetsTags.SOUND_PREVIEW_PICKED).performClick()
         assertEquals(listOf(SoundText.PICKED), previews)
+        // Nine horns are nine characters to the server (18 UTF-16 units): fine.
         rule.onNode(field(CommunityAssetsTags.SOUND_EMOJI), useUnmergedTree = true).performTextInput("📯".repeat(9))
+        rule.onNodeWithText(SoundRules.EMOJI_LONG).assertDoesNotExist()
+        rule.onNode(field(CommunityAssetsTags.SOUND_EMOJI), useUnmergedTree = true).performTextReplacement("📯".repeat(17))
         rule.onNodeWithText(SoundRules.EMOJI_LONG).assertExists()
         rule.onNodeWithTag(CommunityAssetsTags.SOUND_SUBMIT).performClick()
         assertEquals(1, submitted)

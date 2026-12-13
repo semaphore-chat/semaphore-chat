@@ -57,17 +57,22 @@ val PREVIEW_AUDIO: AudioAttributes =
  * (another app or a call taking it, or headphones coming out, stops it), and nothing during a
  * call, where it would play over the people talking.
  */
-class AndroidSoundPreviewer(context: Context, private val audio: PlaybackAudio = AndroidPlaybackAudio(context.applicationContext)) : SoundPreviewer {
+class AndroidSoundPreviewer(
+    context: Context,
+    private val audio: PlaybackAudio = AndroidPlaybackAudio(context.applicationContext, PREVIEW_AUDIO),
+) : SoundPreviewer {
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var onEnd: ((String?) -> Unit)? = null
     /** Each play's number: a stop or a newer play makes an older one's callbacks do nothing. */
     private val turn = AtomicInteger()
 
-    override fun play(bytes: ByteArray, onEnd: (error: String?) -> Unit) {
+    override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) {
         val mine = turn.incrementAndGet()
         main.post {
-            if (mine != turn.get()) return@post
+            // The store's answer, on the thread that starts the player: a Stop that came in
+            // between the store's own check and this play leaves nothing playing.
+            if (mine != turn.get() || !stillWanted()) return@post
             release()
             if (audio.inCall()) {
                 onEnd(SoundText.IN_CALL)
@@ -81,7 +86,7 @@ class AndroidSoundPreviewer(context: Context, private val audio: PlaybackAudio =
             val made = MediaPlayer()
             player = made
             made.setAudioAttributes(PREVIEW_AUDIO)
-            made.setOnPreparedListener { if (mine == turn.get()) it.start() }
+            made.setOnPreparedListener { if (mine == turn.get() && stillWanted()) it.start() else end(mine, null) }
             made.setOnCompletionListener { end(mine, null) }
             made.setOnErrorListener { _, _, _ ->
                 end(mine, SoundText.PLAY_FAILED)

@@ -62,8 +62,9 @@ fun CustomEmojiScreen(model: CustomEmojiModel, actions: CustomEmojiActions, onBa
                 )
                 Text(EmojiText.UPLOAD_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
-            model.pickError?.let { Alert(AlertSeverity.Danger, it) }
         }
+        // Also when a pick waited for the rights and they came without the right.
+        model.pickError?.let { Alert(AlertSeverity.Danger, it) }
         when (val emojis = model.emojis) {
             Load.Loading -> SectionSkeleton(EmojiText.LOADING)
             is Load.Failed -> Alert(
@@ -179,8 +180,9 @@ fun SoundboardScreen(model: SoundboardModel, actions: SoundboardActions, onBack:
                 )
                 Text(SoundText.ADD_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
-            model.pickError?.let { Alert(AlertSeverity.Danger, it) }
         }
+        // Also when a pick waited for the rights and they came without the right.
+        model.pickError?.let { Alert(AlertSeverity.Danger, it) }
         // Said on the page while the sheet is closed; the sheet says its own.
         if (model.draft == null) model.previewError?.let { Alert(AlertSeverity.Warning, it) }
         when (val sounds = model.sounds) {
@@ -232,7 +234,7 @@ fun SoundboardScreen(model: SoundboardModel, actions: SoundboardActions, onBack:
             )
             TextField(
                 draft.emoji,
-                { actions.onEmoji(it.take(SoundRules.EMOJI_MAX + 8)) },
+                { actions.onEmoji(SoundRules.capEmoji(it)) },
                 label = SoundText.EMOJI,
                 placeholder = SoundText.EMOJI_PLACEHOLDER,
                 error = draft.emojiError,

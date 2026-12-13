@@ -55,7 +55,7 @@ class CoreStoreAssetPagesJvmTest {
     private class Player : SoundPreviewer {
         @Volatile var stops = 0
         @Volatile var plays = 0
-        override fun play(bytes: ByteArray, onEnd: (error: String?) -> Unit) {
+        override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) {
             plays++
         }
         override fun stop() {

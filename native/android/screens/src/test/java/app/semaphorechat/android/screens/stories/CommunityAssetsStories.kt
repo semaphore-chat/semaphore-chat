@@ -123,7 +123,7 @@ val COMMUNITY_ASSETS_STORIES: List<Story> = listOf(
     Story("soundboard-sheet") { Sounds(SOUND_PAGE.copy(draft = CLIP)) },
     Story("soundboard-sheet-playing") { Sounds(SOUND_PAGE.copy(draft = CLIP, playing = SoundText.PICKED)) },
     Story("soundboard-sheet-errors") {
-        Sounds(SOUND_PAGE.copy(draft = CLIP.copy(name = "Air horn!", emoji = "📯".repeat(9), tried = true)))
+        Sounds(SOUND_PAGE.copy(draft = CLIP.copy(name = "Air horn!", emoji = "📯".repeat(17), tried = true)))
     },
     Story("soundboard-sheet-uploading") {
         Sounds(SOUND_PAGE.copy(draft = CLIP.copy(tried = true), adding = true, uploading = OverviewText.uploading(CLIP.fileName, 160_000, CLIP.sizeBytes)))

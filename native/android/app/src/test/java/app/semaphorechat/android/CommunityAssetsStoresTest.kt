@@ -98,11 +98,19 @@ class CommunityAssetsStoresTest {
 
     /** Plays until told: [finish] ends the current play as the platform would. */
     private class FakePreviewer : SoundPreviewer {
+        /** What started playing: a play whose `stillWanted` said no at the start isn't here. */
         val played = mutableListOf<ByteArray>()
+        var asked = 0
         var stops = 0
         private var onEnd: ((String?) -> Unit)? = null
         var refuse: String? = null
-        override fun play(bytes: ByteArray, onEnd: (error: String?) -> Unit) {
+        /** Runs as play is asked, before it starts: another thread's Stop landing in between. */
+        var meanwhile: () -> Unit = {}
+        override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) {
+            asked++
+            meanwhile()
+            // The real previewer's main-thread start: asks again first.
+            if (!stillWanted()) return
             played += bytes
             refuse?.let { onEnd(it); return }
             this.onEnd = onEnd
@@ -140,6 +148,70 @@ class CommunityAssetsStoresTest {
         store.refresh(emptySet(), requested = true)
         assertEquals(4, core.emojiReads)
         assertTrue(store.model.value.canManage)
+    }
+
+    @Test
+    fun aPickFromAUriQueriesInTheStoreAndAFailedQuerySaysSo() = runTest {
+        val store = emoji(FakeBackend())
+        store.pickFrom { picked("Party Blob.png", "image/png", ByteArray(100)) }
+        assertTrue(store.model.value.picking)
+        advanceUntilIdle()
+        assertEquals("party_blob", store.model.value.draft!!.name)
+        store.cancelAdd()
+        store.pickFrom { error("the provider went away") }
+        advanceUntilIdle()
+        assertFalse(store.model.value.picking)
+        assertEquals(EmojiText.UNREADABLE, store.model.value.pickError)
+    }
+
+    @Test
+    fun aPickBeforeTheRightsWaitsForThemThenGoesOnOrIsDropped() = runTest {
+        // A restored process: the picker answers before the rights are read.
+        val core = FakeBackend().apply { rights = null }
+        val store = emoji(core)
+        store.pick(picked("Party Blob.png", "image/png", ByteArray(100)))
+        advanceUntilIdle()
+        assertTrue("waiting, not dropped", store.model.value.picking)
+        assertNull(store.model.value.draft)
+        core.rights = CommunityRights(manageEmoji = true)
+        store.read()
+        advanceUntilIdle()
+        assertEquals("party_blob", store.model.value.draft!!.name)
+        assertFalse(store.model.value.picking)
+
+        // The same, but the rights come without the right: dropped, and said.
+        val other = FakeBackend().apply { rights = null }
+        val denied = emoji(other)
+        denied.pick(picked("Party Blob.png", "image/png", ByteArray(100)))
+        other.rights = CommunityRights()
+        denied.read()
+        advanceUntilIdle()
+        assertNull(denied.model.value.draft)
+        assertFalse(denied.model.value.picking)
+        assertEquals(EmojiText.NOT_ALLOWED, denied.model.value.pickError)
+    }
+
+    @Test
+    fun aClipPickedBeforeTheRightsWaitsForThemThenGoesOnOrIsDropped() = runTest {
+        val core = FakeBackend().apply { rights = null }
+        val store = sounds(core)
+        store.pickFrom { picked("horn.mp3", "audio/mpeg", ByteArray(10)) }
+        advanceUntilIdle()
+        assertTrue(store.model.value.picking)
+        assertNull(store.model.value.draft)
+        core.rights = CommunityRights(createSound = true)
+        store.read()
+        advanceUntilIdle()
+        assertEquals("horn", store.model.value.draft!!.name)
+
+        val other = FakeBackend().apply { rights = null }
+        val denied = sounds(other)
+        denied.pick(picked("horn.mp3", "audio/mpeg", ByteArray(10)))
+        other.rights = CommunityRights(deleteSound = true)
+        denied.read()
+        advanceUntilIdle()
+        assertNull(denied.model.value.draft)
+        assertEquals(SoundText.NOT_ALLOWED, denied.model.value.pickError)
     }
 
     @Test
@@ -373,6 +445,25 @@ class CommunityAssetsStoresTest {
         player.finish()
         assertNull(store.model.value.playing)
         assertNull(store.model.value.previewError)
+    }
+
+    @Test
+    fun aStopBetweenTheStoresCheckAndThePlayerStartingLeavesNothingPlaying() = runTest {
+        val player = FakePreviewer()
+        val store = sounds(FakeBackend(), player)
+        // Stop lands after the store decided to play and before the player starts.
+        player.meanwhile = { store.stopPreview() }
+        store.preview("s1")
+        advanceUntilIdle()
+        assertEquals("the store asked", 1, player.asked)
+        assertTrue("nothing started", player.played.isEmpty())
+        assertNull(store.model.value.playing)
+        // Without a Stop, the next tap plays.
+        player.meanwhile = {}
+        store.preview("s1")
+        advanceUntilIdle()
+        assertEquals(1, player.played.size)
+        assertEquals("s1", store.model.value.playing)
     }
 
     @Test

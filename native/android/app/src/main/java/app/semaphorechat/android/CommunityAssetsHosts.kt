@@ -17,12 +17,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
-import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.CustomEmojiActions
@@ -31,9 +29,6 @@ import app.semaphorechat.android.screens.EmojiRules
 import app.semaphorechat.android.screens.SoundRules
 import app.semaphorechat.android.screens.SoundboardActions
 import app.semaphorechat.android.screens.SoundboardScreen
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** The side a picked emoji is drawn at in its sheet, at most. */
 private const val EMOJI_PREVIEW_SIDE = 128
@@ -59,16 +54,11 @@ private val SOUND_PICKER_TYPES = (SoundRules.TYPES + listOf("audio/mp3", "audio/
 fun CustomEmojiHost(model: AppModel, communityId: String, onRetry: () -> Unit, onBack: () -> Unit) {
     val store = remember(communityId) { model.store.customEmoji(communityId) }
     val page by store.model.collectOnMain()
-    val context = LocalContext.current
-    val ui = rememberCoroutineScope()
+    // The app's resolver, not the activity's: the query runs in the store, past a rotation.
+    val resolver = LocalContext.current.applicationContext.contentResolver
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri != null) {
-            ui.launch(UiDispatcher) {
-                // Read under the server's limit: a file bigger than its size said reads as too large.
-                val file = withContext(Dispatchers.IO) { runCatching { pickedFile(context.contentResolver, uri, EmojiRules.MAX_BYTES) }.getOrNull() }
-                if (file != null) store.pick(file) else store.pickFailed()
-            }
-        }
+        // Read under the server's limit: a file bigger than its size said reads as too large.
+        if (uri != null) store.pickFrom { pickedFile(resolver, uri, EmojiRules.MAX_BYTES) }
     }
     val actions = remember(store) {
         CustomEmojiActions(
@@ -100,18 +90,12 @@ fun CustomEmojiHost(model: AppModel, communityId: String, onRetry: () -> Unit, o
 fun SoundboardHost(model: AppModel, communityId: String, onRetry: () -> Unit, onBack: () -> Unit) {
     val store = remember(communityId) { model.store.soundboardAdmin(communityId) }
     val page by store.model.collectOnMain()
-    val context = LocalContext.current
-    val ui = rememberCoroutineScope()
+    val resolver = LocalContext.current.applicationContext.contentResolver
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val started = lifecycle.currentStateFlow.collectOnMain().value.isAtLeast(Lifecycle.State.STARTED)
     LaunchedEffect(started) { if (!started) store.stopPreview() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            ui.launch(UiDispatcher) {
-                val file = withContext(Dispatchers.IO) { runCatching { pickedFile(context.contentResolver, uri, SoundRules.MAX_BYTES) }.getOrNull() }
-                if (file != null) store.pick(file) else store.pickFailed()
-            }
-        }
+        if (uri != null) store.pickFrom { pickedFile(resolver, uri, SoundRules.MAX_BYTES) }
     }
     val actions = remember(store) {
         SoundboardActions(

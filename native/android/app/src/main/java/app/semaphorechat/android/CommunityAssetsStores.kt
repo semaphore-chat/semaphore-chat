@@ -52,7 +52,7 @@ class AssetPlatform(
 
 /** A previewer that plays nothing and ends at once. */
 object SilentPreviewer : SoundPreviewer {
-    override fun play(bytes: ByteArray, onEnd: (error: String?) -> Unit) = onEnd(null)
+    override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) = onEnd(null)
     override fun stop() = Unit
 }
 
@@ -180,6 +180,8 @@ class CustomEmojiStore(
     private val state = MutableStateFlow(CustomEmojiModel())
     private var file: CheckedFile? = null
     private var pickJob: Job? = null
+    /** A pick that came before the rights did (a restored process, the picker in front): kept for them. */
+    private var waiting: PickedFile? = null
 
     val model: StateFlow<CustomEmojiModel> = state
 
@@ -189,6 +191,8 @@ class CustomEmojiStore(
         val uploading = if (state.value.adding) backend.emojiUpload(communityId) else null
         // The right went: an idle sheet and question close; a call on its way still ends.
         val lost = can == false
+        val waited = waiting.takeIf { can != null }
+        if (waited != null) waiting = null
         if (lost && !state.value.adding) {
             file = null
             pickJob?.cancel()
@@ -200,11 +204,13 @@ class CustomEmojiStore(
                 uploading = if (it.adding) uploading ?: it.uploading else null,
                 draft = if (lost && !it.adding) null else it.draft,
                 picking = if (lost) false else it.picking,
-                pickError = if (lost) null else it.pickError,
+                pickError = if (lost) waited?.let { EmojiText.NOT_ALLOWED } else it.pickError,
                 confirmDelete = if (lost && !it.deleting) null else it.confirmDelete,
                 deleteError = if (lost && !it.deleting) null else it.deleteError,
             )
         }
+        // The rights came, with the right: the waiting pick goes on.
+        if (waited != null && can == true) pick(waited)
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
@@ -215,10 +221,32 @@ class CustomEmojiStore(
         if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
     }
 
+    /**
+     * The picker answered with a URI: [open] (the content resolver's metadata query) runs here, in
+     * the store's scope, so a rotation while it runs doesn't lose the pick.
+     */
+    fun pickFrom(open: () -> PickedFile) {
+        if (state.value.adding) return
+        state.update { it.copy(picking = true, pickError = null) }
+        pickJob?.cancel()
+        pickJob = scope.launch {
+            val picked = withContext(io) { runCatching(open).getOrNull() }
+            if (picked == null) pickFailed() else pick(picked)
+        }
+    }
+
     /** The picker answered: the file is checked (type and size, then its bytes) before the sheet opens. */
     fun pick(picked: PickedFile) {
         val current = state.value
-        if (!current.canManage || current.adding) return
+        if (current.adding) return
+        val allowed = backend.rights(communityId)?.manageEmoji
+        if (allowed == null) {
+            // Rights not read yet: the pick waits for them ([read]).
+            waiting = picked
+            state.update { it.copy(picking = true, pickError = null) }
+            return
+        }
+        if (!allowed) return
         val mime = EmojiRules.type(picked.mimeType, picked.name)
         EmojiRules.fileProblem(mime, picked.sizeBytes)?.let { problem ->
             state.update { it.copy(pickError = problem, picking = false) }
@@ -322,6 +350,7 @@ class CustomEmojiStore(
 
     fun dispose() {
         pickJob?.cancel()
+        waiting = null
         file = null
     }
 }
@@ -332,9 +361,13 @@ class CustomEmojiStore(
  * Plays a preview: one at a time, on this phone only, only when asked. [play] stops whatever was
  * playing first, and calls [onEnd] once when it ends (finished, stopped by the platform, or
  * failed: with why); [stop] ends it without calling back.
+ *
+ * [play] may be asked from any thread, and a Stop can land between the store's decision and the
+ * player starting: the previewer asks [play]'s `stillWanted` on the thread that plays, right
+ * before it starts, and plays nothing once it says no.
  */
 interface SoundPreviewer {
-    fun play(bytes: ByteArray, onEnd: (error: String?) -> Unit)
+    fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit)
     fun stop()
 }
 
@@ -355,6 +388,8 @@ class SoundboardAdminStore(
     private val state = MutableStateFlow(SoundboardModel())
     private var file: CheckedFile? = null
     private var pickJob: Job? = null
+    /** A pick that came before the rights did (a restored process, the picker in front): kept for them. */
+    private var waiting: PickedFile? = null
     private var previewJob: Job? = null
     /** Each preview's number: an old one's end doesn't touch a newer one. */
     private val previewSeq = AtomicInteger()
@@ -368,6 +403,8 @@ class SoundboardAdminStore(
         val uploading = if (current.adding) backend.soundUpload(communityId) else null
         val lostAdd = rights != null && !rights.createSound
         val lostDelete = rights != null && !rights.deleteSound
+        val waited = waiting.takeIf { rights != null }
+        if (waited != null) waiting = null
         // The right to add went: an idle sheet closes (its clip stops); an upload on its way still ends.
         val dropSheet = lostAdd && !current.adding
         if (dropSheet) {
@@ -390,11 +427,13 @@ class SoundboardAdminStore(
                 uploading = if (it.adding) uploading ?: it.uploading else null,
                 draft = if (dropSheet && !it.adding) null else it.draft,
                 picking = if (lostAdd) false else it.picking,
-                pickError = if (lostAdd) null else it.pickError,
+                pickError = if (lostAdd) waited?.let { SoundText.NOT_ALLOWED } else it.pickError,
                 confirmDelete = if (lostDelete && !it.deleting) null else it.confirmDelete,
                 deleteError = if (lostDelete && !it.deleting) null else it.deleteError,
             )
         }
+        // The rights came, with the right: the waiting pick goes on.
+        if (waited != null && rights?.createSound == true) pick(waited)
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
@@ -406,10 +445,32 @@ class SoundboardAdminStore(
         if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
     }
 
+    /**
+     * The picker answered with a URI: [open] (the content resolver's metadata query) runs here, in
+     * the store's scope, so a rotation while it runs doesn't lose the pick.
+     */
+    fun pickFrom(open: () -> PickedFile) {
+        if (state.value.adding) return
+        state.update { it.copy(picking = true, pickError = null) }
+        pickJob?.cancel()
+        pickJob = scope.launch {
+            val picked = withContext(io) { runCatching(open).getOrNull() }
+            if (picked == null) pickFailed() else pick(picked)
+        }
+    }
+
     /** The picker answered: type and size, then its bytes and length, before the sheet opens. */
     fun pick(picked: PickedFile) {
         val current = state.value
-        if (!current.canAdd || current.adding) return
+        if (current.adding) return
+        val allowed = backend.rights(communityId)?.createSound
+        if (allowed == null) {
+            // Rights not read yet: the pick waits for them ([read]).
+            waiting = picked
+            state.update { it.copy(picking = true, pickError = null) }
+            return
+        }
+        if (!allowed) return
         val mime = SoundRules.type(picked.mimeType, picked.name)
         SoundRules.fileProblem(mime, picked.sizeBytes)?.let { problem ->
             state.update { it.copy(pickError = problem, picking = false) }
@@ -510,8 +571,10 @@ class SoundboardAdminStore(
                 finished(seq, failureText(failure, SoundText.PLAY_FAILED))
                 return@launch
             }
-            if (seq != previewSeq.get()) return@launch
-            previewer.play(bytes) { error -> finished(seq, error) }
+            // Asked again where the player starts: a Stop after this line still wins.
+            val wanted = { seq == previewSeq.get() }
+            if (!wanted()) return@launch
+            previewer.play(bytes, wanted) { error -> finished(seq, error) }
         }
     }
 
@@ -563,6 +626,7 @@ class SoundboardAdminStore(
 
     fun dispose() {
         pickJob?.cancel()
+        waiting = null
         stopPreview()
         file = null
     }

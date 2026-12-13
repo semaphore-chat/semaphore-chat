@@ -69,8 +69,14 @@ class CommunityAssetsModelsTest {
     fun aSoundsEmojiIsAtMostSixteenUtf16Units() {
         assertNull(SoundRules.emojiError(""))
         assertNull(SoundRules.emojiError("📯"))
-        assertNull(SoundRules.emojiError("📯".repeat(8)))
-        assertEquals(SoundRules.EMOJI_LONG, SoundRules.emojiError("📯".repeat(9)))
+        // Code points, as the server counts: 9 horns are 18 UTF-16 units but 9 characters.
+        assertNull(SoundRules.emojiError("📯".repeat(9)))
+        assertNull(SoundRules.emojiError("📯".repeat(16)))
+        assertEquals(SoundRules.EMOJI_LONG, SoundRules.emojiError("📯".repeat(17)))
+        assertEquals(SoundRules.EMOJI_LONG, SoundRules.emojiError("a".repeat(17)))
+        // The field's cap counts the same way and never cuts a horn in half.
+        assertEquals("📯".repeat(24), SoundRules.capEmoji("📯".repeat(30)))
+        assertEquals("📯".repeat(17), SoundRules.capEmoji("📯".repeat(17)))
     }
 
     @Test
