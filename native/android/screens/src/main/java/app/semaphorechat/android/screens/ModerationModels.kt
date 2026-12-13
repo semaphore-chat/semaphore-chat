@@ -33,6 +33,9 @@ data class ModerationTarget(
     val kickNotAllowed: Blocked? = null,
     val timeoutNotAllowed: Blocked? = null,
     val banNotAllowed: Blocked? = null,
+    /** Giving and taking their roles (UPDATE_MEMBER and rank): core's answer and why not. */
+    val canChangeRoles: Boolean = false,
+    val rolesNotAllowed: Blocked? = null,
     /** When their timeout ends, while they are timed out. */
     val timedOutUntilMs: Long? = null,
 )
@@ -215,6 +218,8 @@ object ModerationText {
     const val UNBAN_FAILED = "Couldn't lift the ban. Try again."
     const val TIMEOUT_FAILED = "Couldn't time them out. Try again."
     const val REMOVE_TIMEOUT_FAILED = "Couldn't remove the timeout. Try again."
+    const val MANAGE_ROLES = "Manage roles"
+    const val MANAGE_ROLES_TAG = "member-manage-roles"
     const val GROUP_TAG = "moderation-group"
     const val DIALOG_TAG = "moderation-dialog"
     const val REASON_TAG = "moderation-reason"
@@ -281,11 +286,35 @@ data class MemberModerationModel(
     val timedOut: String? = null,
     /** Core couldn't check what the user may do: why, to show with Try again (rows are null). */
     val failed: String? = null,
+    /** The Manage roles row (#1188), or null for none. */
+    val manageRoles: ManageRolesEntry? = null,
 )
 
+/** The member actions' Manage roles row: [blocked] non-null draws it off, with why. */
+data class ManageRolesEntry(val blocked: Blocked? = null)
+
+/**
+ * The Manage roles row for one member, for a user with UPDATE_MEMBER here ([assignRoles]): on
+ * their own row always (core lets anyone with it change their own roles below theirs), off with
+ * why for someone their rank stops, and none while core is still checking.
+ */
+fun manageRolesEntry(target: ModerationTarget?, assignRoles: Boolean): ManageRolesEntry? {
+    if (!assignRoles || target == null) return null
+    if (target.notAllowed == Blocked.SelfTarget) return ManageRolesEntry()
+    return when (val why = if (target.canChangeRoles) null else target.rolesNotAllowed ?: Blocked.Missing) {
+        null -> ManageRolesEntry()
+        Blocked.Rank -> ManageRolesEntry(why)
+        else -> null
+    }
+}
+
 /** The group's model from core's [target] (null: not known yet), with times through [format]. */
-fun memberModeration(target: Load<ModerationTarget>?, format: ChatFormat): MemberModerationModel {
+fun memberModeration(target: Load<ModerationTarget>?, format: ChatFormat, assignRoles: Boolean = false): MemberModerationModel {
     if (target is Load.Failed) return MemberModerationModel(rows = null, failed = target.message)
     val ready = (target as? Load.Ready)?.value ?: return MemberModerationModel(rows = null)
-    return MemberModerationModel(moderationRows(ready), ready.timedOutUntilMs?.let { ModerationText.timedOut(format.moment(it)) })
+    return MemberModerationModel(
+        moderationRows(ready),
+        ready.timedOutUntilMs?.let { ModerationText.timedOut(format.moment(it)) },
+        manageRoles = manageRolesEntry(ready, assignRoles),
+    )
 }

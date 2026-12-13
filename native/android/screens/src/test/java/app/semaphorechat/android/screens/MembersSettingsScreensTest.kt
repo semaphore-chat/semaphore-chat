@@ -67,6 +67,22 @@ class MembersSettingsScreensTest {
     }
 
     @Test
+    fun withTheRightToGiveRolesEveryRowOpensTheUsersOwnToo() {
+        val opened = mutableListOf<String>()
+        show {
+            MembersSettingsScreen(
+                MembersPageModel(Load.Ready(listOf(me, ada, bob)), canAssignRoles = true),
+                MembersPageActions(onOpen = { opened += it.person.id }),
+                onBack = {},
+                zone = ZoneOffset.UTC,
+            )
+        }
+        rule.onNodeWithTag(MembersSettingsTags.member("me")).performClick()
+        rule.onNodeWithTag(MembersSettingsTags.member("bob")).performClick()
+        assertEquals(listOf("me", "bob"), opened)
+    }
+
+    @Test
     fun theFilterNarrowsTheListAndSaysWhenNothingMatches() {
         val model = mutableStateOf(MembersPageModel(Load.Ready(listOf(me, ada, bob))))
         show { MembersSettingsScreen(model.value, MembersPageActions(onFilter = { model.value = model.value.copy(filter = it) }), onBack = {}) }

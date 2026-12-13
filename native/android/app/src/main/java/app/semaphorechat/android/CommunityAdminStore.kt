@@ -84,6 +84,7 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             managePrivateMembers = view.caps.managePrivateMembers,
             manageWebhooks = view.caps.manageWebhooks,
             moderate = view.caps.kick || view.caps.timeout || view.caps.ban,
+            assignRoles = view.caps.assignRoles,
             addMembers = view.caps.addMembers,
             createAliasGroup = view.caps.createAliasGroup,
             updateAliasGroup = view.caps.updateAliasGroup,
