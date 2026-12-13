@@ -115,4 +115,60 @@ class ChannelSettingsModelsTest {
         assertFalse(CommunityMenuModel.of(CommunityRights(updateChannel = true)).createChannel)
         assertFalse(CommunityMenuModel.of(null).createChannel)
     }
+
+    @Test
+    fun membersAreForPrivateChannelsAndWebhooksForTextOnes() {
+        val hidden = ChannelAdminItem("p", "secret", isPrivate = true)
+        val voice = ChannelAdminItem("v", "Lounge", ChannelType.Voice)
+        val rights = ChannelRights(members = true, webhooks = true)
+        assertTrue(canManageMembers(hidden, rights))
+        assertFalse(canManageMembers(text[0], rights))
+        assertTrue(canManageWebhooks(text[0], rights))
+        assertFalse(canManageWebhooks(voice, rights))
+        assertFalse(canManageWebhooks(text[0], ChannelRights(update = true)))
+        // A webhooks-only user can open a text channel, not a voice room.
+        assertTrue(canOpenChannel(text[0], ChannelRights(webhooks = true)))
+        assertFalse(canOpenChannel(voice, ChannelRights(webhooks = true)))
+        assertTrue(ChannelsPageModel(rights = ChannelRights(webhooks = true)).actionable(text[1]))
+        val of = ChannelRights.of(CommunityRights(managePrivateMembers = true, manageWebhooks = true))
+        assertTrue(of.members && of.webhooks && !of.update)
+    }
+
+    @Test
+    fun aPersonIsTheirDisplayNameWithTheUsernameUnlessTheyMatch() {
+        assertEquals(PersonRow("1", "Ada", "@ada", "f"), personRow("1", "ada", "Ada", "f"))
+        assertEquals(PersonRow("2", "bob"), personRow("2", "bob", null, null))
+        assertEquals(PersonRow("3", "cy"), personRow("3", "cy", "  ", null))
+        assertEquals(PersonRow("4", "dee"), personRow("4", "dee", "dee", null))
+    }
+
+    @Test
+    fun candidatesLeaveOutMembersAndMatchNameOrUsername() {
+        val community = listOf(PersonRow("1", "Ada", "@ada"), PersonRow("2", "bob"), PersonRow("3", "Cy", "@cyrus"))
+        val members = listOf(PersonRow("1", "Ada", "@ada"))
+        assertEquals(listOf("2", "3"), addCandidates(community, members, "").map { it.id })
+        assertEquals(listOf("3"), addCandidates(community, members, " CYR ").map { it.id })
+        assertEquals(listOf("3"), addCandidates(community, members, "@cy").map { it.id })
+        assertEquals(listOf("2"), addCandidates(community, members, "Bo").map { it.id })
+        assertEquals(emptyList<String>(), addCandidates(community, members, "ada").map { it.id })
+    }
+
+    @Test
+    fun aWebhookNameIsTrimmedAndAtMostEightyCharacters() {
+        assertEquals(WebhookText.NAME_EMPTY, webhookNameError("  "))
+        assertNull(webhookNameError(" CI "))
+        assertNull(webhookNameError("x".repeat(80)))
+        assertEquals(WebhookText.NAME_LONG, webhookNameError("x".repeat(81)))
+        assertNull(WebhookDraft("").nameError)
+        assertEquals(WebhookText.NAME_EMPTY, WebhookDraft("", tried = true).nameError)
+    }
+
+    @Test
+    fun theUrlIsUnsavedUntilCopiedAndAWebhookShowsItsDate() {
+        val channel = ChannelAdminItem("t", "deploys")
+        assertFalse(WebhooksModel(channel).unsaved)
+        assertTrue(WebhooksModel(channel, secret = WebhookSecret("w", "CI", "https://x")).unsaved)
+        assertFalse(WebhooksModel(channel, secret = WebhookSecret("w", "CI", "https://x", copied = true)).unsaved)
+        assertEquals("Created Nov 10, 2026", webhookCreated(1_794_312_000_000, java.time.ZoneOffset.UTC))
+    }
 }
