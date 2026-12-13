@@ -30,6 +30,12 @@ data class CommunityRights(
     val updateChannel: Boolean = false,
     /** DELETE_CHANNEL: Delete channel. */
     val deleteChannel: Boolean = false,
+    /** CREATE_ROLE: Create role. */
+    val createRole: Boolean = false,
+    /** UPDATE_ROLE: a role's editor, Move up, Move down and Reset default roles. */
+    val updateRole: Boolean = false,
+    /** DELETE_ROLE: Delete role. */
+    val deleteRole: Boolean = false,
     /** CREATE_MEMBER and DELETE_MEMBER: a private channel's members (Settings > Private channels). */
     val managePrivateMembers: Boolean = false,
     /** MANAGE_WEBHOOKS: a text channel's webhooks. */
@@ -47,6 +53,7 @@ enum class CommunitySection(val title: String) {
     Invites("Invites"),
     Channels("Channels"),
     PrivateChannels("Private channels"),
+    Roles("Roles"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
@@ -56,6 +63,7 @@ enum class CommunitySection(val title: String) {
         // Webhooks live on a channel's page, so MANAGE_WEBHOOKS alone opens the list too.
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
+        Roles -> rights.createRole || rights.updateRole || rights.deleteRole
     }
 }
 

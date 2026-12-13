@@ -191,7 +191,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Channels: create, edit, delete, reorder | done: Settings > Channels (text channels and voice rooms in order; a row's sheet moves it up or down one place with its position shown, opens Edit channel, and deletes after a question, never `general`), Create channel (type, name, private) from there, the home's "+" on Channels and the community menu, and Edit channel (name, slowmode, private with the channel's MANAGE_CHANNEL_PERMISSIONS, delete) with the unsaved-changes bar. There is no topic: no layer has one | `screens/ChannelSettingsScreens.kt`, `app/CommunityChannelsStore.kt` | #1187 |
 | Community admin | Private channel membership | done: Settings > Private channels (with CREATE_MEMBER and DELETE_MEMBER) lists the private channels; a channel's Members lists who is in it, removes after a question, and adds from the community's members not in it yet, searched by name or username. Edit channel links to it for a private channel | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
 | Community admin | Webhooks | done: a text channel's Webhooks (from its row's sheet in Settings > Channels or Edit channel; MANAGE_WEBHOOKS alone opens Settings > Channels for it): the list, Delete after a question, Create webhook (name, optional avatar URL) and the new URL shown once, held in memory only; Copy URL marks the clip sensitive on Android 13+, and Back or Done before copying asks "You haven't copied the webhook URL. Close anyway?" | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
-| Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
+| Community admin | Roles: editor, reorder, reset | done: Settings > Roles (highest first, Member last; a row's sheet moves it up or down one place with its position shown, opens Edit role or View role, and deletes after a question), Create role, the editor (name, locked on a default role; a switch per permission in the web's groups, the ones the user doesn't hold off; unknown ones kept under Other) with the unsaved-changes bar, Reset default roles behind a question. Every lock and reason is core's (`RoleRow` flags; the owner skips rank). No colour or hoist: no layer has them | `screens/RoleSettingsScreens.kt`, `app/CommunityRolesStore.kt` | #1188 |
 | Community admin | Role assignment | missing | — | #1188 |
 | Community admin | Channel permission overrides | missing | — | #1188 |
 | Community admin | Members tab | missing | — | #1189 |
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 5 | 1 | 10 | 0 | 0 |
+| Community settings, moderation | 6 | 1 | 9 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **79** | **5** | **51** | **5** | **8** |
+| **Total** | **82** | **5** | **48** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

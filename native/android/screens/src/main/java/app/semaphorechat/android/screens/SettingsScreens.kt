@@ -138,14 +138,21 @@ internal fun SectionSkeleton(label: String, rows: Int = 4) {
     ) { repeat(rows) { Skeleton(SkeletonShape.TextLines(2)) } }
 }
 
-/** The unsaved-changes bar (the web's `useSettingsFooter`): what is unsaved, Reset and Save. */
+/** The unsaved-changes bar (the web's `useSettingsFooter`): what is unsaved, Reset and Save ([saveLabel]: "Create role" on a new one). */
 @Composable
-internal fun UnsavedBar(text: String, danger: Boolean, saving: Boolean, onReset: () -> Unit, onSave: () -> Unit) {
+internal fun UnsavedBar(
+    text: String,
+    danger: Boolean,
+    saving: Boolean,
+    onReset: () -> Unit,
+    onSave: () -> Unit,
+    saveLabel: String = SettingsText.SAVE,
+) {
     Card(modifier = Modifier.testTag("settings-unsaved-bar")) {
         Text(text, tone = if (danger) TextTone.Danger else TextTone.Secondary)
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), modifier = Modifier.fillMaxWidth()) {
             Button(SettingsText.RESET, onClick = onReset, variant = ButtonVariant.Ghost, enabled = !saving, modifier = Modifier.weight(1f).testTag(SettingsTags.RESET))
-            Button(SettingsText.SAVE, onClick = onSave, variant = ButtonVariant.Primary, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
+            Button(saveLabel, onClick = onSave, variant = ButtonVariant.Primary, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
         }
     }
 }
