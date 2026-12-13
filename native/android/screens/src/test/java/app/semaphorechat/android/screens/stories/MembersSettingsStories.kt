@@ -99,6 +99,7 @@ val MEMBERS_SETTINGS_STORIES: List<Story> = listOf(
     Story("members-settings-empty") { Members(MembersPageModel(Load.Ready(emptyList()), canAdd = true)) },
     Story("members-settings-moderate-only") { Members(FULL.copy(canAdd = false)) },
     Story("members-settings-add-only") { Members(FULL.copy(canModerate = false)) },
+    Story("members-settings-roles-only") { Members(FULL.copy(canAdd = false, canModerate = false, canAssignRoles = true)) },
     Story("members-settings-long") { Members(FULL.copy(members = Load.Ready(MEMBERS + MANY), truncated = true)) },
     Story("members-settings-filtered") { Members(FULL.copy(filter = "ma")) },
     Story("members-settings-filter-no-match") { Members(FULL.copy(filter = "zed")) },

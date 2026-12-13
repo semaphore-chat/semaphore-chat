@@ -20,6 +20,7 @@ import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioProcessorInterface
 import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.DisconnectReason
@@ -91,12 +92,7 @@ class LiveKitRoomGateway(
 
     private val room = LiveKit.create(
         appContext,
-        overrides = LiveKitOverrides(
-            audioOptions = AudioOptions(
-                audioOutputType = AudioType.CallAudioType(),
-                audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic),
-            ),
-        ),
+        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic)),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
         // and decode, and a tile that leaves the grid stops asking.
@@ -626,6 +622,24 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
         track.getAndSet(null)?.let(disposeTrack)
     }
 }
+
+/**
+ * The room's audio: call routing ([AudioType.CallAudioType]), [mic] after WebRTC's own
+ * processing, and no mic prewarm.
+ *
+ * Prewarm (LiveKit's default) starts WebRTC's `AudioRecordJavaThread` when the mic is enabled,
+ * before WebRTC's native `InitRecording`. In webrtc-sdk 150.7871.x the thread starts handing
+ * buffers to native code once the Java `initRecording` has begun, but the native side only stores
+ * `frames_per_buffer_` after that call returns. A buffer delivered in between, on a new audio
+ * device module (`frames_per_buffer_` still 0), is empty, and WebRTC aborts the app on its
+ * `AudioRecordJava` thread (`span:521 ... index out of range`, #1044, #1262). Without prewarm the
+ * thread only starts in native `StartRecording`, after `InitRecording` has finished.
+ */
+internal fun liveKitAudioOptions(mic: AudioProcessorInterface) = AudioOptions(
+    audioOutputType = AudioType.CallAudioType(),
+    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic),
+    disableAudioPrewarming = true,
+)
 
 /**
  * Whether a failed live change of the mic's processing is worth a republish: only a native

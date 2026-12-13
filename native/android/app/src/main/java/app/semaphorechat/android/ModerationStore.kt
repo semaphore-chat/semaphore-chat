@@ -89,6 +89,8 @@ fun moderationTarget(view: ModerationTargetView): Load<ModerationTarget> = when 
             kickNotAllowed = blocked(view.kickNotAllowed),
             timeoutNotAllowed = blocked(view.timeoutNotAllowed),
             banNotAllowed = blocked(view.banNotAllowed),
+            canChangeRoles = view.canChangeRoles,
+            rolesNotAllowed = blocked(view.rolesNotAllowed),
             timedOutUntilMs = view.timedOutUntilMs,
         ),
     )

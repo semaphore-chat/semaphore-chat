@@ -132,6 +132,7 @@ data class MembersAdminState(
         filter = filter,
         canAdd = rights?.addMembers == true,
         canModerate = rights?.moderate == true,
+        canAssignRoles = rights?.assignRoles == true,
         search = search,
         adding = adding,
         added = added,

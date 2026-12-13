@@ -3,6 +3,8 @@
 #
 #   native/scripts/lk-stack.sh up [<udp ports, default 200>]
 #   native/scripts/lk-stack.sh down
+#   native/scripts/lk-stack.sh logs [<lines, default 200>]
+#                                            # the server's log tail, for a failed test's output
 #   native/scripts/lk-stack.sh url           # ws:// address, reachable from containers and the host
 #   native/scripts/lk-stack.sh key           # the API key tokens are signed with
 #   native/scripts/lk-stack.sh secret        # its secret (the device test mints an admin token)
@@ -61,6 +63,14 @@ up() {
 }
 
 down() { docker rm -f "$NAME" "$NAME-demo" >/dev/null 2>&1 || true; }
+
+# A join's log line carries both SDPs (tens of KB), so each line is cut short.
+logs() {
+  local lines="${1:-200}"
+  echo "--- LiveKit server log ($NAME), last $lines lines ---"
+  docker logs --tail "$lines" "$NAME" 2>&1 | cut -c1-1500 || true
+  echo "--- end of LiveKit server log ---"
+}
 
 # A participant that publishes audio, for a call's subscribe side: the CLI publishes a file as its
 # microphone and keeps the room, and the 30-minute tone outlasts the whole device-test run.
@@ -143,10 +153,11 @@ measure() {
 case "${1:-}" in
   up) shift; up "$@" ;;
   down) down ;;
+  logs) shift; logs "$@" ;;
   url) echo "ws://$(ip_of):7880" ;;
   key) echo "$KEY" ;;
   secret) echo "$SECRET" ;;
   join-demo) shift; join-demo "$@" ;;
   measure) shift; measure "$@" ;;
-  *) sed -n '2,13p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,15p' "$0" >&2; exit 2 ;;
 esac

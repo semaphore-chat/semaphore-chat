@@ -56,6 +56,11 @@ private val ALL = ModerationTarget(canKick = true, canTimeout = true, canRemoveT
 
 private fun group(target: ModerationTarget) = memberModeration(Load.Ready(target), FORMAT)
 
+/** As someone with UPDATE_MEMBER sees it: Manage roles too (#1188). */
+private fun withRoles(target: ModerationTarget) = memberModeration(Load.Ready(target), FORMAT, assignRoles = true)
+
+private val ALL_ROLES = ALL.copy(canChangeRoles = true)
+
 @Composable
 private fun UnderChannel() = ChatScreen(
     ChatHeaderModel("general", community = "Lumen Studio", members = true),
@@ -122,6 +127,20 @@ val MODERATION_STORIES: List<Story> = listOf(
     Story("moderation-group-outranked") { Group(group(ModerationTarget(notAllowed = Blocked.Rank))) },
     Story("moderation-group-outranked-timed-out") {
         Group(group(ModerationTarget(notAllowed = Blocked.Rank, canRemoveTimeout = true, timedOutUntilMs = NOW + 600_000)))
+    },
+    // Manage roles (#1188): with every action, alone, off for a higher rank, and on yourself.
+    Story("moderation-profile-manage-roles") { Profile(withRoles(ALL_ROLES)) },
+    Story("moderation-group-manage-roles") { Group(withRoles(ALL_ROLES)) },
+    Story("moderation-group-roles-only") { Group(withRoles(ModerationTarget(canChangeRoles = true, notAllowed = Blocked.Missing))) },
+    Story("moderation-group-roles-outranked") {
+        Group(withRoles(ModerationTarget(notAllowed = Blocked.Rank, rolesNotAllowed = Blocked.Rank)))
+    },
+    Story("moderation-member-sheet-manage-roles") { Menu(withRoles(ALL_ROLES)) },
+    Story("moderation-member-sheet-roles-outranked") {
+        Menu(withRoles(ModerationTarget(notAllowed = Blocked.Rank, rolesNotAllowed = Blocked.Rank)))
+    },
+    Story("moderation-member-sheet-yourself") {
+        Menu(withRoles(ModerationTarget(notAllowed = Blocked.SelfTarget, rolesNotAllowed = Blocked.SelfTarget)), name = "Mira Chen")
     },
     // The long press on a member row.
     Story("moderation-member-sheet") { Menu(group(ALL)) },

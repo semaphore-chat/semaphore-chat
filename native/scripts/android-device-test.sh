@@ -32,11 +32,14 @@
 # Two optional variables narrow a run, for a developer's loop (CI sets neither):
 #   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
 #                           app.semaphorechat.android.DeviceCallTeardownTest
-#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport, without
-#                           native/android/livekit-patch (README.md, "LiveKit patch"), to see a
-#                           test fail without it. The build's JVM tests still run on the patched SDK.
+#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport and
+#                           LocalParticipant, without native/android/livekit-patch (README.md,
+#                           "LiveKit patch"), to see a test fail without it. The build's JVM tests
+#                           still run on the patched SDK (the patch's own JVM tests would fail).
 #   ANDROID_TEST_ARGS       more `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`
-#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest.
+#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest. Without
+#                           ANDROID_TEST_CLASS, the run leaves out @StressTest classes unless
+#                           these include stress=true.
 #
 # Why the servers share the emulator's container: inside an emulator, 10.0.2.2 is QEMU's user-mode
 # network's alias for the *emulator process's* own loopback. A server in a second container is a
@@ -264,7 +267,9 @@ echo no | avdmanager create avd --force -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_5 
 emulator_pid=$!
 
 echo "=== x86_64 libraries, bindings, APK and the JVM test (android.sh --inner)"
-SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 bash "$NATIVE_DIR/scripts/android.sh" --inner
+# Always on the patched SDK: SEMAPHORE_LIVEKIT_PATCH applies to the APK installed below only.
+SEMAPHORE_LIVEKIT_PATCH= SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 \
+  bash "$NATIVE_DIR/scripts/android.sh" --inner
 
 echo "=== semaphore-fake-server on 127.0.0.1:$FAKE_PORT"
 /cache/target/debug/fake-server --scenario showcase --port "$FAKE_PORT" --bind 127.0.0.1 \
@@ -346,6 +351,12 @@ narrow_args=()
 [ -n "${ANDROID_TEST_CLASS:-}" ] && narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$ANDROID_TEST_CLASS")
 [ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && narrow_args+=(-Psemaphore.livekitPatch=off)
 for arg in ${ANDROID_TEST_ARGS:-}; do narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.$arg"); done
+# Stress loops (@StressTest, e.g. DeviceAudioInitRaceTest) are opt-in. The default run leaves them
+# out rather than skipping them, since a skip fails the run (below). Naming classes in
+# ANDROID_TEST_CLASS runs what was named; `stress=true` in ANDROID_TEST_ARGS keeps them in.
+if [ -z "${ANDROID_TEST_CLASS:-}" ] && [[ " ${ANDROID_TEST_ARGS:-} " != *" stress=true "* ]]; then
+  narrow_args+=(-Pandroid.testInstrumentationRunnerArguments.notAnnotation=app.semaphorechat.android.StressTest)
+fi
 
 echo "=== gradle connectedDebugAndroidTest"
 results="$APP/build/outputs/androidTest-results"

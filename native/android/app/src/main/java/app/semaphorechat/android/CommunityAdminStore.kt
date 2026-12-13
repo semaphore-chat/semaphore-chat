@@ -87,6 +87,7 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             manageEmoji = view.caps.manageEmoji,
             createSound = view.caps.createSound,
             deleteSound = view.caps.deleteSound,
+            assignRoles = view.caps.assignRoles,
             addMembers = view.caps.addMembers,
             createAliasGroup = view.caps.createAliasGroup,
             updateAliasGroup = view.caps.updateAliasGroup,

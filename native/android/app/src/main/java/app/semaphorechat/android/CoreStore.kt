@@ -170,6 +170,7 @@ class CoreStore(
     private val memberAdmins = HashMap<String, MembersAdminStore>()
     private val mentionGroupStores = HashMap<String, MentionGroupsStore>()
     private val roleAdmins = HashMap<String, CommunityRolesStore>()
+    private val roleAssigns = HashMap<String, RoleAssignStore>()
     private val moderationPages = HashMap<String, ModerationSettingsStore>()
     private val emojiPages = HashMap<String, CustomEmojiStore>()
     private val soundPages = HashMap<String, SoundboardAdminStore>()
@@ -482,6 +483,32 @@ class CoreStore(
         return store
     }
 
+    /**
+     * A community's role assignment (a member's Manage roles, a role's Members), one per community
+     * while one of those pages is on the stack: a rotation keeps a give or take on its way.
+     * [keepRoleAssign] drops the rest.
+     */
+    fun roleAssign(communityId: String): RoleAssignStore = synchronized(roleAssigns) {
+        roleAssigns.getOrPut(communityId) { RoleAssignStore(communityId, CoreRoleAssign(core), scope) }
+    }
+
+    /**
+     * Only the communities with a Manage roles or a role's Members page on [stack] (read under the
+     * same lock as [roleAssign]) keep theirs, and only those pages their reads.
+     */
+    fun keepRoleAssign(stack: () -> List<Route>) = synchronized(roleAssigns) {
+        val routes = stack()
+        val members = routes.filterIsInstance<Route.MemberRoles>()
+        val roles = routes.filterIsInstance<Route.RoleMembers>()
+        roleAssigns.keys.retainAll(members.map { it.communityId } + roles.map { it.communityId })
+        roleAssigns.values.forEach { store ->
+            store.keep(
+                members.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.userId },
+                roles.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.roleId },
+            )
+        }
+    }
+
     /** A private channel's Members page, while it is on the stack ([keepChannelPages]). */
     fun channelMembers(communityId: String, channelId: String): ChannelMembersStore {
         var made: ChannelMembersStore? = null
@@ -761,6 +788,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(roleAdmins) { roleAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(roleAssigns) { roleAssigns.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(webhookPages) { webhookPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(emojiPages) { emojiPages.values.toList() }.forEach { it.refresh(views, requested) }

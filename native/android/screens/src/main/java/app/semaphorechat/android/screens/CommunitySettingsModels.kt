@@ -58,6 +58,8 @@ data class CommunityRights(
     val manageAliasMembers: Boolean = false,
     /** DELETE_ALIAS_GROUP: Delete group. */
     val deleteAliasGroup: Boolean = false,
+    /** UPDATE_MEMBER: a member's Manage roles and a role's Members add and remove (#1188). */
+    val assignRoles: Boolean = false,
     /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
     val viewBans: Boolean = false,
     /** VIEW_MODERATION_LOGS: Settings > Moderation's Log. */
@@ -91,8 +93,8 @@ enum class CommunitySection(val title: String) {
         Roles -> rights.createRole || rights.updateRole || rights.deleteRole
         CustomEmoji -> rights.manageEmoji
         Soundboard -> rights.createSound || rights.deleteSound
-        // The web's also counts UPDATE_MEMBER; this page has no role assignment yet (#1188).
-        Members -> rights.addMembers || rights.moderate
+        // The web's: adding, moderating, or giving roles (a row's Manage roles, #1188).
+        Members -> rights.addMembers || rights.moderate || rights.assignRoles
         MentionGroups -> rights.createAliasGroup || rights.updateAliasGroup || rights.manageAliasMembers || rights.deleteAliasGroup
         // The desktop's: the ban list or the log.
         Moderation -> rights.viewBans || rights.viewModerationLog

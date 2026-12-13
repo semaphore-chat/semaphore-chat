@@ -26,6 +26,8 @@
 # - ANDROID_ABIS is a comma-separated list of ABIs, arm64-v8a by default. The x86_64 emulator
 #   needs `ANDROID_ABIS=x86_64` (native/scripts/android-device-test.sh asks for it), and the image
 #   carries both Rust targets.
+# - SEMAPHORE_LIVEKIT_PATCH=off builds the debug APK and runs the JVM tests without the LiveKit
+#   patch (native/android/README.md, "LiveKit patch"), where its tests fail.
 #
 # The release APK (native/docs/packaging.md, "Android release APK"):
 #
@@ -144,6 +146,7 @@ if [ "${1:-}" != --inner ] && [ "${1:-}" != --sign ]; then
     -e "SEMAPHORE_UPDATE_FEED_URL=${SEMAPHORE_UPDATE_FEED_URL:-}" \
     -e "SEMAPHORE_UPDATE_PUBLIC_KEY=${SEMAPHORE_UPDATE_PUBLIC_KEY:-}" \
     -e "SEMAPHORE_UPDATE_CHECKS_IN_DEBUG=${SEMAPHORE_UPDATE_CHECKS_IN_DEBUG:-}" \
+    -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android.sh --inner "${build_args[@]}"
   }
@@ -492,6 +495,11 @@ cd "$ANDROID_DIR"
 echo "=== fonts"
 "$ROOT/design/fonts/fetch.sh" --check
 
+# SEMAPHORE_LIVEKIT_PATCH=off: the debug APK and the JVM tests on the SDK without the LiveKit patch
+# (native/android/README.md, "LiveKit patch"), to see its tests fail without it.
+livekit_patch_args=()
+[ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && livekit_patch_args+=(-Psemaphore.livekitPatch=off)
+
 echo "=== gradle assembleDebug testDebugUnitTest"
 ./gradlew --no-daemon --console=plain assembleDebug testDebugUnitTest \
   -Psemaphore.abis="$ANDROID_ABIS" \
@@ -499,7 +507,7 @@ echo "=== gradle assembleDebug testDebugUnitTest"
   -Psemaphore.fakeServer="$fake_url" \
   -Psemaphore.channelId="$(entity cc-general)" \
   -Psemaphore.authorId="$(entity u-priya)" \
-  "${update_gradle_args[@]}" "${debug_version_args[@]}"
+  "${update_gradle_args[@]}" "${debug_version_args[@]}" "${livekit_patch_args[@]}"
 
 # The app's JVM tests (the bindings, the palette through the FFI, the app flow on the fake server),
 # the kit's and the screens' (their unit tests and every screenshot story, under Robolectric).
