@@ -191,7 +191,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Channels: create, edit, delete, reorder | done: Settings > Channels (text channels and voice rooms in order; a row's sheet moves it up or down one place with its position shown, opens Edit channel, and deletes after a question, never `general`), Create channel (type, name, private) from there, the home's "+" on Channels and the community menu, and Edit channel (name, slowmode, private with the channel's MANAGE_CHANNEL_PERMISSIONS, delete) with the unsaved-changes bar. There is no topic: no layer has one | `screens/ChannelSettingsScreens.kt`, `app/CommunityChannelsStore.kt` | #1187 |
 | Community admin | Private channel membership | done: Settings > Private channels (with CREATE_MEMBER and DELETE_MEMBER) lists the private channels; a channel's Members lists who is in it, removes after a question, and adds from the community's members not in it yet, searched by name or username. Edit channel links to it for a private channel | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
 | Community admin | Webhooks | done: a text channel's Webhooks (from its row's sheet in Settings > Channels or Edit channel; MANAGE_WEBHOOKS alone opens Settings > Channels for it): the list, Delete after a question, Create webhook (name, optional avatar URL) and the new URL shown once, held in memory only; Copy URL marks the clip sensitive on Android 13+, and Back or Done before copying asks "You haven't copied the webhook URL. Close anyway?" | `screens/ChannelAccessScreens.kt`, `app/ChannelAccessStores.kt` | #1187 |
-| Community admin | Roles: editor, reorder, reset | missing (FFI `admin_w5b.rs` unused) | — | #1188 |
+| Community admin | Roles: editor, reorder, reset | done: Settings > Roles (highest first, Member last; a row's sheet moves it up or down one place with its position shown, opens Edit role or View role, and deletes after a question), Create role, the editor (name, locked on a default role; a switch per permission in the web's groups, the ones the user doesn't hold off; unknown ones kept under Other) with the unsaved-changes bar, Reset default roles behind a question. Every lock and reason is core's (`RoleRow` flags; the owner skips rank). No colour or hoist: no layer has them | `screens/RoleSettingsScreens.kt`, `app/CommunityRolesStore.kt` | #1188 |
 | Community admin | Role assignment | missing | — | #1188 |
 | Community admin | Channel permission overrides | missing | — | #1188 |
 | Community admin | Members tab | done: Settings > Members (with CREATE_MEMBER, or KICK, TIMEOUT or BAN): the members with their top role and when they joined, a name or username filter, a row opening the member's actions (kick, timeout, ban as core allows, and their profile), and Add members (a username search with Add); role assignment from here comes with #1188 | `screens/MembersSettingsScreens.kt`, `app/MembersAdminStores.kt`, `app/MembersSettingsHost.kt` | #1189 |
@@ -199,7 +199,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Custom emoji management | missing | — | #1189 |
 | Community admin | Soundboard management | missing | — | #1189 |
 | Moderation | Kick, ban, timeout from a member | done: a Moderation group on the member's profile and a long press on their row in the members sheet; Kick, Timeout (presets) or Remove timeout, Ban (permanent or a preset length), each with an optional reason; an action their rank stops shows disabled with why | `screens/ModerationSheets.kt`, `app/ModerationStore.kt`, `app/ModerationHosts.kt` | #1190 |
-| Moderation | Ban list, timeout list, moderation log | missing | — | #1190 |
+| Moderation | Ban list, timeout list, moderation log | done: Settings > Moderation, with Bans and Timeouts (VIEW_BAN_LIST) and Log (VIEW_MODERATION_LOGS) as tabs; Unban or Remove on a row the user may lift, with a reason; the log's filter and Load more; a timeout's end re-reads the list | `screens/ModerationSettingsScreen.kt`, `app/ModerationSettingsStore.kt` | #1190 |
 | Moderation | Reason when removing someone else's message | done: the delete question asks for one when it is a moderator's removal | `screens/MessageActionSheets.kt` | #1190 |
 | Moderation | Permission-gated actions | partial: messages only (`MessageRights`) | `screens/MessageActions.kt:40` | #1186–#1190 |
 
@@ -243,10 +243,10 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
-| Community settings, moderation | 7 | 1 | 8 | 0 | 0 |
+| Community settings, moderation | 11 | 1 | 4 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **81** | **5** | **49** | **5** | **8** |
+| **Total** | **87** | **5** | **43** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

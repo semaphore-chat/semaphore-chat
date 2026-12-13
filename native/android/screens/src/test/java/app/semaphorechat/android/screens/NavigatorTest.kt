@@ -275,6 +275,38 @@ class NavigatorTest {
     }
 
     @Test
+    fun aRoleEditorSitsOverRolesAndClosesWithItOrItsRole() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Roles)
+        navigator.openRoleSettings("c1", "mods")
+        navigator.openRoleSettings("c1", "mods")
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(4, navigator.stack.value.size)
+        // Another section closing leaves it.
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        // Its role gone: it goes, Back's place is the list; another role's changes nothing.
+        navigator.closeRoleSettings("c1", "crew")
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        navigator.closeRoleSettings("c1", "mods")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Roles), navigator.top)
+        // Create role (no id) closes once made.
+        navigator.openRoleSettings("c1", null)
+        navigator.closeRoleSettings("c1", null)
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Roles), navigator.top)
+        // Roles closing takes the editor with it.
+        navigator.openRoleSettings("c1", "mods")
+        navigator.closeCommunitySettings("c1", CommunitySection.Roles)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        // With nothing under it: the community's home.
+        navigator.reset(Route.RoleSettings("c1", "x"))
+        navigator.closeRoleSettings("c1", "x")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
     fun aChannelsMembersAndWebhooksCloseWithTheirOwnSection() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.openCommunitySettings("c1")

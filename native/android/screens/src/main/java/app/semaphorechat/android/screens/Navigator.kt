@@ -65,6 +65,8 @@ sealed interface Route {
     data class ChannelSettings(val communityId: String, val channelId: String, val page: ChannelPage = ChannelPage.Edit) : Route
     /** A mention group's editor over Settings > Mention groups: [groupId] null makes a new group. */
     data class MentionGroupSettings(val communityId: String, val groupId: String?) : Route
+    /** The role editor over Settings > Roles: [roleId] null makes a new role. */
+    data class RoleSettings(val communityId: String, val roleId: String?) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -216,8 +218,21 @@ class Navigator(
         stack.filterNot {
             it is Route.CommunitySettings && it.communityId == communityId && (section == null || it.section == section) ||
                 it is Route.ChannelSettings && it.communityId == communityId && (section == null || it.page.section == section) ||
-                it is Route.MentionGroupSettings && it.communityId == communityId && (section == null || section == CommunitySection.MentionGroups)
+                it is Route.MentionGroupSettings && it.communityId == communityId && (section == null || section == CommunitySection.MentionGroups) ||
+                it is Route.RoleSettings && it.communityId == communityId && (section == null || section == CommunitySection.Roles)
         }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** The role editor over Settings > Roles ([roleId] null: Create role). Back returns to the list. */
+    fun openRoleSettings(communityId: String, roleId: String?) = push(Route.RoleSettings(communityId, roleId))
+
+    /**
+     * The role's editor leaves the stack, wherever it is (with nothing under it, the community's
+     * home): the role is gone, or (with [roleId] null) Create role made it.
+     */
+    fun closeRoleSettings(communityId: String, roleId: String?) = change { stack ->
+        val page = Route.RoleSettings(communityId, roleId)
+        if (page !in stack) stack else stack.filterNot { it == page }.ifEmpty { listOf(Route.Community(communityId)) }
     }
 
     /** A channel's page over where it was opened from: Back returns there. */
@@ -266,6 +281,7 @@ class Navigator(
             is Route.CommunitySettings -> route.communityId
             is Route.ChannelSettings -> route.communityId
             is Route.MentionGroupSettings -> route.communityId
+            is Route.RoleSettings -> route.communityId
             else -> null
         }
     }

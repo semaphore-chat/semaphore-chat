@@ -30,6 +30,12 @@ data class CommunityRights(
     val updateChannel: Boolean = false,
     /** DELETE_CHANNEL: Delete channel. */
     val deleteChannel: Boolean = false,
+    /** CREATE_ROLE: Create role. */
+    val createRole: Boolean = false,
+    /** UPDATE_ROLE: a role's editor, Move up, Move down and Reset default roles. */
+    val updateRole: Boolean = false,
+    /** DELETE_ROLE: Delete role. */
+    val deleteRole: Boolean = false,
     /** CREATE_MEMBER and DELETE_MEMBER: a private channel's members (Settings > Private channels). */
     val managePrivateMembers: Boolean = false,
     /** MANAGE_WEBHOOKS: a text channel's webhooks. */
@@ -46,6 +52,10 @@ data class CommunityRights(
     val manageAliasMembers: Boolean = false,
     /** DELETE_ALIAS_GROUP: Delete group. */
     val deleteAliasGroup: Boolean = false,
+    /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
+    val viewBans: Boolean = false,
+    /** VIEW_MODERATION_LOGS: Settings > Moderation's Log. */
+    val viewModerationLog: Boolean = false,
 )
 
 /**
@@ -57,8 +67,10 @@ enum class CommunitySection(val title: String) {
     Invites("Invites"),
     Channels("Channels"),
     PrivateChannels("Private channels"),
+    Roles("Roles"),
     Members("Members"),
     MentionGroups("Mention groups"),
+    Moderation("Moderation"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
@@ -68,9 +80,12 @@ enum class CommunitySection(val title: String) {
         // Webhooks live on a channel's page, so MANAGE_WEBHOOKS alone opens the list too.
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
+        Roles -> rights.createRole || rights.updateRole || rights.deleteRole
         // The web's also counts UPDATE_MEMBER; this page has no role assignment yet (#1188).
         Members -> rights.addMembers || rights.moderate
         MentionGroups -> rights.createAliasGroup || rights.updateAliasGroup || rights.manageAliasMembers || rights.deleteAliasGroup
+        // The desktop's: the ban list or the log.
+        Moderation -> rights.viewBans || rights.viewModerationLog
     }
 }
 
