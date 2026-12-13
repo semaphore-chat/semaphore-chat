@@ -61,7 +61,7 @@ sealed interface Route {
      * community's home.
      */
     data class CommunitySettings(val communityId: String, val section: CommunitySection? = null) : Route
-    /** A channel's page: Edit channel, its Members (private) or its Webhooks (text). */
+    /** A channel's page: Edit channel, its Members (private), its Webhooks (text) or its Permissions. */
     data class ChannelSettings(val communityId: String, val channelId: String, val page: ChannelPage = ChannelPage.Edit) : Route
     /** A mention group's editor over Settings > Mention groups: [groupId] null makes a new group. */
     data class MentionGroupSettings(val communityId: String, val groupId: String?) : Route

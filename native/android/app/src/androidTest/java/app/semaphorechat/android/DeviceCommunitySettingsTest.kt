@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -29,6 +30,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ChannelAccessTags
+import app.semaphorechat.android.screens.ChannelPage
+import app.semaphorechat.android.screens.ChannelPermissionsText
+import app.semaphorechat.android.screens.PresetCard
+import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ChannelSettingsTags
 import app.semaphorechat.android.screens.ChannelText
 import app.semaphorechat.android.screens.CommunitySection
@@ -55,6 +60,8 @@ import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import uniffi.semaphore.ChannelPreset
+import uniffi.semaphore.OverwritesDraft
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -254,6 +261,62 @@ class DeviceCommunitySettingsTest {
         tap(hasText(ChannelText.DELETE) and hasClickAction() and !hasTestTag(ChannelSettingsTags.DELETE))
         gone(renamed)
         closeAndAwaitDetach(owner)
+    }
+
+    /** The Permissions page open now: its channel, from the navigator's stack. */
+    private fun permissionsChannel(): String? = SemaphoreHost.current()?.model?.navigator?.stack?.value
+        ?.lastOrNull { it is Route.ChannelSettings && it.page == ChannelPage.Permissions }
+        ?.let { (it as Route.ChannelSettings).channelId }
+
+    private fun preset(card: PresetCard) = hasText(card.title) and hasClickAction()
+
+    @Test
+    fun anOwnerMakesGeneralReadOnlyAndBackToNormal() {
+        val server = argument("server")
+        val owner = signedInAs(server, "me")
+        var channelId: String? = null
+        try {
+            openMenu(expectInvite = true)
+            tap(settings)
+            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+            tap(hasText("general") and hasClickAction())
+            tap(hasTestTag(ChannelSettingsTags.PERMISSIONS))
+            waitFor(preset(PresetCard.ReadOnly))
+            channelId = permissionsChannel()
+            assertTrue("the Permissions page is on the stack", channelId != null)
+            // Normal to start with: no posters.
+            compose.onNode(preset(PresetCard.Normal)).assertIsSelected()
+
+            // Read-only, with the default posters, saved with the bar.
+            tap(preset(PresetCard.ReadOnly))
+            waitFor(hasText(ChannelPermissionsText.POSTERS))
+            tap(hasTestTag(SettingsTags.SAVE))
+            waitFor(hasText(ChannelPermissionsText.SAVED))
+            gone(hasTestTag(SettingsTags.SAVE))
+
+            // Opened again, the server's set reads as Read-only.
+            back(owner)
+            waitFor(hasTestTag(ChannelSettingsTags.row(channelId!!)))
+            tap(hasText("general") and hasClickAction())
+            tap(hasTestTag(ChannelSettingsTags.PERMISSIONS))
+            waitFor(hasText(ChannelPermissionsText.POSTERS))
+            compose.onNode(preset(PresetCard.ReadOnly)).assertIsSelected()
+
+            // Back to Normal.
+            tap(preset(PresetCard.Normal))
+            tap(hasTestTag(SettingsTags.SAVE))
+            waitFor(hasText(ChannelPermissionsText.SAVED))
+            gone(hasText(ChannelPermissionsText.POSTERS))
+            compose.onNode(preset(PresetCard.Normal)).assertIsSelected()
+        } finally {
+            // The rest of the run expects #general as the scenario has it: no overrides.
+            val id = channelId
+            val core = SemaphoreHost.current()?.host?.core()
+            if (id != null && core != null) {
+                runCatching { runBlocking { core.replaceChannelOverwrites(id, OverwritesDraft(ChannelPreset.NORMAL, emptyList())) } }
+            }
+            closeAndAwaitDetach(owner)
+        }
     }
 
     /** The open roles row sheet's "Position 3 of 7", as (3, 7). */
