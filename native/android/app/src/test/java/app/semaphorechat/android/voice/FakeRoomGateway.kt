@@ -25,6 +25,11 @@ class FakeRoomGateway : RoomGateway {
     val mic = mutableListOf<Boolean>()
     /** Every [setCameraEnabled] call, in order. */
     val cameras = mutableListOf<Boolean>()
+    /** Every [switchCamera] call, in order. */
+    val cameraSwitches = mutableListOf<CameraFacing>()
+    /** The push-to-talk gate's state, as the engine pushed it down. */
+    var pushToTalkHeld = false
+        private set
 
     /** Every [applySettings] call, in order. */
     val settings = mutableListOf<MediaSettings>()
@@ -339,6 +344,14 @@ class FakeRoomGateway : RoomGateway {
                 serverEnded = false,
             ),
         )
+    }
+
+    override fun setPushToTalk(held: Boolean) {
+        pushToTalkHeld = held
+    }
+
+    override suspend fun switchCamera(facing: CameraFacing) {
+        cameraSwitches += facing
     }
 
     override suspend fun setCameraEnabled(on: Boolean) {

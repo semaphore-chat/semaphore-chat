@@ -47,6 +47,7 @@ import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SignOutDialog
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.SoundChoice
+import app.semaphorechat.android.screens.InputModeChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
 import app.semaphorechat.android.screens.VoiceSettingsModel
@@ -184,6 +185,10 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
     Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },
     Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true)) },
+    Story("settings-voice-push-to-talk") { Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk)) },
+    Story("settings-voice-push-to-talk-in-call") {
+        Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk, level = 58f, sending = false))
+    },
     // The section's last group, by itself: below the fold of the whole section.
     Story("settings-voice-call-sounds") { CallSounds(CallSoundsModel()) },
     Story("settings-voice-call-sounds-some-off") {

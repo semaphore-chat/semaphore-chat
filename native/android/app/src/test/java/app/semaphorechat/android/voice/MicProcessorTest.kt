@@ -270,6 +270,55 @@ class MicProcessorTest {
         assertArrayEquals(frame, run(frame), 0f)
     }
 
+    // ----- push to talk ---------------------------------------------------------------------------
+
+    @Test
+    fun pushToTalkStartsClosedAndOpensOnlyWhileHeld() {
+        mic.update(inputVolume = 100, sensitivity = 0, pushToTalk = true)
+        val tone = Tone(1_000.0, 10_000.0)
+        assertTrue("closed until the button is held", run(tone.next(480)).all { it == 0f })
+        assertEquals(false, mic.state()?.sending)
+
+        mic.setPushToTalkHeld(true)
+        val held = tone.next(480)
+        assertArrayEquals("held: the frame goes out as captured", held, run(held), 0f)
+        assertEquals(true, mic.state()?.sending)
+
+        mic.setPushToTalkHeld(false)
+        assertTrue("released: closed again", run(tone.next(480)).all { it == 0f })
+        assertEquals(false, mic.state()?.sending)
+    }
+
+    @Test
+    fun pushToTalkSendsWhileHeldWhateverTheThreshold() {
+        // The threshold is voice activity's: under push to talk it cannot close a held mic.
+        mic.update(inputVolume = 100, sensitivity = 100, pushToTalk = true)
+        mic.setPushToTalkHeld(true)
+        val quiet = Tone(1_000.0, 2.0)
+        val frame = quiet.next(480)
+        assertArrayEquals(frame, run(frame), 0f)
+    }
+
+    @Test
+    fun voiceActivityIgnoresTheHeldButton() {
+        mic.update(inputVolume = 100, sensitivity = 0, pushToTalk = false)
+        mic.setPushToTalkHeld(true)
+        val tone = Tone(1_000.0, 10_000.0)
+        val frame = tone.next(480)
+        assertArrayEquals("voice activity sends as it did before", frame, run(frame), 0f)
+        mic.setPushToTalkHeld(false)
+        val after = tone.next(480)
+        assertArrayEquals("and a release does not close it", after, run(after), 0f)
+    }
+
+    @Test
+    fun aNewCallUnderPushToTalkDoesNotStartHolding() {
+        // The hold is the button's, not the call's: a new call starts with it released.
+        mic.update(inputVolume = 100, sensitivity = 0, pushToTalk = true)
+        mic.newCall()
+        assertTrue(run(Tone(1_000.0, 10_000.0).next(480)).all { it == 0f })
+    }
+
     @Test
     fun theGateWorksOnTheBoostedSignal() {
         val gate = VadGate()

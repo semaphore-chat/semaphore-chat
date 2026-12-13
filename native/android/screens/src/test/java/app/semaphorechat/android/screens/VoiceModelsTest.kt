@@ -151,6 +151,44 @@ class VoiceModelsTest {
     }
 
     @Test
+    fun theTalkButtonSaysWhatTheMicIsDoing() {
+        fun call(
+            held: Boolean = false,
+            muted: Boolean = false,
+            serverMuted: Boolean = false,
+            micAllowed: Boolean = true,
+            status: CallStatus = CallStatus.Connected,
+        ) = VoiceCallModel(
+            "Lounge",
+            status,
+            emptyList(),
+            muted = muted,
+            serverMuted = serverMuted,
+            micAllowed = micAllowed,
+            pushToTalk = true,
+            pushToTalkHeld = held,
+        )
+
+        assertEquals("Hold to talk", pushToTalkButtonLabel(call()))
+        assertEquals("Hold", pushToTalkCaption(call()))
+        assertEquals("Not talking", pushToTalkButtonState(call()))
+        assertEquals(true, pushToTalkButtonEnabled(call()))
+
+        assertEquals("Talking", pushToTalkButtonLabel(call(held = true)))
+        assertEquals("Talking", pushToTalkCaption(call(held = true)))
+        assertEquals("Talking", pushToTalkButtonState(call(held = true)))
+
+        // Muted stays muted: holding cannot open it, and the button says why.
+        assertEquals("Mic muted", pushToTalkButtonLabel(call(held = true, muted = true)))
+        assertEquals("Muted", pushToTalkCaption(call(held = true, muted = true)))
+        assertEquals("Muted", pushToTalkButtonState(call(held = true, muted = true)))
+        assertEquals(false, pushToTalkButtonEnabled(call(muted = true)))
+        assertEquals(false, pushToTalkButtonEnabled(call(serverMuted = true)))
+        assertEquals(false, pushToTalkButtonEnabled(call(micAllowed = false)))
+        assertEquals(false, pushToTalkButtonEnabled(call(status = CallStatus.Connecting)))
+    }
+
+    @Test
     fun descriptionSaysEverythingTrue() {
         assertEquals("Priya", VoiceParticipant("a", "Priya").description())
         assertEquals("You, speaking", VoiceParticipant("a", "Priya", self = true, speaking = true).description())

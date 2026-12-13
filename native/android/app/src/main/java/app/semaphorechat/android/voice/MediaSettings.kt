@@ -12,6 +12,12 @@ enum class MicPreset(val bitrate: Int, val dtx: Boolean) {
     Music(128_000, false),
 }
 
+/** How the mic decides when to send: voice activity, or only while the talk button is held. */
+enum class InputMode {
+    VoiceActivity,
+    PushToTalk,
+}
+
 /**
  * Settings > Voice & video as the engine applies it. A device preference, as desktop's
  * `settings.json` keeps it: stored on this phone (`VoiceSettingsStore`) and kept across accounts.
@@ -35,6 +41,8 @@ data class MediaSettings(
      * from an Android phone is in that person's mic and still plays (#1182).
      */
     val soundboardSounds: Boolean = true,
+    /** Push to talk closes the mic until the call bar's button is held. */
+    val inputMode: InputMode = InputMode.VoiceActivity,
 ) {
     /** Every number in its range. */
     fun clamped(): MediaSettings = copy(

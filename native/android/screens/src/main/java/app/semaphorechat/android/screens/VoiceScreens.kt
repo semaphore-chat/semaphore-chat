@@ -59,6 +59,7 @@ import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.QualityBars
+import app.semaphorechat.android.kit.voice.SWITCH_CAMERA
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.icon
@@ -91,6 +92,10 @@ fun VoiceCallScreen(
     onMore: (() -> Unit)? = null,
     /** Opens the soundboard (#1182); no button without it (a DM call, or no right to see sounds). */
     onSoundboard: (() -> Unit)? = null,
+    /** The push-to-talk button went down (true) or up, was cancelled, or left the screen (false). */
+    onPushToTalk: (Boolean) -> Unit = {},
+    /** Switches to the other camera; the button shows while your camera is on. */
+    onFlipCamera: () -> Unit = {},
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     // A share that ended (or someone who left) takes its large view with it.
@@ -113,7 +118,7 @@ fun VoiceCallScreen(
     }
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            CallHeader(model, onOutput, onMore, onSoundboard)
+            CallHeader(model, onOutput, onMore, onSoundboard, onFlipCamera)
             callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }
             }
@@ -147,19 +152,34 @@ fun VoiceCallScreen(
                     )
                 }
             }
-            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave)
+            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk)
         }
         ParticipantSheet(model, participants)
     }
 }
 
 @Composable
-private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit, onMore: (() -> Unit)?, onSoundboard: (() -> Unit)? = null) {
+private fun CallHeader(
+    model: VoiceCallModel,
+    onOutput: () -> Unit,
+    onMore: (() -> Unit)?,
+    onSoundboard: (() -> Unit)? = null,
+    onFlipCamera: () -> Unit = {},
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { CallTitle(model) }
         // Your connection, always shown in a call (desktop's bar has it too).
         if (model.status == CallStatus.Connected || model.status == CallStatus.Reconnecting) {
             QualityBars(model.selfQuality(), Modifier.padding(horizontal = Tokens.Space.Sm))
+        }
+        // With your camera on, the call bar can point the other camera at the room.
+        if (model.cameraOn) {
+            IconButton(
+                icon = Icons.SwitchCamera,
+                label = SWITCH_CAMERA,
+                onClick = onFlipCamera,
+                enabled = model.status != CallStatus.Connecting,
+            )
         }
         // Beside the output, as Discord has it: the controls' row is full on a narrow phone.
         onSoundboard?.let {
@@ -227,6 +247,7 @@ private fun CallControls(
     onCamera: () -> Unit,
     onShare: () -> Unit,
     onLeave: () -> Unit,
+    onPushToTalk: (Boolean) -> Unit,
 ) {
     val ready = model.status != CallStatus.Connecting
     // Core's ParticipantView reports you muted only for your own mute: deafening leaves the mic on.
@@ -236,16 +257,33 @@ private fun CallControls(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Top,
     ) {
-        CallControlButton(
-            icon = if (off) Icons.MicOff else Icons.Mic,
-            label = micButtonLabel(model),
-            caption = if (off) "Muted" else "Mute",
-            style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = if (off) "Muted" else "Live",
-            enabled = ready && !model.serverMuted,
-            dimWhenDisabled = !model.serverMuted,
-            onClick = onMute,
-        )
+        if (model.pushToTalk) {
+            // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.
+            CallControlButton(
+                // A plain mic while it can talk; the crossed one only when muted, as Mute shows it.
+                icon = if (pushToTalkButtonEnabled(model)) Icons.Mic else Icons.MicOff,
+                label = pushToTalkButtonLabel(model),
+                caption = pushToTalkCaption(model),
+                style = if (model.pushToTalkHeld) CallControlStyle.Active else CallControlStyle.Normal,
+                stateDescription = pushToTalkButtonState(model),
+                enabled = pushToTalkButtonEnabled(model),
+                held = model.pushToTalkHeld,
+                onHold = onPushToTalk,
+                // TalkBack's click toggles the hold through onHold; a plain tap does nothing else.
+                onClick = {},
+            )
+        } else {
+            CallControlButton(
+                icon = if (off) Icons.MicOff else Icons.Mic,
+                label = micButtonLabel(model),
+                caption = if (off) "Muted" else "Mute",
+                style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+                stateDescription = if (off) "Muted" else "Live",
+                enabled = ready && !model.serverMuted,
+                dimWhenDisabled = !model.serverMuted,
+                onClick = onMute,
+            )
+        }
         CallControlButton(
             icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
             label = if (model.deafened) "Undeafen" else "Deafen",

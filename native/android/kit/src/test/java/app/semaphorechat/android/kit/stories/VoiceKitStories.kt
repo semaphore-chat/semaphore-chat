@@ -40,6 +40,7 @@ import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.gridBucket
 
 private val none: () -> Unit = {}
+private val hold: (Boolean) -> Unit = {}
 
 private val VideoParticipant = VoiceParticipant("u-1", "Priya Raman", speaking = true)
 
@@ -165,6 +166,42 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     "A voice room with a name too long to fit on a phone",
                     "Reconnecting voice (12)…",
                     muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none,
+                )
+            }
+        }
+    },
+    Story("kit-call-bar-push-to-talk") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Idle: the mic is closed") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = false,
+                )
+            }
+            Labelled("Held: the mic is open") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = true,
+                )
+            }
+            Labelled("Muted: the talk button is disabled") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = true, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = false, pushToTalkEnabled = false,
+                )
+            }
+        }
+    },
+    Story("kit-call-bar-camera-flip") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Your camera is on") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    cameraOn = true, onFlipCamera = none,
                 )
             }
         }

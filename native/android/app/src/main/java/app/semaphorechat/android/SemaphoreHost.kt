@@ -367,6 +367,8 @@ object SemaphoreHost {
             outputs = VoiceOutputs.of(gateway.audioOutputs),
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
+            mediaSettings = voiceSettings.settings,
+            engineControls = engine,
             cameraAllowed = {
                 app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             },

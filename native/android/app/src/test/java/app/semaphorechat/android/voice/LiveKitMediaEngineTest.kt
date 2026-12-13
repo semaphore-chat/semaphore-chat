@@ -454,6 +454,128 @@ class LiveKitMediaEngineTest {
         assertEquals(0.3, late.volume, 0.0001)
     }
 
+    // ----- camera flip and push to talk ------------------------------------------------------------
+
+    @Test
+    fun flipSwitchesToTheOtherCamera() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        runCurrent()
+
+        engine.switchCamera()
+        runCurrent()
+        assertEquals(listOf(CameraFacing.Back), gateway.cameraSwitches)
+
+        engine.switchCamera()
+        runCurrent()
+        assertEquals(listOf(CameraFacing.Back, CameraFacing.Front), gateway.cameraSwitches)
+    }
+
+    @Test
+    fun theChosenCameraSurvivesTheCameraOffAndOn() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        engine.switchCamera()
+        runCurrent()
+
+        engine.setCamera(false)
+        engine.setCamera(true)
+        runCurrent()
+
+        assertEquals("the camera turned on again on the back camera", listOf(CameraFacing.Back, CameraFacing.Back), gateway.cameraSwitches)
+    }
+
+    @Test
+    fun rejoinPublishesTheChosenCamera() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setCamera(true)
+        engine.switchCamera()
+        runCurrent()
+
+        gateway.failConnects = 1
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals("the rejoined call still captures from the back camera", CameraFacing.Back, gateway.cameraSwitches.last())
+        assertEquals("and its camera is published again", listOf(true, true), gateway.cameras)
+    }
+
+    @Test
+    fun aNewCallStartsOnTheFrontCamera() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.switchCamera()
+        runCurrent()
+        engine.disconnect()
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 2u)
+        engine.switchCamera()
+        runCurrent()
+
+        // Back in the first call, and back again in the next: the second call started on the front.
+        assertEquals(listOf(CameraFacing.Back, CameraFacing.Back), gateway.cameraSwitches)
+    }
+
+    @Test
+    fun theSpeakingRingFollowsThePushToTalkGate() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setMediaSettings(MediaSettings(inputMode = InputMode.PushToTalk))
+        gateway.setSpeaking(setOf("me"))
+        runCurrent()
+        assertFalse("closed: not shown speaking", core.reports.last().second.participants.first { it.isSelf }.speaking)
+
+        engine.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(true, gateway.pushToTalkHeld)
+        assertTrue("held: shown speaking", core.reports.last().second.participants.first { it.isSelf }.speaking)
+
+        engine.setPushToTalkHeld(false)
+        runCurrent()
+        assertEquals(false, gateway.pushToTalkHeld)
+        assertFalse("released: not shown speaking", core.reports.last().second.participants.first { it.isSelf }.speaking)
+    }
+
+    @Test
+    fun mutingClosesThePushToTalkGateAndHoldingDoesNotUnmute() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setMediaSettings(MediaSettings(inputMode = InputMode.PushToTalk))
+        engine.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(true, gateway.pushToTalkHeld)
+
+        engine.setMuted(true)
+        runCurrent()
+        assertEquals("a mute closes the gate", false, gateway.pushToTalkHeld)
+        assertEquals("and the mic stays off", false, gateway.mic.last())
+
+        engine.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals("holding a muted button does not open it", false, gateway.pushToTalkHeld)
+        assertEquals(listOf(true, false), gateway.mic)
+    }
+
     @Test
     fun failedConnectDoesNotRejoin() = runTest {
         val gateway = FakeRoomGateway().apply { failConnects = 1 }

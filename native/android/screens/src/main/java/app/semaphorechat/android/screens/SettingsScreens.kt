@@ -449,6 +449,15 @@ object VoiceSettingsTags {
 @Composable
 fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions, onBack: () -> Unit) {
     SettingsFrame(SettingsSection.Voice.title, onBack) {
+        SettingsGroup(VoiceSettingsText.INPUT_MODE) {
+            RadioGroup(
+                label = VoiceSettingsText.INPUT_MODE,
+                labelHidden = true,
+                value = model.inputMode.name,
+                onValueChange = { actions.onInputMode(InputModeChoice.valueOf(it)) },
+                options = InputModeChoice.entries.map { RadioOption(it.name, it.label, it.description) },
+            )
+        }
         SettingsGroup(VoiceSettingsText.PROCESSING) {
             Switch(
                 checked = model.noiseSuppression,
@@ -477,15 +486,22 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 description = VoiceSettingsText.AUTO_GAIN_DESCRIPTION,
             )
         }
-        SettingsGroup(VoiceSettingsText.SENSITIVITY) {
-            Text(VoiceSettingsText.SENSITIVITY_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
-            Slider(
-                label = VoiceSettingsText.THRESHOLD,
-                value = model.sensitivity.toFloat(),
-                onValueChange = { actions.onSensitivity(Math.round(it)) },
-                formatValue = { VoiceSettingsText.sensitivityValue(Math.round(it)) },
-            )
-            MicMeter(model)
+        if (model.inputMode == InputModeChoice.PushToTalk) {
+            // The threshold does nothing with the gate held shut: say how speaking works instead.
+            SettingsGroup(InputModeChoice.PushToTalk.label) {
+                Text(VoiceSettingsText.PUSH_TO_TALK_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
+        } else {
+            SettingsGroup(VoiceSettingsText.SENSITIVITY) {
+                Text(VoiceSettingsText.SENSITIVITY_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                Slider(
+                    label = VoiceSettingsText.THRESHOLD,
+                    value = model.sensitivity.toFloat(),
+                    onValueChange = { actions.onSensitivity(Math.round(it)) },
+                    formatValue = { VoiceSettingsText.sensitivityValue(Math.round(it)) },
+                )
+                MicMeter(model)
+            }
         }
         SettingsGroup(VoiceSettingsText.VOLUME) {
             Slider(

@@ -16,6 +16,7 @@ import app.semaphorechat.android.screens.CallSoundboardSheet
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.ParticipantActions
+import app.semaphorechat.android.screens.pushToTalkButtonEnabled
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
@@ -782,6 +783,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onShare = onShare,
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
+                    onPushToTalk = voice::setPushToTalkHeld,
+                    onFlipCamera = voice::switchCamera,
                 )
             }
             is Route.Channel -> {
@@ -870,6 +873,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
                     onSoundboard = onSoundboard,
+                    onPushToTalk = voice::setPushToTalkHeld,
+                    onFlipCamera = voice::switchCamera,
                 )
             }
         }
@@ -890,6 +895,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     busy = current.status.busy(),
                     onOpen = model::openCurrentCall,
                     quality = current.selfQuality(),
+                    onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
+                    pushToTalkHeld = current.pushToTalkHeld,
+                    pushToTalkEnabled = pushToTalkButtonEnabled(current),
+                    cameraOn = current.cameraOn,
+                    onFlipCamera = voice::switchCamera,
                 )
             }
             // A newer release from the signed feed: a non-blocking row, on every screen but the

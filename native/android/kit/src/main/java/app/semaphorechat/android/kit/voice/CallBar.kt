@@ -64,6 +64,16 @@ fun CallBar(
     onOpen: (() -> Unit)? = null,
     /** Your connection: the strip shows the bars only when it is in trouble. */
     quality: CallQuality = CallQuality.Unknown,
+    /**
+     * Push to talk: the mic button becomes the talk button, which opens the mic only while held.
+     * Null on voice activity, where the mic button is a mute toggle.
+     */
+    onPushToTalk: ((Boolean) -> Unit)? = null,
+    pushToTalkHeld: Boolean = false,
+    pushToTalkEnabled: Boolean = true,
+    /** Your camera is published: the strip offers the flip. */
+    cameraOn: Boolean = false,
+    onFlipCamera: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
@@ -116,12 +126,28 @@ fun CallBar(
         CompositionLocalProvider(
             LocalKitSurface provides if (Kit.surface == KitSurface.Fill) KitSurface.Surface else KitSurface.Fill,
             LocalContentColor provides palette.text) {
-            IconButton(
-                icon = if (muted) Icons.MicOff else Icons.Mic,
-                label = if (muted) "Unmute" else "Mute",
-                onClick = onMute,
-                selected = muted,
-            )
+            if (onPushToTalk != null) {
+                IconButton(
+                    // A plain mic while it can talk; the crossed one only when muted, as Mute shows it.
+                    icon = if (pushToTalkEnabled) Icons.Mic else Icons.MicOff,
+                    label = PUSH_TO_TALK_BUTTON,
+                    onClick = {},
+                    onHold = onPushToTalk,
+                    held = pushToTalkHeld,
+                    selected = pushToTalkHeld,
+                    enabled = pushToTalkEnabled,
+                )
+            } else {
+                IconButton(
+                    icon = if (muted) Icons.MicOff else Icons.Mic,
+                    label = if (muted) "Unmute" else "Mute",
+                    onClick = onMute,
+                    selected = muted,
+                )
+            }
+            if (cameraOn && onFlipCamera != null) {
+                IconButton(Icons.SwitchCamera, label = SWITCH_CAMERA, onClick = onFlipCamera)
+            }
             IconButton(
                 icon = if (deafened) Icons.HeadphoneOff else Icons.Headphones,
                 label = if (deafened) "Undeafen" else "Deafen",

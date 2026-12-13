@@ -129,7 +129,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
 | Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
-| Voice | Push to talk (hold-to-talk button); camera flip | missing | `screens/VoiceScreens.kt:185` | #1057 |
+| Voice | Push to talk (hold-to-talk button); camera flip | done: Settings > Voice & video > Input mode (voice activity or push to talk, stored on the phone); with push to talk the call bar's talk button opens the mic only while held, a muted mic stays muted, and the ring follows the gate; with the camera on, the call bar's flip switches the phone's camera for the call (a rejoin and a camera off/on keep it) | `app/voice/MicProcessor.kt`, `app/voice/LiveKitMediaEngine.kt`, `screens/VoiceScreens.kt`, `screens/SettingsScreens.kt` | #1057 |
 | Voice | Per-user volume, mute for me, stream volume | done (a tap or long press of a tile; kept on the phone per signed-in account) | `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1181 |
 | Voice | Server mute shown and enforced | done | `screens/VoiceModels.kt:80` | |
 | Voice | Moderator server mute / remove from call | done (removal from the call only, `remove_from_call`; community kick is #1190) | `screens/ParticipantSheet.kt`, `app/VoiceStore.kt` | #1181 |
@@ -239,14 +239,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 10 | 1 | 0 | 2 | 0 |
 | Messaging | 29 | 2 | 3 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 21 | 0 | 6 | 0 | 1 |
+| Voice, video, replay | 22 | 0 | 5 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 7 | 1 | 2 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **106** | **5** | **24** | **5** | **8** |
+| **Total** | **107** | **5** | **23** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

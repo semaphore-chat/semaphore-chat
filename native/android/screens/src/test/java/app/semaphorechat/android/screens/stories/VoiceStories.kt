@@ -189,6 +189,19 @@ val VOICE_STORIES: List<Story> = listOf(
         }.mapIndexed { i, p -> if (i == 3) p.copy(serverMuted = true) else p }
         Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
     },
+    Story("screen-voice-camera-flip") {
+        val people = CLEAN(4).map { it.copy(cameraTrack = "cam-${it.id}", video = FakeVideoSurface) }
+        Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
+    },
+    Story("screen-voice-push-to-talk") {
+        Call(call(people = CLEAN(4)).copy(pushToTalk = true))
+    },
+    Story("screen-voice-push-to-talk-held") {
+        Call(call(people = CLEAN(4)).copy(pushToTalk = true, pushToTalkHeld = true))
+    },
+    Story("screen-voice-push-to-talk-muted") {
+        Call(call(people = CLEAN(4)).copy(muted = true, pushToTalk = true))
+    },
     Story("screen-voice-speaking") { Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(speaking = i == 1 || i == 3) })) },
     Story("screen-voice-muted-deafened") {
         Call(
