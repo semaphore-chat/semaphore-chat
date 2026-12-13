@@ -100,10 +100,6 @@ interface CommunityAddRules {
     }
 }
 
-/** A failed call's line: core's (the server's words), else [fallback]. */
-private fun failureText(failure: CoreException, fallback: String): String =
-    (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
-
 /**
  * "Add a community": the dock's "+", the sheet's foot, the empty state and invite links. Create
  * opens the new community; Join checks the invite, then joins on the press and opens the first

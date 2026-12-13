@@ -170,7 +170,7 @@ async fn a_refused_community_edit_puts_back_only_what_nothing_else_changed() {
         ));
         hold.send(()).unwrap();
     });
-    assert!(matches!(result, Err(CoreError::Failed { .. })));
+    assert!(matches!(result, Err(CoreError::Refused { .. })));
     let view = rig.core.community_settings(COMMUNITY.into());
     assert_eq!(view.name, "Theirs", "their change stays");
     assert_eq!(view.description.as_deref(), Some("About"), "mine goes back");
@@ -966,6 +966,27 @@ async fn a_refused_emoji_shows_the_servers_message() {
     let op = rig.core.custom_emoji(COMMUNITY.into()).op;
     shows_refusal(&op, "CONFLICT");
     assert!(op.upload.is_none());
+}
+
+#[tokio::test]
+async fn a_refused_change_returns_the_servers_words_alone() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .fail_next("create_emoji", refusal(409, "CONFLICT"));
+    let error = rig
+        .core
+        .add_custom_emoji(COMMUNITY.into(), "wave".into(), file("w.png"))
+        .await
+        .unwrap_err();
+    // No `CONFLICT (409): ` prefix: the server's sentence as it is.
+    assert_eq!(
+        error,
+        CoreError::Refused {
+            code: "CONFLICT".into(),
+            message: "refused: CONFLICT".into(),
+        }
+    );
 }
 
 #[tokio::test]

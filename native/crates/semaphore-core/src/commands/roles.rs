@@ -393,7 +393,7 @@ impl Core {
                 state.invalidate(key);
             }
         });
-        result.map_err(|error| self.backend_failed(error))
+        result.map_err(|error| self.backend_refused(error))
     }
 
     /// Makes a role (placed by the server just below this user's own); returns its id. The name
