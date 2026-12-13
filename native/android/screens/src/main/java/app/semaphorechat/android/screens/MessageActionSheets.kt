@@ -282,7 +282,7 @@ internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Un
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
         ) {
-            if (people.groups.isEmpty()) Text("No reactions.", tone = TextTone.Secondary)
+            if (people.groups.isEmpty()) Text(MessageActionText.NO_REACTIONS, tone = TextTone.Secondary)
             people.groups.forEach { group ->
                 Column {
                     if (group.customFileId != null) {

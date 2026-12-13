@@ -126,7 +126,7 @@ fun ListRow(
                 if (selected) this.selected = true
                 // Spoken state, as the web's name carries ", unread" and the trailing label.
                 val spoken = listOfNotNull(
-                    if (busy) "Busy" else null,
+                    if (busy) KitText.BUSY else null,
                     if (unread && !selected) "unread" else null,
                     trailingLabel,
                 )

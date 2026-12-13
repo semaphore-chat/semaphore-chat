@@ -89,9 +89,9 @@ fun Sheet(
                 LocalContentColor provides palette.text,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-                    if (onBack != null) IconButton(Icons.ArrowLeft, label = "Back", onClick = onBack)
+                    if (onBack != null) IconButton(Icons.ArrowLeft, label = KitText.BACK, onClick = onBack)
                     Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
-                    IconButton(Icons.X, label = "Close", onClick = onClose)
+                    IconButton(Icons.X, label = KitText.CLOSE, onClick = onClose)
                 }
                 content()
             }
