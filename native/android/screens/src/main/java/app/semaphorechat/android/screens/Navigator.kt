@@ -9,6 +9,7 @@ package app.semaphorechat.android.screens
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /** Where the app is. The session decides the first entry; the rest are pushed by taps. */
 sealed interface Route {
@@ -97,6 +98,16 @@ class Navigator(
 
     val stack: StateFlow<List<Route>> = routes
 
+    private val changes = MutableStateFlow(0L)
+
+    /**
+     * One more after each change of the stack. For collectors that act on [stack]'s value as it is
+     * when they run: [stack] itself skips a value equal to the last one a collector got, so
+     * settings opened and closed again before it ran once (the stack back to the same list) would
+     * never reach it, and what it drops for a closed page would stay.
+     */
+    val revisions: StateFlow<Long> = changes
+
     val top: Route get() = routes.value.last()
 
     /** Back has somewhere to go inside the app. */
@@ -114,6 +125,8 @@ class Navigator(
             val before = routes.value
             val after = next(before)
             if (routes.compareAndSet(before, after)) {
+                // After the stack, so a collector woken by this reads the stack with the change.
+                if (after != before) changes.update { it + 1 }
                 val previous = before.lastOrNull()
                 if (previous is Route.Thread && after.lastOrNull() != previous) onLeftThread?.invoke(previous)
                 return
