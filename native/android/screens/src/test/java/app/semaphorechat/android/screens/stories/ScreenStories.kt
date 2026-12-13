@@ -116,7 +116,7 @@ private fun Lounge(
     leaveActions = CommunityLeaveActions(none, none, none),
     menuOpenAtStart = menuOpen,
     menu = menu,
-    menuActions = CommunityMenuActions(onInvite = none, onSettings = none),
+    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none),
 )
 
 /** The server's refusal when the owner leaves (`MembershipService.remove`). */
@@ -262,6 +262,11 @@ val SCREEN_STORIES: List<Story> = listOf(
     // #1186: an inviter (Invite people and Community settings > Invites), and the rights still loading.
     Story("screen-lounge-community-menu-inviter") { Lounge(menuOpen = true, menu = CommunityMenuModel.of(CommunityRights(createInvite = true))) },
     Story("screen-lounge-community-menu-loading") { Lounge(menuOpen = true, menu = CommunityMenuModel.of(null)) },
+    // #1187: CREATE_CHANNEL adds the menu's Create channel and a "+" on "Channels".
+    Story("screen-lounge-channel-creator") { Lounge(menu = CommunityMenuModel.of(CommunityRights(createChannel = true))) },
+    Story("screen-lounge-community-menu-admin") {
+        Lounge(menuOpen = true, menu = CommunityMenuModel.of(CommunityRights(createInvite = true, createChannel = true, updateChannel = true)))
+    },
     Story("screen-lounge-leave") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming)) },
     Story("screen-lounge-leave-in-call") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming, inCall = true)) },
     Story("screen-lounge-leave-working") { Lounge(leave = CommunityLeaveModel(LeavePhase.Working)) },

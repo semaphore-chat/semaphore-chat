@@ -226,6 +226,8 @@ class AppModel(
             navigator.stack.collect {
                 // The stack as it is now, not as emitted: a later push may have made a form already.
                 store.keepOverviews { navigator.stack.value.filterIsInstance<Route.CommunitySettings>().mapTo(HashSet()) { it.communityId } }
+                // A community's channel settings live while it is on the stack, a draft while its page is.
+                store.keepCommunityChannels { navigator.stack.value }
             }
         }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
@@ -237,6 +239,7 @@ class AppModel(
             store.notices.collect { notice ->
                 if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
                 if (notice is CoreNotice.ChannelRemoved) navigator.closeChannel(notice.channelId)
+                if (notice is CoreNotice.ChannelRemoved) navigator.closeChannelSettings(notice.channelId)
                 // Its settings go with it.
                 if (notice is CoreNotice.CommunityRemoved) navigator.closeCommunitySettings(notice.communityId)
             }

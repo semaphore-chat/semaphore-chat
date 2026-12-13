@@ -31,7 +31,10 @@ class CommunitySettingsModelsTest {
         assertEquals(listOf(CommunitySection.Invites), CommunityRights(createInvite = true).sections())
         // Overview opens to whoever can edit it or delete the community, and comes first.
         assertEquals(listOf(CommunitySection.Overview), CommunityRights(deleteCommunity = true).sections())
-        assertEquals(CommunitySection.entries, CommunityRights(createInvite = true, updateCommunity = true).sections())
+        assertEquals(
+            CommunitySection.entries,
+            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true).sections(),
+        )
         val deleteOnly = CommunityMenuModel.of(CommunityRights(deleteCommunity = true))
         assertTrue(deleteOnly.settings && !deleteOnly.invite)
         assertTrue(CommunityRights().sections().isEmpty())
