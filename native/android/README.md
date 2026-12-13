@@ -404,6 +404,27 @@ On a LiveKit bump:
   class's sha256 from the new AAR's `classes.jar`), and run `LiveKitPatchTest` with and without
   the patch.
 
+## LiveKit mic prewarm is off
+
+`LiveKitRoomGateway` builds its room with `AudioOptions(disableAudioPrewarming = true)`
+(`liveKitAudioOptions`). With LiveKit's default prewarm, enabling the mic starts WebRTC's
+`AudioRecordJavaThread` before native `InitRecording`. In webrtc-sdk 150.7871.x
+(`WebRtcAudioRecord`), that thread starts handing buffers to native code once the Java
+`initRecording` has begun, but `AudioRecordJni` only stores `frames_per_buffer_` after that call
+returns. On a new audio device module, where it is still 0, a buffer delivered in between is
+empty, and WebRTC aborts the app on the `AudioRecordJava` thread (`span:521 ... index out of
+range`, #1044, #1262). Loaded emulators hit it often. Without prewarm, the thread starts in native
+`StartRecording`, after `InitRecording` has finished. The only cost is a little mic start-up time
+at publish: frames recorded before `InitRecording` were thrown away anyway. `LiveKitAudioOptionsTest`
+checks that prewarm stays off. `DeviceAudioInitRaceTest` is a stress loop for the race. On a
+4-core local emulator it did not crash in 60 rounds with prewarm on, so it proves nothing there,
+and the default run skips it:
+
+```
+ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest \
+  ANDROID_TEST_ARGS="audioInitRace=true" native/scripts/android-device-test.sh
+```
+
 ## Screen share
 
 The Share button in a call asks the system for consent every time
