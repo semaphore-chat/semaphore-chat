@@ -88,7 +88,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | Server's `max_file_bytes` in the composer | in flight (wt-max-file-bytes) | — | #1160 |
 | Messaging | Images inline, file cards | done | `kit/kit/chat/Attachment.kt:110`, `:166` | |
 | Messaging | In-app image and video viewer, video playback | done: zoom, swipe, swipe to close, Share, Save, videos play in it; deep zoom is soft (tiled decoding: #1232) | `kit/kit/chat/MediaViewer.kt`, `app/MediaViewerHost.kt` | #1159 |
-| Messaging | Inline audio player | missing: file card | `screens/ChatScreen.kt:912` | #1176 |
+| Messaging | Inline audio player | done: the row plays in place (play/pause, position and length, a seek bar, loading and failure); one sound at a time, transient media focus so another app or a call pauses it, and it stops when the conversation closes or a call is joined | `kit/kit/chat/AudioRow.kt`, `app/AudioPlayer.kt`, `screens/ChatScreen.kt` | #1176 |
 | Messaging | Link previews | done | `app/ConversationStore.kt:198`, `kit/kit/chat/RemotePictures.kt:132` | |
 | Messaging | Custom emoji in message text | done (reply quotes are core's plain text: `:name:`) | `kit/kit/chat/MessageText.kt` | #1175 |
 | Messaging | Webhook messages | done | `app/ConversationStore.kt:166` | |
@@ -121,7 +121,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Mute, deafen | done | `screens/VoiceScreens.kt:185` | |
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
-| Voice | Immersive landscape view of a share | missing | `screens/VoiceScreens.kt:94` | #994 |
+| Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
@@ -239,14 +239,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 10 | 1 | 0 | 2 | 0 |
 | Messaging | 29 | 2 | 3 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 21 | 0 | 6 | 0 | 1 |
+| Voice, video, replay | 22 | 0 | 5 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 7 | 1 | 2 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **109** | **5** | **20** | **6** | **8** |
+| **Total** | **110** | **5** | **19** | **6** | **8** |
 
 ## 2. Polish problems found in the code
 

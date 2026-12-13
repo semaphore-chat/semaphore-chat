@@ -117,6 +117,8 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.FullscreenWindow
+import app.semaphorechat.android.screens.NoFullscreenWindow
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsSection
@@ -364,6 +366,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
     val ui = rememberCoroutineScope()
+    // The window a share goes fullscreen in (landscape, no bars, screen on): the activity's.
+    val fullscreenWindow: FullscreenWindow = remember(context) {
+        (context.findActivity() as? ComponentActivity)?.let(::ActivityFullscreenWindow) ?: NoFullscreenWindow
+    }
     // The update check and install, process-wide: a rotation during a download keeps it.
     val updates = remember(context) { UpdateHost.get(context) }
     val updateState by updates.state.collectOnMain()
@@ -801,6 +807,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onShare = onShare,
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
             is Route.Channel -> {
@@ -889,6 +896,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
                     onSoundboard = onSoundboard,
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
         }
@@ -1358,6 +1366,15 @@ private fun ConversationChat(
     }
     val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
     val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
+    // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
+    val chatAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext, CHAT_AUDIO) }
+    val audioEngines = remember(session) { AudioEngines { id -> MediaPlayerAudio(RangeDataSource(session.files.ranges, id)) } }
+    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope) }
+    val audioState by audioPlayer.model.collectOnMain()
+    DisposableEffect(audioPlayer) { onDispose { audioPlayer.stop() } }
+    // Joining a call takes the sound: a row that plays would speak over the people in it.
+    val voiceCall by session.voice.call.collectOnMain()
+    LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
@@ -1462,6 +1479,8 @@ private fun ConversationChat(
             onGifMore = gifStore::loadMore,
             onGifRetry = { model.store.retry() },
             onGifAllow = { session.model.remoteContent?.set(true) },
+            onAudioPlayPause = audioPlayer::toggle,
+            onAudioSeek = audioPlayer::seek,
         )
     }
     // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
@@ -1497,9 +1516,10 @@ private fun ConversationChat(
                 onAttachingChange = { attaching = it },
                 emoji = chat.emoji,
                 gifs = gifTab,
+                audio = audioState,
             )
         } else {
-            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab)
+            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab, audio = audioState)
         }
         viewerState.open?.let { (media, index) ->
             MediaViewerHost(

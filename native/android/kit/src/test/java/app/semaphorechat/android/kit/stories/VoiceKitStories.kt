@@ -304,6 +304,12 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         val people = voiceRoom(6).mapIndexed { i, p ->
             if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
         }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none, onFullscreen = none) }
+    },
+    Story("kit-focused-share-back-only") {
+        val people = voiceRoom(6).mapIndexed { i, p ->
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+        }
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none) }
     },
     Story("kit-audio-output-sheet") {
