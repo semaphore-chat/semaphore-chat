@@ -447,11 +447,9 @@ pub(crate) fn kick(
     reason: Option<String>,
 ) -> Result<(), Refusal> {
     let me = actor.to_owned();
-    // W5: `ModerationService.kickUser`'s rank rule, with no way past it for the instance owner
-    // (#679), then the removal and its log entry.
-    let outranks =
-        crate::rbac::community(inner, community_id, |state, _| state.outranks(&me, user_id))
-            .unwrap_or(false);
+    // W5: `ModerationService.kickUser`'s rank rule, which the instance owner skips
+    // (#722), then the removal and its log entry.
+    let outranks = crate::rbac::may_moderate(inner, &me, community_id, user_id);
     if user_id == me || !outranks {
         return Err(refuse(
             403,

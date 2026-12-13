@@ -125,7 +125,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
-| Voice | Connection quality indicator | missing (core's `ParticipantView.quality` not shown) | `native/crates/semaphore-ffi/src/lib.rs:418` | #1183 |
+| Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
 | Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
@@ -136,7 +136,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | DM calls, incoming call ring and screen | done | `app/VoiceStore.kt:107`, `app/IncomingCallActivity.kt:31` | |
 | Voice | DM calls through Telecom (Bluetooth, car) | missing | `app/IncomingCallNotification.kt` | #1008 |
 | Voice | Soundboard playback | missing (FFI `soundboard`, `play_sound` unused) | `screens/VoiceScreens.kt:185` | #1182 |
-| Voice | Join/leave and mute cues | missing: no sounds at all in a call | — | #1183 |
+| Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
 | Voice | Camera publish | done | `app/CallService.kt:73` | |
 | Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
 | Voice | Share audio as its own track | missing | — | #995 |
@@ -239,14 +239,14 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 9 | 1 | 1 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 17 | 0 | 10 | 0 | 1 |
+| Voice, video, replay | 19 | 0 | 8 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |
 | Community settings, moderation | 3 | 1 | 12 | 0 | 0 |
 | Instance admin | 0 | 0 | 7 | 0 | 1 |
 | Platform | 4 | 0 | 3 | 0 | 1 |
-| **Total** | **77** | **5** | **53** | **5** | **8** |
+| **Total** | **79** | **5** | **51** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 

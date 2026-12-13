@@ -34,6 +34,8 @@ data class VoiceParticipant(
     val streamVolumePercent: Int = 100,
     /** Their screen share carries audio: the options offer a volume for it. */
     val shareAudio: Boolean = false,
+    /** Their connection to the call: a tile shows it only when it is poor or lost. */
+    val quality: CallQuality = CallQuality.Unknown,
 )
 
 /** TalkBack's name for opening someone's options from their tile (a tap, or a long press). */
@@ -82,7 +84,9 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
             }
         ).joinToString(", ")
 
-fun VoiceParticipant.description(): String = voiceDescription(shownName(), speaking, badges())
+fun VoiceParticipant.description(): String =
+    voiceDescription(shownName(), speaking, badges()) +
+        (if (quality.isTrouble()) ", " + quality.label().lowercase() else "")
 
 /**
  * How the participant grid lays out a room of this size at phone width: the columns, the avatar
