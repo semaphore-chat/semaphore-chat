@@ -9,6 +9,7 @@ package app.semaphorechat.android.screens
 
 import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
+import app.semaphorechat.android.kit.voice.PUSH_TO_TALK_BUTTON
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 
 /**
@@ -46,6 +47,10 @@ data class VoiceCallModel(
     val cameraOn: Boolean = false,
     /** The device gives the app the CAMERA permission: the camera button can turn it on. */
     val cameraAllowed: Boolean = true,
+    /** Settings > Voice & video's input mode is push to talk: the mic sends only while held. */
+    val pushToTalk: Boolean = false,
+    /** The push-to-talk button is down now. */
+    val pushToTalkHeld: Boolean = false,
     /** Our screen is shared (`VoiceView.local.screen` is `On`). */
     val sharing: Boolean = false,
     /** A share is starting: the button waits. */
@@ -112,6 +117,46 @@ fun micButtonLabel(model: VoiceCallModel): String = when {
     model.muted -> "Unmute"
     else -> "Mute"
 }
+
+/** The talk button's accessible name: pressing it is holding it down, in words TalkBack reads. */
+const val PUSH_TO_TALK_LABEL = PUSH_TO_TALK_BUTTON
+const val PUSH_TO_TALK_HELD_LABEL = "Talking"
+
+/**
+ * Whether the talk button holds the mic open now. With the mic muted or not allowed the button
+ * cannot hold anything: it is a tap that unmutes or asks for the permission instead (as Mute is),
+ * and a moderator's mute leaves it disabled.
+ */
+fun pushToTalkCanHold(model: VoiceCallModel): Boolean = model.micAllowed && !micOff(model)
+
+/** The talk button's name: "Talking" while held, or the mute button's when a tap unmutes. */
+fun pushToTalkButtonLabel(model: VoiceCallModel): String = when {
+    !pushToTalkCanHold(model) -> micButtonLabel(model)
+    model.pushToTalkHeld -> PUSH_TO_TALK_HELD_LABEL
+    else -> PUSH_TO_TALK_LABEL
+}
+
+/** What shows under the talk button. */
+fun pushToTalkCaption(model: VoiceCallModel): String = when {
+    !pushToTalkCanHold(model) -> "Muted"
+    model.pushToTalkHeld -> "Talking"
+    else -> "Hold"
+}
+
+/** The talk button's state, as TalkBack reads it. */
+fun pushToTalkButtonState(model: VoiceCallModel): String = when {
+    model.serverMuted -> "Muted by a moderator"
+    !pushToTalkCanHold(model) -> "Muted"
+    model.pushToTalkHeld -> "Talking"
+    else -> "Not talking"
+}
+
+/**
+ * The talk button works once connected: held when the mic can talk, or tapped to unmute or ask for
+ * the permission. A moderator's mute cannot be lifted here, so the button stays disabled.
+ */
+fun pushToTalkButtonEnabled(model: VoiceCallModel): Boolean =
+    model.status != CallStatus.Connecting && !model.serverMuted
 
 /** The camera button's name while the device has not given the app the CAMERA permission. */
 const val CAMERA_PERMISSION_LABEL = "Allow the camera to turn on"

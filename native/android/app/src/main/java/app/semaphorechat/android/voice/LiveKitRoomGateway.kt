@@ -33,6 +33,7 @@ import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.LocalVideoTrack
@@ -189,6 +190,22 @@ class LiveKitRoomGateway(
         liveRoom().localParticipant.setMicrophoneEnabled(on)
     }
 
+    override fun setPushToTalk(held: Boolean) {
+        mic.setPushToTalkHeld(held)
+    }
+
+    /** The camera's capturer takes the position now; the engine keeps it for the next publish. */
+    override suspend fun switchCamera(facing: CameraFacing): Boolean {
+        val local = runCatching { liveRoom().localParticipant }.getOrNull() ?: return false
+        val track = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return false
+        return runCatching { track.switchCamera(position = facing.toCameraPosition()) }.isSuccess
+    }
+
+    private fun CameraFacing.toCameraPosition(): CameraPosition = when (this) {
+        CameraFacing.Front -> CameraPosition.FRONT
+        CameraFacing.Back -> CameraPosition.BACK
+    }
+
     /**
      * With data saver on and the phone on mobile data, the camera goes out at 360p and 15 fps in
      * one layer; otherwise at the SDK's default. Turning the camera off keeps its track (muted),
@@ -224,7 +241,7 @@ class LiveKitRoomGateway(
     override suspend fun applySettings(settings: MediaSettings): Boolean {
         val wanted = settings.clamped()
         this.settings = wanted
-        mic.update(wanted.inputVolume, wanted.sensitivity)
+        mic.update(wanted.inputVolume, wanted.sensitivity, wanted.inputMode == InputMode.PushToTalk)
         val local = liveRoom().localParticipant
         val options = audioOptions(wanted)
         local.audioTrackCaptureDefaults = options
@@ -246,7 +263,7 @@ class LiveKitRoomGateway(
     }
 
     /** The mic's level and whether its gate is sending, or null when no audio is being captured. */
-    fun micState(): MicState? = mic.state()
+    override fun micState(): MicState? = mic.state()
 
     /**
      * Tells the engine when the network turns metered or unmetered (Wi-Fi to mobile data, a

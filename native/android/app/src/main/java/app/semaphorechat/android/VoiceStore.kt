@@ -24,10 +24,14 @@ import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.removeError
 import app.semaphorechat.android.screens.serverMuteError
 import app.semaphorechat.android.voice.AudioOutput
 import app.semaphorechat.android.voice.AudioOutputs
+import app.semaphorechat.android.voice.InputMode
+import app.semaphorechat.android.voice.MediaSettings
+import app.semaphorechat.android.voice.VoiceEngineControls
 import java.text.DateFormat
 import java.util.Date
 import app.semaphorechat.android.kit.UiDispatcher
@@ -622,6 +626,10 @@ class VoiceStore(
     private val clockMs: () -> Long = System::currentTimeMillis,
     /** Whether the app is visible: a foreground service may be started only then. */
     private val inForeground: () -> Boolean = { true },
+    /** Settings > Voice & video, for the input mode the call bar draws and holds. */
+    private val mediaSettings: StateFlow<MediaSettings>? = null,
+    /** The engine's own controls (the push-to-talk gate, the camera flip); [VoiceEngineControls.None] in a test. */
+    private val engineControls: VoiceEngineControls = VoiceEngineControls.None,
 ) {
     private val work: CoroutineScope = scope + dispatcher
 
@@ -703,6 +711,10 @@ class VoiceStore(
     /** The demands last handed to core, so a recomposition with the same tiles is not an FFI call. */
     private var lastDemands: List<VideoDemand> = emptyList()
 
+    /** Settings > Voice & video's input mode, and whether the talk button is down now. */
+    private var pushToTalkMode = mediaSettings?.value?.inputMode == InputMode.PushToTalk
+    private var pushToTalkHeld = false
+
     /** The replay retry waiting, and the time core asked for it at. */
     private var replayRetry: Pair<ULong, Job>? = null
 
@@ -745,6 +757,47 @@ class VoiceStore(
                 .collect { refresh() }
         }
         work.launch { refresh() }
+        // The input mode is live: changing it in Settings updates the bar, and leaving push to
+        // talk releases the talk button (the engine's gate follows too).
+        mediaSettings?.let { settings ->
+            work.launch {
+                settings.collect { changed ->
+                    val mode = changed.inputMode == InputMode.PushToTalk
+                    if (mode == pushToTalkMode) return@collect
+                    pushToTalkMode = mode
+                    if (!mode) releasePushToTalk()
+                    callState.value = callState.value?.copy(pushToTalk = mode, pushToTalkHeld = pushToTalkHeld)
+                }
+            }
+        }
+    }
+
+    /**
+     * The talk button went down, or came up (a pointer cancel or the bar leaving the screen comes
+     * as a release). Only a call in push to talk with a usable mic holds the gate open.
+     */
+    fun setPushToTalkHeld(held: Boolean) {
+        work.launch {
+            val call = callState.value
+            val wanted = held && pushToTalkMode && call != null &&
+                call.status != CallStatus.Connecting && call.micAllowed && !micOff(call)
+            if (wanted == pushToTalkHeld) return@launch
+            pushToTalkHeld = wanted
+            engineControls.setPushToTalkHeld(wanted)
+            callState.value = callState.value?.copy(pushToTalkHeld = wanted)
+        }
+    }
+
+    /** Switches the camera the call captures from (a flip); the engine keeps it for the call. */
+    fun switchCamera() {
+        work.launch { engineControls.switchCamera() }
+    }
+
+    private fun releasePushToTalk() {
+        if (!pushToTalkHeld) return
+        pushToTalkHeld = false
+        engineControls.setPushToTalkHeld(false)
+        callState.value = callState.value?.copy(pushToTalkHeld = false)
     }
 
     /** The room the app is in, for the call bar to open and for a retry. */
@@ -1262,9 +1315,15 @@ class VoiceStore(
         work.launch { closeDetailsNow() }
     }
 
-    /** The app went to the background: the open sheet stops asking for numbers. */
+    /**
+     * The app went to the background: the open sheet stops asking for numbers, and a held talk
+     * button is released (the same path as a mute), so no mic keeps sending under the service.
+     */
     fun backgrounded() {
-        work.launch { closeDetailsNow() }
+        work.launch {
+            releasePushToTalk()
+            closeDetailsNow()
+        }
     }
 
     private fun closeDetailsNow() {
@@ -1396,7 +1455,17 @@ class VoiceStore(
         )
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
-        callState.value = model?.copy(moderation = moderation, sheet = sheet)
+        // A mic that cannot talk now cannot hold the gate: no call, a mute (ours or a moderator's),
+        // no permission, or a join still connecting.
+        if (model == null || model.status == CallStatus.Connecting || !model.micAllowed || micOff(model)) {
+            releasePushToTalk()
+        }
+        callState.value = model?.copy(
+            moderation = moderation,
+            sheet = sheet,
+            pushToTalk = pushToTalkMode,
+            pushToTalkHeld = pushToTalkHeld,
+        )
         if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {

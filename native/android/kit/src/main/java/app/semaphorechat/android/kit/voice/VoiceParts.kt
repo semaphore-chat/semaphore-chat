@@ -41,6 +41,21 @@ data class VoiceParticipant(
 /** TalkBack's name for opening someone's options from their tile (a tap, or a long press). */
 const val TILE_OPTIONS_ACTION = "Show options"
 
+/** The push-to-talk button's name: it opens the mic only while it is held down. */
+const val PUSH_TO_TALK_BUTTON = "Hold to talk"
+
+/** The push-to-talk button's name while the user muted themselves: a tap turns the mic back on. */
+const val UNMUTE_BUTTON = "Unmute"
+
+/** The push-to-talk button's name while the device has not given the app the mic permission. */
+const val MIC_PERMISSION_BUTTON = "Allow the microphone to speak"
+
+/** The push-to-talk button's name under a moderator's mute, which the user cannot lift. */
+const val MUTED_BY_MODERATOR = "Muted by a moderator"
+
+/** The flip button's name, shown while your camera is on. */
+const val SWITCH_CAMERA = "Switch camera"
+
 /** The name a share tile shows: "Sharing your screen" for yours, or "Sam's screen". */
 fun VoiceParticipant.screenName(): String = if (self) "Sharing your screen" else "$name's screen"
 
