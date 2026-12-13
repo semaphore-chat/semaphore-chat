@@ -15,7 +15,8 @@ import android.os.Bundle
  * Where sign in with browser comes back (#1170): the server's page sends the browser to an intent
  * for this app's package, `app.semaphorechat.android://sign-in?code=…&state=…`, which only this
  * activity answers. It hands the link to core (SemaphoreHost), then brings MainActivity back to the
- * top of the task, which closes the browser tab that was over it, and finishes. It shows nothing
+ * top of the app's task (NEW_TASK: the browser may have started this one in its own), which closes
+ * the browser tab that was over it, and finishes. It shows nothing
  * and stays out of the recents list. The link is never logged or kept: it holds the sign-in code
  * and `state`, and core takes it only for the attempt it waits on.
  */
@@ -29,7 +30,7 @@ class BrowserSignInActivity : Activity() {
         intent?.data = null
         startActivity(
             Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         )
         finish()
     }

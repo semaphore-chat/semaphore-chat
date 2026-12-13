@@ -59,6 +59,12 @@ interface AuthBackend {
     suspend fun finishBrowserSignIn(link: String): Boolean
 
     fun cancelBrowserSignIn()
+
+    /** Core's attempt as it is now (CoreStore's copy can be a moment behind). */
+    fun browserSignIn(): BrowserSignInView
+
+    /** Whether a session is signed in: a sign-in note is for the signed-out screens only. */
+    fun signedIn(): Boolean
 }
 
 /** [AuthBackend] over the exported core. */
@@ -79,6 +85,10 @@ class CoreAuth(private val core: SemaphoreCoreInterface) : AuthBackend {
     override suspend fun finishBrowserSignIn(link: String): Boolean = core.finishBrowserSignIn(link)
 
     override fun cancelBrowserSignIn() = core.cancelBrowserSignIn()
+
+    override fun browserSignIn(): BrowserSignInView = core.browserSignIn()
+
+    override fun signedIn(): Boolean = core.session() is SessionState.SignedIn
 }
 
 /** The rules core keeps for the forms, as plain functions so a test can run without the library. */
@@ -193,6 +203,14 @@ class AuthStore(
     /** Core's attempt as last shown: the collector's first read repeats it and changes nothing. */
     private var shownView: BrowserSignInView = browserView.value
 
+    /**
+     * A note of the app's own over core's attempt (the sign-in expired, no browser opened). It
+     * stays while core has no attempt, and goes when one starts, or on sign-in, sign-out or
+     * another server ([clearBrowserNote]).
+     */
+    @Volatile
+    private var note: BrowserSignIn.Failed? = null
+
     /** Sign in with browser, as the sign-in screen shows it. */
     val browser: StateFlow<BrowserSignIn> = browserState
 
@@ -216,7 +234,10 @@ class AuthStore(
             browserView.collect { view ->
                 if (view == shownView) return@collect
                 shownView = view
-                if (opening == 0L) browserState.value = view.toScreen()
+                if (opening != 0L) return@collect
+                if (note != null && view == BrowserSignInView.Idle) return@collect
+                note = null
+                browserState.value = view.toScreen()
             }
         }
         // Leaving Reset password (Back, or any way off it) drops the token it was for.
@@ -252,6 +273,7 @@ class AuthStore(
         if (browserState.value == BrowserSignIn.Opening || browserState.value == BrowserSignIn.Redeeming) return
         val tap = ++taps
         opening = tap
+        note = null
         browserState.value = BrowserSignIn.Opening
         scope.launch {
             val page = try {
@@ -259,9 +281,14 @@ class AuthStore(
             } catch (failure: CoreException) {
                 if (opening != tap) return@launch
                 opening = 0L
-                // Core said why (not offered) in its view; else the call's own words.
-                val view = browserView.value.toScreen()
-                browserState.value = view as? BrowserSignIn.Failed ?: BrowserSignIn.Failed(failureText(failure, BrowserSignInText.FAILED))
+                // Core's own words for a server that doesn't offer it, read now (CoreStore's copy
+                // may still be an earlier attempt's); else the call's own words.
+                val now = backend.browserSignIn()
+                browserState.value = if (now is BrowserSignInView.Failed && now.reason == BrowserSignInFailure.NotOffered) {
+                    BrowserSignIn.Failed(BrowserSignInText.NOT_OFFERED)
+                } else {
+                    BrowserSignIn.Failed(failureText(failure, BrowserSignInText.FAILED))
+                }
                 return@launch
             }
             // Cancelled, or tapped again, while the page was asked for: nothing to open.
@@ -277,8 +304,16 @@ class AuthStore(
     /** Cancel, while the browser is open: core stops waiting for it. */
     fun cancelBrowserSignIn() {
         opening = 0L
+        note = null
         backend.cancelBrowserSignIn()
-        browserState.value = browserView.value.toScreen()
+        browserState.value = backend.browserSignIn().toScreen()
+    }
+
+    /** The page couldn't be opened in a browser: core stops waiting, and sign-in says so. */
+    fun browserTabFailed() {
+        opening = 0L
+        backend.cancelBrowserSignIn()
+        showNote(BrowserSignIn.Failed(BrowserSignInText.NO_BROWSER))
     }
 
     /**
@@ -291,15 +326,30 @@ class AuthStore(
             // A code no attempt waits for (the app was closed, or the process killed, while the
             // browser was open): say so rather than nothing. One for another attempt that is
             // still waiting, or one core already timed out, leaves what is shown.
-            if (opening == 0L && browserView.value == BrowserSignInView.Idle && isBrowserSignInCode(link)) {
+            if (opening == 0L && backend.browserSignIn() == BrowserSignInView.Idle && isBrowserSignInCode(link)) {
                 browserSignInExpired()
             }
         }
     }
 
-    /** A sign-in code came back with no attempt left to take it (SemaphoreHost, after a restart). */
+    /**
+     * A sign-in code came back with no attempt left to take it (SemaphoreHost, after a restart).
+     * Signed out only: a link that arrives while signed in is for nobody, now or later.
+     */
     fun browserSignInExpired() {
-        browserState.value = BrowserSignIn.Failed(BrowserSignInText.EXPIRED)
+        if (!backend.signedIn()) showNote(BrowserSignIn.Failed(BrowserSignInText.EXPIRED))
+    }
+
+    /** Signed in, signed out, or another server: an earlier note is for nobody now. */
+    fun clearBrowserNote() {
+        if (note == null) return
+        note = null
+        if (opening == 0L) browserState.value = backend.browserSignIn().toScreen()
+    }
+
+    private fun showNote(failed: BrowserSignIn.Failed) {
+        note = failed
+        browserState.value = failed
     }
 
     // ----- register --------------------------------------------------------------------------

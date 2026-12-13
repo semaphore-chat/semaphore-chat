@@ -79,6 +79,7 @@ object BrowserSignInText {
     const val FAILED = "Couldn't sign in through the browser. Try again."
     const val NOT_OFFERED = "This server doesn't offer signing in with the browser."
     const val EXPIRED = "That sign-in expired. Try again."
+    const val NO_BROWSER = "Couldn't open a browser. Try again, or sign in with your password."
 }
 
 /** The signed-out screens' frame: the wordmark, then one island, centred and scrolling. */

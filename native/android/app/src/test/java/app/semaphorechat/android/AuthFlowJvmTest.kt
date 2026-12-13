@@ -252,6 +252,10 @@ class AuthFlowJvmTest {
             model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=c0deC0deC0deC0deC0deC0deC0deC0deC0deC0de_-x&state=gone")
             until("the expired note") { model.auth.browser.value is BrowserSignIn.Failed }
             assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), model.auth.browser.value)
+            // Another server clears it.
+            model.changeServer()
+            assertEquals(BrowserSignIn.Idle, model.auth.browser.value)
+            toSignIn(model, url)
 
             val opened = java.util.concurrent.atomic.AtomicReference<String?>(null)
             model.auth.startBrowserSignIn { opened.set(it) }
@@ -281,6 +285,10 @@ class AuthFlowJvmTest {
             val code = Regex("\"code\":\"([A-Za-z0-9_-]{43})\"").find(answer)!!.groupValues[1]
             model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=$code&state=${param(query, "state")}")
             until("the Lounge after the browser's code") { model.navigator.top is Route.Community }
+            assertEquals(BrowserSignIn.Idle, model.auth.browser.value)
+            // Signed in: a late code is for nobody, and leaves no note for a later sign-out.
+            model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=$code&state=${param(query, "state")}")
+            model.auth.browserSignInExpired()
             assertEquals(BrowserSignIn.Idle, model.auth.browser.value)
         } finally {
             run.close()

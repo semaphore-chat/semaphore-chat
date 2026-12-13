@@ -54,6 +54,18 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="market" />
         </intent>
+        <!-- Sign in with browser (#1170) pins its Custom Tab to the browser that serves them
+             (CustomTabsClient.getPackageName): it lists the browsers and asks which serve Custom
+             Tabs, which Android 11+ answers only for what is declared here. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
         <!-- The attach sheet's Take a photo and Record a video (#1178): shown only when a camera
              app answers. -->
         <intent>

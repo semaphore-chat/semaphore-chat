@@ -367,7 +367,10 @@ class AppModel(
         }
     }
 
-    fun useAnotherServer() = toConnect(lastServer.orEmpty(), notice = null)
+    fun useAnotherServer() {
+        auth.clearBrowserNote()
+        toConnect(lastServer.orEmpty(), notice = null)
+    }
 
     private fun toConnect(url: String, notice: String?) {
         connectState.value = savedConnectState(url, notice)
@@ -517,6 +520,7 @@ class AppModel(
     }
 
     fun changeServer() {
+        auth.clearBrowserNote()
         if (!navigator.pop()) navigator.reset(Route.Connect)
     }
 
@@ -533,6 +537,7 @@ class AppModel(
                 val registeredWith = auth.register.value?.takeIf { it.busy }?.inviteCode?.trim()
                 signInState.value = null
                 auth.clear()
+                auth.clearBrowserNote()
                 startState.value = StartState.Starting
                 // The held invite link is decided before the Lounge shows, so its sheet is there with it.
                 synchronized(linkLock) { pendingInvite.also { pendingInvite = null } }
@@ -582,6 +587,7 @@ class AppModel(
                 }
                 answerState.value = null
                 recents.clear()
+                auth.clearBrowserNote()
                 val url = server
                 server = null
                 store.communityAdd.server = null

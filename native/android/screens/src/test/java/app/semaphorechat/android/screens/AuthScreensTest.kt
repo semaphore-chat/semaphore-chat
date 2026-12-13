@@ -15,6 +15,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -219,6 +221,13 @@ class AuthScreensTest {
         browser = BrowserSignIn.Redeeming
         rule.onNodeWithText(BrowserSignInText.SIGNING_IN).assertExists()
         rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+        // While core redeems the code, nothing else on the form can start.
+        rule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        rule.onAllNodes(hasSetTextAction())[0].assertIsNotEnabled()
+        rule.onAllNodes(hasSetTextAction())[1].assertIsNotEnabled()
+        for (label in listOf(SignInText.SIGN_IN, SignInText.FORGOT, SignInText.REGISTER, SignInText.CHANGE_SERVER)) {
+            rule.onNode(hasText(label) and hasClickAction()).assertIsNotEnabled()
+        }
 
         browser = BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT)
         rule.onNodeWithText(BrowserSignInText.TIMED_OUT).assertExists()
