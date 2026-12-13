@@ -23,7 +23,10 @@ import app.semaphorechat.android.screens.callErrorLine
 import app.semaphorechat.android.screens.shareButtonEnabled
 import app.semaphorechat.android.screens.shareButtonLabel
 import app.semaphorechat.android.screens.shareButtonState
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -94,10 +97,24 @@ class VoiceStoreTest {
 
         override fun diagnostics() = diag
 
-        override fun diagnosticsReport() = "Semaphore voice diagnostics\nStatus: ${diag.status}"
+        override fun diagnosticsReport(): String {
+            reportReads++
+            if (reportFails) throw IllegalStateException("no diagnostics")
+            return "Semaphore voice diagnostics\nStatus: ${diag.status}"
+        }
+
+        /** How many times [diagnosticsReport] was read (and on which of the store's calls). */
+        var reportReads = 0
+
+        /** Set to make [diagnosticsReport] fail, as core does when it has none. */
+        var reportFails = false
+
+        /** When set, [refreshDiagnostics] waits this long, as a slow engine read. */
+        var refreshDelayMs: Long? = null
 
         override suspend fun refreshDiagnostics() {
             refreshes++
+            refreshDelayMs?.let { delay(it) }
         }
 
         override suspend fun join(channelId: String, options: VoiceJoinOptions) {
@@ -1548,6 +1565,26 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun aFailedDmJoinRetriesTheDmEvenAfterAPrejoinSheetOpened() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply {
+            joinFails = "timeout"
+            failureOnJoin = failure(uniffi.semaphore.JoinFailureClass.SERVER_UNREACHABLE, 3)
+        }
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        assertNotNull(voice.joinError.value)
+        core.joinFails = null
+        // The user tapped a channel meanwhile: its pre-join sheet clears the pending DM.
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.retryJoin()
+        runCurrent()
+        assertEquals("Retry is still the DM", listOf("dm-priya", "dm-priya"), core.dmJoins.map { it.first })
+        assertEquals("not the channel the sheet showed", 0, core.joins.size)
+    }
+
+    @Test
     fun theDetailsSheetRefreshesWhileOpenAndStopsWhenClosed() = runTest {
         val core = FakeVoiceCore()
         core.diag = core.diag.copy(
@@ -1575,6 +1612,64 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals("closed: no more refreshes", 4, core.refreshes)
         assertTrue(voice.detailsReport().startsWith("Semaphore voice diagnostics"))
+    }
+
+    @Test
+    fun closingTheDetailsSheetDuringARefreshKeepsItClosed() = runTest {
+        val core = FakeVoiceCore().apply { refreshDelayMs = 4_000 }
+        val voice = voice(core)
+        runCurrent()
+        voice.openDetails()
+        runCurrent()
+        assertNotNull("the sheet is open", voice.details.value)
+        assertEquals(1, core.refreshes)
+        voice.closeDetails()
+        runCurrent()
+        assertNull("closed before the refresh came back", voice.details.value)
+        testScheduler.advanceTimeBy(5_000)
+        runCurrent()
+        assertNull("the cancelled refresh must not reopen it", voice.details.value)
+    }
+
+    @Test
+    fun goingToTheBackgroundClosesTheDetailsSheet() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        runCurrent()
+        voice.openDetails()
+        runCurrent()
+        assertNotNull(voice.details.value)
+        voice.backgrounded()
+        runCurrent()
+        assertNull("no refresh loop behind a background app", voice.details.value)
+        testScheduler.advanceTimeBy(DETAILS_REFRESH_MS * 3)
+        runCurrent()
+        assertEquals("closed: no more refreshes", 1, core.refreshes)
+    }
+
+    @Test
+    fun theCopiedReportIsEmptyWhenCoreHasNone() = runTest {
+        val core = FakeVoiceCore().apply { reportFails = true }
+        val voice = voice(core)
+        runCurrent()
+        assertEquals("", voice.detailsReport())
+        core.reportFails = false
+        assertTrue(voice.detailsReport().startsWith("Semaphore voice diagnostics"))
+    }
+
+    @Test
+    fun theReportIsReadOnTheStoresDispatcher() = runTest {
+        val core = FakeVoiceCore()
+        val voice = voice(core)
+        runCurrent()
+        var report: String? = null
+        // Undispatched: the body runs on this thread, then the read moves to the store's dispatcher.
+        val read = launch(start = CoroutineStart.UNDISPATCHED) { report = voice.detailsReport() }
+        assertEquals("not a synchronous core read on the caller's thread", 0, core.reportReads)
+        runCurrent()
+        read.join()
+        assertEquals(1, core.reportReads)
+        assertTrue(report!!.startsWith("Semaphore voice diagnostics"))
     }
 
     @Test

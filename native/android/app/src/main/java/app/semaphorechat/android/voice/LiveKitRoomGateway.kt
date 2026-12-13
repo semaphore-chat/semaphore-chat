@@ -51,11 +51,14 @@ import kotlin.concurrent.read
 import kotlin.concurrent.write
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -358,9 +361,7 @@ class LiveKitRoomGateway(
             room.getPublisherRTCStats { report -> publisher.complete(statsOf(report)) }
             room.getSubscriberRTCStats { report -> subscriber.complete(statsOf(report)) }
         } ?: return null
-        return withTimeoutOrNull(STATS_TIMEOUT_MS) {
-            RoomGateway.Stats(publisher = publisher.await(), subscriber = subscriber.await())
-        }
+        return bothSidesStats(publisher, subscriber, STATS_TIMEOUT_MS)
     }
 
     private fun statsOf(report: RTCStatsReport): List<RtcStat> =
@@ -647,6 +648,20 @@ private const val TAG = "LiveKitRoomGateway"
 
 /** How long the call details sheet waits for a peer connection's stats. */
 private const val STATS_TIMEOUT_MS = 2_000L
+
+/**
+ * Both peer connections' stats, each given [timeoutMs] on its own: a side that never answers is
+ * an empty list, not the whole read. Both waits start together, so the read takes one timeout.
+ */
+internal suspend fun bothSidesStats(
+    publisher: Deferred<List<RtcStat>>,
+    subscriber: Deferred<List<RtcStat>>,
+    timeoutMs: Long,
+): RoomGateway.Stats = coroutineScope {
+    val publisherSide = async { withTimeoutOrNull(timeoutMs) { publisher.await() } ?: emptyList() }
+    val subscriberSide = async { withTimeoutOrNull(timeoutMs) { subscriber.await() } ?: emptyList() }
+    RoomGateway.Stats(publisher = publisherSide.await(), subscriber = subscriberSide.await())
+}
 
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
     LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT

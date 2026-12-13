@@ -48,6 +48,18 @@ class CallDetailsTest {
     }
 
     @Test
+    fun theServerRowShowsAHostNameButNeverAnAddress() {
+        assertEquals("livekit.example.org", serverHostShown("livekit.example.org"))
+        assertEquals("<addr>", serverHostShown("172.20.0.5"))
+        assertEquals("<addr>", serverHostShown("172.20.0.5:7880"))
+        assertEquals("<addr>", serverHostShown("2001:db8::1"))
+        assertEquals("<addr>", serverHostShown("[2001:db8::1]"))
+        assertEquals("<addr>", serverHostShown("[2001:db8::1]:443"))
+        assertNull(serverHostShown(null))
+        assertEquals("", serverHostShown(""))
+    }
+
+    @Test
     fun theAlertSpeaksForTheClassAndRetriesOnlyWhereItCanHelp() {
         val media = JoinFailureNotice(JoinFailureKind.MediaUnreachable, "dial 10.0.0.7 refused")
         assertEquals("Can't connect to voice", media.title)

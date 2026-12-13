@@ -338,6 +338,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val callRoom by voice.room.collectOnMain()
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
+    val ui = rememberCoroutineScope()
     // The update check and install, process-wide: a rotation during a download keeps it.
     val updates = remember(context) { UpdateHost.get(context) }
     val updateState by updates.state.collectOnMain()
@@ -467,6 +468,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     var audioOpen by remember { mutableStateOf(false) }
     var callMenuOpen by remember { mutableStateOf(false) }
+    // The call ended while its options were open: the next call starts with them closed.
+    LaunchedEffect(call == null) {
+        if (call == null) callMenuOpen = false
+    }
     // The inbox's New message picker and a conversation's sheets: they belong to the screen they
     // opened on, so another one starts them closed.
     val sheetRoute = stack.last()
@@ -924,7 +929,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     CallDetailsSheet(
         open = details != null,
         model = details,
-        onCopy = { copyToClipboard(context, "call report", voice.detailsReport(), CallDetailsText.COPIED) },
+        onCopy = {
+            ui.launch {
+                val report = voice.detailsReport()
+                if (report.isNotEmpty()) copyToClipboard(context, "call report", report, CallDetailsText.COPIED)
+            }
+        },
         onClose = voice::closeDetails,
     )
     MicSettingsSheet(

@@ -136,12 +136,71 @@ data class CallDetailsEvent(val atMs: Long, val message: String)
 data class CallDetailsModel(
     val call: VoiceCallModel? = null,
     val status: CallStatus = CallStatus.Disconnected,
-    /** The LiveKit server's host name, never its token or address path. */
+    /** The LiveKit server's host name; an IP literal reads `<addr>` ([serverHostShown]). */
     val serverHost: String? = null,
     val media: CallMediaDetails? = null,
     val lastFailure: FailedJoinDetails? = null,
     val events: List<CallDetailsEvent> = emptyList(),
 )
+
+/**
+ * The Server row's value: the host name as it is, or `<addr>` for an IP literal (IPv4, or IPv6
+ * with or without the brackets a port needs). A pure text check: nothing is resolved, no DNS.
+ */
+fun serverHostShown(host: String?): String? {
+    val text = host?.trim().orEmpty()
+    if (text.isEmpty()) return host
+    return if (isIpLiteral(text)) "<addr>" else host
+}
+
+private val IPV4 = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
+private val IPV6_GROUP = Regex("""[0-9A-Fa-f]{1,4}""")
+private val PORT_SUFFIX = Regex(""":\d{1,5}""")
+
+private fun isIpv4(text: String): Boolean =
+    IPV4.matches(text) && text.split('.').all { it.toInt() in 0..255 }
+
+private fun isIpv6(text: String): Boolean {
+    // A zone id (`fe80::1%wlan0`) names the interface, not another address.
+    val address = text.substringBefore('%')
+    if (address.isEmpty()) return false
+    val split = address.indexOf("::")
+    if (split >= 0 && address.indexOf("::", split + 1) >= 0) return false
+    val head = if (split >= 0) address.substring(0, split) else address
+    val tail = if (split >= 0) address.substring(split + 2) else ""
+    fun groups(part: String): List<String> = if (part.isEmpty()) emptyList() else part.split(':')
+    val all = groups(head) + groups(tail)
+    if (all.isEmpty()) return split >= 0
+    // An IPv4 tail (`::ffff:192.0.2.1`) is two 16-bit groups.
+    val normalized = all.mapIndexed { index, group ->
+        if (index == all.lastIndex && group.contains('.')) {
+            if (!isIpv4(group)) return false
+            null
+        } else {
+            group
+        }
+    }
+    if (normalized.any { it != null && !IPV6_GROUP.matches(it) }) return false
+    val count = normalized.count { it == null } * 2 + normalized.count { it != null }
+    return if (split >= 0) count <= 7 else count == 8
+}
+
+private fun isIpLiteral(text: String): Boolean {
+    if (text.startsWith("[")) {
+        val end = text.indexOf(']')
+        if (end <= 1) return false
+        val after = text.substring(end + 1)
+        if (after.isNotEmpty() && !PORT_SUFFIX.matches(after)) return false
+        return isIpv6(text.substring(1, end))
+    }
+    if (isIpv4(text) || isIpv6(text)) return true
+    val colon = text.lastIndexOf(':')
+    if (colon <= 0) return false
+    val port = text.substring(colon + 1)
+    if (port.isEmpty() || port.length > 5 || !port.all(Char::isDigit)) return false
+    val address = text.substring(0, colon)
+    return isIpv4(address) || isIpv6(address)
+}
 
 /** The sheet's words and test tags. */
 object CallDetailsText {

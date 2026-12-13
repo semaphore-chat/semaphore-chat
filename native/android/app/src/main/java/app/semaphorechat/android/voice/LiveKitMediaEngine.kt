@@ -201,6 +201,7 @@ class LiveKitMediaEngine(
      */
     override suspend fun diagnostics(): MediaDiagnostics? = onEngine {
         if (call == null || link != Link.Connected) return@onEngine null
+        val measured = call
         val stats = try {
             gateway.stats()
         } catch (cancelled: CancellationException) {
@@ -209,6 +210,8 @@ class LiveKitMediaEngine(
             log.error("the call's stats could not be read", failed)
             null
         } ?: return@onEngine null
+        // The call ended and another started while the stats were awaited: not this call's.
+        if (call != measured || link != Link.Connected) return@onEngine null
         val (summary, totals) = StatsSummary.summarize(stats.publisher, stats.subscriber, statsTotals, clock())
         statsTotals = totals
         summary

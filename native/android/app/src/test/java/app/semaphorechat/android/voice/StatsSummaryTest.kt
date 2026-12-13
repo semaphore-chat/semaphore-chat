@@ -3,7 +3,9 @@
 package app.semaphorechat.android.voice
 
 import java.math.BigInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -174,5 +176,34 @@ class StatsSummaryTest {
         assertNull("the call is over", engine.diagnostics())
         engine.connect("wss://livekit.example", "token", 2u)
         assertNull("a new call starts its bitrates again", engine.diagnostics()!!.bitrateInKbps)
+    }
+
+    @Test
+    fun aStatsReadAcrossADisconnectIsDiscarded() = runTest {
+        val gateway = FakeRoomGateway()
+        var now = 1_000L
+        val engine = LiveKitMediaEngine(gateway, FakeCore(), backgroundScope, { _, _ -> }) { now }
+        runCurrent()
+        gateway.nextStats = RoomGateway.Stats(connection("host", "relay", bytesIn = 1_000), emptyList())
+        engine.connect("wss://livekit.example", "token", 1u)
+        assertNull(engine.diagnostics()!!.bitrateInKbps)
+
+        // The old call's read is in the gateway when the call ends and another starts.
+        now = 2_000
+        gateway.nextStats = RoomGateway.Stats(connection("host", "relay", bytesIn = 3_000), emptyList())
+        val gate = CompletableDeferred<Unit>()
+        gateway.statsGate = gate
+        val oldRead = async { engine.diagnostics() }
+        runCurrent()
+        engine.disconnect()
+        engine.connect("wss://livekit.example", "token", 2u)
+        now = 3_000
+        gateway.statsGate = null
+        gate.complete(Unit)
+        assertNull("the ended call's stats are not the new call's", oldRead.await())
+
+        now = 4_000
+        gateway.nextStats = RoomGateway.Stats(connection("host", "relay", bytesIn = 6_000), emptyList())
+        assertNull("the new call's totals were not overwritten", engine.diagnostics()!!.bitrateInKbps)
     }
 }

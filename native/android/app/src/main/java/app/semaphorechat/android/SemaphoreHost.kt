@@ -220,6 +220,8 @@ object SemaphoreHost {
         val core = started.host.core()
         // A ring moves from the app to the call notification.
         started.incoming.setForeground(false)
+        // The call details sheet is live numbers: no refresh loop while nothing shows it.
+        started.voice?.backgrounded()
         // No conversation is on screen now, so its messages notify again.
         core.setFocused(false)
         // While ConnectionService runs or a call does, the socket stays open and core's

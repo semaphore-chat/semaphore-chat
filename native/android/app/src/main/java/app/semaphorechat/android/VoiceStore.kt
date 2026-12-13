@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -73,6 +74,8 @@ import app.semaphorechat.android.screens.CallMediaDetails
 import app.semaphorechat.android.screens.FailedJoinDetails
 import app.semaphorechat.android.screens.JoinFailureKind
 import app.semaphorechat.android.screens.JoinFailureNotice
+import app.semaphorechat.android.screens.serverHostShown
+import kotlinx.coroutines.CancellationException
 
 /**
  * The voice commands the store makes: core in the app, a fake in `VoiceStoreTest`. A tiny surface,
@@ -568,7 +571,7 @@ fun joinFailureNotice(failure: Throwable, before: JoinFailure?, after: JoinFailu
 fun callDetailsModel(view: VoiceDiagnosticsView, call: VoiceCallModel?): CallDetailsModel = CallDetailsModel(
     call = call,
     status = callStatus(view.status),
-    serverHost = view.serverHost,
+    serverHost = serverHostShown(view.serverHost),
     media = view.media?.let { media ->
         CallMediaDetails(
             candidateTypes = media.candidateTypes,
@@ -610,7 +613,7 @@ class VoiceStore(
     private val platform: CallPlatform = CallPlatform.None,
     private val outputs: VoiceOutputs = VoiceOutputs.None,
     private val voiceHost: VoiceHost = VoiceHost(scope) { },
-    dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     /** The device gives the app the CAMERA permission (the camera button asks when it does not). */
     private val cameraAllowed: () -> Boolean = { true },
     /** A video track's frames by its sid; null when the track is not subscribed yet. */
@@ -959,13 +962,12 @@ class VoiceStore(
         val before = lastFailure()
         val result = runCatching { joinRoom(room, options) }
         joining = false
-        val attempted = dmJoin
         dmJoin = null
         val failure = result.exceptionOrNull()
         if (failure != null) {
             callRoomName = previous.first
             lastMicAllowed = previous.second
-            retryTarget = RetryTarget.Join(attempted, muted, micAllowed)
+            retryTarget = RetryTarget.Join(dm, muted, micAllowed)
             joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
             prejoinState.value = prejoinState.value?.copy(joiningMuted = null)
             roomState.value = currentRoom
@@ -1240,7 +1242,15 @@ class VoiceStore(
             if (detailsLoop?.isActive == true) return@launch
             detailsLoop = work.launch {
                 while (true) {
-                    runCatching { core.refreshDiagnostics() }
+                    try {
+                        core.refreshDiagnostics()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A failed refresh keeps the last numbers; the loop tries again.
+                    }
+                    // The sheet was closed while the refresh was in flight: it stays closed.
+                    if (!isActive || detailsLoop !== coroutineContext[Job]) return@launch
                     publishDetails()
                     delay(DETAILS_REFRESH_MS)
                 }
@@ -1249,15 +1259,33 @@ class VoiceStore(
     }
 
     fun closeDetails() {
-        work.launch {
-            detailsLoop?.cancel()
-            detailsLoop = null
-            detailsState.value = null
-        }
+        work.launch { closeDetailsNow() }
     }
 
-    /** Core's report for Copy report (core leaves out tokens, URLs, addresses and room ids). */
-    fun detailsReport(): String = runCatching { core.diagnosticsReport() }.getOrDefault("")
+    /** The app went to the background: the open sheet stops asking for numbers. */
+    fun backgrounded() {
+        work.launch { closeDetailsNow() }
+    }
+
+    private fun closeDetailsNow() {
+        detailsLoop?.cancel()
+        detailsLoop = null
+        detailsState.value = null
+    }
+
+    /**
+     * Core's report for Copy report (core leaves out tokens, URLs, addresses and room ids), read
+     * on the store's dispatcher; empty when core could not give one.
+     */
+    suspend fun detailsReport(): String = withContext(dispatcher) {
+        try {
+            core.diagnosticsReport()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ""
+        }
+    }
 
     private fun publishDetails() {
         val view = runCatching { core.diagnostics() }.getOrNull() ?: return
