@@ -547,6 +547,36 @@ describe('Socket event contract (e2e)', () => {
     );
   });
 
+  it("block and unblock: told to the blocker's own sessions only", async () => {
+    await http()
+      .post(`/api/users/block/${account.target.id}`)
+      .set('Authorization', auth('owner'))
+      .expect(201);
+    const blocked = await seen<{ blockedUserId: string; blocked: boolean }>(
+      ServerEvents.USER_BLOCKS_CHANGED,
+      (p) => p.blockedUserId === account.target.id && p.blocked === true,
+    );
+    expect(blocked).toEqual({
+      blockedUserId: account.target.id,
+      blocked: true,
+    });
+
+    await http()
+      .delete(`/api/users/block/${account.target.id}`)
+      .set('Authorization', auth('owner'))
+      .expect(200);
+    await seen(
+      ServerEvents.USER_BLOCKS_CHANGED,
+      (p) => p.blockedUserId === account.target.id && p.blocked === false,
+    );
+
+    const blocksChanged: string = ServerEvents.USER_BLOCKS_CHANGED;
+    const heardBy = events
+      .filter((e) => e.event === blocksChanged)
+      .map((e) => e.who);
+    expect(new Set(heardBy)).toEqual(new Set(['owner']));
+  });
+
   it('DM groups: created, a member added, that member leaving', async () => {
     const created = await http()
       .post('/api/direct-messages')
