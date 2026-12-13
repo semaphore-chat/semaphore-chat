@@ -484,7 +484,7 @@ class DeviceCommunitySettingsTest {
         val emoji = session.model.store.customEmoji(communityId)
         emoji.pick(PickedFile("Device Blob.png", png.size.toLong(), "image/png") { png })
         // The shortcode comes from the file's name; Upload sends it and the list draws it.
-        waitFor(hasTestTag(CommunityAssetsTags.EMOJI_NAME) and hasText("device_blob"))
+        waitFor(hasSetTextAction() and hasText("device_blob"))
         tap(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
         gone(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
         waitFor(hasText(":device_blob:"))
@@ -507,7 +507,7 @@ class DeviceCommunitySettingsTest {
         waitFor(hasTestTag(CommunityAssetsTags.SOUND_ADD))
         val clip = wav(3)
         session.model.store.soundboardAdmin(communityId).pick(PickedFile("device horn.wav", clip.size.toLong(), "audio/x-wav") { clip })
-        waitFor(hasTestTag(CommunityAssetsTags.SOUND_NAME) and hasText("device horn"))
+        waitFor(hasSetTextAction() and hasText("device horn"))
         tap(hasContentDescription(SoundText.play("device horn.wav")))
         tap(hasContentDescription(SoundText.stop("device horn.wav")))
         waitFor(hasContentDescription(SoundText.play("device horn.wav")))
