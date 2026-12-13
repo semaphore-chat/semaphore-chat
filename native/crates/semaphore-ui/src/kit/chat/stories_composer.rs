@@ -197,23 +197,6 @@ fn states_body(window: &mut Window, cx: &mut App) -> AnyElement {
             full("notice-read", "", window, cx)
                 .notice(ComposerNotice::new("This channel is read only").icon(LoungeIcon::Eye)),
         ),
-        (
-            "Notice with an action: a blocked DM, Unblock at the end",
-            full("notice-action", "", window, cx).notice(
-                ComposerNotice::new("You can't send messages to a user you blocked.")
-                    .icon(LoungeIcon::Lock)
-                    .action("Unblock", |_, _| {}),
-            ),
-        ),
-        (
-            "Notice with an action, busy: Unblock on its way",
-            full("notice-action-busy", "", window, cx).notice(
-                ComposerNotice::new("You can't send messages to a user you blocked.")
-                    .icon(LoungeIcon::Lock)
-                    .action("Unblock", |_, _| {})
-                    .busy(true),
-            ),
-        ),
     ];
     div()
         .flex()
@@ -229,7 +212,7 @@ fn states_body(window: &mut Window, cx: &mut App) -> AnyElement {
                         vec![column(
                             [
                                 "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10",
-                                "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19",
+                                "c11", "c12", "c13", "c14", "c15", "c16", "c17",
                             ][index],
                             vec![composer.into_any_element()],
                         )],
@@ -391,6 +374,46 @@ fn counter_body(window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+/// A notice with an action (a blocked DM's Unblock): ready, busy, and at phone width.
+fn notice_action_body(window: &mut Window, cx: &mut App) -> AnyElement {
+    let notice = |busy: bool| {
+        ComposerNotice::new("You can't send messages to a user you blocked.")
+            .icon(LoungeIcon::Lock)
+            .action("Unblock", |_, _| {})
+            .busy(busy)
+    };
+    let ready = full("notice-action", "", window, cx).notice(notice(false));
+    let busy = full("notice-action-busy", "", window, cx).notice(notice(true));
+    let phone = full("notice-action-phone", "", window, cx)
+        .cap(ComposerCap::Phone)
+        .notice(notice(false));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .child(labelled(
+            "Notice with an action: a blocked DM, Unblock at the end",
+            vec![column("a0", vec![ready.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "Busy: Unblock on its way, a spinner in the same width",
+            vec![column("a1", vec![busy.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "Phone width: the words wrap, the button keeps its size",
+            vec![
+                div()
+                    .w(px(360.))
+                    .child(column("a2", vec![phone.into_any_element()]))
+                    .into_any_element(),
+            ],
+            cx,
+        ))
+        .into_any_element()
+}
+
 /// Queued in the composer's tray: not pressable, a thumbnail for a picture, Remove, a long name.
 fn queued_body(_: &mut Window, _: &mut App) -> AnyElement {
     div()
@@ -436,6 +459,12 @@ pub fn stories() -> Vec<Story> {
             "kit-composer-mention-list-loading",
             Dark,
             mentions_loading_body
+        ),
+        story!("kit-composer-notice-action", Dark, notice_action_body),
+        story!(
+            "kit-composer-notice-action-light",
+            Light,
+            notice_action_body
         ),
         story!("kit-composer-counter", Dark, counter_body),
         story!("kit-composer-counter-light", Light, counter_body),
