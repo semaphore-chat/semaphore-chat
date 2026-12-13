@@ -382,7 +382,42 @@ data class VoiceSettingsModel(
     val level: Float? = null,
     /** Whether the mic's gate is sending now (its own state: hysteresis and hangover included). */
     val sending: Boolean = false,
+    /** The call sounds this phone plays (#1183). */
+    val callSounds: CallSoundsModel = CallSoundsModel(),
 )
+
+/**
+ * A row of the call sounds, desktop's `CueRow` without its incoming-call row (on a phone the ring
+ * is the phone's own ringtone, which follows the ringer mode) and without disconnected (a phone
+ * plays nothing once a call is over). [key] is the stored name.
+ */
+enum class CallSoundRow(val key: String, val label: String) {
+    JoinLeave("join-leave", "Someone joins or leaves"),
+    // Stored as desktop's row; a phone plays no sound once a call is over, so only joining's here.
+    Connected("connection", "You join a call"),
+    MicMuted("mic-muted", "Mic muted"),
+    MicUnmuted("mic-unmuted", "Mic unmuted"),
+    ShareStarted("share-started", "Screen share started"),
+    ShareStopped("share-stopped", "Screen share stopped"),
+    ShareFailed("share-failed", "Screen share failed"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): CallSoundRow? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * The call sounds on this phone: one switch for all of them ([enabled]) and the rows switched off
+ * ([off]). All on by default, as on desktop.
+ */
+data class CallSoundsModel(
+    val enabled: Boolean = true,
+    val off: Set<CallSoundRow> = emptySet(),
+) {
+    /** Whether a row's sound plays: the switch is on and the row is. */
+    fun plays(row: CallSoundRow): Boolean = enabled && row !in off
+}
 
 class VoiceSettingsActions(
     val onNoiseSuppression: (Boolean) -> Unit = {},
@@ -393,6 +428,8 @@ class VoiceSettingsActions(
     val onOutputVolume: (Int) -> Unit = {},
     val onMicQuality: (MicQualityChoice) -> Unit = {},
     val onDataSaver: (Boolean) -> Unit = {},
+    val onCallSounds: (Boolean) -> Unit = {},
+    val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },
 )
 
 /** The voice section's texts, shared with the tests. */
@@ -419,6 +456,9 @@ object VoiceSettingsText {
     const val DATA_SAVER_DESCRIPTION = "Mobile data and hotspots: your camera sends at 360p."
     const val SENDING = "Sending"
     const val GATED = "Too quiet to send"
+    const val CALL_SOUNDS = "Call sounds"
+    const val PLAY_CALL_SOUNDS = "Play call sounds"
+    const val CALL_SOUNDS_DESCRIPTION = "Short sounds in the call's audio, at the call's volume."
 
     fun level(level: Int) = "Mic level $level"
 

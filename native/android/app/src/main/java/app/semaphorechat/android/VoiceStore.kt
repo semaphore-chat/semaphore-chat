@@ -61,6 +61,8 @@ import uniffi.semaphore.VoiceJoinOptions
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
+import uniffi.semaphore.ConnectionQuality
+import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
 
 /**
@@ -374,6 +376,15 @@ fun voiceJoinDecision(mode: JoinMode, permissions: VoicePermissionState, muted: 
 fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean =
     call != null && route !is Route.Voice && route !is Route.DmCall
 
+/** Core's connection quality, as the tiles and the header draw it. */
+fun callQuality(quality: ConnectionQuality): CallQuality = when (quality) {
+    ConnectionQuality.EXCELLENT -> CallQuality.Excellent
+    ConnectionQuality.GOOD -> CallQuality.Good
+    ConnectionQuality.POOR -> CallQuality.Poor
+    ConnectionQuality.LOST -> CallQuality.Lost
+    ConnectionQuality.UNKNOWN -> CallQuality.Unknown
+}
+
 fun callStatus(status: VoiceStatus): CallStatus = when (status) {
     VoiceStatus.DISCONNECTED -> CallStatus.Disconnected
     VoiceStatus.CONNECTING -> CallStatus.Connecting
@@ -426,6 +437,7 @@ fun voiceCallModel(
                 volumePercent = participant.volumePercent.toInt(),
                 streamVolumePercent = participant.screenShareVolumePercent.toInt(),
                 shareAudio = participant.screenShare != null && participant.screenShareAudio,
+                quality = callQuality(participant.quality),
             )
         }
         .sortedBy { if (it.self) 0 else 1 }

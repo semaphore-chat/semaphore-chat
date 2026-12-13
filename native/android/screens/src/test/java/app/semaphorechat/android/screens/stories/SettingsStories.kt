@@ -8,6 +8,11 @@ import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.CallSoundRow
+import app.semaphorechat.android.screens.CallSoundsSettings
+import app.semaphorechat.android.screens.SettingsFrame
+import app.semaphorechat.android.screens.SettingsSection
+import app.semaphorechat.android.screens.CallSoundsModel
 import app.semaphorechat.android.screens.AppearanceActions
 import app.semaphorechat.android.screens.PrivacyActions
 import app.semaphorechat.android.screens.PrivacyModel
@@ -78,6 +83,10 @@ private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, Appeara
 
 @Composable
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
+
+@Composable
+private fun CallSounds(model: CallSoundsModel) =
+    SettingsFrame(SettingsSection.Voice.title, none) { CallSoundsSettings(model, VoiceSettingsActions()) }
 
 private fun item(id: String, name: String, current: Boolean = false, ip: String? = "203.0.113.${id.length}") =
     SessionItem(id, name, "Active 5 minutes ago" + (ip?.let { " · $it" } ?: ""), current)
@@ -175,6 +184,12 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
     Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },
     Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true)) },
+    // The section's last group, by itself: below the fold of the whole section.
+    Story("settings-voice-call-sounds") { CallSounds(CallSoundsModel()) },
+    Story("settings-voice-call-sounds-some-off") {
+        CallSounds(CallSoundsModel(off = setOf(CallSoundRow.JoinLeave, CallSoundRow.ShareFailed)))
+    },
+    Story("settings-voice-call-sounds-off") { CallSounds(CallSoundsModel(enabled = false)) },
     Story("settings-voice-changed") {
         Voice(
             VoiceSettingsModel(

@@ -8,7 +8,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -55,6 +60,7 @@ class MessageActionsSheetTest {
         val copied = mutableListOf<String>()
         val linked = mutableListOf<String?>()
         val deleted = mutableListOf<String>()
+        val removed = mutableListOf<Pair<String, String?>>()
         val pinned = mutableListOf<String>()
         val people = mutableListOf<Pair<String, String?>>()
         val threads = mutableListOf<String?>()
@@ -74,6 +80,7 @@ class MessageActionsSheetTest {
                             onCopy = { calls.copied += it },
                             onCopyLink = { calls.linked += it.id },
                             onDelete = { calls.deleted += it },
+                            onRemove = { id, reason -> calls.removed += id to reason },
                             onPin = { calls.pinned += it },
                             onShowPeople = { id, first -> calls.people += id to first },
                             onOpenThread = { calls.threads += it.id },
@@ -163,6 +170,42 @@ class MessageActionsSheetTest {
         rule.onNodeWithText(MessageActionText.CONFIRM_DELETE).performClick()
         assertEquals(listOf("m2"), calls.deleted)
         rule.onNodeWithText(MessageActionText.CONFIRM_TITLE).assertDoesNotExist()
+    }
+
+    @Test
+    fun aModeratorsRemovalAsksForAReasonAndSendsItTrimmed() {
+        val calls = Calls()
+        show(ready(message(1, "theirs", mine = false), rights = MessageRights(removeAny = true)), calls)
+        rule.onNodeWithText("theirs").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.DELETE).performClick()
+        rule.onNodeWithText(MessageActionText.REMOVAL_LINE).assertExists()
+        rule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(ModerationText.REASON_TAG)), useUnmergedTree = true)
+            .performTextInput("  spam links  ")
+        ShadowSystemClock.advanceBy(Duration.ofMillis(300))
+        rule.onNodeWithText(MessageActionText.CONFIRM_DELETE).performClick()
+        assertEquals(listOf<Pair<String, String?>>("m1" to "spam links"), calls.removed)
+        assertTrue("a removal is not the author's delete", calls.deleted.isEmpty())
+    }
+
+    @Test
+    fun aRemovalWithNoReasonSendsNone() {
+        val calls = Calls()
+        show(ready(message(1, "theirs", mine = false), rights = MessageRights(removeAny = true)), calls)
+        rule.onNodeWithText("theirs").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.DELETE).performClick()
+        rule.onNodeWithText(MessageActionText.REMOVAL_LINE).assertExists()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(300))
+        rule.onNodeWithText(MessageActionText.CONFIRM_DELETE).performClick()
+        assertEquals(listOf<Pair<String, String?>>("m1" to null), calls.removed)
+    }
+
+    @Test
+    fun theReadersOwnDeleteAsksNoReason() {
+        show(ready(message(2, "mine", mine = true), rights = MessageRights(removeAny = true)), Calls())
+        rule.onNodeWithText("mine").performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.DELETE).performClick()
+        rule.onNodeWithText(MessageActionText.REMOVAL_LINE).assertDoesNotExist()
+        rule.onNodeWithTag(ModerationText.REASON_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

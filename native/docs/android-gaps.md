@@ -77,7 +77,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Messaging | GIF embeds | done | `kit/kit/chat/RemotePictures.kt:210` | |
 | Messaging | GIF picker (the emoji panel's GIFs tab) | done | `kit/kit/chat/GifPicker.kt`, `app/GifStore.kt` | #1060 |
 | Messaging | Edit message | done | `app/Composer.kt:740` | |
-| Messaging | Delete message | done (no moderator reason: see moderation) | `app/ConversationStore.kt:695` | #1190 |
+| Messaging | Delete message | done (a moderator's removal asks for a reason, #1190) | `app/ConversationStore.kt` | |
 | Messaging | Actions sheet: quick reactions, reply, thread, edit, copy, delete, pin | done | `screens/MessageActionSheets.kt:57` | |
 | Messaging | Copy message link; this server's links open in the app | done: Copy message link (a thread's messages link to the thread, at its first message, the web's form) and a channel's Copy link; this server's channel, DM and message links open in the app at the message (same scheme, host and port); other links open in a Custom Tab | `app/LinkOpener.kt`, `app/AppModel.kt` (`openAppLink`), `screens/MessageActionSheets.kt`, `screens/ChannelMenu.kt`, core `deep_links.rs` | #1177 |
 | Messaging | Pin / unpin | done | `app/ConversationStore.kt:697` | |
@@ -125,7 +125,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
-| Voice | Connection quality indicator | missing (core's `ParticipantView.quality` not shown) | `native/crates/semaphore-ffi/src/lib.rs:418` | #1183 |
+| Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
 | Voice | Audio output choice (speaker, earpiece, Bluetooth) | done | `kit/kit/voice/AudioOutputSheet.kt:29` | |
 | Voice | Mic test and level meter | done | `screens/SettingsScreens.kt:526` | |
 | Voice | Voice processing, mic quality, voice-activity threshold | done | `app/voice/MicProcessor.kt:28`, `screens/SettingsScreens.kt:443` | |
@@ -136,7 +136,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | DM calls, incoming call ring and screen | done | `app/VoiceStore.kt:107`, `app/IncomingCallActivity.kt:31` | |
 | Voice | DM calls through Telecom (Bluetooth, car) | missing | `app/IncomingCallNotification.kt` | #1008 |
 | Voice | Soundboard playback | missing (FFI `soundboard`, `play_sound` unused) | `screens/VoiceScreens.kt:185` | #1182 |
-| Voice | Join/leave and mute cues | missing: no sounds at all in a call | — | #1183 |
+| Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
 | Voice | Camera publish | done | `app/CallService.kt:73` | |
 | Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
 | Voice | Share audio as its own track | missing | — | #995 |
@@ -198,9 +198,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Mention groups | missing | — | #1189 |
 | Community admin | Custom emoji management | missing | — | #1189 |
 | Community admin | Soundboard management | missing | — | #1189 |
-| Moderation | Kick, ban, timeout from a member | missing | — | #1190 |
+| Moderation | Kick, ban, timeout from a member | done: a Moderation group on the member's profile and a long press on their row in the members sheet; Kick, Timeout (presets) or Remove timeout, Ban (permanent or a preset length), each with an optional reason; an action their rank stops shows disabled with why | `screens/ModerationSheets.kt`, `app/ModerationStore.kt`, `app/ModerationHosts.kt` | #1190 |
 | Moderation | Ban list, timeout list, moderation log | missing | — | #1190 |
-| Moderation | Reason when removing someone else's message | missing | `screens/MessageActionSheets.kt:185` | #1190 |
+| Moderation | Reason when removing someone else's message | done: the delete question asks for one when it is a moderator's removal | `screens/MessageActionSheets.kt` | #1190 |
 | Moderation | Permission-gated actions | partial: messages only (`MessageRights`) | `screens/MessageActions.kt:40` | #1186–#1190 |
 
 ### Instance admin
@@ -239,7 +239,7 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Communities and channels | 9 | 1 | 1 | 2 | 0 |
 | Messaging | 20 | 2 | 12 | 2 | 1 |
 | DMs, groups, friends | 7 | 0 | 0 | 0 | 0 |
-| Voice, video, replay | 17 | 0 | 10 | 0 | 1 |
+| Voice, video, replay | 19 | 0 | 8 | 0 | 1 |
 | Presence | 1 | 0 | 1 | 1 | 0 |
 | Notifications | 6 | 1 | 3 | 0 | 1 |
 | Profile and settings | 4 | 0 | 1 | 0 | 2 |

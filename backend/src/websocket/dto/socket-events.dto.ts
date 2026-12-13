@@ -421,6 +421,15 @@ export class RoleUnassignedPayloadDto {
   roleId: string;
 }
 
+/**
+ * USER_BLOCKS_CHANGED: the receiver blocked (`blocked: true`) or unblocked someone. Sent to the
+ * blocker's own sessions only, never to the user blocked.
+ */
+export class UserBlocksChangedPayloadDto {
+  blockedUserId: string;
+  blocked: boolean;
+}
+
 /** INSTANCE_ROLES_UPDATED: the user and the instance role that changed. */
 export class InstanceRolesUpdatedPayloadDto {
   userId: string;

@@ -58,6 +58,7 @@ import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.ParticipantGrid
+import app.semaphorechat.android.kit.voice.QualityBars
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.icon
@@ -152,6 +153,10 @@ fun VoiceCallScreen(
 private fun CallHeader(model: VoiceCallModel, onOutput: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { CallTitle(model) }
+        // Your connection, always shown in a call (desktop's bar has it too).
+        if (model.status == CallStatus.Connected || model.status == CallStatus.Reconnecting) {
+            QualityBars(model.selfQuality(), Modifier.padding(horizontal = Tokens.Space.Sm))
+        }
         IconButton(
             icon = (model.output ?: AudioOutputKind.Speaker).icon(),
             label = "Audio output",

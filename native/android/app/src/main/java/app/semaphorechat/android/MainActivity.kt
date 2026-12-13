@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.screens.selfQuality
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
@@ -847,6 +848,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     busy = current.status.busy(),
                     onOpen = model::openCurrentCall,
+                    quality = current.selfQuality(),
                 )
             }
             // A newer release from the signed feed: a non-blocking row, on every screen but the
@@ -949,9 +951,15 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     if (pinsChannel != null && membersCommunity != null && profileShown == null) {
         PinsHost(model, membersCommunity, pinsChannel, rememberChatFormat(context)) { pinsFor = null }
     }
-    if (membersOpen && membersCommunity != null && profileShown == null) {
+    // A member's long-press actions (#1190) stand in for the members sheet, which shows again after.
+    val memberMenu by model.store.moderation.menu.collectOnMain()
+    val menuOver = memberMenu?.key?.communityId?.takeIf { membersOpen && it == membersCommunity && profileShown == null }
+    // The members sheet closed (or another screen's started closed): its member's sheet goes too.
+    LaunchedEffect(membersOpen) { if (!membersOpen) model.store.moderation.closeMenu() }
+    if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null) {
         MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }
     }
+    if (menuOver != null) MemberActionsHost(model, menuOver, rememberChatFormat(context), onProfile = openProfile)
     if (profileShown != null) {
         val profileCommunity = membersCommunity ?: (sheetRoute as? Route.Thread)?.communityId
         val profileDm = (sheetRoute as? Route.Dm)?.id ?: (sheetRoute as? Route.Thread)?.dmId
@@ -969,6 +977,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             // In the 1:1 itself (not a thread of it), Message has nowhere to go but back to it.
             inTheirDm = theirDm != null && sheetRoute is Route.Dm,
         )
+    }
+    // Kick, timeout and ban, over the profile or the long-press sheet that asked. A member
+    // kicked or banned has no profile here any more: it closes.
+    ModerationDialogHost(model)
+    LaunchedEffect(model, sheetRoute) {
+        model.store.moderation.removed.collect { key -> if (profileUser == key.userId) profileUser = null }
     }
     if (addingFriend && sheetRoute == Route.Friends && profileShown == null) {
         AddFriendHost(model) { addingFriend = false }
@@ -1324,7 +1338,8 @@ private fun ConversationChat(
                     Unit
                 }
             },
-            onDelete = chat::delete,
+            onDelete = { chat.delete(it) },
+            onRemove = chat::delete,
             onPin = chat::pin,
             onUnpin = chat::unpin,
             onShowPeople = chat::showPeople,

@@ -65,6 +65,8 @@ object SemaphoreHost {
         val incoming: IncomingCalls,
         /** The image viewer's pictures at screen size, through core's `file`. */
         val viewerPictures: ViewerPictureLoader,
+        /** The call's sound cues (#1183). */
+        private val cues: CallCues,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -98,6 +100,7 @@ object SemaphoreHost {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
             gateway.release()
+            cues.close()
             events.close()
             scope.cancel()
             host.shutdown()
@@ -373,6 +376,15 @@ object SemaphoreHost {
                     }
             },
         )
+        // The call's sound cues (#1183), as this phone's Call sounds setting allows.
+        val callSounds = CallSoundsStore(PrefsCallSoundsStorage(app))
+        val cues = CallCues(
+            events = events.observed,
+            calling = calling(voice.call),
+            scope = modelScope,
+            settings = { callSounds.settings.value },
+            player = SoundPoolCuePlayer(app),
+        )
         val incoming = IncomingCalls(
             read = { core.incomingCall() },
             events = events.observed,
@@ -425,6 +437,7 @@ object SemaphoreHost {
             onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
             voiceSettings = voiceSettings,
+            callSounds = callSounds,
             ringing = incoming.ring,
             remoteContent = remoteContent,
             pictures = pictures,
@@ -432,7 +445,7 @@ object SemaphoreHost {
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         var appLink: String? = null

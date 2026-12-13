@@ -92,6 +92,8 @@ export enum ServerEvents {
   FRIEND_REQUEST_CANCELLED = 'friendRequestCancelled',
   /** The other person ended the friendship. */
   FRIEND_REMOVED = 'friendRemoved',
+  /** This user blocked or unblocked someone (sent to the blocker's own sessions only): refetch the block list. */
+  USER_BLOCKS_CHANGED = 'userBlocksChanged',
 
   // Channel Lifecycle
   CHANNEL_CREATED = 'channelCreated',

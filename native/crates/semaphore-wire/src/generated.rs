@@ -8103,6 +8103,13 @@ pub mod types {
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }
+    ///`UserBlocksChangedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct UserBlocksChangedPayloadDto {
+        pub blocked: bool,
+        #[serde(rename = "blockedUserId")]
+        pub blocked_user_id: ::std::string::String,
+    }
     ///`UserEntity`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct UserEntity {

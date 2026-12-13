@@ -31,6 +31,7 @@ import type {
   ReplayClipReadyPayloadDto,
   FriendshipPayloadDto,
   InstanceRolesUpdatedPayloadDto,
+  UserBlocksChangedPayloadDto,
   MemberAddedToCommunityPayloadDto,
   MemberLeftCommunityPayloadDto,
   MessagePinnedPayloadDto,
@@ -211,6 +212,9 @@ export type MemberLeftCommunityPayload = MemberLeftCommunityPayloadDto;
 /** The friendship the change was made to, with the two users it connects. */
 export type FriendshipPayload = FriendshipPayloadDto;
 
+/** This user blocked or unblocked someone; sent to the blocker's own sessions only. */
+export type UserBlocksChangedPayload = UserBlocksChangedPayloadDto;
+
 // =============================================================================
 // Direct Message Group Payloads
 // =============================================================================
@@ -379,6 +383,7 @@ export type ServerEventPayloads = {
   [ServerEvents.FRIEND_REQUEST_DECLINED]: FriendshipPayload;
   [ServerEvents.FRIEND_REQUEST_CANCELLED]: FriendshipPayload;
   [ServerEvents.FRIEND_REMOVED]: FriendshipPayload;
+  [ServerEvents.USER_BLOCKS_CHANGED]: UserBlocksChangedPayload;
 
   // Channel Lifecycle
   [ServerEvents.CHANNEL_CREATED]: ChannelCreatedPayload;

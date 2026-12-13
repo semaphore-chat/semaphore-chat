@@ -80,6 +80,7 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             deleteChannel = view.caps.deleteChannel,
             managePrivateMembers = view.caps.managePrivateMembers,
             manageWebhooks = view.caps.manageWebhooks,
+            moderate = view.caps.kick || view.caps.timeout || view.caps.ban,
         )
     } else {
         null

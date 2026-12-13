@@ -208,8 +208,9 @@ pub enum SendOutcome {
 /// What to tell the sender. Generic refusals read badly as the server words them.
 fn describe_refusal(code: &ErrorCode, message: &str) -> String {
     match code.as_str().as_ref() {
-        // A blocked DM reads as the web's words for it (`describeSendFailure`).
-        "FORBIDDEN" | "DM_BLOCKED" => "You can't send messages here".to_owned(),
+        // A blocked DM, either way, reads as Discord's: it doesn't say who blocked whom (#1259).
+        "DM_BLOCKED" => "Your message could not be delivered.".to_owned(),
+        "FORBIDDEN" => "You can't send messages here".to_owned(),
         "VALIDATION_FAILED" | "INTERNAL" | "UNKNOWN" => "Failed to send".to_owned(),
         _ if message.is_empty() => "Failed to send".to_owned(),
         _ => message.to_owned(),
