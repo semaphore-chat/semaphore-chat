@@ -42,6 +42,12 @@ data class CommunityRights(
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
     val moderate: Boolean = false,
+    /** MANAGE_EMOJIS: Settings > Custom emoji, its Upload emoji and Delete. */
+    val manageEmoji: Boolean = false,
+    /** CREATE_SOUNDBOARD_SOUND: Settings > Soundboard's Add sound. */
+    val createSound: Boolean = false,
+    /** DELETE_SOUNDBOARD_SOUND: a sound's Delete. */
+    val deleteSound: Boolean = false,
     /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
     val viewBans: Boolean = false,
     /** VIEW_MODERATION_LOGS: Settings > Moderation's Log. */
@@ -58,6 +64,8 @@ enum class CommunitySection(val title: String) {
     Channels("Channels"),
     PrivateChannels("Private channels"),
     Roles("Roles"),
+    CustomEmoji("Custom emoji"),
+    Soundboard("Soundboard"),
     Moderation("Moderation"),
     ;
 
@@ -69,6 +77,8 @@ enum class CommunitySection(val title: String) {
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
         PrivateChannels -> rights.managePrivateMembers
         Roles -> rights.createRole || rights.updateRole || rights.deleteRole
+        CustomEmoji -> rights.manageEmoji
+        Soundboard -> rights.createSound || rights.deleteSound
         // The desktop's: the ban list or the log.
         Moderation -> rights.viewBans || rights.viewModerationLog
     }

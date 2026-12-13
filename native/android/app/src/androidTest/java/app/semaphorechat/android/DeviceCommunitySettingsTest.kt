@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.os.Build
+import android.graphics.Bitmap
 import android.view.View
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -31,6 +32,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ChannelAccessTags
 import app.semaphorechat.android.screens.ChannelSettingsTags
 import app.semaphorechat.android.screens.ChannelText
+import app.semaphorechat.android.screens.CommunityAssetsTags
+import app.semaphorechat.android.screens.EmojiText
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.InviteText
@@ -41,8 +44,12 @@ import app.semaphorechat.android.screens.OverviewText
 import app.semaphorechat.android.screens.RoleSettingsTags
 import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.SettingsTags
+import app.semaphorechat.android.screens.SoundText
 import app.semaphorechat.android.screens.WebhookText
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -73,6 +80,9 @@ import org.junit.runner.RunWith
  *   deletes it.
  * - me again (#1188): Settings > Roles creates a role with a permission, moves it, renames it and
  *   deletes it from its editor.
+ * - me again (#1189, part 2): Settings > Custom emoji uploads a picked PNG under a shortcode, is
+ *   refused a second one under the same shortcode in the server's words, and deletes it; Settings >
+ *   Soundboard previews a picked WAV, adds it, plays it from the list and deletes it.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -433,5 +443,74 @@ class DeviceCommunitySettingsTest {
         openMenu(expectInvite = true)
         waitFor(settings)
         closeAndAwaitDetach(mod)
+    }
+
+    /** A WAV of [seconds] of quiet 8 kHz 8-bit mono: a clip the emulator's player and length reader both read. */
+    private fun wav(seconds: Int): ByteArray {
+        val samples = 8_000 * seconds
+        return ByteBuffer.allocate(44 + samples).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + samples); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(8_000); putInt(8_000); putShort(1); putShort(8)
+            put("data".toByteArray()); putInt(samples)
+            repeat(samples) { put(128.toByte()) }
+        }.array()
+    }
+
+    @Test
+    fun anOwnerUploadsAndDeletesCustomEmojiAndPreviewsAddsAndDeletesASound() {
+        val server = argument("server")
+        val owner = signedInAs(server, "me")
+        val session = checkNotNull(SemaphoreHost.current())
+        val communityId = session.host.core().communities().first { it.name == DeviceSignIn.FIRST_COMMUNITY }.id
+        openMenu(expectInvite = true)
+        tap(settings)
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.CustomEmoji)))
+        waitFor(hasTestTag(CommunityAssetsTags.EMOJI_UPLOAD))
+
+        // The photo picker's answer, as the host hands it over: a real PNG.
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
+        val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val emoji = session.model.store.customEmoji(communityId)
+        emoji.pick(PickedFile("Device Blob.png", png.size.toLong(), "image/png") { png })
+        // The shortcode comes from the file's name; Upload sends it and the list draws it.
+        waitFor(hasTestTag(CommunityAssetsTags.EMOJI_NAME) and hasText("device_blob"))
+        tap(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+        gone(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+        waitFor(hasText(":device_blob:"))
+
+        // The same shortcode again: the server refuses it, in its words, and the sheet stays.
+        emoji.pick(PickedFile("Device Blob.png", png.size.toLong(), "image/png") { png })
+        tap(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+        waitFor(hasText("An emoji named \":device_blob:\" already exists in this community"))
+        back(owner)
+        gone(hasTestTag(CommunityAssetsTags.EMOJI_SUBMIT))
+
+        // Delete, asked first.
+        tap(hasContentDescription(EmojiText.deleteLabel("device_blob")))
+        tap(hasText(EmojiText.DELETE) and hasClickAction())
+        gone(hasText(":device_blob:"))
+        back(owner)
+
+        // Settings > Soundboard: a picked 3-second WAV, heard before it goes up, then added.
+        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Soundboard)))
+        waitFor(hasTestTag(CommunityAssetsTags.SOUND_ADD))
+        val clip = wav(3)
+        session.model.store.soundboardAdmin(communityId).pick(PickedFile("device horn.wav", clip.size.toLong(), "audio/x-wav") { clip })
+        waitFor(hasTestTag(CommunityAssetsTags.SOUND_NAME) and hasText("device horn"))
+        tap(hasContentDescription(SoundText.play("device horn.wav")))
+        tap(hasContentDescription(SoundText.stop("device horn.wav")))
+        waitFor(hasContentDescription(SoundText.play("device horn.wav")))
+        tap(hasTestTag(CommunityAssetsTags.SOUND_SUBMIT))
+        gone(hasTestTag(CommunityAssetsTags.SOUND_SUBMIT))
+        waitFor(hasText("device horn"))
+
+        // Played from the list (fetched from the server), stopped, then deleted.
+        tap(hasContentDescription(SoundText.play("device horn")))
+        tap(hasContentDescription(SoundText.stop("device horn")))
+        waitFor(hasContentDescription(SoundText.play("device horn")))
+        tap(hasContentDescription(SoundText.deleteLabel("device horn")))
+        tap(hasText(SoundText.DELETE) and hasClickAction())
+        gone(hasText("device horn"))
+        closeAndAwaitDetach(owner)
     }
 }
