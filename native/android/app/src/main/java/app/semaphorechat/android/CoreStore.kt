@@ -196,7 +196,7 @@ class CoreStore(
     val gifs = GifStore(core, scope)
 
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
-    val inbox = InboxStore(core, scope)
+    val inbox = InboxStore(CoreInbox(core), scope)
 
     /** Friends, requests and blocked people: read once [watchFriends] was called (#1174). */
     val friends = FriendsStore(CoreFriends(core), scope)

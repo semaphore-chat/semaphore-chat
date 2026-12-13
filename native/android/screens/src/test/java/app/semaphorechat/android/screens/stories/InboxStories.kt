@@ -36,7 +36,9 @@ import app.semaphorechat.android.screens.InboxScreen
 import app.semaphorechat.android.screens.InboxTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.MentionAction
 import app.semaphorechat.android.screens.MentionItem
+import app.semaphorechat.android.screens.MentionOptions
 import app.semaphorechat.android.screens.dmName
 
 /** Friday 18 September 2026, 20:30 UTC: "now" in every inbox story. */
@@ -165,6 +167,31 @@ val INBOX_STORIES: List<Story> = listOf(
     Story("screen-inbox-messages-empty") { Inbox(ready(InboxTab.Messages, emptyList(), MENTIONS, InboxCounts(mentions = 1))) },
     Story("screen-inbox-mentions-empty") { Inbox(ready(InboxTab.Mentions, DMS, emptyList(), InboxCounts(directMessages = 5))) },
     Story("screen-inbox-mentions-marking") { Inbox(ready(InboxTab.Mentions).copy(markingAll = true)) },
+    // #1180: older mentions page in at the end; a mention's options sheet.
+    Story("screen-inbox-mentions-loading-more") { Inbox(ready(InboxTab.Mentions).copy(hasMore = true, loadingMore = true)) },
+    Story("screen-inbox-mentions-more-failed") {
+        Inbox(ready(InboxTab.Mentions).copy(hasMore = true, moreFailed = "Service Unavailable (503)"))
+    },
+    Story("screen-inbox-all-more") { Inbox(ready(InboxTab.All).copy(hasMore = true)) },
+    Story("screen-inbox-mentions-empty-more") {
+        Inbox(ready(InboxTab.Mentions, DMS, emptyList(), InboxCounts(directMessages = 5)).copy(hasMore = true, loadingMore = true))
+    },
+    Story("screen-inbox-mention-options") { Inbox(ready(InboxTab.Mentions).copy(options = MentionOptions("n1"))) },
+    Story("screen-inbox-mention-options-read") { Inbox(ready(InboxTab.Mentions).copy(options = MentionOptions("n2"))) },
+    Story("screen-inbox-mention-options-dismissing") {
+        Inbox(ready(InboxTab.Mentions).copy(options = MentionOptions("n1", busy = MentionAction.Dismiss)))
+    },
+    Story("screen-inbox-mention-options-failed") {
+        Inbox(
+            ready(InboxTab.Mentions).copy(
+                options = MentionOptions(
+                    "n1",
+                    failed = MentionAction.Dismiss,
+                    error = "This notification can't be dismissed right now because the server is busy. Try again in a few minutes.",
+                ),
+            ),
+        )
+    },
     Story("screen-inbox-long") { Inbox(ready(InboxTab.All, LONG_DMS, MENTIONS, InboxCounts(directMessages = 124, mentions = 1))) },
     Story("screen-lounge-inbox-badge") {
         LoungeScreen(COMMUNITIES, null, false, "", ignore, ignore, none, none, ignore, none, inboxCount = 7)
