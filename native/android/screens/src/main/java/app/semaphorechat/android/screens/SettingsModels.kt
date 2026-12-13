@@ -379,6 +379,8 @@ data class VoiceSettingsModel(
     val outputVolume: Int = 100,
     val micQuality: MicQualityChoice = MicQualityChoice.High,
     val dataSaver: Boolean = false,
+    /** Others' soundboard sounds play in calls. */
+    val soundboardSounds: Boolean = true,
     val level: Float? = null,
     /** Whether the mic's gate is sending now (its own state: hysteresis and hangover included). */
     val sending: Boolean = false,
@@ -428,6 +430,7 @@ class VoiceSettingsActions(
     val onOutputVolume: (Int) -> Unit = {},
     val onMicQuality: (MicQualityChoice) -> Unit = {},
     val onDataSaver: (Boolean) -> Unit = {},
+    val onSoundboardSounds: (Boolean) -> Unit = {},
     val onCallSounds: (Boolean) -> Unit = {},
     val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },
 )
@@ -453,6 +456,9 @@ object VoiceSettingsText {
     const val QUALITY_NOTE = "Applies the next time you join a call."
     const val VIDEO = "Video"
     const val DATA_SAVER = "Data saver on metered connections"
+    const val SOUNDBOARD_SOUNDS = "Soundboard sounds"
+    const val SOUNDBOARD_SOUNDS_DESCRIPTION =
+        "Hear the sounds others play in calls. Sounds played from Android phones come with their voice and still play."
     const val DATA_SAVER_DESCRIPTION = "Mobile data and hotspots: your camera sends at 360p."
     const val SENDING = "Sending"
     const val GATED = "Too quiet to send"

@@ -193,6 +193,7 @@ private fun VoiceSettingsHost(model: AppModel) {
             onOutputVolume = store::setOutputVolume,
             onMicQuality = { store.setMicPreset(MicPreset.valueOf(it.name)) },
             onDataSaver = store::setDataSaver,
+            onSoundboardSounds = store::setSoundboardSounds,
             onCallSounds = { sounds?.setEnabled(it) },
             onCallSound = { row, on -> sounds?.setRow(row, on) },
         )
@@ -210,6 +211,7 @@ fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsM
     outputVolume = settings.outputVolume,
     micQuality = MicQualityChoice.valueOf(settings.micPreset.name),
     dataSaver = settings.dataSaver,
+    soundboardSounds = settings.soundboardSounds,
     level = mic?.level,
     sending = mic?.sending ?: false,
 )

@@ -40,6 +40,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             micPreset = string(MIC_QUALITY)?.let { name -> MicPreset.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
                 ?: defaults.micPreset,
             dataSaver = bool(DATA_SAVER, defaults.dataSaver),
+            soundboardSounds = bool(SOUNDBOARD_SOUNDS, defaults.soundboardSounds),
         ).clamped()
     }
 
@@ -55,6 +56,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             .putInt(OUTPUT_VOLUME, settings.outputVolume)
             .putString(MIC_QUALITY, settings.micPreset.name.lowercase())
             .putBoolean(DATA_SAVER, settings.dataSaver)
+            .putBoolean(SOUNDBOARD_SOUNDS, settings.soundboardSounds)
             .apply()
     }
 
@@ -78,6 +80,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
         const val OUTPUT_VOLUME = "output_volume"
         const val MIC_QUALITY = "mic_quality"
         const val DATA_SAVER = "data_saver"
+        const val SOUNDBOARD_SOUNDS = "soundboard_sounds"
     }
 }
 
@@ -117,6 +120,8 @@ class VoiceSettingsStore(
     fun setMicPreset(preset: MicPreset) = update { it.copy(micPreset = preset) }
 
     fun setDataSaver(on: Boolean) = update { it.copy(dataSaver = on) }
+
+    fun setSoundboardSounds(on: Boolean) = update { it.copy(soundboardSounds = on) }
 
     private fun update(change: (MediaSettings) -> MediaSettings) {
         while (true) {
