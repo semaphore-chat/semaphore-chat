@@ -89,6 +89,7 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.chat.ComposerBanner
 import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
+import app.semaphorechat.android.kit.chat.ComposerNoticeAction
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.ListSeparator
@@ -264,6 +265,8 @@ class ChatActions(
     val onOpenCall: () -> Unit = {},
     /** Decline the DM's ringing call. */
     val onDeclineCall: () -> Unit = {},
+    /** Unblock, on the notice in a DM with someone the reader blocked: their user id (#1259). */
+    val onUnblock: (String) -> Unit = {},
     /** Toggles the reader's reaction: the message id and the reaction's key. */
     val onReact: (String, String) -> Unit = { _, _ -> },
     /** Copy puts a message's words on the clipboard. */
@@ -405,7 +408,9 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
-            ChatHeader(header, actions)
+            // A DM with someone the reader blocked: no calls either, as no messages (#1259).
+            val blockedPartner = (composer.access as? ComposerAccess.Blocked)?.kind is BlockedKind.BlockedUser
+            ChatHeader(header, actions, callsBlocked = blockedPartner)
             header.call?.takeIf { it.mode == DmCallMode.Ringing }?.let { call ->
                 Box(Modifier.padding(horizontal = Tokens.Space.Sm).padding(bottom = Tokens.Space.Sm)) {
                     IncomingCallBanner(
@@ -614,11 +619,14 @@ internal fun ComposerArea(
             is ComposerAccess.Blocked -> ComposerNotice(
                 access.text,
                 when (access.kind) {
-                    BlockedKind.NoPermission -> Icons.Lock
+                    BlockedKind.NoPermission, is BlockedKind.BlockedUser -> Icons.Lock
                     BlockedKind.ReadOnly -> Icons.Megaphone
                     BlockedKind.TimedOut -> Icons.Info
                 },
                 reason = access.reason,
+                action = (access.kind as? BlockedKind.BlockedUser)?.let { blocked ->
+                    ComposerNoticeAction(BlockedDmText.UNBLOCK, { actions.onUnblock(blocked.userId) }, busy = blocked.busy, icon = Icons.LockOpen)
+                },
             )
             ComposerAccess.Open -> {
                 val suggestions = composer.suggestions
@@ -776,7 +784,7 @@ internal fun ComposerArea(
 }
 
 @Composable
-private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
+private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions, callsBlocked: Boolean = false) {
     val onBack = actions.onBack
     Row(
         modifier = Modifier.fillMaxWidth().padding(Tokens.Space.Sm),
@@ -811,7 +819,7 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
                 Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
             }
         }
-        header.call?.let { call -> DmCallButtons(call, actions) }
+        header.call?.let { call -> DmCallButtons(call, actions, enabled = !callsBlocked) }
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
         if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
         if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)
@@ -820,13 +828,14 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
 
 /** The DM header's call buttons: voice and video, or "Open call" while the call is yours. */
 @Composable
-private fun DmCallButtons(call: DmCallModel, actions: ChatActions) {
+private fun DmCallButtons(call: DmCallModel, actions: ChatActions, enabled: Boolean = true) {
     when (call.mode) {
         DmCallMode.InCall, DmCallMode.Joining ->
             IconButton(Icons.Phone, label = DmCallText.OPEN, onClick = actions.onOpenCall, variant = IconButtonVariant.Soft, selected = true)
         DmCallMode.Idle, DmCallMode.Ringing -> {
-            IconButton(Icons.Phone, label = DmCallText.VOICE, onClick = { actions.onCall(false) })
-            IconButton(Icons.Video, label = DmCallText.VIDEO, onClick = { actions.onCall(true) })
+            // Off in a DM with someone blocked: a call can't start there.
+            IconButton(Icons.Phone, label = DmCallText.VOICE, onClick = { actions.onCall(false) }, enabled = enabled)
+            IconButton(Icons.Video, label = DmCallText.VIDEO, onClick = { actions.onCall(true) }, enabled = enabled)
         }
     }
 }

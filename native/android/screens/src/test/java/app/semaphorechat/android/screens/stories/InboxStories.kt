@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.screens.BlockedDmText
+import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatFormat
@@ -19,6 +21,8 @@ import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.DmCallMode
 import app.semaphorechat.android.screens.DmCallModel
 import app.semaphorechat.android.screens.DmHeaderModel
@@ -134,9 +138,13 @@ private val GROUP_CONVERSATION = listOf(
 )
 
 @Composable
-private fun DmChat(header: ChatHeaderModel, chat: ChatModel) {
-    WithImages { ChatScreen(header, chat, FORMAT, ChatActions()) }
+private fun DmChat(header: ChatHeaderModel, chat: ChatModel, composer: ComposerModel = ComposerModel()) {
+    WithImages { ChatScreen(header, chat, FORMAT, ChatActions(), composer = composer) }
 }
+
+/** A 1:1 with someone the reader blocked (#1259): the notice with Unblock, [busy] while it goes. */
+private fun blockedComposer(busy: Boolean) =
+    ComposerModel(ComposerAccess.Blocked(BlockedDmText.NOTICE, BlockedKind.BlockedUser(PRIYA.id, busy)))
 
 // As the app draws a DM's header: always with its call buttons (idle unless a story says otherwise).
 private val ONE_TO_ONE = ChatHeaderModel("Priya Raman", dm = DmHeaderModel(isGroup = false, people = listOf(PRIYA), online = true), call = DmCallModel())
@@ -186,6 +194,14 @@ val INBOX_STORIES: List<Story> = listOf(
             GROUP.copy(call = DmCallModel(DmCallMode.Ringing, caller = "Launch crew 🚀", isGroup = true, elsewhere = "Late-night Lounge with a very long name")),
             ChatModel(face = ChatFace.Ready, messages = GROUP_CONVERSATION, atStart = true),
         )
+    },
+    // A 1:1 with someone the reader blocked: the notice with Unblock in place of the composer, and
+    // the call buttons off (#1259). Busy while the unblock is on its way.
+    Story("screen-dm-blocked") {
+        DmChat(ONE_TO_ONE, ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true), blockedComposer(busy = false))
+    },
+    Story("screen-dm-blocked-unblocking") {
+        DmChat(ONE_TO_ONE, ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true), blockedComposer(busy = true))
     },
     Story("screen-dm-call-in-call") {
         DmChat(ONE_TO_ONE.copy(call = DmCallModel(DmCallMode.InCall)), ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true))

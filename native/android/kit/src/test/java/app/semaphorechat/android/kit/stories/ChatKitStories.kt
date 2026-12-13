@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
+import app.semaphorechat.android.kit.chat.ComposerNoticeAction
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.SuggestionItem
 import app.semaphorechat.android.kit.chat.SuggestionList
@@ -393,6 +394,8 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 )
                 ComposerNotice("You can't send messages in #announcements", Icons.Lock)
                 ComposerNotice("Timed out, 12 min left", Icons.Info, reason = "Spamming links")
+                ComposerNotice("You can't send messages to a user you blocked.", Icons.Lock, action = ComposerNoticeAction("Unblock", {}, icon = Icons.LockOpen))
+                ComposerNotice("You can't send messages to a user you blocked.", Icons.Lock, action = ComposerNoticeAction("Unblock", {}, busy = true, icon = Icons.LockOpen))
                 SuggestionList(
                     "Suggestions",
                     listOf(

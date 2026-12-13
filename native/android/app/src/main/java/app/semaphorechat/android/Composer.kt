@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.screens.BlockedDmText
 import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ComposerAccess
 import app.semaphorechat.android.screens.ComposerCaps
@@ -385,6 +386,10 @@ class ComposerStore(
     private var channelName = ""
     private var query: String? = null
     private var access: ComposerAccess = ComposerAccess.Open
+
+    /** A 1:1 DM's partner the reader blocked, as last read (#1259); null otherwise. Under [lock]. */
+    private var blockedPartner: BlockedKind.BlockedUser? = null
+    private var blocksRead = false
     private var lastStartedMs: Long? = null
     /** Sends "stopped typing" once [TYPING_IDLE_MS] passes with no keystroke; null when none is counting. */
     private var typingIdle: Job? = null
@@ -879,16 +884,31 @@ class ComposerStore(
         Unit
     }
 
-    /** Re-reads who may post (on CoreStore's collector, after each burst). A reply or edit ends once posting isn't allowed. */
-    fun refresh() {
-        readAccess()
+    /**
+     * Re-reads who may post (on CoreStore's collector, after each burst). A reply or edit ends once
+     * posting isn't allowed. [blocks]: the burst changed the friends view or the DM list, so a DM
+     * reads again whether its partner is blocked.
+     */
+    fun refresh(blocks: Boolean = false) {
+        readAccess(blocks)
         if (synchronized(lock) { access != ComposerAccess.Open && mode != ComposerMode.Normal }) cancelMode()
     }
 
-    private fun readAccess(): Unit = synchronized(lock) {
+    private fun readAccess(blocks: Boolean = false): Unit = synchronized(lock) {
+        // A 1:1 DM with someone the reader blocked: core asks for the block list itself the first
+        // time; the friends view and the DM list changing say when to read again. The block the
+        // other way round is never known here (the server doesn't tell).
+        val dmId = (conversation as? Conversation.DirectMessage)?.id
+        if (dmId != null && (blocks || !blocksRead)) {
+            blocksRead = true
+            blockedPartner = core.dmBlockedPartner(dmId)?.let { partner ->
+                BlockedKind.BlockedUser(partner.id, busy = core.friends().blocked.any { it.user.id == partner.id && it.busy })
+            }
+        }
         // A direct message: open, attachments allowed (the server has no per-conversation rules).
         val channel = if (communityId == null || channelId == null) null else core.channels(communityId).firstOrNull { it.id == channelId }
-        val now = composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
+        val now = blockedPartner?.let { ComposerAccess.Blocked(BlockedDmText.NOTICE, it) }
+            ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
         // Only a change re-reads the suggestions: reading them can itself make core send events.
