@@ -22,6 +22,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -78,6 +80,17 @@ internal object DeviceUi {
         waitUntil(compose, timeoutMs, "at least one node matching ${matcher.description}") {
             compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
         }
+
+    /**
+     * Taps a row of a scrolling list (Community settings' sections, say): scrolled into view
+     * first, since a row below the fold exists in the tree but a tap at its centre misses it.
+     * The list grows as features land, so no row is assumed to be on screen.
+     */
+    fun tapListRow(compose: ComposeTestRule, matcher: SemanticsMatcher, timeoutMs: Long) {
+        waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
+        compose.onNode(matcher).performScrollTo()
+        compose.onNode(matcher).whenStill(compose).performClick()
+    }
 
     fun waitUntilExactlyOneExists(compose: ComposeTestRule, matcher: SemanticsMatcher, timeoutMs: Long) =
         waitUntil(compose, timeoutMs, "exactly one node matching ${matcher.description}") {

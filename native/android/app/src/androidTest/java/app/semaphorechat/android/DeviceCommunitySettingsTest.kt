@@ -134,6 +134,10 @@ class DeviceCommunitySettingsTest {
 
     private fun gone(matcher: SemanticsMatcher) = DeviceUi.waitUntilDoesNotExist(compose, matcher, DeviceSignIn.timeoutMs)
 
+    /** A Community settings section, scrolled to first: the list runs past the fold on a phone. */
+    private fun openSection(section: CommunitySection) =
+        DeviceUi.tapListRow(compose, hasTestTag(CommunitySettingsTags.section(section)), DeviceSignIn.timeoutMs)
+
     private fun tap(matcher: SemanticsMatcher) {
         waitFor(matcher)
         compose.onNode(matcher).whenStill(compose).performClick()
@@ -248,7 +252,7 @@ class DeviceCommunitySettingsTest {
         // Settings > Channels: it's there, last of the text channels.
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+        openSection(CommunitySection.Channels)
         val made = hasText("device-made") and hasClickAction()
         tap(made)
         val (at, of) = position()
@@ -302,7 +306,7 @@ class DeviceCommunitySettingsTest {
         try {
             openMenu(expectInvite = true)
             tap(settings)
-            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+            openSection(CommunitySection.Roles)
 
             // A role to give: a name and one permission.
             tap(hasTestTag(RoleSettingsTags.CREATE))
@@ -352,7 +356,7 @@ class DeviceCommunitySettingsTest {
             waitFor(menu)
             openMenu(expectInvite = true)
             tap(settings)
-            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+            openSection(CommunitySection.Roles)
             tap(made)
             tap(hasTestTag(RoleSettingsTags.DELETE))
             tap(hasText(RoleText.DELETE) and hasClickAction() and !hasTestTag(RoleSettingsTags.DELETE))
@@ -391,7 +395,7 @@ class DeviceCommunitySettingsTest {
         val owner = signedInAs(server, "me")
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Roles)))
+        openSection(CommunitySection.Roles)
 
         // Create role: a name and one permission; the page closes and the list has it.
         tap(hasTestTag(RoleSettingsTags.CREATE))
@@ -450,7 +454,7 @@ class DeviceCommunitySettingsTest {
         // Settings > Private channels > its Members: add pri, then remove her (asked first).
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.PrivateChannels)))
+        openSection(CommunitySection.PrivateChannels)
         tap(hasText("device-private") and hasClickAction())
         type(ChannelAccessTags.SEARCH, "pri")
         tap(hasTestTag(ChannelAccessTags.add(pri)))
@@ -462,7 +466,7 @@ class DeviceCommunitySettingsTest {
         back(owner)
 
         // Settings > Channels > its row > Webhooks: make one; its URL is shown once.
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Channels)))
+        openSection(CommunitySection.Channels)
         val row = hasText("device-private") and hasClickAction()
         tap(row)
         tap(hasTestTag(ChannelSettingsTags.WEBHOOKS))
@@ -532,7 +536,7 @@ class DeviceCommunitySettingsTest {
         // Community settings > Invites: the link is listed; deleting it takes it out.
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Invites)))
+        openSection(CommunitySection.Invites)
         val row = hasTestTag(CommunitySettingsTags.invite(code))
         tap(row)
         tap(hasTestTag(CommunitySettingsTags.INVITE_DELETE))
@@ -541,11 +545,11 @@ class DeviceCommunitySettingsTest {
 
         // Overview: a new name saves, and shows on the community's settings; then the old one back.
         back(owner)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        openSection(CommunitySection.Overview)
         rename("Couch Co-op HQ")
         back(owner)
         waitFor(hasText("Couch Co-op HQ"))
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Overview)))
+        openSection(CommunitySection.Overview)
         rename(DeviceSignIn.FIRST_COMMUNITY)
         closeAndAwaitDetach(owner)
 
@@ -586,7 +590,7 @@ class DeviceCommunitySettingsTest {
         val communityId = session.host.core().communities().first { it.name == DeviceSignIn.FIRST_COMMUNITY }.id
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.CustomEmoji)))
+        openSection(CommunitySection.CustomEmoji)
         waitFor(hasTestTag(CommunityAssetsTags.EMOJI_UPLOAD))
 
         // The photo picker's answer, as the host hands it over: a real PNG.
@@ -618,7 +622,7 @@ class DeviceCommunitySettingsTest {
         back(owner)
 
         // Settings > Soundboard: a picked 3-second WAV, heard before it goes up, then added.
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Soundboard)))
+        openSection(CommunitySection.Soundboard)
         waitFor(hasTestTag(CommunityAssetsTags.SOUND_ADD))
         val clip = wav(3)
         session.model.store.soundboardAdmin(communityId).pick(PickedFile("device horn.wav", clip.size.toLong(), "audio/x-wav") { clip })
@@ -650,7 +654,7 @@ class DeviceCommunitySettingsTest {
         val owner = signedInAs(server, "me")
         openMenu(expectInvite = true)
         tap(settings)
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Members)))
+        openSection(CommunitySection.Members)
 
         // Her row (the filter finds her), then Kick from its actions.
         type(MembersSettingsTags.FILTER, "zara")
@@ -675,7 +679,7 @@ class DeviceCommunitySettingsTest {
         back(owner)
 
         // Mention groups: a new one with zara in it.
-        tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.MentionGroups)))
+        openSection(CommunitySection.MentionGroups)
         tap(hasTestTag(MembersSettingsTags.GROUP_CREATE))
         type(MembersSettingsTags.GROUP_NAME, "device-group")
         type(MembersSettingsTags.GROUP_SEARCH, "zara")
