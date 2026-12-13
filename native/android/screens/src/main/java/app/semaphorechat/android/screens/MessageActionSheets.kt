@@ -16,6 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -101,9 +104,19 @@ internal fun MessageActionsSheet(
         if (message == null || model == null) return@Sheet
         val id = message.id
         if (confirming) {
-            DeleteQuestion(message, confirmShownAt, onCancel = { onConfirmingChange(false) }) {
+            // A moderator's removal asks for a reason; kept across a rotation, fresh for each message.
+            var reason by rememberSaveable(id) { mutableStateOf("") }
+            DeleteQuestion(
+                message,
+                confirmShownAt,
+                reason = if (model.removal) reason else null,
+                onReason = { reason = it },
+                onCancel = { onConfirmingChange(false) },
+            ) {
                 onClose()
-                if (id != null) actions.onDelete(id)
+                if (id != null) {
+                    if (model.removal) actions.onRemove(id, reasonForSend(reason)) else actions.onDelete(id)
+                }
             }
             return@Sheet
         }
@@ -208,19 +221,33 @@ private fun QuickReactions(message: ChatMessage, reactions: List<QuickReaction>,
 
 /** The second step of Delete: the question, with Delete (danger) first and Cancel at the end edge. */
 @Composable
-private fun ColumnScope.DeleteQuestion(message: ChatMessage, confirmShownAt: Long, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun ColumnScope.DeleteQuestion(
+    message: ChatMessage,
+    confirmShownAt: Long,
+    /** A moderator's removal: the reason so far (null: the reader's own message, no reason). */
+    reason: String?,
+    onReason: (String) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     Text(
         if (message.replyCount > 0) MessageActionText.confirmReplies(message.replyCount) else MessageActionText.CONFIRM_LINE,
         tone = TextTone.Secondary,
     )
+    if (reason != null) {
+        Text(MessageActionText.REMOVAL_LINE, tone = TextTone.Secondary)
+        ReasonField(reason, onReason)
+    }
+    val fits = reason == null || reasonError(reason) == null
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm, Alignment.End)) {
         Button(
             MessageActionText.CONFIRM_DELETE,
             onClick = {
                 // The tap that opened the question (a double tap on Delete) must not answer it.
-                if (SystemClock.uptimeMillis() - confirmShownAt >= ViewConfiguration.getDoubleTapTimeout()) onConfirm()
+                if (fits && SystemClock.uptimeMillis() - confirmShownAt >= ViewConfiguration.getDoubleTapTimeout()) onConfirm()
             },
             variant = ButtonVariant.Danger,
+            enabled = fits,
         )
         Button(MessageActionText.CANCEL, onClick = onCancel, variant = ButtonVariant.Soft)
     }

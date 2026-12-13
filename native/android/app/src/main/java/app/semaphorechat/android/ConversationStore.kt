@@ -772,8 +772,11 @@ class ConversationStore(
         }
     }
 
-    /** Deletes a message (the author's own, or a moderator's removal). Nothing changes until the server agrees. */
-    fun delete(messageId: String) = command(MessageActionText.COULDNT_DELETE) { core.deleteMessage(messageId, null) }
+    /**
+     * Deletes a message (the author's own, or a moderator's removal, with its [reason]). Nothing
+     * changes until the server agrees.
+     */
+    fun delete(messageId: String, reason: String? = null) = command(MessageActionText.COULDNT_DELETE) { core.deleteMessage(messageId, reason) }
 
     fun pin(messageId: String) = command(MessageActionText.COULDNT_PIN) { core.pinMessage(messageId, null) }
 

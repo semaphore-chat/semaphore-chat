@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +22,7 @@ import app.semaphorechat.android.screens.DmDetailsActions
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.DmDetailsSheet
 import app.semaphorechat.android.screens.LeaveGroupDialog
+import app.semaphorechat.android.screens.MemberItem
 import app.semaphorechat.android.screens.MembersSheet
 import app.semaphorechat.android.screens.PeoplePickerActions
 import app.semaphorechat.android.screens.PeoplePickerSheet
@@ -121,11 +123,23 @@ fun DmSheetsHost(
     }
 }
 
-/** A community's members sheet, over its home or one of its channels, kept current while open. */
+/**
+ * A community's members sheet, over its home or one of its channels, kept current while open. For
+ * someone who may kick, time out or ban there, a long press on a row opens the member's actions
+ * ([MemberActionsHost]).
+ */
 @Composable
 fun MembersSheetHost(model: AppModel, communityId: String, onOpen: (String) -> Unit = {}, onClose: () -> Unit) {
     val members by remember(communityId) { model.store.watchMembers(communityId) }.collectOnMain()
-    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose, onOpen = onOpen)
+    val admin = rememberCommunityAdmin(model, communityId)
+    val rights by admin.model.collectOnMain()
+    val moderation = model.store.moderation
+    val onLongPress: ((MemberItem) -> Unit)? = if (rights.rights?.moderate == true) {
+        { member -> moderation.openMenu(TargetKey(communityId, member.id), member.name) }
+    } else {
+        null
+    }
+    MembersSheet(open = true, model = members, onRetry = model.store::retry, onClose = onClose, onOpen = onOpen, onLongPress = onLongPress)
 }
 
 /**
@@ -174,12 +188,18 @@ fun ProfileSheetHost(
     val images = remember { SemaphoreHost.current()?.images }
     val name = (profile as? ProfileState.Ready)?.card?.name
     val friendSlot = profileFriendSlot(model, userId, name)
+    // Moderation in a community (#1190): after the friend buttons, as Discord's profile has it.
+    val moderationSlot = profileModerationSlot(model, communityId, userId, name, format)
+    val more: @Composable ColumnScope.() -> Unit = {
+        friendSlot()
+        moderationSlot?.invoke(this)
+    }
     val sheet = @Composable {
         ProfileSheet(
             open = true,
             model = profileModel(profile, member, dmOnline, phase, format),
             actions = actions,
-            moreActions = friendSlot,
+            moreActions = more,
         )
     }
     if (images != null) CompositionLocalProvider(LocalAttachmentImages provides images) { sheet() } else sheet()
