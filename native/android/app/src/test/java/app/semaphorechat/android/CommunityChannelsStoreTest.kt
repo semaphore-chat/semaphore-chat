@@ -43,6 +43,9 @@ class CommunityChannelsStoreTest {
         )
         var failing: Load.Failed? = null
         var reads = 0
+        var rightsReads = 0
+        /** Core's delete: the row leaves the list at once and comes back if the server refuses. */
+        var earlyRemoval = false
         val created = mutableListOf<ChannelDraft>()
         val updates = mutableListOf<Pair<String, ChannelDraft>>()
         val moves = mutableListOf<Pair<String, ChannelMove>>()
@@ -50,7 +53,10 @@ class CommunityChannelsStoreTest {
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
 
-        override fun rights(communityId: String) = rights
+        override fun rights(communityId: String): CommunityRights? {
+            rightsReads++
+            return rights
+        }
         override fun channels(communityId: String): Load<List<ChannelAdminItem>> {
             reads++
             return failing ?: Load.Ready(list.toList())
@@ -71,9 +77,21 @@ class CommunityChannelsStoreTest {
                 if (it.id == channelId) it.copy(name = draft.name, isPrivate = draft.isPrivate, slowmodeSeconds = draft.slowmodeSeconds.toInt()) else it
             }.toMutableList()
         }
+        /** The store, to read the list the way core's burst would make it. */
+        var onRemoved: () -> Unit = {}
+
         override suspend fun deleteChannel(channelId: String) {
+            val index = list.indexOfFirst { it.id == channelId }
+            val row = list[index]
+            if (earlyRemoval) {
+                list.removeAt(index)
+                onRemoved()
+            }
             gate?.await()
-            fails?.let { throw CoreException.Failed(it) }
+            fails?.let {
+                if (earlyRemoval) list.add(index, row)
+                throw CoreException.Failed(it)
+            }
             deletes += channelId
             list.removeAll { it.id == channelId }
         }
@@ -103,10 +121,13 @@ class CommunityChannelsStoreTest {
         assertTrue(store.state.page().rights.create)
         store.refresh(setOf(ViewKey.Channels("other")), requested = false)
         assertEquals(1, core.reads)
+        // A channels burst (every unread bump) reads the list, not the rights.
         store.refresh(setOf(ViewKey.Channels("c1")), requested = false)
+        assertEquals(2 to 1, core.reads to core.rightsReads)
         store.refresh(setOf(ViewKey.CommunityPermissions("c1")), requested = false)
+        assertEquals(2 to 2, core.reads to core.rightsReads)
         store.refresh(emptySet(), requested = true)
-        assertEquals(4, core.reads)
+        assertEquals(3 to 3, core.reads to core.rightsReads)
     }
 
     @Test
@@ -194,9 +215,13 @@ class CommunityChannelsStoreTest {
     }
 
     @Test
-    fun aFailedMoveSaysWhichChannel() = runTest {
-        val core = FakeBackend().apply { fails = "nope" }
+    fun aFailedMoveSaysTheServersWordsElseWhichChannel() = runTest {
+        val core = FakeBackend().apply { fails = "You can't move channels here." }
         val store = store(core)
+        store.move("clips", up = true)
+        advanceUntilIdle()
+        assertEquals("You can't move channels here.", store.state.moveError)
+        core.fails = ""
         store.move("clips", up = true)
         advanceUntilIdle()
         assertEquals(ChannelText.moveFailed("#clips"), store.state.moveError)
@@ -210,11 +235,13 @@ class CommunityChannelsStoreTest {
         val store = store(core)
         store.askDelete("clips")
         assertEquals("clips", store.state.page().confirmDelete?.id)
+        store.askDelete("gone")
+        assertEquals("clips", store.state.confirmDelete?.id)
         core.fails = "Forbidden"
         store.confirmDelete()
         advanceUntilIdle()
         assertEquals("Forbidden", store.state.deleteError)
-        assertEquals("clips", store.state.confirmDelete)
+        assertEquals("clips", store.state.confirmDelete?.id)
         core.fails = null
         store.confirmDelete()
         advanceUntilIdle()
@@ -280,6 +307,94 @@ class CommunityChannelsStoreTest {
         // The page left the stack: the draft goes.
         store.forgetEditor(emptySet())
         assertEquals("clips", store.form("clips").draft.name)
+        // A stack change that raced the page's opening dropped its state: typing starts it again.
+        store.setName("clips", "again")
+        assertEquals("again", store.form("clips").draft.name)
+    }
+
+    @Test
+    fun aRefusedDeleteFromTheEditorKeepsThePageAndSaysWhy() = runTest {
+        val core = FakeBackend().apply { earlyRemoval = true; gate = CompletableDeferred() }
+        val store = store(core)
+        core.onRemoved = { store.refresh(setOf(ViewKey.Channels("c1")), requested = false) }
+        store.openEditor("clips")
+        store.askDeleteEdited("clips")
+        store.confirmDeleteEdited("clips")
+        runCurrent()
+        // Core took the row out already: the page is not gone while the server decides.
+        assertFalse("clips" in names(store))
+        assertFalse(store.state.gone("clips"))
+        assertTrue(store.form("clips").deleting)
+        core.fails = "You can't delete this channel."
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(store.state.gone("clips"))
+        assertTrue("clips" in names(store))
+        val form = store.form("clips")
+        assertEquals("You can't delete this channel.", form.deleteError)
+        assertTrue(form.confirmDelete)
+        assertFalse(form.deleting)
+    }
+
+    @Test
+    fun anAcceptedDeleteFromTheEditorIsGoneOnlyOnceTheServerSaysSo() = runTest {
+        val core = FakeBackend().apply { earlyRemoval = true; gate = CompletableDeferred() }
+        val store = store(core)
+        core.onRemoved = { store.refresh(setOf(ViewKey.Channels("c1")), requested = false) }
+        store.openEditor("clips")
+        store.askDeleteEdited("clips")
+        store.confirmDeleteEdited("clips")
+        runCurrent()
+        assertFalse(store.state.gone("clips"))
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(store.state.gone("clips"))
+    }
+
+    @Test
+    fun theListsQuestionHoldsItsChannelWhileTheDeleteRuns() = runTest {
+        val core = FakeBackend().apply { earlyRemoval = true; gate = CompletableDeferred() }
+        val store = store(core)
+        core.onRemoved = { store.refresh(setOf(ViewKey.Channels("c1")), requested = false) }
+        store.askDelete("clips")
+        store.confirmDelete()
+        runCurrent()
+        // The row is out of core's list, but the question still names it and stays busy.
+        assertEquals("clips", store.state.page().confirmDelete?.id)
+        assertTrue(store.state.page().deleting)
+        // Another channel's question can't open over it.
+        store.askDelete("lounge")
+        assertEquals("clips", store.state.confirmDelete?.id)
+        core.fails = "Nope."
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Nope.", store.state.deleteError)
+        assertEquals("clips", store.state.confirmDelete?.id)
+        assertTrue("clips" in names(store))
+    }
+
+    @Test
+    fun leavingThePageClearsItsSheetAndQuestion() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openRow("clips")
+        store.askDelete("clips")
+        store.leavePage()
+        assertNull(store.state.open)
+        assertNull(store.state.confirmDelete)
+        // Left while a delete runs: the question stays until the answer, then goes, error and all.
+        core.gate = CompletableDeferred()
+        core.fails = "Nope."
+        store.askDelete("clips")
+        store.confirmDelete()
+        runCurrent()
+        store.leavePage()
+        assertEquals("clips", store.state.confirmDelete?.id)
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertNull(store.state.confirmDelete)
+        assertNull(store.state.deleteError)
+        assertFalse(store.state.deleting)
     }
 
     @Test

@@ -11,6 +11,7 @@ import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MemberItem
@@ -364,17 +365,21 @@ class CoreStore(
 
     /**
      * Only the communities on [stack] (read under the same lock as [communityChannels], so a store
-     * made after its route was pushed is never dropped) keep theirs, and only the channels whose
-     * Edit channel is on it keep a draft.
+     * made after its route was pushed is never dropped) keep theirs, only the channels whose Edit
+     * channel is on it keep a draft, and only a community whose Settings > Channels is on it keeps
+     * that page's sheet and question.
      */
-    fun keepCommunityChannels(stack: () -> List<Route>) {
-        val kept = synchronized(channelAdmins) {
-            val routes = stack()
-            channelAdmins.keys.retainAll(routes.mapNotNullTo(HashSet()) { Navigator.communityOf(it) })
-            val editing = routes.filterIsInstance<Route.ChannelSettings>().mapTo(HashSet()) { it.channelId }
-            channelAdmins.values.toList() to editing
+    fun keepCommunityChannels(stack: () -> List<Route>) = synchronized(channelAdmins) {
+        val routes = stack()
+        channelAdmins.keys.retainAll(routes.mapNotNullTo(HashSet()) { Navigator.communityOf(it) })
+        val editing = routes.filterIsInstance<Route.ChannelSettings>().mapTo(HashSet()) { it.channelId }
+        val pages = routes.mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Channels }?.communityId
         }
-        kept.first.forEach { it.forgetEditor(kept.second) }
+        channelAdmins.values.forEach { store ->
+            store.forgetEditor(editing)
+            if (store.communityId !in pages) store.leavePage()
+        }
     }
 
     /** A channel's pins list, read now and on every burst until [closePins]. */

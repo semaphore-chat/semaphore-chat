@@ -21,7 +21,6 @@ import app.semaphorechat.android.screens.ChannelsScreen
 import app.semaphorechat.android.screens.CreateChannelActions
 import app.semaphorechat.android.screens.CreateChannelSheet
 import app.semaphorechat.android.screens.CreateOrigin
-import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Route
 
 /** A community's channel settings store while [communityId] is on the stack (CoreStore keeps it). */
@@ -87,7 +86,8 @@ fun ChannelSettingsHost(model: AppModel, route: Route.ChannelSettings) {
     // Before the first frame, so an edit is never typed into no draft; the same channel keeps its own.
     remember(store, id) { store.openEditor(id) }
     val rights = ChannelRights.of(state.rights)
-    val gone = state.channels is Load.Ready && state.channel(id) == null
+    // Not while its delete is on its way: core takes the row out first and puts it back on a refusal.
+    val gone = state.gone(id)
     val closed = state.rights != null && !rights.update && !rights.delete
     LaunchedEffect(gone, closed) {
         if (gone || closed) model.navigator.closeChannelSettings(id)

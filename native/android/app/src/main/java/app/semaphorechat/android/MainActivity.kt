@@ -577,8 +577,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 // list isn't Ready, and that must not drop an open Invite people with it.
                 val admin = route.id?.let { rememberCommunityAdmin(model, it) }
                 val adminState = admin?.let { store -> store.model.collectOnMain().value }
-                // Create channel (the "+" on "Channels" and the menu's row), from its own store.
-                val channelAdmin = route.id?.let { rememberCommunityChannels(model, it) }
+                // Create channel (the "+" on "Channels" and the menu's row), from its own store:
+                // made only for someone with CREATE_CHANNEL here (the admin store's rights), so an
+                // ordinary member's home reads no channel settings on every burst.
+                val canCreateChannel = adminState?.rights?.createChannel == true
+                val channelAdmin = route.id?.takeIf { canCreateChannel }?.let { rememberCommunityChannels(model, it) }
                 val menuActions = remember(admin, channelAdmin, home?.community?.name) {
                     CommunityMenuActions(
                         onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },

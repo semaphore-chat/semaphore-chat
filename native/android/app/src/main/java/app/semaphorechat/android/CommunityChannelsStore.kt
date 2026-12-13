@@ -112,14 +112,29 @@ data class ChannelAdminState(
     val open: String? = null,
     val moving: String? = null,
     val moveError: String? = null,
-    val confirmDelete: String? = null,
+    /**
+     * The channel whose deletion is being asked about, held as it was asked: core takes the row
+     * out of its list before the server answers, and the question must stay until it does.
+     */
+    val confirmDelete: ChannelAdminItem? = null,
     val deleting: Boolean = false,
     val deleteError: String? = null,
     val edit: ChannelEditState? = null,
+    /**
+     * Channels whose delete is on its way, as they were: core removes the row at once and puts it
+     * back if the server refuses, so until the answer a missing row is not a gone channel.
+     */
+    val pendingDeletes: Map<String, ChannelAdminItem> = emptyMap(),
+    /** The page left while a delete was on its way: its answer closes the question instead of showing. */
+    internal val pageLeft: Boolean = false,
 ) {
     private val ready: List<ChannelAdminItem>? get() = (channels as? Load.Ready)?.value
 
-    fun channel(id: String?): ChannelAdminItem? = id?.let { ready?.firstOrNull { channel -> channel.id == it } }
+    /** [id] as listed, or as it was while its delete is on its way. */
+    fun channel(id: String?): ChannelAdminItem? = id?.let { ready?.firstOrNull { channel -> channel.id == it } ?: pendingDeletes[it] }
+
+    /** [id] is gone for good: not listed, and no delete of it is waiting on the server. */
+    fun gone(id: String): Boolean = channels is Load.Ready && channel(id) == null
 
     /** Settings > Channels. */
     fun page() = ChannelsPageModel(
@@ -128,7 +143,7 @@ data class ChannelAdminState(
         open = open,
         moving = moving,
         moveError = moveError,
-        confirmDelete = channel(confirmDelete),
+        confirmDelete = confirmDelete,
         deleting = deleting,
         deleteError = deleteError,
     )
@@ -177,18 +192,42 @@ class CommunityChannelsStore(
     val model: StateFlow<ChannelAdminState> = state
 
     fun read() {
-        val rights = backend.rights(communityId)
-        val channels = backend.channels(communityId)
-        state.update { it.copy(rights = rights, channels = channels) }
+        readRights()
+        readChannels()
     }
 
-    /** Core's burst named [views] ([requested]: a refresh asks for everything). */
+    private fun readRights() {
+        val rights = backend.rights(communityId)
+        state.update { it.copy(rights = rights) }
+    }
+
+    private fun readChannels() {
+        val channels = backend.channels(communityId)
+        state.update { it.copy(channels = channels) }
+    }
+
+    /**
+     * Core's burst named [views] ([requested]: a refresh asks for everything): the list on its
+     * channels' key (every message's unread bump names it), the rights only on theirs.
+     */
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
-        val mine = views.any {
-            (it is ViewKey.Channels && it.communityId == communityId) ||
-                (it is ViewKey.CommunityPermissions && it.communityId == communityId)
-        }
-        if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
+        val all = requested || ViewKey.Session in views
+        if (all || ViewKey.InstancePermissions in views || views.any { it is ViewKey.CommunityPermissions && it.communityId == communityId }) readRights()
+        if (all || views.any { it is ViewKey.Channels && it.communityId == communityId }) readChannels()
+    }
+
+    /**
+     * Settings > Channels left the stack: its sheet, question and errors go with it, so the next
+     * visit starts clean. A delete on its way keeps its question until it lands, then goes too.
+     */
+    fun leavePage() = state.update {
+        it.copy(
+            open = null,
+            moveError = null,
+            confirmDelete = if (it.deleting) it.confirmDelete else null,
+            deleteError = null,
+            pageLeft = it.deleting,
+        )
     }
 
     // ----- Create channel --------------------------------------------------------------------------
@@ -250,7 +289,7 @@ class CommunityChannelsStore(
                 backend.moveChannel(channelId, if (up) ChannelMove.UP else ChannelMove.DOWN)
                 null
             } catch (failure: CoreException) {
-                ChannelText.moveFailed(label)
+                failureText(failure, ChannelText.moveFailed(label))
             }
             // The list first, then the button back: a second tap never moves from a stale place.
             read()
@@ -258,32 +297,49 @@ class CommunityChannelsStore(
         }
     }
 
-    fun askDelete(channelId: String) = state.update { it.copy(confirmDelete = channelId, deleteError = null) }
+    /** Asks about deleting [channelId]; nothing while another delete is on its way. */
+    fun askDelete(channelId: String) = state.update { current ->
+        val channel = current.channel(channelId)
+        if (current.deleting || channel == null) current else current.copy(confirmDelete = channel, deleteError = null, pageLeft = false)
+    }
 
     fun cancelDelete() = state.update { if (it.deleting) it else it.copy(confirmDelete = null, deleteError = null) }
 
     fun confirmDelete() {
-        var target: String? = null
+        var target: ChannelAdminItem? = null
         state.update { current ->
-            if (current.deleting || current.confirmDelete == null) return@update current
-            target = current.confirmDelete
-            current.copy(deleting = true, deleteError = null)
+            val channel = current.confirmDelete
+            if (current.deleting || channel == null) return@update current
+            target = channel
+            current.copy(deleting = true, deleteError = null, pendingDeletes = current.pendingDeletes + (channel.id to channel))
         }
-        val channelId = target ?: return
+        val channel = target ?: return
         scope.launch {
-            val error = delete(channelId)
+            val error = delete(channel.id)
             state.update {
-                if (error == null) it.copy(deleting = false, confirmDelete = null) else it.copy(deleting = false, deleteError = error)
+                when {
+                    error == null || it.pageLeft -> it.copy(deleting = false, confirmDelete = null, deleteError = null, pageLeft = false)
+                    else -> it.copy(deleting = false, deleteError = error)
+                }
             }
         }
     }
 
-    private suspend fun delete(channelId: String): String? = try {
-        backend.deleteChannel(channelId)
-        read()
-        null
-    } catch (failure: CoreException) {
-        failureText(failure, ChannelText.DELETE_FAILED)
+    /**
+     * Deletes [channelId] (listed in [ChannelAdminState.pendingDeletes] by the caller until the
+     * answer): the server's refusal in its words, or null. The list is read either way, so a
+     * refused channel is back in it.
+     */
+    private suspend fun delete(channelId: String): String? {
+        val error = try {
+            backend.deleteChannel(channelId)
+            null
+        } catch (failure: CoreException) {
+            failureText(failure, ChannelText.DELETE_FAILED)
+        }
+        readChannels()
+        state.update { it.copy(pendingDeletes = it.pendingDeletes - channelId) }
+        return error
     }
 
     // ----- Edit channel ----------------------------------------------------------------------------
@@ -298,9 +354,13 @@ class CommunityChannelsStore(
         if (current.edit != null && current.edit.channelId !in keep) current.copy(edit = null) else current
     }
 
+    /**
+     * Changes [channelId]'s editor state. One that isn't there (dropped by a stack change racing
+     * the page's opening) starts afresh, so the fields never stop taking input.
+     */
     private fun edit(channelId: String, change: (ChannelEditState, ChannelEdits) -> ChannelEditState) = state.update { current ->
-        val edit = current.edit?.takeIf { it.channelId == channelId } ?: return@update current
         val saved = current.channel(channelId) ?: return@update current
+        val edit = current.edit?.takeIf { it.channelId == channelId } ?: ChannelEditState(channelId)
         current.copy(edit = change(edit, edit.draft ?: ChannelEdits.of(saved)))
     }
 
@@ -362,10 +422,15 @@ class CommunityChannelsStore(
     /** Deletes the edited channel; once it's gone from the list its page closes (the host's). */
     fun confirmDeleteEdited(channelId: String) {
         var started = false
-        edit(channelId) { edit, _ ->
-            if (edit.deleting || !edit.confirmDelete) return@edit edit
+        state.update { current ->
+            val edit = current.edit?.takeIf { it.channelId == channelId } ?: return@update current
+            val channel = current.channel(channelId) ?: return@update current
+            if (edit.deleting || !edit.confirmDelete) return@update current
             started = true
-            edit.copy(deleting = true, deleteError = null)
+            current.copy(
+                edit = edit.copy(deleting = true, deleteError = null),
+                pendingDeletes = current.pendingDeletes + (channelId to channel),
+            )
         }
         if (!started) return
         scope.launch {
