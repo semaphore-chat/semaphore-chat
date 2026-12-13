@@ -199,7 +199,7 @@ fun CallMenuSheet(open: Boolean, onCallDetails: () -> Unit, onClose: () -> Unit)
     Sheet(open = open, onClose = onClose, title = CallDetailsText.MENU_TITLE) {
         ListRow(
             primary = CallDetailsText.TITLE,
-            secondary = "Connection, media numbers and a report to copy",
+            secondary = "Connection numbers and a report to copy",
             leading = { app.semaphorechat.android.kit.Icon(Icons.Info) },
             onClick = onCallDetails,
             chevron = true,
