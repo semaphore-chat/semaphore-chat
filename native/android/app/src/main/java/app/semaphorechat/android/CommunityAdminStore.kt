@@ -78,6 +78,8 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             createChannel = view.caps.createChannel,
             updateChannel = view.caps.updateChannel,
             deleteChannel = view.caps.deleteChannel,
+            managePrivateMembers = view.caps.managePrivateMembers,
+            manageWebhooks = view.caps.manageWebhooks,
         )
     } else {
         null

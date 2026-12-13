@@ -61,8 +61,8 @@ sealed interface Route {
      * community's home.
      */
     data class CommunitySettings(val communityId: String, val section: CommunitySection? = null) : Route
-    /** Edit channel, over Settings > Channels. */
-    data class ChannelSettings(val communityId: String, val channelId: String) : Route
+    /** A channel's page: Edit channel, its Members (private) or its Webhooks (text). */
+    data class ChannelSettings(val communityId: String, val channelId: String, val page: ChannelPage = ChannelPage.Edit) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -207,26 +207,28 @@ class Navigator(
 
     /**
      * The user can't manage [communityId] any more, or it is gone: its settings leave the stack;
-     * with [section], only that section's page (it was closed to them), and with Channels its
-     * channels' pages too.
+     * with [section], only that section's page (it was closed to them), and the channel pages it
+     * opens: Channels takes Edit channel and Webhooks, Private channels takes Members.
      */
     fun closeCommunitySettings(communityId: String, section: CommunitySection? = null) = change { stack ->
         stack.filterNot {
             it is Route.CommunitySettings && it.communityId == communityId && (section == null || it.section == section) ||
-                it is Route.ChannelSettings && it.communityId == communityId && (section == null || section == CommunitySection.Channels)
+                it is Route.ChannelSettings && it.communityId == communityId && (section == null || it.page.section == section)
         }.ifEmpty { listOf(Route.Community(communityId)) }
     }
 
-    /** Edit channel over Settings > Channels: Back returns to the list. */
-    fun openChannelSettings(communityId: String, channelId: String) = push(Route.ChannelSettings(communityId, channelId))
+    /** A channel's page over where it was opened from: Back returns there. */
+    fun openChannelSettings(communityId: String, channelId: String, page: ChannelPage = ChannelPage.Edit) =
+        push(Route.ChannelSettings(communityId, channelId, page))
 
     /**
-     * The channel is gone, or the user can no longer edit it: its page leaves the stack, wherever
-     * it is (with nothing under it, the community's home).
+     * The channel is gone, or the user can no longer open its [page] (null: any of them): those
+     * pages leave the stack, wherever they are (with nothing under them, the community's home).
      */
-    fun closeChannelSettings(channelId: String) = change { stack ->
-        val page = stack.firstOrNull { it is Route.ChannelSettings && it.channelId == channelId } as Route.ChannelSettings?
-        if (page == null) stack else stack.filterNot { it == page }.ifEmpty { listOf(Route.Community(page.communityId)) }
+    fun closeChannelSettings(channelId: String, page: ChannelPage? = null) = change { stack ->
+        val closing = { route: Route -> route is Route.ChannelSettings && route.channelId == channelId && (page == null || route.page == page) }
+        val first = stack.firstOrNull(closing) as Route.ChannelSettings?
+        if (first == null) stack else stack.filterNot(closing).ifEmpty { listOf(Route.Community(first.communityId)) }
     }
 
     /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */

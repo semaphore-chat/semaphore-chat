@@ -57,6 +57,39 @@ object ChannelSettingsTags {
     const val EDIT_DELETE = "channel-edit-delete"
     fun row(id: String) = "channel-row-$id"
     fun type(type: ChannelType) = "channel-type-${type.name}"
+    const val MEMBERS = "channel-members"
+    const val WEBHOOKS = "channel-webhooks"
+}
+
+/** A channel's other pages, where the user may open them: its Members (private) and Webhooks (text). */
+@Composable
+private fun ChannelPageRows(
+    members: Boolean,
+    webhooks: Boolean,
+    onMembers: () -> Unit,
+    onWebhooks: () -> Unit,
+    described: Boolean = false,
+) {
+    if (members) {
+        ListRow(
+            ChannelText.MEMBERS,
+            secondary = if (described) ChannelText.MEMBERS_ROW else null,
+            leading = { Icon(Icons.Users, size = IconSize.Md) },
+            chevron = true,
+            onClick = onMembers,
+            modifier = Modifier.testTag(ChannelSettingsTags.MEMBERS),
+        )
+    }
+    if (webhooks) {
+        ListRow(
+            ChannelText.WEBHOOKS,
+            secondary = if (described) ChannelText.WEBHOOKS_ROW else null,
+            leading = { Icon(Icons.Link, size = IconSize.Md) },
+            chevron = true,
+            onClick = onWebhooks,
+            modifier = Modifier.testTag(ChannelSettingsTags.WEBHOOKS),
+        )
+    }
 }
 
 private fun ChannelType.icon() = when (this) {
@@ -246,6 +279,18 @@ private fun ChannelRowSheet(channel: ChannelAdminItem?, all: List<ChannelAdminIt
                 modifier = Modifier.testTag(ChannelSettingsTags.EDIT),
             )
         }
+        ChannelPageRows(
+            members = canManageMembers(channel, model.rights),
+            webhooks = canManageWebhooks(channel, model.rights),
+            onMembers = {
+                actions.onOpen(null)
+                actions.onMembers(channel.id)
+            },
+            onWebhooks = {
+                actions.onOpen(null)
+                actions.onWebhooks(channel.id)
+            },
+        )
         if (canDeleteChannel(channel, model.rights)) {
             Button(
                 ChannelText.DELETE,
@@ -363,6 +408,11 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
         enabled = editable && form.canChangePrivate,
         modifier = Modifier.testTag(ChannelSettingsTags.EDIT_PRIVATE),
     )
+    if (form.canMembers || form.canWebhooks) {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            ChannelPageRows(form.canMembers, form.canWebhooks, actions.onMembers, actions.onWebhooks, described = true)
+        }
+    }
     if (form.canDelete) {
         SettingsGroup(ChannelText.DELETE) {
             Card {

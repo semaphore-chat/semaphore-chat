@@ -7,6 +7,13 @@
 
 package app.semaphorechat.android.screens
 
+/** A channel's pages, and the settings section each belongs to (which closes it with itself). */
+enum class ChannelPage(val section: CommunitySection) {
+    Edit(CommunitySection.Channels),
+    Members(CommunitySection.PrivateChannels),
+    Webhooks(CommunitySection.Channels),
+}
+
 /** A channel's kind as the settings name it: a text channel or a voice room. */
 enum class ChannelType(val label: String) {
     Text("Text channel"),
@@ -88,15 +95,31 @@ data class ChannelRights(
     val create: Boolean = false,
     val update: Boolean = false,
     val delete: Boolean = false,
+    /** CREATE_MEMBER and DELETE_MEMBER: a private channel's Members. */
+    val members: Boolean = false,
+    /** MANAGE_WEBHOOKS: a text channel's Webhooks. */
+    val webhooks: Boolean = false,
 ) {
     companion object {
         fun of(rights: CommunityRights?) = ChannelRights(
             create = rights?.createChannel == true,
             update = rights?.updateChannel == true,
             delete = rights?.deleteChannel == true,
+            members = rights?.managePrivateMembers == true,
+            webhooks = rights?.manageWebhooks == true,
         )
     }
 }
+
+/** A private channel's Members is offered with the members right. */
+fun canManageMembers(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.members && channel.isPrivate
+
+/** A text channel's Webhooks is offered with MANAGE_WEBHOOKS (voice rooms have none). */
+fun canManageWebhooks(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.webhooks && channel.type == ChannelType.Text
+
+/** Some page of [channel]'s can be opened: Edit channel, its Members or its Webhooks. */
+fun canOpenChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
+    rights.update || canDeleteChannel(channel, rights) || canManageMembers(channel, rights) || canManageWebhooks(channel, rights)
 
 /** Delete channel is offered with DELETE_CHANNEL, never on `general` (the web's `canDeleteChannel`). */
 fun canDeleteChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.delete && channel.name != "general"
@@ -163,7 +186,7 @@ data class ChannelsPageModel(
     val deleteError: String? = null,
 ) {
     /** A row's tap opens its sheet only when the sheet would have something in it. */
-    fun actionable(channel: ChannelAdminItem): Boolean = rights.update || canDeleteChannel(channel, rights)
+    fun actionable(channel: ChannelAdminItem): Boolean = canOpenChannel(channel, rights)
 }
 
 class ChannelsPageActions(
@@ -171,6 +194,8 @@ class ChannelsPageActions(
     val onOpen: (String?) -> Unit = {},
     val onMove: (String, up: Boolean) -> Unit = { _, _ -> },
     val onEdit: (String) -> Unit = {},
+    val onMembers: (String) -> Unit = {},
+    val onWebhooks: (String) -> Unit = {},
     val onAskDelete: (String) -> Unit = {},
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
@@ -201,6 +226,10 @@ data class ChannelEditForm(
     /** UPDATE_CHANNEL: without it the fields show disabled, with why. */
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
+    /** A private channel, and the members right: the Members row. */
+    val canMembers: Boolean = false,
+    /** A text channel, and MANAGE_WEBHOOKS: the Webhooks row. */
+    val canWebhooks: Boolean = false,
     val nameError: String? = null,
     val changes: Int = 0,
     val saving: Boolean = false,
@@ -229,9 +258,15 @@ class ChannelEditActions(
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    val onMembers: () -> Unit = {},
+    val onWebhooks: () -> Unit = {},
 )
 
 object ChannelText {
+    const val MEMBERS = "Members"
+    const val WEBHOOKS = "Webhooks"
+    const val MEMBERS_ROW = "Who can see this private channel"
+    const val WEBHOOKS_ROW = "Post into this channel from other apps"
     const val CREATE = "Create channel"
     const val TYPE = "Channel type"
     const val NAME = "Channel name"
@@ -273,4 +308,187 @@ object ChannelText {
     fun deleteTitle(label: String) = "Delete $label?"
     fun moveFailed(label: String) = "Couldn't move $label. Try again."
     fun slowmodeOn(seconds: Int) = "Slowmode ${slowmodeLabel(seconds)}"
+}
+
+// ----- Private channels and their members ------------------------------------------------------------
+
+/** Settings > Private channels: the private channels, each opening its Members. */
+data class PrivateChannelsModel(val channels: Load<List<ChannelAdminItem>> = Load.Loading)
+
+/** A person as the members page shows them (core's `UserView`). */
+data class PersonRow(
+    val id: String,
+    val name: String,
+    /** "@ada", or null when it would say the name again. */
+    val handle: String? = null,
+    val avatarFileId: String? = null,
+)
+
+/** A person's row from core's names: the display name, else the username. */
+fun personRow(id: String, username: String, displayName: String?, avatarFileId: String?): PersonRow {
+    val name = displayName?.takeIf { it.isNotBlank() } ?: username
+    return PersonRow(id, name, "@$username".takeIf { name != username }, avatarFileId)
+}
+
+/** The community members [query] finds who aren't in the channel yet, by name or username. */
+fun addCandidates(community: List<PersonRow>, members: List<PersonRow>, query: String): List<PersonRow> {
+    val inside = members.mapTo(HashSet()) { it.id }
+    val needle = query.trim().removePrefix("@").lowercase()
+    return community.filter { person ->
+        person.id !in inside &&
+            (needle.isEmpty() || person.name.lowercase().contains(needle) || person.handle?.lowercase()?.contains(needle) == true)
+    }
+}
+
+/** How many candidates the page lists at once; typing narrows the rest. */
+const val ADD_CANDIDATES_SHOWN = 20
+
+/** A private channel's Members page. */
+data class ChannelMembersModel(
+    val channel: ChannelAdminItem,
+    val members: Load<List<PersonRow>> = Load.Loading,
+    /** Community members who can be added, already filtered by [query]; Loading while the community's list is. */
+    val candidates: Load<List<PersonRow>> = Load.Loading,
+    val query: String = "",
+    /** The people being added now. */
+    val adding: Set<String> = emptySet(),
+    val addError: String? = null,
+    /** The member whose removal is being asked about, held as asked (core drops the row at once). */
+    val confirmRemove: PersonRow? = null,
+    val removing: Boolean = false,
+    val removeError: String? = null,
+)
+
+class ChannelMembersActions(
+    val onQuery: (String) -> Unit = {},
+    val onAdd: (PersonRow) -> Unit = {},
+    val onAskRemove: (PersonRow) -> Unit = {},
+    val onConfirmRemove: () -> Unit = {},
+    val onCancelRemove: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+object PrivateMembersText {
+    const val PRIVATE_DESCRIPTION = "Only the members you add (and admins) see a private channel."
+    const val NO_PRIVATE = "No private channels"
+    const val NO_PRIVATE_BODY = "Make a channel private in Settings > Channels, then choose who sees it here."
+    const val LOADING = "Loading members"
+    const val LOAD_FAILED = "Couldn't load the members."
+    const val EMPTY = "No one added yet. Admins see it anyway."
+    const val ADD = "Add members"
+    const val ADD_BUTTON = "Add"
+    const val SEARCH = "Search members"
+    const val SEARCH_PLACEHOLDER = "Name or username"
+    const val NO_MATCH = "No community members match."
+    const val ALL_IN = "Everyone in the community is already a member."
+    const val LOADING_COMMUNITY = "Loading community members"
+    const val ADD_FAILED = "Couldn't add them. Try again."
+    const val REMOVE = "Remove"
+    const val REMOVE_BODY = "They stop seeing the channel and its messages."
+    const val REMOVE_FAILED = "Couldn't remove them. Try again."
+
+    fun description(channel: String) = "Who sees $channel, besides admins."
+    fun count(n: Int) = "Members ($n)"
+    fun more(shown: Int, total: Int) = "Showing $shown of $total. Type to narrow it down."
+    fun removeTitle(name: String, channel: String) = "Remove $name from $channel?"
+    fun removeLabel(name: String) = "Remove $name"
+    fun addLabel(name: String) = "Add $name"
+}
+
+// ----- Webhooks ------------------------------------------------------------------------------------
+
+/** The server's limit on a webhook's name (`CreateWebhookDto`). */
+const val WEBHOOK_NAME_MAX = 80
+
+/** What is wrong with a webhook name (trimmed), or null. */
+fun webhookNameError(name: String): String? {
+    val trimmed = name.trim()
+    return when {
+        trimmed.isEmpty() -> WebhookText.NAME_EMPTY
+        trimmed.length > WEBHOOK_NAME_MAX -> WebhookText.NAME_LONG
+        else -> null
+    }
+}
+
+/** A webhook as listed (core's `WebhookRow`; its URL is never listed). [created] is "Created Nov 10, 2026". */
+data class WebhookItem(val id: String, val name: String, val created: String = "")
+
+/** "Created Nov 10, 2026", in [zone]. */
+fun webhookCreated(ms: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+    WebhookText.created(
+        java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US).withZone(zone).format(java.time.Instant.ofEpochMilli(ms)),
+    )
+
+/** A new webhook's URL, shown once: it lives in memory only, until Done (or leaving the page). */
+data class WebhookSecret(val id: String, val name: String, val url: String, val copied: Boolean = false)
+
+data class WebhookDraft(val name: String = "", val avatarUrl: String = "", val tried: Boolean = false) {
+    val nameError: String? get() = if (tried) webhookNameError(name) else null
+}
+
+/** A text channel's Webhooks page. */
+data class WebhooksModel(
+    val channel: ChannelAdminItem,
+    val webhooks: Load<List<WebhookItem>> = Load.Loading,
+    val draft: WebhookDraft = WebhookDraft(),
+    val creating: Boolean = false,
+    val createError: String? = null,
+    val secret: WebhookSecret? = null,
+    /** Back or Done with the URL not copied: the question. */
+    val confirmClose: Boolean = false,
+    val confirmDelete: WebhookItem? = null,
+    val deleting: Boolean = false,
+    val deleteError: String? = null,
+) {
+    /** Leaving now would lose a URL never copied. */
+    val unsaved: Boolean get() = secret != null && !secret.copied
+}
+
+class WebhooksActions(
+    val onName: (String) -> Unit = {},
+    val onAvatarUrl: (String) -> Unit = {},
+    val onCreate: () -> Unit = {},
+    val onCopy: (String) -> Unit = {},
+    /** Done under the URL: closes it, or asks first when it wasn't copied. */
+    val onDone: () -> Unit = {},
+    /** Back with a URL never copied: the same question, and confirming it leaves the page. */
+    val onLeave: () -> Unit = {},
+    val onConfirmClose: () -> Unit = {},
+    val onCancelClose: () -> Unit = {},
+    val onAskDelete: (WebhookItem) -> Unit = {},
+    val onConfirmDelete: () -> Unit = {},
+    val onCancelDelete: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+object WebhookText {
+    const val DESCRIPTION = "Webhooks let other apps post messages here. Anyone with a webhook's URL can post as it."
+    const val CREATE = "Create webhook"
+    const val NAME = "Name"
+    const val NAME_PLACEHOLDER = "Build bot"
+    const val AVATAR = "Avatar URL"
+    const val AVATAR_PLACEHOLDER = "https://example.com/bot.png"
+    const val AVATAR_HELPER = "Optional: the picture its messages show."
+    const val NAME_EMPTY = "Enter a name for the webhook."
+    const val NAME_LONG = "Use at most $WEBHOOK_NAME_MAX characters."
+    const val CREATE_FAILED = "Couldn't create the webhook. Try again."
+    const val SECRET_TITLE = "Copy the URL now"
+    const val SECRET_BODY = "It won't be shown again. If it's lost, delete the webhook and make another."
+    const val COPY = "Copy URL"
+    const val COPIED = "Webhook URL copied"
+    const val DONE = "Done"
+    const val CLOSE_TITLE = "Close without copying?"
+    const val CLOSE_BODY = "You haven't copied the webhook URL. Close anyway?"
+    const val CLOSE = "Close anyway"
+    const val LOADING = "Loading webhooks"
+    const val LOAD_FAILED = "Couldn't load the webhooks."
+    const val EMPTY = "No webhooks yet."
+    const val DELETE = "Delete webhook"
+    const val DELETE_BODY = "Its URL stops working at once. Messages it posted stay."
+    const val DELETE_FAILED = "Couldn't delete the webhook. Try again."
+
+    fun count(n: Int) = "Webhooks ($n)"
+    fun deleteTitle(name: String) = "Delete $name?"
+    fun deleteLabel(name: String) = "Delete $name"
+    fun created(date: String) = "Created $date"
 }

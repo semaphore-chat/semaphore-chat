@@ -15,6 +15,7 @@ import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -246,9 +247,14 @@ internal val DEFAULT_APPEARANCE = Appearance(
 )
 
 /** [text] to the clipboard; [copied] says so where Android doesn't (13 and later show their own). */
-internal fun copyToClipboard(context: Context, label: String, text: String, copied: String) {
+internal fun copyToClipboard(context: Context, label: String, text: String, copied: String, sensitive: Boolean = false) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+    val clip = ClipData.newPlainText(label, text)
+    // A secret (a webhook's URL): Android 13+ hides it from the clipboard preview and keyboards' suggestions.
+    if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    clipboard?.setPrimaryClip(clip)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
     }

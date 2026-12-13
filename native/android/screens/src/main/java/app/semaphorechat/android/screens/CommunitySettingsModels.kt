@@ -30,6 +30,10 @@ data class CommunityRights(
     val updateChannel: Boolean = false,
     /** DELETE_CHANNEL: Delete channel. */
     val deleteChannel: Boolean = false,
+    /** CREATE_MEMBER and DELETE_MEMBER: a private channel's members (Settings > Private channels). */
+    val managePrivateMembers: Boolean = false,
+    /** MANAGE_WEBHOOKS: a text channel's webhooks. */
+    val manageWebhooks: Boolean = false,
 )
 
 /**
@@ -40,13 +44,16 @@ enum class CommunitySection(val title: String) {
     Overview("Overview"),
     Invites("Invites"),
     Channels("Channels"),
+    PrivateChannels("Private channels"),
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
         // The web's `overview`: whoever can edit it or delete the community.
         Overview -> rights.updateCommunity || rights.deleteCommunity
         Invites -> rights.createInvite
-        Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel
+        // Webhooks live on a channel's page, so MANAGE_WEBHOOKS alone opens the list too.
+        Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
+        PrivateChannels -> rights.managePrivateMembers
     }
 }
 

@@ -11,6 +11,7 @@ import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.screens.ChannelPage
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
@@ -158,6 +159,9 @@ class CoreStore(
      */
     private val communityAdmins = LinkedHashSet<CommunityAdminStore>()
     private val channelAdmins = HashMap<String, CommunityChannelsStore>()
+    /** Open Members pages (by channel), and open Webhooks pages: the latter hold a new webhook's URL, in memory only. */
+    private val channelMembers = HashMap<String, ChannelMembersStore>()
+    private val webhookPages = HashMap<String, WebhooksStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
@@ -382,6 +386,38 @@ class CoreStore(
         }
     }
 
+    /** A private channel's Members page, while it is on the stack ([keepChannelPages]). */
+    fun channelMembers(communityId: String, channelId: String): ChannelMembersStore {
+        var made: ChannelMembersStore? = null
+        val store = synchronized(channelMembers) {
+            channelMembers.getOrPut(channelId) { ChannelMembersStore(channelId, communityId, CoreChannelAccess(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * A text channel's Webhooks page, while it is on the stack ([keepChannelPages]). A new
+     * webhook's URL lives here and nowhere else: never saved, gone when the page leaves.
+     */
+    fun webhooks(channelId: String): WebhooksStore {
+        var made: WebhooksStore? = null
+        val store = synchronized(webhookPages) {
+            webhookPages.getOrPut(channelId) { WebhooksStore(channelId, CoreChannelAccess(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /** Only the Members and Webhooks pages on [stack] (read under each map's lock) keep their stores. */
+    fun keepChannelPages(stack: () -> List<Route>) {
+        fun open(page: ChannelPage) = stack().mapNotNullTo(HashSet()) { route ->
+            (route as? Route.ChannelSettings)?.takeIf { it.page == page }?.channelId
+        }
+        synchronized(channelMembers) { channelMembers.keys.retainAll(open(ChannelPage.Members)) }
+        synchronized(webhookPages) { webhookPages.keys.retainAll(open(ChannelPage.Webhooks)) }
+    }
+
     /** A channel's pins list, read now and on every burst until [closePins]. */
     fun pins(channelId: String): PinsStore {
         val store = PinsStore(channelId, CorePins(core), scope)
@@ -550,6 +586,8 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(webhookPages) { webhookPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         communityState.value = readCommunities()
