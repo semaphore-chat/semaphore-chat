@@ -11,9 +11,10 @@ import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { RoomName } from '@/common/utils/room-name.util';
+import { isPrismaError } from '@/common/utils/prisma.utils';
 import { ServerEvents } from '@semaphore-chat/shared';
 import type { UserEntity } from '@/user/dto/user-response.dto';
-import type { ChannelType } from '@prisma/client';
+import type { ChannelType, ReadReceipt } from '@prisma/client';
 
 type ReadReceiptAuthor = Pick<
   UserEntity,
@@ -169,30 +170,16 @@ export class ReadReceiptsService {
         : { userId, directMessageGroupId },
     });
 
+    let readReceipt: ReadReceipt;
     if (existingReceipt) {
-      const currentWatermarkMessage =
-        await this.databaseService.message.findUnique({
-          where: { id: existingReceipt.lastReadMessageId },
-          select: { sentAt: true },
-        });
-
-      // If the current watermark message still exists and is newer than (or same as)
-      // the incoming message, skip the update to prevent regression
-      if (
-        currentWatermarkMessage &&
-        currentWatermarkMessage.sentAt >= message.sentAt
-      ) {
-        return existingReceipt;
-      }
-    }
-
-    // Create or update the read receipt
-    const readReceipt = existingReceipt
-      ? await this.databaseService.readReceipt.update({
-          where: { id: existingReceipt.id },
-          data: { lastReadMessageId, lastReadAt: new Date() },
-        })
-      : await this.databaseService.readReceipt.create({
+      readReceipt = await this.applyWatermark(
+        existingReceipt,
+        message.sentAt,
+        lastReadMessageId,
+      );
+    } else {
+      try {
+        readReceipt = await this.databaseService.readReceipt.create({
           data: {
             userId,
             ...(channelId ? { channelId } : { directMessageGroupId }),
@@ -200,12 +187,64 @@ export class ReadReceiptsService {
             lastReadAt: new Date(),
           },
         });
+      } catch (error) {
+        if (!isPrismaError(error, 'P2002')) {
+          throw error;
+        }
+        // A concurrent mark-read (e.g. the sender's fire-and-forget one) created
+        // the receipt between our findFirst and create. Re-read it and apply the
+        // same watermark rule instead of failing on the unique constraint.
+        const racedReceipt = await this.databaseService.readReceipt.findFirst({
+          where: channelId
+            ? { userId, channelId }
+            : { userId, directMessageGroupId },
+        });
+        if (!racedReceipt) {
+          throw error;
+        }
+        readReceipt = await this.applyWatermark(
+          racedReceipt,
+          message.sentAt,
+          lastReadMessageId,
+        );
+      }
+    }
 
     this.logger.debug(
       `User ${userId} marked ${channelId || directMessageGroupId} as read up to message ${lastReadMessageId}`,
     );
 
     return readReceipt;
+  }
+
+  /**
+   * Move a receipt's watermark to `lastReadMessageId`, but only forwards: if the
+   * stored watermark message still exists and is at or after the incoming
+   * message, keep the stored receipt (a deleted watermark message never blocks
+   * the advance). Shared by the found-receipt and create-race paths.
+   */
+  private async applyWatermark(
+    existingReceipt: ReadReceipt,
+    incomingSentAt: Date,
+    lastReadMessageId: string,
+  ): Promise<ReadReceipt> {
+    const currentWatermarkMessage =
+      await this.databaseService.message.findUnique({
+        where: { id: existingReceipt.lastReadMessageId },
+        select: { sentAt: true },
+      });
+
+    if (
+      currentWatermarkMessage &&
+      currentWatermarkMessage.sentAt >= incomingSentAt
+    ) {
+      return existingReceipt;
+    }
+
+    return this.databaseService.readReceipt.update({
+      where: { id: existingReceipt.id },
+      data: { lastReadMessageId, lastReadAt: new Date() },
+    });
   }
 
   /**
