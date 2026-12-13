@@ -140,11 +140,16 @@ class DeviceBrowserSignInTest {
         val opened = java.util.concurrent.atomic.AtomicReference<String?>(null)
         SemaphoreHost.browserOpenerForTest = { opened.set(it) }
 
+        // A code that comes back with no session (the process was killed while the browser was
+        // open): its attempt is gone, and sign-in says so once the app is up.
+        SemaphoreHost.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=c0deC0deC0deC0deC0deC0deC0deC0deC0deC0de_-x&state=gone")
+
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             // Connect, past the plain-http step, to the sign-in form.
             val timeout = DeviceSignIn.timeoutMs
             DeviceSignIn.toForm(compose, server)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(BrowserSignInText.EXPIRED), timeout)
 
             // Sign in with browser: the page the Custom Tab would open.
             val button = hasText(BrowserSignInText.BUTTON) and hasClickAction()

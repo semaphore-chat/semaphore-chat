@@ -84,9 +84,12 @@ class AuthStoreTest {
             return "https://chat.example.com/#/desktop-login?challenge=c&state=s&return=android"
         }
 
+        /** Whether core takes the link: false for one no waiting attempt is for. */
+        var takes = true
+
         override suspend fun finishBrowserSignIn(link: String): Boolean {
             finished += link
-            return true
+            return takes
         }
 
         override fun cancelBrowserSignIn() {
@@ -383,5 +386,49 @@ class AuthStoreTest {
         backend.held!!.complete(Unit)
         assertTrue(opened.isEmpty())
         assertEquals(BrowserSignIn.Idle, store.browser.value)
+    }
+
+    @Test
+    fun aCodeNoAttemptTakesSaysTheSignInExpiredAndNothingElseDoes() {
+        backend.takes = false
+        // Another attempt waits: a stale code leaves it waiting.
+        backend.view.value = BrowserSignInView.Waiting(2uL)
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?code=c&state=old")
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+
+        // Nothing waits (the app was closed while the browser was open): the code expired.
+        backend.view.value = BrowserSignInView.Idle
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?error=access_denied&state=old")
+        assertEquals("a Cancel with nothing waiting says nothing", BrowserSignIn.Idle, store.browser.value)
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?code=c&state=old")
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+
+        // Trying again replaces it.
+        backend.takes = true
+        val opened = mutableListOf<String>()
+        store.startBrowserSignIn { opened += it }
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun anExpiredSignInFromBeforeTheSessionStaysUntilCoreMoves() {
+        store.browserSignInExpired()
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+        // Core's view repeating what it was changes nothing; a new state replaces the message.
+        backend.view.value = BrowserSignInView.Idle
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+        backend.view.value = BrowserSignInView.Failed(BrowserSignInFailure.TimedOut)
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT), store.browser.value)
+    }
+
+    @Test
+    fun onlyAWellFormedLinkWithACodeCountsAsACode() {
+        assertTrue(isBrowserSignInCode("app.semaphorechat.android://sign-in?code=c&state=s"))
+        assertTrue(isBrowserSignInCode("APP.semaphorechat.android://sign-in?state=s&code=c"))
+        assertFalse(isBrowserSignInCode("app.semaphorechat.android://sign-in?error=access_denied&state=s"))
+        assertFalse(isBrowserSignInCode("app.semaphorechat.android://sign-in?code=&state=s"))
+        assertFalse(isBrowserSignInCode("semaphore://sign-in?code=c&state=s"))
+        assertFalse(isBrowserSignInCode("app.semaphorechat.android://join?code=c"))
     }
 }

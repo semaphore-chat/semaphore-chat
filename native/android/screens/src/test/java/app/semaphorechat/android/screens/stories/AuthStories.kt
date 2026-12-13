@@ -76,6 +76,7 @@ val AUTH_STORIES: List<Story> = listOf(
         "screen-sign-in-browser-cancelled",
         signIn(SignInState(BROWSER), BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true)),
     ),
+    Story("screen-sign-in-browser-expired", signIn(SignInState(BROWSER), BrowserSignIn.Failed(BrowserSignInText.EXPIRED))),
     Story("screen-sign-in-browser-timed-out", signIn(SignInState(BROWSER), BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT))),
     Story(
         "screen-sign-in-browser-refused",

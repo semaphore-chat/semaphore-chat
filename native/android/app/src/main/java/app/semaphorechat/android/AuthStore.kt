@@ -157,6 +157,11 @@ internal fun BrowserSignInView.toScreen(): BrowserSignIn = when (this) {
 private fun failureText(failure: CoreException, fallback: String): String =
     (failure as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: fallback
 
+/** A well-formed sign-in link carrying a code (not the page's Cancel). Core checks the rest. */
+internal fun isBrowserSignInCode(link: String): Boolean =
+    link.startsWith("$BROWSER_SIGN_IN_LINK?", ignoreCase = true) &&
+        link.substringAfter('?').split('&').any { it.startsWith("code=") && it.length > "code=".length }
+
 /**
  * The signed-out account screens over sign-in: Create an account, Forgot password and Reset
  * password, and sign in with browser on sign-in itself. Registering (or the browser's code) signs
@@ -185,6 +190,9 @@ class AuthStore(
 
     private val browserState = MutableStateFlow(browserView.value.toScreen())
 
+    /** Core's attempt as last shown: the collector's first read repeats it and changes nothing. */
+    private var shownView: BrowserSignInView = browserView.value
+
     /** Sign in with browser, as the sign-in screen shows it. */
     val browser: StateFlow<BrowserSignIn> = browserState
 
@@ -204,7 +212,13 @@ class AuthStore(
 
     init {
         // Core's attempt, on this scope: each read is its newest state.
-        scope.launch { browserView.collect { if (opening == 0L) browserState.value = it.toScreen() } }
+        scope.launch {
+            browserView.collect { view ->
+                if (view == shownView) return@collect
+                shownView = view
+                if (opening == 0L) browserState.value = view.toScreen()
+            }
+        }
         // Leaving Reset password (Back, or any way off it) drops the token it was for.
         scope.launch {
             // On every change: Reset password opened and left before this ran leaves the stack it
@@ -272,7 +286,20 @@ class AuthStore(
      * signs in with the code. Anything not the waiting attempt's changes nothing.
      */
     fun finishBrowserSignIn(link: String) {
-        scope.launch { backend.finishBrowserSignIn(link) }
+        scope.launch {
+            if (backend.finishBrowserSignIn(link)) return@launch
+            // A code no attempt waits for (the app was closed, or the process killed, while the
+            // browser was open): say so rather than nothing. One for another attempt that is
+            // still waiting, or one core already timed out, leaves what is shown.
+            if (opening == 0L && browserView.value == BrowserSignInView.Idle && isBrowserSignInCode(link)) {
+                browserSignInExpired()
+            }
+        }
+    }
+
+    /** A sign-in code came back with no attempt left to take it (SemaphoreHost, after a restart). */
+    fun browserSignInExpired() {
+        browserState.value = BrowserSignIn.Failed(BrowserSignInText.EXPIRED)
     }
 
     // ----- register --------------------------------------------------------------------------

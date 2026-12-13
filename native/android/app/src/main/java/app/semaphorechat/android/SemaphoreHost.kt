@@ -136,6 +136,9 @@ object SemaphoreHost {
     /** A `semaphore://` link opened before the core had started: handed on once it has. */
     private var pendingAppLink: String? = null
 
+    /** A sign-in code came back before a session was up: its attempt is gone (#1170). */
+    private var pendingBrowserSignInExpired = false
+
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
 
@@ -165,7 +168,13 @@ object SemaphoreHost {
      */
     fun finishBrowserSignIn(link: String) {
         if (!isBrowserSignInLink(link)) return
-        synchronized(lifecycle) { session }?.model?.auth?.finishBrowserSignIn(link)
+        val running = synchronized(lifecycle) {
+            // No session: the attempt died with the process. Only that is kept, never the link,
+            // and sign-in says so once the session is up.
+            if (session == null && isBrowserSignInCode(link)) pendingBrowserSignInExpired = true
+            session
+        }
+        running?.model?.auth?.finishBrowserSignIn(link)
     }
 
     /** The sign-in receiver's scheme and host (core checks the rest). */
@@ -479,8 +488,11 @@ object SemaphoreHost {
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         var appLink: String? = null
+        var browserSignInExpired = false
         val suspend = synchronized(lifecycle) {
             session = startedSession
+            browserSignInExpired = pendingBrowserSignInExpired
+            pendingBrowserSignInExpired = false
             tapped = pendingTap
             pendingTap = null
             appLink = pendingAppLink
@@ -493,6 +505,7 @@ object SemaphoreHost {
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
         appLink?.let(model::openAppLink)
+        if (browserSignInExpired) model.auth.browserSignInExpired()
         // The foreground as it is now: the activity may have come and gone during the start.
         incoming.setForeground(inForeground)
         return startedSession

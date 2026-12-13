@@ -248,6 +248,11 @@ class AuthFlowJvmTest {
             toSignIn(model, url)
             assertTrue("the fake server offers it", model.signIn.value!!.server.browserSignIn)
 
+            // A code with no attempt waiting (the app was closed while the browser was open).
+            model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=c0deC0deC0deC0deC0deC0deC0deC0deC0deC0de_-x&state=gone")
+            until("the expired note") { model.auth.browser.value is BrowserSignIn.Failed }
+            assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), model.auth.browser.value)
+
             val opened = java.util.concurrent.atomic.AtomicReference<String?>(null)
             model.auth.startBrowserSignIn { opened.set(it) }
             until("core's answer") { model.auth.browser.value != BrowserSignIn.Opening }
