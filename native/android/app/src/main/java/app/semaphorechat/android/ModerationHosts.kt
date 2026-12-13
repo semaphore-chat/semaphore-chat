@@ -35,7 +35,8 @@ private fun WatchTarget(store: ModerationStore, key: TargetKey) {
 
 /**
  * The profile sheet's moderation group for [userId] in [communityId] (none outside a community,
- * or before the profile's [name] is known). Each action opens its dialog ([ModerationDialogHost]).
+ * or before the profile's [name] is known). Each action opens its dialog ([ModerationDialogHost]);
+ * Manage roles (with UPDATE_MEMBER) closes the sheet ([onClose]) and opens the member's roles.
  */
 @Composable
 fun profileModerationSlot(
@@ -44,15 +45,27 @@ fun profileModerationSlot(
     userId: String,
     name: String?,
     format: ChatFormat,
+    onClose: () -> Unit = {},
 ): (@Composable ColumnScope.() -> Unit)? {
     if (communityId == null) return null
     val store = model.store.moderation
     val key = remember(communityId, userId) { TargetKey(communityId, userId) }
     WatchTarget(store, key)
     val targets by store.targets.collectOnMain()
-    val group = memberModeration(targets[key], format)
+    val admin = rememberCommunityAdmin(model, communityId)
+    val rights by admin.model.collectOnMain()
+    val group = memberModeration(targets[key], format, assignRoles = rights.rights?.assignRoles == true)
     if (name == null) return null
-    return { ProfileModeration(group) { action -> store.open(dialogFor(action), key, name) } }
+    return {
+        ProfileModeration(
+            group,
+            onAction = { action -> store.open(dialogFor(action), key, name) },
+            onManageRoles = {
+                onClose()
+                model.navigator.openMemberRoles(communityId, userId)
+            },
+        )
+    }
 }
 
 /**
@@ -66,10 +79,12 @@ fun MemberActionsHost(model: AppModel, communityId: String, format: ChatFormat, 
     val open = menu?.takeIf { it.key.communityId == communityId } ?: return
     WatchTarget(store, open.key)
     val targets by store.targets.collectOnMain()
+    val admin = rememberCommunityAdmin(model, communityId)
+    val rights by admin.model.collectOnMain()
     MemberActionsSheet(
         open = true,
         name = open.name,
-        model = memberModeration(targets[open.key], format),
+        model = memberModeration(targets[open.key], format, assignRoles = rights.rights?.assignRoles == true),
         onProfile = {
             store.closeMenu()
             onProfile(open.key.userId)
@@ -77,6 +92,10 @@ fun MemberActionsHost(model: AppModel, communityId: String, format: ChatFormat, 
         onAction = { action -> store.open(dialogFor(action), open.key, open.name) },
         onClose = store::closeMenu,
         onRetry = model.store::retry,
+        onManageRoles = {
+            store.closeMenu()
+            model.navigator.openMemberRoles(open.key.communityId, open.key.userId)
+        },
     )
 }
 

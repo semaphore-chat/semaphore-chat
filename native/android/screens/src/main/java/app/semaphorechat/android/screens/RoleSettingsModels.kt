@@ -27,6 +27,9 @@ data class RoleItem(
     val canMoveDown: Boolean = false,
     val editBlocked: RoleBlock? = null,
     val deleteBlocked: RoleBlock? = null,
+    /** The user may give it and take it (UPDATE_MEMBER, ranked below theirs, nothing they lack). */
+    val assignable: Boolean = false,
+    val assignBlocked: RoleBlock? = null,
 )
 
 /** A permission group of the editor (core's `PermissionGroup`): its id and its actions, in order. */
@@ -122,15 +125,20 @@ fun roleBlockReason(block: RoleBlock?, change: RoleChange): String = when (block
         when (change) {
             RoleChange.Edit -> "UPDATE_ROLE"
             RoleChange.Delete -> "DELETE_ROLE"
+            RoleChange.Assign -> "UPDATE_MEMBER"
         },
     )
     RoleBlock.Rank -> RoleText.RANK
     RoleBlock.HoldsUngrantable -> RoleText.UNGRANTABLE
     RoleBlock.DefaultRole -> RoleText.DEFAULT_UNDELETABLE
-    null -> if (change == RoleChange.Edit) RoleText.NO_EDIT else RoleText.NO_DELETE
+    null -> when (change) {
+        RoleChange.Edit -> RoleText.NO_EDIT
+        RoleChange.Delete -> RoleText.NO_DELETE
+        RoleChange.Assign -> RoleText.NO_ASSIGN
+    }
 }
 
-enum class RoleChange { Edit, Delete }
+enum class RoleChange { Edit, Delete, Assign }
 
 // ----- the Roles page ------------------------------------------------------------------------------
 
@@ -155,6 +163,8 @@ class RolesPageActions(
     val onOpen: (String?) -> Unit = {},
     val onMove: (String, up: Boolean) -> Unit = { _, _ -> },
     val onEdit: (String) -> Unit = {},
+    /** Role > Members, by the role's id. */
+    val onMembers: (String) -> Unit = {},
     val onAskDelete: (String) -> Unit = {},
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
@@ -207,6 +217,8 @@ class RoleEditActions(
     val onReset: () -> Unit = {},
     val onSave: () -> Unit = {},
     val onFlag: () -> Unit = {},
+    /** Role > Members (an existing role only). */
+    val onMembers: () -> Unit = {},
     val onAskDelete: () -> Unit = {},
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
@@ -252,6 +264,8 @@ object RoleText {
     const val DEFAULT_UNDELETABLE = "Default roles can't be deleted."
     const val NO_EDIT = "You can't edit this role."
     const val NO_DELETE = "You can't delete this role."
+    const val NO_ASSIGN = "You can't give this role to anyone."
+    const val MEMBERS = "Members"
     const val CANT_GRANT = "You don't have this permission."
     const val UNKNOWN = "This app doesn't know this permission. It stays as it is."
     const val OTHER_GROUP = "other"
@@ -367,6 +381,8 @@ object RoleSettingsTags {
     const val RESET = "roles-reset"
     const val EDIT_NAME = "role-edit-name"
     const val EDIT_DELETE = "role-edit-delete"
+    const val MEMBERS = "roles-members"
+    const val EDIT_MEMBERS = "role-edit-members"
 
     fun row(id: String) = "roles-row-$id"
     fun action(action: String) = "role-action-$action"

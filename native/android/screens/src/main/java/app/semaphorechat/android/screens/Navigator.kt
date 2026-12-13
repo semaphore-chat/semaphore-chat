@@ -67,6 +67,10 @@ sealed interface Route {
     data class MentionGroupSettings(val communityId: String, val groupId: String?) : Route
     /** The role editor over Settings > Roles: [roleId] null makes a new role. */
     data class RoleSettings(val communityId: String, val roleId: String?) : Route
+    /** A role's Members over Settings > Roles or its editor (#1188): who holds it, add and remove. */
+    data class RoleMembers(val communityId: String, val roleId: String) : Route
+    /** A member's Manage roles (#1188), over their profile, the members sheet or Settings > Members. */
+    data class MemberRoles(val communityId: String, val userId: String) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -219,8 +223,31 @@ class Navigator(
             it is Route.CommunitySettings && it.communityId == communityId && (section == null || it.section == section) ||
                 it is Route.ChannelSettings && it.communityId == communityId && (section == null || it.page.section == section) ||
                 it is Route.MentionGroupSettings && it.communityId == communityId && (section == null || section == CommunitySection.MentionGroups) ||
-                it is Route.RoleSettings && it.communityId == communityId && (section == null || section == CommunitySection.Roles)
+                it is Route.RoleSettings && it.communityId == communityId && (section == null || section == CommunitySection.Roles) ||
+                it is Route.RoleMembers && it.communityId == communityId && (section == null || section == CommunitySection.Roles) ||
+                it is Route.MemberRoles && it.communityId == communityId && section == null
         }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** A role's Members over where it was opened from (its row sheet or its editor): Back returns there. */
+    fun openRoleMembers(communityId: String, roleId: String) = push(Route.RoleMembers(communityId, roleId))
+
+    /** The role is gone: its Members page leaves the stack, wherever it is (with nothing under it, the community's home). */
+    fun closeRoleMembers(communityId: String, roleId: String) = change { stack ->
+        val page = Route.RoleMembers(communityId, roleId)
+        if (page !in stack) stack else stack.filterNot { it == page }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** A member's Manage roles over where it was opened from: Back returns there. */
+    fun openMemberRoles(communityId: String, userId: String) = push(Route.MemberRoles(communityId, userId))
+
+    /**
+     * The user can't change roles here any more, or the member left ([userId] null: every
+     * member's): those Manage roles pages leave the stack (with nothing under them, the community's home).
+     */
+    fun closeMemberRoles(communityId: String, userId: String? = null) = change { stack ->
+        val closing = { route: Route -> route is Route.MemberRoles && route.communityId == communityId && (userId == null || route.userId == userId) }
+        if (stack.none(closing)) stack else stack.filterNot(closing).ifEmpty { listOf(Route.Community(communityId)) }
     }
 
     /** The role editor over Settings > Roles ([roleId] null: Create role). Back returns to the list. */
@@ -282,6 +309,8 @@ class Navigator(
             is Route.ChannelSettings -> route.communityId
             is Route.MentionGroupSettings -> route.communityId
             is Route.RoleSettings -> route.communityId
+            is Route.RoleMembers -> route.communityId
+            is Route.MemberRoles -> route.communityId
             else -> null
         }
     }

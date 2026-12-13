@@ -161,6 +161,10 @@ class MembersAdminStoresTest {
         store.refresh(setOf(ViewKey.CommunityPermissions("c1")), requested = false)
         assertTrue(store.model.value.page().canAdd)
         assertFalse(store.model.value.page().canModerate)
+        assertFalse(store.model.value.page().canAssignRoles)
+        core.rights = CommunityRights(assignRoles = true)
+        store.refresh(setOf(ViewKey.CommunityPermissions("c1")), requested = false)
+        assertTrue(store.model.value.page().canAssignRoles)
     }
 
     @Test

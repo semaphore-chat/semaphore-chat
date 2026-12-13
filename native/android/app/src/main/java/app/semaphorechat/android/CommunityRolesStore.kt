@@ -106,6 +106,8 @@ fun roleItem(row: RoleRow) = RoleItem(
     canMoveDown = row.canMoveDown,
     editBlocked = row.editBlocked?.let(::roleBlock),
     deleteBlocked = row.deleteBlocked?.let(::roleBlock),
+    assignable = row.assignable,
+    assignBlocked = row.assignBlocked?.let(::roleBlock),
 )
 
 private fun roleBlock(block: CoreRoleBlock) = when (block) {

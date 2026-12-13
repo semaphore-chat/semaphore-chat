@@ -38,8 +38,9 @@ class CommunitySettingsModelsTest {
         // Webhooks live on a channel's page: MANAGE_WEBHOOKS alone opens Channels.
         assertEquals(listOf(CommunitySection.Channels), CommunityRights(manageWebhooks = true).sections())
         assertEquals(listOf(CommunitySection.PrivateChannels), CommunityRights(managePrivateMembers = true).sections())
-        // Members: adding or moderating; Mention groups: any of its four rights.
+        // Members: adding, moderating or giving roles; Mention groups: any of its four rights.
         assertEquals(listOf(CommunitySection.Members), CommunityRights(moderate = true).sections())
+        assertEquals(listOf(CommunitySection.Members), CommunityRights(assignRoles = true).sections())
         assertEquals(listOf(CommunitySection.Members), CommunityRights(addMembers = true).sections())
         listOf(
             CommunityRights(createAliasGroup = true),
