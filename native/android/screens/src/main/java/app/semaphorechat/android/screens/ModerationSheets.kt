@@ -80,12 +80,27 @@ private fun ModerationRows(model: MemberModerationModel, onAction: (ModAction) -
     }
 }
 
+/** Manage roles (#1188): opens the member's roles; off with why when their rank stops it. */
+@Composable
+private fun ManageRolesRow(entry: ManageRolesEntry, onClick: () -> Unit) {
+    ListRow(
+        ModerationText.MANAGE_ROLES,
+        modifier = Modifier.testTag(ModerationText.MANAGE_ROLES_TAG),
+        secondary = entry.blocked?.let(ModerationText::why),
+        leading = { Icon(Icons.ShieldUser, size = IconSize.Md) },
+        chevron = entry.blocked == null,
+        enabled = entry.blocked == null,
+        onClick = onClick,
+    )
+}
+
 /**
  * The profile sheet's moderation group (its action slot, after Message and the friend buttons):
  * a "Moderation" heading and the rows. Nothing at all for someone who may do none of them.
  */
 @Composable
-fun ColumnScope.ProfileModeration(model: MemberModerationModel, onAction: (ModAction) -> Unit) {
+fun ColumnScope.ProfileModeration(model: MemberModerationModel, onManageRoles: () -> Unit = {}, onAction: (ModAction) -> Unit) {
+    model.manageRoles?.let { ManageRolesRow(it, onManageRoles) }
     if (model.rows.isNullOrEmpty()) return
     Column(Modifier.fillMaxWidth().testTag(ModerationText.GROUP_TAG), verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
         Text(ModerationText.SECTION, variant = TextVariant.Section, tone = TextTone.Secondary, heading = true)
@@ -108,10 +123,12 @@ fun MemberActionsSheet(
     onAction: (ModAction) -> Unit,
     onClose: () -> Unit,
     onRetry: () -> Unit = {},
+    onManageRoles: () -> Unit = {},
 ) {
     Sheet(open = open, onClose = onClose, title = name) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ListRow(ModerationText.VIEW_PROFILE, leading = { Icon(Icons.User, size = IconSize.Md) }, onClick = onProfile)
+            model.manageRoles?.let { ManageRolesRow(it, onManageRoles) }
             if (model.failed != null) {
                 Alert(
                     AlertSeverity.Danger,

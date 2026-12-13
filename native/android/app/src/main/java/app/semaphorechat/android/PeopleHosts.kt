@@ -125,7 +125,7 @@ fun DmSheetsHost(
 
 /**
  * A community's members sheet, over its home or one of its channels, kept current while open. For
- * someone who may kick, time out or ban there, a long press on a row opens the member's actions
+ * someone who may kick, time out, ban or change roles there, a long press on a row opens the member's actions
  * ([MemberActionsHost]).
  */
 @Composable
@@ -134,7 +134,7 @@ fun MembersSheetHost(model: AppModel, communityId: String, onOpen: (String) -> U
     val admin = rememberCommunityAdmin(model, communityId)
     val rights by admin.model.collectOnMain()
     val moderation = model.store.moderation
-    val onLongPress: ((MemberItem) -> Unit)? = if (rights.rights?.moderate == true) {
+    val onLongPress: ((MemberItem) -> Unit)? = if (rights.rights?.let { it.moderate || it.assignRoles } == true) {
         { member -> moderation.openMenu(TargetKey(communityId, member.id), member.name) }
     } else {
         null
@@ -189,7 +189,7 @@ fun ProfileSheetHost(
     val name = (profile as? ProfileState.Ready)?.card?.name
     val friendSlot = profileFriendSlot(model, userId, name)
     // Moderation in a community (#1190): after the friend buttons, as Discord's profile has it.
-    val moderationSlot = profileModerationSlot(model, communityId, userId, name, format)
+    val moderationSlot = profileModerationSlot(model, communityId, userId, name, format, onClose)
     val more: @Composable ColumnScope.() -> Unit = {
         friendSlot()
         moderationSlot?.invoke(this)

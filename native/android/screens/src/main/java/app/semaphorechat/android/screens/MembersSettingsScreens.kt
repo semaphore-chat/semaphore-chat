@@ -178,16 +178,17 @@ private fun MemberList(members: List<MemberAdminRow>, model: MembersPageModel, a
             return@SettingsGroup
         }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-            shown.take(SETTINGS_ROWS_SHOWN).forEach { member -> MemberRow(member, model.canModerate, actions, zone) }
+            shown.take(SETTINGS_ROWS_SHOWN).forEach { member -> MemberRow(member, model.canModerate, model.canAssignRoles, actions, zone) }
         }
         if (shown.size > SETTINGS_ROWS_SHOWN) Text(SettingsListText.more(SETTINGS_ROWS_SHOWN), variant = TextVariant.Meta, tone = TextTone.Secondary)
     }
 }
 
 @Composable
-private fun MemberRow(member: MemberAdminRow, canModerate: Boolean, actions: MembersPageActions, zone: ZoneId) {
+private fun MemberRow(member: MemberAdminRow, canModerate: Boolean, canAssignRoles: Boolean, actions: MembersPageActions, zone: ZoneId) {
     val person = member.person
-    val opens = canModerate && !member.me
+    // Moderation never on your own row; Manage roles on anyone's, yours included.
+    val opens = canModerate && !member.me || canAssignRoles
     val secondary = listOfNotNull(person.handle, member.joinedAtMs?.let { joinedLabel(it, zone) }).joinToString(" · ").ifEmpty { null }
     ListRow(
         person.name,
