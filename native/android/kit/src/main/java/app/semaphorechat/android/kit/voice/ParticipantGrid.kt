@@ -39,7 +39,10 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconButtonVariant
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
@@ -262,8 +265,9 @@ private fun PersonPress(
  * Someone's screen share, large (the web's focused layout): the share fills the space above, and
  * everyone in the call sits in a strip under it that scrolls sideways. The share's demand is
  * [VideoTileRequest.focused], at its real size; the strip's cameras are demanded too. A press of
- * the share, or [onBack], goes back to the grid. A long press of the share, or a press of someone
- * in the strip, calls [onOpenPerson] with their id.
+ * the share, or [onBack], goes back to the grid, and the share's corner has that button: the grid
+ * icon, beside [onFullscreen]'s fullscreen button when there is one. A long press of the share, or
+ * a press of someone in the strip, calls [onOpenPerson] with their id.
  */
 @Composable
 fun FocusedShare(
@@ -273,6 +277,7 @@ fun FocusedShare(
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
     onOpenPerson: ((String) -> Unit)? = null,
+    onFullscreen: (() -> Unit)? = null,
 ) {
     val gap = Tokens.Space.Sm
     val stripTile = 88.dp
@@ -290,6 +295,8 @@ fun FocusedShare(
                 sharer,
                 Modifier.fillMaxWidth().height(shareHeight),
                 focused = true,
+                // Real buttons take the corner the tile's own icon would use.
+                showActionIcon = false,
                 onClick = onBack,
                 onLongClick = onOpenPerson?.let { open -> { open(sharer.id) } },
             )
@@ -304,5 +311,30 @@ fun FocusedShare(
                 }
             }
         }
+        Row(
+            modifier = Modifier.align(Alignment.TopEnd).padding(Tokens.Space.Xs),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            onFullscreen?.let { fullscreen ->
+                IconButton(
+                    icon = Icons.Maximize,
+                    label = FocusedShareText.FULLSCREEN,
+                    onClick = fullscreen,
+                    variant = IconButtonVariant.Soft,
+                )
+            }
+            IconButton(
+                icon = Icons.LayoutGrid,
+                label = shareTileAction(focused = true),
+                onClick = onBack,
+                variant = IconButtonVariant.Soft,
+            )
+        }
     }
+}
+
+/** The focused share's own words. */
+object FocusedShareText {
+    const val FULLSCREEN = "Fullscreen"
 }

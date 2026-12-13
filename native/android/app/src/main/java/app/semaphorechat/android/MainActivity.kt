@@ -117,6 +117,8 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.FullscreenWindow
+import app.semaphorechat.android.screens.NoFullscreenWindow
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsSection
@@ -364,6 +366,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
     val ui = rememberCoroutineScope()
+    // The window a share goes fullscreen in (landscape, no bars, screen on): the activity's.
+    val fullscreenWindow: FullscreenWindow = remember(context) {
+        (context.findActivity() as? ComponentActivity)?.let(::ActivityFullscreenWindow) ?: NoFullscreenWindow
+    }
     // The update check and install, process-wide: a rotation during a download keeps it.
     val updates = remember(context) { UpdateHost.get(context) }
     val updateState by updates.state.collectOnMain()
@@ -801,6 +807,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onShare = onShare,
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
             is Route.Channel -> {
@@ -889,6 +896,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
                     onSoundboard = onSoundboard,
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
         }
