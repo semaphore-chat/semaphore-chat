@@ -103,6 +103,7 @@ class RemoteContentRulesTest {
      *
      * `VideoPlayback.kt` may call `setDataSource`, but only with its own [RangeDataSource]: the
      * player reads the bytes core fetched (`file_range`, the session's server), never a URL.
+     * `SoundboardDecoder.kt` likewise: its extractor reads only the clip bytes core handed it.
      */
     @Test
     fun noMainSourceFetchesOnItsOwnOrLetsTheFetcherReachPrivateAddresses() {
@@ -129,6 +130,15 @@ class RemoteContentRulesTest {
                 listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
                     .filter { it in text }
                     .forEach { found -> fail("VideoPlayback.kt must not use $found") }
+            }
+            if (file.name == "SoundboardDecoder.kt") {
+                // The extractor, fed from memory: the clip bytes core fetched for a sound.
+                assertTrue(text.contains("class ClipSource(private val bytes: ByteArray) : MediaDataSource()"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("extractor.setDataSource(ClipSource(bytes))", "")
+                listOf("Uri", "FileDescriptor", "http", "AssetFileDescriptor", "String)")
+                    .filter { it in text }
+                    .forEach { found -> fail("SoundboardDecoder.kt must not use $found") }
             }
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }

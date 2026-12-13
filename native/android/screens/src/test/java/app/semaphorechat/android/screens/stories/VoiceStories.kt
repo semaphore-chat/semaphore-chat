@@ -42,13 +42,50 @@ import app.semaphorechat.android.screens.FailedJoinDetails
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.JoinFailureKind
 import app.semaphorechat.android.screens.JoinFailureNotice
+import app.semaphorechat.android.screens.CallSound
+import app.semaphorechat.android.screens.CallSoundboardModel
+import app.semaphorechat.android.screens.CallSoundboardSheet
+import app.semaphorechat.android.screens.CallSoundboardText
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import app.semaphorechat.android.screens.Load
 import java.time.ZoneId
 
 private val none: () -> Unit = {}
 
 @Composable
-private fun Call(model: VoiceCallModel, focused: String? = null) =
-    VoiceCallScreen(model, none, none, none, none, none, focusedShare = focused)
+private fun Call(model: VoiceCallModel, focused: String? = null, soundboard: (() -> Unit)? = null) =
+    VoiceCallScreen(model, none, none, none, none, none, focusedShare = focused, onSoundboard = soundboard)
+
+private val SOUNDS = listOf(
+    CallSound("s1", "Airhorn", "\uD83D\uDCEF"),
+    CallSound("s2", "Rimshot", "\uD83E\uDD41"),
+    CallSound("s3", "Sad trombone", "\uD83C\uDFBA"),
+    CallSound("s4", "Crickets"),
+    CallSound("s5", "Applause", "\uD83D\uDC4F"),
+    CallSound("s6", "Bruh", "\uD83D\uDE10"),
+)
+
+/** Many sounds, some with names too long for a tile. */
+private val MANY_SOUNDS = (1..30).map { i ->
+    if (i % 7 == 0) CallSound("m$i", "A sound with a name far too long for its tile $i", "\uD83D\uDD14") else CallSound("m$i", "Sound $i", listOf("\uD83C\uDF89", "\uD83D\uDC38", null)[i % 3])
+}
+
+/** The call with its soundboard sheet open over it, in a frame of [width] by [height] when given. */
+@Composable
+private fun Soundboard(model: CallSoundboardModel, width: Int? = null, height: Int? = null) {
+    var frame: Modifier = Modifier
+    if (width != null) frame = frame.requiredWidth(width.dp)
+    if (height != null) frame = frame.requiredHeight(height.dp)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
+        Box(frame.then(if (width == null && height == null) Modifier.fillMaxSize() else Modifier)) {
+            Call(call(people = CLEAN(4)), soundboard = none)
+            CallSoundboardSheet(open = true, model = model, onPlay = {}, onStop = none, onRetry = none, onClose = none)
+        }
+    }
+}
 
 /** [people] with person [index] sharing their screen (frames drawn by the story's fake surface). */
 private fun sharing(people: List<VoiceParticipant>, index: Int): List<VoiceParticipant> =
@@ -376,4 +413,28 @@ val VOICE_STORIES: List<Story> = listOf(
             }
         }
     },
+    // The call's soundboard (#1182): the header's button, then its sheet in every state. A user
+    // without READ_SOUNDBOARD_SOUND, or a DM call, has no button: the stories above.
+    Story("screen-voice-soundboard-button") { Call(call(people = CLEAN(4)), soundboard = none) },
+    Story("screen-voice-soundboard-loading") { Soundboard(CallSoundboardModel()) },
+    Story("screen-voice-soundboard-empty") { Soundboard(CallSoundboardModel(Load.Ready(emptyList()))) },
+    Story("screen-voice-soundboard-empty-can-add") { Soundboard(CallSoundboardModel(Load.Ready(emptyList()), canAdd = true)) },
+    Story("screen-voice-soundboard-error") {
+        Soundboard(CallSoundboardModel(Load.Failed("Can't reach the server. Check your connection and try again.")))
+    },
+    Story("screen-voice-soundboard-ready") { Soundboard(CallSoundboardModel(Load.Ready(SOUNDS))) },
+    Story("screen-voice-soundboard-many") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS))) },
+    Story("screen-voice-soundboard-starting") { Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), starting = "s2")) },
+    Story("screen-voice-soundboard-playing") { Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), playing = "s3")) },
+    Story("screen-voice-soundboard-play-failed") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), error = "The call refused the soundboard."))
+    },
+    Story("screen-voice-soundboard-muted") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.MUTED))
+    },
+    Story("screen-voice-soundboard-server-muted-playing") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), playing = "s1", blocked = CallSoundboardText.SERVER_MUTED))
+    },
+    Story("screen-voice-soundboard-narrow") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS)), width = 320) },
+    Story("screen-voice-soundboard-landscape") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS), playing = "m2"), height = 360) },
 )

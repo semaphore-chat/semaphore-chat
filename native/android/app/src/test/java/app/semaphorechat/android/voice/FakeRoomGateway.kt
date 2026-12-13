@@ -231,6 +231,29 @@ class FakeRoomGateway : RoomGateway {
         this.playback = playback
     }
 
+    /** Every clip [playSoundboard] got, in order, and the end callback of the one playing. */
+    val soundboardPlays = mutableListOf<SoundboardClip>()
+    var soundboardStops = 0
+        private set
+    private var soundboardEnd: (() -> Unit)? = null
+
+    override fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit) {
+        soundboardPlays += clip
+        soundboardEnd = onEnd
+    }
+
+    override fun stopSoundboard(): Boolean {
+        soundboardStops++
+        val was = soundboardEnd != null
+        soundboardEnd = null
+        return was
+    }
+
+    /** The sound playing plays out, as the mixer's capture side reaching its end. */
+    fun endSoundboard() {
+        soundboardEnd?.also { soundboardEnd = null }?.invoke()
+    }
+
     /** What [stats] returns; a test sets it. Null outside a room. */
     var nextStats: RoomGateway.Stats? = null
     var statsFailure: Exception? = null

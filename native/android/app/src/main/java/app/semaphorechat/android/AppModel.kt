@@ -239,6 +239,8 @@ class AppModel(
                 store.keepModerationSettings { navigator.stack.value }
             }
         }
+        // The call's soundboard lives while the call is in its community.
+        voice?.let { calls -> scope.launch { calls.room.collect { store.keepCallSoundboard((it as? VoiceRoomRef)?.communityId) } } }
         // Created, joined or opened from the sheet: the place a cold start returns to, as any other.
         store.communityAdd.onOpenCommunity = { id ->
             allOpenState.value = false

@@ -502,6 +502,12 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 max = 200f,
                 formatValue = { VoiceSettingsText.percent(Math.round(it)) },
             )
+            Switch(
+                checked = model.soundboardSounds,
+                onCheckedChange = actions.onSoundboardSounds,
+                label = VoiceSettingsText.SOUNDBOARD_SOUNDS,
+                description = VoiceSettingsText.SOUNDBOARD_SOUNDS_DESCRIPTION,
+            )
         }
         SettingsGroup(VoiceSettingsText.QUALITY) {
             RadioGroup(

@@ -12,6 +12,7 @@ import app.semaphorechat.android.screens.selfQuality
 import app.semaphorechat.android.screens.CallDetailsSheet
 import app.semaphorechat.android.screens.CallDetailsText
 import app.semaphorechat.android.screens.CallMenuSheet
+import app.semaphorechat.android.screens.CallSoundboardSheet
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.ParticipantActions
@@ -474,9 +475,26 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     var audioOpen by remember { mutableStateOf(false) }
     var callMenuOpen by remember { mutableStateOf(false) }
+    var soundboardOpen by remember { mutableStateOf(false) }
     // The call ended while its options were open: the next call starts with them closed.
     LaunchedEffect(call == null) {
-        if (call == null) callMenuOpen = false
+        if (call == null) {
+            callMenuOpen = false
+            soundboardOpen = false
+        }
+    }
+    // The soundboard of a channel call's community (#1182): its button shows with the right to see it.
+    val soundboardCommunity = (callRoom as? VoiceRoomRef)?.communityId
+    val soundboard = soundboardCommunity?.let { remember(it) { model.store.callSoundboard(it) } }
+    val soundboardState by (soundboard?.model ?: remember { MutableStateFlow(CallSoundboardState()) }).collectOnMain()
+    val soundboardShown = soundboardOpen && call != null && soundboard != null && soundboardState.available
+    LaunchedEffect(soundboard, soundboardShown) {
+        if (soundboardShown) soundboard?.open() else soundboard?.close()
+    }
+    val onSoundboard: (() -> Unit)? = if (soundboard != null && soundboardState.available) {
+        { soundboardOpen = true }
+    } else {
+        null
     }
     // The inbox's New message picker and a conversation's sheets: they belong to the screen they
     // opened on, so another one starts them closed.
@@ -844,6 +862,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onShare = onShare,
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
+                    onSoundboard = onSoundboard,
                 )
             }
         }
@@ -925,6 +944,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         }
         prejoin?.let { PrejoinContent(it, onJoin = onJoin, onOpenSettings = { openAppSettings(context) }) }
     }
+    CallSoundboardSheet(
+        open = soundboardShown,
+        model = soundboardState.sheet,
+        onPlay = { soundboard?.play(it) },
+        onStop = { soundboard?.stop() },
+        onRetry = model.store::retry,
+        onClose = { soundboardOpen = false },
+    )
     CallMenuSheet(
         open = callMenuOpen && call != null,
         onCallDetails = {

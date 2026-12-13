@@ -39,6 +39,14 @@ class SubscriptionPolicyTest {
     }
 
     @Test
+    fun soundboardSoundsOffLeavesTheSoundboardTracksOut() {
+        assertEquals(
+            listOf(true, false, false, false, false, false, false, false),
+            subscriptions(room, emptyList(), soundboard = false),
+        )
+    }
+
+    @Test
     fun aCameraTileReceivesThatCameraOnly() {
         assertEquals(
             listOf(true, true, true, false, false, false, false, false),

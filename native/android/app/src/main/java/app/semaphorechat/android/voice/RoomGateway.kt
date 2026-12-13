@@ -215,4 +215,14 @@ interface RoomGateway {
 
     /** How a remote audio track plays from the moment it is subscribed (see [Playback]). */
     fun setPlayback(playback: Playback)
+
+    /**
+     * Plays [clip] into the call, mixed into the mic after its gate, and into what we hear,
+     * replacing any sound playing ([SoundboardMixer]). [onEnd] runs once, on an audio thread, when
+     * it has played out; a stop or a newer sound means it never does.
+     */
+    fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit)
+
+    /** Stops the soundboard sound, if one plays. True if one was playing. */
+    fun stopSoundboard(): Boolean
 }

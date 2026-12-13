@@ -3,7 +3,9 @@
 package app.semaphorechat.android.voice
 
 import android.util.Log
+import app.semaphorechat.android.screens.CallSoundboardText
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +66,10 @@ class LiveKitMediaEngine(
     private val core: MediaEngineCore,
     scope: CoroutineScope,
     private val log: VoiceLog = VoiceLog { message, error -> Log.e(TAG, message, error) },
+    /** Turns a soundboard file into samples; the platform's codecs, or a test's fake. */
+    private val decoder: SoundboardDecoder = PlatformSoundboardDecoder(),
+    /** Where [decoder] runs: never the engine's own one-at-a-time dispatcher. */
+    private val decoding: CoroutineContext = Dispatchers.Default,
     /** Milliseconds on a monotonic clock, for the bitrates. */
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : MediaEngineHost {
@@ -127,6 +133,17 @@ class LiveKitMediaEngine(
     /** Set while [disconnect] runs: a disconnect of our own is not one to rejoin. */
     private var leaving = false
 
+    /** The soundboard sound playing (#1182), by id, until it plays out or is stopped. */
+    private var sound: String? = null
+
+    /** Each play's number: a stop or a newer play makes an older one's end do nothing. */
+    private var soundTurn = 0
+
+    /** Decoded sounds by id, the most recently played last; a few, since each is a few MB. */
+    private val clips = object : LinkedHashMap<String, SoundboardClip>(KEPT_CLIPS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SoundboardClip>?) = size > KEPT_CLIPS
+    }
+
     init {
         engineScope.launch {
             gateway.events.collect { event ->
@@ -154,6 +171,7 @@ class LiveKitMediaEngine(
         statsTotals = null
         cameraOn = false
         endShare()
+        endSound()
         videoDemands = emptyList()
         try {
             gateway.connect(url, token)
@@ -191,6 +209,7 @@ class LiveKitMediaEngine(
         statsTotals = null
         cameraOn = false
         endShare()
+        endSound()
         videoDemands = emptyList()
         gateway.disconnect()
     }
@@ -243,6 +262,8 @@ class LiveKitMediaEngine(
     override fun setMuted(muted: Boolean) {
         launchEngine("the mic could not be set to $muted") {
             this@LiveKitMediaEngine.muted = muted
+            // A muted mic captures nothing, so the sound could not go on: it stops, not pauses.
+            if (muted) endSound()
             syncMic()
             publish()
         }
@@ -251,6 +272,7 @@ class LiveKitMediaEngine(
     override fun setDeafened(deafened: Boolean) {
         launchEngine("the deafen could not be set to $deafened") {
             this@LiveKitMediaEngine.deafened = deafened
+            if (deafened) endSound()
             syncMic()
             applyAudio()
             publish()
@@ -352,6 +374,61 @@ class LiveKitMediaEngine(
     }
 
     /**
+     * Plays a soundboard sound into the call: decoded off the engine's thread (once per sound,
+     * then kept), then mixed into the mic and into what we hear ([SoundboardMixer]), replacing any
+     * sound playing. Refused, in words fit to show, when the mic can't carry it: muted, deafened,
+     * not allowed to speak, or not in a connected call. Returns once it has started.
+     */
+    override suspend fun playSoundboard(soundId: String, bytes: ByteArray) = onEngine {
+        soundRefusal()?.let { throw MediaException.Failed(reason = it) }
+        val clip = clips[soundId] ?: try {
+            withContext(decoding) { decoder.decode(bytes) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            throw MediaException.Failed(reason = failed.message ?: CallSoundboardText.UNREADABLE)
+        }.also { clips[soundId] = it }
+        // The decode let other work run: the call may have ended, or the mic gone off, meanwhile.
+        soundRefusal()?.let { throw MediaException.Failed(reason = it) }
+        val turn = ++soundTurn
+        gateway.playSoundboard(clip) {
+            launchEngine("the end of a soundboard sound was not handled") { soundEnded(turn) }
+        }
+        sound = soundId
+        publish()
+    }
+
+    override fun stopSoundboard() {
+        launchEngine("the soundboard could not be stopped") {
+            endSound()
+            publish()
+        }
+    }
+
+    /** Why a sound can't go into the call now, or null when it can. */
+    private fun soundRefusal(): String? = when {
+        call == null || link !is Link.Connected -> CallSoundboardText.NOT_IN_CALL
+        deafened -> CallSoundboardText.DEAFENED
+        muted -> CallSoundboardText.MUTED
+        !gateway.snapshot().permissions.canPublish -> CallSoundboardText.CANT_SPEAK
+        else -> null
+    }
+
+    /** Stops the sound playing, if any; its end, when it comes, then does nothing. */
+    private fun endSound() {
+        soundTurn++
+        if (sound != null) gateway.stopSoundboard()
+        sound = null
+    }
+
+    /** The sound [turn] played out. */
+    private fun soundEnded(turn: Int) {
+        if (turn != soundTurn) return
+        sound = null
+        publish()
+    }
+
+    /**
      * Settings > Voice & video changed (or was read at start). Applied to the room now, and again
      * on every join; the output volume scales every remote voice at once.
      */
@@ -360,6 +437,7 @@ class LiveKitMediaEngine(
             this@LiveKitMediaEngine.settings = settings.clamped()
             if (gateway.applySettings(this@LiveKitMediaEngine.settings)) syncMic()
             applyAudio()
+            applySubscriptions()
         }
     }
 
@@ -401,6 +479,7 @@ class LiveKitMediaEngine(
                     // The room's end stopped the share's projection, and its consent cannot start
                     // another: the rejoin comes back without it, and core shows it ended.
                     endShare()
+                    endSound()
                     startRejoin()
                     return
                 } else if (event.serverEnded &&
@@ -415,7 +494,11 @@ class LiveKitMediaEngine(
                     link = Link.Disconnected(event.reason)
                 }
             }
-            is RoomGateway.Event.LocalPermissionsChanged -> syncMic()
+            is RoomGateway.Event.LocalPermissionsChanged -> {
+                // No longer allowed to speak: the sound goes with the mic.
+                if (!event.permissions.canPublish) endSound()
+                syncMic()
+            }
             // Data saver follows the network mid-call: the gateway sizes the camera again.
             is RoomGateway.Event.MeteredChanged ->
                 if (settings.dataSaver && cameraOn && link is Link.Connected) gateway.setCameraEnabled(true)
@@ -504,7 +587,7 @@ class LiveKitMediaEngine(
         val tracks = publications.map { (identity, publication) ->
             RemoteTrackInfo(identity, publication.sid, publication.name, publication.source, publication.video)
         }
-        subscriptions(tracks, videoDemands).forEachIndexed { index, wanted ->
+        subscriptions(tracks, videoDemands, soundboard = settings.soundboardSounds).forEachIndexed { index, wanted ->
             val publication = publications[index].second
             if (publication.desired != wanted) publication.setSubscribed(wanted)
         }
@@ -617,6 +700,7 @@ class LiveKitMediaEngine(
                 maySpeak = snapshot.permissions.canPublish,
                 // Video only: no audio sid, so core's replay never waits for one.
                 screenTracks = screen?.let { ShareTracks(videoSid = it.sid, audioSid = null) },
+                soundboard = sound,
             ),
         )
     }
@@ -635,5 +719,8 @@ class LiveKitMediaEngine(
 
     private companion object {
         const val TAG = "SemaphoreVoice"
+
+        /** Decoded sounds kept at once. */
+        const val KEPT_CLIPS = 8
     }
 }
