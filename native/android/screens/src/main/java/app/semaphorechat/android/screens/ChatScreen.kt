@@ -120,6 +120,9 @@ import app.semaphorechat.android.kit.chat.ReactionChip
 import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.AudioTile
 import app.semaphorechat.android.kit.chat.FileTile
 import app.semaphorechat.android.kit.chat.MediaTile
 import app.semaphorechat.android.kit.chat.UploadTile
@@ -335,6 +338,10 @@ class ChatActions(
     val onGifRetry: () -> Unit = {},
     /** The GIF notice's Allow: pictures from other sites on (the Privacy setting). */
     val onGifAllow: () -> Unit = {},
+    /** An audio attachment's Play, Pause, Resume or replay, by its file id. */
+    val onAudioPlayPause: (String) -> Unit = {},
+    /** An audio attachment's seek bar moved, by its file id and the position in ms. */
+    val onAudioSeek: (String, Long) -> Unit = { _, _ -> },
 )
 
 /** The composer's GIF tab, when the server offers GIF search: the search's text, and what it shows (null until shown). */
@@ -395,6 +402,8 @@ fun ChatScreen(
     gifs: GifTab? = null,
     /** The panel opens on its GIF tab (a story's). */
     initialGifTab: Boolean = false,
+    /** The audio attachment playing (or loading, paused or failed), if any: its row shows this. */
+    audio: AudioPlayback = AudioPlayback(),
 ) {
     // The message whose actions are open, by its row key, and whether Delete's question shows.
     var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
@@ -457,7 +466,7 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it.key }
+                        ChatList(chatStartLine(header), chat, format, actions, listState, audio) { actionKey = it.key }
                     }
                 }
             }
@@ -916,6 +925,7 @@ private fun ChatList(
     format: ChatFormat,
     actions: ChatActions,
     listState: LazyListState,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
     val unreadAfter = chat.unread?.afterKey
@@ -1018,6 +1028,7 @@ private fun ChatList(
                         format,
                         actions,
                         chat.rights,
+                        audio,
                         onMessageActions,
                         seen = chat.seen?.takeIf { it.messageKey == entry.message.key },
                         onShowSeen = showSeen,
@@ -1081,6 +1092,7 @@ internal fun MessageItem(
     format: ChatFormat,
     actions: ChatActions,
     rights: MessageRights,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
     /** Inside a thread: no "N replies" link (the thread's own count is the divider) and no nested thread. */
     inThread: Boolean = false,
@@ -1125,7 +1137,7 @@ internal fun MessageItem(
                     cards.forEach { card ->
                         LinkCard(card.site, card.title, card.description, card.imageUrl, onOpen = { actions.onOpenLink(card.url) })
                     }
-                    if (hasFiles) Attachments(message, actions)
+                    if (hasFiles) Attachments(message, actions, audio)
                 }
             }
         },
@@ -1188,7 +1200,7 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
 
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
-private fun Attachments(message: ChatMessage, actions: ChatActions) {
+private fun Attachments(message: ChatMessage, actions: ChatActions, audio: AudioPlayback) {
     val media = message.attachments.filter { it.look != AttachmentLook.File }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         message.attachments.forEach { file ->
@@ -1198,8 +1210,16 @@ private fun Attachments(message: ChatMessage, actions: ChatActions) {
                 if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
             }
             val size = fileSizeText(file.sizeBytes)
-            when (file.look) {
-                AttachmentLook.File -> FileTile(file.name, size, if (file.mimeType.startsWith("audio/")) Icons.Music else Icons.Paperclip, open)
+            when {
+                // A sound plays in the row (the app's one player); it is not handed to another app.
+                file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
+                    name = file.name,
+                    size = size,
+                    state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
+                    onPlayPause = { actions.onAudioPlayPause(file.fileId) },
+                    onSeek = { actions.onAudioSeek(file.fileId, it) },
+                )
+                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open)
                 else -> MediaTile(
                     file.fileId,
                     file.name,

@@ -44,6 +44,17 @@ import app.semaphorechat.android.kit.pressedColour
 import app.semaphorechat.android.kit.standOutFill
 
 /**
+ * The call bar's control names, shared with the tests.
+ */
+object CallBarText {
+    const val MUTE = "Mute"
+    const val UNMUTE = "Unmute"
+    const val DEAFEN = "Deafen"
+    const val UNDEAFEN = "Undeafen"
+    const val LEAVE = "Leave call"
+}
+
+/**
  * The strip shown while you are in a call and looking at something else: the room's name, the
  * call's [status] ("Connecting…", "Reconnecting voice (3)…", or what the caller says when it is
  * fine), and mute, deafen and leave. [busy] puts a spinner where the call's icon is (connecting
@@ -159,7 +170,7 @@ fun CallBar(
             } else {
                 IconButton(
                     icon = if (muted) Icons.MicOff else Icons.Mic,
-                    label = if (muted) "Unmute" else "Mute",
+                    label = if (muted) CallBarText.UNMUTE else CallBarText.MUTE,
                     onClick = onMute,
                     selected = muted,
                 )
@@ -169,11 +180,11 @@ fun CallBar(
             }
             IconButton(
                 icon = if (deafened) Icons.HeadphoneOff else Icons.Headphones,
-                label = if (deafened) "Undeafen" else "Deafen",
+                label = if (deafened) CallBarText.UNDEAFEN else CallBarText.DEAFEN,
                 onClick = onDeafen,
                 selected = deafened,
             )
-            IconButton(Icons.PhoneOff, label = "Leave call", onClick = onLeave, variant = IconButtonVariant.Danger)
+            IconButton(Icons.PhoneOff, label = CallBarText.LEAVE, onClick = onLeave, variant = IconButtonVariant.Danger)
         }
     }
 }

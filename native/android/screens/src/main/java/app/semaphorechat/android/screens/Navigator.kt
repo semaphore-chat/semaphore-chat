@@ -57,6 +57,8 @@ sealed interface Route {
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
     data class Settings(val section: SettingsSection? = null) : Route
+    /** Settings > About > Third-party licences: the short list, then the bundled licences' full texts. */
+    data object Licences : Route
     /**
      * A community's settings: the list ([section] null), or a section pushed over it. Over the
      * community's home.

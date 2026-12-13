@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -17,12 +18,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.AboutScreen
+import app.semaphorechat.android.screens.AboutText
+import app.semaphorechat.android.screens.LicencesScreen
 import app.semaphorechat.android.screens.PrivacyActions
 import app.semaphorechat.android.screens.PrivacyScreen
 import app.semaphorechat.android.screens.AppearanceActions
@@ -62,13 +67,16 @@ import uniffi.semaphore.SessionState
 
 /**
  * The settings screen on top: the list, or a section over it. A section is read from core only
- * while it is shown (the store's [SettingsStore.open] and [SettingsStore.close]).
+ * while it is shown (the store's [SettingsStore.open] and [SettingsStore.close]). [openWeb] opens
+ * About's source repository in the browser (the app's own link opener); the version is this
+ * module's BuildConfig, never read inside the screens.
  */
 @Composable
 fun SettingsHost(
     model: AppModel,
     route: Route.Settings,
     updates: UpdateController? = null,
+    openWeb: (String) -> Unit = {},
 ) {
     val settings = model.store.settings
     val section = route.section
@@ -80,6 +88,7 @@ fun SettingsHost(
             onBack = model::back,
             onOpen = model::openSettingsSection,
             onSignOut = model.signOut::ask,
+            version = BuildConfig.VERSION_NAME,
         )
         return
     }
@@ -138,6 +147,12 @@ fun SettingsHost(
             SessionsScreen(sessions, actions, onBack = model::back)
         }
         SettingsSection.Profile -> ProfileHost(model)
+        SettingsSection.About -> AboutScreen(
+            version = BuildConfig.VERSION_NAME,
+            onOpenSource = { openWeb(AboutText.SOURCE_URL) },
+            onOpenLicences = { model.navigator.push(Route.Licences) },
+            onBack = model::back,
+        )
         SettingsSection.Voice -> VoiceSettingsHost(model)
         SettingsSection.Updates -> {
             if (updates == null) {
@@ -161,6 +176,43 @@ fun SettingsHost(
                 UpdatesScreen(UpdateSettingsModel(automatic, state), actions, onBack = model::back)
             }
         }
+    }
+}
+
+/**
+ * Settings > About > Third-party licences. The full texts are the app's build-generated asset
+ * (`assets/open_source_licences.txt`, see app/build.gradle.kts); it is read here, in the app
+ * module, off the main thread and once per process ([LicenceTextAsset]), then handed to the
+ * screens. A missing asset reads as null, and the page shows the short list only.
+ */
+@Composable
+fun LicencesHost(model: AppModel) {
+    val context = LocalContext.current.applicationContext
+    val text by produceState(initialValue = LicenceTextAsset.cached, context) {
+        value = withContext(Dispatchers.IO) { LicenceTextAsset.load(context) }
+    }
+    LicencesScreen(licenceText = text, onBack = model::back)
+}
+
+/** The bundled licences' text asset, read once per process (null when it is missing or unreadable). */
+private object LicenceTextAsset {
+    private const val NAME = "open_source_licences.txt"
+
+    @Volatile
+    private var loaded = false
+
+    @Volatile
+    private var text: String? = null
+
+    val cached: String? get() = if (loaded) text else null
+
+    @Synchronized
+    fun load(context: Context): String? {
+        if (!loaded) {
+            text = runCatching { context.assets.open(NAME).bufferedReader().use { it.readText() } }.getOrNull()
+            loaded = true
+        }
+        return text
     }
 }
 

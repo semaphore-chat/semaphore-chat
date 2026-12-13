@@ -8,6 +8,7 @@ import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.AboutScreen
 import app.semaphorechat.android.screens.CallSoundRow
 import app.semaphorechat.android.screens.CallSoundsSettings
 import app.semaphorechat.android.screens.SettingsFrame
@@ -22,6 +23,7 @@ import app.semaphorechat.android.screens.AppearanceScreen
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.IntensityChoice
+import app.semaphorechat.android.screens.LicencesScreen
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.ModeChoice
@@ -64,7 +66,7 @@ private val ACCOUNT = SettingsAccount("u-me", "Alex Rivera", "alex")
 
 @Composable
 private fun ListScreen(dialog: SignOutPhase = SignOutPhase.Idle) {
-    SettingsListScreen(ACCOUNT, none, {}, none)
+    SettingsListScreen(ACCOUNT, none, {}, none, version = "0.13.0")
     SignOutDialog(dialog, none, none)
 }
 
@@ -344,4 +346,29 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("update-banner-needs-permission") { UpdateBanner(UpdateState.NeedsPermission(UPDATE), {}, {}, {}) },
     Story("update-banner-failed") { UpdateBanner(UpdateState.Failed(UPDATE, "The download didn't finish. Check your connection and try again."), {}, {}, {}) },
     Story("settings-updates-long-version") { Updates(UpdateSettingsModel(state = UpdateState.Available(UPDATE.copy(version = "2099.999.999")))) },
+
+    Story("settings-about") { AboutScreen("0.13.0", none, none, none) },
+    Story("settings-about-long-version") { AboutScreen("2099.999.999", none, none, none) },
+    Story("settings-licences") {
+        LicencesScreen(
+            """
+            Fonts: Figtree and Bricolage Grotesque
+            =====================================
+
+            SIL Open Font License, Version 1.1.
+            Copyright (c) 2019 The Figtree Project Authors.
+
+            This Font Software is licensed under the SIL Open Font License, Version 1.1.
+            This license is copied below, and is also available with a FAQ at:
+            https://openfontlicense.org
+
+            Icons: Lucide
+            =============
+
+            ISC License. Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022.
+            """.trimIndent(),
+            none,
+        )
+    },
+    Story("settings-licences-missing") { LicencesScreen(null, none) },
 )

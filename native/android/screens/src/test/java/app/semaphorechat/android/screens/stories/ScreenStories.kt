@@ -199,6 +199,7 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-lounge-loading") { Lounge(communities = Load.Loading, home = null) },
     Story("screen-lounge-error") { Lounge(communities = Load.Failed("Service Unavailable (503)"), home = null) },
+    Story("screen-lounge-sheet-error") { Lounge(communities = Load.Failed("Service Unavailable (503)"), home = null, allOpen = true) },
     Story("screen-lounge-no-communities") { Lounge(communities = Load.Ready(emptyList()), home = null) },
     Story("screen-lounge-no-communities-join-only") {
         Lounge(communities = Load.Ready(emptyList()), home = null, canCreate = false)

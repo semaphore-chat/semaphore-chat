@@ -64,6 +64,25 @@ import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.icon
 
+/** The call screen's control names and states, shared with the tests. */
+object VoiceCallText {
+    const val AUDIO_OUTPUT = "Audio output"
+    const val MUTE = "Mute"
+    const val MUTED = "Muted"
+    const val LIVE = "Live"
+    const val DEAFEN = "Deafen"
+    const val UNDEAFEN = "Undeafen"
+    const val DEAFENED = "Deafened"
+    const val HEARING = "Hearing"
+    const val CAMERA = "Camera"
+    const val SHARE = "Share"
+    const val SHARING = "Sharing"
+    const val LEAVE_CALL = "Leave call"
+    const val LEAVE = "Leave"
+    const val OPEN_SETTINGS = "Open settings"
+    const val NOT_NOW = "Not now"
+}
+
 /**
  * The voice room while you are in it, or joining (the web's `RoomCall` and `RoomControls`): the
  * room's name and status on top with the audio output beside them (as Discord has it), the people
@@ -192,7 +211,7 @@ private fun CallHeader(
         }
         IconButton(
             icon = (model.output ?: AudioOutputKind.Speaker).icon(),
-            label = "Audio output",
+            label = VoiceCallText.AUDIO_OUTPUT,
             onClick = onOutput,
             enabled = model.status != CallStatus.Connecting,
         )
@@ -278,7 +297,7 @@ private fun CallControls(
                 CallControlButton(
                     icon = Icons.MicOff,
                     label = micButtonLabel(model),
-                    caption = "Muted",
+                    caption = VoiceCallText.MUTED,
                     style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
                     stateDescription = pushToTalkButtonState(model),
                     enabled = pushToTalkButtonEnabled(model),
@@ -290,9 +309,9 @@ private fun CallControls(
             CallControlButton(
                 icon = if (off) Icons.MicOff else Icons.Mic,
                 label = micButtonLabel(model),
-                caption = if (off) "Muted" else "Mute",
+                caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
                 style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-                stateDescription = if (off) "Muted" else "Live",
+                stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
                 enabled = ready && !model.serverMuted,
                 dimWhenDisabled = !model.serverMuted,
                 onClick = onMute,
@@ -300,17 +319,17 @@ private fun CallControls(
         }
         CallControlButton(
             icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
-            label = if (model.deafened) "Undeafen" else "Deafen",
-            caption = if (model.deafened) "Deafened" else "Deafen",
+            label = if (model.deafened) VoiceCallText.UNDEAFEN else VoiceCallText.DEAFEN,
+            caption = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.DEAFEN,
             style = if (model.deafened) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = if (model.deafened) "Deafened" else "Hearing",
+            stateDescription = if (model.deafened) VoiceCallText.DEAFENED else VoiceCallText.HEARING,
             enabled = ready,
             onClick = onDeafen,
         )
         CallControlButton(
             icon = if (model.cameraOn) Icons.Video else Icons.VideoOff,
             label = cameraButtonLabel(model),
-            caption = "Camera",
+            caption = VoiceCallText.CAMERA,
             style = if (model.cameraOn) CallControlStyle.Active else CallControlStyle.Normal,
             stateDescription = cameraButtonState(model),
             enabled = ready,
@@ -319,7 +338,7 @@ private fun CallControls(
         CallControlButton(
             icon = Icons.ScreenShare,
             label = shareButtonLabel(model),
-            caption = if (model.sharing) "Sharing" else "Share",
+            caption = if (model.sharing) VoiceCallText.SHARING else VoiceCallText.SHARE,
             style = if (model.sharing) CallControlStyle.Active else CallControlStyle.Normal,
             stateDescription = shareButtonState(model),
             enabled = shareButtonEnabled(model),
@@ -327,8 +346,8 @@ private fun CallControls(
         )
         CallControlButton(
             icon = Icons.PhoneOff,
-            label = "Leave call",
-            caption = "Leave",
+            label = VoiceCallText.LEAVE_CALL,
+            caption = VoiceCallText.LEAVE,
             style = CallControlStyle.Danger,
             onClick = onLeave,
         )
@@ -379,7 +398,7 @@ fun ColumnScope.PrejoinContent(
             )
         }
         if (showMicSettingsAlert(model)) {
-            Alert(AlertSeverity.Info, MIC_OFF_ALERT, action = AlertAction("Open settings", onOpenSettings))
+            Alert(AlertSeverity.Info, MIC_OFF_ALERT, action = AlertAction(VoiceCallText.OPEN_SETTINGS, onOpenSettings))
         }
         prejoinNote(model)?.let {
             Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
@@ -426,8 +445,8 @@ fun MicSettingsSheet(
     Sheet(open = open, onClose = onClose, title = title) {
         Text(text, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            Button(label = "Open settings", onClick = onOpenSettings, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
-            Button(label = "Not now", onClick = onClose, variant = ButtonVariant.Soft, size = ButtonSize.Lg, fullWidth = true)
+            Button(label = VoiceCallText.OPEN_SETTINGS, onClick = onOpenSettings, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
+            Button(label = VoiceCallText.NOT_NOW, onClick = onClose, variant = ButtonVariant.Soft, size = ButtonSize.Lg, fullWidth = true)
         }
     }
 }

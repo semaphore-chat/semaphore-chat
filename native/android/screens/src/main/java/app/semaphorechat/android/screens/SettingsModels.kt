@@ -27,6 +27,7 @@ enum class SettingsSection(val title: String) {
     Privacy("Privacy"),
     Sessions("Sessions"),
     Updates("Updates"),
+    About("About"),
 }
 
 /** The settings' texts, shared with the tests. */
@@ -54,10 +55,33 @@ object SettingsText {
     const val NOTIFICATIONS_SAVED = "Notification settings saved"
     const val TIME_ERROR = "Use the 24-hour form, like 22:00."
 
+    // The sections' fields.
+    const val GENERAL = "General"
+    const val NOTIFICATIONS_LABEL = "Notifications"
+    const val NOTIFICATIONS_DESCRIPTION = "Show notifications for new messages and mentions."
+    const val DIRECT_MESSAGES = "Direct messages"
+    const val DIRECT_MESSAGES_DESCRIPTION = "Get notified for every direct message."
+    const val CHANNELS = "Channels"
+    const val DEFAULT_FOR_CHANNELS = "Default for channels"
+    const val SOUNDS = "Sounds"
+    const val NOTIFICATION_SOUNDS = "Notification sounds"
+    const val NOTIFICATION_SOUNDS_DESCRIPTION = "Play a sound when a notification arrives."
+    const val SOUND = "Sound"
+    const val DO_NOT_DISTURB = "Do Not Disturb"
+    const val DO_NOT_DISTURB_DESCRIPTION = "No notifications between these times, in this device's time zone."
+    const val FROM = "From"
+    const val UNTIL = "Until"
+
     // Appearance.
     const val APPEARANCE_DESCRIPTION = "Pick a colour and the app works out the rest. Changes apply as you go."
     const val COLOUR_HELPER = "Any colour works: the app keeps text readable on it."
     const val COLOUR_ERROR = "Use a colour like #8e75ff."
+    const val MODE = "Mode"
+    const val MATCH_SYSTEM = "Match system"
+    const val MATCH_SYSTEM_DESCRIPTION = "Follow your device's light or dark setting."
+    const val COLOUR = "Colour"
+    const val INTENSITY = "Intensity"
+    const val CUSTOM_COLOUR = "Custom colour"
 
     // Privacy: the web's `PrivacySection.tsx` and desktop's `settings/privacy.rs`, verbatim.
     const val REMOTE_CONTENT_LABEL = "Load pictures and previews from other sites"
@@ -74,6 +98,8 @@ object SettingsText {
     const val SESSIONS_LOADING = "Loading sessions"
     const val SESSIONS_FAILED = "Couldn't load your sessions."
     const val ALONE = "You are not signed in anywhere else."
+    const val THIS_DEVICE = "This device"
+    const val OTHER_DEVICES = "Other devices"
     const val OTHERS_FAILED = "Couldn't sign out the other devices. Try again."
     const val SIGN_OUT_OTHERS = "Sign out of all other devices"
     const val SIGN_OUT_OTHERS_TITLE = "Sign out of all other devices?"
@@ -85,6 +111,16 @@ object SettingsText {
     const val PROFILE_FAILED = "Couldn't load your profile."
     const val PROFILE_SAVE_FAILED = "Couldn't save your profile. Try again."
     const val PROFILE_SAVED = "Profile saved"
+    const val PREVIEW = "Preview"
+    const val AVATAR = "Avatar"
+    const val BANNER = "Banner"
+    const val AVATAR_NAME = "avatar"
+    const val BANNER_NAME = "banner"
+    const val DISPLAY_NAME = "Display name"
+    const val STATUS = "Status"
+    const val STATUS_PLACEHOLDER = "What are you up to?"
+    const val ABOUT_ME = "About me"
+    const val ABOUT_ME_PLACEHOLDER = "Tell others about yourself"
 
     fun unsaved(changes: Int): String = "$changes unsaved ${if (changes == 1) "change" else "changes"}"
 
@@ -100,6 +136,45 @@ object SettingsText {
         "This signs you out of $count other ${if (count == 1) "device" else "devices"}. You stay signed in here."
 
     fun othersDone(count: Int) = "Signed out of $count other ${if (count == 1) "device" else "devices"}"
+
+    fun signOutOf(device: String) = "Sign out of $device"
+
+    fun displayNameHelp(username: String) = "Shown instead of your username, @$username."
+
+    fun newPicture(name: String, file: String) = "New $name: $file"
+
+    fun pictureRemoved(name: String) = "The $name is removed when you save."
+
+    fun changePicture(name: String) = "Change $name"
+
+    fun removePicture(name: String) = "Remove $name"
+}
+
+/** Settings > About's texts, shared with the tests. */
+object AboutText {
+    const val TITLE = "About"
+    const val APP = "Semaphore Chat"
+    const val LICENCE = "Licence: AGPL-3.0-only"
+    const val SOURCE = "Source code"
+    const val SOURCE_URL = "https://github.com/semaphore-chat/semaphore-chat"
+    const val THIRD_PARTY = "Third-party licences"
+    const val LIBRARIES_TITLE = "Bundled libraries"
+
+    /** The heading over the full licence texts, below the short list. */
+    const val FULL_LICENCES = "Full licence texts"
+
+    /** The bundled libraries, in the words the About page lists them. */
+    val LIBRARIES = listOf(
+        "Jetpack Compose and AndroidX — Apache-2.0",
+        "Kotlin — Apache-2.0",
+        "LiveKit Android SDK — Apache-2.0",
+        "WebRTC — BSD-3-Clause",
+        "uniffi — MPL-2.0",
+        "Rust crates: see the source repository",
+    )
+
+    /** "Version 0.13.0": the list's foot and the About page. */
+    fun version(name: String) = "Version $name"
 }
 
 /**

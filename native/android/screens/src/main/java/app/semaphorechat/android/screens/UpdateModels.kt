@@ -97,6 +97,7 @@ class UpdateMachine(initial: UpdateState = UpdateState.Idle) {
 /** The words of the update banner and Settings > Updates. */
 object UpdateText {
     const val TITLE = "General"
+    const val CHECK_RELEASE_PAGE = "Check the release page for the new version."
     const val CHECK_NOW = "Check now"
     const val CHECKING = "Checking for updates…"
     const val NOT_CHECKED = "Not checked yet."
