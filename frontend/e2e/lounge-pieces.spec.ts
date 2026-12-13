@@ -180,7 +180,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     });
   }
 
-  test("the left island shows the server's channels and rooms; a private channel stays hidden from a member; the community menu is the owner's only", async ({
+  test("the left island shows the server's channels and rooms; a private channel stays hidden from a member; only the owner's community menu has Community settings", async ({
     browser,
     request,
   }, testInfo) => {
@@ -197,7 +197,10 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await expect(left.getByRole('link', { name: startsWith('staff') })).toHaveCount(0);
       await expect(left.getByText(/^\d+ online$/)).toBeVisible(EVENTUAL);
       expect(await aroundCount(member.page)).toBeGreaterThanOrEqual(1);
-      await expect(member.page.getByRole('button', { name: `${world.c1.name}, community menu` })).toHaveCount(0);
+      await member.page.getByRole('button', { name: `${world.c1.name}, community menu` }).click();
+      await expect(member.page.getByRole('menuitem', { name: 'Leave community' })).toBeVisible();
+      await expect(member.page.getByRole('menuitem', { name: 'Community settings' })).toHaveCount(0);
+      await member.page.keyboard.press('Escape');
       await shot(member.page, testInfo, 'p3-member-left-island');
 
       const ownerLeft = leftIsland(owner.page);
