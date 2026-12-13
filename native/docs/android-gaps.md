@@ -199,7 +199,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Community admin | Custom emoji management | missing | — | #1189 |
 | Community admin | Soundboard management | missing | — | #1189 |
 | Moderation | Kick, ban, timeout from a member | done: a Moderation group on the member's profile and a long press on their row in the members sheet; Kick, Timeout (presets) or Remove timeout, Ban (permanent or a preset length), each with an optional reason; an action their rank stops shows disabled with why | `screens/ModerationSheets.kt`, `app/ModerationStore.kt`, `app/ModerationHosts.kt` | #1190 |
-| Moderation | Ban list, timeout list, moderation log | missing | — | #1190 |
+| Moderation | Ban list, timeout list, moderation log | done: Settings > Moderation, with Bans and Timeouts (VIEW_BAN_LIST) and Log (VIEW_MODERATION_LOGS) as tabs; Unban or Remove on a row the user may lift, with a reason; the log's filter and Load more; a timeout's end re-reads the list | `screens/ModerationSettingsScreen.kt`, `app/ModerationSettingsStore.kt` | #1190 |
 | Moderation | Reason when removing someone else's message | done: the delete question asks for one when it is a moderator's removal | `screens/MessageActionSheets.kt` | #1190 |
 | Moderation | Permission-gated actions | partial: messages only (`MessageRights`) | `screens/MessageActions.kt:40` | #1186–#1190 |
 

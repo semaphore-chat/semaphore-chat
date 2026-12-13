@@ -148,6 +148,12 @@ val MODERATION_STORIES: List<Story> = listOf(
     Story("moderation-timeout-busy") { Dialog(timeout().copy(seconds = 3_600, reason = "Cool off", busy = true)) },
     Story("moderation-timeout-failed") { Dialog(timeout().copy(error = "Service Unavailable (503)")) },
     Story("moderation-remove-timeout") { Dialog(ModerationDialogModel(ModerationDialogKind.RemoveTimeout, KAI.name)) },
+    // Unban, from Settings > Moderation (#1190, part 2).
+    Story("moderation-unban") { Dialog(ModerationDialogModel(ModerationDialogKind.Unban, KAI.name, reason = "Served their time")) },
+    Story("moderation-unban-busy") { Dialog(ModerationDialogModel(ModerationDialogKind.Unban, KAI.name, busy = true)) },
+    Story("moderation-unban-failed") {
+        Dialog(ModerationDialogModel(ModerationDialogKind.Unban, KAI.name, error = "You can't lift a ban set by a higher role."))
+    },
     // Ban.
     Story("moderation-ban") { Dialog(ban()) },
     Story("moderation-ban-temporary") { Dialog(ban(permanent = false).copy(reason = "Raid from another server")) },

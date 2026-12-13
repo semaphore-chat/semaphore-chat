@@ -148,7 +148,8 @@ fun ModerationDialog(model: ModerationDialogModel?, actions: ModerationDialogAct
     ) {
         if (model == null) return@Dialog
         Button(ModerationText.CANCEL, onClick = { if (!busy) actions.onCancel() }, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !busy)
-        val danger = model.kind != ModerationDialogKind.RemoveTimeout
+        // Lifting a timeout or a ban undoes one: not a danger.
+        val danger = model.kind != ModerationDialogKind.RemoveTimeout && model.kind != ModerationDialogKind.Unban
         Button(
             ModerationText.confirm(model.kind),
             onClick = { if (!busy && model.canConfirm) actions.onConfirm() },

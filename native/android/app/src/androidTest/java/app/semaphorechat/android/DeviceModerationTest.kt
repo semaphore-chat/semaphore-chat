@@ -26,6 +26,13 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.CommunitySection
+import app.semaphorechat.android.screens.CommunitySettingsTags
+import app.semaphorechat.android.screens.LogKind
+import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.ModerationSettingsText
+import app.semaphorechat.android.screens.ModerationTab
+import androidx.compose.ui.test.hasContentDescription
 import app.semaphorechat.android.screens.MembersText
 import app.semaphorechat.android.screens.ModAction
 import app.semaphorechat.android.screens.ModerationDialogKind
@@ -58,6 +65,10 @@ import org.junit.runner.RunWith
  *   Timeout, then (re-read from the server) Remove timeout;
  * - Samira, the community's admin, outranks a Moderator: her actions show, off, with why;
  * - zara's profile: Kick with a reason, and the profile closes once she is gone.
+ *
+ * And Settings > Moderation (#1190, part 2), as pri made a Community Admin (VIEW_BAN_LIST,
+ * UNBAN_USER and VIEW_MODERATION_LOGS, no BAN_USER): a ban the owner made (the fake's
+ * `moderate_as`, as a Community Admin for that moment) is listed, Unban with a reason lifts it, and the log records it.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -242,6 +253,56 @@ class DeviceModerationTest {
             gone(hasTestTag(ProfileText.SHEET_TAG))
         } finally {
             // The rest of the run expects pri as the scenario has her.
+            actAs(server, community, pri, "role-member-c-couch")
+            closeAndAwaitDetach(scenario)
+        }
+    }
+
+    @Test
+    fun anAdminSeesABanInSettingsAndLiftsIt() {
+        val server = argument("server")
+        val community = argument("community")
+        val pri = argument("author")
+        val noah = entity("u-noah")
+        // The ban to lift: the owner's, made while they outrank noah (the fake, like core today,
+        // holds an owner to the rank rule), then back to the Member the rest of the run expects.
+        val me = entity("me")
+        actAs(server, community, me, "role-community-admin-c-couch")
+        control(server, "moderate_as", """{"moderatorId":"$me","action":"ban","communityId":"$community","userId":"$noah","reason":"device test"}""")
+        actAs(server, community, me, "role-member-c-couch")
+        actAs(server, community, pri, "role-community-admin-c-couch")
+        control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            DeviceSignIn.signIn(compose, server, user = "pri")
+            // The community menu, once its rights are known; Community settings; Moderation.
+            tap(hasContentDescription(LoungeText.menuLabel(DeviceSignIn.FIRST_COMMUNITY)))
+            waitFor(hasTestTag(CommunitySettingsTags.MENU_READY))
+            tap(hasTestTag(CommunitySettingsTags.MENU_SETTINGS))
+            tap(hasTestTag(CommunitySettingsTags.section(CommunitySection.Moderation)))
+
+            // Bans, the first tab: noah, with the reason, and Unban.
+            val banned = hasTestTag(ModerationSettingsText.banTag(noah))
+            waitFor(banned)
+            waitFor(hasText("Reason: device test"))
+            tap(hasTestTag(ModerationSettingsText.unbanTag(noah)))
+            waitFor(dialog)
+            val reason = hasSetTextAction() and hasAnyAncestor(hasTestTag(ModerationText.REASON_TAG))
+            waitUnmerged(reason)
+            compose.onNode(reason, useUnmergedTree = true).performTextReplacement("served their time")
+            tap(confirm(ModerationDialogKind.Unban))
+            gone(dialog)
+            // Core reads the list again after the server answers: noah is gone from it.
+            gone(banned)
+            waitFor(hasText(ModerationSettingsText.NO_BANS))
+
+            // The log has it, newest first.
+            tap(hasContentDescription(ModerationTab.Log.label) and hasClickAction())
+            waitFor(hasText(LogKind.Unban.label))
+            waitFor(hasText("Reason: served their time", substring = true))
+        } finally {
             actAs(server, community, pri, "role-member-c-couch")
             closeAndAwaitDetach(scenario)
         }

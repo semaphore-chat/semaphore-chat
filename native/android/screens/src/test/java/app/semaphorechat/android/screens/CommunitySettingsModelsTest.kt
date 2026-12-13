@@ -33,7 +33,7 @@ class CommunitySettingsModelsTest {
         assertEquals(listOf(CommunitySection.Overview), CommunityRights(deleteCommunity = true).sections())
         assertEquals(
             CommunitySection.entries,
-            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true).sections(),
+            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true, viewBans = true).sections(),
         )
         val deleteOnly = CommunityMenuModel.of(CommunityRights(deleteCommunity = true))
         assertTrue(deleteOnly.settings && !deleteOnly.invite)

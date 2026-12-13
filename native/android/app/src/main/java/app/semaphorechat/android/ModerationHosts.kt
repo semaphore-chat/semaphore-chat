@@ -17,6 +17,9 @@ import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.MemberActionsSheet
 import app.semaphorechat.android.screens.ModerationDialog
 import app.semaphorechat.android.screens.ModerationDialogActions
+import app.semaphorechat.android.screens.ModerationDialogKind
+import app.semaphorechat.android.screens.ModerationPageActions
+import app.semaphorechat.android.screens.ModerationSettingsScreen
 import app.semaphorechat.android.screens.ProfileModeration
 import app.semaphorechat.android.screens.dialogFor
 import app.semaphorechat.android.screens.memberModeration
@@ -92,4 +95,32 @@ fun ModerationDialogHost(model: AppModel) {
         )
     }
     ModerationDialog(dialog?.model, actions)
+}
+
+/**
+ * Settings > Moderation (#1190, part 2), over its store (which lives while the page is on the
+ * stack). Unban and Remove open the moderation dialog ([ModerationDialogHost], drawn over every
+ * screen): it holds the member, asks for a reason and stays busy until the server answers.
+ */
+@Composable
+fun ModerationSettingsHost(model: AppModel, communityId: String, onBack: () -> Unit) {
+    val store = remember(communityId) { model.store.moderationSettings(communityId) }
+    DisposableEffect(store) {
+        store.open()
+        onDispose {}
+    }
+    val page by store.model.collectOnMain()
+    val moderation = model.store.moderation
+    val actions = remember(store) {
+        ModerationPageActions(
+            onTab = store::select,
+            onUnban = { moderation.open(ModerationDialogKind.Unban, TargetKey(communityId, it.user.id), it.user.name) },
+            onRemoveTimeout = { moderation.open(ModerationDialogKind.RemoveTimeout, TargetKey(communityId, it.user.id), it.user.name) },
+            onFilter = store::setFilter,
+            onMore = store::more,
+            // Core retries what failed; the refresh after it reads the list again.
+            onRetry = model.store::retry,
+        )
+    }
+    ModerationSettingsScreen(page, actions, onBack)
 }
