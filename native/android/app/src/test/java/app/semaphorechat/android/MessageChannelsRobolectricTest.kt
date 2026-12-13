@@ -230,11 +230,14 @@ class MessageChannelsRobolectricTest {
         // MediaPlayer is allowed; SoundPool and ToneGenerator stay banned there too.
         // CallCues.kt plays core's call cues (#1183) on a SoundPool in the call's own audio
         // (voice-communication usage), never a message's sound: only its SoundPool is allowed.
+        // SoundPreview.kt plays a soundboard sound the user tapped Play on in Settings > Soundboard
+        // (#1189: a deliberate tap, like a video, so at media volume): only its MediaPlayer is allowed.
         val offenders = sources.filter { file ->
             val text = file.readText()
             val checked = when (file.name) {
                 "VideoPlayback.kt" -> text.replace(Regex("""\bMediaPlayer\b"""), "")
                 "CallCues.kt" -> text.replace(Regex("""\bSoundPool\b"""), "")
+                "SoundPreview.kt" -> text.replace(Regex("""\bMediaPlayer\b"""), "")
                 else -> text
             }
             forbidden.containsMatchIn(checked)
