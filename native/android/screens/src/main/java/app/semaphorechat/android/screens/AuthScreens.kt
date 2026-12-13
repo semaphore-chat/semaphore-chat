@@ -73,6 +73,23 @@ object SignInText {
     const val REGISTER = "Create an account"
 }
 
+/** Sign in with browser's texts, as desktop's sign-in words them; shared with the tests. */
+object BrowserSignInText {
+    const val BUTTON = "Sign in with browser"
+    const val HELP = "Opens your browser, so you can use its password manager or the session you already have."
+    const val WAITING = "Waiting for your browser…"
+    const val WAITING_HELP = "Finish signing in in the browser, then come back here."
+    const val OPEN_AGAIN = "Open the browser again"
+    const val CANCEL = "Cancel"
+    const val SIGNING_IN = "Signing you in…"
+    const val DENIED = "Sign-in was cancelled in the browser."
+    const val TIMED_OUT = "The browser didn't finish signing in in time. Try again."
+    const val FAILED = "Couldn't sign in through the browser. Try again."
+    const val NOT_OFFERED = "This server doesn't offer signing in with the browser."
+    const val EXPIRED = "That sign-in expired. Try again."
+    const val NO_BROWSER = "Couldn't open a browser. Try again, or sign in with your password."
+}
+
 /** The start screen's texts, shared with the tests. */
 object StartText {
     const val STARTING = "Starting"
@@ -218,8 +235,10 @@ fun ConnectScreen(
 
 /**
  * Sign-in: username and password on the probed server, with the server's own ways in: "Forgot
- * your password?" ([onForgot]) and "Create an account" ([onRegister]) when it offers them. Sign
- * in with the browser will sit beside the Sign in button (#1170).
+ * your password?" ([onForgot]), "Create an account" ([onRegister]) and "Sign in with browser"
+ * ([onBrowser], #1170) when it offers them. While the browser is open the screen says it waits,
+ * with Cancel ([onCancelBrowser]) and a way to open it again; the password form stays usable, and
+ * signing in with it ends the browser's attempt.
  */
 @Composable
 fun SignInScreen(
@@ -230,7 +249,13 @@ fun SignInScreen(
     onChangeServer: () -> Unit,
     onForgot: () -> Unit,
     onRegister: () -> Unit,
+    browser: BrowserSignIn = BrowserSignIn.Idle,
+    onBrowser: () -> Unit = {},
+    onCancelBrowser: () -> Unit = {},
 ) {
+    // Core is signing in with the browser's code: nothing else may start.
+    val redeeming = browser == BrowserSignIn.Redeeming
+    val busy = state.busy || redeeming
     AuthFrame {
         AuthHeading(SignInText.SIGN_IN, state.server)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
@@ -239,7 +264,7 @@ fun SignInScreen(
             state.username,
             onUsernameChange,
             label = SignInText.USERNAME,
-            enabled = !state.busy,
+            enabled = !busy,
             contentType = TextFieldContent.Username,
             imeAction = ImeAction.Next,
         )
@@ -250,12 +275,12 @@ fun SignInScreen(
                 label = SignInText.PASSWORD,
                 type = TextFieldType.Password,
                 contentType = TextFieldContent.Password,
-                enabled = !state.busy,
+                enabled = !busy,
                 imeAction = ImeAction.Done,
-                onImeAction = { if (!state.busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
+                onImeAction = { if (!busy && state.username.isNotBlank() && state.password.isNotEmpty()) onSignIn() },
             )
             if (state.server.passwordReset) {
-                Button(SignInText.FORGOT, onClick = onForgot, variant = ButtonVariant.Text, enabled = !state.busy)
+                Button(SignInText.FORGOT, onClick = onForgot, variant = ButtonVariant.Text, enabled = !busy)
             }
         }
         state.error?.let { Alert(AlertSeverity.Danger, it) }
@@ -266,13 +291,64 @@ fun SignInScreen(
             size = ButtonSize.Lg,
             fullWidth = true,
             loading = state.busy,
-            enabled = state.username.isNotBlank() && state.password.isNotEmpty(),
+            enabled = !redeeming && state.username.isNotBlank() && state.password.isNotEmpty(),
         )
+        if (state.server.browserSignIn) BrowserSignInPanel(browser, enabled = !state.busy, onBrowser, onCancelBrowser)
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             if (state.server.canRegister) {
-                Button(SignInText.REGISTER, onClick = onRegister, variant = ButtonVariant.Text, enabled = !state.busy)
+                Button(SignInText.REGISTER, onClick = onRegister, variant = ButtonVariant.Text, enabled = !busy)
             }
-            Button(SignInText.CHANGE_SERVER, onClick = onChangeServer, variant = ButtonVariant.Text, enabled = !state.busy)
+            Button(SignInText.CHANGE_SERVER, onClick = onChangeServer, variant = ButtonVariant.Text, enabled = !busy)
+        }
+    }
+}
+
+/**
+ * Sign in with browser, under the password form: the button and what it does; while the browser
+ * is open, that the app waits, with "Open the browser again" (a new attempt) and Cancel; while
+ * core signs in with the code, a spinner. The last failure shows above the button.
+ */
+@Composable
+private fun BrowserSignInPanel(
+    browser: BrowserSignIn,
+    enabled: Boolean,
+    onBrowser: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        when (browser) {
+            BrowserSignIn.Waiting -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalAlignment = Alignment.CenterVertically) {
+                    Spinner(size = SpinnerSize.Sm)
+                    Text(BrowserSignInText.WAITING, variant = TextVariant.BodyStrong)
+                }
+                Text(BrowserSignInText.WAITING_HELP, tone = TextTone.Secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    Button(BrowserSignInText.OPEN_AGAIN, onClick = onBrowser, enabled = enabled)
+                    Button(BrowserSignInText.CANCEL, onClick = onCancel, variant = ButtonVariant.Text)
+                }
+            }
+            BrowserSignIn.Redeeming -> Row(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spinner(size = SpinnerSize.Sm, label = BrowserSignInText.SIGNING_IN)
+                Text(BrowserSignInText.SIGNING_IN, variant = TextVariant.BodyStrong)
+            }
+            else -> {
+                (browser as? BrowserSignIn.Failed)?.let {
+                    Alert(if (it.cancelled) AlertSeverity.Info else AlertSeverity.Danger, it.message)
+                }
+                Button(
+                    BrowserSignInText.BUTTON,
+                    onClick = onBrowser,
+                    size = ButtonSize.Lg,
+                    fullWidth = true,
+                    loading = browser == BrowserSignIn.Opening,
+                    enabled = enabled,
+                )
+                Text(BrowserSignInText.HELP, tone = TextTone.Secondary)
+            }
         }
     }
 }

@@ -44,6 +44,8 @@ data class ServerSummary(
     val canRegister: Boolean,
     /** The server sends reset mails: sign-in offers "Forgot your password?". */
     val passwordReset: Boolean,
+    /** The server's sign-in page hands a code back to this app: sign-in offers "Sign in with browser". */
+    val browserSignIn: Boolean = false,
 ) {
     /** Plain `http://`: passwords and messages cross the network readable. */
     val insecure: Boolean get() = url.startsWith("http://", ignoreCase = true)

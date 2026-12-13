@@ -293,6 +293,22 @@ private fun openInTab(context: Context, url: String) {
     }
 }
 
+/**
+ * Sign in with browser's page in a Custom Tab, pinned to the browser that serves Custom Tabs (the
+ * default one when it does), so the server's sign-in page and its `intent:` hand-back run in that
+ * browser and not in whatever else claims the URL. With no Custom Tabs browser, a plain `VIEW`.
+ * Whether it opened: any failure to start it (no browser at all, a refused start) is false.
+ */
+private fun openSignInTab(context: Context, url: String): Boolean = try {
+    val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+    androidx.browser.customtabs.CustomTabsClient.getPackageName(context, null)?.let(tab.intent::setPackage)
+    if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    tab.launchUrl(context, Uri.parse(url))
+    true
+} catch (_: Exception) {
+    false
+}
+
 @Composable
 private fun AppRoot() {
     val context = LocalContext.current
@@ -575,6 +591,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             Route.SignIn -> {
                 val state by model.signIn.collectOnMain()
+                val browser by model.auth.browser.collectOnMain()
                 state?.let {
                     SignInScreen(
                         it,
@@ -584,6 +601,25 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onChangeServer = model::changeServer,
                         onForgot = model::openForgot,
                         onRegister = model::openRegister,
+                        browser = browser,
+                        onBrowser = {
+                            model.auth.startBrowserSignIn { page ->
+                                // Core answers on a worker: the tab starts on the main thread, from
+                                // the activity showing now. The page carries the attempt's state:
+                                // opened, never logged.
+                                ui.launch(UiDispatcher) {
+                                    val opener = SemaphoreHost.browserOpenerForTest
+                                    val opened = if (opener != null) {
+                                        opener(page)
+                                        true
+                                    } else {
+                                        openSignInTab(context.findActivity() ?: context, page)
+                                    }
+                                    if (!opened) model.auth.browserTabFailed()
+                                }
+                            }
+                        },
+                        onCancelBrowser = model.auth::cancelBrowserSignIn,
                     )
                 }
             }

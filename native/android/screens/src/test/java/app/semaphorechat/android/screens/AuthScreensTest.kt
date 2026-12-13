@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -200,5 +201,50 @@ class AuthScreensTest {
         rule.waitForIdle()
         holds(ResetText.PASSWORD, ContentType.NewPassword)
         holds(ResetText.CONFIRM, ContentType.NewPassword)
+    }
+
+    @Test
+    fun browserSignInShowsOnlyWhereOfferedAndFollowsTheAttempt() {
+        var state by mutableStateOf(SignInState(server))
+        var browser by mutableStateOf<BrowserSignIn>(BrowserSignIn.Idle)
+        val taps = mutableListOf<String>()
+        show {
+            SignInScreen(
+                state, {}, {}, {}, {}, {}, {},
+                browser = browser,
+                onBrowser = { taps += "browser" },
+                onCancelBrowser = { taps += "cancel" },
+            )
+        }
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+
+        state = SignInState(server.copy(browserSignIn = true))
+        rule.onNodeWithText(BrowserSignInText.BUTTON).performScrollTo().performClick()
+        rule.onNodeWithText(BrowserSignInText.HELP).assertExists()
+
+        browser = BrowserSignIn.Waiting
+        rule.onNodeWithText(BrowserSignInText.WAITING).assertExists()
+        rule.onNodeWithText(BrowserSignInText.OPEN_AGAIN).performScrollTo().performClick()
+        rule.onNodeWithText(BrowserSignInText.CANCEL).performScrollTo().performClick()
+        assertEquals(listOf("browser", "browser", "cancel"), taps)
+        // The password form stays usable while the browser is open.
+        rule.onNode(hasText(SignInText.USERNAME)).assertExists()
+
+        browser = BrowserSignIn.Redeeming
+        rule.onNodeWithText(BrowserSignInText.SIGNING_IN).assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertDoesNotExist()
+        // While core redeems the code, nothing else on the form can start.
+        // (A disabled field has no SetText action: matched by its editable text.)
+        val fields = SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)
+        rule.onAllNodes(fields).assertCountEquals(2)
+        rule.onAllNodes(fields)[0].assertIsNotEnabled()
+        rule.onAllNodes(fields)[1].assertIsNotEnabled()
+        for (label in listOf(SignInText.SIGN_IN, SignInText.FORGOT, SignInText.REGISTER, SignInText.CHANGE_SERVER)) {
+            rule.onNode(hasText(label) and hasClickAction()).assertIsNotEnabled()
+        }
+
+        browser = BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT)
+        rule.onNodeWithText(BrowserSignInText.TIMED_OUT).assertExists()
+        rule.onNodeWithText(BrowserSignInText.BUTTON).assertExists()
     }
 }

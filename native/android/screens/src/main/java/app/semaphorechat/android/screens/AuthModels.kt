@@ -65,3 +65,24 @@ data class ResetState(
     val error: String? = null,
     val done: Boolean = false,
 )
+
+/**
+ * Sign in with browser on the sign-in screen (#1170): core's attempt (`BrowserSignInView`), plus
+ * the moment between the tap and core's answer. The browser hands the code back to the app's
+ * sign-in receiver, and core signs in with it.
+ */
+sealed interface BrowserSignIn {
+    data object Idle : BrowserSignIn
+
+    /** Asked core for the page to open. */
+    data object Opening : BrowserSignIn
+
+    /** The browser tab is open; the app waits for it to come back. */
+    data object Waiting : BrowserSignIn
+
+    /** The browser came back with a code: core is signing in with it. */
+    data object Redeeming : BrowserSignIn
+
+    /** The last attempt failed, in these words; [cancelled] when the user chose Cancel on the page. */
+    data class Failed(val message: String, val cancelled: Boolean = false) : BrowserSignIn
+}

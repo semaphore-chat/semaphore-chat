@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.BrowserSignIn
+import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.ForgotText
 import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.RegisterField
@@ -17,12 +19,16 @@ import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ServerSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.BrowserSignInFailure
+import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.ErrorView
 import uniffi.semaphore.RegisterForm
 import uniffi.semaphore.RegisterRequirements
 import uniffi.semaphore.RegistrationMode
@@ -60,6 +66,45 @@ class AuthStoreTest {
             resetFailure?.let { throw it }
             resets += token to newPassword
         }
+
+        /** Core's attempt, as CoreStore would read it. */
+        val view = MutableStateFlow<BrowserSignInView>(BrowserSignInView.Idle)
+        var startFailure: CoreException? = null
+        /** What start does to core's view: a waiting attempt, unless a test says otherwise. */
+        var startsAs: BrowserSignInView = BrowserSignInView.Waiting(1uL)
+        /** Holds start's answer until a test releases it. */
+        var held: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        val finished = mutableListOf<String>()
+        var cancels = 0
+
+        override suspend fun startBrowserSignIn(): String {
+            held?.await()
+            startFailure?.let { throw it }
+            view.value = startsAs
+            return "https://chat.example.com/#/desktop-login?challenge=c&state=s&return=android"
+        }
+
+        /** Whether core takes the link: false for one no waiting attempt is for. */
+        var takes = true
+
+        override suspend fun finishBrowserSignIn(link: String): Boolean {
+            finished += link
+            return takes
+        }
+
+        override fun cancelBrowserSignIn() {
+            cancels++
+            view.value = BrowserSignInView.Idle
+            current = null
+        }
+
+        /** Core's attempt now, when a test has CoreStore's copy ([view]) lag behind it. */
+        var current: BrowserSignInView? = null
+        var signed = false
+
+        override fun browserSignIn(): BrowserSignInView = current ?: view.value
+
+        override fun signedIn(): Boolean = signed
     }
 
     /** Short rules: a username and password of 3+, a code when required; links are `tok:`. */
@@ -90,7 +135,7 @@ class AuthStoreTest {
     private val backend = FakeBackend()
     private val navigator = Navigator(Route.Connect).also { it.push(Route.SignIn) }
     private val created = mutableListOf<String>()
-    private val store = AuthStore(backend, CoroutineScope(Dispatchers.Unconfined), navigator, Rules) { created += it }
+    private val store = AuthStore(backend, CoroutineScope(Dispatchers.Unconfined), navigator, Rules, backend.view) { created += it }
 
     @Test
     fun registerShowsErrorsOnlyAfterSubmitAndSendsTheForm() {
@@ -277,5 +322,173 @@ class AuthStoreTest {
         assertEquals(Route.SignIn, navigator.top)
         assertNull(store.forgot.value)
         assertNull(store.reset.value)
+    }
+
+    // ----- sign in with browser -----------------------------------------------------------------
+
+    @Test
+    fun browserSignInOpensThePageOnceCoreWaitsAndFollowsCoresAttempt() {
+        val opened = mutableListOf<String>()
+        assertEquals(BrowserSignIn.Idle, store.browser.value)
+        store.startBrowserSignIn { opened += it }
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+        assertEquals(listOf("https://chat.example.com/#/desktop-login?challenge=c&state=s&return=android"), opened)
+
+        // The browser came back: core redeems (Redeeming), then the attempt is over.
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?code=c&state=s")
+        assertEquals(listOf("app.semaphorechat.android://sign-in?code=c&state=s"), backend.finished)
+        backend.view.value = BrowserSignInView.Redeeming
+        assertEquals(BrowserSignIn.Redeeming, store.browser.value)
+        store.startBrowserSignIn { opened += it }
+        assertEquals("no new attempt while one is redeeming", 1, opened.size)
+        backend.view.value = BrowserSignInView.Idle
+        assertEquals(BrowserSignIn.Idle, store.browser.value)
+    }
+
+    @Test
+    fun browserSignInFailuresSayWhyInTheirOwnWords() {
+        val cases = listOf(
+            BrowserSignInFailure.Denied to BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true),
+            BrowserSignInFailure.TimedOut to BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT),
+            BrowserSignInFailure.Refused(ErrorView("UNAUTHENTICATED", "Invalid or expired sign-in code", false, null)) to
+                BrowserSignIn.Failed("Invalid or expired sign-in code"),
+            BrowserSignInFailure.ListenFailed("x") to BrowserSignIn.Failed(BrowserSignInText.FAILED),
+            BrowserSignInFailure.NotOffered to BrowserSignIn.Failed(BrowserSignInText.NOT_OFFERED),
+        )
+        for ((reason, shown) in cases) {
+            backend.view.value = BrowserSignInView.Failed(reason)
+            assertEquals(shown, store.browser.value)
+        }
+    }
+
+    @Test
+    fun aRefusedStartSaysCoresReasonOrTheCallsWords() {
+        val opened = mutableListOf<String>()
+        backend.startFailure = CoreException.Failed("this server doesn't offer sign in with browser")
+        backend.startsAs = BrowserSignInView.Failed(BrowserSignInFailure.NotOffered)
+        backend.view.value = BrowserSignInView.Failed(BrowserSignInFailure.NotOffered)
+        store.startBrowserSignIn { opened += it }
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.NOT_OFFERED), store.browser.value)
+
+        backend.view.value = BrowserSignInView.Idle
+        backend.startFailure = CoreException.Failed("already signed in")
+        store.startBrowserSignIn { opened += it }
+        assertEquals(BrowserSignIn.Failed("already signed in"), store.browser.value)
+        assertTrue("nothing opened", opened.isEmpty())
+    }
+
+    @Test
+    fun aCancelWhileThePageIsAskedForOpensNothingAndAnOlderAnswerChangesNothing() {
+        val opened = mutableListOf<String>()
+        backend.held = kotlinx.coroutines.CompletableDeferred()
+        store.startBrowserSignIn { opened += it }
+        assertEquals(BrowserSignIn.Opening, store.browser.value)
+        // Core's view changing meanwhile doesn't replace Opening.
+        backend.view.value = BrowserSignInView.Idle
+        assertEquals(BrowserSignIn.Opening, store.browser.value)
+        store.cancelBrowserSignIn()
+        assertEquals(1, backend.cancels)
+        assertEquals(BrowserSignIn.Idle, store.browser.value)
+
+        // The cancelled tap's answer arrives late: no tab, and the state is core's.
+        backend.startsAs = BrowserSignInView.Idle
+        backend.held!!.complete(Unit)
+        assertTrue(opened.isEmpty())
+        assertEquals(BrowserSignIn.Idle, store.browser.value)
+    }
+
+    @Test
+    fun aCodeNoAttemptTakesSaysTheSignInExpiredAndNothingElseDoes() {
+        backend.takes = false
+        // Another attempt waits: a stale code leaves it waiting.
+        backend.view.value = BrowserSignInView.Waiting(2uL)
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?code=c&state=old")
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+
+        // Nothing waits (the app was closed while the browser was open): the code expired.
+        backend.view.value = BrowserSignInView.Idle
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?error=access_denied&state=old")
+        assertEquals("a Cancel with nothing waiting says nothing", BrowserSignIn.Idle, store.browser.value)
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?code=c&state=old")
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+
+        // Trying again replaces it.
+        backend.takes = true
+        val opened = mutableListOf<String>()
+        store.startBrowserSignIn { opened += it }
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun anExpiredSignInFromBeforeTheSessionStaysUntilCoreMoves() {
+        store.browserSignInExpired()
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+        // Core's view repeating what it was changes nothing; a new state replaces the message.
+        backend.view.value = BrowserSignInView.Idle
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+        backend.view.value = BrowserSignInView.Failed(BrowserSignInFailure.TimedOut)
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT), store.browser.value)
+    }
+
+    @Test
+    fun onlyAWellFormedLinkWithACodeCountsAsACode() {
+        assertTrue(isBrowserSignInCode("app.semaphorechat.android://sign-in?code=c&state=s"))
+        assertTrue(isBrowserSignInCode("APP.semaphorechat.android://sign-in?state=s&code=c"))
+        assertFalse(isBrowserSignInCode("app.semaphorechat.android://sign-in?error=access_denied&state=s"))
+        assertFalse(isBrowserSignInCode("app.semaphorechat.android://sign-in?code=&state=s"))
+        assertFalse(isBrowserSignInCode("semaphore://sign-in?code=c&state=s"))
+        assertFalse(isBrowserSignInCode("app.semaphorechat.android://join?code=c"))
+    }
+
+    @Test
+    fun aRefusedStartReadsCoreNowNotCoreStoresLaggingCopy() {
+        // CoreStore still shows an earlier attempt's timeout; core has moved on.
+        backend.view.value = BrowserSignInView.Failed(BrowserSignInFailure.TimedOut)
+        backend.current = BrowserSignInView.Idle
+        backend.startFailure = CoreException.Failed("already signed in")
+        store.startBrowserSignIn {}
+        assertEquals(BrowserSignIn.Failed("already signed in"), store.browser.value)
+
+        // CoreStore hasn't seen it yet, but core says the server doesn't offer it.
+        backend.view.value = BrowserSignInView.Idle
+        backend.current = BrowserSignInView.Failed(BrowserSignInFailure.NotOffered)
+        backend.startFailure = CoreException.Failed("this server doesn't offer sign in with browser")
+        store.startBrowserSignIn {}
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.NOT_OFFERED), store.browser.value)
+    }
+
+    @Test
+    fun aTabThatCannotOpenStopsTheAttemptAndSaysSo() {
+        store.startBrowserSignIn {}
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+        store.browserTabFailed()
+        assertEquals(1, backend.cancels)
+        // Core going idle after the cancel keeps the note; a new attempt replaces it.
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.NO_BROWSER), store.browser.value)
+        store.startBrowserSignIn {}
+        assertEquals(BrowserSignIn.Waiting, store.browser.value)
+    }
+
+    @Test
+    fun theExpiredNoteIsForTheSignedOutScreensOnly() {
+        // A link that arrives while signed in says nothing, now or later.
+        backend.signed = true
+        backend.takes = false
+        store.finishBrowserSignIn("app.semaphorechat.android://sign-in?code=c&state=old")
+        store.browserSignInExpired()
+        assertEquals(BrowserSignIn.Idle, store.browser.value)
+
+        // Signed out it shows, until sign-in, sign-out or another server clears it.
+        backend.signed = false
+        store.browserSignInExpired()
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.EXPIRED), store.browser.value)
+        store.clearBrowserNote()
+        assertEquals(BrowserSignIn.Idle, store.browser.value)
+
+        // Core's own failure is not a note: clearing leaves it.
+        backend.view.value = BrowserSignInView.Failed(BrowserSignInFailure.TimedOut)
+        store.clearBrowserNote()
+        assertEquals(BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT), store.browser.value)
     }
 }

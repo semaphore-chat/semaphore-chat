@@ -8,6 +8,8 @@
 package app.semaphorechat.android.screens.stories
 
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.BrowserSignIn
+import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.ForgotPasswordScreen
 import app.semaphorechat.android.screens.ForgotState
 import app.semaphorechat.android.screens.ForgotText
@@ -18,6 +20,8 @@ import app.semaphorechat.android.screens.Registration
 import app.semaphorechat.android.screens.ResetPasswordScreen
 import app.semaphorechat.android.screens.ResetState
 import app.semaphorechat.android.screens.ServerSummary
+import app.semaphorechat.android.screens.SignInScreen
+import app.semaphorechat.android.screens.SignInState
 
 private val none: () -> Unit = {}
 private val ignore: (String) -> Unit = {}
@@ -30,6 +34,13 @@ private val LONG = SERVER.copy(
 )
 
 private const val TARGET = "This will reset your password on chat.lumen.studio."
+
+/** A server whose sign-in page hands a code back to the app (#1170). */
+private val BROWSER = SERVER.copy(browserSignIn = true)
+
+private fun signIn(state: SignInState, browser: BrowserSignIn = BrowserSignIn.Idle) = @androidx.compose.runtime.Composable {
+    SignInScreen(state, ignore, ignore, none, none, none, none, browser = browser)
+}
 
 private fun register(state: RegisterState) = @androidx.compose.runtime.Composable {
     RegisterScreen(state, ignore, ignore, ignore, ignore, none, none)
@@ -52,8 +63,30 @@ private val FILLED = RegisterState(
     inviteCode = "WELCOME1",
 )
 
-/** Create an account, Forgot password and Reset password: `screen-<screen>-<state>`. */
+/**
+ * Create an account, Forgot password and Reset password, and sign in with browser's states on
+ * sign-in: `screen-<screen>-<state>`.
+ */
 val AUTH_STORIES: List<Story> = listOf(
+    Story("screen-sign-in-browser", signIn(SignInState(BROWSER))),
+    Story("screen-sign-in-browser-opening", signIn(SignInState(BROWSER), BrowserSignIn.Opening)),
+    Story("screen-sign-in-browser-waiting", signIn(SignInState(BROWSER, username = "alexk"), BrowserSignIn.Waiting)),
+    Story("screen-sign-in-browser-redeeming", signIn(SignInState(BROWSER), BrowserSignIn.Redeeming)),
+    Story(
+        "screen-sign-in-browser-cancelled",
+        signIn(SignInState(BROWSER), BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true)),
+    ),
+    Story("screen-sign-in-browser-expired", signIn(SignInState(BROWSER), BrowserSignIn.Failed(BrowserSignInText.EXPIRED))),
+    Story("screen-sign-in-browser-timed-out", signIn(SignInState(BROWSER), BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT))),
+    Story(
+        "screen-sign-in-browser-refused",
+        signIn(
+            SignInState(BROWSER),
+            BrowserSignIn.Failed("Invalid or expired sign-in code. The approval was withdrawn before the app redeemed it; start again from the app."),
+        ),
+    ),
+    Story("screen-sign-in-browser-long-name", signIn(SignInState(LONG.copy(browserSignIn = true)), BrowserSignIn.Waiting)),
+    Story("screen-sign-in-browser-insecure", signIn(SignInState(PLAIN.copy(browserSignIn = true)))),
     Story("screen-register-open", register(RegisterState(SERVER, Registration.Open))),
     Story("screen-register-invite-only", register(RegisterState(SERVER, Registration.InviteOnly))),
     Story("screen-register-filled", register(FILLED)),
