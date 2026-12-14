@@ -552,6 +552,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             askRemove = voice::askRemove,
             cancelRemove = voice::cancelRemove,
             confirmRemove = voice::confirmRemove,
+            watch = voice::setWatching,
         )
 
     Box {

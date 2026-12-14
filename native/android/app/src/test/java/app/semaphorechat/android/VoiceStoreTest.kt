@@ -55,6 +55,9 @@ import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.WatchKind
+import uniffi.semaphore.WatchedStream
+import app.semaphorechat.android.kit.voice.StreamKind
 import uniffi.semaphore.VideoTrackView
 import uniffi.semaphore.VoiceView
 
@@ -151,6 +154,13 @@ class VoiceStoreTest {
 
         override fun setVideoDemands(demands: List<VideoDemand>) {
             this.demands += demands
+        }
+
+        /** Each watched set core got. */
+        val watched = mutableListOf<List<WatchedStream>>()
+
+        override fun setWatchedStreams(watched: List<WatchedStream>) {
+            this.watched += watched
         }
 
         override suspend fun setCamera(on: Boolean) {
@@ -619,7 +629,12 @@ class VoiceStoreTest {
                 participant("u-sam", "Sam", screenShare = VideoTrackView("s-sam", 1920u, 1080u)),
             ),
         ).copy(local = media().copy(screen = LocalShare.On, mayShare = true))
-        val model = voiceCallModel(view, "Squad Up", videoSurface = { surfaces += it; null })!!
+        val model = voiceCallModel(
+            view,
+            "Squad Up",
+            videoSurface = { surfaces += it; null },
+            watched = setOf(WatchedStream("u-sam", WatchKind.SCREEN), WatchedStream("u-me", WatchKind.SCREEN)),
+        )!!
         val me = model.participants.first { it.self }
         val sam = model.participants.first { !it.self }
         assertEquals("s-mine", me.screenTrack)
@@ -1187,6 +1202,193 @@ class VoiceStoreTest {
         assertEquals("cam-bob", core.demands.single().single().trackSid)
         assertEquals(320u, core.demands.single().single().widthPx)
         assertEquals(180u, core.demands.single().single().heightPx)
+    }
+
+    // ----- Watch / Stop watching ----------------------------------------------------------
+
+    /** Sam (LiveKit identity "lk-sam") with his camera and screen on. */
+    private fun samStreaming(camera: Boolean = true, screen: Boolean = true) = connected(
+        participants = listOf(
+            participant("u-me", "Me", self = true),
+            participant(
+                "u-sam",
+                "Sam",
+                camera = VideoTrackView("c-sam", 640u, 360u).takeIf { camera },
+                screenShare = VideoTrackView("s-sam", 1920u, 1080u).takeIf { screen },
+            ).copy(identity = "lk-sam"),
+        ),
+    )
+
+    private fun TestScope.voiceChanged(core: FakeVoiceCore, view: VoiceView) {
+        core.view = view
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+    }
+
+    private fun VoiceStore.sam() = call.value!!.participants.first { it.id == "u-sam" }
+
+    @Test
+    fun nothingIsWatchedUntilWatchAndCoreHearsEachChangeOnce() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        assertTrue("no watch, nothing sent", core.watched.isEmpty())
+        assertFalse(voice.sam().cameraWatched || voice.sam().screenWatched)
+
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        runCurrent()
+        assertEquals("by LiveKit identity", listOf(listOf(WatchedStream("lk-sam", WatchKind.SCREEN))), core.watched)
+        assertTrue(voice.sam().screenWatched)
+        assertFalse("the camera is its own watch", voice.sam().cameraWatched)
+
+        // A view that changes nothing about the watches sends nothing.
+        voiceChanged(core, samStreaming())
+        assertEquals(1, core.watched.size)
+
+        voice.setWatching("u-sam", StreamKind.Camera, true)
+        voice.setWatching("u-sam", StreamKind.Screen, false)
+        runCurrent()
+        assertEquals(listOf(WatchedStream("lk-sam", WatchKind.CAMERA)), core.watched.last())
+        assertTrue(voice.sam().cameraWatched)
+        assertFalse(voice.sam().screenWatched)
+    }
+
+    @Test
+    fun watchingSomeoneNotInTheCallOrYourselfDoesNothing() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-gone", StreamKind.Screen, true)
+        voice.setWatching("u-me", StreamKind.Camera, true)
+        runCurrent()
+        assertTrue(core.watched.isEmpty())
+    }
+
+    @Test
+    fun aStreamThatGoesAwayStopsBeingWatchedSoItsReturnStartsAtWatch() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        voice.setWatching("u-sam", StreamKind.Camera, true)
+        runCurrent()
+
+        voiceChanged(core, samStreaming(screen = false))
+        assertEquals("the share ended: its watch goes", listOf(WatchedStream("lk-sam", WatchKind.CAMERA)), core.watched.last())
+
+        voiceChanged(core, samStreaming())
+        assertFalse("Sam shares again: Watch stream, not straight in", voice.sam().screenWatched)
+        assertTrue(voice.sam().cameraWatched)
+    }
+
+    @Test
+    fun someoneWhoLeavesTakesTheirWatches() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Camera, true)
+        runCurrent()
+
+        voiceChanged(core, connected(participants = listOf(participant("u-me", "Me", self = true))))
+        assertEquals(emptyList<WatchedStream>(), core.watched.last())
+        voiceChanged(core, samStreaming())
+        assertFalse(voice.sam().cameraWatched)
+    }
+
+    @Test
+    fun aRejoinKeepsTheWatches() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        runCurrent()
+
+        // A full rejoin lists nobody for a moment, then people before their tracks.
+        voiceChanged(core, connected().copy(status = VoiceStatus.RECONNECTING))
+        voiceChanged(core, samStreaming(screen = false, camera = false).copy(status = VoiceStatus.RECONNECTING))
+        voiceChanged(core, samStreaming())
+
+        assertEquals("never sent a Stop watching", 1, core.watched.size)
+        assertTrue(voice.sam().screenWatched)
+    }
+
+    @Test
+    fun leavingTheCallForgetsTheWatches() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        runCurrent()
+
+        voiceChanged(core, disconnected())
+        assertEquals("core hears the set is empty", emptyList<WatchedStream>(), core.watched.last())
+
+        voiceChanged(core, samStreaming())
+        assertFalse("the next call starts with nothing watched", voice.sam().screenWatched)
+    }
+
+    @Test
+    fun anotherRoomForgetsTheWatches() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        runCurrent()
+
+        voiceChanged(core, samStreaming().copy(channelId = "vc-other", room = VoiceRoom.Channel("vc-other", "c-couch")))
+        assertEquals(emptyList<WatchedStream>(), core.watched.last())
+        assertFalse(voice.sam().screenWatched)
+    }
+
+    /**
+     * The fullscreen share turns the activity landscape, which recreates it: the call screen leaves
+     * (it demands nothing on the way out) and comes back. The watches live in the store, not the
+     * screen, so none is lost and core hears no Stop watching.
+     */
+    @Test
+    fun anActivityRecreationKeepsTheWatches() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        runCurrent()
+        voice.setVideoDemands(listOf(VideoTileRequest("s-sam", 1080, 600, focused = true)))
+        runCurrent()
+
+        // The old activity's call screen leaves, the new one's comes up.
+        voice.setVideoDemands(emptyList())
+        runCurrent()
+        voice.setVideoDemands(listOf(VideoTileRequest("s-sam", 2400, 1080, focused = true)))
+        runCurrent()
+
+        assertEquals("one watch sent, never taken back", listOf(listOf(WatchedStream("lk-sam", WatchKind.SCREEN))), core.watched)
+        assertTrue(voice.sam().screenWatched)
+    }
+
+    @Test
+    fun onlyWatchedStreamsAreLookedUpForFrames() {
+        val surfaces = mutableListOf<String>()
+        val view = connected(
+            participants = listOf(
+                participant("u-me", "Me", self = true, camera = VideoTrackView("c-me", 640u, 360u)),
+                participant(
+                    "u-sam", "Sam",
+                    camera = VideoTrackView("c-sam", 640u, 360u),
+                    screenShare = VideoTrackView("s-sam", 1920u, 1080u),
+                ),
+                participant("u-bob", "Bob", camera = VideoTrackView("c-bob", 640u, 360u)),
+            ),
+        )
+        val model = voiceCallModel(
+            view,
+            "Squad Up",
+            videoSurface = { surfaces += it; null },
+            watched = setOf(WatchedStream("u-sam", WatchKind.SCREEN), WatchedStream("u-bob", WatchKind.CAMERA)),
+        )!!
+        assertEquals("our camera, Sam's watched screen, Bob's watched camera", listOf("c-me", "s-sam", "c-bob"), surfaces)
+        val sam = model.participants.first { it.id == "u-sam" }
+        assertTrue(sam.screenWatched)
+        assertFalse(sam.cameraWatched)
     }
 
     // ----- the call's room name, the ended notice, the mic permission -----------------------

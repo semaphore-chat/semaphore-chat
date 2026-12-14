@@ -27,8 +27,10 @@ import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareStarted
 import uniffi.semaphore.ShareTracks
+import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VideoTrackView
+import uniffi.semaphore.WatchedStream
 
 /** What the engine needs from core: the reports it reads, and the token a rejoin takes. */
 interface MediaEngineCore {
@@ -117,6 +119,13 @@ class LiveKitMediaEngine(
     /** The tiles on screen, as core last said. */
     private var videoDemands: List<VideoDemand> = emptyList()
 
+    /**
+     * The streams the user watches (Watch / Stop watching), as core last said. Kept across a
+     * rejoin, since a watch is by person; a new call or a leave forgets it, as the desktop's
+     * engine does, so a watch never carries into another room.
+     */
+    private var watched: List<WatchedStream> = emptyList()
+
 
     private val volumes = mutableMapOf<String, UInt>()
 
@@ -185,6 +194,7 @@ class LiveKitMediaEngine(
         endShare()
         endSound()
         videoDemands = emptyList()
+        watched = emptyList()
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -224,6 +234,7 @@ class LiveKitMediaEngine(
         endSound()
         clips.clear()
         videoDemands = emptyList()
+        watched = emptyList()
         gateway.disconnect()
     }
 
@@ -292,10 +303,19 @@ class LiveKitMediaEngine(
         }
     }
 
-    /** Subscribes the streams of the tiles on screen, and unsubscribes the rest (see [applySubscriptions]). */
+    /** The tiles on screen: a watched picture flows while shown and pauses when not (see [applySubscriptions]). */
     override fun setVideoDemands(demands: List<VideoDemand>) {
         launchEngine("the video demands could not be set") {
             videoDemands = demands
+            applySubscriptions()
+            publish()
+        }
+    }
+
+    /** Watch / Stop watching: only the watched cameras and screens are received (see [applySubscriptions]). */
+    override fun setWatchedStreams(watched: List<WatchedStream>) {
+        launchEngine("the watched streams could not be set") {
+            this@LiveKitMediaEngine.watched = watched
             applySubscriptions()
             publish()
         }
@@ -588,9 +608,17 @@ class LiveKitMediaEngine(
     }
 
     /**
-     * The room connects with auto-subscribe off, and this decides what downloads
-     * ([subscriptions]): every mic and soundboard track; a camera, or a screen share and its
-     * audio, only while its tile is on screen. A stream that stops being watched is unsubscribed.
+     * The room connects with auto-subscribe off, and this decides what downloads ([receptions],
+     * core's rule): every mic and soundboard track; a camera, or a screen share and its audio,
+     * only once watched. [Reception.RECEIVE] subscribes; [Reception.DROP] unsubscribes (Stop
+     * watching, or never watched); [Reception.PAUSE] (a watched picture no tile shows) keeps a
+     * subscribed track subscribed and subscribes nothing new.
+     *
+     * The pause itself is the SDK's: the room runs with adaptive stream on, which makes every
+     * remote video track auto-managed, and an auto-managed track is disabled at the server as soon
+     * as no visible renderer is attached (`RemoteTrackPublication.handleVisibilityChanged`). The
+     * SDK's `setEnabled` does nothing on an auto-managed track, so the engine does not call it: a
+     * tile that leaves the screen detaches its renderer, and that pauses the track.
      *
      * Runs on every event, and changes only a publication whose `desired` differs from the policy:
      * every change sends the server an update, so a speaker event sends nothing, while a full
@@ -604,9 +632,14 @@ class LiveKitMediaEngine(
         val tracks = publications.map { (identity, publication) ->
             RemoteTrackInfo(identity, publication.sid, publication.name, publication.source, publication.video)
         }
-        subscriptions(tracks, videoDemands, soundboard = settings.soundboardSounds).forEachIndexed { index, wanted ->
+        receptions(tracks, watched, videoDemands, soundboard = settings.soundboardSounds).forEachIndexed { index, answer ->
             val publication = publications[index].second
-            if (publication.desired != wanted) publication.setSubscribed(wanted)
+            when (answer) {
+                Reception.RECEIVE -> if (!publication.desired) publication.setSubscribed(true)
+                Reception.DROP -> if (publication.desired) publication.setSubscribed(false)
+                // Subscribed stays subscribed (adaptive stream pauses it); not subscribed stays so.
+                Reception.PAUSE -> Unit
+            }
         }
     }
 

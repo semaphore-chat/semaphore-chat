@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
@@ -33,7 +34,9 @@ import app.semaphorechat.android.kit.Switch
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
+import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.WatchText
 import kotlin.math.roundToInt
 
 /**
@@ -58,6 +61,8 @@ class ParticipantActions(
     val askRemove: (String) -> Unit = {},
     val cancelRemove: () -> Unit = {},
     val confirmRemove: () -> Unit = {},
+    /** Watch (true) or Stop watching (false) someone's camera or screen share, by their id. */
+    val watch: (String, StreamKind, Boolean) -> Unit = { _, _, _ -> },
 )
 
 const val MUTE_FOR_ME = "Mute for me"
@@ -93,6 +98,12 @@ fun showsVolumes(person: VoiceParticipant): Boolean = !person.self
 /** The stream slider: only while their share carries audio. */
 fun showsStreamVolume(person: VoiceParticipant): Boolean = !person.self && person.shareAudio
 
+/** Watch camera / Stop watching camera: someone else's camera that is on. */
+fun showsCameraWatch(person: VoiceParticipant): Boolean = !person.self && person.cameraTrack != null
+
+/** Watch stream / Stop watching stream: someone else's screen share. */
+fun showsScreenWatch(person: VoiceParticipant): Boolean = !person.self && person.screenTrack != null
+
 fun showsServerMute(person: VoiceParticipant, moderation: CallModeration): Boolean = !person.self && moderation.canServerMute
 
 fun showsRemove(person: VoiceParticipant, moderation: CallModeration): Boolean = !person.self && moderation.canRemove
@@ -104,7 +115,7 @@ fun sheetPerson(model: VoiceCallModel): VoiceParticipant? =
 /**
  * Someone's options in a call, as a bottom sheet (Discord's mobile call opens the same from a
  * participant): their picture and state, "Mute for me", "User volume" (0 to 200%), "Stream volume"
- * while their share carries audio, "View profile", and for a moderator "Server mute" and "Remove
+ * while their share carries audio, Watch or Stop watching their camera and their screen, "View profile", and for a moderator "Server mute" and "Remove
  * from call" (which asks first). On yourself, only "View profile". Draw it last in the call
  * screen's box.
  */
@@ -152,6 +163,24 @@ fun ParticipantSheet(model: VoiceCallModel, actions: ParticipantActions) {
                         onDone = { actions.saveStreamVolume(who.id) },
                     )
                 }
+            }
+            if (showsCameraWatch(who)) {
+                Button(
+                    if (who.cameraWatched) WatchText.STOP_WATCHING_CAMERA else WatchText.WATCH_CAMERA,
+                    onClick = { actions.watch(who.id, StreamKind.Camera, !who.cameraWatched) },
+                    variant = ButtonVariant.Soft,
+                    startIcon = if (who.cameraWatched) Icons.EyeOff else Icons.Eye,
+                    fullWidth = true,
+                )
+            }
+            if (showsScreenWatch(who)) {
+                Button(
+                    if (who.screenWatched) WatchText.STOP_WATCHING_STREAM else WatchText.WATCH_STREAM,
+                    onClick = { actions.watch(who.id, StreamKind.Screen, !who.screenWatched) },
+                    variant = ButtonVariant.Soft,
+                    startIcon = if (who.screenWatched) Icons.EyeOff else Icons.Eye,
+                    fullWidth = true,
+                )
             }
             Button(VIEW_PROFILE, onClick = { actions.viewProfile(who.id) }, variant = ButtonVariant.Soft, fullWidth = true)
             if (showsServerMute(who, model.moderation)) {

@@ -19,9 +19,13 @@ import app.semaphorechat.android.kit.voice.screenDescription
 import app.semaphorechat.android.kit.voice.screenName
 import app.semaphorechat.android.kit.voice.shareTileAction
 import app.semaphorechat.android.kit.voice.tileDemand
+import app.semaphorechat.android.kit.voice.offersCameraWatch
+import app.semaphorechat.android.kit.voice.offersScreenWatch
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 
 class VoiceModelsTest {
     private val me = VoiceParticipant("u-me", "Me", self = true, screenTrack = "s-me")
@@ -38,11 +42,26 @@ class VoiceModelsTest {
     }
 
     @Test
-    fun onlySomeoneElsesShareIsDemanded() {
-        assertNull("our own share is never subscribed", tileDemand(CallTile.Screen(me), 100, 100))
-        assertEquals(VideoTileRequest("s-sam", 100, 50, focused = true), tileDemand(CallTile.Screen(sam), 100, 50, focused = true))
-        assertEquals(VideoTileRequest("c-sam", 10, 10), tileDemand(CallTile.Person(sam), 10, 10))
+    fun onlySomeoneElsesWatchedStreamsAreDemanded() {
+        val watched = sam.copy(cameraWatched = true, screenWatched = true)
+        assertNull("our own share is never subscribed", tileDemand(CallTile.Screen(me.copy(screenWatched = true)), 100, 100))
+        assertEquals(VideoTileRequest("s-sam", 100, 50, focused = true), tileDemand(CallTile.Screen(watched), 100, 50, focused = true))
+        assertEquals(VideoTileRequest("c-sam", 10, 10), tileDemand(CallTile.Person(watched), 10, 10))
         assertNull("an avatar demands nothing", tileDemand(CallTile.Person(noor), 10, 10))
+        assertNull("a share not watched is not demanded", tileDemand(CallTile.Screen(sam), 100, 50, focused = true))
+        assertNull("a camera not watched is not demanded", tileDemand(CallTile.Person(sam), 10, 10))
+        val myCamera = VoiceParticipant("u-me", "Me", self = true, cameraTrack = "c-me")
+        assertEquals("our own camera needs no Watch", VideoTileRequest("c-me", 10, 10), tileDemand(CallTile.Person(myCamera), 10, 10))
+    }
+
+    @Test
+    fun onlySomeoneElsesUnwatchedStreamsOfferWatch() {
+        assertTrue(sam.offersCameraWatch())
+        assertTrue(sam.offersScreenWatch())
+        assertFalse(sam.copy(cameraWatched = true).offersCameraWatch())
+        assertFalse(sam.copy(screenWatched = true).offersScreenWatch())
+        assertFalse("nothing to watch", noor.offersCameraWatch() || noor.offersScreenWatch())
+        assertFalse("never your own", me.offersScreenWatch())
     }
 
     @Test

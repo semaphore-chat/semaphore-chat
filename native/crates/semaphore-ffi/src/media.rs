@@ -10,6 +10,7 @@ use crate::SemaphoreCore;
 use semaphore_core::model::{
     ConnectionQuality, LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView,
     ScreenShareRequest, ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
+    WatchedStream,
 };
 use semaphore_core::platform::{CoreError, MediaEngine, ScreenShareStarted};
 use std::sync::Arc;
@@ -95,6 +96,9 @@ pub trait MediaEngineHost: Send + Sync {
     /// Replaces what's on screen. An SDK that chooses layers by itself can use this for pausing
     /// alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>) -> Result<(), MediaError>;
+    /// Replaces the streams the user watches (Watch / Stop watching): only a watched camera or
+    /// screen, and a watched screen's audio, is received. See `track_reception`.
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>) -> Result<(), MediaError>;
     /// Sends the camera, or stops it. Only during a call; a rejoin republishes it.
     async fn set_camera(&self, on: bool) -> Result<(), MediaError>;
     /// Starts sharing a screen or window, replacing any share. Returns once it's published, which
@@ -325,6 +329,10 @@ impl MediaEngine for ForeignMedia {
         logged("set_video_demands", self.0.set_video_demands(demands));
     }
 
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        logged("set_watched_streams", self.0.set_watched_streams(watched));
+    }
+
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
         self.0.set_camera(on).await.map_err(CoreError::from)
     }
@@ -424,6 +432,8 @@ mod tests {
         plays: Mutex<Vec<(String, usize)>>,
         play_error: Mutex<Option<MediaError>>,
         stops: Mutex<u32>,
+        /// Each `set_watched_streams`.
+        watched: Mutex<Vec<Vec<WatchedStream>>>,
     }
 
     #[async_trait]
@@ -464,6 +474,11 @@ mod tests {
         }
 
         fn set_video_demands(&self, _demands: Vec<VideoDemand>) -> Result<(), MediaError> {
+            Ok(())
+        }
+
+        fn set_watched_streams(&self, watched: Vec<WatchedStream>) -> Result<(), MediaError> {
+            self.watched.lock().unwrap().push(watched);
             Ok(())
         }
 
@@ -974,6 +989,26 @@ mod tests {
                     .map(|tracks| tracks.video_sid.as_str()),
                 Some("share-video")
             );
+        });
+    }
+
+    /// Watch and Stop watching reach the host's engine through core, in order.
+    #[test]
+    fn watched_streams_reach_the_host() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost::default());
+            let core = core_over(host.clone());
+            core.sign_in("http://server".into(), "me".into(), "pw".into())
+                .await
+                .unwrap();
+            core.join_voice("chan".into()).await.unwrap();
+            let bob = WatchedStream {
+                identity: "bob".into(),
+                kind: semaphore_core::model::WatchKind::Screen,
+            };
+            core.set_watched_streams(vec![bob.clone()]);
+            core.set_watched_streams(Vec::new());
+            assert_eq!(*host.watched.lock().unwrap(), vec![vec![bob], Vec::new()]);
         });
     }
 

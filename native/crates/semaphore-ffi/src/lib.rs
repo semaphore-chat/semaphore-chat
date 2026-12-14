@@ -39,7 +39,7 @@ use semaphore_core::model::{
     VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
-use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom};
+use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
 use semaphore_core::platform::{Clock, EventSink};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
 use std::sync::Arc;
@@ -1324,6 +1324,14 @@ impl SemaphoreCore {
         })
     }
 
+    /// The streams the user watches (Watch / Stop watching), for the media engine: only those
+    /// cameras and screens (and a watched screen's audio) are received.
+    pub fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        self.sync(move |core| {
+            core.set_watched_streams(watched);
+        })
+    }
+
     pub fn ingest_media(&self, call: u64, media: VoiceView) {
         self.sync(move |core| {
             core.ingest_media(call, media);
@@ -1443,7 +1451,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 152, "async exports found");
-        assert_eq!(syncs, 117, "sync exports found");
+        assert_eq!(syncs, 118, "sync exports found");
     }
 
     #[test]

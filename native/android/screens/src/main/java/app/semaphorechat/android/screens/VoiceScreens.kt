@@ -69,8 +69,10 @@ import app.semaphorechat.android.kit.voice.ParticipantGrid
 import app.semaphorechat.android.kit.voice.QualityBars
 import app.semaphorechat.android.kit.voice.ScreenShareTile
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
+import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.WatchText
 import app.semaphorechat.android.kit.voice.icon
 import app.semaphorechat.android.kit.voice.shownName
 import app.semaphorechat.android.kit.voice.tileDemand
@@ -108,8 +110,9 @@ const val FULLSCREEN_CONTROLS_MS = 3_000L
  * line when core has one. The controls come up as soon as the call exists; while it connects only
  * Leave works.
  *
- * A press of someone's screen share shows it large ([FocusedShare]) until it is pressed again, Back
- * is pressed, or the share ends. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
+ * Streams are opt-in: someone's camera or share downloads nothing until Watch ([ParticipantActions.watch]).
+ * A press of someone's screen share watches it if need be and shows it large ([FocusedShare]) until
+ * it is pressed again, Back is pressed, Stop watching is pressed, or the share ends. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
  * again on Back, its exit button, or when the share or the call ends. [focusedShare] opens a story
  * on it. A press of someone's tile, or a long press of any tile, opens their options
  * ([ParticipantSheet], through [participants]).
@@ -160,6 +163,13 @@ fun VoiceCallScreen(
             sheetActions.close()
         }
     }
+    // Stop watching the share shown large: it stops downloading, and the call view goes back to
+    // every tile, where the share says Watch stream again.
+    val stopWatching = {
+        focusedId?.let { participants.watch(it, StreamKind.Screen, false) }
+        focusedId = null
+        fullscreen = false
+    }
     if (fullscreen && sharer != null) {
         FullscreenShare(
             model,
@@ -171,6 +181,7 @@ fun VoiceCallScreen(
             onLeave = onLeave,
             modifier = modifier,
             onVideoTiles = onVideoTiles,
+            onStopWatching = stopWatching,
         )
         return
     }
@@ -201,13 +212,21 @@ fun VoiceCallScreen(
                         onVideoTiles = onVideoTiles,
                         onOpenPerson = participants.open,
                         onFullscreen = { fullscreen = true },
+                        onStopWatching = stopWatching,
                     )
                 } else {
                     ParticipantGrid(
                         model.participants,
                         onVideoTiles = onVideoTiles,
-                        onOpenShare = { focusedId = it },
+                        onOpenShare = { id ->
+                            // Watch stream and View large are one press, as Discord's tap on a stream.
+                            if (model.participants.any { it.id == id && !it.screenWatched }) {
+                                participants.watch(id, StreamKind.Screen, true)
+                            }
+                            focusedId = id
+                        },
                         onOpenPerson = participants.open,
+                        onWatch = { id, kind -> participants.watch(id, kind, true) },
                     )
                 }
             }
@@ -237,6 +256,8 @@ fun FullscreenShare(
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
     /** The controls start up; a story shows the share alone with false. */
     controlsVisible: Boolean = true,
+    /** Stop watching, beside the exit button; none without it. */
+    onStopWatching: (() -> Unit)? = null,
 ) {
     var controls by rememberSaveable { mutableStateOf(controlsVisible) }
     var touched by remember { mutableIntStateOf(0) }
@@ -299,6 +320,16 @@ fun FullscreenShare(
                         truncate = true,
                         modifier = Modifier.weight(1f),
                     )
+                    onStopWatching?.let { stop ->
+                        IconButton(
+                            icon = Icons.EyeOff,
+                            label = WatchText.STOP_WATCHING_STREAM,
+                            onClick = {
+                                touched++
+                                stop()
+                            },
+                        )
+                    }
                 }
             }
             Island(

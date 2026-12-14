@@ -263,28 +263,31 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         }
     },
     Story("kit-screen-share-tile") {
-        val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface)
+        val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface, screenWatched = true)
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
             ScreenShareTile(person, Modifier.fillMaxSize(), onClick = none)
         }
     },
     Story("kit-screen-share-tile-states") {
         Column(Modifier.fillMaxSize().padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            Labelled("Waiting for the first frame") {
+            Labelled("Not watched yet") {
                 ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1"), Modifier.fillMaxWidth().height(120.dp), onClick = none)
+            }
+            Labelled("Watched, waiting for the first frame") {
+                ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1", screenWatched = true), Modifier.fillMaxWidth().height(120.dp), onClick = none)
             }
             Labelled("Your own share") {
                 ScreenShareTile(VideoParticipant.copy(self = true, screenTrack = "screen-2"), Modifier.fillMaxWidth().height(120.dp))
             }
             Labelled("Focused") {
                 ScreenShareTile(
-                    VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface),
+                    VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface, screenWatched = true),
                     Modifier.fillMaxWidth().height(120.dp),
                     focused = true,
                     onClick = none,
                 )
             }
-            Labelled("Compact, long name") {
+            Labelled("Compact, long name, not watched") {
                 ScreenShareTile(
                     VideoParticipant.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder", screenTrack = "screen-4"),
                     Modifier.fillMaxWidth().height(96.dp),
@@ -296,19 +299,43 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-participant-grid-share") {
         val people = voiceRoom(4).mapIndexed { i, p ->
-            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}) }
     },
     Story("kit-focused-share") {
         val people = voiceRoom(6).mapIndexed { i, p ->
-            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
-        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none, onFullscreen = none) }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            FocusedShare(people[1], people, onBack = none, onFullscreen = none, onStopWatching = none)
+        }
+    },
+    // Watch (#1125): cameras and shares nobody watched yet.
+    Story("kit-participant-grid-watch") {
+        val people = voiceRoom(4).mapIndexed { i, p ->
+            when (i) {
+                1 -> p.copy(cameraTrack = "cam-$i")
+                2 -> p.copy(cameraTrack = "cam-$i", screenTrack = "screen-$i")
+                else -> p
+            }
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}, onWatch = { _, _ -> }) }
+    },
+    Story("kit-participant-grid-watch-12") {
+        val people = voiceRoom(12).mapIndexed { i, p ->
+            when {
+                i == 0 -> p
+                i == 6 -> p.copy(screenTrack = "screen-$i")
+                i % 2 == 1 -> p.copy(cameraTrack = "cam-$i")
+                else -> p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true)
+            }
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}, onWatch = { _, _ -> }) }
     },
     Story("kit-focused-share-back-only") {
         val people = voiceRoom(6).mapIndexed { i, p ->
-            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none) }
     },

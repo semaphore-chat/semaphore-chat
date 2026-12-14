@@ -23,6 +23,8 @@ import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.ShareStarted
 import uniffi.semaphore.ShareTracks
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.WatchKind
+import uniffi.semaphore.WatchedStream
 
 /**
  * The engine's rules, over [FakeRoomGateway]: what it publishes, what deafen does, the volumes
@@ -1213,6 +1215,87 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertFalse(share.desired)
         assertFalse(shareAudio.desired)
+    }
+
+    @Test
+    fun watchingWithNoTileDownloadsNothingYet() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val camera = gateway.publishVideo("bob", "cam-bob")
+        engine.setWatchedStreams(listOf(WatchedStream("bob", WatchKind.CAMERA)))
+        runCurrent()
+
+        assertFalse("a watch with no tile subscribes nothing until a tile shows it", camera.desired)
+
+        engine.setVideoDemands(listOf(VideoDemand("cam-bob", 320u, 180u, false)))
+        runCurrent()
+        assertTrue(camera.desired)
+    }
+
+    @Test
+    fun aWatchedPictureThatLeavesTheScreenStaysSubscribedUntilStopWatching() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val share = gateway.publishVideo("bob", "share-bob", camera = false)
+        val shareAudio = gateway.publishAudio("bob", "share-audio-bob", TrackSource.ScreenShareAudio)
+        engine.setWatchedStreams(listOf(WatchedStream("bob", WatchKind.SCREEN)))
+        engine.setVideoDemands(listOf(VideoDemand("share-bob", 1080u, 1920u, true)))
+        runCurrent()
+        assertTrue(share.desired && shareAudio.desired)
+
+        // The call view closes: the share is paused (the SDK's adaptive stream), not dropped.
+        engine.setVideoDemands(emptyList())
+        runCurrent()
+        assertTrue("paused, still subscribed", share.desired)
+        assertTrue("the share's audio keeps playing", shareAudio.desired)
+        assertEquals("no unsubscribe for a pause", 0, share.unsubscribes)
+
+        engine.setVideoDemands(listOf(VideoDemand("share-bob", 1080u, 1920u, true)))
+        runCurrent()
+        assertEquals("back on screen with no new subscribe", 1, share.subscribes)
+
+        // Stop watching: both go.
+        engine.setWatchedStreams(emptyList())
+        engine.setVideoDemands(emptyList())
+        runCurrent()
+        assertFalse(share.desired)
+        assertFalse(shareAudio.desired)
+    }
+
+    @Test
+    fun aWatchedShareAudioPublishedLaterIsReceived() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        gateway.publishVideo("bob", "share-bob", camera = false)
+        engine.setWatchedStreams(listOf(WatchedStream("bob", WatchKind.SCREEN)))
+        runCurrent()
+
+        val shareAudio = gateway.publishAudio("bob", "share-audio-bob", TrackSource.ScreenShareAudio)
+        runCurrent()
+        assertTrue(shareAudio.desired)
+    }
+
+    @Test
+    fun aNewCallForgetsTheWatches() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.setWatchedStreams(listOf(WatchedStream("bob", WatchKind.SCREEN)))
+        runCurrent()
+        engine.disconnect()
+        engine.connect("wss://livekit.example", "token", 2u)
+        gateway.publishVideo("bob", "share-bob", camera = false)
+        val shareAudio = gateway.publishAudio("bob", "share-audio-bob", TrackSource.ScreenShareAudio)
+        runCurrent()
+
+        assertFalse("a watch from the last call receives nothing in this one", shareAudio.desired)
     }
 
     @Test

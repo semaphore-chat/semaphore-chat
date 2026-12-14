@@ -34,6 +34,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.viewinterop.AndroidView
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconButtonVariant
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
@@ -53,7 +58,8 @@ fun shareTileAction(focused: Boolean): String = if (focused) "Back to all tiles"
  * One screen share as a tile (the web's screen-share `MediaTile`): the whole screen, letterboxed
  * rather than cropped, with "Sam's screen" on a strip along the bottom. Before the first frame,
  * and for your own share (a preview of your screen would only mirror itself), a placeholder says
- * whose screen it is. [onClick] opens it large, or back; null for a tile that does not, and
+ * whose screen it is, and someone else's share not watched yet ([VoiceParticipant.screenWatched])
+ * says Watch stream, a press of which is [onClick]. [onClick] opens it large, or back; null for a tile that does not, and
  * [clickLabel] is what TalkBack says a press does. A long press calls [onLongClick] (the sharer's
  * options, [TILE_OPTIONS_ACTION]), as Discord has it. [showName] off hides the strip along the
  * bottom (a fullscreen view says the name in its own overlay); [showActionIcon] off hides the
@@ -76,7 +82,10 @@ fun ScreenShareTile(
     val shape = RoundedCornerShape(Tokens.Radius.Card)
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
+    // The store hands in frames only for a share we watch: before that the tile offers Watch stream.
     val video = person.screenVideo.takeIf { !person.self }
+    // The large and fullscreen views watch what they show: only the grid offers Watch stream.
+    val offersWatch = person.offersScreenWatch() && onClick != null && !focused
     val description = person.screenDescription()
     Box(
         modifier = modifier
@@ -113,12 +122,35 @@ fun ScreenShareTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
         ) {
-            Icon(
-                Icons.ScreenShare,
-                contentDescription = null,
-                tint = palette.text,
-                modifier = Modifier.size(Tokens.Icon.Xl).alpha(if (person.self) 1f else Tokens.State.Disabled),
-            )
+            // A small tile has room for the eye alone.
+            if (!(offersWatch && compact)) {
+                Icon(
+                    Icons.ScreenShare,
+                    contentDescription = null,
+                    tint = palette.text,
+                    modifier = Modifier.size(Tokens.Icon.Xl).alpha(if (person.self) 1f else Tokens.State.Disabled),
+                )
+            }
+            if (offersWatch && onClick != null) {
+                // The tile's press does the same; TalkBack hears it as the tile's action.
+                if (compact) {
+                    IconButton(
+                        icon = Icons.Eye,
+                        label = WatchText.watchScreen(person.name),
+                        onClick = onClick,
+                        variant = IconButtonVariant.Primary,
+                        size = ButtonSize.Sm,
+                    )
+                } else {
+                    Button(
+                        WatchText.WATCH_STREAM,
+                        onClick = onClick,
+                        variant = ButtonVariant.Primary,
+                        size = ButtonSize.Sm,
+                        startIcon = Icons.Eye,
+                    )
+                }
+            }
         }
         if (video != null) {
             // Keyed by the track, as VideoTile is: a new track gets a new renderer.
@@ -136,7 +168,7 @@ fun ScreenShareTile(
                 )
             }
         }
-        if (onClick != null && !compact && showActionIcon) {
+        if (onClick != null && !compact && showActionIcon && !offersWatch) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

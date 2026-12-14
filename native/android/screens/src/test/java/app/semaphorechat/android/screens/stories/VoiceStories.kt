@@ -91,7 +91,16 @@ private fun Soundboard(model: CallSoundboardModel, width: Int? = null, height: I
 /** [people] with person [index] sharing their screen (frames drawn by the story's fake surface). */
 private fun sharing(people: List<VoiceParticipant>, index: Int): List<VoiceParticipant> =
     people.mapIndexed { i, p ->
-        if (i == index) p.copy(screenTrack = "screen-$i", screenVideo = if (p.self) null else FakeVideoSurface) else p
+        if (i == index) p.copy(screenTrack = "screen-$i", screenVideo = if (p.self) null else FakeVideoSurface, screenWatched = !p.self) else p
+    }
+
+/** [people] with cameras on at [cameras] and a share at [share], none of them watched yet. */
+private fun unwatched(people: List<VoiceParticipant>, cameras: Set<Int>, share: Int?): List<VoiceParticipant> =
+    people.mapIndexed { i, p ->
+        var q = p
+        if (i in cameras) q = q.copy(cameraTrack = "cam-$i")
+        if (i == share) q = q.copy(screenTrack = "screen-$i")
+        q
     }
 
 private fun call(
@@ -168,7 +177,7 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-cameras") {
         val people = CLEAN(4).mapIndexed { i, p ->
             if (i == 0 || i == 2) {
-                p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface)
+                p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true)
             } else {
                 p
             }
@@ -176,17 +185,17 @@ val VOICE_STORIES: List<Story> = listOf(
         Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
     },
     Story("screen-voice-cameras-1") {
-        val people = CLEAN(1).map { it.copy(cameraTrack = "cam-0", video = FakeVideoSurface) }
+        val people = CLEAN(1).map { it.copy(cameraTrack = "cam-0", video = FakeVideoSurface, cameraWatched = true) }
         Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
     },
     Story("screen-voice-cameras-12") {
-        val people = CLEAN(12).mapIndexed { i, p -> p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface) }
+        val people = CLEAN(12).mapIndexed { i, p -> p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) }
         Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
     },
     Story("screen-voice-cameras-4-states") {
         // Muted, deafened, server-muted and speaking over video; one camera is off (the avatar).
         val people = voiceRoom(4).mapIndexed { i, p ->
-            if (i == 1) p else p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface)
+            if (i == 1) p else p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true)
         }.mapIndexed { i, p -> if (i == 3) p.copy(serverMuted = true) else p }
         Call(call(people = people).copy(cameraOn = true, cameraAllowed = true))
     },
@@ -214,7 +223,7 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-quality-measuring") { Call(call(people = CLEAN(3).map { it.copy(quality = CallQuality.Unknown) })) },
     Story("screen-voice-quality-excellent-cameras") {
-        Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(quality = CallQuality.Excellent, cameraTrack = "cam-$i", video = FakeVideoSurface).let { if (i == 1) it.copy(quality = CallQuality.Poor) else it } }))
+        Call(call(people = CLEAN(4).mapIndexed { i, p -> p.copy(quality = CallQuality.Excellent, cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true).let { if (i == 1) it.copy(quality = CallQuality.Poor) else it } }))
     },
     Story("screen-voice-reconnecting") { Call(call(people = voiceRoom(5), status = CallStatus.Reconnecting, attempt = 3)) },
     Story("screen-voice-error") {
@@ -239,7 +248,7 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-share-remote-with-cameras") {
         val people = sharing(CLEAN(4), 2).mapIndexed { i, p ->
-            if (i == 1) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface) else p
+            if (i == 1) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
         }
         Call(call(people = people).copy(mayShare = true))
     },
@@ -251,7 +260,7 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-share-focused-crowd") {
         val people = sharing(voiceRoom(8), 4).mapIndexed { i, p ->
-            if (i == 2) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface) else p
+            if (i == 2) p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true) else p
         }
         Call(call(people = people).copy(mayShare = true), focused = "u-4")
     },
@@ -265,7 +274,15 @@ val VOICE_STORIES: List<Story> = listOf(
     // phones held upright (the harness has no landscape size), so the letterboxing shows sideways.
     Story("screen-voice-share-fullscreen") {
         val people = sharing(CLEAN(3), 1)
-        FullscreenShare(call(people = people), people[1], onExit = none, onMute = none, onDeafen = none, onLeave = none)
+        FullscreenShare(
+            call(people = people),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            onStopWatching = none,
+        )
     },
     Story("screen-voice-share-fullscreen-no-controls") {
         val people = sharing(CLEAN(3), 1)
@@ -278,6 +295,39 @@ val VOICE_STORIES: List<Story> = listOf(
             onLeave = none,
             controlsVisible = false,
         )
+    },
+    // Watch / Stop watching (#1125): streams are opt-in, so someone else's camera or share shows
+    // Watch until pressed, and downloads nothing before.
+    Story("screen-voice-watch-unwatched") {
+        Call(call(people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2)).copy(mayShare = true))
+    },
+    Story("screen-voice-watch-mixed") {
+        val people = unwatched(CLEAN(4), cameras = setOf(1, 2), share = 3).mapIndexed { i, p ->
+            if (i == 1) p.copy(video = FakeVideoSurface, cameraWatched = true) else p
+        }
+        Call(call(people = people).copy(mayShare = true))
+    },
+    Story("screen-voice-watch-crowd") {
+        Call(call(people = unwatched(voiceRoom(11), cameras = setOf(1, 2, 4, 7, 9), share = 5)).copy(mayShare = true))
+    },
+    Story("screen-voice-watch-long-names") {
+        val people = unwatched(CLEAN(4), cameras = setOf(1, 3), share = 2).map {
+            if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder")
+        }
+        Call(call(people = people).copy(mayShare = true))
+    },
+    Story("screen-voice-share-focused-unwatched-cameras") {
+        val people = unwatched(sharing(CLEAN(5), 1), cameras = setOf(2, 3), share = null)
+        Call(call(people = people).copy(mayShare = true), focused = "u-1")
+    },
+    Story("screen-voice-sheet-watch") {
+        Call(sheetOn(unwatched(CLEAN(3), cameras = setOf(1), share = 1), "u-1"))
+    },
+    Story("screen-voice-sheet-stop-watching") {
+        val people = unwatched(CLEAN(3), cameras = setOf(1), share = 1).map {
+            if (it.id == "u-1") it.copy(cameraWatched = true, screenWatched = true, shareAudio = true) else it
+        }
+        Call(sheetOn(people, "u-1"))
     },
     Story("screen-voice-sharing-self") {
         Call(call(people = sharing(CLEAN(3), 0)).copy(sharing = true, mayShare = true))
