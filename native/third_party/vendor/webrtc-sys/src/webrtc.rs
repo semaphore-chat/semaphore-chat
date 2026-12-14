@@ -74,6 +74,27 @@ pub mod ffi {
         fn create_random_uuid() -> String;
         fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;
         fn new_log_sink(fnc: fn(String, LoggingSeverity)) -> UniquePtr<LogSink>;
+
+        // Semaphore patch: encoder diagnostics recorded since the last call,
+        // one line each (see include/livekit/diagnostics.h).
+        fn take_encoder_diagnostics() -> Vec<String>;
+
+        // Semaphore patch: the H.264 level a stream needs, and the level an
+        // encoder uses (see include/livekit/h264_level.h).
+        fn h264_required_level_idc(
+            width: u32,
+            height: u32,
+            fps: u32,
+            bitrate_bps: u32,
+        ) -> u32;
+        fn h264_encoder_level_idc(
+            negotiated_level_idc: u32,
+            width: u32,
+            height: u32,
+            fps: u32,
+            bitrate_bps: u32,
+            max_level_idc: u32,
+        ) -> u32;
     }
 }
 

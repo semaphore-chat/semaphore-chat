@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.ui.graphics.ImageBitmap
+
 /**
  * What the settings screens draw, as plain Kotlin (the web's `screens/settings/`): the app's
  * stores build these from core's views, and the stories build them by hand. The words, limits and
@@ -24,6 +26,8 @@ enum class SettingsSection(val title: String) {
     Appearance("Appearance"),
     Privacy("Privacy"),
     Sessions("Sessions"),
+    Updates("Updates"),
+    About("About"),
 }
 
 /** The settings' texts, shared with the tests. */
@@ -51,10 +55,33 @@ object SettingsText {
     const val NOTIFICATIONS_SAVED = "Notification settings saved"
     const val TIME_ERROR = "Use the 24-hour form, like 22:00."
 
+    // The sections' fields.
+    const val GENERAL = "General"
+    const val NOTIFICATIONS_LABEL = "Notifications"
+    const val NOTIFICATIONS_DESCRIPTION = "Show notifications for new messages and mentions."
+    const val DIRECT_MESSAGES = "Direct messages"
+    const val DIRECT_MESSAGES_DESCRIPTION = "Get notified for every direct message."
+    const val CHANNELS = "Channels"
+    const val DEFAULT_FOR_CHANNELS = "Default for channels"
+    const val SOUNDS = "Sounds"
+    const val NOTIFICATION_SOUNDS = "Notification sounds"
+    const val NOTIFICATION_SOUNDS_DESCRIPTION = "Play a sound when a notification arrives."
+    const val SOUND = "Sound"
+    const val DO_NOT_DISTURB = "Do Not Disturb"
+    const val DO_NOT_DISTURB_DESCRIPTION = "No notifications between these times, in this device's time zone."
+    const val FROM = "From"
+    const val UNTIL = "Until"
+
     // Appearance.
     const val APPEARANCE_DESCRIPTION = "Pick a colour and the app works out the rest. Changes apply as you go."
     const val COLOUR_HELPER = "Any colour works: the app keeps text readable on it."
     const val COLOUR_ERROR = "Use a colour like #8e75ff."
+    const val MODE = "Mode"
+    const val MATCH_SYSTEM = "Match system"
+    const val MATCH_SYSTEM_DESCRIPTION = "Follow your device's light or dark setting."
+    const val COLOUR = "Colour"
+    const val INTENSITY = "Intensity"
+    const val CUSTOM_COLOUR = "Custom colour"
 
     // Privacy: the web's `PrivacySection.tsx` and desktop's `settings/privacy.rs`, verbatim.
     const val REMOTE_CONTENT_LABEL = "Load pictures and previews from other sites"
@@ -71,6 +98,8 @@ object SettingsText {
     const val SESSIONS_LOADING = "Loading sessions"
     const val SESSIONS_FAILED = "Couldn't load your sessions."
     const val ALONE = "You are not signed in anywhere else."
+    const val THIS_DEVICE = "This device"
+    const val OTHER_DEVICES = "Other devices"
     const val OTHERS_FAILED = "Couldn't sign out the other devices. Try again."
     const val SIGN_OUT_OTHERS = "Sign out of all other devices"
     const val SIGN_OUT_OTHERS_TITLE = "Sign out of all other devices?"
@@ -82,6 +111,16 @@ object SettingsText {
     const val PROFILE_FAILED = "Couldn't load your profile."
     const val PROFILE_SAVE_FAILED = "Couldn't save your profile. Try again."
     const val PROFILE_SAVED = "Profile saved"
+    const val PREVIEW = "Preview"
+    const val AVATAR = "Avatar"
+    const val BANNER = "Banner"
+    const val AVATAR_NAME = "avatar"
+    const val BANNER_NAME = "banner"
+    const val DISPLAY_NAME = "Display name"
+    const val STATUS = "Status"
+    const val STATUS_PLACEHOLDER = "What are you up to?"
+    const val ABOUT_ME = "About me"
+    const val ABOUT_ME_PLACEHOLDER = "Tell others about yourself"
 
     fun unsaved(changes: Int): String = "$changes unsaved ${if (changes == 1) "change" else "changes"}"
 
@@ -97,6 +136,45 @@ object SettingsText {
         "This signs you out of $count other ${if (count == 1) "device" else "devices"}. You stay signed in here."
 
     fun othersDone(count: Int) = "Signed out of $count other ${if (count == 1) "device" else "devices"}"
+
+    fun signOutOf(device: String) = "Sign out of $device"
+
+    fun displayNameHelp(username: String) = "Shown instead of your username, @$username."
+
+    fun newPicture(name: String, file: String) = "New $name: $file"
+
+    fun pictureRemoved(name: String) = "The $name is removed when you save."
+
+    fun changePicture(name: String) = "Change $name"
+
+    fun removePicture(name: String) = "Remove $name"
+}
+
+/** Settings > About's texts, shared with the tests. */
+object AboutText {
+    const val TITLE = "About"
+    const val APP = "Semaphore Chat"
+    const val LICENCE = "Licence: AGPL-3.0-only"
+    const val SOURCE = "Source code"
+    const val SOURCE_URL = "https://github.com/semaphore-chat/semaphore-chat"
+    const val THIRD_PARTY = "Third-party licences"
+    const val LIBRARIES_TITLE = "Bundled libraries"
+
+    /** The heading over the full licence texts, below the short list. */
+    const val FULL_LICENCES = "Full licence texts"
+
+    /** The bundled libraries, in the words the About page lists them. */
+    val LIBRARIES = listOf(
+        "Jetpack Compose and AndroidX — Apache-2.0",
+        "Kotlin — Apache-2.0",
+        "LiveKit Android SDK — Apache-2.0",
+        "WebRTC — BSD-3-Clause",
+        "uniffi — MPL-2.0",
+        "Rust crates: see the source repository",
+    )
+
+    /** "Version 0.13.0": the list's foot and the About page. */
+    fun version(name: String) = "Version $name"
 }
 
 /**
@@ -125,7 +203,7 @@ class PrivacyActions(
 data class SettingsNotice(val text: String, val positive: Boolean)
 
 /** The signed-in account, on the list's first card. */
-data class SettingsAccount(val id: String, val name: String, val username: String)
+data class SettingsAccount(val id: String, val name: String, val username: String, val avatarFileId: String? = null)
 
 // ----- notifications -------------------------------------------------------------------------------
 
@@ -211,11 +289,12 @@ object ProfileLimits {
 object PictureRules {
     val TYPES = listOf("image/jpeg", "image/png", "image/gif", "image/webp")
     const val MAX_BYTES = 10L * 1024 * 1024
+    const val TOO_LARGE = "Pick an image of 10 MB or less."
 
     /** Why a picked file can't be a picture, or null when it can (the web's `checkPicture`). */
     fun problem(mimeType: String, sizeBytes: Long?): String? = when {
         mimeType !in TYPES -> "Pick a JPEG, PNG, GIF or WebP image."
-        sizeBytes != null && sizeBytes > MAX_BYTES -> "Pick an image of 10 MB or less."
+        sizeBytes != null && sizeBytes > MAX_BYTES -> TOO_LARGE
         else -> null
     }
 }
@@ -269,6 +348,10 @@ data class ProfileForm(
     val errors: Map<ProfileField, String> = emptyMap(),
     val avatar: PictureState = PictureState(),
     val banner: PictureState = PictureState(),
+    /** The saved avatar's file id: the preview draws it while it is kept. */
+    val avatarFileId: String? = null,
+    /** The picked, unsaved avatar, once decoded: the preview draws it while it is the pick. */
+    val pickedAvatar: ImageBitmap? = null,
     val dirty: Boolean = false,
     val changes: Int = 0,
     val saving: Boolean = false,
@@ -350,6 +433,12 @@ class AppearanceActions(
 
 // ----- voice & video -------------------------------------------------------------------------------
 
+/** How the mic decides when to send (the engine's `InputMode`, with the section's words). */
+enum class InputModeChoice(val label: String, val description: String) {
+    VoiceActivity("Voice activity", "Your mic opens by itself when you speak."),
+    PushToTalk("Push to talk", "Your mic opens only while you hold the talk button in a call."),
+}
+
 /** The mic's encoding, with desktop's labels and descriptions (`settings/voice.rs`). */
 enum class MicQualityChoice(val label: String, val description: String) {
     Standard("Standard (48 kbps)", "Clear speech with the least bandwidth."),
@@ -371,10 +460,49 @@ data class VoiceSettingsModel(
     val outputVolume: Int = 100,
     val micQuality: MicQualityChoice = MicQualityChoice.High,
     val dataSaver: Boolean = false,
+    /** Others' soundboard sounds play in calls. */
+    val soundboardSounds: Boolean = true,
+    /** Voice activity sends on its own; push to talk sends only while the call bar's button is held. */
+    val inputMode: InputModeChoice = InputModeChoice.VoiceActivity,
     val level: Float? = null,
     /** Whether the mic's gate is sending now (its own state: hysteresis and hangover included). */
     val sending: Boolean = false,
+    /** The call sounds this phone plays (#1183). */
+    val callSounds: CallSoundsModel = CallSoundsModel(),
 )
+
+/**
+ * A row of the call sounds, desktop's `CueRow` without its incoming-call row (on a phone the ring
+ * is the phone's own ringtone, which follows the ringer mode) and without disconnected (a phone
+ * plays nothing once a call is over). [key] is the stored name.
+ */
+enum class CallSoundRow(val key: String, val label: String) {
+    JoinLeave("join-leave", "Someone joins or leaves"),
+    // Stored as desktop's row; a phone plays no sound once a call is over, so only joining's here.
+    Connected("connection", "You join a call"),
+    MicMuted("mic-muted", "Mic muted"),
+    MicUnmuted("mic-unmuted", "Mic unmuted"),
+    ShareStarted("share-started", "Screen share started"),
+    ShareStopped("share-stopped", "Screen share stopped"),
+    ShareFailed("share-failed", "Screen share failed"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): CallSoundRow? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * The call sounds on this phone: one switch for all of them ([enabled]) and the rows switched off
+ * ([off]). All on by default, as on desktop.
+ */
+data class CallSoundsModel(
+    val enabled: Boolean = true,
+    val off: Set<CallSoundRow> = emptySet(),
+) {
+    /** Whether a row's sound plays: the switch is on and the row is. */
+    fun plays(row: CallSoundRow): Boolean = enabled && row !in off
+}
 
 class VoiceSettingsActions(
     val onNoiseSuppression: (Boolean) -> Unit = {},
@@ -385,6 +513,10 @@ class VoiceSettingsActions(
     val onOutputVolume: (Int) -> Unit = {},
     val onMicQuality: (MicQualityChoice) -> Unit = {},
     val onDataSaver: (Boolean) -> Unit = {},
+    val onSoundboardSounds: (Boolean) -> Unit = {},
+    val onInputMode: (InputModeChoice) -> Unit = {},
+    val onCallSounds: (Boolean) -> Unit = {},
+    val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },
 )
 
 /** The voice section's texts, shared with the tests. */
@@ -397,6 +529,9 @@ object VoiceSettingsText {
     const val ECHO_OFF_WARNING = "With echo cancellation off, others may hear themselves when you're on speaker."
     const val AUTO_GAIN = "Automatic gain control"
     const val AUTO_GAIN_DESCRIPTION = "Keeps your voice at a steady volume."
+    const val INPUT_MODE = "Input mode"
+    const val PUSH_TO_TALK_HINT =
+        "In a call, hold the talk button on the call bar to speak. A muted mic stays muted."
     const val SENSITIVITY = "Input sensitivity"
     const val THRESHOLD = "Threshold"
     const val SENSITIVITY_DESCRIPTION = "Your mic sends only while your voice is louder than this. At 0 it always sends."
@@ -408,9 +543,15 @@ object VoiceSettingsText {
     const val QUALITY_NOTE = "Applies the next time you join a call."
     const val VIDEO = "Video"
     const val DATA_SAVER = "Data saver on metered connections"
+    const val SOUNDBOARD_SOUNDS = "Soundboard sounds"
+    const val SOUNDBOARD_SOUNDS_DESCRIPTION =
+        "Hear the sounds others play in calls. Sounds played from Android phones come with their voice and still play."
     const val DATA_SAVER_DESCRIPTION = "Mobile data and hotspots: your camera sends at 360p."
     const val SENDING = "Sending"
     const val GATED = "Too quiet to send"
+    const val CALL_SOUNDS = "Call sounds"
+    const val PLAY_CALL_SOUNDS = "Play call sounds"
+    const val CALL_SOUNDS_DESCRIPTION = "Short sounds in the call's audio, at the call's volume."
 
     fun level(level: Int) = "Mic level $level"
 

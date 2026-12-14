@@ -63,10 +63,12 @@ describe('NotificationsController', () => {
       expect(notificationsService.getUserNotifications).toHaveBeenCalledWith(
         userId,
         query,
+        undefined,
       );
       expect(notificationsService.countUserNotifications).toHaveBeenCalledWith(
         userId,
         query,
+        undefined,
       );
     });
 

@@ -74,6 +74,8 @@ data class ChatMessage(
     val copyText: String = "",
     /** Under the words, in the server's order, those with at least one person. */
     val reactions: List<ReactionModel> = emptyList(),
+    /** The author's avatar file id; null for none, and for a webhook (its avatar is another site's). */
+    val authorAvatarFileId: String? = null,
 )
 
 /**
@@ -93,7 +95,7 @@ data class ReactionModel(
 )
 
 /** One person in the "who reacted" list. */
-data class ReactionPerson(val id: String, val name: String)
+data class ReactionPerson(val id: String, val name: String, val avatarFileId: String? = null)
 
 /** The people who used one reaction: the first few by name, then how many more. */
 data class ReactionPeopleGroup(
@@ -175,6 +177,28 @@ data class ThreadHeaderModel(
     val toggling: Boolean = false,
 )
 
+/**
+ * Where the unread messages started when the conversation opened (core's `unread_marker`), which
+ * stays put while it is open. [afterKey] is the row the divider goes below, null while that row
+ * isn't loaded; [count] how many were unread then.
+ */
+data class UnreadModel(val afterKey: Long?, val count: Int)
+
+/**
+ * "Seen by" under the reader's own newest message in a DM (core's `seen_by`): the row it goes
+ * under ([messageKey], [messageId]), the first readers by name (at most 15, earliest first), and
+ * [count], everyone who read it, named or not. Null when nobody has.
+ */
+data class SeenByModel(
+    val messageKey: Long,
+    val messageId: String,
+    val readers: List<ReactionPerson>,
+    val count: Int,
+) {
+    /** Readers counted but not named. */
+    val more: Int get() = (count - readers.size).coerceAtLeast(0)
+}
+
 data class ChatModel(
     val face: ChatFace = ChatFace.Loading,
     /** Oldest first. */
@@ -203,6 +227,16 @@ data class ChatModel(
      * scrolls to it and then clears it ([focusShown]).
      */
     val focusKey: Long? = null,
+    /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
+    val unread: UnreadModel? = null,
+    /**
+     * Which landing of the rows this is: a new number each time an open (or the bar's jump to the
+     * first unread) has landed, 0 while one is on its way. The list places itself once per landing,
+     * so a conversation opened again never places from the last visit's rows and divider.
+     */
+    val landing: Int = 1,
+    /** "Seen by" under the reader's own newest message; DMs only. */
+    val seen: SeenByModel? = null,
 )
 
 /**
@@ -216,6 +250,10 @@ data class ChatHeaderModel(
     val dm: DmHeaderModel? = null,
     /** A DM's call, for the header's call buttons and the prompt under it; null for a channel. */
     val call: DmCallModel? = null,
+    /** A community channel's header: Members opens the community's members. */
+    val members: Boolean = false,
+    /** A community channel's header: the title and "Channel options" open the channel sheet. */
+    val menu: Boolean = false,
 )
 
 /**
@@ -246,6 +284,15 @@ data class DmCallModel(
     val elsewhere: String? = null,
 )
 
+/** The notice in place of the composer in a one-to-one DM with someone the reader blocked (#1259). */
+object BlockedDmText {
+    const val NOTICE = "You can't send messages to a user you blocked."
+    const val UNBLOCK = "Unblock"
+
+    /** A refused Unblock: the chat's problem line, in words about the unblock. */
+    const val UNBLOCK_FAILED = "Couldn't unblock. Try again."
+}
+
 /** The call buttons' names (TalkBack reads them; the header shows only icons). */
 object DmCallText {
     const val VOICE = "Start voice call"
@@ -263,12 +310,28 @@ object ComposerCaps {
     const val SUGGESTIONS_SHOWN = 6
     /** Files one message may carry (`attachment_limits().max_files`). */
     const val MAX_FILES = 10
-    /** The largest file a message may carry (`attachment_limits().max_file_bytes`): 10 MB. */
+    /** The largest file a message may carry when the server names no limit: the web's 10 MB. */
     const val MAX_FILE_BYTES = 10L * 1024 * 1024
+
+    /**
+     * The largest file a message may carry on a server whose own limit is [serverBytes]
+     * (`ServerInfo.maxFileBytes`), or [MAX_FILE_BYTES] when it sent none.
+     */
+    fun maxFileBytes(serverBytes: Long?): Long = serverBytes ?: MAX_FILE_BYTES
 }
 
 /** Why the reader can't post: which picture goes with the line. */
-enum class BlockedKind { NoPermission, ReadOnly, TimedOut }
+sealed interface BlockedKind {
+    data object NoPermission : BlockedKind
+    data object ReadOnly : BlockedKind
+    data object TimedOut : BlockedKind
+
+    /**
+     * A one-to-one DM with [userId], whom the reader blocked (#1259): the notice offers Unblock,
+     * [busy] while it is on its way. A block the other way round is never shown.
+     */
+    data class BlockedUser(val userId: String, val busy: Boolean = false) : BlockedKind
+}
 
 /** Whether the composer shows, or the line that stands in for it. */
 sealed interface ComposerAccess {
@@ -286,6 +349,8 @@ data class MentionSuggestion(
     val id: String,
     val label: String,
     val insertText: String,
+    /** A member's avatar file id, for their row in the list. */
+    val avatarFileId: String? = null,
 )
 
 /** What Send does: send a new message, send one as a reply, or save an edit. */
@@ -310,6 +375,10 @@ data class ComposerModel(
     /** Why the last pick was refused ("Maximum 10 files per message"), until the next pick or send. */
     val fileProblem: String? = null,
     val mode: ComposerMode = ComposerMode.Normal,
+    /** Characters left, shown in the last tenth of the server's limit; negative over it. */
+    val counter: Int? = null,
+    /** The draft is over the server's limit: Send (or Save) stays off. */
+    val overLimit: Boolean = false,
 )
 
 /** The suggestion list's heading (`MentionDropdown`): what all of them are, or "Suggestions". */

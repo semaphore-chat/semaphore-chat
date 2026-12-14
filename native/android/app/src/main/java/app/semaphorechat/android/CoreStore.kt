@@ -8,11 +8,19 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelIcon
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.Navigator
 import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.screens.ChannelPage
+import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MemberItem
+import app.semaphorechat.android.screens.MembersModel
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.ProfileCard
+import app.semaphorechat.android.screens.ProfileState
 import app.semaphorechat.android.screens.TextChannelItem
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.VoiceRoomItem
@@ -29,6 +37,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import uniffi.semaphore.Appearance
+import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
@@ -36,9 +45,12 @@ import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.MemberList
 import uniffi.semaphore.NotificationKind
+import uniffi.semaphore.ProfileView
 import uniffi.semaphore.RemovalCause
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
@@ -76,6 +88,9 @@ class EventPipe : CoreListener {
 /** How many conversations' lists CoreStore keeps: core keeps 8 idle windows. */
 const val KEPT_CONVERSATIONS = 8
 
+/** How many conversations' searches CoreStore keeps, with what was typed in them. */
+const val KEPT_SEARCHES = 8
+
 /** Something to say once, from a core event: a community or a channel went away. */
 sealed interface CoreNotice {
     data class CommunityRemoved(val communityId: String, val message: String) : CoreNotice
@@ -100,14 +115,25 @@ class CoreStore(
     private val onPlaySound: (Boolean) -> Unit = {},
     /** After each burst's re-read: the Privacy setting's gate follows core's appearance ([RemoteContent.refresh]). */
     private val onRefreshed: () -> Unit = {},
+    /** The reader's recent emoji, given to every conversation's picker. */
+    private val recentEmoji: RecentEmoji? = null,
+    /** Members' and Webhooks' calls on core; a fake in the tests. */
+    private val channelAccess: (SemaphoreCoreInterface) -> ChannelAccessBackend = ::CoreChannelAccess,
+    /** Custom emoji's and Soundboard's calls on core and the phone's player and readers; fakes in the tests. */
+    private val assets: AssetPlatform = AssetPlatform(),
+    /** A channel's Permissions' calls on core; a fake in the tests. */
+    private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
     private val sessionState = MutableStateFlow(core.session())
     private val connectionState = MutableStateFlow(core.connection())
     private val appearanceState = MutableStateFlow(core.appearance().appearance)
+    private val browserSignInState = MutableStateFlow(core.browserSignIn())
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
+    private val memberStates = ConcurrentHashMap<String, MutableStateFlow<MembersModel>>()
+    private val profileStates = ConcurrentHashMap<String, MutableStateFlow<ProfileState>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
      * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS]: core forgets idle
@@ -124,14 +150,63 @@ class CoreStore(
      */
     private val composers = HashMap<Conversation, ComposerStore>()
 
+    /** The open channel sheets' stores (one at a time in practice), re-read on core's bursts. Guarded by itself. */
+    private val channelMenus = LinkedHashSet<ChannelMenuStore>()
+
+    /**
+     * Each conversation's search, kept for the session (what was typed shows again when it is
+     * opened again), the most recently opened last, at most [KEPT_SEARCHES]. Guarded by itself.
+     */
+    private val searches = object : LinkedHashMap<Route.Search, SearchStore>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Route.Search, SearchStore>) = size > KEPT_SEARCHES
+    }
+
+    /**
+     * The communities' menu-and-settings stores open now (the home's menu, the settings pages),
+     * re-read on core's bursts. Guarded by itself.
+     */
+    private val communityAdmins = LinkedHashSet<CommunityAdminStore>()
+    private val channelAdmins = HashMap<String, CommunityChannelsStore>()
+    /** Open Members pages (by channel), and open Webhooks pages: the latter hold a new webhook's URL, in memory only. */
+    private val channelMembers = HashMap<String, ChannelMembersStore>()
+    private val webhookPages = HashMap<String, WebhooksStore>()
+    /** Open Permissions pages, by channel: each holds its unsaved preset choice and a save on its way. */
+    private val permissionPages = HashMap<String, ChannelPermissionsStore>()
+    private val overviews = HashMap<String, CommunityOverviewStore>()
+    private val memberAdmins = HashMap<String, MembersAdminStore>()
+    private val mentionGroupStores = HashMap<String, MentionGroupsStore>()
+    private val roleAdmins = HashMap<String, CommunityRolesStore>()
+    private val roleAssigns = HashMap<String, RoleAssignStore>()
+    private val moderationPages = HashMap<String, ModerationSettingsStore>()
+    private val emojiPages = HashMap<String, CustomEmojiStore>()
+    private val soundPages = HashMap<String, SoundboardAdminStore>()
+
+    /** The call's soundboard (#1182): one, for the community the call is in. */
+    private var callSoundboardStore: CallSoundboardStore? = null
+    private val callSoundboardLock = Any()
+
+    /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
+    private val pinLists = LinkedHashSet<PinsStore>()
+
     val session: StateFlow<SessionState> = sessionState
     val connection: StateFlow<ConnectionState> = connectionState
     val appearance: StateFlow<Appearance> = appearanceState
+    /** Sign in with browser's attempt (#1170), read again when core says it changed. */
+    val browserSignIn: StateFlow<BrowserSignInView> = browserSignInState
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
     val notices: SharedFlow<CoreNotice> = noticeFlow
 
+    /** The composer's GIF tab: offered when the server has GIF search, read only while it is shown. */
+    val gifs = GifStore(core, scope)
+
     /** The inbox: its counts (the dock's badge) always, its lists once [watchInbox] was called. */
-    val inbox = InboxStore(core, scope)
+    val inbox = InboxStore(CoreInbox(core), scope)
+
+    /** Friends, requests and blocked people: read once [watchFriends] was called (#1174). */
+    val friends = FriendsStore(CoreFriends(core), scope)
+
+    /** Moderating members (#1190): what may be done to each shown, the long-press sheet and the dialog. */
+    val moderation = ModerationStore(CoreModeration(core), scope)
 
     /**
      * The settings sections (notifications, sessions, profile), each read only while it is shown:
@@ -145,6 +220,12 @@ class CoreStore(
         onOpened = { refresh() },
         onCollector = ::onCollector,
     )
+
+    /** "Add a community": create one, or join with an invite. */
+    val communityAdd = CommunityAddStore(CoreCommunityAdd(core), scope, onCollector = ::onCollector)
+
+    /** The instance admin (#1191): rights always, and the page it has open. */
+    val instanceAdmin = InstanceAdminStore(CoreInstanceAdmin(core), scope)
 
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
@@ -201,6 +282,38 @@ class CoreStore(
     }
 
     /**
+     * A community's members with who is online, read now and kept current from here on: presence
+     * changes, joins and leaves, and the voice rooms their "In <room>" line names.
+     */
+    fun watchMembers(communityId: String): StateFlow<MembersModel> {
+        var created = false
+        val state = memberStates.getOrPut(communityId) {
+            created = true
+            MutableStateFlow(readMembers(communityId))
+        }
+        // As [watch]: a change applied before the entry was stored is read again here.
+        if (created) onCollector { memberStates[communityId]?.let { it.value = readMembers(communityId) } }
+        return state
+    }
+
+    /** A person's profile, read now and kept current from here on (`ViewKey.Profile`). */
+    fun watchProfile(userId: String): StateFlow<ProfileState> {
+        var created = false
+        val state = profileStates.getOrPut(userId) {
+            created = true
+            MutableStateFlow(readProfile(userId))
+        }
+        // As [watch]: a change applied before the entry was stored is read again here.
+        if (created) onCollector { profileStates[userId]?.let { it.value = readProfile(userId) } }
+        return state
+    }
+
+    /** The profile sheet closed: [userId]'s profile is no longer read again (open it to watch it anew). */
+    fun forgetProfile(userId: String) {
+        profileStates.remove(userId)
+    }
+
+    /**
      * A conversation's list, kept current by core's list changes from here on. Created before the
      * conversation is opened, so the reset core sends on opening lands in it.
      */
@@ -211,15 +324,358 @@ class CoreStore(
         channelId: String? = null,
     ): ConversationStore = synchronized(conversations) {
         conversations.getOrPut(conversation) {
-            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector)
+            ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector, recentEmoji = recentEmoji)
         }
     }
 
     /** A refused edit, said on the conversation's problem line (on the collector, after core put the row back). */
-    private fun editFailed(conversation: Conversation): () -> Unit = {
+    /** A refused edit: the server's words when it gave some ("Messages can be at most..."). */
+    private fun editFailed(conversation: Conversation): (String?) -> Unit = { reason ->
         onCollector {
-            synchronized(conversations) { conversations[conversation] }?.showProblem(MessageActionText.COULDNT_EDIT)
+            synchronized(conversations) { conversations[conversation] }?.showProblem(reason ?: MessageActionText.COULDNT_EDIT)
         }
+    }
+
+    /** A channel sheet's store, read now and on every burst until [closeChannelMenu]. */
+    fun channelMenu(channelId: String): ChannelMenuStore {
+        val store = ChannelMenuStore(channelId, CoreChannelMenu(core), scope)
+        synchronized(channelMenus) { channelMenus += store }
+        store.read()
+        return store
+    }
+
+    fun closeChannelMenu(store: ChannelMenuStore) {
+        synchronized(channelMenus) { channelMenus -= store }
+    }
+
+    /** A community's rights, invites and Invite people sheet, read now and on every burst until [closeCommunityAdmin]. */
+    fun communityAdmin(communityId: String): CommunityAdminStore {
+        val store = CommunityAdminStore(communityId, CoreCommunityAdmin(core), scope)
+        synchronized(communityAdmins) { communityAdmins += store }
+        store.read()
+        return store
+    }
+
+    fun closeCommunityAdmin(store: CommunityAdminStore) {
+        synchronized(communityAdmins) { communityAdmins -= store }
+    }
+
+    /**
+     * A community's Settings > Overview form, one per community while its settings are open: it
+     * outlives the activity (a rotation keeps the draft, a save on its way and the delete
+     * question), as Settings > Profile's does. [keepOverviews] drops the rest.
+     */
+    fun communityOverview(communityId: String): CommunityOverviewStore = synchronized(overviews) {
+        overviews.getOrPut(communityId) {
+            // Deleted from Overview: said as any removal is, and the settings close with it.
+            CommunityOverviewStore(communityId, CoreCommunityAdmin(core), scope, onDeleted = { message ->
+                noticeFlow.tryEmit(CoreNotice.CommunityRemoved(communityId, message))
+            })
+        }
+    }
+
+    /**
+     * Only the communities whose settings are still open ([open], read under the same lock as
+     * [communityOverview], so a form made after its route was pushed is never dropped) keep theirs.
+     */
+    fun keepOverviews(open: () -> Set<String>) {
+        synchronized(overviews) { overviews.keys.retainAll(open()) }
+    }
+
+    /**
+     * The soundboard of the call in [communityId] (#1182): made when the call screen asks, kept
+     * while the call is in that community ([keepCallSoundboard] drops it when the call goes).
+     */
+    fun callSoundboard(communityId: String): CallSoundboardStore = synchronized(callSoundboardLock) {
+        callSoundboardStore?.takeIf { it.communityId == communityId }
+            ?: CallSoundboardStore(communityId, CoreCallSoundboard(core), scope).also { callSoundboardStore = it }
+    }
+
+    /** The call is now in [communityId] (null: no call, or a DM call): any other soundboard goes. */
+    fun keepCallSoundboard(communityId: String?) = synchronized(callSoundboardLock) {
+        if (callSoundboardStore?.communityId != communityId) callSoundboardStore = null
+    }
+
+    /**
+     * A community's Settings > Moderation (#1190), one per community while that page is on the
+     * stack: it outlives the activity (the tab, the filter, a page on its way).
+     * [keepModerationSettings] drops the rest.
+     */
+    fun moderationSettings(communityId: String): ModerationSettingsStore = synchronized(moderationPages) {
+        moderationPages.getOrPut(communityId) { ModerationSettingsStore(communityId, CoreModerationLists(core), scope) }
+    }
+
+    /**
+     * Only the communities whose Settings > Moderation is on [stack] (read under the same lock as
+     * [moderationSettings], so a page made after its route was pushed is never dropped) keep theirs.
+     */
+    fun keepModerationSettings(stack: () -> List<Route>) = synchronized(moderationPages) {
+        val open = stack().mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Moderation }?.communityId
+        }
+        val gone = moderationPages.filterKeys { it !in open }
+        gone.values.forEach { it.dispose() }
+        moderationPages.keys.removeAll(gone.keys)
+    }
+
+    /**
+     * A community's Settings > Custom emoji (#1189), one per community while that page is on the
+     * stack: a picked image and its sheet outlive the activity. [keepAssetPages] drops the rest.
+     */
+    fun customEmoji(communityId: String): CustomEmojiStore {
+        var made: CustomEmojiStore? = null
+        val store = synchronized(emojiPages) {
+            emojiPages.getOrPut(communityId) {
+                CustomEmojiStore(communityId, assets.backend(core), scope, assets.decode).also { made = it }
+            }
+        }
+        made?.read()
+        return store
+    }
+
+    /** A community's Settings > Soundboard (#1189), likewise; leaving it stops its preview. */
+    fun soundboardAdmin(communityId: String): SoundboardAdminStore {
+        var made: SoundboardAdminStore? = null
+        val store = synchronized(soundPages) {
+            soundPages.getOrPut(communityId) {
+                SoundboardAdminStore(communityId, assets.backend(core), scope, assets.previewer(), assets.durationMs).also { made = it }
+            }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities whose Custom emoji or Soundboard page is on [stack] (read under each
+     * map's lock, so a page made after its route was pushed is never dropped) keep their stores.
+     */
+    fun keepAssetPages(stack: () -> List<Route>) {
+        fun open(section: CommunitySection) = stack().mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == section }?.communityId
+        }
+        synchronized(emojiPages) {
+            val gone = emojiPages.filterKeys { it !in open(CommunitySection.CustomEmoji) }
+            gone.values.forEach { it.dispose() }
+            emojiPages.keys.removeAll(gone.keys)
+        }
+        synchronized(soundPages) {
+            val gone = soundPages.filterKeys { it !in open(CommunitySection.Soundboard) }
+            gone.values.forEach { it.dispose() }
+            soundPages.keys.removeAll(gone.keys)
+        }
+    }
+
+    /**
+     * A community's channel settings (Settings > Channels, Edit channel, Create channel), one per
+     * community while it is on the stack: it outlives the activity, so a rotation keeps a draft,
+     * an open sheet and a call on its way. [keepCommunityChannels] drops the rest.
+     */
+    fun communityChannels(communityId: String): CommunityChannelsStore {
+        var made: CommunityChannelsStore? = null
+        val store = synchronized(channelAdmins) {
+            channelAdmins.getOrPut(communityId) { CommunityChannelsStore(communityId, CoreChannelAdmin(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities on [stack] (read under the same lock as [communityChannels], so a store
+     * made after its route was pushed is never dropped) keep theirs, only the channels whose Edit
+     * channel is on it keep a draft, and only a community whose Settings > Channels is on it keeps
+     * that page's sheet and question.
+     */
+    fun keepCommunityChannels(stack: () -> List<Route>) = synchronized(channelAdmins) {
+        val routes = stack()
+        channelAdmins.keys.retainAll(routes.mapNotNullTo(HashSet()) { Navigator.communityOf(it) })
+        val editing = routes.filterIsInstance<Route.ChannelSettings>().mapTo(HashSet()) { it.channelId }
+        val pages = routes.mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Channels }?.communityId
+        }
+        channelAdmins.values.forEach { store ->
+            store.forgetEditor(editing)
+            if (store.communityId !in pages) store.leavePage()
+        }
+    }
+
+    /**
+     * A community's roles settings (Settings > Roles, the role editor, Create role), one per
+     * community while one of those pages is on the stack: it outlives the activity, so a rotation
+     * keeps a draft, an open sheet and a call on its way. [keepCommunityRoles] drops the rest.
+     */
+    fun communityRoles(communityId: String): CommunityRolesStore {
+        var made: CommunityRolesStore? = null
+        val store = synchronized(roleAdmins) {
+            roleAdmins.getOrPut(communityId) { CommunityRolesStore(communityId, CoreRoles(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * A community's role assignment (a member's Manage roles, a role's Members), one per community
+     * while one of those pages is on the stack: a rotation keeps a give or take on its way.
+     * [keepRoleAssign] drops the rest.
+     */
+    fun roleAssign(communityId: String): RoleAssignStore = synchronized(roleAssigns) {
+        roleAssigns.getOrPut(communityId) { RoleAssignStore(communityId, CoreRoleAssign(core), scope) }
+    }
+
+    /**
+     * Only the communities with a Manage roles or a role's Members page on [stack] (read under the
+     * same lock as [roleAssign]) keep theirs, and only those pages their reads.
+     */
+    fun keepRoleAssign(stack: () -> List<Route>) = synchronized(roleAssigns) {
+        val routes = stack()
+        val members = routes.filterIsInstance<Route.MemberRoles>()
+        val roles = routes.filterIsInstance<Route.RoleMembers>()
+        roleAssigns.keys.retainAll(members.map { it.communityId } + roles.map { it.communityId })
+        roleAssigns.values.forEach { store ->
+            store.keep(
+                members.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.userId },
+                roles.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.roleId },
+            )
+        }
+    }
+
+    /** A private channel's Members page, while it is on the stack ([keepChannelPages]). */
+    fun channelMembers(communityId: String, channelId: String): ChannelMembersStore {
+        var made: ChannelMembersStore? = null
+        val store = synchronized(channelMembers) {
+            channelMembers.getOrPut(channelId) { ChannelMembersStore(channelId, communityId, channelAccess(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities with Settings > Roles or a role's editor on [stack] (read under the same
+     * lock as [communityRoles], so a store made after its route was pushed is never dropped) keep
+     * theirs; only an editor on it keeps its draft, and only a Roles page on it its sheet and questions.
+     */
+    fun keepCommunityRoles(stack: () -> List<Route>) = synchronized(roleAdmins) {
+        val routes = stack()
+        val pages = routes.mapNotNullTo(HashSet()) { route ->
+            (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Roles }?.communityId
+        }
+        val editors = routes.filterIsInstance<Route.RoleSettings>()
+        roleAdmins.keys.retainAll(pages + editors.map { it.communityId })
+        roleAdmins.values.forEach { store ->
+            store.forgetEditor(editors.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.roleId })
+            if (store.communityId !in pages) store.leavePage()
+        }
+    }
+
+    /**
+     * A text channel's Webhooks page, while it is on the stack ([keepChannelPages]). A new
+     * webhook's URL lives here and nowhere else: never saved, gone when the page leaves.
+     */
+    fun webhooks(channelId: String): WebhooksStore {
+        var made: WebhooksStore? = null
+        val store = synchronized(webhookPages) {
+            webhookPages.getOrPut(channelId) { WebhooksStore(channelId, channelAccess(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /** A channel's Permissions page, while it is on the stack ([keepChannelPages]). */
+    fun permissionsPage(communityId: String, channelId: String): ChannelPermissionsStore {
+        var made: ChannelPermissionsStore? = null
+        val store = synchronized(permissionPages) {
+            permissionPages.getOrPut(channelId) { ChannelPermissionsStore(channelId, communityId, channelPermissions(core), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /** Only the Members, Webhooks and Permissions pages on [stack] (read under each map's lock) keep their stores. */
+    fun keepChannelPages(stack: () -> List<Route>) {
+        fun open(page: ChannelPage) = stack().mapNotNullTo(HashSet()) { route ->
+            (route as? Route.ChannelSettings)?.takeIf { it.page == page }?.channelId
+        }
+        synchronized(channelMembers) { channelMembers.keys.retainAll(open(ChannelPage.Members)) }
+        synchronized(webhookPages) { webhookPages.keys.retainAll(open(ChannelPage.Webhooks)) }
+        synchronized(permissionPages) { permissionPages.keys.retainAll(open(ChannelPage.Permissions)) }
+    }
+
+    private fun membersAdminBackend() = CoreMembersAdmin(core) { (sessionState.value as? SessionState.SignedIn)?.me?.id }
+
+    /**
+     * A community's Settings > Members, one per community while that page is on the stack: it
+     * outlives the activity, so a rotation keeps the search and an add on its way.
+     * [keepMembersPages] drops the rest.
+     */
+    fun membersAdmin(communityId: String): MembersAdminStore {
+        var made: MembersAdminStore? = null
+        val store = synchronized(memberAdmins) {
+            memberAdmins.getOrPut(communityId) { MembersAdminStore(communityId, membersAdminBackend(), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * A community's mention groups (Settings > Mention groups and a group's editor), one per
+     * community while one of those pages is on the stack. [keepMembersPages] drops the rest.
+     */
+    fun mentionGroups(communityId: String): MentionGroupsStore {
+        var made: MentionGroupsStore? = null
+        val store = synchronized(mentionGroupStores) {
+            mentionGroupStores.getOrPut(communityId) { MentionGroupsStore(communityId, membersAdminBackend(), scope).also { made = it } }
+        }
+        made?.read()
+        return store
+    }
+
+    /**
+     * Only the communities with Settings > Members on [stack] keep that store, and only those with
+     * Settings > Mention groups or a group's editor on it keep theirs (read under the stores'
+     * locks, so one made after its route was pushed is never dropped); only an editor on the stack
+     * keeps its draft.
+     */
+    fun keepMembersPages(stack: () -> List<Route>) {
+        synchronized(memberAdmins) {
+            val pages = stack().mapNotNullTo(HashSet()) { route ->
+                (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.Members }?.communityId
+            }
+            memberAdmins.values.filter { it.communityId !in pages }.forEach { it.leavePage() }
+            memberAdmins.keys.retainAll(pages)
+        }
+        synchronized(mentionGroupStores) {
+            val routes = stack()
+            val pages = routes.mapNotNullTo(HashSet()) { route ->
+                (route as? Route.CommunitySettings)?.takeIf { it.section == CommunitySection.MentionGroups }?.communityId
+            }
+            val editors = routes.filterIsInstance<Route.MentionGroupSettings>()
+            mentionGroupStores.keys.retainAll(pages + editors.map { it.communityId })
+            mentionGroupStores.values.forEach { store ->
+                store.forgetEditor(editors.filter { it.communityId == store.communityId }.mapTo(HashSet()) { it.groupId })
+            }
+        }
+    }
+
+    /** A channel's pins list, read now and on every burst until [closePins]. */
+    fun pins(channelId: String): PinsStore {
+        val store = PinsStore(channelId, CorePins(core), scope)
+        synchronized(pinLists) { pinLists += store }
+        store.read()
+        // As [watch]: the read above runs on the caller's thread, and the fetch it started can land
+        // (and the collector read it into the store) before it writes, so it writes the Loading it
+        // saw over that Ready, and no later burst corrects it. Read again on the collector, after it.
+        onCollector { if (synchronized(pinLists) { store in pinLists }) store.read() }
+        return store
+    }
+
+    fun closePins(store: PinsStore) {
+        synchronized(pinLists) { pinLists -= store }
+    }
+
+    /** A conversation's search ([route]), as it was left, its results read again now. */
+    fun search(route: Route.Search): SearchStore {
+        val store = synchronized(searches) { searches.getOrPut(route) { SearchStore(route, CoreMessageSearch(core), scope) } }
+        store.read()
+        return store
     }
 
     /** A channel's composer, with the draft left in it. */
@@ -264,6 +720,11 @@ class CoreStore(
         if (inbox.watch()) refresh()
     }
 
+    /** Friends are shown (the inbox's entry, the Friends screen, a profile): read them from now on. */
+    fun watchFriends() {
+        if (friends.watch()) refresh()
+    }
+
     /** The conversation was left: its OS notification goes with it. */
     fun withdrawDmNotifications(dmId: String) = notifier.withdraw(dmNotificationTag(dmId))
 
@@ -294,9 +755,10 @@ class CoreStore(
             }
             val event = (input as? Input.Event)?.event ?: return@forEach
             when (event) {
-                is CoreEvent.CommunityRemoved -> noticeFlow.tryEmit(
-                    CoreNotice.CommunityRemoved(event.communityId, removalMessage(event.name, event.cause)),
-                )
+                // Leaving is the user's own doing: no notice (the list change takes them home).
+                is CoreEvent.CommunityRemoved -> removalMessage(event.name, event.cause)?.let { message ->
+                    noticeFlow.tryEmit(CoreNotice.CommunityRemoved(event.communityId, message))
+                }
                 is CoreEvent.ChannelRemoved -> noticeFlow.tryEmit(
                     CoreNotice.ChannelRemoved(event.communityId, event.channelId),
                 )
@@ -325,6 +787,12 @@ class CoreStore(
                 onSessionEnded()
             }
             synchronized(conversations) { conversations.clear() }
+            synchronized(searches) { searches.clear() }
+            // The members are the old account's (and so is who looked online): back to loading,
+            // which the next account's bursts read afresh. Reset, not removed, so a screen still
+            // collecting an entry sees the new account's list in it.
+            memberStates.values.forEach { it.value = MembersModel() }
+            profileStates.values.forEach { it.value = ProfileState.Loading }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
@@ -342,16 +810,42 @@ class CoreStore(
         // moderation only when it says those views changed.
         val requested = burst.any { it is Input.Refresh || it is Input.Retry }
         val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
+        // Core holds one attempt: the read is always its newest state.
+        if (requested || ViewKey.BrowserSignIn in views) browserSignInState.value = core.browserSignIn()
         // The edges, the typing line and the connection line, which change without a list change.
         synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.
         val composers = synchronized(composers) { composers.values.toList() }
-        composers.forEach { it.refresh() }
+        // A DM's blocked partner (#1259) is read again when the block list or the DM list changed.
+        val blocks = requested || ViewKey.Friends in views || ViewKey.DirectMessages in views
+        composers.forEach { it.refresh(blocks) }
         val mentionables = events.mapNotNull { ((it as? CoreEvent.ViewChanged)?.view as? ViewKey.Mentionables)?.communityId }.toSet()
         composers.filter { it.community in mentionables }.forEach { it.mentionablesChanged() }
         appearanceState.value = core.appearance().appearance
         onRefreshed()
+        // After the Privacy gate: core's GIF view follows the switch it just set.
+        if (session is SessionState.SignedIn) gifs.refresh() else gifs.reset()
         if (session is SessionState.SignedIn) settings.refresh(views, requested)
+        if (session is SessionState.SignedIn) synchronized(channelMenus) { channelMenus.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(callSoundboardLock) { callSoundboardStore }?.refresh(views, requested)
+        moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
+        if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(roleAdmins) { roleAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(roleAssigns) { roleAssigns.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(channelMembers) { channelMembers.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(webhookPages) { webhookPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(emojiPages) { emojiPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(soundPages) { soundPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(permissionPages) { permissionPages.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(memberAdmins) { memberAdmins.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(mentionGroupStores) { mentionGroupStores.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
+        communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
+        instanceAdmin.refresh(views, requested)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any
@@ -363,6 +857,10 @@ class CoreStore(
             dms = requested || ViewKey.DirectMessages in views,
             notifications = requested || ViewKey.Notifications in views,
         )
+        friends.refresh(
+            signedIn = session is SessionState.SignedIn,
+            changed = requested || ViewKey.Friends in views || ViewKey.Session in views,
+        )
         // Only some communities' channels changed: re-read those; anything else, all of them.
         val only = events.map { event ->
             ((event as? CoreEvent.ViewChanged)?.view as? ViewKey.Channels)?.communityId
@@ -370,6 +868,23 @@ class CoreStore(
         val everything = requested || only.any { it == null }
         val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
+        // The members: those whose list or channels (the voice rooms) changed, and any still
+        // loading (the online map's arrival or failure need not name a community).
+        val membersTouched = views.mapNotNull {
+            when (it) {
+                is ViewKey.Members -> it.communityId
+                is ViewKey.Channels -> it.communityId
+                else -> null
+            }
+        }.toSet()
+        memberStates.forEach { (id, state) ->
+            if (requested || id in membersTouched || state.value.members !is Load.Ready) state.value = readMembers(id)
+        }
+        // The profiles whose view changed, and any not yet ready (a load that ended says so too).
+        val profilesTouched = views.mapNotNull { (it as? ViewKey.Profile)?.userId }.toSet()
+        profileStates.forEach { (id, state) ->
+            if (requested || id in profilesTouched || state.value !is ProfileState.Ready) state.value = readProfile(id)
+        }
     }
 
     /** Whether this signed-out stretch's notifications and kept files were already cleared. */
@@ -377,8 +892,10 @@ class CoreStore(
 
     private fun readCommunities(): Load<List<CommunitySummary>> {
         if (core.session() !is SessionState.SignedIn) return Load.Loading
+        // The load state first, as in readChannels: the list can land between the two reads.
+        val state = core.loadState(ViewKey.Communities)
         val rows = core.communities()
-        return when (val state = core.loadState(ViewKey.Communities)) {
+        return when (state) {
             is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows.map(::summary))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows.map(::summary))
             LoadState.Ready -> Load.Ready(rows.map(::summary))
@@ -387,20 +904,103 @@ class CoreStore(
 
     private fun readChannels(communityId: String): Load<CommunityChannels> {
         if (core.session() !is SessionState.SignedIn) return Load.Loading
+        // The load state first: the list can land between the two reads, and rows read before it
+        // with Ready read after would be an empty list called Ready (#1053).
+        val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
-        return when (val state = core.loadState(ViewKey.Channels(communityId))) {
+        return when (state) {
             is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows))
             LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows))
             LoadState.Ready -> Load.Ready(channelsOf(rows))
         }
     }
 
+    /**
+     * The members once both they and the online map have loaded: until the map has, everyone but
+     * the reader would read as offline, so the sheet keeps its skeletons.
+     */
+    private fun readMembers(communityId: String): MembersModel {
+        if (core.session() !is SessionState.SignedIn) return MembersModel()
+        val list = core.members(communityId)
+        val state = core.loadState(ViewKey.Members(communityId))
+        val presence = core.membersPresence()
+        return when {
+            list == null && state is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
+            presence is LoadState.Failed -> MembersModel(Load.Failed(errorText(presence.error.code, presence.error.message)))
+            list == null || presence != LoadState.Ready -> MembersModel()
+            else -> membersOf(list, core.channels(communityId))
+        }
+    }
+
+    private fun readProfile(userId: String): ProfileState {
+        if (core.session() !is SessionState.SignedIn) return ProfileState.Loading
+        return profileOf(core.profile(userId))
+    }
+
     companion object {
+        /**
+         * Core's profile as the sheet shows it: what is cached stands whatever the load state (an
+         * offline phone shows the last copy); with nothing cached, NOT_FOUND is a deleted user.
+         */
+        fun profileOf(view: ProfileView): ProfileState {
+            val profile = view.profile
+            if (profile != null) {
+                val user = profile.user
+                return ProfileState.Ready(
+                    ProfileCard(
+                        id = user.id,
+                        name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username,
+                        username = user.username,
+                        avatarFileId = user.avatarFileId?.takeIf { it.isNotBlank() },
+                        bannerFileId = profile.bannerFileId?.takeIf { it.isNotBlank() },
+                        status = profile.status?.takeIf { it.isNotBlank() },
+                        bio = profile.bio?.takeIf { it.isNotBlank() },
+                        isMe = profile.isMe,
+                    ),
+                )
+            }
+            return when (val state = view.state) {
+                LoadState.Loading -> ProfileState.Loading
+                LoadState.Ready -> ProfileState.NotFound
+                is LoadState.Failed -> if (state.error.code == "NOT_FOUND") {
+                    ProfileState.NotFound
+                } else {
+                    ProfileState.Failed(errorText(state.error.code, state.error.message))
+                }
+            }
+        }
+
+        /** Core's members as the sheet shows them; "In <room>" from the community's voice rooms. */
+        fun membersOf(list: MemberList, channels: List<ChannelRow>): MembersModel {
+            val rooms = channels.filter { it.kind == ChannelKind.VOICE }
+            return MembersModel(
+                Load.Ready(
+                    list.members.map { member ->
+                        val user = member.user
+                        MemberItem(
+                            id = user.id,
+                            name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username,
+                            avatarFileId = user.avatarFileId,
+                            role = member.displayRole?.name,
+                            rolePosition = member.displayRole?.position,
+                            roles = member.roles.map { it.name },
+                            online = member.online,
+                            status = member.status,
+                            inRoom = rooms.firstOrNull { room -> room.voiceUsers.any { it.id == user.id } }?.name,
+                            joinedAtMs = member.joinedAtMs,
+                        )
+                    },
+                ),
+                truncated = list.truncated,
+            )
+        }
+
         fun summary(row: CommunityRow) = CommunitySummary(
             id = row.id,
             name = row.name,
             mentions = row.mentionCount.toInt(),
             unread = row.unreadCount > 0u,
+            iconFileId = row.avatarFileId,
         )
 
         /** Text channels, then voice rooms, each in core's order (by position). */
@@ -422,19 +1022,30 @@ class CoreStore(
                 VoiceRoomItem(
                     id = row.id,
                     name = row.name,
-                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username) },
+                    people = row.voiceUsers.map { PersonItem(it.id, it.displayName ?: it.username, avatarFileId = it.avatarFileId) },
                 )
             },
         )
 
-        /** "You were removed from Lumen Studio", as core's event asks a UI to say. */
-        fun removalMessage(name: String, cause: RemovalCause): String {
+        /** "You were removed from Lumen Studio", as core's event asks a UI to say; null after leaving. */
+        fun removalMessage(name: String, cause: RemovalCause): String? {
             val community = name.ifBlank { "a community" }
             return when (cause) {
                 is RemovalCause.Banned -> "You were banned from $community."
                 is RemovalCause.Deleted -> if (name.isBlank()) "A community you were in was deleted." else "$name was deleted."
-                else -> "You were removed from $community."
+                is RemovalCause.Left -> null
+                is RemovalCause.Kicked -> "You were removed from $community."
             }
         }
     }
 }
+
+/** What leaving a community says when the server gave no reason. */
+const val LEAVE_COMMUNITY_FAILED = "Couldn't leave the community. Try again."
+
+/**
+ * A refusal's words, the server's ("The owner can't leave..."), or null: anything else (offline,
+ * a 5xx, a technical failure) reads as the caller's own friendly line.
+ */
+fun coreErrorText(error: Throwable): String? =
+    (error as? CoreException.Refused)?.refusalMessage?.takeIf { it.isNotBlank() }

@@ -151,8 +151,22 @@ click friends-tabs-3
 wait core element blocked-$ID(u-kwame)
 wait idle
 shot 10c-blocked
-click blocked-unblock-$ID(u-kwame)
+# #1259: their 1:1 DM has a notice with Unblock in place of the composer. Unblock opens it again.
+navigate /direct-messages
+click dm-row-$ID(dm-kwame)
+wait core dm $ID(dm-kwame)
+wait core element composer/notice-action
+wait core no-element composer/field
+wait idle
+shot 10c2-blocked-dm
+click composer/notice-action
 wait core requests UserController_unblockUser >= 1
+wait core element composer/field
+wait core no-element composer/notice-action
+# The friends list's Blocked tab agrees.
+click inbox-friends
+wait core route /friends
+click friends-tabs-3
 wait core element friends-blocked-empty
 
 # 4c. Add friend opens in place of the list: the search finds people with their states.

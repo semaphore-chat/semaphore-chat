@@ -51,6 +51,7 @@ use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
+use livekit::webrtc::rtp_sender::VideoEncoderBackend;
 use livekit::webrtc::video_source::RtcVideoSource;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::{DisconnectReason, Room, RoomEvent, RoomOptions};
@@ -59,7 +60,8 @@ use semaphore_core::CoreError;
 pub use semaphore_core::model::ConnectionQuality as ConnectionQualityView;
 use semaphore_core::model::{
     LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView, ScreenShareRequest, ShareTracks,
-    ShareVideoCodec, UserView, VideoTrackView, ViewKey, VoiceStatus, VoiceView, WatchedStream,
+    ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, UserView, VideoTrackView, ViewKey,
+    VoiceStatus, VoiceView, WatchedStream,
 };
 use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, ScreenShareStarted};
 use semaphore_core::reception::{Reception, RemoteSource, RemoteTrackInfo, reception};
@@ -185,7 +187,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Whether libwebrtc's encoder list has H.264 now. Cheap; it never opens a device or loads a
 /// library, and after `openh264::probe_hardware` has run it is exact.
 fn h264_encodable_now() -> bool {
-    use livekit::webrtc::rtp_sender::VideoEncoderBackend;
     LkRuntime::instance()
         .pc_factory()
         .video_encoder_codecs(VideoEncoderBackend::Auto)
@@ -355,6 +356,9 @@ struct Wanted {
     /// The app's OpenH264 setting: whether Cisco's library may encode H.264 screen shares. On by
     /// default, as the settings file is.
     openh264: bool,
+    /// The Video encoder setting: a stable id from `video_encoder_options()`, or `None` for
+    /// Automatic. A screen share tries it first and falls back to the automatic order.
+    video_encoder: Option<String>,
 }
 
 impl Wanted {
@@ -504,6 +508,25 @@ struct Inner {
     /// Whether libwebrtc's encoder list had H.264 when this call's peer connection was created.
     /// It is read once per connection, so a library loaded later can't add it to this call.
     pc_had_h264: AtomicBool,
+    /// The codec the 10 s outbound line last found the sender using while an H.264 screen
+    /// share asked for H.264: the error is reported once per change, not every 10 s.
+    screen_codec_mismatch: Mutex<Option<String>>,
+    /// The share bitrate line's state (rates and how often it is written). Reset per share.
+    share_bitrate_log: Mutex<diagnostics::ShareBitrateLog>,
+    /// What the running screen share actually sends, as the codec choice and the first frame's
+    /// top layer decided it, then as the outbound stats see it. `None` without a share.
+    screen_codec: Mutex<Option<ScreenShareCodec>>,
+}
+
+/// What our screen share sends: the codec the sender settled on, why it isn't H.264 when it
+/// isn't, and the top layer it encodes. Reported in `VoiceView::local`, which core turns into
+/// the replay state when the H.264 encoder failed.
+#[derive(Debug, Clone, Copy)]
+struct ScreenShareCodec {
+    codec: ShareVideoCodec,
+    reason: Option<ShareVp8Reason>,
+    /// The top layer after any H.264 cap, and its frame rate.
+    format: Option<ShareVideoFormat>,
 }
 
 struct PlayingSound {
@@ -534,6 +557,10 @@ struct LocalVideo {
     options: TrackPublishOptions,
     /// The publication's sid in the current room, for the preview and the participant view.
     sid: Arc<Mutex<Option<String>>>,
+    /// The size frames are sent at (the capture's, capped for H.264 where needed) and the frame
+    /// rate: what the share's top layer is, for the replay dialog.
+    size: (u32, u32),
+    fps: u32,
     _capture: Capturing,
 }
 
@@ -545,6 +572,45 @@ impl LocalVideo {
             "camera"
         }
     }
+}
+
+/// The largest H.264 frame the encoder a share will use takes, from the probe's caps: NVENC's
+/// `NV_ENC_CAPS_WIDTH_MAX`/`HEIGHT_MAX` and VA-API's `VAConfigAttribMaxPictureWidth`/`Height`.
+/// Media Foundation, Cisco's OpenH264 and macOS's VideoToolbox are 4096x2304. Automatic follows
+/// the factory's own order. Nothing here probes: a share's start has run the probe already.
+fn h264_encoder_max(backend: VideoEncoderBackend) -> (u32, u32) {
+    /// The H.264 frame limit of the encoders that don't report one.
+    const OTHER: (u32, u32) = (4096, 2304);
+    #[cfg(target_os = "linux")]
+    {
+        use livekit::webrtc::native::{nvenc, vaapi};
+        let nvenc_max = || {
+            let probe = nvenc::state();
+            (probe.available && probe.max_width > 0 && probe.max_height > 0)
+                .then_some((probe.max_width, probe.max_height))
+        };
+        let vaapi_max = || {
+            let probe = vaapi::state();
+            (probe.available && probe.max_width > 0 && probe.max_height > 0)
+                .then_some((probe.max_width, probe.max_height))
+        };
+        match backend {
+            // NVENC's documented maximum until its probe has said otherwise.
+            VideoEncoderBackend::Nvenc => return nvenc_max().unwrap_or((4096, 4096)),
+            VideoEncoderBackend::Vaapi => return vaapi_max().unwrap_or(OTHER),
+            VideoEncoderBackend::Auto => {
+                if let Some(caps) = nvenc_max() {
+                    return caps;
+                }
+                if let Some(caps) = vaapi_max() {
+                    return caps;
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = backend;
+    OTHER
 }
 
 /// How long a source may take to give its first frame. A system picker waits for the user.
@@ -651,6 +717,9 @@ impl LiveKitEngine {
                 webrtc: Mutex::new(Weak::new()),
                 allocator_trims: AtomicU64::new(0),
                 pc_had_h264: AtomicBool::new(false),
+                screen_codec_mismatch: Mutex::new(None),
+                share_bitrate_log: Mutex::default(),
+                screen_codec: Mutex::new(None),
             }),
         }
     }
@@ -811,6 +880,12 @@ impl LiveKitEngine {
     /// library stays loaded (it is unloaded only at restart).
     pub fn set_openh264(&self, on: bool) {
         lock(&self.inner.wanted).openh264 = on;
+    }
+
+    /// The Video encoder setting: which H.264 encoder a screen share tries first. `None` is
+    /// Automatic. Applies to the next share; a rejoin republishes with the same choice.
+    pub fn set_video_encoder(&self, choice: Option<String>) {
+        lock(&self.inner.wanted).video_encoder = choice;
     }
 
     /// Takes effect for the mic and playout at once, without dropping the call.
@@ -1084,6 +1159,49 @@ impl LiveKitEngine {
         task.await.unwrap_or_default()
     }
 
+    /// The screen share's sending side from WebRTC's stats, so a rig can check what really went
+    /// out: each layer's bytes and target, and the publisher's `availableOutgoingBitrate`. `None`
+    /// without a share.
+    pub async fn share_send_stats(&self) -> Option<ShareSendStats> {
+        let inner = self.inner.clone();
+        let task = self.inner.runtime.handle().spawn(async move {
+            use livekit::webrtc::stats::RtcStats;
+            let (room, track) = inner.share_track()?;
+            let stats = track.get_stats().await.ok()?;
+            let publisher = room.get_stats().await.ok()?.publisher_stats;
+            let available_outgoing_bps = publisher
+                .iter()
+                .filter_map(|stat| match stat {
+                    RtcStats::CandidatePair(pair) => {
+                        Some(pair.candidate_pair.available_outgoing_bitrate)
+                    }
+                    _ => None,
+                })
+                .fold(0.0, f64::max);
+            let layers = stats
+                .iter()
+                .filter_map(|stat| match stat {
+                    RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "video" => {
+                        Some(ShareLayerStats {
+                            rid: outbound.outbound.rid.clone(),
+                            width: outbound.outbound.frame_width,
+                            height: outbound.outbound.frame_height,
+                            bytes_sent: outbound.sent.bytes_sent,
+                            target_bps: outbound.outbound.target_bitrate,
+                            encoder: outbound.outbound.encoder_implementation.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect();
+            Some(ShareSendStats {
+                available_outgoing_bps,
+                layers,
+            })
+        });
+        task.await.ok().flatten()
+    }
+
     /// Inbound bytes per video track from WebRTC's stats, so a rig can check what really arrived.
     pub async fn inbound_video_bytes(&self) -> HashMap<String, u64> {
         let inner = self.inner.clone();
@@ -1231,6 +1349,25 @@ impl MediaEngine for LiveKitEngine {
     }
 }
 
+/// What [`LiveKitEngine::share_send_stats`] reads.
+#[derive(Debug, Clone, Default)]
+pub struct ShareSendStats {
+    /// The publisher's bandwidth estimate (its candidate pairs' highest `availableOutgoingBitrate`).
+    pub available_outgoing_bps: f64,
+    pub layers: Vec<ShareLayerStats>,
+}
+
+/// One simulcast layer of the share, as its outbound RTP stats report it.
+#[derive(Debug, Clone, Default)]
+pub struct ShareLayerStats {
+    pub rid: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes_sent: u64,
+    pub target_bps: f64,
+    pub encoder: String,
+}
+
 fn room_options() -> RoomOptions {
     let mut options = RoomOptions::default();
     // We subscribe by hand (`apply_reception`): mics and the soundboard always; a camera, a screen
@@ -1242,6 +1379,8 @@ fn room_options() -> RoomOptions {
     // Adaptive stream starts video paused and expects sizes from attached elements. We have no
     // elements: `VideoDemand` drives layers and pausing explicitly.
     options.adaptive_stream = false;
+    // Lets libwebrtc's bandwidth probes go above their 5 Mbps default (#1156).
+    options.publisher_max_bitrate_bps = Some(publish::PUBLISHER_MAX_BITRATE_BPS);
     options
 }
 
@@ -1444,6 +1583,10 @@ impl Inner {
             }
         };
         let room = Arc::new(room);
+        // The peer connection factory was made inside Room::connect: whatever
+        // its encoder factory recorded belongs in the voice log before it is
+        // lost to another share's traffic.
+        crate::encoder_log::drain();
 
         let (mic_tx, mic_rx) = mpsc::channel::<Vec<i16>>(32);
         let source = NativeAudioSource::new(
@@ -1576,8 +1719,26 @@ impl Inner {
                 if let Some(old) = old {
                     self.notify_track_ended(&old);
                 }
-                if let Err(error) = publish_video(room, name, source, options, &sid).await {
-                    log::warn!("republishing {name} failed: {error}");
+                match publish_video(room, name, source, options.clone(), &sid).await {
+                    Ok(publication) if requested_h264_screenshare(&options) => {
+                        // A republished share can land on VP8 too (the H.264 encoder failed to
+                        // initialize in the new connection). Core's report still says H.264, so
+                        // the log is where this shows.
+                        if let Some(track) = publication.track()
+                            && let Some(mime) = negotiated_video_codec(&track).await
+                            && !mime.eq_ignore_ascii_case("video/h264")
+                        {
+                            log::error!(
+                                "screen share: republished as H.264 but the sender negotiated {mime}; replay cannot copy this share"
+                            );
+                            if let Some(codec) = lock(&self.screen_codec).as_mut() {
+                                codec.codec = ShareVideoCodec::Vp8;
+                                codec.reason = Some(ShareVp8Reason::EncoderFailed);
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => log::warn!("republishing {name} failed: {error}"),
                 }
             }
         }
@@ -2896,25 +3057,176 @@ impl Inner {
         let source = self.video_sources.camera(device.as_deref())?;
         let video = self
             .clone()
-            .start_video(source, TrackSource::Camera, None, None)
+            .start_video(
+                source,
+                TrackSource::Camera,
+                None,
+                None,
+                livekit::webrtc::rtp_sender::VideoEncoderBackend::Auto,
+            )
             .await
             .map_err(String::from)?;
-        self.go_live(&room, &self.camera, video).await
+        self.go_live(&room, &self.camera, video).await.map(|_| ())
     }
 
     /// This call's screen share codec, with the reasons the decision needs: our own encoder, the
     /// app's OpenH264 setting, whether Cisco's library is loaded, and libwebrtc's H.264 support at
     /// connect time and now. The VA-API probe has already run when a share starts, so `h264_now`
     /// is exact.
-    fn share_codec_choice(&self) -> ShareCodecChoice {
-        let own_encoder = crate::openh264::own_encoder();
-        publish::screen_share_codec(ShareCodecInputs {
-            own_encoder: own_encoder.is_some(),
+    fn share_codec_choice(&self) -> (ShareCodecChoice, ShareCodecInputs) {
+        let inputs = ShareCodecInputs {
+            own_encoder: crate::openh264::own_encoder().is_some(),
             setting_on: lock(&self.wanted).openh264,
             openh264_loaded: crate::openh264::loaded_version().is_some(),
             pc_had_h264: self.pc_had_h264.load(Ordering::Relaxed),
             h264_now: h264_encodable_now(),
-        })
+        };
+        (publish::screen_share_codec(inputs), inputs)
+    }
+
+    /// Writes the encoder diagnostics ring to the voice log every 10 s while a
+    /// screen share runs. The ring's lines are what a Windows machine's
+    /// `voice.log` needs when a share goes out VP8 instead of H.264.
+    fn start_encoder_diagnostics_pump(&self) {
+        let me = self.me.clone();
+        self.runtime.handle().spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let Some(inner) = me.upgrade() else {
+                    return;
+                };
+                if lock(&inner.screen).is_none() {
+                    return;
+                }
+                crate::encoder_log::drain();
+                inner.log_share_outbound_stats().await;
+            }
+        });
+    }
+
+    /// The running screen share's track and the room it is published in.
+    fn share_track(&self) -> Option<(Arc<Room>, LocalTrack)> {
+        let room = self.current_room()?;
+        let sid = {
+            let screen = lock(&self.screen);
+            lock(&screen.as_ref()?.sid).clone()?
+        };
+        let track_sid = TrackSid::try_from(sid).ok()?;
+        let track = room
+            .local_participant()
+            .get_track_publication(&track_sid)
+            .and_then(|publication| publication.track())?;
+        Some((room, track))
+    }
+
+    /// One line per simulcast layer from the share's outbound RTP stats: the
+    /// codec and payload type the SFU sees, frames and bytes sent, why
+    /// libwebrtc limits quality, and NACK/PLI/FIR counts. A share whose sender
+    /// fell back to VP8 shows it here as `video/VP8` under the H.264
+    /// publication.
+    async fn log_share_outbound_stats(&self) {
+        let Some(requested_h264) = lock(&self.screen)
+            .as_ref()
+            .map(|video| requested_h264_screenshare(&video.options))
+        else {
+            return;
+        };
+        let Some((room, track)) = self.share_track() else {
+            return;
+        };
+        let Ok(stats) = track.get_stats().await else {
+            return;
+        };
+        use livekit::webrtc::stats::RtcStats;
+        let codecs: HashMap<&str, (&str, u32)> = stats
+            .iter()
+            .filter_map(|stat| match stat {
+                RtcStats::Codec(codec) => Some((
+                    codec.rtc.id.as_str(),
+                    (codec.codec.mime_type.as_str(), codec.codec.payload_type),
+                )),
+                _ => None,
+            })
+            .collect();
+        let mut layers = Vec::new();
+        let mut sent_mime: Option<&str> = None;
+        for stat in &stats {
+            let RtcStats::OutboundRtp(outbound) = stat else {
+                continue;
+            };
+            if outbound.stream.kind != "video" {
+                continue;
+            }
+            let (mime, payload_type) = codecs
+                .get(outbound.stream.codec_id.as_str())
+                .copied()
+                .unwrap_or(("?", 0));
+            sent_mime.get_or_insert(mime);
+            layers.push(format!(
+                "{mime} pt={payload_type} rid={} ssrc={} frames={} bytes={} \
+                 quality={:?} nack={} pli={} fir={}",
+                outbound.outbound.rid,
+                outbound.stream.ssrc,
+                outbound.outbound.frames_sent,
+                outbound.sent.bytes_sent,
+                outbound.outbound.quality_limitation_reason,
+                outbound.outbound.nack_count,
+                outbound.outbound.pli_count,
+                outbound.outbound.fir_count,
+            ));
+        }
+        if !layers.is_empty() {
+            log::info!(
+                target: "voice",
+                "screen share: outbound {} layer(s): {}",
+                layers.len(),
+                layers.join("; ")
+            );
+        }
+        // The estimate, each layer's target and actual rate and the path, compactly (#1156):
+        // every 10 s for the share's first minute, then once a minute or on a change.
+        if let Ok(room_stats) = room.get_stats().await {
+            let line = lock(&self.share_bitrate_log).sample(
+                &stats,
+                &room_stats.publisher_stats,
+                Instant::now(),
+            );
+            if let Some(line) = line {
+                log::info!(target: "voice", "{line}");
+            }
+        }
+        // The check at the share's start can be too early: libwebrtc switches to
+        // the next codec in the list (our VP8 backup) when the H.264 encoder
+        // fails, without renegotiating, and the publication keeps saying H.264.
+        // Look at every 10 s line and report a change once, not every time.
+        let mismatch = sent_mime
+            .filter(|mime| requested_h264 && !mime.eq_ignore_ascii_case("video/h264"))
+            .map(str::to_owned);
+        let now_mismatched = mismatch.is_some();
+        let changed = {
+            let mut reported = lock(&self.screen_codec_mismatch);
+            let changed = *reported != mismatch;
+            if changed {
+                if let Some(mime) = &mismatch {
+                    log::error!(
+                        target: "voice",
+                        "screen share: requested H.264 but the sender is sending {mime}; replay will not work for this share"
+                    );
+                }
+                *reported = mismatch;
+            }
+            changed
+        };
+        if changed && now_mismatched {
+            // The publication still says H.264 but the RTP is VP8: the encoder failed and
+            // libwebrtc moved the sender to the backup, without renegotiating. Report the codec
+            // the share really sends, so core can say replay can't record it and disable Capture.
+            if let Some(codec) = lock(&self.screen_codec).as_mut() {
+                codec.codec = ShareVideoCodec::Vp8;
+                codec.reason = Some(ShareVp8Reason::EncoderFailed);
+            }
+            self.publish_snapshot();
+        }
     }
 
     async fn start_screen_share(
@@ -2931,18 +3243,77 @@ impl Inner {
             return Err("this call doesn't let you share your screen".into());
         }
         let source = self.video_sources.screen(&request)?;
+        // The Video encoder setting, before anything opens a GPU: a chosen MFT or VA-API render
+        // node goes first, NVENC or VA-API as the sender's backend. Enumeration is file and
+        // registry checks only.
+        let chosen_encoder = lock(&self.wanted).video_encoder.clone();
+        let encoder_options = crate::video::encoder_choice::options();
+        let encoder =
+            crate::video::encoder_choice::select(chosen_encoder.as_deref(), &encoder_options);
+        crate::video::encoder_choice::apply(&encoder);
+        match &encoder {
+            crate::video::encoder_choice::Selection::Chosen { label, .. } => {
+                log::info!(target: "voice", "video encoder: trying {label}");
+            }
+            crate::video::encoder_choice::Selection::Automatic => {
+                if let Some(id) = chosen_encoder
+                    .as_deref()
+                    .filter(|id| *id != crate::video::encoder_choice::AUTOMATIC_ID)
+                {
+                    log::warn!(
+                        target: "voice",
+                        "video encoder: chosen {id} failed (not found); using automatic"
+                    );
+                }
+            }
+        }
         // The hardware encoders probed only when needed (VA-API, NVENC) are probed now, the
         // first time a share starts, never when a call starts: probing opens GPU devices and
         // loads drivers. Blocking, so off the async threads.
         if crate::openh264::hardware_probe_pending() {
             let _ = tokio::task::spawn_blocking(crate::openh264::probe_hardware).await;
         }
-        let choice = self.share_codec_choice();
-        match choice.codec {
-            ShareVideoCodec::H264 => {
-                log::info!("screen share: publishing H.264 with a VP8 backup (replay can copy it)")
+        // The probe records what each backend did; get it into the log before
+        // the choice it leads to.
+        crate::encoder_log::drain();
+        // A pick that the probe found unusable falls back to Automatic before the share starts,
+        // so a stale setting never breaks it. The exact line a voice log is searched for.
+        let (screen_encoder, failure) = crate::video::encoder_choice::effective(&encoder);
+        if let Some(reason) = failure {
+            if let crate::video::encoder_choice::Selection::Chosen { label, .. } = &encoder {
+                log::warn!(
+                    target: "voice",
+                    "video encoder: chosen {label} failed ({reason}); using automatic"
+                );
             }
+            crate::video::encoder_choice::apply(
+                &crate::video::encoder_choice::Selection::Automatic,
+            );
+        }
+        let (choice, inputs) = self.share_codec_choice();
+        log::info!(
+            target: "voice",
+            "screen share: own_encoder={} needed={} openh264_setting={} openh264_loaded={} \
+             pc_had_h264={} h264_now={} -> {codec:?}{reason}",
+            inputs.own_encoder,
+            crate::openh264::needed(),
+            inputs.setting_on,
+            inputs.openh264_loaded,
+            inputs.pc_had_h264,
+            inputs.h264_now,
+            codec = choice.codec,
+            reason = match choice.vp8_reason {
+                Some(reason) => format!(" ({reason:?})"),
+                None => String::new(),
+            }
+        );
+        match choice.codec {
+            ShareVideoCodec::H264 => log::info!(
+                target: "voice",
+                "screen share: publishing H.264 with a VP8 backup (replay can copy it)"
+            ),
             ShareVideoCodec::Vp8 => log::info!(
+                target: "voice",
                 "screen share: publishing VP8 only, so replay can't use it: {:?}",
                 choice.vp8_reason
             ),
@@ -2954,9 +3325,80 @@ impl Inner {
                 TrackSource::Screenshare,
                 Some(&request),
                 Some(choice.codec),
+                screen_encoder,
             )
             .await?;
-        self.go_live(&room, &self.screen, video).await?;
+        let layers = video
+            .options
+            .simulcast_layers
+            .as_deref()
+            .unwrap_or_default();
+        log::info!(
+            target: "voice",
+            "screen share: source={:?} {:?} at {} fps audio={} simulcast={} \
+             layers={}",
+            request.source_id,
+            request.resolution,
+            request.fps,
+            request.audio,
+            video.options.simulcast,
+            layers
+                .iter()
+                .map(|layer| format!(
+                    "{}x{}@{:.0}",
+                    layer.width,
+                    layer.height,
+                    layer.encoding.max_framerate
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let negotiated = self.go_live(&room, &self.screen, video).await?;
+        // Whatever InitEncode recorded (settings, the MFT made, a failure) is
+        // known now; the 10 s pump takes over from here.
+        crate::encoder_log::drain();
+        self.log_share_outbound_stats().await;
+        // The sender's negotiated codec may not be the one this share asked for:
+        // libwebrtc switches to the next codec in the list (our VP8 backup) when the
+        // H.264 encoder fails to initialize, without renegotiating. Then the RTP is
+        // VP8 while the publication still says H.264, which replay cannot use, so
+        // report it as the VP8 share it actually is and say why in the log.
+        let requested_h264 = choice.codec == ShareVideoCodec::H264;
+        let (codec, vp8_reason) = match (choice.codec, negotiated.as_deref()) {
+            (ShareVideoCodec::H264, Some(mime)) if !mime.eq_ignore_ascii_case("video/h264") => {
+                log::error!(
+                    target: "voice",
+                    "screen share: requested H.264 but the sender negotiated {mime}; replay cannot copy this share"
+                );
+                (ShareVideoCodec::Vp8, Some(ShareVp8Reason::EncoderFailed))
+            }
+            (ShareVideoCodec::H264, None) => {
+                log::warn!(
+                    target: "voice",
+                    "screen share: could not read the sender's negotiated codec; reporting H.264"
+                );
+                (ShareVideoCodec::H264, None)
+            }
+            (codec, _) => (codec, choice.vp8_reason),
+        };
+        // The 10 s line reports the same mismatch: remember it, so the first
+        // one doesn't repeat the error above.
+        *lock(&self.screen_codec_mismatch) = negotiated
+            .as_deref()
+            .filter(|mime| requested_h264 && !mime.eq_ignore_ascii_case("video/h264"))
+            .map(str::to_owned);
+        // What the share sends, and the top layer it encodes (after any H.264 cap), for the
+        // report core reads: the replay state and the capture dialog's line come from it.
+        let format = lock(&self.screen).as_ref().map(|video| ShareVideoFormat {
+            width: video.size.0,
+            height: video.size.1,
+            fps: video.fps,
+        });
+        *lock(&self.screen_codec) = Some(ScreenShareCodec {
+            codec,
+            reason: vp8_reason,
+            format,
+        });
         // The screen is shared either way; its audio only if it starts.
         let audio = request.audio.then(|| match &self.system_audio_capture {
             Some(capture) => self.start_system_audio(capture.as_ref()),
@@ -2966,11 +3408,12 @@ impl Inner {
             log::warn!("screen share audio: {error}");
             *lock(&self.screen_audio_failed) = Some(error.clone());
         }
+        self.start_encoder_diagnostics_pump();
         self.publish_snapshot();
         Ok(ScreenShareStarted {
             audio,
-            codec: choice.codec,
-            vp8_reason: choice.vp8_reason,
+            codec,
+            vp8_reason,
         })
     }
 
@@ -2978,6 +3421,9 @@ impl Inner {
         let _one_at_a_time = self.local_ops.lock().await;
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
+        *lock(&self.screen_codec_mismatch) = None;
+        *lock(&self.share_bitrate_log) = diagnostics::ShareBitrateLog::default();
+        *lock(&self.screen_codec) = None;
         self.stop_video(TrackSource::Screenshare).await;
     }
 
@@ -2988,6 +3434,7 @@ impl Inner {
         kind: TrackSource,
         screen: Option<&ScreenShareRequest>,
         screen_codec: Option<ShareVideoCodec>,
+        screen_encoder: livekit::webrtc::rtp_sender::VideoEncoderBackend,
     ) -> Result<LocalVideo, StartError> {
         let id = self.next_capture.fetch_add(1, Ordering::Relaxed);
         let resolution = screen.map_or(ShareResolution::P720, |request| request.resolution);
@@ -3011,6 +3458,14 @@ impl Inner {
         let frame_first = first.clone();
         let frame_sid = sid.clone();
         let frame_runtime = self.runtime.handle().clone();
+        // libwebrtc configures each simulcast layer with the frame it is sent, and the top layer
+        // with the source's own size: a size the H.264 encoder refuses makes its InitEncode fail
+        // and libwebrtc moves the share to the VP8 backup, which replay can't copy. Cap the source
+        // here, where its size is chosen, to what the encoder and H.264 level 5.2 allow. The
+        // probes have run by now (a share's start waits for them), so the caps are exact.
+        let h264_max = (kind == TrackSource::Screenshare
+            && screen_codec == Some(ShareVideoCodec::H264))
+        .then(|| h264_encoder_max(screen_encoder));
         let on_frame = Box::new(move |frame: crate::video::local::SourceFrame<'_>| {
             let pipeline = pipeline.get_or_insert_with(|| {
                 // The source spawns its keepalive on the ambient runtime; this is a capture thread.
@@ -3020,6 +3475,32 @@ impl Inner {
                     fit_capture(width, height, ShareResolution::P720)
                 } else {
                     fit_capture(width, height, resolution)
+                };
+                let target = match (h264_max, fps) {
+                    (Some((max_width, max_height)), Some(fps)) => {
+                        let (sent_width, sent_height) = target;
+                        match publish::cap_h264_top_layer(
+                            sent_width,
+                            sent_height,
+                            fps,
+                            max_width,
+                            max_height,
+                        ) {
+                            Some(capped) => {
+                                log::info!(
+                                    target: "voice",
+                                    "screen share: H.264 top layer capped from {sent_width}x{sent_height} \
+                                     to {}x{} ({})",
+                                    capped.width,
+                                    capped.height,
+                                    capped.cap.reason()
+                                );
+                                (capped.width, capped.height)
+                            }
+                            None => target,
+                        }
+                    }
+                    _ => target,
                 };
                 let pipeline = FramePipeline::new(
                     target,
@@ -3059,9 +3540,8 @@ impl Inner {
             Err(_) => return Err("no picture came in time".into()),
         };
         let options = match (fps, screen_codec) {
-            (Some(fps), Some(codec)) => {
-                ScreenSharePublish::new(width, height, fps).track_publish_options(codec)
-            }
+            (Some(fps), Some(codec)) => ScreenSharePublish::new(width, height, fps)
+                .track_publish_options_for(codec, screen_encoder),
             _ => camera_publish_options(),
         };
         log::info!(
@@ -3074,18 +3554,22 @@ impl Inner {
             source,
             options,
             sid,
+            size: (width, height),
+            fps: fps.unwrap_or(30),
             _capture: capture,
         })
     }
 
     /// Keeps `video` in its slot and publishes it. In the slot first, so a rejoin meanwhile
-    /// republishes it; a leave meanwhile takes it, and the start fails.
+    /// republishes it; a leave meanwhile takes it, and the start fails. Returns the codec the
+    /// sender actually negotiated for an H.264 screen share (none otherwise, or when the stats
+    /// never say), for the caller to check against what it requested.
     async fn go_live(
         &self,
         room: &Arc<Room>,
         slot: &Mutex<Option<LocalVideo>>,
         video: LocalVideo,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let (id, name, source, options, sid) = (
             video.id,
             video.track_name(),
@@ -3094,14 +3578,21 @@ impl Inner {
             video.sid.clone(),
         );
         *lock(slot) = Some(video);
-        let published = publish_video(room, name, source, options, &sid).await;
+        let published = publish_video(room, name, source, options.clone(), &sid).await;
+        let negotiated = match &published {
+            Ok(publication) if requested_h264_screenshare(&options) => match publication.track() {
+                Some(track) => negotiated_video_codec(&track).await,
+                None => None,
+            },
+            _ => None,
+        };
         let still_ours = lock(slot).as_ref().is_some_and(|video| video.id == id);
         let same_room = self
             .current_room()
             .is_some_and(|current| Arc::ptr_eq(&current, room));
         let result = match (published, still_ours, same_room) {
             (_, false, _) => Err("the call ended while it was starting".to_owned()),
-            (Ok(()), true, _) | (Err(_), true, false) => Ok(()),
+            (Ok(_), true, _) | (Err(_), true, false) => Ok(negotiated),
             (Err(error), true, true) => {
                 lock(slot).take();
                 Err(error)
@@ -3134,6 +3625,7 @@ impl Inner {
 
     /// The call is over: the captures stop. The room's tracks go with the room.
     fn drop_local_video(&self) {
+        *lock(&self.screen_codec) = None;
         for slot in [&self.camera, &self.screen] {
             let video = lock(slot).take();
             if let Some(sid) = video.as_ref().and_then(|video| lock(&video.sid).take()) {
@@ -3157,6 +3649,8 @@ impl Inner {
         if kind == TrackSource::Screenshare {
             self.stop_system_audio();
             *lock(&self.screen_audio_failed) = None;
+            *lock(&self.screen_codec_mismatch) = None;
+            *lock(&self.screen_codec) = None;
         }
         self.stop_video(kind).await;
     }
@@ -3187,13 +3681,16 @@ impl Inner {
                 video_sid,
                 audio_sid: audio_sid.flatten(),
             });
+        // What the share actually sends: the codec it settled on (which libwebrtc can change
+        // behind the publication's back), why not H.264, and the top layer it encodes. Core
+        // turns the encoders' failures into the replay state and the capture dialog's line.
+        let codec = lock(&self.screen_codec);
         LocalMediaView {
             camera: on(lock(&self.camera).is_some()),
             screen: on(lock(&self.screen).is_some()),
-            // Core keeps the share's codec (it decides the replay note there); this report only
-            // says what is running.
-            screen_codec: ShareVideoCodec::H264,
-            screen_vp8_reason: None,
+            screen_codec: codec.map_or(ShareVideoCodec::H264, |codec| codec.codec),
+            screen_vp8_reason: codec.and_then(|codec| codec.reason),
+            screen_video: codec.and_then(|codec| codec.format),
             screen_audio,
             may_camera: room.is_some() && may_publish(permission.as_ref(), ProtoSource::Camera),
             may_share: room.is_some() && may_publish(permission.as_ref(), ProtoSource::ScreenShare),
@@ -3231,7 +3728,7 @@ async fn publish_video(
     source: NativeVideoSource,
     options: TrackPublishOptions,
     sid: &Mutex<Option<String>>,
-) -> Result<(), String> {
+) -> Result<LocalTrackPublication, String> {
     let track = LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(source));
     let publication = room
         .local_participant()
@@ -3239,7 +3736,50 @@ async fn publish_video(
         .await
         .map_err(|error| error.to_string())?;
     *lock(sid) = Some(publication.sid().to_string());
-    Ok(())
+    Ok(publication)
+}
+
+/// Whether these publish options ask for an H.264 screen share, the only case where the
+/// negotiated codec decides whether replay can copy the share.
+fn requested_h264_screenshare(options: &TrackPublishOptions) -> bool {
+    options.source == TrackSource::Screenshare
+        && options.video_codec == livekit::options::VideoCodec::H264
+}
+
+/// The codec a published video track's sender negotiated and encodes with, from its outbound
+/// RTP stats (`outbound-rtp.codecId` -> `codec.mimeType`, e.g. "video/H264"). Polls because the
+/// stats appear only after the answer and the first frame; `None` if they never do.
+async fn negotiated_video_codec(track: &LocalTrack) -> Option<String> {
+    const ATTEMPTS: u32 = 30;
+    for attempt in 0..ATTEMPTS {
+        if let Ok(stats) = track.get_stats().await
+            && let Some(mime) = outbound_video_mime(&stats)
+        {
+            return Some(mime);
+        }
+        if attempt + 1 < ATTEMPTS {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    None
+}
+
+/// The MIME type of the first video outbound-rtp stat's codec.
+fn outbound_video_mime(stats: &[livekit::webrtc::stats::RtcStats]) -> Option<String> {
+    use livekit::webrtc::stats::RtcStats;
+    let codecs: HashMap<&str, &str> = stats
+        .iter()
+        .filter_map(|stat| match stat {
+            RtcStats::Codec(codec) => Some((codec.rtc.id.as_str(), codec.codec.mime_type.as_str())),
+            _ => None,
+        })
+        .collect();
+    stats.iter().find_map(|stat| match stat {
+        RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "video" => codecs
+            .get(outbound.stream.codec_id.as_str())
+            .map(|mime| (*mime).to_owned()),
+        _ => None,
+    })
 }
 
 async fn unpublish_source(room: &Room, source: TrackSource) {
@@ -3260,6 +3800,15 @@ async fn unpublish_source(room: &Room, source: TrackSource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every call's room caps the publisher's estimator at 100 Mbps, which lifts libwebrtc's
+    /// 5 Mbps probe ceiling (#1156); the rest is what the engine always asked for.
+    #[test]
+    fn room_options_cap_the_publisher_estimator_at_100_mbps() {
+        let options = room_options();
+        assert_eq!(options.publisher_max_bitrate_bps, Some(100_000_000));
+        assert!(!options.auto_subscribe && options.dynacast && !options.adaptive_stream);
+    }
 
     #[test]
     fn our_ring_is_the_servers_word_only_with_no_threshold() {

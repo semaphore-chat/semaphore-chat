@@ -28,6 +28,8 @@ import app.semaphorechat.android.kit.Dock
 import app.semaphorechat.android.kit.DockDivider
 import app.semaphorechat.android.kit.DockItem
 import app.semaphorechat.android.kit.Pill
+import app.semaphorechat.android.kit.ProfileCover
+import app.semaphorechat.android.kit.ProfileCoverSkeleton
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
@@ -243,6 +245,18 @@ val KIT_STORIES: List<Story> = listOf(
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                     listOf("a", "A", "foobar", "u-sam", "u-lee", "u-ana", "u-kim").forEach {
                         Avatar(it, colour = personColour(it))
+                    }
+                }
+            }
+            Section("Pictures: a person, a community, speaking, with presence, loading, failed") {
+                WithImages {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar("Priya Raman", colour = personColour("u-priya"), size = AvatarSize.Lg, picture = "avatar-warm-priya")
+                        Avatar("Club", colour = personColour("c-club"), shape = AvatarShape.Rounded, size = AvatarSize.Lg, picture = "avatar-club")
+                        Avatar("Sam Lee", colour = personColour("u-sam"), presence = Presence.Speaking, picture = "avatar-sam")
+                        Avatar("Sam Lee", colour = personColour("u-sam"), presence = Presence.Online, picture = "avatar-sam")
+                        Avatar("Noor", colour = personColour("u-noor"), picture = "slow-noor")
+                        Avatar("Ivan", colour = personColour("u-ivan"), picture = "broken-ivan")
                     }
                 }
             }
@@ -483,6 +497,15 @@ val KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-sheet-second-page") {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) {
+            Text("The screen under the sheet")
+        }
+        Sheet(open = true, onClose = none, title = "Notifications", onBack = none) {
+            ListRow("All messages")
+            ListRow("Only @mentions")
+        }
+    },
     Story("kit-sheet") {
         Column(Modifier.fillMaxWidth().padding(Tokens.Space.Md)) {
             Text("The screen under the sheet")
@@ -491,6 +514,24 @@ val KIT_STORIES: List<Story> = listOf(
             ListRow("Lumen Studio", secondary = "1 mention", selected = true)
             ListRow("Trailheads", secondary = "New messages", unread = true)
             ListRow("Synth Club", secondary = "Quiet")
+        }
+    },
+    Story("kit-profile-cover") {
+        Page {
+            Section("Banner and avatar pictures, online") {
+                WithImages {
+                    ProfileCover("Priya Raman", colour = personColour("u-priya"), avatarFileId = "avatar-warm-priya", bannerFileId = "img-banner", presence = Presence.Online)
+                }
+            }
+            Section("No banner: their colour; offline") {
+                ProfileCover("Sam Lee", colour = personColour("u-sam"), presence = Presence.Offline)
+            }
+            Section("No colour: the neutral fill; banner loading, picture broken") {
+                WithImages {
+                    ProfileCover("Noor", avatarFileId = "broken-noor", bannerFileId = "slow-banner")
+                }
+            }
+            Section("Loading") { ProfileCoverSkeleton() }
         }
     },
 )

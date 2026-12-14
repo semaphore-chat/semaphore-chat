@@ -33,14 +33,15 @@ use semaphore_ui::home::{
 use semaphore_ui::kit::{Alert, Button, Severity, ToastRequest};
 use semaphore_ui::nav::Route;
 use semaphore_ui::profile::{
-    FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileModal,
-    ProfilePage,
+    FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileMember,
+    ProfileModal, ProfilePage,
 };
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
-    DesktopAppState, DeviceLists, DeviceOption, LinkHandler, PrivacyEvent, PrivacySettings,
-    Processing, SessionsEvent, SessionsSettings, SettingsScreen, SettingsShellEvent, SettingsTab,
-    ShareQuality, VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
+    DesktopAppState, DeviceLists, DeviceOption, EncoderOption, LinkHandler, PrivacyEvent,
+    PrivacySettings, Processing, SessionsEvent, SessionsSettings, SettingsScreen,
+    SettingsShellEvent, SettingsTab, ShareQuality, VoiceLimits, VoiceSettingsEvent,
+    VoiceVideoSettings, VoiceVideoState,
 };
 
 /// How often the mic test's meter is fed while a test runs.
@@ -59,10 +60,63 @@ pub struct DesktopSignIn {
 /// The invite card's notices' subject: one at a time, a newer one replaces the last.
 pub(super) const INVITE_NOTICE: &str = "home-invite-notice";
 
+/// Which community a profile card is opened from, for its roles and "Member since".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProfileFrom {
+    /// The page it was opened on: a channel's members, its messages, a voice room's pre-join.
+    Here,
+    /// This community: a moderation menu's, or the call's.
+    Community(String),
+    /// None: a DM, the friends list, the inbox.
+    Nowhere,
+}
+
+impl ProfileFrom {
+    /// A call's participant: the call's community, or none for a DM call.
+    pub fn call(community_id: Option<String>) -> Self {
+        community_id.map_or(Self::Nowhere, Self::Community)
+    }
+
+    /// The community, given the one the current page is inside (`here`).
+    pub fn community(self, here: Option<String>) -> Option<String> {
+        match self {
+            Self::Here => here,
+            Self::Community(id) => Some(id),
+            Self::Nowhere => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_from_tests {
+    use super::ProfileFrom;
+
+    #[test]
+    fn the_caller_decides_the_profiles_community_not_the_page() {
+        let here = || Some("page-community".to_owned());
+        assert_eq!(ProfileFrom::Here.community(here()), here());
+        assert_eq!(ProfileFrom::Here.community(None), None);
+        // A call's participant menu over another community's page: the call's community.
+        assert_eq!(
+            ProfileFrom::call(Some("call-community".into())).community(here()),
+            Some("call-community".to_owned())
+        );
+        // A DM call, a DM, the friends list or the inbox: none, whatever page is under it.
+        assert_eq!(ProfileFrom::call(None).community(here()), None);
+        assert_eq!(ProfileFrom::Nowhere.community(here()), None);
+        assert_eq!(
+            ProfileFrom::Community("menu-community".into()).community(None),
+            Some("menu-community".to_owned())
+        );
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Account {
     pub(super) settings: Option<Entity<SettingsScreen>>,
     modal: Option<Entity<ProfileModal>>,
+    /// The community the profile card was opened in, for its roles and "Member since".
+    modal_community: Option<String>,
     page: Option<Entity<ProfilePage>>,
     edit: Option<Entity<ProfileEditForm>>,
     home: Option<Entity<HomeScreen>>,
@@ -150,6 +204,11 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Profile { user_id },
             } => self.refresh_profile(user_id, cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Members { community_id },
+            } if self.account.modal_community.as_deref() == Some(community_id.as_str()) => {
+                self.refresh_profile_member(cx)
+            }
             CoreEvent::ViewChanged {
                 view: ViewKey::ProfileEdit,
             } => self.refresh_profile_edit(cx),
@@ -333,8 +392,16 @@ impl AppRoot {
 
     // ---- Profiles. ----
 
-    /// The profile card for this user, over whatever is on screen.
-    pub fn open_profile(&mut self, user_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// The profile card for this user, over whatever is on screen. `from` says which community's
+    /// roles and "Member since" it shows: the caller knows, the page under it may not (a call's
+    /// participant menu over another community's channel).
+    pub fn open_profile(
+        &mut self,
+        user_id: String,
+        from: ProfileFrom,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if user_id.is_empty() {
             return;
         }
@@ -343,8 +410,41 @@ impl AppRoot {
             .subscriptions
             .push(cx.subscribe_in(&modal, window, Self::on_profile));
         self.account.modal = Some(modal);
+        let here = self.shell.as_ref().and_then(|shell| {
+            shell
+                .read(cx)
+                .nav()
+                .current()
+                .community_id()
+                .map(str::to_owned)
+        });
+        self.account.modal_community = from.community(here);
         self.refresh_profile(&user_id, cx);
+        self.refresh_profile_member(cx);
         cx.notify();
+    }
+
+    /// The open card's roles and "Member since", from the members of the community it was opened
+    /// in (`Core::members`, which loads them if they haven't been). Not there (yet): none.
+    fn refresh_profile_member(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(modal), Some(community_id)) = (
+            self.core(),
+            self.account.modal.clone(),
+            self.account.modal_community.clone(),
+        ) else {
+            return;
+        };
+        let user_id = modal.read(cx).user_id().to_owned();
+        let member = core.members(community_id).and_then(|list| {
+            list.members
+                .into_iter()
+                .find(|member| member.user.id == user_id)
+                .map(|member| ProfileMember {
+                    roles: member.roles.into_iter().map(|role| role.name).collect(),
+                    joined_at_ms: member.joined_at_ms,
+                })
+        });
+        modal.update(cx, |modal, cx| modal.set_member(member, cx));
     }
 
     /// Whose profile card is open, for the rig.
@@ -579,6 +679,27 @@ impl AppRoot {
             tab.set_state(state, window, cx);
             tab.set_openh264_status(openh264, cx);
         });
+        // The encoders this machine has, listed off the UI thread when the page opens. The
+        // registry and file checks activate nothing.
+        let encoder_tab = tab.downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let options = cx
+                .background_spawn(async move { semaphore_media_livekit::video_encoder_options() })
+                .await;
+            let options = options
+                .into_iter()
+                .map(|option| EncoderOption {
+                    id: option.id,
+                    label: option.label,
+                })
+                .collect();
+            encoder_tab
+                .update_in(cx, |tab, window, cx| {
+                    tab.set_encoder_options(options, window, cx)
+                })
+                .ok();
+        })
+        .detach();
     }
 
     fn device_lists(&self) -> DeviceLists {
@@ -1625,6 +1746,7 @@ fn failure(what: &str, error: &CoreError) -> String {
         CoreError::Failed { message } => format!("{what}: {message}"),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
         cancelled @ CoreError::Cancelled { .. } => format!("{what}: {cancelled}"),
+        CoreError::Refused { message, .. } => message.clone(),
     }
 }
 
@@ -1672,6 +1794,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
             audio: voice.screen_share.audio,
         },
         openh264: voice.openh264,
+        video_encoder: voice.video_encoder.clone(),
     }
 }
 
@@ -1699,6 +1822,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.screen_share.fps = state.share.fps;
     voice.screen_share.audio = state.share.audio;
     voice.openh264 = state.openh264;
+    voice.video_encoder = state.video_encoder.clone();
 }
 
 fn share_size(resolution: ShareResolution) -> ShareSize {
@@ -1723,6 +1847,7 @@ mod tests {
             mic_quality: MicQuality::Standard,
             push_to_talk_key: Some("f13".into()),
             openh264: false,
+            video_encoder: Some("vaapi:/dev/dri/renderD128".into()),
             ..VoiceSettings::default()
         };
         voice.screen_share.resolution = ShareSize::P720;

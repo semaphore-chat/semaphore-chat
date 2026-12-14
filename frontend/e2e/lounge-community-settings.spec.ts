@@ -240,12 +240,16 @@ test.describe('The Lounge community settings', () => {
     }
   });
 
-  test('a plain member has no community menu, and the settings path says they have no access', async ({ browser, request }) => {
+  test("a plain member's community menu has only Leave community, and the settings path says they have no access", async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, world.member, `/community/${world.c1.id}`);
     try {
       await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
-      await expect(page.getByRole('button', { name: /community menu/ })).toHaveCount(0);
+      await page.getByRole('button', { name: /community menu/ }).click();
+      await expect(page.getByRole('menuitem', { name: 'Leave community' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Community settings' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Invite people' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
       await page.goto(`/#/community/${world.c1.id}/settings?design=lounge`);
       await expect(page.getByText("You don't have access to this community's settings.")).toBeVisible(EVENTUAL);
       await expect(nav(page).getByRole('button', { name: 'Delete community' })).toHaveCount(0);
@@ -290,7 +294,7 @@ test.describe('The Lounge community settings', () => {
     }
   });
 
-  test('a user with only the instance Invite Manager role sees no Community settings', async ({ browser, request }) => {
+  test('a user with only the instance Invite Manager role sees no Community settings in the menu', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const inviteManager = await registerFreshUser(request);
     await joinCommunity(request, world.owner.token, world.c1.id, inviteManager.id);
@@ -298,7 +302,10 @@ test.describe('The Lounge community settings', () => {
     const { context, page } = await openOn(browser, inviteManager, `/community/${world.c1.id}`);
     try {
       await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
-      await expect(page.getByRole('button', { name: /community menu/ })).toHaveCount(0);
+      await page.getByRole('button', { name: /community menu/ }).click();
+      await expect(page.getByRole('menuitem', { name: 'Leave community' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Community settings' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
       await page.goto(`/#/community/${world.c1.id}/settings?design=lounge`);
       await expect(page.getByText("You don't have access to this community's settings.")).toBeVisible(EVENTUAL);
       await expect(nav(page).getByRole('button', { name: 'Delete community' })).toHaveCount(0);

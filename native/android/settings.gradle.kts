@@ -45,3 +45,4 @@ include(":app")
 // render on the JVM without the Rust library (native/scripts/android-ui-review.sh).
 include(":kit")
 include(":screens")
+include(":livekit-patch")

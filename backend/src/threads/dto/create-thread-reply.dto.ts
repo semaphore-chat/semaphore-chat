@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsString,
   IsOptional,
   IsArray,
@@ -9,6 +10,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
+import { MAX_MESSAGE_SPANS } from '@semaphore-chat/shared';
 import { CreateMessageSpanDto } from '@/messages/dto/create-message.dto';
 
 /**
@@ -21,6 +23,7 @@ export class CreateThreadReplyDto {
 
   @ApiProperty({ type: [CreateMessageSpanDto] })
   @IsArray()
+  @ArrayMaxSize(MAX_MESSAGE_SPANS)
   @ValidateNested({ each: true })
   @Type(() => CreateMessageSpanDto)
   spans: CreateMessageSpanDto[];

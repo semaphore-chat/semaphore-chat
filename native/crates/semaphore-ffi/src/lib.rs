@@ -30,16 +30,16 @@ use semaphore_core::cache::QueryKey;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ChannelKind, ChannelModeration, ChannelModerationView,
     ChannelPermissions, ChannelRow, CommunityRow, ConnectionQuality, Conversation, DisplayRole,
-    DraftFile, DraftMention, EmojiView, ErrorView, FileRange, LinkPreviewView, ListOp, LoadState,
-    LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
+    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileRange, LinkPreviewView, ListOp,
+    LoadState, LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
     MessageDraft, MessageLink, MessageRow, ParticipantView, PinnedList, PinnedRow, RailCounts,
     ReactionUsers, ReactionView, ReplyToView, ScreenShareRequest, SearchHit, SearchScope, SegKind,
-    SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVp8Reason, TextSeg, TextStyle,
-    ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey,
-    VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
+    SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
+    TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand,
+    VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
-use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom};
+use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
 use semaphore_core::platform::{Clock, EventSink};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
 use std::sync::Arc;
@@ -331,6 +331,15 @@ pub struct DraftMention {
 }
 
 #[uniffi::remote(Record)]
+pub struct DraftLength {
+    pub count: u32,
+    pub limit: u32,
+    pub remaining: i64,
+    pub show_counter: bool,
+    pub over: bool,
+}
+
+#[uniffi::remote(Record)]
 pub struct MessageDraft {
     pub text: String,
     pub mentions: Vec<DraftMention>,
@@ -357,6 +366,7 @@ pub struct MemberView {
     pub status: Option<String>,
     pub online: bool,
     pub display_role: Option<DisplayRole>,
+    pub roles: Vec<DisplayRole>,
     pub joined_at_ms: Option<i64>,
 }
 
@@ -467,6 +477,14 @@ pub enum ShareVp8Reason {
     OpenH264Unavailable,
     NextCall,
     NoEncoder,
+    EncoderFailed,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShareVideoFormat {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -478,6 +496,8 @@ pub struct LocalMediaView {
     pub screen_codec: ShareVideoCodec,
     #[uniffi(default = None)]
     pub screen_vp8_reason: Option<ShareVp8Reason>,
+    #[uniffi(default = None)]
+    pub screen_video: Option<ShareVideoFormat>,
     pub screen_audio: LocalShare,
     pub may_camera: bool,
     pub may_share: bool,
@@ -597,7 +617,9 @@ pub enum ViewKey {
     Webhooks {
         channel_id: String,
     },
-    Invites,
+    Invites {
+        community_id: String,
+    },
     CommunityPermissions {
         community_id: String,
     },
@@ -819,6 +841,7 @@ pub enum CoreError {
     Unavailable { what: String },
     Failed { message: String },
     Cancelled { what: String },
+    Refused { code: String, message: String },
 }
 
 /// Pushed out of core to the app, across the language boundary.
@@ -868,6 +891,13 @@ impl<T> Abandoned for Result<T, CoreError> {
         Err(CoreError::Unavailable {
             what: "the core has shut down".to_owned(),
         })
+    }
+}
+
+/// A command that says whether it did something: it didn't.
+impl Abandoned for bool {
+    fn abandoned() -> Self {
+        false
     }
 }
 
@@ -928,6 +958,11 @@ impl SemaphoreCore {
                 let due_in = retrying
                     .retry_due_queries()
                     .unwrap_or(semaphore_core::retry::MAX_TIMER_MS)
+                    .min(
+                        retrying
+                            .poll_warming_replay()
+                            .unwrap_or(semaphore_core::retry::MAX_TIMER_MS),
+                    )
                     .clamp(1, semaphore_core::retry::MAX_TIMER_MS);
                 tokio::time::sleep(std::time::Duration::from_millis(due_in)).await;
             }
@@ -1041,6 +1076,12 @@ impl SemaphoreCore {
         self.sync(move |core| core.members(community_id))
     }
 
+    /// Whether the online map `members` reads has loaded: until it has, everyone but the reader
+    /// reads as offline, so a member list waits for it. `Failed` once its fetch failed.
+    pub fn members_presence(&self) -> LoadState {
+        self.sync(|core| core.members_presence())
+    }
+
     pub fn rail_counts(&self) -> RailCounts {
         self.sync(move |core| core.rail_counts())
     }
@@ -1150,6 +1191,14 @@ impl SemaphoreCore {
             .await
     }
 
+    pub async fn open_conversation_unread(
+        &self,
+        conversation: Conversation,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.open_conversation_unread(conversation).await })
+            .await
+    }
+
     pub async fn open_conversation_at(
         &self,
         conversation: Conversation,
@@ -1190,6 +1239,11 @@ impl SemaphoreCore {
     ) -> Result<(), CoreError> {
         self.run(move |core| async move { core.send_typing(conversation, started).await })
             .await
+    }
+
+    /// Where a send stands; `None` once it is gone (delivered, discarded) or unknown here.
+    pub fn send_state(&self, client_nonce: String) -> Option<SendState> {
+        self.sync(move |core| core.send_state(&client_nonce))
     }
 
     pub async fn retry_send(&self, client_nonce: String) -> Result<(), CoreError> {
@@ -1267,6 +1321,14 @@ impl SemaphoreCore {
     pub fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         self.sync(move |core| {
             core.set_video_demands(demands);
+        })
+    }
+
+    /// The streams the user watches (Watch / Stop watching), for the media engine: only those
+    /// cameras and screens (and a watched screen's audio) are received.
+    pub fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        self.sync(move |core| {
+            core.set_watched_streams(watched);
         })
     }
 
@@ -1388,8 +1450,8 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 143, "async exports found");
-        assert_eq!(syncs, 110, "sync exports found");
+        assert_eq!(asyncs, 152, "async exports found");
+        assert_eq!(syncs, 118, "sync exports found");
     }
 
     #[test]
@@ -1411,6 +1473,14 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn members_presence_passes_core_through() {
+        let core = SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Listener::default()));
+        let state = core.members_presence();
+        assert_ne!(state, LoadState::Ready, "no presence map has loaded");
+        assert_eq!(state, core.core().members_presence());
     }
 
     #[test]

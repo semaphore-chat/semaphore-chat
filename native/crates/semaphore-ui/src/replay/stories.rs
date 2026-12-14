@@ -14,7 +14,7 @@ use crate::voice::VideoFrames;
 use gpui_kit::*;
 use semaphore_core::model::{
     Clip, ClipsView, ErrorView, LoadState, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState,
+    ReplayState, ShareVideoFormat,
 };
 use semaphore_core::player::{PlaybackState, PlayerError, PlayerEvent};
 use std::time::Duration;
@@ -376,6 +376,20 @@ pub fn stories() -> Vec<Story> {
                 state: ReplayState::Failed {
                     message: "The recorder stopped unexpectedly".into(),
                 },
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-cant-record", |_, window, cx| {
+            Capture {
+                state: ReplayState::Unsupported {
+                    format: Some(ShareVideoFormat {
+                        width: 5120,
+                        height: 1440,
+                        fps: 60,
+                    }),
+                },
+                session: ReplaySessionView::default(),
                 ..Capture::new()
             }
             .story(window, cx)

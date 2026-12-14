@@ -5,6 +5,9 @@ package app.semaphorechat.android.kit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,15 +23,19 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -111,7 +118,7 @@ fun Button(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-            .semantics { if (busy) stateDescription = "Busy" }
+            .semantics { if (busy) stateDescription = KitText.BUSY }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -150,7 +157,7 @@ fun Button(
 }
 
 /** The web kit's `IconButtonVariant`: the button variants an icon button takes. */
-enum class IconButtonVariant { Ghost, Soft, Primary, Danger }
+enum class IconButtonVariant { Ghost, Soft, Primary, Danger, QuietDanger }
 
 /**
  * A round button with one icon (the web kit's `IconButton`). [label] is required: it is the
@@ -171,6 +178,13 @@ fun IconButton(
     badge: Int? = null,
     interactionSource: MutableInteractionSource? = null,
     current: Boolean = false,
+    /** Whether the button is held now, for a press-and-hold button (push to talk). */
+    held: Boolean = false,
+    /**
+     * Press-and-hold instead of a click: [onHold] gets true on a press and false on the release,
+     * a pointer cancel, or the button leaving the screen. TalkBack's click toggles it.
+     */
+    onHold: ((Boolean) -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -180,6 +194,7 @@ fun IconButton(
             IconButtonVariant.Soft -> ButtonVariant.Soft
             IconButtonVariant.Primary -> ButtonVariant.Primary
             IconButtonVariant.Danger -> ButtonVariant.Danger
+            IconButtonVariant.QuietDanger -> ButtonVariant.QuietDanger
         },
         on,
     )
@@ -216,6 +231,11 @@ fun IconButton(
         ButtonSize.Md -> Tokens.Icon.Md
         ButtonSize.Lg -> Tokens.Icon.Lg
     }
+    val latestHold = rememberUpdatedState(onHold)
+    if (onHold != null) {
+        // The bar leaving the screen is a release too: the mic must not stay open behind it.
+        DisposableEffect(Unit) { onDispose { latestHold.value?.invoke(false) } }
+    }
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -223,14 +243,42 @@ fun IconButton(
                 // The count is part of the name: a bell with 3 on it is not just "Notifications".
                 contentDescription = iconButtonName(label, current, badge)
                 if (selected != null) this.selected = isSelected
-                if (busy) stateDescription = "Busy"
+                if (busy) stateDescription = KitText.BUSY
+                if (onHold != null) {
+                    // TalkBack cannot hold a button down: its click holds, then releases.
+                    onClick {
+                        if (!enabled || busy) {
+                            false
+                        } else {
+                            onHold(!held)
+                            true
+                        }
+                    }
+                }
             }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled && !busy,
-                role = Role.Button,
-                onClick = onClick,
+            .then(
+                if (onHold == null) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        enabled = enabled && !busy,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier.pointerInput(enabled, busy) {
+                        if (!enabled || busy) return@pointerInput
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            latestHold.value?.invoke(true)
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                latestHold.value?.invoke(false)
+                            }
+                        }
+                    }
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {

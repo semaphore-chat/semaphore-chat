@@ -33,6 +33,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
@@ -115,12 +116,16 @@ class ComposerModesFlowJvmTest {
             val gated = object : SemaphoreCoreInterface by core {
                 override suspend fun editMessage(messageId: String, draft: MessageDraft, keepAttachmentIds: List<String>?) {
                     editCalls.incrementAndGet()
-                    if (refuseEdits) throw CoreException.Failed("refused")
+                    if (refuseEdits) throw CoreException.Refused("MESSAGE_TOO_LONG", TOO_LONG)
                     core.editMessage(messageId, draft, keepAttachmentIds)
                 }
             }
             val store = CoreStore(gated, scope, pipe.events)
-            runBlocking { core.signIn(server!!, "me", "pw") }
+            // As the sign-in screen does: the probe brings the server's settings (its message limit).
+            runBlocking {
+                core.probeServer(server!!)
+                core.signIn(server!!, "me", "pw")
+            }
             until("sign-in and the socket") { core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED }
             until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channelId } } }
             val communityId = core.communities().first { c -> core.channels(c.id).any { it.id == channelId } }.id
@@ -135,7 +140,7 @@ class ComposerModesFlowJvmTest {
                 channelId,
                 gated,
                 scope,
-                onEditFailed = { editFailures.incrementAndGet(); chat.showProblem(MessageActionText.COULDNT_EDIT) },
+                onEditFailed = { reason -> editFailures.incrementAndGet(); chat.showProblem(reason ?: MessageActionText.COULDNT_EDIT) },
             ) { now }
             fun mode() = composer.state.value.mode
 
@@ -276,13 +281,41 @@ class ComposerModesFlowJvmTest {
             assertTrue(composer.startEdit(mine.id!!, hasAttachments = false))
             composer.onDraftChange(TextFieldValue("refused words", TextRange(13)))
             composer.sendAndDraw()
-            until("the refusal said") { chat.state.value.actionProblem == MessageActionText.COULDNT_EDIT }
+            // In the server's words, not the generic line.
+            until("the refusal said") { chat.state.value.actionProblem == TOO_LONG }
             assertEquals(1, editFailures.get())
             until("the edit reopened") { mode() == ComposerMode.Editing(mine.id!!, false) && composer.draft.text == "refused words" }
             until("the row put back") { chat.state.value.messages.any { it.id == mine.id && words(it) == edited } }
             composer.cancelMode()
             assertEquals(ComposerMode.Normal, mode())
             assertEquals("", composer.draft.text)
+
+            // Near the server's limit (4000) the counter shows what is left; over it, Send is off.
+            composer.onDraftChange(TextFieldValue("a".repeat(3599)))
+            assertEquals(null, composer.state.value.counter)
+            composer.onDraftChange(TextFieldValue("a".repeat(3700)))
+            assertEquals(300, composer.state.value.counter)
+            assertEquals(false, composer.state.value.overLimit)
+            composer.onDraftChange(TextFieldValue("a".repeat(4001)))
+            assertEquals(-1, composer.state.value.counter)
+            assertEquals(true, composer.state.value.overLimit)
+            composer.onDraftChange(TextFieldValue(""))
+            assertEquals(null, composer.state.value.counter)
+
+            // A typed (not picked) #channel counts as the channel mention send makes of it (16,
+            // `#unknown-channel`), not as its letters: the counter agrees with core's refusal.
+            val named = core.channels(communityId).first { it.kind == ChannelKind.TEXT }.name
+            val typed = "a".repeat(3990) + " #$named"
+            composer.onDraftChange(TextFieldValue(typed))
+            assertEquals(4000 - (3991 + 16), composer.state.value.counter)
+            assertTrue("over as a mention", composer.state.value.overLimit)
+            // Sent anyway (a keyboard's Enter), past the last save's quiet window: core refuses
+            // it here, and the reason shows.
+            now += 60_000
+            composer.sendAndDraw()
+            until("the reason") { composer.state.value.fileProblem?.startsWith("Messages can be at most 4000 characters") == true }
+            until("the words back") { composer.draft.text == typed }
+            composer.onDraftChange(TextFieldValue(""))
 
             // A send that can't go (its file unreadable) puts the words back, and that ends the wait for
             // the field: what is typed next counts, before any frame.
@@ -306,3 +339,6 @@ class ComposerModesFlowJvmTest {
         }
     }
 }
+
+/** The server's words for an edit over the limit. */
+private const val TOO_LONG = "Messages can be at most 4000 characters. This one has 4001."

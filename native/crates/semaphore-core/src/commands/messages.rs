@@ -1,8 +1,11 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
 use super::AROUND_LIMIT;
+use super::reading::OPEN_COUNTS_WAIT_MS;
+use crate::cache::keys;
 use crate::client::Core;
-use crate::model::{Conversation, MessageDraft};
+use crate::lifecycle::ConnectionState;
+use crate::model::{Conversation, MessageDraft, SendState};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::send::is_optimistic_id;
@@ -165,6 +168,76 @@ impl Core {
         self.load_live_edge(&conversation).await
     }
 
+    /// Opens a channel or DM where its unread messages start, as Discord does: with 25 or more
+    /// unread and the message last read not held,
+    /// the rows around that message are read ([`Core::open_conversation_at`]); otherwise it opens at
+    /// the newest ([`Core::open_conversation`]). If the message last read can't be read around (it
+    /// was deleted, or a selection holds the rows), it opens at the newest instead. A thread opens.
+    /// Opened before the unread counts have arrived (just after sign-in), it waits for them, for
+    /// at most [`OPEN_COUNTS_WAIT_MS`]: the place to open depends on them, and a newest page short
+    /// of the first unread would leave the divider out of reach (#1246). It sends no read of its
+    /// own: it waits for the one on its way (sign-in's), or asks for one as any view does
+    /// ([`State::ensure_query`], which keeps a failed read's backoff). It doesn't wait offline,
+    /// while a failed read backs off, or once a wait has timed out this session; then it opens at
+    /// the newest and the divider lands with the counts. Another open started meanwhile wins:
+    /// this one then opens nothing.
+    pub async fn open_conversation_unread(
+        &self,
+        conversation: Conversation,
+    ) -> Result<(), CoreError> {
+        let counts = keys::op(keys::UNREAD);
+        // Made before the read can end, so an end between the check and the wait isn't missed.
+        let ended = self.counts_read_ended().notified();
+        let mut ended = std::pin::pin!(ended);
+        ended.as_mut().enable();
+        let waiting_as = self.write(|state, now| {
+            if matches!(conversation, Conversation::Thread { .. }) {
+                return None;
+            }
+            state.reading.opens += 1;
+            let wait = state.main_conversation.as_ref() != Some(&conversation)
+                && state.cache.unread_counts(&counts).is_none()
+                && !state.reading.counts_wait_spent
+                && !state.failed_queries.waiting(&counts, now)
+                && !matches!(
+                    state.connection,
+                    ConnectionState::Offline | ConnectionState::Suspended
+                );
+            if !wait {
+                return None;
+            }
+            state.ensure_query(counts.clone());
+            // No read on its way (no backend, or nobody signed in): nothing to wait for.
+            state
+                .fetching
+                .contains_key(&counts)
+                .then_some(state.reading.opens)
+        });
+        if let Some(mine) = waiting_as {
+            let wait = std::time::Duration::from_millis(OPEN_COUNTS_WAIT_MS);
+            let timed_out = tokio::time::timeout(wait, ended).await.is_err();
+            let superseded = self.write(|state, _| {
+                if timed_out {
+                    state.reading.counts_wait_spent = true;
+                }
+                state.reading.opens != mine
+            });
+            if superseded {
+                return Ok(());
+            }
+        }
+        let anchor = self.read(|state| state.unread_anchor(&conversation));
+        if let Some(message_id) = anchor
+            && self
+                .open_conversation_at(conversation.clone(), message_id)
+                .await
+                .is_ok()
+        {
+            return Ok(());
+        }
+        self.open_conversation(conversation).await
+    }
+
     /// Makes this the conversation on screen with a message's rows loaded, for a reply or a pin to jump
     /// to. If they're loaded already nothing is fetched, and the UI scrolls to the row. Otherwise rows
     /// come as `ListOp::Reset`, and if they don't reach the live edge the window is detached: see
@@ -277,6 +350,29 @@ impl Core {
         draft: MessageDraft,
     ) -> Result<String, CoreError> {
         self.begin_send(conversation, draft, true)
+    }
+
+    /// Where a send stands: `Pending` while it waits or is in flight, `Failed` once an attempt
+    /// failed (until a retry) or when the session ended before it settled (`SESSION_ENDED`), and
+    /// `None` once it is gone: delivered, discarded, deleted while sending, or never made here.
+    /// For a send with no row to watch: a notification's reply.
+    pub fn send_state(&self, client_nonce: &str) -> Option<SendState> {
+        self.read(|state| {
+            if state.ended_sends.iter().any(|nonce| nonce == client_nonce) {
+                return Some(SendState::Failed {
+                    error: crate::send::session_ended(),
+                });
+            }
+            state
+                .sends
+                .get(client_nonce)
+                .map(|send| match &send.failed {
+                    Some(error) => SendState::Failed {
+                        error: error.clone(),
+                    },
+                    None => SendState::Pending,
+                })
+        })
     }
 
     /// Retries with the same nonce, so the server can't create a second message.

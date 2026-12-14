@@ -7,7 +7,6 @@
 
 package app.semaphorechat.android
 
-import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
@@ -18,7 +17,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
 import app.semaphorechat.android.screens.SignInText
 
 /**
@@ -50,23 +48,25 @@ object DeviceSignIn {
     ) {
         DeviceUi.waitUntilAtLeastOneExists(compose, hasSetTextAction(), timeoutMs)
         compose.onNode(hasSetTextAction()).performTextInput(server)
-        // The field shows what was typed before Connect is pressed: Connect is disabled while it
-        // is blank, and a press on a disabled button does nothing (and says nothing).
-        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(server))
+        // A full URL typed into the field leaves the scheme in the selector and the host here.
+        val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
         compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
 
-        val warning = hasText(INSECURE_WARNING)
+        // The plain-http step is its Continue button: the notice text alone also shows under the
+        // field as soon as http:// is selected, before Connect has answered.
+        val warning = hasText(ConnectText.CONTINUE) and hasClickAction()
         val form = hasText(SignInText.USERNAME)
         // Whichever screen comes after Connect: the plain-http notice, the sign-in form (an https
         // server goes on by itself), or the target (already signed in).
-        waitFor(compose, "the HTTPS notice, the sign-in form or $FIRST_COMMUNITY", warning or form or target)
-        if (compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
+        waitFor(compose, "the plain-http Continue step, the sign-in form or $FIRST_COMMUNITY", warning or form or target)
+        if (DeviceUi.exists(compose, target) &&
+            !DeviceUi.exists(compose, form)
         ) {
             return
         }
-        if (compose.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty() &&
-            compose.onAllNodes(form).fetchSemanticsNodes().isEmpty()
+        if (DeviceUi.exists(compose, warning) &&
+            !DeviceUi.exists(compose, form)
         ) {
             compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(compose, "the sign-in form after Continue", form)
@@ -80,14 +80,30 @@ object DeviceSignIn {
         waitFor(compose, "the target screen after signing in", target)
     }
 
+    /** Connect to [server] and stop on the sign-in form, past the plain-http step if there is one. */
+    fun toForm(compose: ComposeTestRule, server: String) {
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasSetTextAction(), timeoutMs)
+        compose.onNode(hasSetTextAction()).performTextInput(server)
+        val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
+        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
+        val warning = hasText(ConnectText.CONTINUE) and hasClickAction()
+        val form = hasText(SignInText.USERNAME)
+        waitFor(compose, "the plain-http Continue step or the sign-in form", warning or form)
+        if (DeviceUi.exists(compose, warning) && !DeviceUi.exists(compose, form)) {
+            compose.onNode(warning).whenStill(compose).performClick()
+            waitFor(compose, "the sign-in form after Continue", form)
+        }
+    }
+
     /**
      * Waits for [matcher], and when it never shows says what was on screen instead: a bare
      * timeout names the condition only, which cannot tell a slow screen from a wrong one.
      */
     private fun waitFor(compose: ComposeTestRule, what: String, matcher: SemanticsMatcher) {
         try {
-            compose.waitUntilAtLeastOneExists(matcher, timeoutMs)
-        } catch (timeout: ComposeTimeoutException) {
+            DeviceUi.waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
+        } catch (timeout: AssertionError) {
             throw DeviceUi.timedOut(compose, "Sign-in: waited ${timeoutMs / 1000}s for $what", timeout)
         }
     }

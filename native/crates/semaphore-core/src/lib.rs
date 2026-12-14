@@ -5,10 +5,13 @@
 //! for anything pushed out. A UI reads the records in [`model`] and calls [`Core`]; generated
 //! wire types and `serde_json` values stay behind that line.
 
+pub mod auth_forms;
 pub mod backend;
 pub mod cache;
 pub mod client;
 pub mod commands;
+pub mod community_forms;
+pub mod deep_links;
 pub mod emoji;
 pub mod events;
 pub mod lifecycle;

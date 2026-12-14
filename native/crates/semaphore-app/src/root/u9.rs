@@ -28,6 +28,7 @@
 //! Signing out drops everything here: the pages, the dialogs and the sheet belong to a session.
 
 use super::AppRoot;
+use super::account::ProfileFrom;
 use crate::conversation::EscapePane;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -540,7 +541,9 @@ impl AppRoot {
                     },
                 );
             }
-            FriendsEvent::OpenProfile { user_id } => self.open_profile(user_id, window, cx),
+            FriendsEvent::OpenProfile { user_id } => {
+                self.open_profile(user_id, ProfileFrom::Nowhere, window, cx)
+            }
             FriendsEvent::Retry => core.retry_failed(),
         }
     }

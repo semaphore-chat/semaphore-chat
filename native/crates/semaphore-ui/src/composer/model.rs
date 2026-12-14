@@ -45,6 +45,11 @@ pub enum Availability {
     Banned {
         reason: Option<String>,
     },
+    /// A 1:1 DM with someone this user blocked (`Core::dm_blocked_partner`): a notice with
+    /// Unblock in place of the field. Nothing says whether the other side blocked this user.
+    Blocked {
+        user_id: String,
+    },
 }
 
 impl Default for Availability {
@@ -158,6 +163,12 @@ impl DraftStore {
 /// back in the order to show them, as `useMentionAutocomplete` ranks them.
 pub trait MentionSource {
     fn candidates(&self, query: &str) -> Vec<MentionCandidate>;
+
+    /// The server's message limit in code points (`Core::max_message_length`); 0 is no limit,
+    /// for a server older than the field and for sources that don't know one.
+    fn max_message_length(&self) -> u32 {
+        0
+    }
 }
 
 #[derive(Clone)]
@@ -171,7 +182,8 @@ pub enum ComposerEvent {
         draft: MessageDraft,
         attachments: Vec<PendingAttachment>,
     },
-    /// The text changed through typing. The owner debounces it into typing indicators.
+    /// The text changed through typing (an empty one too). The owner debounces it into typing
+    /// indicators.
     Typing,
     /// The owner shows its picker, then calls `Composer::insert_at_caret` and
     /// `Composer::set_emoji_picker_open(false)`.
@@ -191,6 +203,9 @@ pub enum ComposerEvent {
     },
     /// Edit mode's cancel, or Escape: the owner closes the editor.
     CancelEdit { message_id: String },
+    /// Unblock on a blocked DM's notice: `Core::unblock_user`, then `Composer::unblock_settled`.
+    /// The notice stays, busy, until the owner hands over the new availability.
+    Unblock { user_id: String },
     /// "Add to dictionary" on a misspelled word: `Core::add_dictionary_word`. The composer stops
     /// marking it at once.
     AddToDictionary { word: String },

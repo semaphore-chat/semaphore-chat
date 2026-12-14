@@ -22,12 +22,20 @@ import kotlin.math.sqrt
  * full-band 32-bit floats in 16-bit sample range (webrtc-sdk's `ExternalAudioProcessor::Process`).
  *
  * Each frame: the input volume scales it (clipped to 16 bits), the web's voice level is measured
- * on the result, and the gate silences it while closed. Settings are read from volatiles, so a
+ * on the result, the gate silences it while closed, and the soundboard's sound is added last. Settings are read from volatiles, so a
  * change applies on the next frame.
  */
-class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) : AudioProcessorInterface {
+class MicProcessor(
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The soundboard's sound, mixed in after the gate and the level, so neither judges it. */
+    private val soundboard: SoundboardMixer? = null,
+) : AudioProcessorInterface {
     @Volatile private var gain = 1f
     @Volatile private var threshold = 0
+
+    /** Push to talk: the mic sends only while [held] (the call bar's button is down). */
+    @Volatile private var pushToTalk = false
+    @Volatile private var held = false
 
     @Volatile private var lastLevel = 0f
     @Volatile private var lastOpen = true
@@ -46,10 +54,22 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
     private var source: ByteBuffer? = null
     private var view: FloatBuffer? = null
 
-    /** Input volume in percent (0..200) and the gate's threshold (0..100; 0 = no gate). */
-    fun update(inputVolume: Int, sensitivity: Int) {
+    /**
+     * Input volume in percent (0..200), the gate's threshold (0..100; 0 = no gate), and whether
+     * the mic is on push to talk (the threshold then only decides the ring).
+     */
+    fun update(inputVolume: Int, sensitivity: Int, pushToTalk: Boolean = false) {
         gain = inputVolume.coerceIn(0, MediaSettings.MAX_VOLUME) / 100f
         threshold = sensitivity.coerceIn(0, MediaSettings.MAX_SENSITIVITY)
+        this.pushToTalk = pushToTalk
+    }
+
+    /**
+     * The push-to-talk button's state: the mic sends only while it is held. A release, a pointer
+     * cancel or the bar leaving the screen all arrive here as `false`.
+     */
+    fun setPushToTalkHeld(held: Boolean) {
+        this.held = held
     }
 
     /**
@@ -119,9 +139,12 @@ class MicProcessor(private val nowMs: () -> Long = { System.nanoTime() / 1_000_0
         }
         val now = level.push(frame, count)
         val frameMs = max(1, count * 1000 / sampleRate)
-        val open = gate.step(now, threshold, frameMs)
+        // Voice activity's gate keeps running under push to talk, so a switch back to it is live.
+        val voiceActive = gate.step(now, threshold, frameMs)
+        val open = if (pushToTalk) held else voiceActive
         if (!open) frame.fill(0f, 0, count)
-        if (g != 1f || !open) {
+        val mixed = soundboard?.mixCapture(frame, count, sampleRate) == true
+        if (g != 1f || !open || mixed) {
             samples.position(start)
             samples.put(frame, 0, count)
         }

@@ -57,7 +57,6 @@ class BackTest {
                         onCloseAll = { allOpen = false },
                         onOpenChannel = {},
                         onRetry = {},
-                        onOpenWeb = {},
                     )
                 }
             }

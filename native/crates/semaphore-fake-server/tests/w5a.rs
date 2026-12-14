@@ -583,6 +583,96 @@ async fn adding_a_member_lists_them_tells_them_and_takes_them_out_of_the_search(
     assert!(found.as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn a_member_kicked_and_added_back_is_listed_once_with_their_new_row() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let grace = id("u-grace");
+    server.act_as(&couch, None, &["role-community-admin-c-couch"]);
+    let (status, before) = get(&client, &base, &format!("/api/community/admin/{couch}")).await;
+    assert_eq!(status, 200, "{before}");
+    let count = before["memberCount"].as_i64().expect("a member count");
+    let (status, body) = post(
+        &client,
+        &base,
+        &format!("/api/moderation/kick/{couch}/{grace}"),
+        json!({ "reason": "test" }),
+    )
+    .await;
+    assert!(status < 300, "{status} {body}");
+    let (status, added) = post(
+        &client,
+        &base,
+        "/api/membership",
+        json!({ "communityId": couch, "userId": grace }),
+    )
+    .await;
+    assert_eq!(status, 201, "{added}");
+    let (_, page) = get(
+        &client,
+        &base,
+        &format!("/api/membership/community/{couch}?limit=500"),
+    )
+    .await;
+    let rows: Vec<&Value> = page["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|member| member["userId"] == grace.as_str())
+        .collect();
+    assert_eq!(rows.len(), 1, "one row: {page}");
+    assert_eq!(rows[0]["id"], added["id"], "the row the add made");
+    let (_, after) = get(&client, &base, &format!("/api/community/admin/{couch}")).await;
+    assert_eq!(after["memberCount"].as_i64(), Some(count));
+}
+
+#[tokio::test]
+async fn leaving_tells_the_leaver_apart_and_the_owner_is_refused() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let path = format!("/api/membership/leave/{couch}");
+    // Samira holds the top role alone: `assertKeepsTopHolder` refuses her.
+    server.sign_in_as("sam", &id("u-samira"));
+    let (status, body) = request(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/auth/login",
+        Some(json!({ "username": "sam", "password": "pw" })),
+        false,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let token = format!("Bearer {}", body["accessToken"].as_str().unwrap());
+    let response = client
+        .delete(format!("{base}{path}"))
+        .header("Authorization", token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body["message"],
+        "The owner can't leave the community. Transfer ownership first, or delete the community."
+    );
+
+    // The scenario's user is a plain member: they go, and hear it as leaving, not a kick.
+    let mut mine = connect_as(&base, &id("me")).await;
+    let (status, body) = del(&client, &base, &path).await;
+    assert_eq!(status, 204, "{body}");
+    let heard = settle(&server, &mut [&mut mine]).await;
+    assert!(
+        names(&heard[0]).contains(&"memberLeftCommunity"),
+        "{:?}",
+        names(&heard[0])
+    );
+    assert!(!names(&heard[0]).contains(&"userKicked"));
+    decoded(&heard[0]);
+    // Not a member any more.
+    assert_eq!(del(&client, &base, &path).await.0, 404);
+}
+
 // ----- mention groups -------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1159,12 +1249,10 @@ async fn every_change_is_refused_by_the_guard_without_its_action() {
             json!({}),
         ),
         (M::GET, "/api/invite".into(), json!({})),
-        (
-            M::POST,
-            "/api/invite".into(),
-            json!({ "communityIds": [couch] }),
-        ),
-        (M::DELETE, "/api/invite/abc".into(), json!({})),
+        // An invite naming no community needs CREATE_INSTANCE_INVITE (`assertMayInvite`).
+        (M::POST, "/api/invite".into(), json!({ "communityIds": [] })),
+        // A community's invites are the service's check, not the guard's (#685):
+        // `invites_follow_the_community_s_actions` has them.
     ];
     for (method, path, body) in cases {
         let (status, answer) = send_as(&client, method.clone(), &base, &path, &samira, body).await;
@@ -1186,11 +1274,11 @@ async fn every_change_is_refused_by_the_guard_without_its_action() {
 }
 
 #[tokio::test]
-async fn invites_need_the_community_action_too_and_only_the_creator_deletes() {
+async fn invites_follow_the_community_s_actions() {
+    use reqwest::Method as M;
     let (server, client, base) = showcase().await;
     let couch = id("c-couch");
-    // The owner may invite anywhere; a code they made isn't someone else's to delete, even with
-    // the community's roles (the backend's creator check, whatever "admins bypass" says).
+    // The owner may invite anywhere.
     let (status, invite) = post(
         &client,
         &base,
@@ -1199,23 +1287,154 @@ async fn invites_need_the_community_action_too_and_only_the_creator_deletes() {
     )
     .await;
     assert_eq!(status, 201);
+    let code = invite["code"].as_str().unwrap().to_owned();
+    let samira = bearer_for(&client, &base, "samira-login", &id("u-samira")).await;
+    let list = format!("/api/invite?communityId={couch}");
+
+    // A plain member: no CREATE_INVITE, so no list and no invite of their own.
+    server.act_as(&couch, Some(&id("u-samira")), &["role-member-c-couch"]);
+    let (status, _) = send_as(&client, M::GET, &base, &list, &samira, json!({})).await;
+    assert_eq!(status, 403);
+    let (status, _) = send_as(
+        &client,
+        M::POST,
+        &base,
+        "/api/invite",
+        &samira,
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    assert_eq!(status, 403);
+
+    // The community's CREATE_INVITE alone (no instance action): the community's whole list, with
+    // its makers named, and invites of their own, which they may delete; not someone else's.
+    server.act_as(&couch, Some(&id("u-samira")), &["role-mods-c-couch"]);
+    let (status, listed) = send_as(&client, M::GET, &base, &list, &samira, json!({})).await;
+    assert_eq!(status, 200, "{listed}");
+    let codes: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|invite| invite["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, [code.as_str()]);
+    assert!(listed[0]["createdBy"]["username"].is_string(), "{listed}");
+    let (status, own) = send_as(
+        &client,
+        M::POST,
+        &base,
+        "/api/invite",
+        &samira,
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    assert_eq!(status, 201, "{own}");
+    let delete = |code: String| format!("/api/invite/{code}");
+    let (status, _) = send_as(
+        &client,
+        M::DELETE,
+        &base,
+        &delete(code.clone()),
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 403, "someone else's, without DELETE_INVITE");
+    let own_code = own["code"].as_str().unwrap().to_owned();
+    let (status, _) = send_as(
+        &client,
+        M::DELETE,
+        &base,
+        &delete(own_code),
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 204, "their own");
+
+    // The community's DELETE_INVITE deletes anyone's.
     server.act_as(
         &couch,
         Some(&id("u-samira")),
         &["role-community-admin-c-couch"],
     );
-    let samira = bearer_for(&client, &base, "samira-login", &id("u-samira")).await;
-    let code = invite["code"].as_str().unwrap();
+    let (status, _) = send_as(&client, M::DELETE, &base, &delete(code), &samira, json!({})).await;
+    assert_eq!(status, 204);
+
+    // Instance roles, with only the community's member role: DELETE_INSTANCE_INVITE deletes
+    // anyone's, and full authority (every Instance Admin action) invites and lists anywhere.
+    server.act_as(&couch, Some(&id("u-samira")), &["role-member-c-couch"]);
+    let (_, theirs) = post(
+        &client,
+        &base,
+        "/api/invite",
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    let theirs = theirs["code"].as_str().unwrap().to_owned();
+    let (status, cleaner) = post(
+        &client,
+        &base,
+        "/api/roles/instance",
+        json!({ "name": "Invite cleaner", "actions": ["DELETE_INSTANCE_INVITE"] }),
+    )
+    .await;
+    assert_eq!(status, 201, "{cleaner}");
+    let assign = |role: &Value| {
+        format!(
+            "/api/roles/instance/{}/assign",
+            role["id"].as_str().unwrap()
+        )
+    };
+    let (status, _) = post(
+        &client,
+        &base,
+        &assign(&cleaner),
+        json!({ "userId": id("u-samira") }),
+    )
+    .await;
+    assert!(status < 300, "{status}");
+    let (status, _) = send_as(&client, M::GET, &base, &list, &samira, json!({})).await;
+    assert_eq!(status, 403, "deleting isn't inviting");
     let (status, _) = send_as(
         &client,
-        reqwest::Method::DELETE,
+        M::DELETE,
         &base,
-        &format!("/api/invite/{code}"),
+        &delete(theirs),
         &samira,
         json!({}),
     )
     .await;
-    assert_eq!(status, 403, "no instance DELETE_INSTANCE_INVITE");
+    assert_eq!(status, 204, "the instance's delete action");
+
+    let (_, all) = get(&client, &base, "/api/roles/instance/all").await;
+    let admin = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|role| role["name"] == "Instance Admin")
+        .unwrap()
+        .clone();
+    let (status, _) = post(
+        &client,
+        &base,
+        &assign(&admin),
+        json!({ "userId": id("u-samira") }),
+    )
+    .await;
+    assert!(status < 300, "{status}");
+    let (status, listed) = send_as(&client, M::GET, &base, &list, &samira, json!({})).await;
+    assert_eq!(status, 200, "full authority lists: {listed}");
+    let (status, made) = send_as(
+        &client,
+        M::POST,
+        &base,
+        "/api/invite",
+        &samira,
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    assert_eq!(status, 201, "full authority invites: {made}");
 }
 
 #[tokio::test]
@@ -1247,7 +1466,7 @@ async fn a_kicked_member_leaves_the_list_and_a_role_change_shows_on_it() {
         .map(|r| r["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"Moderator"), "{names:?}");
-    // The owner meets the rank rule too (#679): it kicks as the community's admin.
+    // The owner kicks as the community's admin here (rank isn't in its way either: #722).
     server.act_as(&couch, None, &["role-community-admin-c-couch"]);
     let (status, body) = post(
         &client,

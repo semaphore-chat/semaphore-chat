@@ -101,6 +101,7 @@ fn nvdec_decodes_every_nvenc_frame_and_releases_the_gpu() {
         layers: vec![layer.clone()],
         frames: FRAMES,
         keyframe_requests: vec![FRAMES - 10],
+        profile_level_id: String::new(),
     })
     .expect("encode with NVENC");
     assert_eq!(

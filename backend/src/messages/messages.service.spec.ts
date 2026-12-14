@@ -11,6 +11,8 @@ import {
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { Prisma, SpanType, FileType } from '@prisma/client';
+import { ErrorCode, MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
+import { MESSAGE_TOO_LONG_MESSAGE } from '@/common/utils/message-length.utils';
 import { createMockDatabase, MessageFactory } from '@/test-utils';
 
 /** Helper to build a message with included relations in the shape returned by Prisma */
@@ -176,6 +178,58 @@ describe('MessagesService', () => {
         } as any);
 
         expect(permissionsService.assertCanAttachFiles).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('message length', () => {
+      const base = {
+        channelId: 'channel-123',
+        authorId: 'user-123',
+        attachments: [],
+      };
+      const plainSpans = (text: string) => [
+        {
+          type: SpanType.PLAINTEXT,
+          text,
+          userId: null,
+          specialKind: null,
+          channelId: null,
+          communityId: null,
+          aliasId: null,
+        },
+      ];
+
+      it('accepts a message of exactly the maximum length', async () => {
+        mockDatabase.message.create.mockResolvedValue(
+          buildMessageWithIncludes({ ...base, spans: plainSpans('a') }),
+        );
+
+        await expect(
+          service.create({
+            ...base,
+            spans: plainSpans('a'.repeat(MAX_MESSAGE_LENGTH)),
+          } as any),
+        ).resolves.toBeDefined();
+        expect(mockDatabase.message.create).toHaveBeenCalledTimes(1);
+      });
+
+      it('refuses a message one code point over, before writing', async () => {
+        let caught: unknown;
+        try {
+          await service.create({
+            ...base,
+            spans: plainSpans('a'.repeat(MAX_MESSAGE_LENGTH + 1)),
+          } as any);
+        } catch (error) {
+          caught = error;
+        }
+
+        expect(caught).toBeInstanceOf(BadRequestException);
+        expect((caught as BadRequestException).getResponse()).toMatchObject({
+          message: MESSAGE_TOO_LONG_MESSAGE,
+          errorCode: ErrorCode.MESSAGE_TOO_LONG,
+        });
+        expect(mockDatabase.message.create).not.toHaveBeenCalled();
       });
     });
 
@@ -560,6 +614,52 @@ describe('MessagesService', () => {
   });
 
   describe('update', () => {
+    const plainSpans = (text: string) => [
+      {
+        type: SpanType.PLAINTEXT,
+        text,
+        userId: null,
+        specialKind: null,
+        channelId: null,
+        communityId: null,
+        aliasId: null,
+      },
+    ];
+
+    it('accepts an edit of exactly the maximum length', async () => {
+      mockDatabase.messageSpan.deleteMany.mockResolvedValue({ count: 1 });
+      mockDatabase.messageSpan.createMany.mockResolvedValue({ count: 1 });
+      mockDatabase.message.update.mockResolvedValue(
+        buildMessageWithIncludes({ id: 'msg-123' }),
+      );
+
+      await expect(
+        service.update('msg-123', {
+          spans: plainSpans('a'.repeat(MAX_MESSAGE_LENGTH)),
+        }),
+      ).resolves.toBeDefined();
+      expect(mockDatabase.messageSpan.createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses an edit one code point over, before writing', async () => {
+      let caught: unknown;
+      try {
+        await service.update('msg-123', {
+          spans: plainSpans('a'.repeat(MAX_MESSAGE_LENGTH + 1)),
+        });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException);
+      expect((caught as BadRequestException).getResponse()).toMatchObject({
+        message: MESSAGE_TOO_LONG_MESSAGE,
+        errorCode: ErrorCode.MESSAGE_TOO_LONG,
+      });
+      expect(mockDatabase.messageSpan.deleteMany).not.toHaveBeenCalled();
+      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+    });
+
     it('writes only what an edit may change', async () => {
       mockDatabase.message.update.mockResolvedValue(
         buildMessageWithIncludes({ id: 'msg-123' }),

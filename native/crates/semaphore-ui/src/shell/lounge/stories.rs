@@ -596,7 +596,8 @@ impl Render for Demo {
             .members_shown(wide && right_shown)
             .on_menu(toggle_menu)
             .on_menu_close(close_menu.clone())
-            .on_settings(close_menu);
+            .on_settings(close_menu.clone())
+            .on_leave(close_menu);
         if s.members_button && s.members.is_some() {
             header = header.on_show_members(show_members);
         }
@@ -981,6 +982,12 @@ pub fn stories() -> Vec<Story> {
         }),
         story!("community-left-menu-open", || Scene {
             menu: true,
+            ..left()
+        }),
+        // A member without settings rights: the menu holds Leave community alone.
+        story!("community-left-menu-open-member", || Scene {
+            menu: true,
+            can_settings: false,
             ..left()
         }),
         // The members island (`MembersIsland.stories.tsx`).

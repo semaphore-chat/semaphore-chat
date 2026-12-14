@@ -31,10 +31,11 @@ pub mod acl;
 pub mod download;
 pub mod install;
 pub mod installer;
-pub mod manifest;
-pub mod signature;
 pub mod state;
-pub mod version;
+
+// The manifest, version order and signature check are shared with the Android updater
+// (`semaphore-update`). Kept at these paths: the rest of this module, and the app, name them.
+pub use semaphore_update::{manifest, signature, version};
 
 #[cfg(test)]
 mod testserver;

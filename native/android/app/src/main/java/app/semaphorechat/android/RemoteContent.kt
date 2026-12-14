@@ -116,10 +116,20 @@ class RemoteContent(
         // First, so the gate and the section below see a pending "off" it settled.
         if (settle && view.state is LoadState.Ready) settlePendingOff(key)
         val pending = prefs.pendingOff(key)
-        apply(remoteContentAllowed(view, prefs.deviceSwitch, pending))
+        val on = remoteContentAllowed(view, prefs.deviceSwitch, pending)
         // A save launched here and not answered yet is "saving", though core may not have it yet.
         val privacy = core.privacy().let { if (savesInFlight.get() > 0) it.copy(saving = true) else it }
-        privacyState.value = privacyModel(privacy, prefs.deviceSwitch, pending)
+        val section = privacyModel(privacy, prefs.deviceSwitch, pending)
+        // Pictures must never be allowed while the section still says off: the section says on
+        // before the gate opens, and the gate closes before the section says off. Core's read
+        // above is done first too, so the gate's move is all that is left to publish.
+        if (on) {
+            privacyState.value = section
+            apply(true)
+        } else {
+            apply(false)
+            privacyState.value = section
+        }
     }
 
     /** The session ended: off, and the next session's pending "off" is saved again once. */

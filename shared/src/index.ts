@@ -1,5 +1,6 @@
 export type * from './generated';
 export * from './credentialRules';
+export * from './messageLimits';
 export * from './errors';
 export * from './events';
 export * from './types';

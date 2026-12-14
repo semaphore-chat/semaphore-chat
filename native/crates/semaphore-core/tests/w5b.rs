@@ -10,7 +10,7 @@ use semaphore_core::model::{
     BanDuration, BanRequest, ChannelPreset, CommunityCaps, LoadState, NotAllowed, OverwriteRow,
     OverwriteTarget, OverwritesDraft, RemovalCause, RoleDraft, RolePatch, ViewKey, VoiceStatus,
 };
-use semaphore_core::platform::CoreEvent;
+use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
 
 const COMMUNITY: &str = "comm";
@@ -170,7 +170,8 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
     assert_eq!(state, LoadState::Ready);
     assert_eq!(got, every(true));
 
-    // The top holder: what the role holds; invites also need the instance's invite action.
+    // The top holder: what the role holds. It has CREATE_INVITE but not DELETE_INVITE, and no
+    // instance invite action: it may invite and delete its own invites only.
     let mut rig = member_with(|rig| {
         rig.backend
             .w3
@@ -183,7 +184,6 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
     assert_eq!(
         got,
         CommunityCaps {
-            create_invite: false,
             delete_invite: false,
             ..every(true)
         }
@@ -208,6 +208,7 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
             timeout: true,
             view_bans: true,
             assign_roles: true,
+            create_invite: true,
             ..every(false)
         }
     );
@@ -246,7 +247,27 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
 }
 
 #[tokio::test]
-async fn invites_need_the_instance_action_as_well() {
+async fn invites_follow_the_community_and_deleting_any_also_the_instance() {
+    // The server's rules since #685: the community's CREATE_INVITE alone makes invites; deleting
+    // someone else's needs the community's DELETE_INVITE or the instance's DELETE_INSTANCE_INVITE.
+    let no_instance = |rig: &Rig| {
+        rig.backend
+            .w3
+            .answer("instance_roles", json!({ "userId": ME, "roles": [] }));
+    };
+    let mut rig = member_with(no_instance).await;
+    script_me(&rig, &[role_json("inviter", 40, &["CREATE_INVITE"])]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(got.create_invite);
+    assert!(!got.delete_invite);
+
+    let mut rig = member_with(no_instance).await;
+    script_me(&rig, &[role_json("cleaner", 40, &["DELETE_INVITE"])]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(!got.create_invite);
+    assert!(got.delete_invite);
+
+    // The instance's invite actions don't make invites to a community without its own.
     let mut rig = member_with(|rig| {
         rig.backend.w3.answer(
             "instance_roles",
@@ -254,10 +275,146 @@ async fn invites_need_the_instance_action_as_well() {
         );
     })
     .await;
-    script_me(&rig, &[role_json("admin", 10, ADMIN)]);
+    script_me(&rig, &[role_json("member", 100, MEMBER)]);
     let (_, got) = caps(&mut rig).await;
-    assert!(got.create_invite);
+    assert!(!got.create_invite);
     assert!(got.delete_invite);
+}
+
+/// `deleteInvite` per row: mine, the instance's delete action, or DELETE_INVITE in every
+/// community the invite names; a named community whose roles aren't known counts as not held.
+#[tokio::test]
+async fn an_invite_is_deletable_only_where_the_server_would_let_it_go() {
+    use common::w5a::invite_json;
+    let rows = |rig: &mut Rig| {
+        rig.core
+            .community_invites(COMMUNITY.into())
+            .invites
+            .iter()
+            .map(|row| (row.code.clone(), row.deletable))
+            .collect::<Vec<_>>()
+    };
+    let theirs = |code: &str, communities: &[&str]| {
+        let mut invite = invite_json(code, COMMUNITY);
+        invite["createdById"] = json!("u-other");
+        invite["defaultCommunities"] = json!(
+            communities
+                .iter()
+                .map(|community| json!({ "id": format!("{code}-{community}"), "communityId": community }))
+                .collect::<Vec<_>>()
+        );
+        invite
+    };
+    let mut mine = invite_json("mine", COMMUNITY);
+    mine["defaultCommunities"] =
+        theirs("x", &[COMMUNITY, "elsewhere"])["defaultCommunities"].clone();
+    let listed = json!([
+        mine,
+        theirs("here", &[COMMUNITY]),
+        theirs("both", &[COMMUNITY, "elsewhere"])
+    ]);
+    let no_instance = |rig: &Rig| {
+        rig.backend
+            .w3
+            .answer("instance_roles", json!({ "userId": ME, "roles": [] }));
+    };
+
+    // DELETE_INVITE here only: this community's invite goes; one also naming a community whose
+    // roles are unknown doesn't; mine always does.
+    let mut rig = member_with(no_instance).await;
+    script_me(
+        &rig,
+        &[role_json(
+            "cleaner",
+            40,
+            &["CREATE_INVITE", "DELETE_INVITE"],
+        )],
+    );
+    rig.backend.w4.answer("community_invites", listed.clone());
+    caps(&mut rig).await;
+    rows(&mut rig);
+    rig.settle().await;
+    assert_eq!(
+        rows(&mut rig),
+        [
+            ("mine".into(), true),
+            ("here".into(), true),
+            ("both".into(), false)
+        ]
+    );
+
+    // CREATE_INVITE only: just mine.
+    let mut rig = member_with(no_instance).await;
+    script_me(&rig, &[role_json("inviter", 40, &["CREATE_INVITE"])]);
+    rig.backend.w4.answer("community_invites", listed.clone());
+    caps(&mut rig).await;
+    rows(&mut rig);
+    rig.settle().await;
+    assert_eq!(
+        rows(&mut rig),
+        [
+            ("mine".into(), true),
+            ("here".into(), false),
+            ("both".into(), false)
+        ]
+    );
+
+    // The instance's DELETE_INSTANCE_INVITE: all of them.
+    let mut rig = member_with(|rig| {
+        rig.backend.w3.answer(
+            "instance_roles",
+            json!({ "userId": ME, "roles": [role_json("cleaner", 40, &["DELETE_INSTANCE_INVITE"])] }),
+        );
+    })
+    .await;
+    script_me(&rig, &[role_json("inviter", 40, &["CREATE_INVITE"])]);
+    rig.backend.w4.answer("community_invites", listed);
+    caps(&mut rig).await;
+    rows(&mut rig);
+    rig.settle().await;
+    assert!(rows(&mut rig).iter().all(|(_, deletable)| *deletable));
+}
+
+/// Full instance authority (every Instance Admin action, not only the owner) invites to a
+/// community where the user holds no role (`firstCommunityNotInvitableTo`).
+#[tokio::test]
+async fn full_instance_authority_invites_without_a_community_role() {
+    let admin = &[
+        "READ_INSTANCE_SETTINGS",
+        "UPDATE_INSTANCE_SETTINGS",
+        "READ_INSTANCE_STATS",
+        "MANAGE_USER_STORAGE",
+        "READ_USER",
+        "UPDATE_USER",
+        "BAN_USER",
+        "DELETE_USER",
+        "READ_INSTANCE_INVITE",
+        "CREATE_INSTANCE_INVITE",
+        "DELETE_INSTANCE_INVITE",
+        "UPDATE_INSTANCE_INVITE",
+    ];
+    let mut rig = member_with(|rig| {
+        rig.backend.w3.answer(
+            "instance_roles",
+            json!({ "userId": ME, "roles": [role_json("Instance Admin", 1, admin)] }),
+        );
+    })
+    .await;
+    script_me(&rig, &[]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(got.create_invite && got.delete_invite);
+
+    // One action short of full authority: no.
+    let mut rig = member_with(|rig| {
+        rig.backend.w3.answer(
+            "instance_roles",
+            json!({ "userId": ME, "roles": [role_json("almost", 1, &admin[1..])] }),
+        );
+    })
+    .await;
+    script_me(&rig, &[]);
+    let (_, got) = caps(&mut rig).await;
+    assert!(!got.create_invite);
 }
 
 #[tokio::test]
@@ -316,7 +473,7 @@ async fn moderating_a_member_needs_a_strictly_higher_role() {
 }
 
 #[tokio::test]
-async fn a_member_only_has_nothing_to_offer_and_the_owner_meets_the_rank_rule() {
+async fn a_member_only_has_nothing_to_offer_and_the_owner_moderates_past_rank() {
     let mut rig = Rig::new().signed_in().await;
     script_me(&rig, &[role_json("member", 100, MEMBER)]);
     script_member(&rig, "pat", &[role_json("member", 100, MEMBER)]);
@@ -325,13 +482,13 @@ async fn a_member_only_has_nothing_to_offer_and_the_owner_meets_the_rank_rule() 
         Some(NotAllowed::Missing)
     );
 
-    // #679: the owner passes the guard, but the server applies the rank rule to them too.
+    // #722: the owner moderates past rank (`assertMayModerate`), with no role of their own.
     let mut rig = owner().await;
     script_me(&rig, &[]);
     script_member(&rig, "pat", &[role_json("member", 100, MEMBER)]);
     let pat = target(&mut rig, "pat").await;
-    assert_eq!(pat.not_allowed, Some(NotAllowed::Rank));
-    assert!(!pat.can_ban && !pat.can_kick && !pat.can_timeout);
+    assert_eq!(pat.not_allowed, None);
+    assert!(pat.can_ban && pat.can_kick && pat.can_timeout);
     // Roles they may change: the owner stands as the top holder there.
     assert!(pat.can_change_roles);
 }
@@ -683,6 +840,96 @@ async fn kicked_or_deleted_say_why_and_someone_elses_kick_only_refreshes() {
         json!({ "communityId": COMMUNITY }),
     ));
     assert_eq!(removed(&rig.settle().await)[0].2, RemovalCause::Deleted);
+}
+
+#[tokio::test]
+async fn leaving_drops_the_community_and_its_call_once_without_a_moderators_cause() {
+    let mut rig = in_call().await;
+    rig.events.take();
+    rig.core.leave_community(COMMUNITY.into()).await.unwrap();
+    let mut events = rig.settle().await;
+    assert_eq!(rig.backend.w4.count("leave_community"), 1);
+    // The server tells every session of this user, this one too: nothing more happens.
+    rig.core.ingest(event(
+        "memberLeftCommunity",
+        json!({ "communityId": COMMUNITY, "userId": ME }),
+    ));
+    events.extend(rig.settle().await);
+    assert_eq!(
+        removed(&events),
+        [(
+            COMMUNITY.to_owned(),
+            "Community".to_owned(),
+            RemovalCause::Left
+        )]
+    );
+    assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
+    assert_eq!(rig.core.voice().room, None);
+}
+
+#[tokio::test]
+async fn a_leave_the_server_answers_not_a_member_drops_the_community_as_left() {
+    // Left or removed while this client didn't hear it: the 404 is the same as leaving.
+    let mut rig = in_call().await;
+    rig.events.take();
+    rig.backend
+        .w4
+        .fail_next("leave_community", refusal(404, "Membership not found"));
+    rig.core.leave_community(COMMUNITY.into()).await.unwrap();
+    assert_eq!(
+        removed(&rig.settle().await),
+        [(
+            COMMUNITY.to_owned(),
+            "Community".to_owned(),
+            RemovalCause::Left
+        )]
+    );
+    assert_eq!(rig.core.voice().status, VoiceStatus::Disconnected);
+}
+
+#[tokio::test]
+async fn the_owner_is_refused_in_the_servers_words_and_keeps_the_call() {
+    let mut rig = in_call().await;
+    rig.events.take();
+    let words =
+        "The owner can't leave the community. Transfer ownership first, or delete the community.";
+    rig.backend
+        .w4
+        .fail_next("leave_community", refusal(403, words));
+    let error = rig
+        .core
+        .leave_community(COMMUNITY.into())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        CoreError::Refused {
+            code: "FORBIDDEN".into(),
+            message: words.into(),
+        }
+    );
+    assert!(removed(&rig.settle().await).is_empty());
+    assert!(rig.core.communities().iter().any(|c| c.id == COMMUNITY));
+    assert_eq!(rig.core.voice().status, VoiceStatus::Connected);
+}
+
+#[tokio::test]
+async fn leaving_in_another_session_drops_the_community_and_someone_elses_leave_does_not() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.core.communities();
+    rig.settle().await;
+    rig.core.ingest(event(
+        "memberLeftCommunity",
+        json!({ "communityId": COMMUNITY, "userId": "pat" }),
+    ));
+    assert!(removed(&rig.settle().await).is_empty());
+    assert!(rig.core.communities().iter().any(|c| c.id == COMMUNITY));
+
+    rig.core.ingest(event(
+        "memberLeftCommunity",
+        json!({ "communityId": COMMUNITY, "userId": ME }),
+    ));
+    assert_eq!(removed(&rig.settle().await)[0].2, RemovalCause::Left);
 }
 
 fn capabilities(timed_out_until: Option<&str>) -> Value {

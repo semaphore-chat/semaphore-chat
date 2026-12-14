@@ -215,6 +215,9 @@ fn notification(tag: &str, title: &str, body: &str) -> OsNotification {
         },
         parent_message_id: None,
         sound: None,
+        sender: None,
+        conversation_title: None,
+        is_group: false,
     }
 }
 

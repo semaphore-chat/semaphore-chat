@@ -59,6 +59,10 @@ pub type CallCardSlot = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
 /// Draws the update card in the frame's banner row, when there's an update to talk about.
 pub type UpdateBannerSlot = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
 
+/// Leaves the community with this id: the owner's call to core (`Core::leave_community`).
+/// `Err(message)` is the refusal to show in the question, the server's words for the owner.
+pub type LeaveCommunitySlot = Rc<dyn Fn(String, &mut Window, &mut App) -> Task<Result<(), String>>>;
+
 /// Draws the inbox's left island, outside a community: the DM list and friends. `None` leaves it
 /// with a placeholder.
 pub type RouteSidebarSlot =
@@ -128,6 +132,33 @@ pub const SIGN_OUT_TITLE: &str = "Sign out?";
 pub const SIGN_OUT_DESCRIPTION: &str =
     "You'll leave any call you're in, and you'll need to sign in again on this device.";
 pub const SIGN_OUT_LABEL: &str = "Sign out";
+
+/// Leaving a community: the menu item and the confirm button.
+pub const LEAVE_COMMUNITY: &str = "Leave community";
+/// What leaving loses.
+pub const LEAVE_DESCRIPTION: &str =
+    "You'll lose access to its channels and messages. To come back, you'll need a new invite.";
+/// Added when this user is in a call there: leaving ends it.
+pub const LEAVE_IN_CALL: &str = "You'll also leave the voice call.";
+
+/// The leave question's title: "Leave Couch Co-op?".
+pub fn leave_title(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        "Leave this community?".to_owned()
+    } else {
+        format!("Leave {name}?")
+    }
+}
+
+/// The leave question's text, with the call's line when `in_call`.
+pub fn leave_description(in_call: bool) -> String {
+    if in_call {
+        format!("{LEAVE_DESCRIPTION} {LEAVE_IN_CALL}")
+    } else {
+        LEAVE_DESCRIPTION.to_owned()
+    }
+}
 
 /// What the owner acts on. Core's commands are the owner's to call, so stories need no core.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +252,13 @@ pub struct Shell {
     /// What Sign out (the account menu's, the phone sheet's) runs: the confirmation's request,
     /// set each render.
     pub(crate) sign_out_request: Option<lounge::Act>,
+    /// What leaving runs (set by the owner); without it the menu offers no Leave community.
+    pub(crate) leave_community: Option<LeaveCommunitySlot>,
+    /// The leave question's request for the community on screen, set each render.
+    pub(crate) leave_request: Option<lounge::Act>,
+    /// Stories: open the leave question on the first frame (`Some(true)`: and confirm it, to
+    /// show a refusal). Taken once.
+    pub(crate) leave_story: Option<bool>,
     /// The room a row press last asked to join, and when: a second press (a double-click)
     /// before core reports the join is ignored. Cleared by core's next voice change.
     pub(crate) join_pending: Option<(String, std::time::Instant)>,
@@ -279,6 +317,9 @@ impl Shell {
             update_banner: None,
             account_menu_open: false,
             sign_out_request: None,
+            leave_community: None,
+            leave_request: None,
+            leave_story: None,
             join_pending: None,
             pinned_count: 0,
             side_panel: None,
@@ -309,6 +350,13 @@ impl Shell {
     /// The right content a route brings with it (a conversation's profile or members).
     pub fn with_route_aside(mut self, slot: RouteAsideSlot) -> Self {
         self.route_aside = Some(slot);
+        self
+    }
+
+    /// Leave community, in the community menu: asks first, then runs `slot`; a refusal stays in
+    /// the question. Core's `CommunityRemoved { Left }` takes the user home.
+    pub fn with_leave_community(mut self, slot: LeaveCommunitySlot) -> Self {
+        self.leave_community = Some(slot);
         self
     }
 

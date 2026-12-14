@@ -21,6 +21,8 @@ export function invalidateAllRoleQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUserInstanceRoles' }] });
   // Membership responses now include roles, so invalidate when roles change
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
+  // ...and so does one member's entry (their profile's "Roles").
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
 }
 
 export function invalidateMemberQueries(queryClient: QueryClient) {

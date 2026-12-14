@@ -24,6 +24,8 @@ pub fn layer(width: u32, height: u32, fps: u32, bps: u32) -> EncoderProbeLayer {
 /// What the SPS says about the slice headers that follow it.
 #[derive(Clone, Copy)]
 struct Sps {
+    /// The SPS's level_idc: 52 for level 5.2.
+    level_idc: u32,
     log2_max_frame_num: u32,
     /// `Some(log2_max_pic_order_cnt_lsb)` for pic_order_cnt_type 0.
     log2_max_poc_lsb: Option<u32>,
@@ -146,7 +148,7 @@ fn check_sps(at: &str, rbsp: &[u8], layer: &EncoderProbeLayer) -> Sps {
     let mut bits = Bits::new(rbsp);
     let profile_idc = bits.u(8);
     let constraints = bits.u(8);
-    let _level = bits.u(8);
+    let level_idc = bits.u(8);
     assert_eq!(profile_idc, 66, "{at}: profile_idc");
     assert_ne!(
         constraints & 0x40,
@@ -180,6 +182,7 @@ fn check_sps(at: &str, rbsp: &[u8], layer: &EncoderProbeLayer) -> Sps {
         "{at}: SPS size"
     );
     Sps {
+        level_idc,
         log2_max_frame_num,
         log2_max_poc_lsb,
     }
@@ -194,6 +197,17 @@ fn check_pps(at: &str, rbsp: &[u8]) {
         0,
         "{at}: entropy_coding_mode_flag (CABAC isn't Baseline)"
     );
+}
+
+/// The level_idc of the first SPS in an Annex B stream (52 for level 5.2).
+pub fn sps_level_idc(data: &[u8]) -> Option<u32> {
+    for nal in nal_units(data) {
+        if nal[0] & 0x1f == 7 {
+            let rbsp = unescape(&nal[1..]);
+            return rbsp.get(2).map(|&level_idc| u32::from(level_idc));
+        }
+    }
+    None
 }
 
 /// The NAL units of an Annex B stream, headers included.

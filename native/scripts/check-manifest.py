@@ -5,11 +5,12 @@
 
 The same rules the native updater applies (crates/semaphore-platform-desktop/src/update/manifest.rs
 and version.rs), so a manifest every client would reject is never published: a semantic version
-(no "v", no leading zeros), an https notes URL, at most one x86_64 artifact of each kind with an
-https URL, a 64-hex SHA-256 and a positive size, and always the three Linux kinds; and each file's
-hash, size and name must match, with the files and the manifest naming the same kinds.
+(no "v", no leading zeros), an https notes URL, at most one artifact of each kind and architecture
+with an https URL, a 64-hex SHA-256 and a positive size, and always the three Linux kinds; and
+each file's hash, size and name must match, with the files and the manifest naming the same kinds.
 
-Files are told apart by suffix: .AppImage, .deb, .rpm, .zip (windows-zip) and .exe (windows-nsis).
+Files are told apart by suffix: .AppImage, .deb, .rpm, .zip (windows-zip), .exe (windows-nsis) and
+.apk (apk, arm64).
 --base-url requires every artifact URL to be <url>/<file name>, --notes-url the notes link to be
 exactly <url>: the release workflow passes its tag's download and release-page URLs. Run by
 scripts/test-packages.sh (the Linux manifest), the release workflow and
@@ -29,9 +30,11 @@ SEMVER = re.compile(
     re.ASCII,
 )
 
-KINDS = ("appimage", "deb", "rpm", "windows-zip", "windows-nsis")
+KINDS = ("appimage", "deb", "rpm", "windows-zip", "windows-nsis", "apk")
 REQUIRED = ("appimage", "deb", "rpm")
-SUFFIXES = {"AppImage": "appimage", "deb": "deb", "rpm": "rpm", "zip": "windows-zip", "exe": "windows-nsis"}
+# The manifest's arch spelling for each kind: everything desktop is x86_64, the APK is arm64.
+ARCH = {"apk": "arm64"}
+SUFFIXES = {"AppImage": "appimage", "deb": "deb", "rpm": "rpm", "zip": "windows-zip", "exe": "windows-nsis", "apk": "apk"}
 
 arguments = sys.argv[1:]
 options = {}
@@ -74,8 +77,9 @@ for artifact in artifacts:
         fail(f"unknown kind {kind!r}")
     if kind in by_kind:
         fail(f"two {kind} artifacts")
-    if artifact.get("arch") != "x86_64":
-        fail(f"{kind} is for {artifact.get('arch')!r}")
+    expected_arch = ARCH.get(kind, "x86_64")
+    if artifact.get("arch") != expected_arch:
+        fail(f"{kind} is for {artifact.get('arch')!r}, not {expected_arch!r}")
     if not str(artifact.get("url", "")).startswith("https://"):
         fail(f"{kind} url {artifact.get('url')!r} is not https")
     digest = artifact.get("sha256", "")

@@ -25,11 +25,13 @@ pub trait ReplayBackend: Send + Sync {
     ) -> BackendResult<wire::SessionInfoResponseDto> {
         Err(unsupported("reading the replay buffer"))
     }
-    /// The last `duration_minutes` of the buffer (`GET replay/stream`), kept nowhere on the
-    /// server: the web's "Download only", as MP4.
+    /// The last `duration_minutes` of the buffer or a `start_seconds`/`end_seconds` range
+    /// (`GET replay/stream`), kept nowhere on the server: the web's "Download only", as MP4.
     async fn livekit_controller_stream_replay(
         &self,
-        _duration_minutes: semaphore_wire::enums::ReplayDurationMinutes,
+        _duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        _end_seconds: Option<std::num::NonZeroU64>,
+        _start_seconds: Option<u64>,
     ) -> BackendResult<ReplayDownload> {
         Err(unsupported("downloading a replay"))
     }

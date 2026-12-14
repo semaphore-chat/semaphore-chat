@@ -8,6 +8,7 @@ use crate::kit::{
     Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, Button, ButtonSize, Card, ControlSize, Icon,
     IconButton, IconButtonVariant, ListRow, Menu, MenuItem, RowSize, Skeleton,
 };
+use crate::shell::LEAVE_COMMUNITY;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -20,8 +21,9 @@ use std::rc::Rc;
 // The header
 
 /// The community's header: avatar, name and "N around", on a Card. While the members are not
-/// beside the list, "N around" is a text button that shows them. With Community settings allowed,
-/// a menu button at its end opens a menu of exactly that; without, the header is a plain heading.
+/// beside the list, "N around" is a text button that shows them. A menu button at its end opens
+/// the community menu: Community settings and Create channel when allowed, then Leave community
+/// for everyone (`on_leave`). With none of them, the header is a plain heading.
 #[derive(IntoElement)]
 pub struct CommunityHeader {
     /// None while the community loads.
@@ -37,6 +39,7 @@ pub struct CommunityHeader {
     on_menu_close: Option<Act>,
     on_settings: Option<Act>,
     on_create_channel: Option<Act>,
+    on_leave: Option<Act>,
 }
 
 impl CommunityHeader {
@@ -54,6 +57,7 @@ impl CommunityHeader {
             on_menu_close: None,
             on_settings: None,
             on_create_channel: None,
+            on_leave: None,
         }
     }
 
@@ -118,6 +122,13 @@ impl CommunityHeader {
         self.on_create_channel = Some(Rc::new(handler));
         self
     }
+
+    /// Any member may leave: the menu ends with "Leave community", which runs this (the owner
+    /// asks first, and the server refuses the community's owner).
+    pub fn on_leave(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_leave = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for CommunityHeader {
@@ -157,77 +168,92 @@ impl RenderOnce for CommunityHeader {
                 })
                 .unwrap_or_else(|| div().into_any_element()),
         };
-        let menu = (self.can_settings || self.can_create_channel).then(|| {
-            let toggle = self.on_menu.clone();
-            let button = IconButton::new(
-                "community-menu",
-                LoungeIcon::ChevronDown,
-                format!("{name}, community menu"),
-            )
-            .variant(IconButtonVariant::Soft)
-            .size(ControlSize::Sm)
-            .selected(self.menu_open)
-            .on_click(move |_, window, cx| {
-                if let Some(toggle) = &toggle {
-                    toggle(window, cx);
-                }
-            });
-            let open = self.menu_open.then(|| {
-                let settings = self.on_settings.clone();
-                let close = self.on_menu_close.clone();
-                let create = self.on_create_channel.clone();
-                let mut items = Vec::new();
-                if self.can_settings {
-                    items.push(
-                        MenuItem::new(
-                            "community-settings",
-                            "Community settings",
-                            move |window, cx| {
-                                if let Some(settings) = &settings {
-                                    settings(window, cx);
-                                }
-                            },
-                        )
-                        .icon(LoungeIcon::Settings),
-                    );
-                }
-                if self.can_create_channel {
-                    items.push(
-                        MenuItem::new("channels-create", "Create channel", move |window, cx| {
-                            if let Some(create) = &create {
-                                create(window, cx);
+        let menu =
+            (self.can_settings || self.can_create_channel || self.on_leave.is_some()).then(|| {
+                let toggle = self.on_menu.clone();
+                let button = IconButton::new(
+                    "community-menu",
+                    LoungeIcon::ChevronDown,
+                    format!("{name}, community menu"),
+                )
+                .variant(IconButtonVariant::Soft)
+                .size(ControlSize::Sm)
+                .selected(self.menu_open)
+                .on_click(move |_, window, cx| {
+                    if let Some(toggle) = &toggle {
+                        toggle(window, cx);
+                    }
+                });
+                let open = self.menu_open.then(|| {
+                    let settings = self.on_settings.clone();
+                    let close = self.on_menu_close.clone();
+                    let create = self.on_create_channel.clone();
+                    let leave = self.on_leave.clone();
+                    let mut items = Vec::new();
+                    if self.can_settings {
+                        items.push(
+                            MenuItem::new(
+                                "community-settings",
+                                "Community settings",
+                                move |window, cx| {
+                                    if let Some(settings) = &settings {
+                                        settings(window, cx);
+                                    }
+                                },
+                            )
+                            .icon(LoungeIcon::Settings),
+                        );
+                    }
+                    if self.can_create_channel {
+                        items.push(
+                            MenuItem::new(
+                                "channels-create",
+                                "Create channel",
+                                move |window, cx| {
+                                    if let Some(create) = &create {
+                                        create(window, cx);
+                                    }
+                                },
+                            )
+                            .icon(LoungeIcon::Plus),
+                        );
+                    }
+                    if let Some(leave) = leave {
+                        items.push(
+                            MenuItem::new("community-leave", LEAVE_COMMUNITY, move |window, cx| {
+                                leave(window, cx)
+                            })
+                            .icon(LoungeIcon::LogOut)
+                            .destructive(),
+                        );
+                    }
+                    let menu = Menu::new(format!("{name} menu"), items)
+                        .id("community-menu-list")
+                        .on_close(move |_, window, cx| {
+                            if let Some(close) = &close {
+                                close(window, cx);
                             }
-                        })
-                        .icon(LoungeIcon::Plus),
-                    );
-                }
-                let menu = Menu::new(format!("{name} menu"), items)
-                    .id("community-menu-list")
-                    .on_close(move |_, window, cx| {
-                        if let Some(close) = &close {
-                            close(window, cx);
-                        }
-                    });
-                div()
-                    .absolute()
-                    .top_full()
-                    .right_0()
-                    .mt(px(crate::kit::ANCHOR_GAP))
-                    .child(
-                        deferred(
-                            anchored()
-                                .anchor(Anchor::TopRight)
-                                .snap_to_window_with_margin(px(LAYOUT_GUTTER))
-                                // Its own width (the kit's minimum) under the chevron, as the
-                                // web's `placement="bottom-end"`; occluding, so a press on it
-                                // reaches nothing beneath.
-                                .child(div().occlude().child(menu)),
+                        });
+                    div()
+                        .absolute()
+                        .top_full()
+                        .right_0()
+                        .mt(px(crate::kit::ANCHOR_GAP))
+                        .child(
+                            deferred(
+                                anchored()
+                                    .anchor(Anchor::TopRight)
+                                    .snap_to_window_with_margin(px(LAYOUT_GUTTER))
+                                    // Its own width (the kit's minimum) under the chevron, as the
+                                    // web's `placement="bottom-end"`; occluding, so a press on it
+                                    // reaches nothing beneath.
+                                    .child(div().occlude().child(menu)),
+                            )
+                            .with_priority(1),
                         )
-                        .with_priority(1),
-                    )
+                });
+                div().relative().flex_none().child(button).children(open)
             });
-            div().relative().flex_none().child(button).children(open)
-        });
         Card::new("community-header").child(
             div()
                 .flex()

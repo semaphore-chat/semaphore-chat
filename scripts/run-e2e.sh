@@ -155,11 +155,36 @@ wait_http() {
   return 1
 }
 
+# shared/dist must exist before backend-test starts: the stack bind-mounts
+# ./shared over the image's copy (which has it) and the backend imports
+# @semaphore-chat/shared through dist/. A fresh worktree has no dist/, so
+# build it here, in the backend image with the same bind mount the stack uses
+# (scripts/test-stack.sh's BACKEND_PREP does the same for its containers).
+shared_dist_stale() {
+  [ ! -f "$PROJECT_ROOT/shared/dist/index.js" ] ||
+    [ -n "$(find "$PROJECT_ROOT/shared/src" -newer "$PROJECT_ROOT/shared/dist/index.js" -print 2>/dev/null | head -n 1)" ]
+}
+
+build_shared() {
+  if ! shared_dist_stale; then
+    echo -e "${GREEN}✓ shared/dist is current${NC}"
+    return 0
+  fi
+  echo -e "${YELLOW}🔨 Building shared/dist (missing or older than shared/src)...${NC}"
+  # `compose run` builds backend-test's image if needed and mounts ./shared
+  # and its node_modules volume exactly as the service does. The container
+  # runs as root; cleanup's hand_back returns the generated files to us.
+  "${COMPOSE[@]}" run --rm -T --no-deps --entrypoint sh backend-test \
+    -c 'cd /app/shared && pnpm run build'
+  echo -e "${GREEN}✓ shared/dist built${NC}"
+}
+
 # Step 1: Start E2E containers
 echo -e "${BLUE}📦 Starting E2E Docker containers...${NC}"
 cd "$PROJECT_ROOT"
 "$SCRIPT_DIR/test-net.sh"
 "${COMPOSE[@]}" down -v --remove-orphans 2>/dev/null || true
+build_shared
 "${COMPOSE[@]}" up -d postgres-test redis-test
 
 # Wait for PostgreSQL to be ready

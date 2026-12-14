@@ -11,7 +11,7 @@ import {
   MembershipResponseDto,
   PaginatedMembershipsResponseDto,
 } from './dto/membership-response.dto';
-import { InstanceRole, ModerationAction, RbacActions } from '@prisma/client';
+import { InstanceRole, ModerationAction } from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { CommunityService } from '@/community/community.service';
@@ -22,6 +22,7 @@ import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
+import { RoleDto } from '@/roles/dto/user-roles-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { InviteService } from '@/invite/invite.service';
 import {
@@ -31,6 +32,7 @@ import {
 } from '@/invite/dto/accept-invite-response.dto';
 import { RoomName } from '@/common/utils/room-name.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { removeCommunityMemberData } from './member-removal.util';
 
 @Injectable()
 export class MembershipService {
@@ -314,40 +316,10 @@ export class MembershipService {
         ? memberships[memberships.length - 1].id
         : undefined;
 
-    // Batch fetch user roles scoped to returned members (not entire community)
-    const memberUserIds = memberships.map((m) => m.userId);
-    const userRoles =
-      memberUserIds.length > 0
-        ? await this.databaseService.userRoles.findMany({
-            where: { communityId, userId: { in: memberUserIds } },
-            include: { role: true },
-          })
-        : [];
-
-    // Group roles by userId
-    const rolesByUserId = new Map<
-      string,
-      Array<{
-        id: string;
-        name: string;
-        actions: RbacActions[];
-        createdAt: Date;
-        isDefault: boolean;
-        position: number;
-      }>
-    >();
-    for (const ur of userRoles) {
-      const existing = rolesByUserId.get(ur.userId) || [];
-      existing.push({
-        id: ur.role.id,
-        name: ur.role.name,
-        actions: ur.role.actions,
-        createdAt: ur.role.createdAt,
-        isDefault: ur.role.isDefault,
-        position: ur.role.position,
-      });
-      rolesByUserId.set(ur.userId, existing);
-    }
+    const rolesByUserId = await this.rolesByUser(
+      communityId,
+      memberships.map((m) => m.userId),
+    );
 
     return {
       members: memberships.map(
@@ -398,7 +370,37 @@ export class MembershipService {
       throw new NotFoundException('Membership not found');
     }
 
-    return new MembershipResponseDto(membership);
+    const roles = await this.rolesByUser(communityId, [userId]);
+    return new MembershipResponseDto(membership, roles.get(userId) ?? []);
+  }
+
+  /**
+   * The community roles each of these users holds, for their member entries (the profile's
+   * "Roles"). Scoped to the given users, not the whole community.
+   */
+  private async rolesByUser(
+    communityId: string,
+    userIds: string[],
+  ): Promise<Map<string, RoleDto[]>> {
+    const rolesByUserId = new Map<string, RoleDto[]>();
+    if (userIds.length === 0) return rolesByUserId;
+    const userRoles = await this.databaseService.userRoles.findMany({
+      where: { communityId, userId: { in: userIds } },
+      include: { role: true },
+    });
+    for (const ur of userRoles) {
+      const existing = rolesByUserId.get(ur.userId) || [];
+      existing.push({
+        id: ur.role.id,
+        name: ur.role.name,
+        actions: ur.role.actions,
+        createdAt: ur.role.createdAt,
+        isDefault: ur.role.isDefault,
+        position: ur.role.position,
+      });
+      rolesByUserId.set(ur.userId, existing);
+    }
+    return rolesByUserId;
   }
 
   /**
@@ -427,46 +429,12 @@ export class MembershipService {
             tx,
             userId,
             communityId,
+            undefined,
+            "The owner can't leave the community. Transfer ownership first, or delete the community.",
           );
         }
 
-        // Remove user from all channels in the community
-        await tx.channelMembership.deleteMany({
-          where: {
-            userId,
-            channel: {
-              communityId,
-            },
-          },
-        });
-
-        // Thread subscriptions must not outlive access
-        await tx.threadSubscriber.deleteMany({
-          where: { userId, parentMessage: { channel: { communityId } } },
-        });
-
-        // Alias groups list the community's members
-        await tx.aliasGroupMember.deleteMany({
-          where: { userId, aliasGroup: { communityId } },
-        });
-
-        // Remove user roles in the community
-        await tx.userRoles.deleteMany({
-          where: {
-            userId,
-            communityId,
-          },
-        });
-
-        // Remove the membership
-        await tx.membership.delete({
-          where: {
-            userId_communityId: {
-              userId,
-              communityId,
-            },
-          },
-        });
+        await removeCommunityMemberData(tx, userId, communityId);
       });
 
       // Role assignments were removed via the raw tx.userRoles.deleteMany
@@ -476,7 +444,7 @@ export class MembershipService {
 
       // Domain event, as for a kick: the RoomSubscriptionHandler removes the
       // user's sockets and disconnects them from the community's voice channels
-      this.eventEmitter.emit(RoomEvents.MODERATION_USER_KICKED, {
+      await this.eventEmitter.emitAsync(RoomEvents.MODERATION_USER_KICKED, {
         userId,
         communityId,
       });
@@ -497,6 +465,32 @@ export class MembershipService {
   }
 
   /**
+   * Leaving: the same removal (and the same clean-up) as a kick, announced
+   * like one. The owner can't leave until they hand the top role to someone
+   * else; a non-member gets 404.
+   */
+  async leave(userId: string, communityId: string): Promise<void> {
+    await this.remove(userId, communityId);
+
+    // The leaver's own sessions get a distinct event: USER_KICKED naming
+    // yourself reads as a moderator removal on the native clients. Their
+    // sockets already left the community room (the awaited removal event), so
+    // the USER_KICKED below reaches only the other members, who refetch the
+    // member list.
+    const payload = { communityId, userId };
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.MEMBER_LEFT_COMMUNITY,
+      payload,
+    );
+    this.websocketService.sendToRoom(
+      RoomName.community(communityId),
+      ServerEvents.USER_KICKED,
+      payload,
+    );
+  }
+
+  /**
    * Removal of someone else (DELETE_MEMBER): kick's rank rule, kick's log entry
    * and kick's events. Removing yourself is leaving. The instance owner
    * bypasses rank, as for every RBAC check.
@@ -507,7 +501,7 @@ export class MembershipService {
     communityId: string,
   ): Promise<void> {
     if (actor.id === userId) {
-      return this.remove(userId, communityId);
+      return this.leave(userId, communityId);
     }
     if (
       actor.role !== InstanceRole.OWNER &&

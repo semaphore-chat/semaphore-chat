@@ -127,6 +127,8 @@ pub struct EngineOptions {
     pub join_retries: u32,
     /// Enable single peer connection mode
     pub single_peer_connection: bool,
+    /// Semaphore patch: `RoomOptions::publisher_max_bitrate_bps`.
+    pub publisher_max_bitrate_bps: Option<u64>,
 }
 
 #[derive(Debug)]

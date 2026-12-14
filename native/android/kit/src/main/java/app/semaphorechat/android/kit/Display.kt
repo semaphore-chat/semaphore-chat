@@ -195,7 +195,7 @@ fun Skeleton(shape: SkeletonShape, modifier: Modifier = Modifier) {
 }
 
 /** One face in an [AvatarStack]. */
-data class StackPerson(val id: String, val name: String, val speaking: Boolean = false)
+data class StackPerson(val id: String, val name: String, val speaking: Boolean = false, val picture: String? = null)
 
 /** Up to three talking by name; more are "A, B and 4 more" (the web's `talkingLine`). */
 fun talkingLine(names: List<String>): String = when {
@@ -262,6 +262,7 @@ fun AvatarStack(
                         size = size,
                         presence = if (person.speaking) Presence.Speaking else null,
                         decorative = true,
+                        picture = person.picture,
                     )
                 }
             }

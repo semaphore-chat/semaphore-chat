@@ -85,7 +85,7 @@ impl Render for RemovedNotice {
                 .map(str::trim)
                 .filter(|reason| !reason.is_empty())
                 .map(|reason| reason_preview(reason, 512)),
-            RemovalCause::Deleted => None,
+            RemovalCause::Deleted | RemovalCause::Left => None,
         };
         let ok = cx.listener(|notice, _, _, cx| notice.acknowledge(cx));
         let close = cx.entity().downgrade();

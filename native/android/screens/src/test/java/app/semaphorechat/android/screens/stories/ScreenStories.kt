@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.screens.VoiceRoomCard
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunityHomeModel
@@ -18,11 +19,18 @@ import app.semaphorechat.android.screens.ConnectScreen
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.CommunityLeaveActions
+import app.semaphorechat.android.screens.CommunityLeaveModel
+import app.semaphorechat.android.screens.CommunityMenuActions
+import app.semaphorechat.android.screens.CommunityMenuModel
+import app.semaphorechat.android.screens.CommunityRights
+import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInScreen
 import app.semaphorechat.android.screens.SignInState
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
+import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.TextChannelItem
@@ -68,19 +76,51 @@ private val LUMEN_CHANNELS = CommunityChannels(
 
 private val LUMEN = COMMUNITIES[1]
 
-@Composable
-private fun Connect(state: ConnectState) = ConnectScreen(state, ignore, none, none, ignore)
+/** The communities with icons (one still loading, one that fails: initials), and voice people with pictures. */
+private val PICTURED_COMMUNITIES = listOf(
+    COMMUNITIES[0].copy(iconFileId = "avatar-warm-couch"),
+    COMMUNITIES[1].copy(iconFileId = "avatar-lumen"),
+    COMMUNITIES[2].copy(iconFileId = "slow-trail"),
+    COMMUNITIES[3].copy(iconFileId = "broken-synth"),
+)
+
+private val PICTURED_CHANNELS = LUMEN_CHANNELS.copy(
+    voice = LUMEN_CHANNELS.voice.map { room ->
+        room.copy(people = room.people.map { if (it.id == "u-priya" || it.id == "u-noor") it.copy(avatarFileId = "avatar-warm-${it.id}") else it })
+    },
+)
 
 @Composable
-private fun SignIn(state: SignInState) = SignInScreen(state, ignore, ignore, none, none, ignore)
+private fun Connect(state: ConnectState) =
+    ConnectScreen(state, onSchemeChange = {}, onUrlChange = ignore, onConnect = none, onContinue = none, onOpenWeb = ignore)
+
+@Composable
+private fun SignIn(state: SignInState) = SignInScreen(state, ignore, ignore, none, none, none, none)
 
 @Composable
 private fun Lounge(
     communities: Load<List<CommunitySummary>> = Load.Ready(COMMUNITIES),
-    home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS)),
+    home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS), online = 12),
     allOpen: Boolean = false,
     query: String = "",
-) = LoungeScreen(communities, home, allOpen, query, ignore, ignore, none, none, ignore, none, none)
+    canCreate: Boolean = true,
+    leave: CommunityLeaveModel = CommunityLeaveModel(),
+    menuOpen: Boolean = false,
+    menu: CommunityMenuModel = CommunityMenuModel(),
+) = LoungeScreen(
+    communities, home, allOpen, query, ignore, ignore, none, none, ignore, none,
+    onOpenMembers = none,
+    onAddCommunity = {},
+    canCreateCommunity = canCreate,
+    leave = leave,
+    leaveActions = CommunityLeaveActions(none, none, none),
+    menuOpenAtStart = menuOpen,
+    menu = menu,
+    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none),
+)
+
+/** The server's refusal when the owner leaves (`MembershipService.remove`). */
+private const val OWNER_CANT_LEAVE = "The owner can't leave the community. Transfer ownership first, or delete the community."
 
 private const val LONG = "The Extremely Long Community Name That Never Ends, Really"
 
@@ -88,7 +128,9 @@ private const val LONG = "The Extremely Long Community Name That Never Ends, Rea
 val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect") { Connect(ConnectState()) },
     Story("screen-connect-probing") { Connect(ConnectState(url = "chat.lumen.studio", probing = true)) },
-    Story("screen-connect-invalid") { Connect(ConnectState(url = "not a url", failure = ConnectFailure.Invalid)) },
+    Story("screen-connect-invalid") {
+        Connect(ConnectState(url = "example.com/chat", urlError = "Enter only the server address, like chat.example.com"))
+    },
     Story("screen-connect-unreachable") {
         Connect(ConnectState(url = "chat.lumen.stduio", failure = ConnectFailure.Unreachable))
     },
@@ -102,8 +144,11 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect-failed") {
         Connect(ConnectState(url = "chat.lumen.studio", failure = ConnectFailure.Failed("Service Unavailable (503)")))
     },
+    Story("screen-connect-http") {
+        Connect(ConnectState(scheme = ServerScheme.Http, url = "192.168.1.20:3000"))
+    },
     Story("screen-connect-insecure") {
-        Connect(ConnectState(url = "http://192.168.1.20:3000", insecure = PLAIN_SERVER))
+        Connect(ConnectState(scheme = ServerScheme.Http, url = "192.168.1.20:3000", insecure = PLAIN_SERVER))
     },
     Story("screen-connect-session-ended") {
         Connect(ConnectState(url = "https://chat.lumen.studio", notice = "Your session ended. Sign in again."))
@@ -146,9 +191,19 @@ val SCREEN_STORIES: List<Story> = listOf(
     },
     Story("screen-start-failed") { StartScreen(StartState.StartFailed("the secret store could not be read"), none, none) },
     Story("screen-lounge") { Lounge() },
+    Story("screen-lounge-pictures") {
+        WithImages { Lounge(communities = Load.Ready(PICTURED_COMMUNITIES), home = CommunityHomeModel(PICTURED_COMMUNITIES[1], Load.Ready(PICTURED_CHANNELS))) }
+    },
+    Story("screen-lounge-sheet-pictures") {
+        WithImages { Lounge(communities = Load.Ready(PICTURED_COMMUNITIES), home = CommunityHomeModel(PICTURED_COMMUNITIES[1], Load.Ready(PICTURED_CHANNELS)), allOpen = true) }
+    },
     Story("screen-lounge-loading") { Lounge(communities = Load.Loading, home = null) },
     Story("screen-lounge-error") { Lounge(communities = Load.Failed("Service Unavailable (503)"), home = null) },
+    Story("screen-lounge-sheet-error") { Lounge(communities = Load.Failed("Service Unavailable (503)"), home = null, allOpen = true) },
     Story("screen-lounge-no-communities") { Lounge(communities = Load.Ready(emptyList()), home = null) },
+    Story("screen-lounge-no-communities-join-only") {
+        Lounge(communities = Load.Ready(emptyList()), home = null, canCreate = false)
+    },
     Story("screen-lounge-channels-loading") { Lounge(home = CommunityHomeModel(LUMEN, Load.Loading)) },
     Story("screen-lounge-channels-error") {
         Lounge(home = CommunityHomeModel(LUMEN, Load.Failed("Internal Server Error (500)")))
@@ -203,6 +258,20 @@ val SCREEN_STORIES: List<Story> = listOf(
         }
     },
     Story("screen-lounge-sheet") { Lounge(allOpen = true) },
+    // The community menu and Leave community's question.
+    Story("screen-lounge-community-menu") { Lounge(menuOpen = true) },
+    // #1186: an inviter (Invite people and Community settings > Invites), and the rights still loading.
+    Story("screen-lounge-community-menu-inviter") { Lounge(menuOpen = true, menu = CommunityMenuModel.of(CommunityRights(createInvite = true))) },
+    Story("screen-lounge-community-menu-loading") { Lounge(menuOpen = true, menu = CommunityMenuModel.of(null)) },
+    // #1187: CREATE_CHANNEL adds the menu's Create channel and a "+" on "Channels".
+    Story("screen-lounge-channel-creator") { Lounge(menu = CommunityMenuModel.of(CommunityRights(createChannel = true))) },
+    Story("screen-lounge-community-menu-admin") {
+        Lounge(menuOpen = true, menu = CommunityMenuModel.of(CommunityRights(createInvite = true, createChannel = true, updateChannel = true)))
+    },
+    Story("screen-lounge-leave") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming)) },
+    Story("screen-lounge-leave-in-call") { Lounge(leave = CommunityLeaveModel(LeavePhase.Confirming, inCall = true)) },
+    Story("screen-lounge-leave-working") { Lounge(leave = CommunityLeaveModel(LeavePhase.Working)) },
+    Story("screen-lounge-leave-owner-refused") { Lounge(leave = CommunityLeaveModel(LeavePhase.Failed(OWNER_CANT_LEAVE))) },
     Story("screen-lounge-sheet-filtered") { Lounge(allOpen = true, query = "tr") },
     Story("screen-lounge-sheet-no-match") { Lounge(allOpen = true, query = "zzz") },
     Story("screen-lounge-sheet-no-communities") {

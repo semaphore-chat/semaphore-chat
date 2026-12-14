@@ -7,9 +7,22 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.screens.selfQuality
+import app.semaphorechat.android.screens.CallDetailsSheet
+import app.semaphorechat.android.screens.CallDetailsText
+import app.semaphorechat.android.screens.CallMenuSheet
+import app.semaphorechat.android.screens.CallSoundboardSheet
+import app.semaphorechat.android.screens.JoinFailureAlert
+import app.semaphorechat.android.screens.FriendsSummary
+import app.semaphorechat.android.screens.ParticipantActions
+import app.semaphorechat.android.screens.pushToTalkButtonEnabled
+import app.semaphorechat.android.screens.PrivacyModel
+import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -32,9 +45,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
+import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.screens.ComposerCaps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.setContent
@@ -59,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.KitRoot
@@ -86,14 +103,33 @@ import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.InboxActions
 import app.semaphorechat.android.screens.InboxScreen
+import app.semaphorechat.android.screens.CommunityAddActions
+import app.semaphorechat.android.screens.CommunityAddSheet
 import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.CommunityLeaveActions
+import app.semaphorechat.android.screens.CommunityLeaveModel
+import app.semaphorechat.android.screens.CommunityMenuActions
+import app.semaphorechat.android.screens.CommunityMenuModel
+import app.semaphorechat.android.screens.CreateOrigin
+import app.semaphorechat.android.screens.onlineCount
 import app.semaphorechat.android.screens.ConnectScreen
+import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.open
 import app.semaphorechat.android.screens.MicSettingsSheet
 import app.semaphorechat.android.screens.LoungeScreen
+import app.semaphorechat.android.screens.FullscreenWindow
+import app.semaphorechat.android.screens.NoFullscreenWindow
 import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignInScreen
+import app.semaphorechat.android.screens.RegisterScreen
+import app.semaphorechat.android.screens.ForgotPasswordScreen
+import app.semaphorechat.android.screens.ResetPasswordScreen
+import app.semaphorechat.android.screens.UpdateBanner
+import app.semaphorechat.android.screens.UpdateInfo
+import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.VoiceCallScreen
@@ -103,8 +139,14 @@ import app.semaphorechat.android.screens.micOff
 import androidx.lifecycle.Lifecycle
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
+import uniffi.semaphore.Conversation
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.SessionState
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
+import app.semaphorechat.android.kit.chat.MediaItem
+import app.semaphorechat.android.kit.chat.LocalViewerPictures
+import androidx.compose.foundation.layout.fillMaxSize
 
 /**
  * The app's one activity. The screens come from the `screens` module, fed by [AppModel] over the
@@ -136,11 +178,24 @@ class MainActivity : ComponentActivity() {
         // was doing since: its extras are the tap of that launch, not a new one.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         TapExtras.tapOf(intent.extras)?.let(SemaphoreHost::openTapped)
+        // A `semaphore://` link (the manifest's filter): its screen, or an invite's join sheet.
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(SemaphoreHost::openAppLink)
+        // Another app's share, from ShareActivity (#1178): checked again, then copied in at once
+        // (this activity holds the read grant), signed in or not. The picker waits for the sign-in.
+        readForwardedShare(intent, packageName, ::providerOwner)?.let { request ->
+            val limit = SemaphoreHost.current()?.let { attachmentReadLimit(it.host.core()) } ?: ANDROID_MAX_ATTACHMENT_BYTES
+            ShareStore.get(this).receive(request, limit)
+        }
     }
+
+    private fun providerOwner(authority: String): String? =
+        runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
 
     override fun onStart() {
         super.onStart()
         SemaphoreHost.foregrounded()
+        // Back from Android's "install unknown apps" page: carry on with the update that waited.
+        runCatching { UpdateHost.get(this).onPermissionResult(this) }
         // Several distributors installed and none chosen: the OS picker (or the current default)
         // chooses one. One distributor is saved by PushRegistrar itself, and none means the socket.
         if (runCatching { UnifiedPush.getDistributors(this) }.getOrDefault(emptyList()).size > 1) {
@@ -170,6 +225,24 @@ class MainActivity : ComponentActivity() {
 /** No Privacy gate (a session without one): pictures from other sites stay off. */
 private val NO_REMOTE: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+/**
+ * The loader the chat screens get ([LocalRemotePictures]): [pictures] only while [allowed] (the
+ * Privacy setting) says so, else null, and null with no gate at all. Link cards, GIFs in messages and
+ * the GIF picker's previews all draw through it, so nothing from another site is asked for while off.
+ */
+@Composable
+internal fun gatedRemotePictures(pictures: RemotePictures?, allowed: kotlinx.coroutines.flow.StateFlow<Boolean>?): RemotePictures? {
+    val on by remotePicturesSwitch(allowed).collectOnMain()
+    return picturesWhen(pictures, on)
+}
+
+/** The Privacy switch [gatedRemotePictures] follows: off with no gate. */
+internal fun remotePicturesSwitch(allowed: kotlinx.coroutines.flow.StateFlow<Boolean>?): kotlinx.coroutines.flow.StateFlow<Boolean> = allowed ?: NO_REMOTE
+
+/** [pictures] while [allowed], else none. */
+internal fun picturesWhen(pictures: RemotePictures?, allowed: Boolean): RemotePictures? = pictures.takeIf { allowed }
+private val NO_PRIVACY: kotlinx.coroutines.flow.StateFlow<PrivacyModel> = kotlinx.coroutines.flow.MutableStateFlow(PrivacyModel())
+
 internal val DEFAULT_APPEARANCE = Appearance(
     mode = uniffi.semaphore.ThemeMode.DARK,
     accent = uniffi.semaphore.AccentColor.PURPLE,
@@ -182,6 +255,20 @@ internal val DEFAULT_APPEARANCE = Appearance(
     remoteContentSetting = true,
 )
 
+/** [text] to the clipboard; [copied] says so where Android doesn't (13 and later show their own). */
+internal fun copyToClipboard(context: Context, label: String, text: String, copied: String, sensitive: Boolean = false) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    val clip = ClipData.newPlainText(label, text)
+    // A secret (a webhook's URL): Android 13+ hides it from the clipboard preview and keyboards' suggestions.
+    if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    clipboard?.setPrimaryClip(clip)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+    }
+}
+
 /** Opens a server page in the browser: setup, registration and password reset live there. */
 private fun openWeb(context: Context, url: String) {
     try {
@@ -191,18 +278,57 @@ private fun openWeb(context: Context, url: String) {
     }
 }
 
+/**
+ * A message's web link (checked already: `LinkOpener`), in a Custom Tab of the user's browser over
+ * the app. A browser without them opens it as a plain `VIEW` does.
+ */
+private fun openInTab(context: Context, url: String) {
+    try {
+        val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+        // From the activity the tab opens over the app, in its task; only another context needs a new one.
+        if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        tab.launchUrl(context, Uri.parse(url))
+    } catch (_: ActivityNotFoundException) {
+        // No browser on the device: nothing to open it in.
+    }
+}
+
+/**
+ * Sign in with browser's page in a Custom Tab, pinned to the browser that serves Custom Tabs (the
+ * default one when it does), so the server's sign-in page and its `intent:` hand-back run in that
+ * browser and not in whatever else claims the URL. With no Custom Tabs browser, a plain `VIEW`.
+ * Whether it opened: any failure to start it (no browser at all, a refused start) is false.
+ */
+private fun openSignInTab(context: Context, url: String): Boolean = try {
+    val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+    androidx.browser.customtabs.CustomTabsClient.getPackageName(context, null)?.let(tab.intent::setPackage)
+    if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    tab.launchUrl(context, Uri.parse(url))
+    true
+} catch (_: Exception) {
+    false
+}
+
 @Composable
 private fun AppRoot() {
     val context = LocalContext.current
     var session by remember { mutableStateOf(SemaphoreHost.current()) }
     var startError by remember { mutableStateOf<String?>(null) }
+    // A start that failed can be tried again; there is no navigator before the core, so "Use
+    // another server" starts it again and then goes to Connect ([pickServer]).
+    var startAttempt by remember { mutableStateOf(0) }
+    var pickServer by remember { mutableStateOf(false) }
     // The start returns from a worker: carry on on the main thread (see UiDispatcher).
-    LaunchedEffect(Unit) {
+    LaunchedEffect(startAttempt) {
         if (session == null) {
+            startError = null
             withContext(UiDispatcher) {
                 runCatching { SemaphoreHost.get(context) }
                     .onSuccess { session = it }
-                    .onFailure { startError = it.message ?: it.javaClass.name }
+                    .onFailure {
+                        pickServer = false
+                        startError = it.message ?: it.javaClass.name
+                    }
             }
         }
     }
@@ -212,17 +338,32 @@ private fun AppRoot() {
             KitRoot {
                 StartScreen(
                     startError?.let { StartState.StartFailed(it) } ?: StartState.Starting,
-                    onRetry = {},
-                    onOtherServer = {},
+                    onRetry = { startAttempt++ },
+                    onOtherServer = {
+                        pickServer = true
+                        startAttempt++
+                    },
                 )
             }
         }
         return
     }
     val model = loaded.model
+    // "Use another server" asked while the core was down: the picker, once it is up.
+    LaunchedEffect(loaded) {
+        if (pickServer) {
+            pickServer = false
+            model.useAnotherServer()
+        }
+    }
     val appearance by model.store.appearance.collectOnMain()
     CoreTheme(appearance) {
-        KitRoot { Screens(model, LinkOpener(launch = { openWeb(context, it) })) { openWeb(context, it) } }
+        // Avatars and community icons everywhere in the app, from the session's own loader.
+        KitRoot {
+            CompositionLocalProvider(LocalAvatarImages provides loaded.avatars) {
+                Screens(model, LinkOpener(launch = { openInTab(context, it) }, inApp = model::openAppLink)) { openWeb(context, it) }
+            }
+        }
     }
 }
 
@@ -234,12 +375,34 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val ended by voice.ended.collectOnMain()
     val prejoin by voice.prejoin.collectOnMain()
     val joinError by voice.joinError.collectOnMain()
+    val details by voice.details.collectOnMain()
     val downgraded by voice.micDowngraded.collectOnMain()
     val inboxCounts by model.store.inbox.counts.collectOnMain()
     val ring by model.ringing.collectOnMain()
     val callRoom by voice.room.collectOnMain()
     val answer by model.answerRequest.collectOnMain()
     val context = LocalContext.current
+    val ui = rememberCoroutineScope()
+    // The window a share goes fullscreen in (landscape, no bars, screen on): the activity's.
+    val fullscreenWindow: FullscreenWindow = remember(context) {
+        (context.findActivity() as? ComponentActivity)?.let(::ActivityFullscreenWindow) ?: NoFullscreenWindow
+    }
+    // The update check and install, process-wide: a rotation during a download keeps it.
+    val updates = remember(context) { UpdateHost.get(context) }
+    val updateState by updates.state.collectOnMain()
+    val activity = context.findActivity()
+    // At launch, then while the process is alive: the controller itself refuses more than one
+    // check in six hours. A debug build opts in at build time (see UpdateController).
+    LaunchedEffect(updates) {
+        while (isActive) {
+            updates.maybeCheck()
+            delay(30 * 60 * 1000L)
+        }
+    }
+    val updateRetry: () -> Unit = {
+        val waiting = (updates.state.value as? UpdateState.Failed)?.update
+        if (waiting != null) activity?.let { updates.beginInstall(it, waiting) } else updates.checkNow()
+    }
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
     BackHandler(enabled = stack.size > 1) { model.back() }
@@ -248,6 +411,21 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     LaunchedEffect(model) {
         withContext(UiDispatcher) {
             model.store.notices.collect { if (it is CoreNotice.CommunityRemoved) notice = it.message }
+        }
+    }
+    // A Create or Join that failed after its sheet closed: said here, not on another form.
+    LaunchedEffect(model) {
+        withContext(UiDispatcher) { model.store.communityAdd.notices.collect { notice = it } }
+    }
+    // A link to a place this account can't see (#1177): said once, here.
+    LaunchedEffect(model) {
+        withContext(UiDispatcher) {
+            model.linkNotice.collect { text ->
+                if (text != null) {
+                    notice = text
+                    model.linkNoticeShown()
+                }
+            }
         }
     }
     SignedInNotifications(model)
@@ -337,11 +515,62 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         }
     }
     var audioOpen by remember { mutableStateOf(false) }
+    var callMenuOpen by remember { mutableStateOf(false) }
+    var soundboardOpen by remember { mutableStateOf(false) }
+    // The call ended while its options were open: the next call starts with them closed.
+    LaunchedEffect(call == null) {
+        if (call == null) {
+            callMenuOpen = false
+            soundboardOpen = false
+        }
+    }
+    // The soundboard of a channel call's community (#1182): its button shows with the right to see it.
+    val soundboardCommunity = (callRoom as? VoiceRoomRef)?.communityId
+    val soundboard = soundboardCommunity?.let { remember(it) { model.store.callSoundboard(it) } }
+    val soundboardState by (soundboard?.model ?: remember { MutableStateFlow(CallSoundboardState()) }).collectOnMain()
+    val soundboardShown = soundboardOpen && call != null && soundboard != null && soundboardState.available
+    LaunchedEffect(soundboard, soundboardShown) {
+        if (soundboardShown) soundboard?.open() else soundboard?.close()
+    }
+    val onSoundboard: (() -> Unit)? = if (soundboard != null && soundboardState.available) {
+        { soundboardOpen = true }
+    } else {
+        null
+    }
     // The inbox's New message picker and a conversation's sheets: they belong to the screen they
     // opened on, so another one starts them closed.
     val sheetRoute = stack.last()
     var composing by rememberSaveable(sheetRoute) { mutableStateOf(false) }
     var dmSheet by rememberSaveable(sheetRoute) { mutableStateOf(DmSheet.None) }
+    var membersOpen by rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    var channelMenuFor by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    var pinsFor by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    // A person's profile (their user id), over the screen or over the members or details sheet it
+    // was opened from, which shows again when it closes.
+    var profileUser by rememberSaveable(sheetRoute) { mutableStateOf<String?>(null) }
+    // Friends' Add friend search, over the Friends screen.
+    var addingFriend by rememberSaveable(sheetRoute) { mutableStateOf(false) }
+    val openProfile: (String) -> Unit = { profileUser = it }
+    // Someone's options in a call (a tap of their tile, or a long press of any of theirs).
+    val participantActions =
+        ParticipantActions(
+            open = voice::openParticipant,
+            close = voice::closeParticipant,
+            setVolume = voice::setVolume,
+            saveVolume = voice::saveVolume,
+            setStreamVolume = voice::setStreamVolume,
+            saveStreamVolume = voice::saveStreamVolume,
+            setMutedForMe = voice::setMutedForMe,
+            viewProfile = { id ->
+                voice.closeParticipant()
+                profileUser = id
+            },
+            serverMute = voice::serverMute,
+            askRemove = voice::askRemove,
+            cancelRemove = voice::cancelRemove,
+            confirmRemove = voice::confirmRemove,
+            watch = voice::setWatching,
+        )
 
     Box {
         val route = stack.last()
@@ -354,6 +583,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 val state by model.connect.collectOnMain()
                 ConnectScreen(
                     state,
+                    onSchemeChange = model::onSchemeChange,
                     onUrlChange = model::onUrlChange,
                     onConnect = model::connect,
                     onContinue = model::continueInsecure,
@@ -362,6 +592,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             Route.SignIn -> {
                 val state by model.signIn.collectOnMain()
+                val browser by model.auth.browser.collectOnMain()
                 state?.let {
                     SignInScreen(
                         it,
@@ -369,18 +600,112 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onPasswordChange = model::onPasswordChange,
                         onSignIn = model::signIn,
                         onChangeServer = model::changeServer,
-                        onOpenWeb = openWeb,
+                        onForgot = model::openForgot,
+                        onRegister = model::openRegister,
+                        browser = browser,
+                        onBrowser = {
+                            model.auth.startBrowserSignIn { page ->
+                                // Core answers on a worker: the tab starts on the main thread, from
+                                // the activity showing now. The page carries the attempt's state:
+                                // opened, never logged.
+                                ui.launch(UiDispatcher) {
+                                    val opener = SemaphoreHost.browserOpenerForTest
+                                    val opened = if (opener != null) {
+                                        opener(page)
+                                        true
+                                    } else {
+                                        openSignInTab(context.findActivity() ?: context, page)
+                                    }
+                                    if (!opened) model.auth.browserTabFailed()
+                                }
+                            }
+                        },
+                        onCancelBrowser = model.auth::cancelBrowserSignIn,
+                    )
+                }
+            }
+            Route.Register -> {
+                val state by model.auth.register.collectOnMain()
+                state?.let {
+                    RegisterScreen(
+                        it,
+                        onUsernameChange = model.auth::onUsernameChange,
+                        onEmailChange = model.auth::onEmailChange,
+                        onPasswordChange = model.auth::onRegisterPasswordChange,
+                        onInviteCodeChange = model.auth::onInviteCodeChange,
+                        onSubmit = model.auth::submitRegister,
+                        onBack = model::backToSignIn,
+                    )
+                }
+            }
+            Route.ForgotPassword -> {
+                val state by model.auth.forgot.collectOnMain()
+                state?.let {
+                    ForgotPasswordScreen(
+                        it,
+                        onEmailChange = model.auth::onForgotEmailChange,
+                        onSend = model.auth::sendReset,
+                        onHaveLink = model.auth::haveLink,
+                        onResetLinkChange = model.auth::onResetLinkChange,
+                        onOpenLink = model.auth::openResetLink,
+                        onBack = model::backToSignIn,
+                    )
+                }
+            }
+            Route.ResetPassword -> {
+                val state by model.auth.reset.collectOnMain()
+                state?.let {
+                    ResetPasswordScreen(
+                        it,
+                        onPasswordChange = model.auth::onResetPasswordChange,
+                        onConfirmChange = model.auth::onResetConfirmChange,
+                        onSubmit = model.auth::submitReset,
+                        onRequestNew = model.auth::requestNewLink,
+                        onSignIn = model::backToSignIn,
                     )
                 }
             }
             is Route.Community -> {
                 val communities by model.store.communities.collectOnMain()
+                val canCreateCommunity by model.store.communityAdd.canCreate.collectOnMain()
                 val allOpen by model.allOpen.collectOnMain()
                 val query by model.sheetQuery.collectOnMain()
                 val community = route.id?.let { id -> (communities as? Load.Ready)?.value?.firstOrNull { it.id == id } }
                 val home = community?.let {
                     val channels by remember(it.id) { model.store.watch(it.id) }.collectOnMain()
-                    CommunityHomeModel(it, channels)
+                    val members by remember(it.id) { model.store.watchMembers(it.id) }.collectOnMain()
+                    CommunityHomeModel(it, channels, onlineCount(members))
+                }
+                val leave by model.communityLeave.collectOnMain()
+                // Only this community's question: another's never shows here.
+                val leavePhase = leave?.takeIf { it.communityId == route.id }?.phase ?: LeavePhase.Idle
+                val leaveActions = remember(model, route.id) {
+                    route.id?.let { id ->
+                        CommunityLeaveActions(
+                            onAsk = { model.askLeaveCommunity(id) },
+                            onConfirm = { model.confirmLeaveCommunity(id) },
+                            onCancel = model::cancelLeaveCommunity,
+                        )
+                    }
+                }
+                // Read when the question opens: a call there is ended by leaving.
+                val inCall = route.id?.let { id -> remember(id, leavePhase.open) { model.inCallIn(id) } } ?: false
+                // The menu's Invite people and Community settings, by the user's rights here.
+                // Keyed on the route, not on the community's row: the row is missing while the
+                // list isn't Ready, and that must not drop an open Invite people with it.
+                val admin = route.id?.let { rememberCommunityAdmin(model, it) }
+                val adminState = admin?.let { store -> store.model.collectOnMain().value }
+                // Create channel (the "+" on "Channels" and the menu's row), from its own store:
+                // made only for someone with CREATE_CHANNEL here (the admin store's rights), so an
+                // ordinary member's home reads no channel settings on every burst.
+                val canCreateChannel = adminState?.rights?.createChannel == true
+                val channelAdmin = route.id?.takeIf { canCreateChannel }?.let { rememberCommunityChannels(model, it) }
+                val menuActions = remember(admin, channelAdmin, home?.community?.name) {
+                    CommunityMenuActions(
+                        onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
+                        onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
+                        onCreateChannel = channelAdmin?.let { store -> { store.openCreate(CreateOrigin.Home) } },
+                    )
                 }
                 LoungeScreen(
                     communities = communities,
@@ -393,7 +718,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onCloseAll = model::closeAll,
                     onOpenChannel = model::openChannel,
                     onRetry = model.store::retry,
-                    onOpenWeb = { model.server?.let(openWeb) },
                     onJoinVoice = { communityId, channelId ->
                         model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
                     },
@@ -401,7 +725,17 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onOpenInbox = model::openInbox,
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
+                    onOpenMembers = { membersOpen = true },
+                    onAddCommunity = model::addCommunity,
+                    canCreateCommunity = canCreateCommunity,
+                    onChannelOptions = { channelMenuFor = it },
+                    leave = CommunityLeaveModel(leavePhase, inCall),
+                    leaveActions = leaveActions,
+                    menu = CommunityMenuModel.of(adminState?.rights),
+                    menuActions = menuActions,
                 )
+                if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
+                if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
             }
             Route.Inbox -> {
                 val communities by model.store.communities.collectOnMain()
@@ -410,6 +744,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 val inbox by model.store.inbox.state.collectOnMain()
                 // Shown after a cold start too (a tapped DM notification): its lists load from here.
                 LaunchedEffect(Unit) { model.store.watchInbox() }
+                // The Friends entry's line and badge (#1174): read from here on.
+                LaunchedEffect(Unit) { model.store.watchFriends() }
+                val friends by model.store.friends.model.collectOnMain()
                 val format = rememberChatFormat(context)
                 val actions = remember(model) {
                     InboxActions(
@@ -419,6 +756,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onMarkAllRead = model.store.inbox::markAllRead,
                         onRetry = model.store::retry,
                         onNewMessage = { composing = true },
+                        onOpenFriends = model::openFriends,
+                        onLoadMore = model.store.inbox::loadMore,
+                        onMentionOptions = model.store.inbox::openOptions,
+                        onCloseOptions = model.store.inbox::closeOptions,
+                        onMarkRead = model.store.inbox::markRead,
+                        onDismiss = model.store.inbox::dismiss,
                     )
                 }
                 InboxScreen(
@@ -434,11 +777,22 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onCloseAll = model::closeAll,
                     onOpenSettings = model::openSettings,
                     onSignOut = model.signOut::ask,
+                    onAddCommunity = model::addCommunity,
+                    friends = (friends.data as? Load.Ready)?.value?.summary ?: FriendsSummary(),
                 )
             }
-            is Route.Settings -> SettingsHost(model, route)
+            Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
+            is Route.Settings -> SettingsHost(model, route, updates, openWeb)
+            is Route.CommunitySettings -> CommunitySettingsHost(model, route)
+            is Route.InstanceAdmin -> InstanceAdminHost(model, route, openWeb)
+            is Route.ChannelSettings -> ChannelSettingsHost(model, route)
+            is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
+            is Route.RoleSettings -> RoleSettingsHost(model, route)
+            is Route.RoleMembers -> RoleMembersHost(model, route)
+            is Route.MemberRoles -> MemberRolesHost(model, route)
             Route.PushSetup -> PushSetupHost(model)
             Route.PushTroubleshoot -> PushTroubleshootHost(model)
+            Route.Licences -> LicencesHost(model)
             is Route.Dm -> {
                 LaunchedEffect(Unit) { model.store.watchInbox() }
                 val dms by model.store.inbox.dms.collectOnMain()
@@ -472,11 +826,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.id) { model.dmComposer(route.id) },
                         header,
                         onOpenDetails = { dmSheet = DmSheet.Details },
+                        onOpenProfile = openProfile,
                         call = callActions,
                         onOpenThread = { message -> message.id?.let { model.openThreadInDm(route.id, it) } },
+                        linkOf = { message -> message.id?.let { model.messageLink(Conversation.DirectMessage(route.id), null, it) } },
                     )
                 }
             }
+            is Route.Search -> SearchHost(model, route, rememberChatFormat(context))
             is Route.DmCall -> call?.takeIf { callRoom == DmCallRef(route.dmGroupId) }?.let { current ->
                 VoiceCallScreen(
                     current,
@@ -487,6 +844,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
+                    participants = participantActions,
+                    onMore = { callMenuOpen = true },
+                    onPushToTalk = voice::setPushToTalkHeld,
+                    onFlipCamera = voice::switchCamera,
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
             is Route.Channel -> {
@@ -503,8 +865,14 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         links,
                         remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                         remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
-                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName),
+                        ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true),
+                        onOpenMembers = { membersOpen = true },
+                        onOpenChannelMenu = { channelMenuFor = route.channelId },
+                        onOpenProfile = openProfile,
                         onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
+                        linkOf = { message ->
+                            message.id?.let { model.messageLink(Conversation.Channel(route.channelId), route.communityId, it) }
+                        },
                     )
                 }
             }
@@ -539,6 +907,20 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         remember(route.parentMessageId, communityId, channelId) { model.threadComposer(route.parentMessageId, communityId, channelId) },
                         ChatHeaderModel(channelName),
                         thread = ThreadScreenConfig(parent, channelName, backLabel),
+                        onOpenProfile = openProfile,
+                        // A thread's messages link to the thread, at its first message: the web's
+                        // own form (`highlight=P&thread=P`), so the link works there too.
+                        // None when the route doesn't say what the thread is in (a thread-kind
+                        // notification's tap): no link can be built, so the row is hidden.
+                        linkOf = when {
+                            dmId != null -> Conversation.DirectMessage(dmId)
+                            channelId != null && communityId != null -> Conversation.Channel(channelId)
+                            else -> null
+                        }?.let { inside ->
+                            { message: ChatMessage ->
+                                message.id?.let { model.messageLink(inside, communityId, route.parentMessageId, route.parentMessageId) }
+                            }
+                        },
                     )
                 }
             }
@@ -552,6 +934,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     onVideoTiles = voice::setVideoDemands,
                     onShare = onShare,
+                    participants = participantActions,
+                    onMore = { callMenuOpen = true },
+                    onSoundboard = onSoundboard,
+                    onPushToTalk = voice::setPushToTalkHeld,
+                    onFlipCamera = voice::switchCamera,
+                    fullscreenWindow = fullscreenWindow,
                 )
             }
         }
@@ -571,6 +959,24 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onLeave = voice::leave,
                     busy = current.status.busy(),
                     onOpen = model::openCurrentCall,
+                    quality = current.selfQuality(),
+                    onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
+                    pushToTalkHeld = current.pushToTalkHeld,
+                    pushToTalkEnabled = pushToTalkButtonEnabled(current),
+                    micAllowed = current.micAllowed,
+                    serverMuted = current.serverMuted,
+                    cameraOn = current.cameraOn,
+                    onFlipCamera = voice::switchCamera,
+                )
+            }
+            // A newer release from the signed feed: a non-blocking row, on every screen but the
+            // Updates section that has the same controls.
+            if (!(route is Route.Settings && route.section == SettingsSection.Updates)) {
+                UpdateBanner(
+                    state = updateState,
+                    onInstall = { update -> activity?.let { updates.beginInstall(it, update) } },
+                    onOpenSettings = { activity?.let(updates::requestInstallPermission) },
+                    onRetry = updateRetry,
                 )
             }
             // A DM call ringing while the app is open: on every screen but its DM (whose header
@@ -583,6 +989,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onJoin = { onDmCall(ringing.dmGroupId, ringing.name, false) },
                         onDecline = model::declineRing,
                         elsewhere = current?.roomName?.takeIf { callRoom != DmCallRef(ringing.dmGroupId) },
+                        picture = ringing.picture,
                     )
                 }
             }
@@ -594,6 +1001,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
             }
             notice?.let { Alert(AlertSeverity.Warning, it, onClose = { notice = null }) }
+            // A join without the pre-join sheet (a DM call, a ring's Answer) fails here; one from the
+            // sheet shows in the sheet.
+            if (prejoin == null) {
+                joinError?.let {
+                    JoinFailureAlert(it, onRetry = voice::retryJoin, onDetails = voice::openDetails, onDismiss = voice::dismissJoinError)
+                }
+            }
         }
     }
 
@@ -609,9 +1023,39 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         )
     }
     Sheet(open = prejoin != null, onClose = voice::dismissPrejoin, title = prejoin?.roomName.orEmpty()) {
-        joinError?.let { Alert(AlertSeverity.Danger, it, onClose = voice::dismissJoinError) }
+        joinError?.let {
+            JoinFailureAlert(it, onRetry = voice::retryJoin, onDetails = voice::openDetails, onDismiss = voice::dismissJoinError)
+        }
         prejoin?.let { PrejoinContent(it, onJoin = onJoin, onOpenSettings = { openAppSettings(context) }) }
     }
+    CallSoundboardSheet(
+        open = soundboardShown,
+        model = soundboardState.sheet,
+        onPlay = { soundboard?.play(it) },
+        onStop = { soundboard?.stop() },
+        onRetry = model.store::retry,
+        onClose = { soundboardOpen = false },
+    )
+    CallMenuSheet(
+        open = callMenuOpen && call != null,
+        onCallDetails = {
+            callMenuOpen = false
+            voice.openDetails()
+        },
+        onClose = { callMenuOpen = false },
+    )
+    // After the pre-join sheet: a failed join's Details opens it over that sheet.
+    CallDetailsSheet(
+        open = details != null,
+        model = details,
+        onCopy = {
+            ui.launch {
+                val report = voice.detailsReport()
+                if (report.isNotEmpty()) copyToClipboard(context, "call report", report, CallDetailsText.COPIED)
+            }
+        },
+        onClose = voice::closeDetails,
+    )
     MicSettingsSheet(
         open = micSettingsOpen,
         onOpenSettings = {
@@ -630,9 +1074,106 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     )
     // After the sheets above and the screens: over everything the conversation or the inbox draws.
     NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
-    if (sheetRoute is Route.Dm) DmSheetsHost(model, sheetRoute.id, dmSheet) { dmSheet = it }
+    val profileShown = profileUser
+    if (sheetRoute is Route.Dm && profileShown == null) {
+        DmSheetsHost(model, sheetRoute.id, dmSheet, onSheet = { dmSheet = it }, onOpenPerson = openProfile)
+    }
+    // A community's members, over its home or one of its channels.
+    val membersCommunity = when (sheetRoute) {
+        is Route.Community -> sheetRoute.id
+        is Route.Channel -> sheetRoute.communityId
+        else -> null
+    }
+    // A channel's sheet, over its community's home (a long press) or the channel (its header).
+    val menuChannel = channelMenuFor
+    if (menuChannel != null && membersCommunity != null) {
+        ChannelMenuHost(
+            model,
+            membersCommunity,
+            menuChannel,
+            onOpenPins = {
+                channelMenuFor = null
+                pinsFor = menuChannel
+            },
+            onOpenSearch = {
+                channelMenuFor = null
+                model.openSearch(communityId = membersCommunity, channelId = menuChannel)
+            },
+        ) { channelMenuFor = null }
+    }
+    // A channel's pinned messages, over the channel (or its community's home, from a row's long press).
+    val pinsChannel = pinsFor
+    if (pinsChannel != null && membersCommunity != null && profileShown == null) {
+        PinsHost(model, membersCommunity, pinsChannel, rememberChatFormat(context)) { pinsFor = null }
+    }
+    // A member's long-press actions (#1190) stand in for the members sheet, which shows again after.
+    val memberMenu by model.store.moderation.menu.collectOnMain()
+    val menuOver = memberMenu?.key?.communityId?.takeIf { membersOpen && it == membersCommunity && profileShown == null }
+    // The members sheet closed (or another screen's started closed): its member's sheet goes too.
+    LaunchedEffect(membersOpen) { if (!membersOpen) model.store.moderation.closeMenu() }
+    if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null) {
+        MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }
+    }
+    if (menuOver != null) MemberActionsHost(model, menuOver, rememberChatFormat(context), onProfile = openProfile)
+    if (profileShown != null) {
+        val profileCommunity = membersCommunity ?: (sheetRoute as? Route.Thread)?.communityId
+        val profileDm = (sheetRoute as? Route.Dm)?.id ?: (sheetRoute as? Route.Thread)?.dmId
+        val dms by model.store.inbox.dms.collectOnMain()
+        // A 1:1's presence is the other person's: only theirs, never a group's.
+        val theirDm = profileDm?.let { dms[it] }?.takeIf { row -> !row.isGroup && row.members.any { it.id == profileShown } }
+        val dmOnline = theirDm?.online
+        ProfileSheetHost(
+            model,
+            profileShown,
+            communityId = profileCommunity,
+            dmOnline = dmOnline,
+            format = rememberChatFormat(context),
+            onClose = { profileUser = null },
+            // In the 1:1 itself (not a thread of it), Message has nowhere to go but back to it.
+            inTheirDm = theirDm != null && sheetRoute is Route.Dm,
+        )
+    }
+    // Kick, timeout and ban, over the profile or the long-press sheet that asked. A member
+    // kicked or banned has no profile here any more: it closes.
+    ModerationDialogHost(model)
+    LaunchedEffect(model, sheetRoute) {
+        model.store.moderation.removed.collect { key -> if (profileUser == key.userId) profileUser = null }
+    }
+    if (addingFriend && sheetRoute == Route.Friends && profileShown == null) {
+        AddFriendHost(model) { addingFriend = false }
+    }
+    // Remove friend and Block ask first, from a profile.
+    FriendConfirmHost(model)
+    // "Add a community", from the dock's "+", the sheet's foot, the empty state or an invite link.
+    CommunityAddHost(model.store.communityAdd)
+    // Another app's share waiting for its conversation (#1178), over whatever is shown.
+    val shares = remember(context) { ShareStore.get(context) }
+    val shareCore = remember { SemaphoreHost.current()?.host?.core() }
+    ShareHost(model, shares, stack.last()) { shareCore?.let(::uploadLimitNow) }
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
     SignOutHost(model)
+}
+
+@Composable
+private fun CommunityAddHost(store: CommunityAddStore) {
+    val state by store.state.collectOnMain()
+    val actions = remember(store) {
+        CommunityAddActions(
+            onClose = store::close,
+            onBack = store::back,
+            onChooseCreate = store::chooseCreate,
+            onChooseJoin = store::chooseJoin,
+            onName = store::onName,
+            onDescription = store::onDescription,
+            onCreate = store::create,
+            onInvite = store::onInvite,
+            onContinue = store::submitInvite,
+            onRetry = store::retry,
+            onJoin = store::join,
+            onOpenCommunity = store::openCommunity,
+        )
+    }
+    CommunityAddSheet(state, actions)
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */
@@ -640,11 +1181,11 @@ private fun Context.voiceMicGranted(): Boolean =
     checkSelfPermission(VOICE_RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 /** `CAMERA` is granted (the camera can be published now). */
-private fun Context.cameraGranted(): Boolean =
+internal fun Context.cameraGranted(): Boolean =
     checkSelfPermission(VOICE_CAMERA) == PackageManager.PERMISSION_GRANTED
 
 /** What the device says about the camera now (see [CameraPermissionState]). */
-private fun Context.cameraPermissionState(): CameraPermissionState {
+internal fun Context.cameraPermissionState(): CameraPermissionState {
     val granted = cameraGranted()
     val denial = if (granted) {
         CameraPermissionPrefs.update(this) { cameraDenialOnAnswer(it, true, false) }
@@ -670,7 +1211,7 @@ internal tailrec fun Context.findActivity(): android.app.Activity? = when (this)
 }
 
 /** The app's page in Settings, where the microphone can be allowed once the system stops asking. */
-private fun openAppSettings(context: Context) {
+internal fun openAppSettings(context: Context) {
     try {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
@@ -701,7 +1242,7 @@ private object VoicePermissionPrefs {
 }
 
 /** [CameraDenial] in prefs, kept apart from the microphone's. */
-private object CameraPermissionPrefs {
+internal object CameraPermissionPrefs {
     private const val FILE = "camera_permissions"
     private const val ASKED = "camera_asked"
     private const val PERMANENT = "permanently_denied"
@@ -745,7 +1286,7 @@ private fun SignedInNotifications(model: AppModel) {
 /** A text channel's chat, over its [ConversationStore], opened when the screen shows. */
 /** The phone's 12/24-hour setting and zone, read when the screen shows. */
 @Composable
-private fun rememberChatFormat(context: Context): ChatFormat = remember(context) {
+internal fun rememberChatFormat(context: Context): ChatFormat = remember(context) {
     ChatFormat(ZoneId.systemDefault(), android.text.format.DateFormat.is24HourFormat(context)) { System.currentTimeMillis() }
 }
 
@@ -779,9 +1320,14 @@ private fun ConversationChat(
     composer: ComposerStore,
     header: ChatHeaderModel,
     onOpenDetails: () -> Unit = {},
+    onOpenMembers: () -> Unit = {},
+    onOpenChannelMenu: () -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
     call: DmCallActions? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
     thread: ThreadScreenConfig? = null,
+    /** A message's web link for "Copy message link" (#1177): null for a message with none. */
+    linkOf: ((ChatMessage) -> String?)? = null,
 ) {
     val context = LocalContext.current
     val composerState by composer.state.collectOnMain()
@@ -791,6 +1337,12 @@ private fun ConversationChat(
     val picked: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
             scope.launch(UiDispatcher) {
+                // The limit current at this pick, not when the screen opened: a cold start from a
+                // notification opens the conversation before the server probe answers, so a cap
+                // remembered then would be the 10 MB fallback. One read feeds the picker's cap and
+                // the composer's check (the read is itself capped for this phone's heap).
+                val serverLimit = uploadLimitNow(session.host.core())
+                val readLimit = minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES)
                 // A pick that can't even be read (the provider refuses the query, the grant was
                 // revoked) is named in the tray instead of vanishing from the send.
                 val (files, unreadable) = withContext(Dispatchers.IO) {
@@ -798,20 +1350,81 @@ private fun ConversationChat(
                     val refused = mutableListOf<String>()
                     uris.forEach { uri ->
                         try {
-                            readable += pickedFile(context.contentResolver, uri, ComposerCaps.MAX_FILE_BYTES)
+                            readable += pickedFile(context.contentResolver, uri, readLimit)
                         } catch (_: Exception) {
                             refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
                         }
                     }
                     readable to refused
                 }
-                composer.attach(files)
+                composer.attach(files, serverLimit)
                 unreadable.forEach(composer::unreadable)
             }
         }
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
+    // Take a photo or record a video with the camera app (#1178): into the tray like a pick.
+    val camera = rememberCamera(composer.conversation.toString(), readLimit = { attachmentReadLimit(session.host.core()) }) { captured ->
+        val serverLimit = uploadLimitNow(session.host.core())
+        composer.attach(listOf(captured.picked(minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES))), serverLimit)
+    }
+    // The image and video viewer over a message's media, and its Save and Share.
+    // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
+    val viewerState = rememberMediaViewerState()
+    var saving by remember { mutableStateOf(false) }
+    val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
+    val savedOrNot: (Boolean, MediaItem) -> Unit = { saved, item ->
+        val text = if (saved) "Saved" else "Couldn't save ${displayName(item.name)}"
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+    val saveTarget = rememberLauncherForActivityResult(SaveDocument()) { uri ->
+        val item = viewerState.pendingSave
+        viewerState.pendingSave = null
+        if (uri != null && item == null) {
+            // Nothing to write into it (should not happen now the item is kept): no empty file left.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+        }
+        if (uri != null && item != null) {
+            scope.launch(UiDispatcher) {
+                saving = true
+                val saved = try { saver.saveTo(uri, item.fileId) } finally { saving = false }
+                savedOrNot(saved, item)
+            }
+        }
+    }
+    val saveMedia: (MediaItem) -> Unit = { item ->
+        if (!saving) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                scope.launch(UiDispatcher) {
+                    saving = true
+                    val saved = try { saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video) } finally { saving = false }
+                    savedOrNot(saved, item)
+                }
+            } else {
+                viewerState.pendingSave = item
+                saveTarget.launch(item.name to item.mimeType)
+            }
+        }
+    }
+    val shareMedia: (MediaItem) -> Unit = { item ->
+        scope.launch(UiDispatcher) {
+            if (!session.files.share(item.fileId, item.name, item.mimeType)) {
+                Toast.makeText(context, "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val playbackAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext) }
+    val engines = remember(session) { VideoEngines { id -> MediaPlayerEngine(RangeDataSource(session.files.ranges, id)) } }
+    // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
+    val chatAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext, CHAT_AUDIO) }
+    val audioEngines = remember(session) { AudioEngines { id -> MediaPlayerAudio(RangeDataSource(session.files.ranges, id)) } }
+    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope) }
+    val audioState by audioPlayer.model.collectOnMain()
+    DisposableEffect(audioPlayer) { onDispose { audioPlayer.stop() } }
+    // Joining a call takes the sound: a row that plays would speak over the people in it.
+    val voiceCall by session.voice.call.collectOnMain()
+    LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
     LaunchedEffect(chat) { chat.open() }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
@@ -833,21 +1446,30 @@ private fun ConversationChat(
     }
     val format = rememberChatFormat(context)
     val openDetails by rememberUpdatedState(onOpenDetails)
+    val openMembers by rememberUpdatedState(onOpenMembers)
+    val openChannelMenu by rememberUpdatedState(onOpenChannelMenu)
+    val openProfile by rememberUpdatedState(onOpenProfile)
     // The DM's call controls change with its name and ring; the actions read the latest.
     val latestCall by rememberUpdatedState(call)
+    val gifStore = model.store.gifs
     val actions = remember(chat) {
         ChatActions(
             onBack = { model.back() },
             onOpenDetails = { openDetails() },
+            onOpenMembers = { openMembers() },
+            onOpenChannelMenu = { openChannelMenu() },
             onRetry = chat::open,
             onLoadOlder = chat::loadOlder,
             onLoadNewer = chat::loadNewer,
             onJump = chat::jump,
+            onJumpToUnread = chat::jumpToUnread,
+            onMarkAllRead = chat::markAllRead,
             onAwayChanged = chat::setAway,
             // The store marks only while shown (resumed) and at the bottom.
             onSeenNewest = chat::markSeen,
             onOpenLink = { links.open(it) },
             onOpenChannel = model::openMentionedChannel,
+            onOpenProfile = { openProfile(it) },
             onDraftChange = composer::onDraftChange,
             onDraftShown = composer::fieldShows,
             onSend = composer::send,
@@ -856,6 +1478,8 @@ private fun ConversationChat(
             onDiscardSend = chat::discardSend,
             onAttachMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
             onAttachFiles = { pickFiles.launch(arrayOf("*/*")) },
+            onTakePhoto = camera.takePhoto,
+            onRecordVideo = camera.recordVideo,
             onRemoveFile = composer::removeFile,
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
@@ -864,21 +1488,25 @@ private fun ConversationChat(
                     }
                 }
             },
+            onOpenMedia = { media, index -> viewerState.open = media.map(::mediaItem) to index },
             onRetryUpload = chat::retryUpload,
             onRemoveUpload = chat::removeUpload,
             onCall = { video -> latestCall?.onCall?.invoke(video) },
             onOpenCall = { latestCall?.onOpenCall?.invoke() },
             onDeclineCall = { latestCall?.onDecline?.invoke() },
+            // The notice in a DM with someone blocked (#1259): the composer comes back once core's
+            // block list drops them; a refusal shows on the chat's problem line.
+            onUnblock = { userId -> model.store.friends.unblock(userId, onRefused = chat::showProblem) },
             onReact = chat::react,
-            onCopy = { text ->
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(ClipData.newPlainText("message", text))
-                // Android 13 and later show their own "Copied" confirmation.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    Toast.makeText(context, MessageActionText.COPIED, Toast.LENGTH_SHORT).show()
+            onCopy = { text -> copyToClipboard(context, "message", text, MessageActionText.COPIED) },
+            onCopyLink = linkOf?.let { link ->
+                { message: ChatMessage ->
+                    link(message)?.let { copyToClipboard(context, "link", it, MessageActionText.LINK_COPIED) }
+                    Unit
                 }
             },
-            onDelete = chat::delete,
+            onDelete = { chat.delete(it) },
+            onRemove = chat::delete,
             onPin = chat::pin,
             onUnpin = chat::unpin,
             onShowPeople = chat::showPeople,
@@ -895,14 +1523,33 @@ private fun ConversationChat(
             onOpenThread = { message -> onOpenThread?.invoke(message) },
             onFollowThread = chat::toggleFollow,
             onFocusShown = chat::clearFocus,
+            onGifShown = { shown -> if (shown) gifStore.show() else gifStore.hide() },
+            onGifQuery = gifStore::setQuery,
+            onGifPick = { item -> gifStore.urlOf(item)?.let(composer::sendGif) },
+            onGifMore = gifStore::loadMore,
+            onGifRetry = { model.store.retry() },
+            onGifAllow = { session.model.remoteContent?.set(true) },
+            onAudioPlayPause = audioPlayer::toggle,
+            onAudioSeek = audioPlayer::seek,
         )
+    }
+    // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
+    // the Privacy setting (off while the settings aren't read, or a save is on its way).
+    val gifModel by gifStore.state.collectOnMain()
+    val privacy by (session.model.remoteContent?.privacy ?: NO_PRIVACY).collectOnMain()
+    val gifTab = gifModel.takeIf { it.enabled }?.let { gif ->
+        GifTab(gif.query, gif.panel?.let { panel -> if (panel is GifPanel.Notice) GifPanel.Notice(gifAllow(privacy)) else panel })
     }
     var attaching by rememberSaveable { mutableStateOf(false) }
     // Pictures from other sites reach the chat only while the Privacy setting allows them: off,
     // the cards keep their words, GIFs show as links, and nothing is asked for.
-    val remoteAllowed by (session.model.remoteContent?.allowed ?: NO_REMOTE).collectOnMain()
-    val remotePictures = session.model.pictures.takeIf { remoteAllowed }
-    CompositionLocalProvider(LocalAttachmentImages provides session.images, LocalRemotePictures provides remotePictures) {
+    val remotePictures = gatedRemotePictures(session.model.pictures, session.model.remoteContent?.allowed)
+    CompositionLocalProvider(
+        LocalAttachmentImages provides session.images,
+        LocalRemotePictures provides remotePictures,
+        LocalViewerPictures provides session.viewerPictures,
+    ) {
+      Box(Modifier.fillMaxSize()) {
         if (thread != null) {
             ThreadScreen(
                 thread = state.thread ?: ThreadHeaderModel(),
@@ -918,9 +1565,34 @@ private fun ConversationChat(
                 attaching = attaching,
                 onAttachingChange = { attaching = it },
                 emoji = chat.emoji,
+                gifs = gifTab,
+                audio = audioState,
             )
         } else {
-            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji)
+            ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab, audio = audioState)
         }
+        viewerState.open?.let { (media, index) ->
+            MediaViewerHost(
+                items = media,
+                start = index,
+                onClose = { viewerState.open = null },
+                engines = engines,
+                onShare = shareMedia,
+                onSave = saveMedia,
+                saving = saving,
+                audio = playbackAudio,
+            )
+        }
+      }
     }
 }
+
+/** A sent picture or video as the viewer takes it. */
+private fun mediaItem(file: AttachmentModel) = MediaItem(
+    fileId = file.fileId,
+    name = file.name,
+    mimeType = file.mimeType,
+    video = file.look == AttachmentLook.Video,
+    thumbnail = file.thumbnail,
+    sizeBytes = file.sizeBytes,
+)

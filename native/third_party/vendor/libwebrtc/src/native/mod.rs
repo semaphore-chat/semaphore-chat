@@ -25,6 +25,10 @@ pub mod camera_capturer;
 pub mod data_channel;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop_capturer;
+// Semaphore patch: the encoder diagnostics' drained lines.
+pub mod diagnostics;
+// Semaphore patch: the H.264 level a stream needs (Table A-1).
+pub mod h264_level;
 pub mod frame_cryptor;
 pub mod ice_candidate;
 pub mod media_stream;
@@ -37,6 +41,9 @@ pub mod vaapi;
 pub mod nvenc;
 // Semaphore patch: the decoder probe, for the NVDEC test.
 pub mod video_decoder_probe;
+// Semaphore patch: the Media Foundation H.264 encoder (Windows only).
+#[cfg(target_os = "windows")]
+pub mod mediafoundation;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;

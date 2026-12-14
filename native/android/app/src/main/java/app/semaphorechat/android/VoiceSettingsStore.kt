@@ -4,6 +4,7 @@ package app.semaphorechat.android
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicState
 import app.semaphorechat.android.voice.MicPreset
@@ -40,6 +41,10 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             micPreset = string(MIC_QUALITY)?.let { name -> MicPreset.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
                 ?: defaults.micPreset,
             dataSaver = bool(DATA_SAVER, defaults.dataSaver),
+            soundboardSounds = bool(SOUNDBOARD_SOUNDS, defaults.soundboardSounds),
+            inputMode = string(INPUT_MODE)?.let { name ->
+                InputMode.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            } ?: defaults.inputMode,
         ).clamped()
     }
 
@@ -55,6 +60,8 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             .putInt(OUTPUT_VOLUME, settings.outputVolume)
             .putString(MIC_QUALITY, settings.micPreset.name.lowercase())
             .putBoolean(DATA_SAVER, settings.dataSaver)
+            .putBoolean(SOUNDBOARD_SOUNDS, settings.soundboardSounds)
+            .putString(INPUT_MODE, settings.inputMode.name.lowercase())
             .apply()
     }
 
@@ -78,6 +85,8 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
         const val OUTPUT_VOLUME = "output_volume"
         const val MIC_QUALITY = "mic_quality"
         const val DATA_SAVER = "data_saver"
+        const val SOUNDBOARD_SOUNDS = "soundboard_sounds"
+        const val INPUT_MODE = "input_mode"
     }
 }
 
@@ -117,6 +126,10 @@ class VoiceSettingsStore(
     fun setMicPreset(preset: MicPreset) = update { it.copy(micPreset = preset) }
 
     fun setDataSaver(on: Boolean) = update { it.copy(dataSaver = on) }
+
+    fun setSoundboardSounds(on: Boolean) = update { it.copy(soundboardSounds = on) }
+
+    fun setInputMode(mode: InputMode) = update { it.copy(inputMode = mode) }
 
     private fun update(change: (MediaSettings) -> MediaSettings) {
         while (true) {

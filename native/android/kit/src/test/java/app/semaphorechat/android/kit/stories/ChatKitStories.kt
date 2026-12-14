@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
+import app.semaphorechat.android.kit.chat.ComposerNoticeAction
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.SuggestionItem
 import app.semaphorechat.android.kit.chat.SuggestionList
@@ -27,6 +28,10 @@ import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.chat.DayDivider
+import app.semaphorechat.android.kit.chat.ListSeparator
+import app.semaphorechat.android.kit.chat.ListSeparatorVariant
+import app.semaphorechat.android.kit.chat.UnreadBar
+import app.semaphorechat.android.kit.chat.SeenLine
 import app.semaphorechat.android.kit.chat.JumpToLatest
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.MessageQuote
@@ -51,6 +56,10 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.chat.AttachmentImages
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.AudioText
+import app.semaphorechat.android.kit.chat.AudioTile
 import app.semaphorechat.android.kit.chat.FileTile
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
@@ -87,7 +96,7 @@ val RICH_PIECES = listOf(
     ChatPiece(" and "),
     ChatPiece("https://lumen.studio/brief", PieceKind.Link("https://lumen.studio/brief")),
     ChatPiece(" "),
-    ChatPiece("party", PieceKind.Emoji("party")),
+    ChatPiece("party", PieceKind.Emoji("party", "emoji-1")),
     ChatPiece("\n"),
     ChatPiece("fn main() {\n    println!(\"a long line that has to scroll sideways on a phone\");\n}", PieceKind.CodeBlock),
     ChatPiece("\nA lookalike host shows as punycode: "),
@@ -195,8 +204,74 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    // The inline audio player (#1176), laid out like the file card above and below it: idle with
+    // the file's size, loading, playing mid-way, paused, ended with its length, failed, and a long
+    // name at phone width.
+    Story("kit-audio-rows") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                AudioTile("theme.ogg", "625 KB", AudioPlayback("a-1"), onPlayPause = {}, onSeek = {})
+                AudioTile("take-two.ogg", "1.2 MB", AudioPlayback("a-2", AudioPhase.Loading), onPlayPause = {}, onSeek = {})
+                AudioTile("voice memo.ogg", "1.2 MB", AudioPlayback("a-3", AudioPhase.Playing, 42_000, 185_000), onPlayPause = {}, onSeek = {})
+                AudioTile("paused take.ogg", "2.8 MB", AudioPlayback("a-4", AudioPhase.Paused, 12_000, 240_000), onPlayPause = {}, onSeek = {})
+                AudioTile("finished.ogg", "620 KB", AudioPlayback("a-5", AudioPhase.Ended, 185_000, 185_000), onPlayPause = {}, onSeek = {})
+                AudioTile("broken.ogg", "640 KB", AudioPlayback("a-6", AudioPhase.Failed, error = AudioText.FAILED), onPlayPause = {}, onSeek = {})
+                AudioTile(
+                    "a recording name long enough that it cannot fit on one phone line at all.ogg",
+                    "940 KB",
+                    AudioPlayback("a-7", AudioPhase.Idle, durationMs = 7_200_000),
+                    onPlayPause = {},
+                    onSeek = {},
+                )
+            }
+        }
+    },
     Story("kit-message-text") {
-        ChatPage { Column(Modifier.padding(horizontal = Tokens.Space.Md)) { MessageText(RICH_PIECES) } }
+        WithImages { ChatPage { Column(Modifier.padding(horizontal = Tokens.Space.Md)) { MessageText(RICH_PIECES) } } }
+    },
+    // Custom emoji in a message's words: drawn as their picture at text size, with `:name:` while
+    // one loads, when one fails and in a DM (no community list, so no picture). An emoji-only
+    // message stays at text size (design guide, MessageText).
+    Story("kit-message-text-custom-emoji") {
+        WithImages {
+            ChatPage {
+                Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    MessageText(
+                        listOf(
+                            ChatPiece("Shipped "),
+                            ChatPiece("x", PieceKind.Emoji("ship_it", "emoji-2")),
+                            ChatPiece(" and it went fine "),
+                            ChatPiece("x", PieceKind.Emoji("this_is_fine", "emoji-4")),
+                            ChatPiece(", really", style = PieceStyle(bold = true)),
+                            ChatPiece(" "),
+                            ChatPiece("x", PieceKind.Emoji("party_parrot", "emoji-1")),
+                        ),
+                    )
+                    MessageText(
+                        listOf(
+                            ChatPiece("Loading "),
+                            ChatPiece("x", PieceKind.Emoji("slow_loading", "slow-5")),
+                            ChatPiece(", failed "),
+                            ChatPiece("x", PieceKind.Emoji("broken_image", "broken-6")),
+                            ChatPiece(", in a DM "),
+                            ChatPiece("x", PieceKind.Emoji("party_parrot")),
+                        ),
+                    )
+                    MessageText(
+                        listOf(
+                            ChatPiece("x", PieceKind.Emoji("party_parrot", "emoji-1")),
+                            ChatPiece("x", PieceKind.Emoji("party_parrot", "emoji-1")),
+                            ChatPiece("x", PieceKind.Emoji("lgtm", "emoji-3")),
+                        ),
+                    )
+                    MessageText(
+                        words("A long line that wraps around a picture " + "and keeps going ".repeat(3)) +
+                            ChatPiece("x", PieceKind.Emoji("lgtm", "emoji-3")) +
+                            words(" right in the middle of the second line of words."),
+                    )
+                }
+            }
+        }
     },
     Story("kit-message-row") {
         ChatPage {
@@ -273,6 +348,82 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             TypingLine("")
         }
     },
+    Story("kit-list-separator") {
+        ChatPage {
+            ListSeparator("Today", ListSeparatorVariant.Day)
+            ListSeparator("New", ListSeparatorVariant.Unread)
+            ListSeparator("Friday, September 18, 2025 and a label far too long to fit on one phone line", ListSeparatorVariant.Day)
+            ListSeparator("New messages and a label far too long to fit on one phone line at all", ListSeparatorVariant.Unread)
+        }
+    },
+    Story("kit-unread-bar") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                UnreadBar("1 new message since 3:42 PM", onJump = {}, onMarkRead = {})
+                UnreadBar("128 new messages since Yesterday", onJump = {}, onMarkRead = {})
+                UnreadBar("40 new messages", onJump = {}, onMarkRead = {})
+                UnreadBar("12 new messages since Friday, September 18, 2025 at a very late hour", onJump = {}, onMarkRead = {})
+            }
+        }
+    },
+    // "Seen by" (desktop's SeenLine): one reader, two, more than fit ("+N" never cut), names too
+    // long for the width, a tappable one (group DMs), and under its message row.
+    Story("kit-seen-line") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                SeenLine("Seen by Priya Raman", null)
+                SeenLine("Seen by Sam, Noor", null, onShow = {})
+                SeenLine("Seen by Sam, Noor", "+12", onShow = {})
+                SeenLine("Seen by Bartholomew Fitzgerald-Wainwright, Maximiliana Oyelaran-Castellanos", "+3", onShow = {})
+                MessageRow(
+                    author = "You",
+                    authorColourId = "u-me",
+                    time = "8:41 PM",
+                    pieces = words("Shout if the headings feel tight."),
+                    replyCount = 2,
+                    seen = { SeenLine("Seen by Priya Raman", null) },
+                )
+            }
+        }
+    },
+    Story("kit-suggestions-pictures") {
+        ChatPage {
+            WithImages {
+                SuggestionList(
+                    "Suggestions",
+                    listOf(
+                        SuggestionItem("Priya Raman", "@priya", SuggestionLook.Person("u-priya", "avatar-warm-priya")),
+                        SuggestionItem("Sam", "@sam", SuggestionLook.Person("u-sam", "avatar-sam")),
+                        SuggestionItem("Noor", "@noor", SuggestionLook.Person("u-noor", "slow-noor")),
+                        SuggestionItem("here", null, SuggestionLook.Group),
+                    ),
+                    shown = 6,
+                    onPick = {},
+                )
+            }
+        }
+    },
+    // Near the server's limit: what is left, then over it in red with Send off.
+    Story("kit-composer-counter") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                ComposerField(TextFieldValue(NEAR_LIMIT), {}, ComposerText.placeholder("design"), maxLines = 2, canSend = true, onSend = {}, counter = 212)
+                ComposerField(TextFieldValue(NEAR_LIMIT), {}, ComposerText.placeholder("design"), maxLines = 2, canSend = true, onSend = {}, counter = 0, onAttach = {})
+                ComposerField(TextFieldValue(NEAR_LIMIT), {}, ComposerText.placeholder("design"), maxLines = 2, canSend = false, onSend = {}, counter = -27, onEmoji = {})
+                ComposerField(
+                    TextFieldValue(NEAR_LIMIT),
+                    {},
+                    ComposerText.EDIT_PLACEHOLDER,
+                    maxLines = 2,
+                    canSend = false,
+                    onSend = {},
+                    counter = -1204,
+                    sendIcon = Icons.Check,
+                    sendLabel = ComposerText.SAVE,
+                )
+            }
+        }
+    },
     Story("kit-composer") {
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
@@ -290,6 +441,8 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 )
                 ComposerNotice("You can't send messages in #announcements", Icons.Lock)
                 ComposerNotice("Timed out, 12 min left", Icons.Info, reason = "Spamming links")
+                ComposerNotice("You can't send messages to a user you blocked.", Icons.Lock, action = ComposerNoticeAction("Unblock", {}, icon = Icons.LockOpen))
+                ComposerNotice("You can't send messages to a user you blocked.", Icons.Lock, action = ComposerNoticeAction("Unblock", {}, busy = true, icon = Icons.LockOpen))
                 SuggestionList(
                     "Suggestions",
                     listOf(
@@ -305,3 +458,6 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
         }
     },
 )
+
+/** A long draft, near the limit: the field shows its last lines. */
+private val NEAR_LIMIT = "Release notes for the week, every change in order. ".repeat(70)

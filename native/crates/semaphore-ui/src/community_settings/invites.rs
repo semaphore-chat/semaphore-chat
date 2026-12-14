@@ -28,7 +28,7 @@ use semaphore_design::LoungeIcon;
 pub enum InvitesEvent {
     /// "Create Invite": `Core::create_invite(community, draft)`.
     Create(InviteDraft),
-    /// Confirmed: `Core::delete_invite(code)`.
+    /// Confirmed: `Core::delete_invite(community_id, code)`.
     Delete { code: String },
     /// The list failed to load and the user asked again: `Core::retry_failed`.
     Retry,
@@ -194,6 +194,10 @@ impl InvitesTab {
             "Created: {}",
             date_label(&self.time, invite.created_at_ms)
         ));
+        details.push(format!(
+            "By {}",
+            invite.created_by.as_deref().unwrap_or("Deleted user")
+        ));
         settings_row(
             SharedString::from(format!("invite-{code}")),
             format!("Invite {code}"),
@@ -242,7 +246,7 @@ impl InvitesTab {
             format!("invite-delete-{code}"),
             LoungeIcon::Trash2,
             format!("Delete invite {code}"),
-            (!self.caps.delete_invite).then(|| needs("Delete invites")),
+            (!invite.deletable).then(|| needs("Delete invites")),
             deleting,
             Some(IconButtonVariant::Danger),
             cx.listener(move |tab, _, _, cx| {
@@ -382,9 +386,8 @@ impl Render for InvitesTab {
                     cx.notify();
                 })),
             "invite-create-locked",
-            (!self.caps.create_invite).then(|| {
-                "You need the \u{201c}Create invites\u{201d} and \u{201c}Create instance invites\u{201d} permissions".to_owned()
-            }),
+            (!self.caps.create_invite)
+                .then(|| "You need the \u{201c}Create invites\u{201d} permission".to_owned()),
             cx,
         );
         let delete_error = failure_of(&self.view.op, &[AdminActionKind::DeleteInvite])
@@ -414,8 +417,8 @@ impl Render for InvitesTab {
             }
         };
         let title = match self.view.state {
-            LoadState::Ready => format!("Your Invites ({})", self.view.invites.len()),
-            _ => "Your Invites".to_owned(),
+            LoadState::Ready => format!("Invite links ({})", self.view.invites.len()),
+            _ => "Invite links".to_owned(),
         };
         let body = div()
             .flex()
@@ -469,7 +472,7 @@ impl Render for InvitesTab {
             .child(settings_page(
                 "community-invites",
                 "Invites",
-                Some("Invite links you made for this community.".into()),
+                Some("Anyone with an invite link can join this community.".into()),
                 vec![create],
                 body,
                 window,

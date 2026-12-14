@@ -669,18 +669,49 @@ async fn a_refused_decline_keeps_the_request() {
 }
 
 #[tokio::test]
-async fn friends_older_than_thirty_seconds_are_read_again() {
+async fn neither_time_nor_presence_reads_the_friends_again() {
     let rig = w2_rig().await;
     script_friends(&rig);
     rig.core.friends();
     rig.core.run_until_idle().await;
-    rig.core.friends();
+    let reads = rig.backend.w2.calls().len();
+    rig.clock.advance(10 * 60 * 1000);
+    rig.events.take();
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": ALICE })));
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    let view = rig.core.friends();
     rig.core.run_until_idle().await;
+    assert!(view.friends[0].online, "presence laid over the cached list");
+    rig.core
+        .ingest(event("userOffline", json!({ "userId": ALICE })));
+    assert!(!rig.core.friends().friends[0].online);
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.backend.w2.calls()[reads..],
+        [] as [String; 0],
+        "a presence event makes no request"
+    );
     assert_eq!(rig.backend.w2.count("friends"), 1);
-    rig.clock.advance(31_000);
+}
+
+#[tokio::test]
+async fn a_reconnect_reads_the_friends_again() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
     rig.core.friends();
     rig.core.run_until_idle().await;
-    assert_eq!(rig.backend.w2.count("friends"), 2);
+    rig.core.ingest(dropped());
+    rig.events.take();
+    rig.core.ingest(connected());
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.backend.w2.count("friends"),
+        2,
+        "a gap may have hidden a friend event"
+    );
 }
 
 #[tokio::test]
@@ -1004,6 +1035,87 @@ async fn a_new_notification_joins_the_centre_and_raises_once() {
     assert_eq!(raised[0].title, "Alice mentioned you in #general");
     assert_eq!(raised[0].kind, NotificationKind::Mention);
     assert_eq!(raised[0].tag, format!("channel:{CHANNEL}"));
+    // For a conversation-style notification: who sent it, and the channel's name.
+    assert_eq!(
+        raised[0].sender.as_ref().map(|sender| sender.id.as_str()),
+        Some(ALICE)
+    );
+    assert_eq!(raised[0].conversation_title.as_deref(), Some("#general"));
+    assert!(raised[0].is_group);
+    // The DM's sender too; its group list isn't cached here, so no group name.
+    assert_eq!(
+        shown.sender.as_ref().map(|sender| sender.id.as_str()),
+        Some(ALICE)
+    );
+    assert!(!shown.is_group);
+}
+
+/// #1224: a row that arrives while a refetch of the centre is on its way stays in the list when
+/// that refetch's answer (from before the row) lands. Before, the old answer replaced the list
+/// and the row was gone until the next read came back.
+#[tokio::test]
+async fn a_new_row_survives_an_older_answer_landing_after_it() {
+    let rig = w2_rig().await;
+    script_notifications(
+        &rig,
+        vec![notification(
+            "n-old",
+            "USER_MENTION",
+            Some(CHANNEL),
+            None,
+            false,
+        )],
+    );
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.notifications().rows.len(), 1);
+
+    let ids = |rig: &Rig| -> Vec<String> {
+        rig.core
+            .notifications()
+            .rows
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    };
+    let notifications = semaphore_core::cache::keys::op("notificationsControllerGetNotifications");
+    // The refetch on its way was answered before n-new existed.
+    let release_stale = rig.backend.w2.hold("notifications");
+    rig.core.invalidate(&notifications);
+    let ((), ()) = tokio::join!(rig.core.run_until_idle(), async {
+        while rig.backend.w2.count("notifications") < 2 {
+            tokio::task::yield_now().await;
+        }
+        // Made after the answer on its way was: a second later than n-old.
+        let mut arrived = new_notification("n-new", "USER_MENTION", Some(CHANNEL), None, ALICE);
+        if let semaphore_core::realtime::RealtimeEvent::Event { payload, .. } = &mut arrived {
+            payload["createdAt"] = json!("2026-09-22T18:00:01.000Z");
+        }
+        rig.core.ingest(arrived);
+        assert_eq!(ids(&rig), vec!["n-new", "n-old"], "the event's row");
+        // The read again that the old answer sets off is held.
+        let release_fresh = rig.backend.w2.hold("notifications");
+        release_stale.send(()).unwrap();
+        while rig.backend.w2.count("notifications") < 3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            ids(&rig),
+            vec!["n-new", "n-old"],
+            "the old answer has landed: the row that came after it is still there"
+        );
+        let mut fresh = notification("n-new", "USER_MENTION", Some(CHANNEL), None, false);
+        fresh["createdAt"] = json!("2026-09-22T18:00:01.000Z");
+        script_notifications(
+            &rig,
+            vec![
+                fresh,
+                notification("n-old", "USER_MENTION", Some(CHANNEL), None, false),
+            ],
+        );
+        release_fresh.send(()).unwrap();
+    });
+    assert_eq!(ids(&rig), vec!["n-new", "n-old"]);
 }
 
 #[tokio::test]
@@ -1546,4 +1658,159 @@ async fn going_idle_tells_the_transport_and_the_server_once() {
         rig.realtime.emitted.lock().unwrap().last().unwrap().1,
         json!({ "idle": false })
     );
+}
+
+#[tokio::test]
+async fn a_friend_request_from_someone_else_reads_the_list_again_at_once() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.friends();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("requests"), 1);
+    rig.backend.w2.answer(
+        "requests",
+        json!({
+            "sent": [request("r-out", ME, CAROL)],
+            "received": [request("r-in", BOB, ME), request("r-dave", DAVE, ME)],
+        }),
+    );
+    rig.events.take();
+    for name in [
+        "friendRequestSent",
+        "friendRequestAccepted",
+        "friendRequestDeclined",
+        "friendRequestCancelled",
+        "friendRemoved",
+    ] {
+        rig.core.ingest(event(
+            name,
+            json!({ "friendshipId": "r-dave", "userAId": DAVE, "userBId": ME }),
+        ));
+        rig.core.run_until_idle().await;
+    }
+    assert_eq!(
+        rig.backend.w2.count("requests"),
+        6,
+        "each friend event reads the requests again, without the list being shown"
+    );
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(rig.core.friends().incoming.len(), 2);
+}
+
+#[tokio::test]
+async fn a_friend_event_reads_nothing_while_no_list_was_read() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    for name in ["friendRequestSent", "friendRemoved"] {
+        rig.core.ingest(event(
+            name,
+            json!({ "friendshipId": "r-dave", "userAId": DAVE, "userBId": ME }),
+        ));
+        rig.core.run_until_idle().await;
+    }
+    assert_eq!(rig.backend.w2.count("friends"), 0);
+    assert_eq!(rig.backend.w2.count("requests"), 0);
+    assert_eq!(rig.backend.w2.count("blocked"), 0);
+}
+
+// --- A blocked one-to-one DM (#1259) ---
+
+#[tokio::test]
+async fn a_dm_partner_i_blocked_is_named_and_a_group_never_is() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(ALICE, "alice")]));
+    // The first read asks for the block list too, so the DM screen needs no Friends visit.
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("blocked"), 1);
+    let partner = rig.core.dm_blocked_partner(DM_ALICE.into()).unwrap();
+    assert_eq!(partner.id, ALICE);
+    // ALICE is in the group too, but a block doesn't stop a group DM.
+    assert_eq!(rig.core.dm_blocked_partner(GROUP.into()), None);
+    assert_eq!(rig.core.dm_blocked_partner("unknown".into()), None);
+}
+
+#[tokio::test]
+async fn a_dm_partner_not_blocked_is_none() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(DAVE, "dave")]));
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+}
+
+#[tokio::test]
+async fn blocking_and_unblocking_here_name_and_clear_the_dm_partner() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+
+    rig.backend.w2.answer("block", json!({ "success": true }));
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(ALICE, "alice")]));
+    rig.events.take();
+    rig.core.block_user(ALICE.into()).await.unwrap();
+    rig.core.run_until_idle().await;
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(
+        rig.core
+            .dm_blocked_partner(DM_ALICE.into())
+            .map(|user| user.id),
+        Some(ALICE.to_owned())
+    );
+
+    rig.backend.w2.answer("unblock", json!({ "success": true }));
+    rig.backend.w2.answer("blocked", json!([]));
+    rig.core.unblock_user(ALICE.into()).await.unwrap();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+}
+
+#[tokio::test]
+async fn a_block_on_another_device_reads_the_block_list_again() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
+    let reads = rig.backend.w2.count("blocked");
+
+    // Blocked on the phone: only this user's sessions hear it.
+    rig.backend
+        .w2
+        .answer("blocked", json!([user_entity(ALICE, "alice")]));
+    rig.events.take();
+    rig.core.ingest(event(
+        "userBlocksChanged",
+        json!({ "blockedUserId": ALICE, "blocked": true }),
+    ));
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w2.count("blocked"), reads + 1);
+    assert!(viewed(&rig.events.take(), &ViewKey::Friends));
+    assert_eq!(
+        rig.core
+            .dm_blocked_partner(DM_ALICE.into())
+            .map(|user| user.id),
+        Some(ALICE.to_owned())
+    );
+
+    // And unblocked there.
+    rig.backend.w2.answer("blocked", json!([]));
+    rig.core.ingest(event(
+        "userBlocksChanged",
+        json!({ "blockedUserId": ALICE, "blocked": false }),
+    ));
+    rig.core.dm_blocked_partner(DM_ALICE.into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
 }

@@ -2,16 +2,22 @@
 
 package app.semaphorechat.android.voice
 
+import uniffi.semaphore.Reception
+import uniffi.semaphore.RemoteSource
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.WatchedStream
+import uniffi.semaphore.trackReception
 
 /**
- * Which remote tracks a call downloads. Joining subscribes only the microphones and the
- * soundboard; a camera, a screen share and the screen's audio download nothing until watched. The
- * web client's `useTrackSubscription` and core's `reception` (desktop) follow the same rule.
+ * Which remote tracks a call downloads: core's `reception` (`track_reception` through the
+ * bindings), the rule the desktop and the web follow too. Joining receives only the microphones
+ * and the soundboard; a camera, a screen share and the screen's audio download nothing until the
+ * user presses Watch ([WatchedStream]), and Stop watching unsubscribes them. A watched picture
+ * that no tile shows (scrolled away, the call view closed) is [Reception.PAUSE]d rather than
+ * dropped, so it comes back with one message.
  *
- * Android has no Watch button yet, so a video tile on screen (core's [VideoDemand]) is the watch,
- * as `reception` treats a demand with no watched streams; a tile that leaves the screen, or the
- * call view closing, stops watching it.
+ * A tile on screen ([VideoDemand]) is received whatever the watched set says, so the call view
+ * asks only for watched tiles.
  */
 
 /** Where a remote publication comes from, as LiveKit labels it. */
@@ -32,24 +38,35 @@ data class RemoteTrackInfo(
     val video: Boolean,
 )
 
+private fun TrackSource.remote(): RemoteSource = when (this) {
+    TrackSource.Microphone -> RemoteSource.MICROPHONE
+    TrackSource.Camera -> RemoteSource.CAMERA
+    TrackSource.ScreenShare -> RemoteSource.SCREEN_SHARE
+    TrackSource.ScreenShareAudio -> RemoteSource.SCREEN_SHARE_AUDIO
+    TrackSource.Unknown -> RemoteSource.UNKNOWN
+}
+
 /**
- * Whether each of [tracks] should be subscribed, in order, with [demands] the tiles on screen.
- * Audio mics and the audio soundboard always; a video track while its tile is on screen; a
- * screen's audio while that person's screen tile is on screen; anything else never.
+ * What to do with each of [tracks], in order: core's answer for the [watched] streams and the
+ * tiles on screen ([demands]), with the soundboard dropped while [soundboard] is off (Settings >
+ * Voice & video, "Soundboard sounds"; core has no such setting).
+ *
+ * Turning the soundboard off can't silence a sound an Android phone plays: the SDK can only mix it
+ * into that person's mic (#1182).
  */
-fun subscriptions(tracks: List<RemoteTrackInfo>, demands: List<VideoDemand>): List<Boolean> {
-    val demanded = demands.mapTo(mutableSetOf()) { it.trackSid }
-    // Whose screen a tile shows: their share's audio comes with it.
-    val screensShown = tracks
-        .filter { it.video && it.source == TrackSource.ScreenShare && it.sid in demanded }
-        .mapTo(mutableSetOf()) { it.identity }
-    return tracks.map { track ->
-        when {
-            track.video -> track.sid in demanded
-            track.name == SOUNDBOARD_TRACK_NAME -> true
-            track.source == TrackSource.Microphone -> true
-            track.source == TrackSource.ScreenShareAudio -> track.identity in screensShown
-            else -> false
-        }
+fun receptions(
+    tracks: List<RemoteTrackInfo>,
+    watched: List<WatchedStream>,
+    demands: List<VideoDemand>,
+    soundboard: Boolean = true,
+): List<Reception> {
+    if (tracks.isEmpty()) return emptyList()
+    val answers = trackReception(
+        tracks.map { uniffi.semaphore.RemoteTrackInfo(it.identity, it.sid, it.name, it.source.remote(), it.video) },
+        watched,
+        demands,
+    )
+    return tracks.mapIndexed { index, track ->
+        if (!soundboard && !track.video && track.name == SOUNDBOARD_TRACK_NAME) Reception.DROP else answers[index]
     }
 }

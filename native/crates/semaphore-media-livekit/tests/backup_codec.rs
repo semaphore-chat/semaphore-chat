@@ -13,7 +13,12 @@
 //! encodings pause when the last viewer that needs them leaves.
 //!
 //! The filter is process-wide, so the tests run one at a time (the proof script passes
-//! `--test-threads=1`).
+//! `--test-threads=1`), and it is on only while such a viewer connects (`Viewer::join`): the
+//! client adds its receive sections, filtered, when it connects, and the SFU settles that
+//! connection's video codecs from them. Left on while the sharer connects (or reconnects), it takes
+//! H.264 from the sharer's connection too: the primary sender falls back to VP8 next to the VP8
+//! backup, the SFU rejects the second stream's layers ("duplicate layer"), and the viewer's VP8
+//! stalls after a few frames (#1272).
 
 #[path = "../examples/common/token.rs"]
 mod token;
@@ -94,9 +99,7 @@ async fn a_viewer_without_h264_gets_the_vp8_backup() {
         None,
         "no backup before anyone needs it"
     );
-    receive_codec_filter::set(&["h264"]);
-    let (codec, frames) = watch(&url, &room, "vp8").await;
-    receive_codec_filter::set(&[]);
+    let (codec, frames) = watch(&url, &room, WITHOUT_H264, "vp8").await;
     assert_eq!(codec, "vp8");
     assert!(frames > 0);
     assert_eq!(share.track.backup_codec(), Some(VideoCodec::VP8));
@@ -108,9 +111,7 @@ async fn regression_moves_a_viewer_without_h264_to_the_backup() {
     let url = needs!();
     let room = room_name("regression");
     let share = Share::start(&url, &room, BackupCodecPolicy::Regression).await;
-    receive_codec_filter::set(&["h264"]);
-    let (codec, frames) = watch(&url, &room, "vp8").await;
-    receive_codec_filter::set(&[]);
+    let (codec, frames) = watch(&url, &room, WITHOUT_H264, "vp8").await;
     assert_eq!(codec, "vp8");
     assert!(frames > 0);
     assert_eq!(share.track.backup_codec(), Some(VideoCodec::VP8));
@@ -122,8 +123,7 @@ async fn a_viewer_that_decodes_h264_gets_the_primary() {
     let url = needs!();
     let room = room_name("h264");
     let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
-    receive_codec_filter::set(&[]);
-    let (codec, frames) = watch(&url, &room, "h264").await;
+    let (codec, frames) = watch(&url, &room, &[], "h264").await;
     assert_eq!(codec, "h264");
     assert!(frames > 0);
     assert_eq!(share.track.backup_codec(), None, "nobody needed the backup");
@@ -135,10 +135,8 @@ async fn unpublishing_removes_the_backup_sender() {
     let url = needs!();
     let room = room_name("unpublish");
     let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
-    receive_codec_filter::set(&["h264"]);
-    let viewer = Viewer::join(&url, &room).await;
+    let viewer = Viewer::join(&url, &room, WITHOUT_H264).await;
     viewer.decodes("vp8").await;
-    receive_codec_filter::set(&[]);
     assert!(vp8_flowing(&share.room).await, "VP8 goes out while watched");
 
     let sid = share.publication_sid();
@@ -163,9 +161,9 @@ async fn the_backup_comes_back_after_a_full_reconnect() {
     let url = needs!();
     let room = room_name("reconnect");
     let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
-    // Kept on for the whole test: the viewer must stay unable to decode H.264.
-    receive_codec_filter::set(&["h264"]);
-    let mut viewer = Viewer::join(&url, &room).await;
+    // The viewer's connection keeps the codecs it joined with. The filter is off again by the
+    // time the sharer reconnects, so the sharer's new connection still sends H.264.
+    let mut viewer = Viewer::join(&url, &room, WITHOUT_H264).await;
     viewer.decodes("vp8").await;
     let before = share.publication_sid();
 
@@ -176,7 +174,6 @@ async fn the_backup_comes_back_after_a_full_reconnect() {
         .expect("full reconnect");
     viewer.follow_republish().await;
     let (codec, _) = viewer.decodes("vp8").await;
-    receive_codec_filter::set(&[]);
     assert_eq!(codec, "vp8");
     assert_ne!(
         share.publication_sid(),
@@ -193,10 +190,8 @@ async fn vp8_pauses_when_its_last_viewer_leaves() {
     let url = needs!();
     let room = room_name("pause");
     let share = Share::start(&url, &room, BackupCodecPolicy::Simulcast).await;
-    receive_codec_filter::set(&["h264"]);
-    let viewer = Viewer::join(&url, &room).await;
+    let viewer = Viewer::join(&url, &room, WITHOUT_H264).await;
     viewer.decodes("vp8").await;
-    receive_codec_filter::set(&[]);
     assert!(vp8_flowing(&share.room).await, "VP8 goes out while watched");
 
     viewer.room.close().await.expect("viewer leaves");
@@ -224,7 +219,7 @@ struct Share {
     room: Room,
     track: LocalVideoTrack,
     running: Arc<AtomicBool>,
-    feeder: std::thread::JoinHandle<()>,
+    feeder: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Share {
@@ -297,7 +292,7 @@ impl Share {
             room,
             track,
             running,
-            feeder,
+            feeder: Some(feeder),
         }
     }
 
@@ -306,17 +301,27 @@ impl Share {
         self.track.sid()
     }
 
-    async fn stop(self) {
+    async fn stop(mut self) {
         self.running.store(false, Ordering::Relaxed);
-        let _ = self.feeder.join();
+        if let Some(feeder) = self.feeder.take() {
+            let _ = feeder.join();
+        }
         self.room.close().await.expect("publisher leaves");
     }
 }
 
-/// Joins as a viewer and polls the share's inbound stats until `want` frames are decoded.
-/// Returns the codec and the frame count.
-async fn watch(url: &str, room: &str, want: &str) -> (String, u32) {
-    let viewer = Viewer::join(url, room).await;
+/// A failed test drops its share without `stop`: the feeder still ends, rather than encode frames
+/// for the rest of the run.
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Joins as a viewer that won't receive `excluded` and polls the share's inbound stats until
+/// `want` frames are decoded. Returns the codec and the frame count.
+async fn watch(url: &str, room: &str, excluded: &[&str], want: &str) -> (String, u32) {
+    let viewer = Viewer::join(url, room, excluded).await;
     let seen = viewer.decodes(want).await;
     viewer.room.close().await.expect("viewer leaves");
     seen
@@ -329,11 +334,16 @@ struct Viewer {
 }
 
 impl Viewer {
-    async fn join(url: &str, room: &str) -> Self {
+    /// Joins as a viewer whose connection won't receive `excluded` (for its whole life: the filter
+    /// is only on while it connects, and cleared even if connecting panics).
+    async fn join(url: &str, room: &str, excluded: &[&str]) -> Self {
         let token = token::dev_token(room, "viewer", "Viewer");
-        let (room, mut events) = Room::connect(url, &token, RoomOptions::default())
-            .await
-            .expect("viewer connects");
+        let (room, mut events) = {
+            let _filter = CodecFilter::excluding(excluded);
+            Room::connect(url, &token, RoomOptions::default())
+                .await
+                .expect("viewer connects")
+        };
         let track = next_video_track(&mut events).await;
         Self {
             room,
@@ -369,6 +379,26 @@ impl Viewer {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         panic!("no {want} frames decoded within {WAIT:?}; last seen {last:?}");
+    }
+}
+
+/// What a viewer that can't decode H.264 won't receive.
+const WITHOUT_H264: &[&str] = &["h264"];
+
+/// The process-wide receive codec filter, cleared when dropped (a panic included), so it never
+/// outlives the connect it was set for.
+struct CodecFilter;
+
+impl CodecFilter {
+    fn excluding(codecs: &[&str]) -> Self {
+        receive_codec_filter::set(codecs);
+        Self
+    }
+}
+
+impl Drop for CodecFilter {
+    fn drop(&mut self) {
+        receive_codec_filter::set(&[]);
     }
 }
 

@@ -25,6 +25,7 @@ use crate::commands::notify::tag_for;
 use crate::model::{
     CallCancelReason, Conversation, MessageLink, NotificationKind, NotificationSettings,
     NotifyLevel, NotifySound, OsNotification, PushPayload, PushedCallCancel, PushedCallRing,
+    UserView,
 };
 use serde_json::Value;
 
@@ -80,6 +81,13 @@ pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
     // One per conversation, as a socket notification's: a newer one replaces it.
     let tag = tag_for(&conversation)?;
     let kind = kind_from_push(data);
+    let is_group = match &conversation {
+        Conversation::Channel { .. } => true,
+        _ => data
+            .get("isGroup")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
     let sound = match kind {
         NotificationKind::DirectMessage => NotifySound::Dm,
         NotificationKind::Mention | NotificationKind::ThreadReply => NotifySound::Mention,
@@ -98,6 +106,17 @@ pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
         },
         parent_message_id: pushed_str(data, "parentMessageId").map(str::to_owned),
         sound: Some(sound),
+        // Newer servers name the sender and the conversation; an older one leaves them out.
+        sender: pushed_str(data, "authorId").map(|author_id| UserView {
+            id: author_id.to_owned(),
+            username: pushed_str(data, "authorUsername")
+                .unwrap_or_default()
+                .to_owned(),
+            display_name: pushed_str(data, "authorName").map(str::to_owned),
+            avatar_file_id: pushed_str(data, "authorAvatarFileId").map(str::to_owned),
+        }),
+        conversation_title: pushed_str(data, "conversationName").map(str::to_owned),
+        is_group,
     })
 }
 
@@ -808,6 +827,51 @@ mod tests {
             notification.tag,
             tag_for(&Conversation::DirectMessage { id: PUSH_DM.into() }).unwrap()
         );
+    }
+
+    #[test]
+    fn a_push_from_a_newer_server_names_the_sender_and_the_conversation() {
+        let mut data = channel_data("CHANNEL_MESSAGE");
+        data["authorId"] = Value::String("author-1".into());
+        data["authorUsername"] = Value::String("ada".into());
+        data["authorName"] = Value::String("Ada L".into());
+        data["authorAvatarFileId"] = Value::String("file-1".into());
+        data["conversationName"] = Value::String("#general".into());
+        let notification = from_push_payload(&push_payload(data)).expect("a channel push");
+        assert_eq!(
+            notification.sender,
+            Some(UserView {
+                id: "author-1".into(),
+                username: "ada".into(),
+                display_name: Some("Ada L".into()),
+                avatar_file_id: Some("file-1".into()),
+            })
+        );
+        assert_eq!(notification.conversation_title.as_deref(), Some("#general"));
+        assert!(notification.is_group, "a channel is a group");
+
+        let mut dm = channel_data("DIRECT_MESSAGE");
+        dm["channelId"] = Value::Null;
+        dm["directMessageGroupId"] = Value::String(PUSH_DM.into());
+        dm["isGroup"] = Value::Bool(true);
+        let group = from_push_payload(&push_payload(dm.clone())).expect("a group DM push");
+        assert!(group.is_group);
+        dm["isGroup"] = Value::Bool(false);
+        assert!(!from_push_payload(&push_payload(dm)).unwrap().is_group);
+    }
+
+    #[test]
+    fn a_push_from_an_older_server_has_no_sender() {
+        let notification =
+            from_push_payload(&push_payload(channel_data("USER_MENTION"))).expect("a push");
+        assert_eq!(notification.sender, None);
+        assert_eq!(notification.conversation_title, None);
+        assert!(notification.is_group);
+
+        let mut dm = channel_data("DIRECT_MESSAGE");
+        dm["channelId"] = Value::Null;
+        dm["directMessageGroupId"] = Value::String(PUSH_DM.into());
+        assert!(!from_push_payload(&push_payload(dm)).unwrap().is_group);
     }
 
     #[test]

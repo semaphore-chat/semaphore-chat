@@ -23,12 +23,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.NetworkState
 import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.MobileHost
@@ -39,6 +41,12 @@ import uniffi.semaphore_mobile.start
  * it. Built on first use and kept for the life of the process, so an activity recreated on
  * rotation finds the same ones.
  */
+/**
+ * Where the sign-in page hands sign in with browser's code back (core's `APP_CALLBACK`): a scheme
+ * of the app's own, which only BrowserSignInActivity answers.
+ */
+const val BROWSER_SIGN_IN_LINK = "app.semaphorechat.android://sign-in"
+
 object SemaphoreHost {
     private val lock = Mutex()
 
@@ -52,6 +60,8 @@ object SemaphoreHost {
         private val connectivity: ConnectivityManager?,
         /** The chat's pictures, through core's `file`. */
         val images: AttachmentLoader,
+        /** Avatars and community icons, through core's `file`, in caches of their own by drawn size. */
+        val avatars: AvatarLoaders,
         /** Opens sent files in other apps. */
         val files: FileOpener,
         /** The call's state and controls, and the LiveKit room behind them. */
@@ -59,6 +69,10 @@ object SemaphoreHost {
         private val gateway: LiveKitRoomGateway,
         /** The DM call ringing, and where it shows (the in-app prompt or the call notification). */
         val incoming: IncomingCalls,
+        /** The image viewer's pictures at screen size, through core's `file`. */
+        val viewerPictures: ViewerPictureLoader,
+        /** The call's sound cues (#1183). */
+        private val cues: CallCues,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -68,6 +82,16 @@ object SemaphoreHost {
             gateway.snapshot().participants.firstOrNull { it.identity == identity }?.audioTracks?.size ?: 0
 
         /**
+         * How many of [identity]'s video tracks the engine asks the server for (the SDK's
+         * `isDesired`). Stop watching sets it false and tells the server at once; the SDK keeps
+         * the track object on the publication until the server renegotiates, so
+         * [subscribedVideoTracks] can lag behind it.
+         */
+        fun desiredVideoTracks(identity: String): Int =
+            gateway.snapshot().participants.firstOrNull { it.identity == identity }
+                ?.publications?.count { it.video && it.desired } ?: 0
+
+        /**
          * How many of [identity]'s video tracks are subscribed (the device test asserts a tile on
          * screen made the engine subscribe the demo's camera).
          */
@@ -75,9 +99,24 @@ object SemaphoreHost {
             gateway.snapshot().participants.firstOrNull { it.identity == identity }
                 ?.videoTracks?.count { it.subscribed } ?: 0
 
+        /**
+         * Closes the LiveKit room at once, under core and the engine, as a hang-up that lands
+         * mid-negotiation does inside the SDK (DeviceCallTeardownTest, #1258).
+         */
+        internal fun disconnectRoomForTest() = gateway.disconnect()
+
+        /** Whether the gateway's LiveKit room was released (for the device tests). */
+        internal val gatewayReleased: Boolean get() = gateway.released
+
+        /**
+         * Only the device tests close a session ([shutdownForTest]); in the app one session lasts
+         * the process, and signing out keeps it. Releases the gateway's room after the disconnect.
+         */
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
+            gateway.release()
+            cues.close()
             events.close()
             scope.cancel()
             host.shutdown()
@@ -104,6 +143,12 @@ object SemaphoreHost {
     /** A notification tapped before the core had started: opened once it has. */
     private var pendingTap: NotificationTap? = null
 
+    /** A `semaphore://` link opened before the core had started: handed on once it has. */
+    private var pendingAppLink: String? = null
+
+    /** A sign-in code came back before a session was up: its attempt is gone (#1170). */
+    private var pendingBrowserSignInExpired = false
+
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
 
@@ -111,6 +156,50 @@ object SemaphoreHost {
     internal fun pendingCallForTest(): CallTap? = synchronized(lifecycle) { pendingCall }
 
     internal fun clearPendingCallForTest() = synchronized(lifecycle) { pendingCall = null }
+
+    /**
+     * A `semaphore://` link opened the app (MainActivity's `VIEW` intent): its screen or sheet, now
+     * or once started (and signed in). Only that scheme: the activity is exported, so another app
+     * can name it with any address, and a web address from outside is not ours to read.
+     */
+    fun openAppLink(link: String) {
+        if (!isDeepLink(link)) return
+        val started = synchronized(lifecycle) {
+            if (session == null) pendingAppLink = link
+            session
+        } ?: return
+        started.model.openAppLink(link)
+    }
+
+    /**
+     * The browser came back from sign in with browser (BrowserSignInActivity's link): core checks
+     * it against the attempt it waits on. With no session running the attempt died with the
+     * process, so the link is dropped. Never logged: it holds the sign-in code and `state`.
+     */
+    fun finishBrowserSignIn(link: String) {
+        if (!isBrowserSignInLink(link)) return
+        val running = synchronized(lifecycle) {
+            // No session: the attempt died with the process. Only that is kept, never the link,
+            // and sign-in says so once the session is up.
+            if (session == null && isBrowserSignInCode(link)) pendingBrowserSignInExpired = true
+            session
+        }
+        running?.model?.auth?.finishBrowserSignIn(link)
+    }
+
+    /** The sign-in receiver's scheme and host (core checks the rest). */
+    internal fun isBrowserSignInLink(link: String): Boolean =
+        link.startsWith("$BROWSER_SIGN_IN_LINK?", ignoreCase = true)
+
+    /**
+     * Opens sign in with browser's page; a device test swaps it to catch the page instead of
+     * opening a browser (the emulator image has none).
+     */
+    @Volatile
+    var browserOpenerForTest: ((String) -> Unit)? = null
+
+    /** A `semaphore://` address, the only kind another app may hand us. */
+    internal fun isDeepLink(link: String): Boolean = link.startsWith("semaphore://", ignoreCase = true)
 
     /** A ring's notification, its Answer or the full-screen ring's Answer (CallIntentActivity's intent). */
     fun callTapped(tap: CallTap) {
@@ -177,6 +266,8 @@ object SemaphoreHost {
         val core = started.host.core()
         // A ring moves from the app to the call notification.
         started.incoming.setForeground(false)
+        // The call details sheet is live numbers: no refresh loop while nothing shows it.
+        started.voice?.backgrounded()
         // No conversation is on screen now, so its messages notify again.
         core.setFocused(false)
         // While ConnectionService runs or a call does, the socket stays open and core's
@@ -198,6 +289,12 @@ object SemaphoreHost {
      * while the socket was closed resumes it.
      */
     fun inCall(on: Boolean) = applyLifecycle { state.inCall(on) }
+
+    /**
+     * A notification's Reply or Mark as read started or ended ([NotificationActionService]):
+     * like [inCall], core stays connected while one runs and suspends after unless kept.
+     */
+    fun notificationAction(on: Boolean) = applyLifecycle { state.notificationAction(on) }
 
     private fun applyLifecycle(change: () -> HostLifecycle.Action) {
         var action = HostLifecycle.Action.None
@@ -248,6 +345,9 @@ object SemaphoreHost {
 
     private suspend fun create(app: Context): Session {
         NativeLib.init(app)
+        // Before any screen: an earlier process's share copies and camera captures are swept (a
+        // capture's conversation is gone with that process, so its result is dropped, not misplaced).
+        ShareStore.get(app)
         // noBackupFilesDir: neither the remembered server nor the sealed secrets go into backups.
         val base = app.noBackupFilesDir
         val events = EventPipe()
@@ -278,10 +378,22 @@ object SemaphoreHost {
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
-        val network = connectivity?.let { watchNetwork(it, core) }
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
         val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
+        val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = screenSide(app))
+        val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
+        val avatars = AvatarLoaders(
+            small = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Md), budgetBytes = smallAvatarCacheBytes(), cover = true),
+            large = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Xl), budgetBytes = largeAvatarCacheBytes(), cover = true),
+        )
+        // The network back: pictures that failed while it was gone, and still on screen, try again.
+        val network = connectivity?.let {
+            watchNetwork(it, core) {
+                images.retryFailed()
+                avatars.retryFailed()
+            }
+        }
         // Pictures from other sites: only ever through the library's gate, off until core's rule
         // says otherwise for the account signed in (RemoteContent).
         val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = imageSide(app))
@@ -301,6 +413,9 @@ object SemaphoreHost {
             outputs = VoiceOutputs.of(gateway.audioOutputs),
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
+            watchLog = { android.util.Log.i("SemaphoreWatch", it) },
+            mediaSettings = voiceSettings.settings,
+            engineControls = engine,
             cameraAllowed = {
                 app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             },
@@ -312,6 +427,15 @@ object SemaphoreHost {
                     }
             },
         )
+        // The call's sound cues (#1183), as this phone's Call sounds setting allows.
+        val callSounds = CallSoundsStore(PrefsCallSoundsStorage(app))
+        val cues = CallCues(
+            events = events.observed,
+            calling = calling(voice.call),
+            scope = modelScope,
+            settings = { callSounds.settings.value },
+            player = SoundPoolCuePlayer(app),
+        )
         val incoming = IncomingCalls(
             read = { core.incomingCall() },
             events = events.observed,
@@ -322,11 +446,18 @@ object SemaphoreHost {
             expire = { core.expireIncomingCall() },
             foreground = inForeground,
         )
-        val store = CoreStore(core, modelScope, events.events, notifier = AndroidNotifier(app),
-            onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh) {
+        // Cleared when a session really ends, not on the signed-out read a cold start makes.
+        val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
+        val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
+        val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
+            onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
+            assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
+        ) {
             remoteContent.sessionEnded()
             pictures.clear()
             images.clear()
+            viewerPictures.clear()
+            avatars.clear()
             runCatching { files.clear() }
             // Signed out: there is nothing to stay connected for. A tap is not dropped here: this
             // runs once for the signed-out read every start makes before its restore, which is
@@ -334,6 +465,8 @@ object SemaphoreHost {
             // belongs to a restore, and a restore that comes back signed out drops it).
             ConnectionService.stop(app)
             voice.sessionEnded()
+            // The engine outlives the account: its per-user volumes were this account's.
+            engine.sessionEnded()
         }
         val model = AppModel(
             core = core,
@@ -342,23 +475,43 @@ object SemaphoreHost {
             lastCommunity = FileLastCommunity(File(base, "last-community")),
             lastServer = started.lastServer(),
             networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
-            onSignedIn = { PushController.refresh(app) },
-            onSignedOut = { PushController.sessionEnded(app) },
+            onSignedIn = { server ->
+                // First: another account's notifications go before this one's are posted.
+                (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
+                PushController.refresh(app)
+            },
+            onSignedOut = {
+                PushController.sessionEnded(app)
+                notifications.sessionEnded()
+                // A share waiting for its conversation, every shared copy and camera capture, was this account's.
+                ShareStore.get(app).dropAll()
+                // The instance admin pages, their forms and the settings base were this account's.
+                store.instanceAdmin.reset()
+            },
+            onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
             voiceSettings = voiceSettings,
+            callSounds = callSounds,
             ringing = incoming.ring,
             remoteContent = remoteContent,
             pictures = pictures,
+            recents = FileRecentConversations(java.io.File(app.filesDir, "recent-conversations")),
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, files, voice, gateway, incoming)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
+        var appLink: String? = null
+        var browserSignInExpired = false
         val suspend = synchronized(lifecycle) {
             session = startedSession
+            browserSignInExpired = pendingBrowserSignInExpired
+            pendingBrowserSignInExpired = false
             tapped = pendingTap
             pendingTap = null
+            appLink = pendingAppLink
+            pendingAppLink = null
             call = pendingCall
             pendingCall = null
             state.started() == HostLifecycle.Action.Suspend
@@ -366,6 +519,8 @@ object SemaphoreHost {
         if (suspend) core.suspend()
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
+        appLink?.let(model::openAppLink)
+        if (browserSignInExpired) model.auth.browserSignInExpired()
         // The foreground as it is now: the activity may have come and gone during the start.
         incoming.setForeground(inForeground)
         return startedSession
@@ -374,15 +529,24 @@ object SemaphoreHost {
     /** Pixels on the longer side of the largest image box (320 dp) on this screen. */
     private fun imageSide(app: Context): Int = (320 * app.resources.displayMetrics.density).toInt().coerceAtLeast(320)
 
+    /** The screen's longer side in pixels: the viewer decodes a picture no bigger. */
+    private fun screenSide(app: Context): Int =
+        app.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }.coerceAtLeast(320)
+
+    /** An avatar bucket's largest size, [side], in pixels on this screen: its avatars are decoded no bigger. */
+    private fun avatarSide(app: Context, side: androidx.compose.ui.unit.Dp): Int =
+        (side.value * app.resources.displayMetrics.density).toInt().coerceAtLeast(side.value.toInt())
+
     private object SystemClock : WallClock {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
     }
 
     /** The default network coming and going, as core's `network_changed`. */
-    private fun watchNetwork(connectivity: ConnectivityManager, core: SemaphoreCore): ConnectivityManager.NetworkCallback {
+    private fun watchNetwork(connectivity: ConnectivityManager, core: SemaphoreCore, onAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 core.networkChanged(NetworkState.AVAILABLE)
+                onAvailable()
             }
 
             override fun onLost(network: Network) {

@@ -61,6 +61,9 @@ const actions = vi.hoisted(() => ({
   pin: vi.fn(async () => undefined),
   unpin: vi.fn(async () => undefined),
   save: vi.fn((_id: string, _text: string) => undefined),
+  // The edit against the limit, and a refusal the next save gets (the server's words), set per test.
+  editLength: { remaining: 4000, counter: undefined as number | undefined, over: false },
+  failWith: null as string | null,
 }));
 vi.mock('../../../data/chat/useMessageActions', async () => {
   const ReactMod = await import('react');
@@ -68,16 +71,23 @@ vi.mock('../../../data/chat/useMessageActions', async () => {
     useMessageActions: (message: Message) => {
       const [isEditing, setEditing] = ReactMod.useState(false);
       const [editText, setEditText] = ReactMod.useState('');
+      const [editError, setEditError] = ReactMod.useState<string | null>(null);
       return {
         isEditing,
         editText,
         setEditText,
+        editLength: actions.editLength,
+        editError,
         handleEditClick: () => {
           setEditText(message.spans.map((s) => s.text ?? '').join(''));
           setEditing(true);
         },
         handleEditSave: async () => {
           actions.save(message.id, editText);
+          if (actions.failWith !== null) {
+            setEditError(actions.failWith);
+            return;
+          }
           setEditing(false);
         },
         handleEditCancel: () => setEditing(false),
@@ -363,8 +373,37 @@ describe('ChannelChat write side', () => {
     vi.clearAllMocks();
     perms.moderator = false;
     perms.canReact = true;
+    actions.editLength = { remaining: 4000, counter: undefined, over: false };
+    actions.failWith = null;
     rowRenders.clear();
     clearComposerDrafts();
+  });
+
+  it('an edit near the limit shows what is left; over it, the negative count and Enter does not save', async () => {
+    setup([mine()]);
+    actions.editLength = { remaining: 12, counter: 12, over: false };
+    const sheet = await openActionsWithEnter('my words');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Edit message' }));
+    const editor = await screen.findByRole('textbox', { name: 'Edit message' });
+    expect(screen.getByText('12 characters left')).toBeInTheDocument();
+    actions.editLength = { remaining: -3, counter: -3, over: true };
+    fireEvent.change(editor, { target: { value: 'my words, longer' } });
+    expect(await screen.findByText('3 characters over the limit')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(actions.save).not.toHaveBeenCalled();
+  });
+
+  it("a refused edit stays open with its text, and a toast gives the server's reason", async () => {
+    setup([mine()]);
+    actions.failWith = 'Message is too long (max 4000 characters)';
+    const sheet = await openActionsWithEnter('my words');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Edit message' }));
+    const editor = await screen.findByRole('textbox', { name: 'Edit message' });
+    fireEvent.change(editor, { target: { value: 'new words' } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(await screen.findByText('Message is too long (max 4000 characters)')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue('new words');
   });
 
   it('Enter on your own message opens its actions: quick reactions, Reply, Edit, Copy, Delete', async () => {

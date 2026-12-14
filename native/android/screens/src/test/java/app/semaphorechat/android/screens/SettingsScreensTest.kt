@@ -7,6 +7,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,9 +45,9 @@ class SettingsScreensTest {
         themed { SettingsListScreen(SettingsAccount("u", "Alex", "alex"), {}, { opened += it }, { signOut++ }) }
         rule.onNodeWithText("Alex").assertExists()
         rule.onNodeWithText("@alex").assertExists()
-        SettingsSection.entries.forEach { rule.onNodeWithTag("settings-row-${it.name}").performClick() }
+        SettingsSection.entries.forEach { rule.onNodeWithTag("settings-row-${it.name}").performScrollTo().performClick() }
         assertEquals(SettingsSection.entries.toList(), opened)
-        rule.onNodeWithText("Sign out…").performClick()
+        rule.onNodeWithText("Sign out…").performScrollTo().performClick()
         assertEquals(1, signOut)
     }
 
@@ -175,7 +178,7 @@ class SettingsScreensTest {
         var signOut = 0
         themed {
             LoungeScreen(
-                Load.Ready(emptyList()), null, true, "", {}, {}, {}, {}, {}, {}, {},
+                Load.Ready(emptyList()), null, true, "", {}, {}, {}, {}, {}, {},
                 onOpenSettings = { settings++ },
                 onSignOut = { signOut++ },
             )
@@ -184,6 +187,61 @@ class SettingsScreensTest {
         assertEquals(1, signOut)
         rule.onNodeWithTag(LoungeTags.SETTINGS).performClick()
         assertEquals(1, settings)
+    }
+
+    @Test
+    fun theListShowsTheVersionAndOpensAbout() {
+        val opened = mutableListOf<SettingsSection>()
+        themed { SettingsListScreen(SettingsAccount("u", "Alex", "alex"), {}, { opened += it }, {}, version = "1.2.3") }
+        rule.onNodeWithTag(SettingsTags.VERSION).performScrollTo().assertExists()
+        rule.onNodeWithText("Version 1.2.3").assertExists()
+        rule.onNodeWithTag("settings-row-About").performScrollTo().performClick()
+        assertEquals(listOf(SettingsSection.About), opened)
+    }
+
+    @Test
+    fun aboutShowsTheVersionLicenceSourceAndLibraries() {
+        var source = 0
+        var licences = 0
+        themed { AboutScreen("1.2.3", onOpenSource = { source++ }, onOpenLicences = { licences++ }, onBack = {}) }
+        rule.onNodeWithText("Version 1.2.3").assertExists()
+        rule.onNodeWithText(AboutText.LICENCE).assertExists()
+        rule.onNodeWithText(AboutText.SOURCE).performScrollTo().performClick()
+        assertEquals(1, source)
+        rule.onNodeWithText(AboutText.THIRD_PARTY).performScrollTo().performClick()
+        assertEquals(1, licences)
+    }
+
+    @Test
+    fun theLicencesPageShowsTheShortListAndTheFullTexts() {
+        val full = "Fonts: Figtree and Bricolage Grotesque\n====================================\n\nSIL Open Font License, Version 1.1."
+        themed { LicencesScreen(full, onBack = {}) }
+        rule.onNodeWithText("Jetpack Compose and AndroidX — Apache-2.0").assertExists()
+        rule.onNodeWithText("Rust crates: see the source repository").performScrollTo().assertExists()
+        rule.onNodeWithText(AboutText.FULL_LICENCES).performScrollTo().assertExists()
+        rule.onNodeWithTag(SettingsTags.LICENCES_TEXT).performScrollTo().assertExists()
+        rule.onNodeWithText(full).assertExists()
+    }
+
+    @Test
+    fun theLicencesPageWithoutTheAssetShowsTheShortListOnly() {
+        themed { LicencesScreen(null, onBack = {}) }
+        rule.onNodeWithText("Jetpack Compose and AndroidX — Apache-2.0").assertExists()
+        rule.onNodeWithText(AboutText.FULL_LICENCES).assertDoesNotExist()
+        rule.onNodeWithTag(SettingsTags.LICENCES_TEXT).assertDoesNotExist()
+    }
+
+    @Test
+    fun theAllCommunitiesSheetOffersTryAgain() {
+        var retried = 0
+        themed {
+            LoungeScreen(
+                Load.Failed("Service Unavailable (503)"), null, true, "", {}, {}, {}, {}, {}, { retried++ },
+                onOpenSettings = {}, onSignOut = {},
+            )
+        }
+        rule.onNode(hasText(LoungeText.TRY_AGAIN) and hasAnyAncestor(hasTestTag(LoungeTags.SHEET))).performClick()
+        assertEquals(1, retried)
     }
 
     // ----- voice & video ---------------------------------------------------------------------------
@@ -223,6 +281,29 @@ class SettingsScreensTest {
     }
 
     @Test
+    fun theInputModeIsChosen() {
+        var chosen: InputModeChoice? = null
+        themed { VoiceSettingsScreen(VoiceSettingsModel(), VoiceSettingsActions(onInputMode = { chosen = it }), onBack = {}) }
+        rule.onNodeWithText(InputModeChoice.VoiceActivity.label).assertExists()
+        rule.onNodeWithText(InputModeChoice.PushToTalk.label).performScrollTo().performClick()
+        assertEquals(InputModeChoice.PushToTalk, chosen)
+    }
+
+    @Test
+    fun pushToTalkExplainsTheButtonAndHidesTheThreshold() {
+        themed {
+            VoiceSettingsScreen(
+                VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk),
+                VoiceSettingsActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(VoiceSettingsText.PUSH_TO_TALK_HINT).performScrollTo().assertExists()
+        rule.onAllNodesWithText(VoiceSettingsText.THRESHOLD).assertCountEquals(0)
+        rule.onNodeWithText(VoiceSettingsText.SENSITIVITY_DESCRIPTION).assertDoesNotExist()
+    }
+
+    @Test
     fun noEchoWarningWhileItIsOn() {
         themed { VoiceSettingsScreen(VoiceSettingsModel(), VoiceSettingsActions(), onBack = {}) }
         rule.onAllNodesWithText(VoiceSettingsText.ECHO_OFF_WARNING).assertCountEquals(0)
@@ -252,5 +333,84 @@ class SettingsScreensTest {
     fun theMeterSaysWhenTheMicIsTooQuiet() {
         themed { VoiceSettingsScreen(VoiceSettingsModel(sensitivity = 30, level = 31f, sending = false), VoiceSettingsActions(), onBack = {}) }
         rule.onNodeWithTag(VoiceSettingsTags.METER).assertContentDescriptionEquals("Mic level 31, Too quiet to send")
+    }
+
+    @Test
+    fun theUpdatesSectionTogglesAutomaticChecksAndChecksNow() {
+        var automatic: Boolean? = null
+        var checks = 0
+        themed {
+            UpdatesScreen(
+                UpdateSettingsModel(automatic = true),
+                UpdateSettingsActions(onAutomatic = { automatic = it }, onCheckNow = { checks++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(SettingsTags.UPDATE_AUTOMATIC).performClick()
+        assertEquals(false, automatic)
+        rule.onNodeWithTag(SettingsTags.UPDATE_CHECK_NOW).performClick()
+        assertEquals(1, checks)
+    }
+
+    @Test
+    fun theUpdatesSectionOffersTheUpdate() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 10, null)
+        var installed = 0
+        themed {
+            UpdatesScreen(
+                UpdateSettingsModel(state = UpdateState.Available(update)),
+                UpdateSettingsActions(onInstall = { installed++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("Update available (0.13.0)").assertExists()
+        rule.onNodeWithText(UpdateText.UPDATE).performClick()
+        assertEquals(1, installed)
+    }
+
+    @Test
+    fun theUpdatesSectionOffersTheAndroidPermission() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 10, null)
+        var settings = 0
+        themed {
+            UpdatesScreen(
+                UpdateSettingsModel(state = UpdateState.NeedsPermission(update)),
+                UpdateSettingsActions(onOpenSettings = { settings++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(UpdateText.OPEN_SETTINGS).performClick()
+        assertEquals(1, settings)
+    }
+
+    @Test
+    fun theUpdateBannerOffersTheDownloadedVersion() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 100, null)
+        var installed: UpdateInfo? = null
+        themed {
+            UpdateBanner(
+                state = UpdateState.Available(update),
+                onInstall = { installed = it },
+                onOpenSettings = {},
+                onRetry = {},
+            )
+        }
+        rule.onNodeWithText("Update available (0.13.0)").assertExists()
+        rule.onNodeWithTag(UpdateBannerTags.ACTION).performClick()
+        assertEquals(update, installed)
+    }
+
+    @Test
+    fun theUpdateBannerShowsTheDownloadProgress() {
+        val update = UpdateInfo("0.13.0", "https://example.org/a.apk", "9f".repeat(32), 100, null)
+        themed {
+            UpdateBanner(
+                state = UpdateState.Downloading(update, 50, 100),
+                onInstall = {},
+                onOpenSettings = {},
+                onRetry = {},
+            )
+        }
+        rule.onNodeWithText("Downloading update… 50%").assertExists()
     }
 }

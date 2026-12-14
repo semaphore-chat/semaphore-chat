@@ -48,6 +48,10 @@ impl MentionSource for Fixture {
         )
         .collect()
     }
+
+    fn max_message_length(&self) -> u32 {
+        4000
+    }
 }
 
 struct Host {
@@ -86,6 +90,7 @@ struct Log {
     edits: Vec<(String, MessageDraft, Option<Vec<String>>)>,
     cancels: Vec<String>,
     dictionary: Vec<String>,
+    unblocks: Vec<String>,
 }
 
 struct Rig {
@@ -114,13 +119,26 @@ fn open(
     window_size: Size<gpui_kit::Pixels>,
     drafts: Entity<DraftStore>,
 ) -> Rig {
-    open_mode(cx, window_size, drafts, ComposerMode::Send)
+    open_mode(cx, window_size, drafts, ComposerMode::Send, None)
 }
 
 fn rig_mode(cx: &mut TestAppContext, mode: ComposerMode) -> Rig {
     init(cx);
     let drafts = cx.update(|cx| cx.new(|_| DraftStore::default()));
-    open_mode(cx, size(px(900.), px(800.)), drafts, mode)
+    open_mode(cx, size(px(900.), px(800.)), drafts, mode, None)
+}
+
+/// The composer an instance with its own upload limit builds (`ServerInfo::max_file_bytes`).
+fn rig_with_limit(cx: &mut TestAppContext, max_file_bytes: Option<u64>) -> Rig {
+    init(cx);
+    let drafts = cx.update(|cx| cx.new(|_| DraftStore::default()));
+    open_mode(
+        cx,
+        size(px(900.), px(800.)),
+        drafts,
+        ComposerMode::Send,
+        max_file_bytes,
+    )
 }
 
 fn open_mode(
@@ -128,6 +146,7 @@ fn open_mode(
     window_size: Size<gpui_kit::Pixels>,
     drafts: Entity<DraftStore>,
     mode: ComposerMode,
+    max_file_bytes: Option<u64>,
 ) -> Rig {
     let log = Rc::new(RefCell::new(Log::default()));
     let (window, composer) = cx.update(|cx| {
@@ -151,7 +170,7 @@ fn open_mode(
                             source: Rc::new(Fixture),
                             drafts: store,
                             placeholder: "Type a message...".into(),
-                            max_file_bytes: None,
+                            max_file_bytes,
                             mode,
                         },
                         window,
@@ -191,6 +210,7 @@ fn open_mode(
                         ComposerEvent::AddToDictionary { word } => {
                             log.dictionary.push(word.clone())
                         }
+                        ComposerEvent::Unblock { user_id } => log.unblocks.push(user_id.clone()),
                     }
                 })
                 .detach();
@@ -843,6 +863,56 @@ fn attachment_limits_match_the_web(cx: &mut TestAppContext) {
     assert_eq!(toast(&rig, cx).as_deref(), Some(copy));
 }
 
+/// Adds [files] to [rig], as the file dialog or a drop does.
+fn add_files(rig: &Rig, cx: &mut TestAppContext, files: Vec<PendingAttachment>) {
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |c, cx| c.add_attachments(files, window, cx))
+    });
+}
+
+fn sized(name: &str, bytes: u64) -> PendingAttachment {
+    PendingAttachment {
+        size_bytes: Some(bytes),
+        ..file(name)
+    }
+}
+
+/// The instance's limit is the composer's: a server that takes 25 MB accepts a 20 MB file.
+#[gpui_kit::test]
+fn a_servers_upload_limit_replaces_the_web_fallback(cx: &mut TestAppContext) {
+    let rig = rig_with_limit(cx, Some(25 * 1024 * 1024));
+    add_files(&rig, cx, vec![sized("video.mov", 20 * 1024 * 1024)]);
+    assert_eq!(toast(&rig, cx), None);
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find_by_label("Remove video.mov").is_some()
+    }));
+}
+
+/// A server that takes 5 MB refuses 8 MB, and says the limit it used.
+#[gpui_kit::test]
+fn a_server_that_takes_5_megabytes_refuses_an_8_megabyte_file(cx: &mut TestAppContext) {
+    let rig = rig_with_limit(cx, Some(5 * 1024 * 1024));
+    add_files(&rig, cx, vec![sized("big.bin", 8 * 1024 * 1024)]);
+    assert_eq!(
+        toast(&rig, cx).as_deref(),
+        Some("File \"big.bin\" exceeds the 5 MB size limit")
+    );
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find_by_label("Remove big.bin").is_none()
+    }));
+}
+
+/// A server that sends no limit leaves the web's 10 MB in force.
+#[gpui_kit::test]
+fn no_server_limit_keeps_the_webs_10_megabytes(cx: &mut TestAppContext) {
+    let rig = rig_with_limit(cx, None);
+    add_files(&rig, cx, vec![sized("big.bin", 11 * 1024 * 1024)]);
+    assert_eq!(
+        toast(&rig, cx).as_deref(),
+        Some("File \"big.bin\" exceeds the 10 MB size limit")
+    );
+}
+
 #[gpui_kit::test]
 fn attaching_can_be_turned_off(cx: &mut TestAppContext) {
     let rig = rig(cx);
@@ -1131,6 +1201,128 @@ fn a_denied_user_gets_a_notice_and_no_field(cx: &mut TestAppContext) {
         rig.with(cx, |_, window, _| window.find(id).focused()),
         Some(true)
     );
+}
+
+fn blocked() -> Availability {
+    Availability::Blocked {
+        user_id: "user-aiko".into(),
+    }
+}
+
+fn unblocking(rig: &Rig, cx: &mut TestAppContext) -> bool {
+    rig.with(cx, |composer, _, cx| composer.read(cx).is_unblocking())
+}
+
+#[gpui_kit::test]
+fn a_blocked_dm_shows_a_notice_with_unblock(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.typed(cx, "kept");
+    let id = rig.field_id(cx);
+    rig.availability(cx, blocked());
+    let (label, field, button) = rig.with(cx, |_, window, _| {
+        let notice = window.find(part("notice"));
+        let button = window.find(part("notice-action"));
+        (
+            notice.label().map(str::to_owned),
+            window.try_find(id.clone()),
+            (button.role(), button.label().map(str::to_owned)),
+        )
+    });
+    assert_eq!(
+        label.as_deref(),
+        Some("You can't send messages to a user you blocked.")
+    );
+    assert!(field.is_none());
+    assert_eq!(button, (Some(Role::Button), Some("Unblock".to_owned())));
+    rig.press(cx, "enter");
+    assert_eq!(rig.sends(), 0);
+
+    // Unblock asks the owner once; the button is busy until it answers.
+    rig.click(cx, part("notice-action"));
+    assert_eq!(rig.log.borrow().unblocks, ["user-aiko"]);
+    assert!(unblocking(&rig, cx));
+    rig.click(cx, part("notice-action"));
+    assert_eq!(
+        rig.log.borrow().unblocks.len(),
+        1,
+        "a busy Unblock ignores presses"
+    );
+
+    // The block list changed: the field is back with the draft, and focused.
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.unblock_settled("user-aiko", Ok(()), window, cx)
+        })
+    });
+    rig.availability(cx, Availability::default());
+    assert!(!unblocking(&rig, cx));
+    assert_eq!(rig.value(cx), "kept", "the draft waits");
+    assert_eq!(
+        rig.with(cx, |_, window, _| window.find(id).focused()),
+        Some(true)
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_unblock_says_so_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.availability(cx, blocked());
+    rig.click(cx, part("notice-action"));
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.unblock_settled("user-aiko", Err("boom".into()), window, cx)
+        })
+    });
+    assert!(!unblocking(&rig, cx));
+    assert_eq!(
+        rig.with(cx, |composer, _, cx| composer
+            .read(cx)
+            .error()
+            .map(|error| error.to_string())),
+        Some("Couldn't unblock. Try again.".to_owned())
+    );
+    rig.click(cx, part("notice-action"));
+    assert_eq!(rig.log.borrow().unblocks.len(), 2);
+}
+
+#[gpui_kit::test]
+fn unblock_is_in_the_tab_order(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.availability(cx, blocked());
+    // The notice's button is the only stop the composer has left: the next stop is Unblock.
+    rig.with(cx, |_, window, cx| window.focus_next(cx));
+    assert_eq!(
+        rig.with(cx, |_, window, _| window
+            .find(part("notice-action"))
+            .focused()),
+        Some(true)
+    );
+}
+
+#[gpui_kit::test]
+fn a_block_landing_cancels_a_reply(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.set_reply(
+                Some(ReplyTarget {
+                    message_id: "m1".into(),
+                    author_name: "Aiko".into(),
+                    snippet: "hi".into(),
+                }),
+                window,
+                cx,
+            )
+        });
+    });
+    rig.availability(cx, blocked());
+    rig.availability(cx, Availability::default());
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find_by_label("Cancel reply").is_none()
+    }));
+    rig.typed(cx, "after");
+    rig.press(cx, "enter");
+    assert_eq!(rig.last_draft().reply_to_message_id, None);
 }
 
 #[gpui_kit::test]
@@ -2017,4 +2209,62 @@ fn the_menu_outside_a_marked_word_is_the_plain_one(cx: &mut TestAppContext) {
     assert!(rows.contains(&super::spell::MenuRow::AddToDictionary));
     assert!(rows.contains(&super::spell::MenuRow::Ignore));
     assert_eq!(rows.last(), Some(&super::spell::MenuRow::Paste));
+}
+
+#[gpui_kit::test]
+fn the_counter_shows_in_the_last_tenth_and_over_the_limit_nothing_sends(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let shown = |rig: &Rig, cx: &mut TestAppContext, label: &'static str| {
+        rig.with(cx, move |_, window, _| {
+            window.try_find_by_label(label).is_some()
+        })
+    };
+    rig.typed(cx, &"a".repeat(3599));
+    assert!(!shown(&rig, cx, "401 characters left"), "no counter yet");
+    rig.typed(cx, "a");
+    assert!(shown(&rig, cx, "400 characters left"));
+    rig.typed(cx, &"a".repeat(401));
+    assert!(shown(&rig, cx, "1 character over the limit"));
+    rig.press(cx, "enter");
+    assert_eq!(rig.sends(), 0, "over the limit nothing is sent");
+    rig.press(cx, "backspace");
+    rig.press(cx, "enter");
+    assert_eq!(rig.sends(), 1, "at the limit it goes");
+    assert_eq!(rig.last_draft().text.chars().count(), 4000);
+}
+
+#[gpui_kit::test]
+fn an_unblock_answer_for_another_dm_does_not_touch_this_one(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let blocked_b = || Availability::Blocked {
+        user_id: "user-bo".into(),
+    };
+    rig.availability(cx, blocked());
+    rig.click(cx, part("notice-action"));
+    assert!(unblocking(&rig, cx));
+
+    // Switch to the blocked DM with B before A answers: B is not busy.
+    rig.with(cx, |composer, window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.set_conversation(channel("b"), window, cx)
+        })
+    });
+    rig.availability(cx, blocked_b());
+    assert!(!unblocking(&rig, cx));
+
+    // A's answers, success or failure, leave B alone.
+    for result in [Ok(()), Err("boom".to_owned())] {
+        rig.with(cx, |composer, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.unblock_settled("user-aiko", result, window, cx)
+            })
+        });
+        assert!(!unblocking(&rig, cx));
+        assert!(rig.with(cx, |composer, _, cx| composer.read(cx).error().is_none()));
+    }
+
+    // B's own Unblock still works.
+    rig.click(cx, part("notice-action"));
+    assert_eq!(rig.log.borrow().unblocks, ["user-aiko", "user-bo"]);
+    assert!(unblocking(&rig, cx));
 }

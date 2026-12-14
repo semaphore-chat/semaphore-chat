@@ -110,6 +110,9 @@ pub struct PushedCallCancel {
 }
 
 /// What a decrypted Web Push payload is (`notify::parse_push`).
+// Not boxed: the enum crosses the FFI as a value (uniffi's remote enum), one per push, so the
+// message variant's size costs nothing that matters.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushPayload {
     /// A message notification, as `notify::from_push_payload` reads it.

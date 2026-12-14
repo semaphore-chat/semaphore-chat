@@ -3,7 +3,9 @@
 package app.semaphorechat.android.voice
 
 import android.util.Log
+import app.semaphorechat.android.screens.CallSoundboardText
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.MediaDiagnostics
 import uniffi.semaphore.MediaEngineHost
 import uniffi.semaphore.MediaException
 import uniffi.semaphore.MediaLocal
@@ -24,8 +27,10 @@ import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareStarted
 import uniffi.semaphore.ShareTracks
+import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VideoTrackView
+import uniffi.semaphore.WatchedStream
 
 /** What the engine needs from core: the reports it reads, and the token a rejoin takes. */
 interface MediaEngineCore {
@@ -63,7 +68,13 @@ class LiveKitMediaEngine(
     private val core: MediaEngineCore,
     scope: CoroutineScope,
     private val log: VoiceLog = VoiceLog { message, error -> Log.e(TAG, message, error) },
-) : MediaEngineHost {
+    /** Turns a soundboard file into samples; the platform's codecs, or a test's fake. */
+    private val decoder: SoundboardDecoder = PlatformSoundboardDecoder(),
+    /** Where [decoder] runs: never the engine's own one-at-a-time dispatcher. */
+    private val decoding: CoroutineContext = Dispatchers.Default,
+    /** Milliseconds on a monotonic clock, for the bitrates. */
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+) : MediaEngineHost, VoiceEngineControls {
     /**
      * Where the engine's state lives: [scope]'s dispatcher cut down to one task at a time. The
      * engine confines itself rather than trusting whoever built the scope to have done it.
@@ -93,6 +104,12 @@ class LiveKitMediaEngine(
     /** The camera as the user set it, for this call: a rejoin publishes it again. */
     private var cameraOn = false
 
+    /** Which camera captures, for this call: a flip keeps it across off/on and a rejoin. */
+    private var cameraFacing = CameraFacing.Front
+
+    /** The push-to-talk button is held; the gate opens only while it is. */
+    private var pttHeld = false
+
     /**
      * Our screen share is published. Unlike the camera, a rejoin does not bring it back: the
      * system's consent starts one projection only, and the old room's end stops it.
@@ -108,6 +125,13 @@ class LiveKitMediaEngine(
     /** The tiles on screen, as core last said. */
     private var videoDemands: List<VideoDemand> = emptyList()
 
+    /**
+     * The streams the user watches (Watch / Stop watching), as core last said. Kept across a
+     * rejoin, since a watch is by person; a new call or a leave forgets it, as the desktop's
+     * engine does, so a watch never carries into another room.
+     */
+    private var watched: List<WatchedStream> = emptyList()
+
 
     private val volumes = mutableMapOf<String, UInt>()
 
@@ -118,8 +142,34 @@ class LiveKitMediaEngine(
     private var lastReport: MediaReport? = null
     private var rejoin: Job? = null
 
+    /** The byte totals of the last [diagnostics], for its bitrates; a new call starts again. */
+    private var statsTotals: StatsTotals? = null
+
     /** Set while [disconnect] runs: a disconnect of our own is not one to rejoin. */
     private var leaving = false
+
+    /** The soundboard sound playing (#1182), by id, until it plays out or is stopped. */
+    private var sound: String? = null
+
+    /** Each play's number: a stop or a newer play makes an older one's end do nothing. */
+    private var soundTurn = 0
+
+    /**
+     * Decoded sounds by id, the most recently played last, for this call only: as many as fit in
+     * [KEPT_SAMPLES] samples (a 30 s sound at 48 kHz is 5.8 MB of floats).
+     */
+    private val clips = object : LinkedHashMap<String, SoundboardClip>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SoundboardClip>?): Boolean {
+            var kept = values.sumOf { it.samples.size.toLong() }
+            val each = entries.iterator()
+            // Drop the least recently played until the rest fit, keeping the newest even if it alone doesn't.
+            while (kept > KEPT_SAMPLES && size > 1) {
+                kept -= each.next().value.samples.size
+                each.remove()
+            }
+            return false
+        }
+    }
 
     init {
         engineScope.launch {
@@ -145,9 +195,15 @@ class LiveKitMediaEngine(
         this@LiveKitMediaEngine.url = url
         link = Link.Connecting
         lastReport = null
+        statsTotals = null
         cameraOn = false
+        cameraFacing = CameraFacing.Front
+        pttHeld = false
+        gateway.setPushToTalk(false)
         endShare()
+        endSound()
         videoDemands = emptyList()
+        watched = emptyList()
         try {
             gateway.connect(url, token)
         } catch (cancelled: CancellationException) {
@@ -181,10 +237,39 @@ class LiveKitMediaEngine(
         url = null
         link = Link.Disconnected(null)
         lastReport = null
+        statsTotals = null
         cameraOn = false
+        cameraFacing = CameraFacing.Front
+        pttHeld = false
+        gateway.setPushToTalk(false)
         endShare()
+        endSound()
+        clips.clear()
         videoDemands = emptyList()
+        watched = emptyList()
         gateway.disconnect()
+    }
+
+    /**
+     * The call's numbers for the call details sheet, from the room's WebRTC stats
+     * ([StatsSummary]). Null outside a connected call, or when the stats could not be read.
+     */
+    override suspend fun diagnostics(): MediaDiagnostics? = onEngine {
+        if (call == null || link != Link.Connected) return@onEngine null
+        val measured = call
+        val stats = try {
+            gateway.stats()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            log.error("the call's stats could not be read", failed)
+            null
+        } ?: return@onEngine null
+        // The call ended and another started while the stats were awaited: not this call's.
+        if (call != measured || link != Link.Connected) return@onEngine null
+        val (summary, totals) = StatsSummary.summarize(stats.publisher, stats.subscriber, statsTotals, clock())
+        statsTotals = totals
+        summary
     }
 
     /**
@@ -213,6 +298,10 @@ class LiveKitMediaEngine(
     override fun setMuted(muted: Boolean) {
         launchEngine("the mic could not be set to $muted") {
             this@LiveKitMediaEngine.muted = muted
+            // Muted stays muted: holding the talk button does not unmute it, so its gate closes too.
+            if (muted) applyPushToTalk(false)
+            // A muted mic captures nothing, so the sound could not go on: it stops, not pauses.
+            if (muted) endSound()
             syncMic()
             publish()
         }
@@ -221,16 +310,50 @@ class LiveKitMediaEngine(
     override fun setDeafened(deafened: Boolean) {
         launchEngine("the deafen could not be set to $deafened") {
             this@LiveKitMediaEngine.deafened = deafened
+            if (deafened) endSound()
             syncMic()
             applyAudio()
             publish()
         }
     }
 
-    /** Subscribes the streams of the tiles on screen, and unsubscribes the rest (see [applySubscriptions]). */
+    /** The talk button went down or up (or the bar left the screen): the gate follows it at once. */
+    override fun setPushToTalkHeld(held: Boolean) {
+        launchEngine("the push-to-talk button could not be set") { applyPushToTalk(held) }
+    }
+
+    /** Captures from the other camera for the rest of the call (see [cameraFacing]). */
+    override fun switchCamera() {
+        launchEngine("the camera could not be switched") {
+            val next = cameraFacing.other()
+            // Only a switch the room made is the call's camera: no track, or a failed switch,
+            // leaves the next flip where it was.
+            if (gateway.switchCamera(next)) cameraFacing = next
+        }
+    }
+
+    private fun applyPushToTalk(held: Boolean) {
+        // Muted stays muted: a held button under a mute opens nothing.
+        val open = held && !muted
+        if (pttHeld == open) return
+        pttHeld = open
+        gateway.setPushToTalk(open)
+        publish()
+    }
+
+    /** The tiles on screen: a watched picture flows while shown and pauses when not (see [applySubscriptions]). */
     override fun setVideoDemands(demands: List<VideoDemand>) {
         launchEngine("the video demands could not be set") {
             videoDemands = demands
+            applySubscriptions()
+            publish()
+        }
+    }
+
+    /** Watch / Stop watching: only the watched cameras and screens are received (see [applySubscriptions]). */
+    override fun setWatchedStreams(watched: List<WatchedStream>) {
+        launchEngine("the watched streams could not be set") {
+            this@LiveKitMediaEngine.watched = watched
             applySubscriptions()
             publish()
         }
@@ -249,6 +372,8 @@ class LiveKitMediaEngine(
             throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
         }
         cameraOn = on
+        // The camera's track may have been replaced (another size): the call keeps its camera.
+        if (on && cameraFacing != CameraFacing.Front) runCatching { gateway.switchCamera(cameraFacing) }
         publish()
     }
 
@@ -322,13 +447,83 @@ class LiveKitMediaEngine(
     }
 
     /**
+     * Plays a soundboard sound into the call: decoded off the engine's thread (once per sound,
+     * then kept), then mixed into the mic and into what we hear ([SoundboardMixer]), replacing any
+     * sound playing. Refused, in words fit to show, when the mic can't carry it: muted, deafened,
+     * not allowed to speak, or not in a connected call. Returns once it has started.
+     */
+    override suspend fun playSoundboard(soundId: String, bytes: ByteArray) = onEngine {
+        soundRefusal()?.let { throw MediaException.Failed(reason = it) }
+        val forCall = call
+        val clip = clips[soundId] ?: try {
+            withContext(decoding) { decoder.decode(bytes) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            throw MediaException.Failed(reason = failed.message ?: CallSoundboardText.UNREADABLE)
+        }.also { clips[soundId] = it }
+        // The decode let other work run: the call may have ended (or another begun), or the mic
+        // gone off, meanwhile. A sound tapped in one call never plays into the next.
+        soundRefusal()?.let { throw MediaException.Failed(reason = it) }
+        if (call != forCall) throw MediaException.Failed(reason = CallSoundboardText.NOT_IN_CALL)
+        val turn = ++soundTurn
+        gateway.playSoundboard(clip) {
+            launchEngine("the end of a soundboard sound was not handled") { soundEnded(turn) }
+        }
+        sound = soundId
+        publish()
+    }
+
+    override fun stopSoundboard() {
+        launchEngine("the soundboard could not be stopped") {
+            endSound()
+            publish()
+        }
+    }
+
+    /** Why a sound can't go into the call now, or null when it can. */
+    private fun soundRefusal(): String? = when {
+        call == null || link !is Link.Connected -> CallSoundboardText.NOT_IN_CALL
+        deafened -> CallSoundboardText.DEAFENED
+        muted -> CallSoundboardText.MUTED
+        !gateway.snapshot().permissions.canPublishMicrophone -> CallSoundboardText.CANT_SPEAK
+        else -> null
+    }
+
+    /** Stops the sound playing, if any; its end, when it comes, then does nothing. */
+    private fun endSound() {
+        soundTurn++
+        if (sound != null) gateway.stopSoundboard()
+        sound = null
+    }
+
+    /** The sound [turn] played out. */
+    private fun soundEnded(turn: Int) {
+        if (turn != soundTurn) return
+        sound = null
+        publish()
+    }
+
+    /**
      * Settings > Voice & video changed (or was read at start). Applied to the room now, and again
      * on every join; the output volume scales every remote voice at once.
      */
     fun setMediaSettings(settings: MediaSettings) {
         launchEngine("the voice settings could not be applied") {
             this@LiveKitMediaEngine.settings = settings.clamped()
+            // Back on voice activity, the talk button has nothing to hold open.
+            if (this@LiveKitMediaEngine.settings.inputMode != InputMode.PushToTalk) applyPushToTalk(false)
             if (gateway.applySettings(this@LiveKitMediaEngine.settings)) syncMic()
+            applyAudio()
+            applySubscriptions()
+        }
+    }
+
+    /** The account signed out: the volumes it set (per user, and per share) do not carry to the next. */
+    fun sessionEnded() {
+        launchEngine("the volumes could not be cleared") {
+            volumes.clear()
+            screenShareVolumes.clear()
             applyAudio()
         }
     }
@@ -362,6 +557,7 @@ class LiveKitMediaEngine(
                     // The room's end stopped the share's projection, and its consent cannot start
                     // another: the rejoin comes back without it, and core shows it ended.
                     endShare()
+                    endSound()
                     startRejoin()
                     return
                 } else if (event.serverEnded &&
@@ -376,7 +572,12 @@ class LiveKitMediaEngine(
                     link = Link.Disconnected(event.reason)
                 }
             }
-            is RoomGateway.Event.LocalPermissionsChanged -> syncMic()
+            is RoomGateway.Event.LocalPermissionsChanged -> {
+                // No longer allowed to speak (a server mute takes only the mic's source): the
+                // sound goes with the mic, and does not come back when the mute is lifted.
+                if (!event.permissions.canPublishMicrophone) endSound()
+                syncMic()
+            }
             // Data saver follows the network mid-call: the gateway sizes the camera again.
             is RoomGateway.Event.MeteredChanged ->
                 if (settings.dataSaver && cameraOn && link is Link.Connected) gateway.setCameraEnabled(true)
@@ -449,9 +650,17 @@ class LiveKitMediaEngine(
     }
 
     /**
-     * The room connects with auto-subscribe off, and this decides what downloads
-     * ([subscriptions]): every mic and soundboard track; a camera, or a screen share and its
-     * audio, only while its tile is on screen. A stream that stops being watched is unsubscribed.
+     * The room connects with auto-subscribe off, and this decides what downloads ([receptions],
+     * core's rule): every mic and soundboard track; a camera, or a screen share and its audio,
+     * only once watched. [Reception.RECEIVE] subscribes; [Reception.DROP] unsubscribes (Stop
+     * watching, or never watched); [Reception.PAUSE] (a watched picture no tile shows) keeps a
+     * subscribed track subscribed and subscribes nothing new.
+     *
+     * The pause itself is the SDK's: the room runs with adaptive stream on, which makes every
+     * remote video track auto-managed, and an auto-managed track is disabled at the server as soon
+     * as no visible renderer is attached (`RemoteTrackPublication.handleVisibilityChanged`). The
+     * SDK's `setEnabled` does nothing on an auto-managed track, so the engine does not call it: a
+     * tile that leaves the screen detaches its renderer, and that pauses the track.
      *
      * Runs on every event, and changes only a publication whose `desired` differs from the policy:
      * every change sends the server an update, so a speaker event sends nothing, while a full
@@ -465,9 +674,14 @@ class LiveKitMediaEngine(
         val tracks = publications.map { (identity, publication) ->
             RemoteTrackInfo(identity, publication.sid, publication.name, publication.source, publication.video)
         }
-        subscriptions(tracks, videoDemands).forEachIndexed { index, wanted ->
+        receptions(tracks, watched, videoDemands, soundboard = settings.soundboardSounds).forEachIndexed { index, answer ->
             val publication = publications[index].second
-            if (publication.desired != wanted) publication.setSubscribed(wanted)
+            when (answer) {
+                Reception.RECEIVE -> if (!publication.desired) publication.setSubscribed(true)
+                Reception.DROP -> if (publication.desired) publication.setSubscribed(false)
+                // Subscribed stays subscribed (adaptive stream pauses it); not subscribed stays so.
+                Reception.PAUSE -> Unit
+            }
         }
     }
 
@@ -483,6 +697,7 @@ class LiveKitMediaEngine(
                 micVolumes = volumes.mapValues { volume(it.value) * output },
                 shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
                 defaultVolume = output,
+                soundboardVolume = output,
             ),
         )
         for (participant in gateway.snapshot().participants) {
@@ -503,7 +718,11 @@ class LiveKitMediaEngine(
         syncMic()
         applyAudio()
         applySubscriptions()
-        if (cameraOn) gateway.setCameraEnabled(true)
+        if (cameraOn) {
+            gateway.setCameraEnabled(true)
+            // A rejoin makes a new track, on the front camera: put the call's camera back.
+            if (cameraFacing != CameraFacing.Front) gateway.switchCamera(cameraFacing)
+        }
     }
 
     /**
@@ -532,11 +751,19 @@ class LiveKitMediaEngine(
         val snapshot = gateway.snapshot()
         // Our share as the room has it: its sid changes when the SDK republishes it after a reconnect.
         val screen = snapshot.localScreen?.takeIf { screenOn }
+        // Under push to talk our ring follows the mic's own level, as desktop's does, rather than
+        // the server's active speaker (which lags): held and above the threshold.
+        val selfSpeaking = if (settings.inputMode == InputMode.PushToTalk) {
+            val level = gateway.micState()?.level
+            pttHeld && level != null && level > settings.sensitivity
+        } else {
+            snapshot.localSpeaking
+        }
         val self = MediaParticipant(
             identity = snapshot.localIdentity,
             isSelf = true,
             name = snapshot.localName,
-            speaking = snapshot.localSpeaking,
+            speaking = selfSpeaking,
             muted = muted || deafened,
             deafened = deafened,
             camera = snapshot.localCamera?.cameraView(),
@@ -578,6 +805,7 @@ class LiveKitMediaEngine(
                 maySpeak = snapshot.permissions.canPublish,
                 // Video only: no audio sid, so core's replay never waits for one.
                 screenTracks = screen?.let { ShareTracks(videoSid = it.sid, audioSid = null) },
+                soundboard = sound,
             ),
         )
     }
@@ -596,5 +824,8 @@ class LiveKitMediaEngine(
 
     private companion object {
         const val TAG = "SemaphoreVoice"
+
+        /** Decoded samples kept at once, across sounds: about 24 MB of floats. */
+        const val KEPT_SAMPLES = 6_000_000L
     }
 }

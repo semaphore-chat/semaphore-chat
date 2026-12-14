@@ -382,10 +382,7 @@ export class LivekitController {
 
     try {
       try {
-        tempPath = await this.livekitReplayService.streamReplay(
-          userId,
-          query.durationMinutes,
-        );
+        tempPath = await this.livekitReplayService.streamReplay(userId, query);
       } catch (error) {
         if (error instanceof ReplayBusyException) {
           res.setHeader('Retry-After', String(error.retryAfterSeconds));

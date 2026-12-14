@@ -54,6 +54,27 @@ impl Exec {
         &self.handle
     }
 
+    /// Runs `work` on the net runtime; the task finishes with its result on the main thread. For a
+    /// kit piece that awaits a command (a confirmation's `run`). Dropped work ends in an error.
+    pub fn task<R: Send + 'static>(
+        &self,
+        cx: &App,
+        work: impl Future<Output = Result<R, String>> + Send + 'static,
+    ) -> Task<Result<R, String>> {
+        let (sender, receiver) = async_channel::bounded(1);
+        let activity = self.activity.clone();
+        self.handle.spawn(async move {
+            let _ = sender.send(work.await).await;
+            activity.bump();
+        });
+        cx.foreground_executor().spawn(async move {
+            receiver
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("Couldn't finish that.".to_owned()))
+        })
+    }
+
     /// Runs `work` and forgets it. For commands whose result arrives as core events.
     pub fn fire(&self, work: impl Future<Output = ()> + Send + 'static) {
         let activity = self.activity.clone();

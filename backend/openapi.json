@@ -5412,7 +5412,7 @@
             }
           }
         },
-        "summary": "Start replay buffer egress for screen share",
+        "summary": "Start the replay buffer (the replay recorder) for a screen share",
         "tags": [
           "Livekit"
         ]
@@ -5444,7 +5444,7 @@
             }
           }
         },
-        "summary": "Stop replay buffer egress for current user",
+        "summary": "Stop the current user's replay buffer",
         "tags": [
           "Livekit"
         ]
@@ -5456,11 +5456,31 @@
         "parameters": [
           {
             "name": "durationMinutes",
-            "required": true,
+            "required": false,
             "in": "query",
-            "description": "Duration preset in minutes\nUser selects from: 1, 2, 5, or 10 minutes",
+            "description": "Duration preset in minutes (optional if using custom range)\nUser selects from: 1, 2, 5, or 10 minutes",
             "schema": {
               "$ref": "#/components/schemas/ReplayDurationMinutes"
+            }
+          },
+          {
+            "name": "startSeconds",
+            "required": false,
+            "in": "query",
+            "description": "Custom clip start time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "endSeconds",
+            "required": false,
+            "in": "query",
+            "description": "Custom clip end time in seconds from buffer start\nRequired if using custom range (no durationMinutes)",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -6747,7 +6767,13 @@
         ],
         "responses": {
           "204": {
-            "description": ""
+            "description": "The caller is no longer a member"
+          },
+          "403": {
+            "description": "The community's owner can't leave; transfer ownership first"
+          },
+          "404": {
+            "description": "The caller is not a member of the community"
           },
           "default": {
             "description": "Error",
@@ -12286,6 +12312,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "maxMessageLength": {
+            "type": "integer",
+            "description": "The longest message text a client may send, in Unicode code points.",
+            "example": 4000
+          },
           "gifSearchEnabled": {
             "type": "boolean",
             "description": "Whether the Giphy GIF picker is available (GIPHY_API_KEY configured)."
@@ -12296,15 +12327,21 @@
           "desktopBrowserLogin": {
             "type": "boolean",
             "description": "The desktop app can sign in through the browser (POST\n/auth/desktop/authorize and /auth/desktop/token). Older servers don't\nsend it: the app hides the button for them."
+          },
+          "appBrowserLogin": {
+            "type": "boolean",
+            "description": "The Android app can sign in through the browser: the web page's\n`/#/desktop-login?return=android` hands the code back to the app with an\nintent for its package instead of a loopback redirect. Older servers\ndon't send it: the app hides the button for them."
           }
         },
         "required": [
           "name",
           "registrationMode",
           "maxFileSizeBytes",
+          "maxMessageLength",
           "gifSearchEnabled",
           "passwordResetEnabled",
-          "desktopBrowserLogin"
+          "desktopBrowserLogin",
+          "appBrowserLogin"
         ]
       },
       "InstanceSettingsResponseDto": {
@@ -12654,7 +12691,12 @@
           },
           "specialKind": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "For SPECIAL_MENTION: the known @here / @channel kinds only.",
+            "enum": [
+              "here",
+              "channel"
+            ]
           },
           "communityId": {
             "type": "string",
@@ -17725,8 +17767,7 @@
         "type": "object",
         "properties": {
           "content": {
-            "type": "string",
-            "maxLength": 4000
+            "type": "string"
           }
         },
         "required": [
@@ -18855,6 +18896,21 @@
           "userId"
         ]
       },
+      "MemberLeftCommunityPayloadDto": {
+        "type": "object",
+        "properties": {
+          "communityId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "communityId",
+          "userId"
+        ]
+      },
       "FriendshipPayloadDto": {
         "type": "object",
         "properties": {
@@ -18874,6 +18930,21 @@
           "friendshipId",
           "userAId",
           "userBId"
+        ]
+      },
+      "UserBlocksChangedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "blockedUserId": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blockedUserId",
+          "blocked"
         ]
       },
       "CommunityUpdatedPayloadDto": {
@@ -19178,6 +19249,7 @@
           "NONCE_CONFLICT",
           "MESSAGE_DELETED",
           "DM_BLOCKED",
+          "MESSAGE_TOO_LONG",
           "CURRENT_SESSION_UNKNOWN",
           "ATTACH_NOT_ALLOWED",
           "FILE_NOT_OWNED",

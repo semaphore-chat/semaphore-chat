@@ -40,6 +40,7 @@ semaphore-platform-desktop.workspace = true
 semaphore-player = { path = "../semaphore-player", optional = true }
 semaphore-sysaudio.workspace = true
 semaphore-ui.workspace = true
+semaphore-update.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 unicode-segmentation = "1"
 

@@ -649,6 +649,12 @@ impl RtcSession {
                 (publisher_pc, dcs.0, dcs.1, dcs.2)
             };
 
+        // Semaphore patch: the publisher connection's estimator cap. Every session of a full
+        // reconnect comes through here with the same options, so its new connection gets it too.
+        if let Some(max) = options.publisher_max_bitrate_bps {
+            apply_publisher_max_bitrate(&publisher_pc.peer_connection(), max);
+        }
+
         // In single PC mode, subscriber_pc is None
         let mut subscriber_pc = if single_pc_mode {
             None
@@ -3155,5 +3161,20 @@ pub mod receive_codec_filter {
             .filter(|codec| !excluded.contains(&codec.mime_type.to_lowercase()))
             .collect();
         transceiver.set_codec_preferences(codecs)
+    }
+}
+
+/// Semaphore patch: caps the publisher connection's bandwidth estimator at `max` bps
+/// (`RoomOptions::publisher_max_bitrate_bps`). It also lets libwebrtc's probes go above their
+/// 5 Mbps default, up to twice what the published encodings may send. A failure is logged, not
+/// fatal: the call works as upstream without it.
+fn apply_publisher_max_bitrate(pc: &PeerConnection, max: u64) {
+    let settings = libwebrtc::peer_connection::BitrateSettings {
+        max_bitrate_bps: Some(max),
+        ..Default::default()
+    };
+    match pc.set_bitrate(settings) {
+        Ok(()) => log::info!("publisher max bitrate set to {max} bps"),
+        Err(err) => log::warn!("failed to set the publisher max bitrate to {max} bps: {err:?}"),
     }
 }

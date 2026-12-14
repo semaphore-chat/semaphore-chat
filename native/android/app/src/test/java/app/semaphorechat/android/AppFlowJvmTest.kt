@@ -10,8 +10,14 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.CommunityAddStart
+import app.semaphorechat.android.screens.CommunityAddState
+import app.semaphorechat.android.screens.CommunityAddText
+import app.semaphorechat.android.screens.InviteCheck
+import app.semaphorechat.android.screens.JoinOutcome
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
+import app.semaphorechat.android.screens.ServerScheme
 import app.semaphorechat.android.screens.StartState
 import java.io.File
 import java.io.InputStream
@@ -92,11 +98,13 @@ class AppFlowJvmTest {
     }
 
     /** Core with its session restores counted: each is one start or one retry of it. */
-    private class CountingCore(private val core: SemaphoreCore) : SemaphoreCoreInterface by core {
+    private class CountingCore(private val core: SemaphoreCore, private val offline: Boolean = false) : SemaphoreCoreInterface by core {
         val restores = AtomicInteger()
 
         override suspend fun restoreSession(serverUrl: String): RestoreOutcome {
             restores.incrementAndGet()
+            // A start with no network: the session is kept, not ended.
+            if (offline) return RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("NETWORK", "offline", true, null))
             return core.restoreSession(serverUrl)
         }
     }
@@ -236,10 +244,10 @@ class AppFlowJvmTest {
     }
 
     /** Connect and sign in as the screens do, on a plain-http server. */
-    private fun signInThroughModel(model: AppModel, url: String) {
+    private fun signInThroughModel(model: AppModel, url: String, username: String = "me") {
         assertNull(probe(model, url))
         model.continueInsecure()
-        model.onUsernameChange("me")
+        model.onUsernameChange(username)
         model.onPasswordChange("pw")
         model.signIn()
         until("the Lounge", flowTimeoutMs) { (model.navigator.top as? Route.Community)?.id != null }
@@ -251,6 +259,9 @@ class AppFlowJvmTest {
         last: LastCommunity,
         networks: NetworkWatch = NetworkWatch.None,
         onSignedOut: () -> Unit = {},
+        /** As SemaphoreHost wires them: CoreStore's clears ignored, the session's ends clearing. */
+        notifications: SessionNotifications? = null,
+        offline: Boolean = false,
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -263,13 +274,21 @@ class AppFlowJvmTest {
             )
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val store = CoreStore(host.core(), scope, pipe.events)
-        val core = CountingCore(host.core())
+        val store = notifications?.let { CoreStore(host.core(), scope, pipe.events, notifier = it.forStore) }
+            ?: CoreStore(host.core(), scope, pipe.events)
+        val core = CountingCore(host.core(), offline)
         return Run(
             host,
             AppModel(
                 core, store, scope, last, host.lastServer(), networks,
-                onSignedOut = onSignedOut,
+                onSignedIn = { signedOn ->
+                    (host.core().session() as? SessionState.SignedIn)?.let { notifications?.signedIn(signedOn, it.me.id) }
+                },
+                onSignedOut = {
+                    onSignedOut()
+                    notifications?.sessionEnded()
+                },
+                onRestoredSignedOut = { notifications?.sessionEnded() },
                 networkDebounceMs = 100,
             ),
             scope,
@@ -343,7 +362,8 @@ class AppFlowJvmTest {
         assertEquals(Route.Connect, model.navigator.top)
 
         // Every way a connect can fail, then a plain-http server that answers.
-        assertEquals(ConnectFailure.Invalid, probe(model, "not a url"))
+        assertNull(probe(model, "not a url"))
+        assertEquals("A server address can't contain spaces", model.connect.value.urlError)
         assertEquals(ConnectFailure.Unreachable, probe(model, "http://127.0.0.1:${closedPort()}"))
         assertEquals(ConnectFailure.TlsRefused, probe(model, url.replaceFirst("http://", "https://")))
         assertEquals(ConnectFailure.NotSemaphore, probe(model, notSemaphore()))
@@ -418,6 +438,96 @@ class AppFlowJvmTest {
         assertEquals(SESSION_ENDED, third.model.signIn.value?.notice)
         assertEquals(url, third.model.signIn.value?.server?.url)
         third.close()
+    }
+
+    @Test
+    fun anInviteLinkOpenedSignedOutOpensItsJoinSheetAfterSignInAndCreateOpensTheNewCommunity() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val suffix = java.util.UUID.randomUUID().toString().take(8)
+        val code = "LINK$suffix"
+        val account = "ACCT$suffix"
+        control("public_settings", """{"registrationMode":"INVITE_ONLY"}""")
+        control("seed_invite", """{"code":"$code"}""")
+        control("seed_invite", """{"code":"$account"}""")
+        val run = launch(Files.createTempDirectory("semaphore-flow-invite").toFile(), MemorySecrets(), MemoryLastCommunity())
+        try {
+            val model = run.model
+            val add = model.store.communityAdd
+            // A web link is #1177's (and could be another server's); only semaphore://join waits.
+            model.openInviteLink("https://elsewhere.example/#/join/$code")
+            model.openInviteLink("semaphore://join/$code")
+            // A new account of its own (the shared server's "me" keeps its communities as they are),
+            // made with another invite: Create an account starts with the link's code in its field.
+            assertNull(probe(model, url))
+            model.continueInsecure()
+            model.openRegister()
+            val auth = model.auth
+            assertEquals(code, auth.register.value!!.inviteCode)
+            auth.onUsernameChange("flow-$suffix")
+            auth.onEmailChange("flow-$suffix@example.com")
+            auth.onRegisterPasswordChange("first-password")
+            auth.onInviteCodeChange(account)
+            auth.submitRegister()
+            until("the invite's check") {
+                ((add.state.value as? CommunityAddState.Preview)?.check) is InviteCheck.Ready
+            }
+            val preview = add.state.value as CommunityAddState.Preview
+            assertEquals(code, preview.code)
+            assertEquals(InviteCheck.Ready("inviter", null), preview.check)
+            // An invite with no communities of its own joins nothing, and says so.
+            add.join()
+            until("the join's answer") { (add.state.value as? CommunityAddState.Preview)?.outcome != null }
+            assertEquals(
+                JoinOutcome.Refused(CommunityAddText.NOTHING_TO_JOIN),
+                (add.state.value as CommunityAddState.Preview).outcome,
+            )
+
+            // Create, from the dock's "+": the new community opens, and the dock lists it.
+            until("the permission to create") { add.canCreate.value }
+            model.addCommunity(CommunityAddStart.Choose)
+            assertEquals(CommunityAddState.Choose(canCreate = true), add.state.value)
+            add.chooseCreate()
+            val name = "Flow Club $suffix"
+            add.onName(name)
+            add.create()
+            until("the new community") { add.state.value == null && (model.navigator.top as? Route.Community)?.id != null }
+            val id = (model.navigator.top as Route.Community).id!!
+            until("the dock's new community") {
+                (model.store.communities.value as? Load.Ready)?.value?.any { it.id == id && it.name == name } == true
+            }
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun anAccountCreatedWithTheLinksOwnCodeOpensNoJoinSheet() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val suffix = java.util.UUID.randomUUID().toString().take(8)
+        val code = "SAME$suffix"
+        control("public_settings", """{"registrationMode":"INVITE_ONLY"}""")
+        control("seed_invite", """{"code":"$code"}""")
+        val run = launch(Files.createTempDirectory("semaphore-flow-same-invite").toFile(), MemorySecrets(), MemoryLastCommunity())
+        try {
+            val model = run.model
+            model.openInviteLink("semaphore://join/$code")
+            assertNull(probe(model, url))
+            model.continueInsecure()
+            model.openRegister()
+            val auth = model.auth
+            assertEquals(code, auth.register.value!!.inviteCode)
+            auth.onUsernameChange("same-$suffix")
+            auth.onEmailChange("same-$suffix@example.com")
+            auth.onRegisterPasswordChange("first-password")
+            auth.submitRegister()
+            // The session's arrival opens the Lounge and decides the held link in the same step.
+            until("the Lounge") { model.navigator.top is Route.Community }
+            assertNull("registering redeemed the code: no join sheet for it", model.store.communityAdd.state.value)
+        } finally {
+            run.close()
+        }
     }
 
     @Test
@@ -518,7 +628,8 @@ class AppFlowJvmTest {
         // "Use another server": the connect screen, with the address filled in and the watch gone.
         second.model.useAnotherServer()
         assertEquals(Route.Connect, second.model.navigator.top)
-        assertEquals("http://127.0.0.1:$port", second.model.connect.value.url)
+        assertEquals("127.0.0.1:$port", second.model.connect.value.url)
+        assertEquals(ServerScheme.Http, second.model.connect.value.scheme)
         assertNull(second.model.connect.value.failure)
         until("the watch to close") { network.callbacks.isEmpty() }
         // The old server coming back no longer pulls the app away from the connect screen.
@@ -649,6 +760,83 @@ class AppFlowJvmTest {
         }
     }
 
+    private class MemoryOwner : NotificationOwnerStore {
+        @Volatile override var owner: PushOwner? = null
+    }
+
+    /** Counts the clears that reach the notifications (and their shortcuts). */
+    private class CountingNotifier : Notifier {
+        val cleared = AtomicInteger()
+        override fun show(notification: uniffi.semaphore.OsNotification) = Unit
+        override fun withdraw(tag: String) = Unit
+        override fun clearAll() {
+            cleared.incrementAndGet()
+        }
+    }
+
+    @Test
+    fun notificationsAndShortcutsSurviveAColdStartsRestoreAndGoOnlyWhenTheSessionEnds() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-notifications").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, url)
+        first.close()
+
+        // A cold start (a Reply tapped with the process gone): its signed-out read, then the restore.
+        val notifier = CountingNotifier()
+        val owners = MemoryOwner()
+        val second = launch(dir, secrets, last, notifications = SessionNotifications(notifier, owners))
+        until("the restored Lounge") { (second.model.navigator.top as? Route.Community)?.id != null }
+        assertEquals("nothing cleared by the cold start or its restore", 0, notifier.cleared.get())
+
+        // Signing out does clear.
+        runBlocking { second.host.core().signOut() }
+        until("cleared at sign-out") { notifier.cleared.get() == 1 }
+        until("the signed-out screen") { second.model.navigator.top == Route.SignIn }
+        second.close()
+
+        // A start whose restore comes back with no session clears what the last one left.
+        val stale = CountingNotifier()
+        val third = launch(dir, secrets, last, notifications = SessionNotifications(stale, MemoryOwner()))
+        until("cleared after the empty restore") { stale.cleared.get() == 1 }
+        third.close()
+    }
+
+    @Test
+    fun anOfflineStartThenASignInAsAnotherAccountClearsTheFirstOnesNotifications() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val other = System.getProperty("semaphore.authorId")
+        assumeTrue("android.sh passes another user", other != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-switch").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val owners = MemoryOwner()
+        val notifier = CountingNotifier()
+        val first = launch(dir, secrets, last, notifications = SessionNotifications(notifier, owners))
+        signInThroughModel(first.model, url)
+        until("the first account recorded") { owners.owner != null }
+        val firstOwner = owners.owner!!
+        first.close()
+
+        // The next start is offline: the restore is unreachable, which ends nothing.
+        val second = launch(dir, secrets, last, notifications = SessionNotifications(notifier, owners), offline = true)
+        until("the unreachable start") { second.model.start.value is StartState.Unreachable }
+        assertEquals(0, notifier.cleared.get())
+        assertEquals(firstOwner, owners.owner)
+
+        // "Other server", then a sign-in as someone else: the first account's notifications go.
+        control("sign_in_as", "{\"username\":\"switcher\",\"userId\":\"$other\"}")
+        second.model.useAnotherServer()
+        signInThroughModel(second.model, url, username = "switcher")
+        until("cleared for the other account") { notifier.cleared.get() == 1 }
+        assertEquals(other, owners.owner?.userId)
+        second.close()
+    }
+
     @Test
     fun anAnswerForAnAddressChangedUnderItClearsTheProbe() {
         val run = launch(
@@ -663,11 +851,12 @@ class AppFlowJvmTest {
                 assertTrue("the probe started", run.model.connect.value.probing)
                 assertTrue("the probe reached the server", held.received.await(15, TimeUnit.SECONDS))
                 // The address changes while this one's probe is still unanswered.
-                val changed = "http://127.0.0.1:${closedPort()}"
-                run.model.onUrlChange(changed)
+                val port = closedPort()
+                run.model.onUrlChange("http://127.0.0.1:$port")
                 held.answer()
                 until("the stale answer") { !run.model.connect.value.probing }
-                assertEquals(changed, run.model.connect.value.url)
+                assertEquals("127.0.0.1:$port", run.model.connect.value.url)
+                assertEquals(ServerScheme.Http, run.model.connect.value.scheme)
                 assertNull("the stale answer left no failure", run.model.connect.value.failure)
             }
         } finally {
@@ -680,6 +869,8 @@ class AppFlowJvmTest {
         val community = CommunityRow("c", "Lumen", null, 4u, 0u)
         assertEquals(false, CoreStore.summary(community).mentions > 0)
         assertTrue(CoreStore.summary(community).unread)
+        assertNull("no icon, no picture", CoreStore.summary(community).iconFileId)
+        assertEquals("the icon's file id reaches the dock", "f-icon", CoreStore.summary(community.copy(avatarFileId = "f-icon")).iconFileId)
         fun row(id: String, kind: ChannelKind, private: Boolean = false, preset: ChannelPreset = ChannelPreset.NORMAL) =
             ChannelRow(
                 id = id, communityId = "c", name = id, kind = kind, isPrivate = private, position = 0,
@@ -699,14 +890,36 @@ class AppFlowJvmTest {
         assertEquals(listOf("Priya", "sam"), mapped.voice.single().people.map { it.name })
         assertEquals("You were banned from Lumen.", CoreStore.removalMessage("Lumen", RemovalCause.Banned(null, null)))
         assertEquals("A community you were in was deleted.", CoreStore.removalMessage("", RemovalCause.Deleted))
-        assertEquals("https://chat.example.com", AppModel.normaliseServerUrl(" chat.example.com/ "))
-        assertEquals("http://10.0.2.2:3000", AppModel.normaliseServerUrl("http://10.0.2.2:3000"))
-        assertEquals("https://münchen.example", AppModel.normaliseServerUrl("münchen.example"))
-        assertEquals("https://чат.рф", AppModel.normaliseServerUrl("чат.рф"))
-        assertEquals("http://my_server:3000", AppModel.normaliseServerUrl("http://my_server:3000"))
-        assertEquals("https://[::1]:3000", AppModel.normaliseServerUrl("[::1]:3000"))
-        assertNull(AppModel.normaliseServerUrl("https://:3000"))
-        assertNull(AppModel.normaliseServerUrl("ftp://x"))
-        assertNull(AppModel.normaliseServerUrl("two words"))
+        // Leaving is the user's own doing: nothing to say.
+        assertEquals(null, CoreStore.removalMessage("Lumen", RemovalCause.Left))
+    }
+
+    @Test
+    fun aPastedUrlFillsTheSchemeSelectorAndHost() {
+        val run = launch(
+            Files.createTempDirectory("semaphore-connect-parse").toFile(),
+            MemorySecrets(),
+            MemoryLastCommunity(),
+        )
+        try {
+            val model = run.model
+            model.onUrlChange("http://127.0.0.1:3000")
+            assertEquals(ServerScheme.Http, model.connect.value.scheme)
+            assertEquals("127.0.0.1:3000", model.connect.value.url)
+
+            model.onUrlChange("  https://chat.example.com/  ")
+            assertEquals(ServerScheme.Https, model.connect.value.scheme)
+            assertEquals("chat.example.com", model.connect.value.url)
+
+            model.onSchemeChange(ServerScheme.Http)
+            assertEquals(ServerScheme.Http, model.connect.value.scheme)
+            assertEquals("chat.example.com", model.connect.value.url)
+
+            model.onUrlChange("example.com/chat")
+            model.connect()
+            assertEquals("Enter only the server address, like chat.example.com", model.connect.value.urlError)
+        } finally {
+            run.close()
+        }
     }
 }

@@ -1,5 +1,7 @@
 #include "h264_encoder_impl.h"
 
+#include "livekit/h264_level.h"
+
 #include <algorithm>
 #include <limits>
 #include <string>
@@ -147,10 +149,17 @@ int32_t VAAPIH264EncoderWrapper::InitEncode(
       ReportError();
       return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
     }
+    // Semaphore patch: the SPS level_idc must cover the frames' Table A-1
+    // limits (MaxFS and MaxMBPS), whatever level the SDP negotiated; the SPS
+    // used to say 4.1 for every stream.
+    const int level_idc = static_cast<int>(livekit_ffi::h264_encoder_level_idc(
+        livekit_ffi::h264_level_idc(level_), codec_.width, codec_.height,
+        codec_.maxFramerate, codec_.startBitrate * 1000,
+        /*max_level_idc=*/0));
     if (!encoder_->Initialize(codec_.width, codec_.height,
                               codec_.startBitrate * 1000, keyFrameInterval,
                               keyFrameInterval, 1, codec_.maxFramerate,
-                              va_profile, VA_RC_CBR)) {
+                              va_profile, VA_RC_CBR, level_idc)) {
       RTC_LOG(LS_ERROR) << "Failed to initialize VAAPI H264 encoder";
       ReportError();
       return WEBRTC_VIDEO_CODEC_ERROR;
@@ -270,6 +279,10 @@ VideoEncoder::EncoderInfo VAAPIH264EncoderWrapper::GetEncoderInfo() const {
   info.supports_native_handle = false;
   info.implementation_name = "VAAPI H264 Encoder";
   info.scaling_settings = VideoEncoder::ScalingSettings::kOff;
+  // NV12 is 4:2:0: an odd layer size fails the encoder, which is how an
+  // ultrawide share's quarter layer (480x201) used to kill H.264.
+  info.requested_resolution_alignment = 2;
+  info.apply_alignment_to_all_simulcast_layers = true;
   info.is_hardware_accelerated = true;
   info.supports_simulcast = false;
   info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};

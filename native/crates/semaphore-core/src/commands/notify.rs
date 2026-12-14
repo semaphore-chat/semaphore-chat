@@ -362,6 +362,30 @@ impl State {
         self.view_changed(ViewKey::Notifications);
     }
 
+    /// A read of the centre that was on its way when `newNotification` added a row was answered
+    /// before that row existed. Replacing the list with it would drop the row until the read again
+    /// lands (#1224), so the rows cached since, newer than anything in the answer, are kept on top.
+    /// The read again that follows a dirty answer replaces the list as usual.
+    pub(crate) fn w2_keep_newer_notifications(&self, key: &QueryKey, value: &mut CacheValue) {
+        let CacheValue::Notifications(answer) = value else {
+            return;
+        };
+        let Some(cached) = self.cache.notifications(key) else {
+            return;
+        };
+        let newest = answer.rows.iter().map(|row| row.created_at).max();
+        let kept: Vec<wire::NotificationDto> = cached
+            .rows
+            .iter()
+            .filter(|row| {
+                newest.is_none_or(|newest| row.created_at > newest)
+                    && !answer.rows.iter().any(|known| known.id == row.id)
+            })
+            .cloned()
+            .collect();
+        answer.rows.splice(0..0, kept);
+    }
+
     pub(crate) fn badge_changed(&mut self) {
         self.view_changed(ViewKey::Badge);
         self.view_changed(ViewKey::Rail);
@@ -533,19 +557,29 @@ impl State {
             .as_ref()
             .map(|name| format!(" in #{name}"))
             .unwrap_or_default();
+        // The DM's group, when the list is cached: its name (or members) and whether it is one.
+        let dm_group = event.direct_message_group_id.as_deref().and_then(|id| {
+            self.cache
+                .dm_groups(&keys::op(keys::DMS))
+                .and_then(|groups| groups.iter().find(|group| group.id == id))
+                .map(|group| (dm_title(group, &me_id), group.is_group))
+        });
+        let dm_name = dm_group.as_ref().and_then(|(name, _)| name.clone());
+        let (conversation_title, is_group) = match &conversation {
+            Conversation::DirectMessage { .. } => (
+                dm_name.clone(),
+                dm_group.as_ref().is_some_and(|(_, group)| *group),
+            ),
+            _ => (channel_name.as_ref().map(|name| format!("#{name}")), true),
+        };
         let (title, fallback) = match kind {
             NotificationKind::Mention => {
                 (format!("{author} mentioned you{in_channel}"), "New mention")
             }
-            NotificationKind::DirectMessage => {
-                let group = event.direct_message_group_id.as_deref().and_then(|id| {
-                    self.cache
-                        .dm_groups(&keys::op(keys::DMS))
-                        .and_then(|groups| groups.iter().find(|group| group.id == id))
-                        .and_then(|group| dm_title(group, &me_id))
-                });
-                (group.unwrap_or_else(|| author.clone()), "New message")
-            }
+            NotificationKind::DirectMessage => (
+                dm_name.clone().unwrap_or_else(|| author.clone()),
+                "New message",
+            ),
             NotificationKind::ChannelMessage => (format!("{author}{in_channel}"), "New message"),
             NotificationKind::ThreadReply => (
                 format!("{author} replied in a thread{in_channel}"),
@@ -578,6 +612,9 @@ impl State {
                 },
                 parent_message_id: event.parent_message_id.clone(),
                 sound,
+                sender: Some(author_view(event.author.as_ref(), &event.author_id)),
+                conversation_title,
+                is_group,
             },
         });
     }

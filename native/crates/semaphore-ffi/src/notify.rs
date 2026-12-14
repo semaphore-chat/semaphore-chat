@@ -102,6 +102,12 @@ pub struct OsNotification {
     pub link: MessageLink,
     pub parent_message_id: Option<String>,
     pub sound: Option<NotifySound>,
+    #[uniffi(default = None)]
+    pub sender: Option<UserView>,
+    #[uniffi(default = None)]
+    pub conversation_title: Option<String>,
+    #[uniffi(default = false)]
+    pub is_group: bool,
 }
 
 #[uniffi::export]

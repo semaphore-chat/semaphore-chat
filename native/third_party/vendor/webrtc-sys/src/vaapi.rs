@@ -6,6 +6,15 @@
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
+    /// One render node that could encode with VA-API, from files alone.
+    #[derive(Debug, Clone)]
+    pub struct VaapiCandidate {
+        /// "/dev/dri/renderD128".
+        pub device: String,
+        /// The kernel driver behind it ("i915", "xe", "amdgpu", "radeon").
+        pub kernel_driver: String,
+    }
+
     #[derive(Debug, Clone)]
     pub struct VaapiProbe {
         /// Whether the probe has run. Always true from `vaapi_probe`.
@@ -16,6 +25,10 @@ pub mod ffi {
         pub device: String,
         /// Its VA driver's vendor string.
         pub vendor: String,
+        /// The largest H.264 frame it takes (VAConfigAttribMaxPictureWidth/Height), when the
+        /// driver says; 0 otherwise. A screen share's top layer is capped to it.
+        pub max_width: u32,
+        pub max_height: u32,
         /// One line per render node: what was found, or why it was skipped.
         pub report: String,
     }
@@ -56,5 +69,12 @@ pub mod ffi {
             driver_dirs: &[String],
             driver_name: &str,
         ) -> VaapiGuess;
+
+        /// Every render node a VA driver could serve here, from files alone.
+        /// Opens nothing.
+        fn vaapi_candidates() -> Vec<VaapiCandidate>;
+
+        /// The render node the next probe tries first; empty keeps /dev/dri order.
+        fn vaapi_set_preferred_device(device: String);
     }
 }

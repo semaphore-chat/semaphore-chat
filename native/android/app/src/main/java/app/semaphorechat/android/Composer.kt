@@ -12,8 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import app.semaphorechat.android.screens.BlockedDmText
 import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.ComposerCaps
 import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.MentionSuggestion
@@ -47,6 +49,12 @@ import uniffi.semaphore.SemaphoreCoreInterface
 const val TYPING_EVERY_MS = 3_000L
 
 /**
+ * "Stopped typing" goes out once keys have stopped arriving this long: the web's `TYPING_IDLE_MS`.
+ * Every keystroke starts the countdown again.
+ */
+const val TYPING_IDLE_MS = 5_000L
+
+/**
  * After an edit is saved, Send ignores taps this long (Android's double-tap timeout): the field
  * holds the draft put aside for the edit by then, and a second tap on Save mustn't send it.
  */
@@ -63,6 +71,9 @@ const val SUGGESTIONS_MAX = 25
  * doesn't fit is named in the tray's problem line rather than silently dropped.
  */
 const val RESTORE_BYTES = 20L * 1024 * 1024
+
+/** The composer's problem line after a picked GIF couldn't be sent (no pending row to retry from). */
+const val GIF_NOT_SENT = "Couldn't send the GIF"
 
 // ---- The composer's text rules, in UTF-16 units (Kotlin's), with the byte offsets core wants. ----
 
@@ -295,6 +306,7 @@ fun suggestionOf(candidate: MentionCandidate) = MentionSuggestion(
     id = candidate.id,
     label = candidate.label,
     insertText = candidate.insertText,
+    avatarFileId = candidate.avatarFileId,
 )
 
 /** `formatTimeLeft`: "42 s", "12 min", "2 h 5 min". Rounded up, so it never reads "0". */
@@ -356,7 +368,8 @@ class ComposerStore(
     private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
     /** A saved edit was refused (core put the message back): the chat says so. */
-    private val onEditFailed: () -> Unit = {},
+    /** A save was refused: the reason in words fit to show, or null for the generic line. */
+    private val onEditFailed: (String?) -> Unit = {},
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -373,7 +386,13 @@ class ComposerStore(
     private var channelName = ""
     private var query: String? = null
     private var access: ComposerAccess = ComposerAccess.Open
+
+    /** A 1:1 DM's partner the reader blocked, as last read (#1259); null otherwise. Under [lock]. */
+    private var blockedPartner: BlockedKind.BlockedUser? = null
+    private var blocksRead = false
     private var lastStartedMs: Long? = null
+    /** Sends "stopped typing" once [TYPING_IDLE_MS] passes with no keystroke; null when none is counting. */
+    private var typingIdle: Job? = null
     private var tick: Job? = null
     /** On screen with the app resumed: only then does a timeout count down. */
     private var shown = false
@@ -465,17 +484,31 @@ class ComposerStore(
             return
         }
         val now = nowMs()
-        val last = lastStartedMs
-        if (last == null || now - last >= TYPING_EVERY_MS) {
-            lastStartedMs = now
-            typingOut.trySend(true)
+        // Under the lock, as stopTyping sends: a start and the stop of a countdown that was already
+        // due can never reach the sender in the wrong order.
+        synchronized(lock) {
+            val last = lastStartedMs
+            if (last == null || now - last >= TYPING_EVERY_MS) {
+                lastStartedMs = now
+                typingOut.trySend(true)
+            }
+            // Every keystroke restarts the idle countdown, whether or not this one sent a start.
+            typingIdle?.cancel()
+            typingIdle = scope.launch {
+                delay(TYPING_IDLE_MS)
+                stopTyping()
+            }
         }
     }
 
-    private fun stopTyping() {
-        if (lastStartedMs == null) return
-        lastStartedMs = null
-        typingOut.trySend(false)
+    /** Sends "stopped typing" once, if a start is outstanding, and ends the idle countdown. */
+    private fun stopTyping(): Unit = synchronized(lock) {
+        typingIdle?.cancel()
+        typingIdle = null
+        if (lastStartedMs != null) {
+            lastStartedMs = null
+            typingOut.trySend(false)
+        }
     }
 
     /** A suggestion was tapped: its text replaces the mention typed, and it is recorded for sending. */
@@ -501,23 +534,47 @@ class ComposerStore(
 
     /**
      * Files were picked: they join the tray unless desktop's rules refuse the pick (attaching off
-     * here, a file over 10 MB, more than 10 in all), in which case none of them do and the tray
-     * says why.
+     * here, a file over the server's limit or this phone's, more than 10 in all), in which case
+     * none of them do and the tray says why. [maxFileBytes] is the server's limit the picker read
+     * with the file; when null it is read now.
      */
-    fun attach(picks: List<PickedFile>) {
+    fun attach(picks: List<PickedFile>, maxFileBytes: Long? = null) {
         if (picks.isEmpty()) return
         synchronized(lock) {
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
             if (mode is ComposerMode.Editing) return
-            fileProblem = attachProblem(files.size, picks, canAttach, channelName)
-            if (fileProblem == null) files += picks
+            fileProblem = attachProblem(files.size, picks, canAttach, channelName, maxFileBytes ?: uploadLimitNow(core))
+            if (fileProblem == null) files += picks else picks.forEach { runCatching { it.discard() } }
             publish()
+        }
+    }
+
+    /**
+     * What another app shared (#1178): [text] added to the draft (after what is there, on a line of
+     * its own) and [picks] to the tray, unsent, with [problem] under it. An open edit ends first: shared content is a new
+     * message's. A reply stays open, as it would for typing.
+     */
+    fun share(text: String?, picks: List<PickedFile>, maxFileBytes: Long? = null, problem: String? = null) {
+        if (synchronized(lock) { mode is ComposerMode.Editing }) cancelMode()
+        if (!text.isNullOrEmpty()) {
+            val current = draft.text
+            val joined = if (current.isBlank()) text else current.trimEnd() + "\n" + text
+            setField(TextFieldValue(joined, TextRange(joined.length)), signal = false, suggest = false)
+        }
+        attach(picks, maxFileBytes)
+        // Why some of the share didn't come along (a file too large, unreadable), unless the tray
+        // already says something about this pick.
+        if (problem != null) {
+            synchronized(lock) {
+                if (fileProblem == null) fileProblem = problem
+                publish()
+            }
         }
     }
 
     /** A picked file was taken off the tray. */
     fun removeFile(index: Int): Unit = synchronized(lock) {
-        if (index in files.indices) files.removeAt(index)
+        if (index in files.indices) runCatching { files.removeAt(index).discard() }
         fileProblem = null
         publish()
     }
@@ -568,6 +625,8 @@ class ComposerStore(
                 val drafts = withContext(Dispatchers.IO) { sending.map { DraftFile(it.name, it.mimeType, it.read()) } }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
                 core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
+                // Sent: a shared file's or a photo's copy in the cache isn't needed any more.
+                sending.forEach { runCatching { it.discard() } }
             } catch (cancelled: CancellationException) {
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled
@@ -575,11 +634,48 @@ class ComposerStore(
                 restore(raw, picks, sending, "Couldn't read \"${unreadable.name}\"", reply = reply)
             } catch (_: OutOfMemoryError) {
                 // Reading the picks ran the device out of memory: the text must come back, and only
-                // as many files as the tray can honestly hold again.
-                restore(raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply)
-            } catch (_: Exception) {
+                // as many files as the tray can honestly hold again. The tray says why, rather than
+                // "Couldn't bring back", which would blame the pick for a file that is fine.
+                restore(
+                    raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply,
+                    droppedLead = "This phone ran out of memory for",
+                )
+            } catch (error: Exception) {
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
-                restore(raw, picks, sending, null, reply = reply)
+                // A refusal (core's "Messages can be at most ...") says why under the field.
+                restore(raw, picks, sending, coreErrorText(error), reply = reply)
+            }
+        }
+    }
+
+    /**
+     * Sends a picked GIF's [url] as a message of its own (desktop's `pick_draft`), as a reply when a
+     * reply is open (Discord's), leaving the draft as it is. Nothing while an edit is open. A send
+     * core refuses before a pending row shows (the list isn't loaded, the jump to the newest failed)
+     * puts the reply back and says so on the composer's problem line ([GIF_NOT_SENT]): a GIF has no
+     * text to put back, so it must not vanish without a word.
+     */
+    fun sendGif(url: String) {
+        val reply = synchronized(lock) {
+            val current = mode
+            if (current is ComposerMode.Editing) return
+            if (fileProblem == GIF_NOT_SENT) fileProblem = null
+            (current as? ComposerMode.Replying)?.also {
+                mode = ComposerMode.Normal
+            }.also { publish() }
+        }
+        scope.launch {
+            try {
+                if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
+                core.sendMessageWithRow(conversation, MessageDraft(url, emptyList(), reply?.messageId, emptyList()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                synchronized(lock) {
+                    if (reply != null && mode == ComposerMode.Normal) mode = reply
+                    fileProblem = GIF_NOT_SENT
+                    publish()
+                }
             }
         }
     }
@@ -587,7 +683,7 @@ class ComposerStore(
     /**
      * Puts an unsent draft back: alone if the field is still empty, else before what was typed since.
      * With a [budget], only files whose sizes fit it come back in order; the rest are named in
-     * [fileProblem] rather than dropped silently.
+     * [fileProblem] rather than dropped silently, after [droppedLead].
      */
     private fun restore(
         text: String,
@@ -596,6 +692,7 @@ class ComposerStore(
         problem: String?,
         budget: Long? = null,
         reply: ComposerMode.Replying? = null,
+        droppedLead: String = "Couldn't bring back",
     ) {
         var kept = sent
         val missing = mutableListOf<PickedFile>()
@@ -633,7 +730,7 @@ class ComposerStore(
             files.addAll(0, kept)
             fileProblem = listOfNotNull(
                 problem,
-                missing.takeIf { it.isNotEmpty() }?.joinToString(", ") { "\"${it.name}\"" }?.let { "Couldn't bring back $it" },
+                missing.takeIf { it.isNotEmpty() }?.joinToString(", ") { "\"${it.name}\"" }?.let { "$droppedLead $it" },
             ).joinToString("; ").ifEmpty { null }
             publish()
         }
@@ -740,9 +837,9 @@ class ComposerStore(
                 core.editMessage(editing.messageId, MessageDraft(text, mentions, null, emptyList()), null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Not only CoreException: a UniFFI internal failure mustn't end the process.
-                onEditFailed()
+                onEditFailed(coreErrorText(error))
                 val reopen = synchronized(lock) {
                     val idle = mode == ComposerMode.Normal && files.isEmpty() && draft.text.isEmpty()
                     if (idle) {
@@ -763,7 +860,14 @@ class ComposerStore(
     /** On screen with the app resumed, or not: a timeout's countdown runs only while shown. */
     fun setShown(shown: Boolean) {
         synchronized(lock) { this.shown = shown }
-        if (shown) refresh() else synchronized(lock) { tick?.cancel(); tick = null }
+        if (shown) {
+            refresh()
+        } else {
+            synchronized(lock) { tick?.cancel(); tick = null }
+            // Off the screen (another conversation, or the app in the background): no one can keep
+            // typing here, so the reader stops for everyone else now rather than at the idle timeout.
+            stopTyping()
+        }
     }
 
     /** A timeout's countdown is running (for the tests). */
@@ -774,20 +878,37 @@ class ComposerStore(
         closed = true
         tick?.cancel()
         tick = null
+        typingIdle?.cancel()
+        typingIdle = null
         typingOut.close()
         Unit
     }
 
-    /** Re-reads who may post (on CoreStore's collector, after each burst). A reply or edit ends once posting isn't allowed. */
-    fun refresh() {
-        readAccess()
+    /**
+     * Re-reads who may post (on CoreStore's collector, after each burst). A reply or edit ends once
+     * posting isn't allowed. [blocks]: the burst changed the friends view or the DM list, so a DM
+     * reads again whether its partner is blocked.
+     */
+    fun refresh(blocks: Boolean = false) {
+        readAccess(blocks)
         if (synchronized(lock) { access != ComposerAccess.Open && mode != ComposerMode.Normal }) cancelMode()
     }
 
-    private fun readAccess(): Unit = synchronized(lock) {
+    private fun readAccess(blocks: Boolean = false): Unit = synchronized(lock) {
+        // A 1:1 DM with someone the reader blocked: core asks for the block list itself the first
+        // time; the friends view and the DM list changing say when to read again. The block the
+        // other way round is never known here (the server doesn't tell).
+        val dmId = (conversation as? Conversation.DirectMessage)?.id
+        if (dmId != null && (blocks || !blocksRead)) {
+            blocksRead = true
+            blockedPartner = core.dmBlockedPartner(dmId)?.let { partner ->
+                BlockedKind.BlockedUser(partner.id, busy = core.friends().blocked.any { it.user.id == partner.id && it.busy })
+            }
+        }
         // A direct message: open, attachments allowed (the server has no per-conversation rules).
         val channel = if (communityId == null || channelId == null) null else core.channels(communityId).firstOrNull { it.id == channelId }
-        val now = composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
+        val now = blockedPartner?.let { ComposerAccess.Blocked(BlockedDmText.NOTICE, it) }
+            ?: composerAccess(channel?.permissions, channel?.name.orEmpty(), nowMs())
         val attach = channel?.permissions?.attach != false
         channelName = channel?.name.orEmpty()
         // Only a change re-reads the suggestions: reading them can itself make core send events.
@@ -822,6 +943,11 @@ class ComposerStore(
         } else {
             emptyList()
         }
+        // Core counts as the server does (spans, mentions as their text) against its limit.
+        val text = wellFormed(draft.text).trim()
+        // The same mentions send and save resolve (typed #channel names too), so the counter and
+        // core's own refusal agree.
+        val length = if (text.isEmpty()) null else core.draftLength(MessageDraft(text, draftMentions(text, picked.toList(), ::lookup), null, emptyList()))
         stateFlow.value = ComposerModel(
             access,
             suggestions,
@@ -829,6 +955,8 @@ class ComposerStore(
             canAttach,
             fileProblem,
             mode,
+            counter = length?.takeIf { it.showCounter }?.remaining?.toInt(),
+            overLimit = length?.over == true,
         )
     }
 

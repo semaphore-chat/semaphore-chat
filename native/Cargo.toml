@@ -20,6 +20,7 @@ semaphore-net = { path = "crates/semaphore-net" }
 semaphore-platform-desktop = { path = "crates/semaphore-platform-desktop" }
 semaphore-sysaudio = { path = "crates/semaphore-sysaudio" }
 semaphore-ui = { path = "crates/semaphore-ui" }
+semaphore-update = { path = "crates/semaphore-update" }
 semaphore-wire = { path = "crates/semaphore-wire" }
 
 # UI. gpui-kit pins `gpui-pre =0.3.11` itself, so this one exact version (plus the

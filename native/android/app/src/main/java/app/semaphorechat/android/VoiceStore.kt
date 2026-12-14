@@ -10,19 +10,30 @@ package app.semaphorechat.android
 import android.content.Context
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
+import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.screens.CallEndedModel
+import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.JoinAction
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.PrejoinModel
+import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.micOff
+import app.semaphorechat.android.screens.removeError
+import app.semaphorechat.android.screens.serverMuteError
 import app.semaphorechat.android.voice.AudioOutput
 import app.semaphorechat.android.voice.AudioOutputs
+import app.semaphorechat.android.voice.CallWatches
+import app.semaphorechat.android.voice.InputMode
+import app.semaphorechat.android.voice.MediaSettings
+import app.semaphorechat.android.voice.VoiceEngineControls
 import java.text.DateFormat
 import java.util.Date
 import app.semaphorechat.android.kit.UiDispatcher
@@ -32,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +57,7 @@ import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ScreenShareRequest
+import uniffi.semaphore.SessionState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.VideoDemand
@@ -55,7 +68,22 @@ import uniffi.semaphore.VoiceJoinOptions
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.VoiceStatus
+import uniffi.semaphore.ConnectionQuality
+import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
+import uniffi.semaphore.WatchKind
+import uniffi.semaphore.WatchedStream
+import uniffi.semaphore.JoinFailure
+import uniffi.semaphore.JoinFailureClass
+import uniffi.semaphore.VoiceDiagnosticsView
+import app.semaphorechat.android.screens.CallDetailsEvent
+import app.semaphorechat.android.screens.CallDetailsModel
+import app.semaphorechat.android.screens.CallMediaDetails
+import app.semaphorechat.android.screens.FailedJoinDetails
+import app.semaphorechat.android.screens.JoinFailureKind
+import app.semaphorechat.android.screens.JoinFailureNotice
+import app.semaphorechat.android.screens.serverHostShown
+import kotlinx.coroutines.CancellationException
 
 /**
  * The voice commands the store makes: core in the app, a fake in `VoiceStoreTest`. A tiny surface,
@@ -80,6 +108,9 @@ interface VoiceCore {
     /** Subscribes the tiles on screen and pauses the rest. */
     fun setVideoDemands(demands: List<VideoDemand>)
 
+    /** The streams the user watches (Watch / Stop watching): only those cameras and screens are received. */
+    fun setWatchedStreams(watched: List<WatchedStream>) = Unit
+
     suspend fun setCamera(on: Boolean)
 
     /** Shares the screen with the consent the activity left for the engine. */
@@ -91,6 +122,33 @@ interface VoiceCore {
     fun retryReplay()
 
     suspend fun refreshPresence()
+
+    /** How loud someone plays here, 0 to 200 percent: core hands it to the engine at once. */
+    fun setParticipantVolume(identity: String, percent: Int) = Unit
+
+    /** The same for their screen share's audio. */
+    fun setScreenShareVolume(identity: String, percent: Int) = Unit
+
+    /** What we may do to others in this channel's call (core's `voice_moderation_caps`). */
+    fun moderation(channelId: String): CallModeration = CallModeration()
+
+    /** A moderator's mute or unmute of someone in this channel call. */
+    suspend fun serverMute(identity: String, mute: Boolean) = Unit
+
+    /** Takes someone out of this channel call only: they may join again. */
+    suspend fun removeFromCall(identity: String) = Unit
+
+    /** Our user id while signed in: whose kept volumes are used. */
+    fun meId(): String? = null
+
+    /** Core's voice debug view (`voice_diagnostics`), for the call details sheet. */
+    fun diagnostics(): VoiceDiagnosticsView? = null
+
+    /** Core's "Copy report" text: no token, URL path, address or room id (core redacts it). */
+    fun diagnosticsReport(): String = ""
+
+    /** Asks the media engine for its numbers now (`refresh_voice_diagnostics`). */
+    suspend fun refreshDiagnostics() = Unit
 }
 
 /** [VoiceCore] over the generated [SemaphoreCore]. */
@@ -114,6 +172,8 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override fun setVideoDemands(demands: List<VideoDemand>) = core.setVideoDemands(demands)
 
+    override fun setWatchedStreams(watched: List<WatchedStream>) = core.setWatchedStreams(watched)
+
     override suspend fun setCamera(on: Boolean) = core.setCamera(on)
 
     override suspend fun startScreenShare(request: ScreenShareRequest) = core.startScreenShare(request)
@@ -123,6 +183,29 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun retryReplay() = core.retryReplay()
 
     override suspend fun refreshPresence() = core.refreshVoicePresence()
+
+    override fun setParticipantVolume(identity: String, percent: Int) =
+        core.setParticipantVolume(identity, clampVolume(percent).toUInt())
+
+    override fun setScreenShareVolume(identity: String, percent: Int) =
+        core.setScreenShareVolume(identity, clampVolume(percent).toUInt())
+
+    // Removal needs the same right as a server mute (`MUTE_PARTICIPANT`), and the server checks
+    // rank for both.
+    override fun moderation(channelId: String): CallModeration =
+        core.voiceModerationCaps(channelId).let { CallModeration(canServerMute = it.canServerMute, canRemove = it.canServerMute) }
+
+    override suspend fun serverMute(identity: String, mute: Boolean) = core.serverMute(identity, mute)
+
+    override suspend fun removeFromCall(identity: String) = core.removeFromCall(identity)
+
+    override fun meId(): String? = (core.session() as? SessionState.SignedIn)?.me?.id
+
+    override fun diagnostics(): VoiceDiagnosticsView = core.voiceDiagnostics()
+
+    override fun diagnosticsReport(): String = core.voiceDiagnosticsReport()
+
+    override suspend fun refreshDiagnostics() = core.refreshVoiceDiagnostics()
 }
 
 /**
@@ -143,6 +226,9 @@ interface CallPlatform {
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
+    /** Where this device keeps the volumes set per person; null keeps them in memory only. */
+    val volumes: ParticipantVolumeStorage? get() = null
+
     companion object {
         /** A platform with no call service: the tests that do not start one. */
         val None = object : CallPlatform {
@@ -157,6 +243,8 @@ interface CallPlatform {
 
 /** [CallPlatform] over [CallService] and this process (the app's one). */
 class AndroidCallPlatform(private val context: Context) : CallPlatform {
+    override val volumes: ParticipantVolumeStorage = PrefsParticipantVolumes(context)
+
     /** On the main thread, while the activity is visible (the store calls it from the join press). */
     override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean =
         withContext(UiDispatcher) { CallService.start(context, room, micAllowed, muted, cameraOn) }
@@ -328,6 +416,15 @@ fun voiceJoinDecision(mode: JoinMode, permissions: VoicePermissionState, muted: 
 fun callBarVisible(route: Route, call: VoiceCallModel?): Boolean =
     call != null && route !is Route.Voice && route !is Route.DmCall
 
+/** Core's connection quality, as the tiles and the header draw it. */
+fun callQuality(quality: ConnectionQuality): CallQuality = when (quality) {
+    ConnectionQuality.EXCELLENT -> CallQuality.Excellent
+    ConnectionQuality.GOOD -> CallQuality.Good
+    ConnectionQuality.POOR -> CallQuality.Poor
+    ConnectionQuality.LOST -> CallQuality.Lost
+    ConnectionQuality.UNKNOWN -> CallQuality.Unknown
+}
+
 fun callStatus(status: VoiceStatus): CallStatus = when (status) {
     VoiceStatus.DISCONNECTED -> CallStatus.Disconnected
     VoiceStatus.CONNECTING -> CallStatus.Connecting
@@ -358,23 +455,39 @@ fun voiceCallModel(
     videoSurface: (trackSid: String) -> VideoSurface? = { null },
     /** A DM call's other person (or group), for "Calling …" while nobody else is in it. */
     waitingFor: String? = null,
+    /** The streams we watch: someone else's camera or share is drawn (and downloaded) only then. */
+    watched: Set<WatchedStream> = emptySet(),
 ): VoiceCallModel? {
     if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
     val participants = view.participants
         .map { participant ->
+            val cameraWatched = WatchedStream(participant.identity, WatchKind.CAMERA) in watched
+            val screenWatched = WatchedStream(participant.identity, WatchKind.SCREEN) in watched
             VoiceParticipant(
                 id = participant.user.id,
-                name = personName(participant.user.displayName, participant.user.username),
+                // Someone only the media engine knows may come with no name: their identity, then.
+                name = personName(participant.user.displayName, participant.user.username).ifBlank { participant.identity },
                 self = participant.isSelf,
                 speaking = participant.speaking,
                 muted = participant.muted,
                 deafened = participant.deafened,
                 serverMuted = participant.serverMuted,
                 cameraTrack = participant.camera?.trackSid,
-                video = participant.camera?.let { videoSurface(it.trackSid) },
+                video = participant.camera
+                    ?.takeIf { participant.isSelf || cameraWatched }
+                    ?.let { videoSurface(it.trackSid) },
                 screenTrack = participant.screenShare?.trackSid,
                 // Our own share is never drawn: a preview of the screen would only mirror itself.
-                screenVideo = participant.screenShare?.takeIf { !participant.isSelf }?.let { videoSurface(it.trackSid) },
+                screenVideo = participant.screenShare
+                    ?.takeIf { !participant.isSelf && screenWatched }
+                    ?.let { videoSurface(it.trackSid) },
+                cameraWatched = cameraWatched,
+                screenWatched = screenWatched,
+                picture = participant.user.avatarFileId,
+                volumePercent = participant.volumePercent.toInt(),
+                streamVolumePercent = participant.screenShareVolumePercent.toInt(),
+                shareAudio = participant.screenShare != null && participant.screenShareAudio,
+                quality = callQuality(participant.quality),
             )
         }
         .sortedBy { if (it.self) 0 else 1 }
@@ -441,7 +554,7 @@ fun prejoinModel(
         LoadState.Ready, is LoadState.Failed -> true
         LoadState.Loading -> false
     }
-    val people = if (loaded) view.users.map { PersonItem(it.id, personName(it.displayName, it.username)) } else null
+    val people = if (loaded) view.users.map { PersonItem(it.id, personName(it.displayName, it.username), avatarFileId = it.avatarFileId) } else null
     return PrejoinModel(
         roomName = view.channelName,
         people = people,
@@ -451,6 +564,57 @@ fun prejoinModel(
         elsewhere = view.connectedElsewhere,
     )
 }
+
+/** Core's failure class as the screens name it. */
+fun JoinFailureClass.toKind(): JoinFailureKind = when (this) {
+    JoinFailureClass.MEDIA_UNREACHABLE -> JoinFailureKind.MediaUnreachable
+    JoinFailureClass.SERVER_UNREACHABLE -> JoinFailureKind.ServerUnreachable
+    JoinFailureClass.PERMISSION -> JoinFailureKind.Permission
+    JoinFailureClass.NOT_FOUND -> JoinFailureKind.NotFound
+    JoinFailureClass.SESSION -> JoinFailureKind.Session
+    JoinFailureClass.SERVER_ERROR -> JoinFailureKind.ServerError
+    JoinFailureClass.UNKNOWN -> JoinFailureKind.Unknown
+}
+
+/**
+ * The alert for a join that threw [failure]. Core classifies a failed join and keeps it as
+ * `last_failure`; one that changed since [before] (read just before the join) is this join's.
+ * A join that failed before core got to it (or was superseded) keeps only its own words.
+ */
+fun joinFailureNotice(failure: Throwable, before: JoinFailure?, after: JoinFailure?): JoinFailureNotice =
+    JoinFailureNotice(
+        kind = after?.takeIf { it != before }?.`class`?.toKind(),
+        fallback = failure.message ?: "Couldn't join the call.",
+    )
+
+/**
+ * The call details sheet's model, from core's debug view and the call on screen. The last failed
+ * join keeps only its class and timing: its message goes into the copied report, redacted.
+ */
+fun callDetailsModel(view: VoiceDiagnosticsView, call: VoiceCallModel?): CallDetailsModel = CallDetailsModel(
+    call = call,
+    status = callStatus(view.status),
+    serverHost = serverHostShown(view.serverHost),
+    media = view.media?.let { media ->
+        CallMediaDetails(
+            candidateTypes = media.candidateTypes,
+            rttMs = media.rttMs?.toInt(),
+            packetLossPct = media.packetLossPct,
+            jitterMs = media.jitterMs?.toInt(),
+            sending = media.sending?.let { Triple(it.width.toInt(), it.height.toInt(), it.fps.toInt()) },
+            audioCodec = media.audioCodec,
+            bitrateInKbps = media.bitrateInKbps?.toInt(),
+            bitrateOutKbps = media.bitrateOutKbps?.toInt(),
+        )
+    },
+    lastFailure = view.lastFailure?.let {
+        FailedJoinDetails(it.`class`.toKind(), it.durationMs.toLong(), it.atMs.toLong())
+    },
+    events = view.events.map { CallDetailsEvent(it.atMs.toLong(), it.message) },
+)
+
+/** How often the open call details sheet asks the engine for fresh numbers (desktop's rate). */
+const val DETAILS_REFRESH_MS = 1_000L
 
 /**
  * The app's voice state over core: this call, the pre-join sheet, the call that ended, and the
@@ -472,7 +636,7 @@ class VoiceStore(
     private val platform: CallPlatform = CallPlatform.None,
     private val outputs: VoiceOutputs = VoiceOutputs.None,
     private val voiceHost: VoiceHost = VoiceHost(scope) { },
-    dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     /** The device gives the app the CAMERA permission (the camera button asks when it does not). */
     private val cameraAllowed: () -> Boolean = { true },
     /** A video track's frames by its sid; null when the track is not subscribed yet. */
@@ -481,20 +645,30 @@ class VoiceStore(
     private val clockMs: () -> Long = System::currentTimeMillis,
     /** Whether the app is visible: a foreground service may be started only then. */
     private val inForeground: () -> Boolean = { true },
+    /** Where changes to the watched streams are logged (`SemaphoreWatch` in the app). */
+    private val watchLog: (String) -> Unit = {},
+    /** Settings > Voice & video, for the input mode the call bar draws and holds. */
+    private val mediaSettings: StateFlow<MediaSettings>? = null,
+    /** The engine's own controls (the push-to-talk gate, the camera flip); [VoiceEngineControls.None] in a test. */
+    private val engineControls: VoiceEngineControls = VoiceEngineControls.None,
 ) {
     private val work: CoroutineScope = scope + dispatcher
 
     private val callState = MutableStateFlow<VoiceCallModel?>(null)
     private val endedState = MutableStateFlow<EndedCall?>(null)
     private val prejoinState = MutableStateFlow<PrejoinModel?>(null)
-    private val joinErrorState = MutableStateFlow<String?>(null)
+    private val joinErrorState = MutableStateFlow<JoinFailureNotice?>(null)
+    private val detailsState = MutableStateFlow<CallDetailsModel?>(null)
 
     val call: StateFlow<VoiceCallModel?> = callState.asStateFlow()
     val ended: StateFlow<EndedCall?> = endedState.asStateFlow()
 
     /** The sheet's model, or null while it is closed (or the join it started is on its way). */
     val prejoin: StateFlow<PrejoinModel?> = prejoinState.asStateFlow()
-    val joinError: StateFlow<String?> = joinErrorState.asStateFlow()
+    val joinError: StateFlow<JoinFailureNotice?> = joinErrorState.asStateFlow()
+
+    /** The call details sheet's model while it is open; null while it is closed. */
+    val details: StateFlow<CallDetailsModel?> = detailsState.asStateFlow()
     val micDowngraded: StateFlow<Boolean> get() = platform.micDowngraded
 
     /** Where a joined (or retried) call opens: the app pushes `Route.Voice` or `Route.DmCall`. */
@@ -507,6 +681,17 @@ class VoiceStore(
     private data class DmJoin(val room: DmCallRef, val name: String, val video: Boolean)
 
     private var dmJoin: DmJoin? = null
+
+    /** What the failed-join alert's Retry tries again: a join (with its DM, if any), or a retry. */
+    private sealed interface RetryTarget {
+        data class Join(val dm: DmJoin?, val muted: Boolean, val micAllowed: Boolean) : RetryTarget
+        data class Ended(val ended: EndedCall) : RetryTarget
+    }
+
+    private var retryTarget: RetryTarget? = null
+
+    /** The open details sheet's refresh loop; null while it is closed. */
+    private var detailsLoop: Job? = null
 
     @Volatile
     private var currentRoom: CallRoomRef? = null
@@ -544,8 +729,27 @@ class VoiceStore(
     /** What the last read said the camera was, for the service's foreground type. */
     private var notifiedCamera: Boolean? = null
 
+    /**
+     * The streams the user watches. Held here, for the process, not in the call screen: an
+     * activity recreation (the fullscreen share's landscape switch) keeps every watch.
+     */
+    private val watches = CallWatches(watchLog)
+
     /** The demands last handed to core, so a recomposition with the same tiles is not an FFI call. */
     private var lastDemands: List<VideoDemand> = emptyList()
+
+    /**
+     * Whether core must be handed [lastDemands] again: every (re)join's engine starts with none,
+     * and the screen does not ask again for tiles it already showed.
+     */
+    private var demandsStale = false
+
+    /** The status of the last read: a move into CONNECTING starts a (re)join, whose engine starts empty. */
+    private var lastStatus: VoiceStatus? = null
+
+    /** Settings > Voice & video's input mode, and whether the talk button is down now. */
+    private var pushToTalkMode = mediaSettings?.value?.inputMode == InputMode.PushToTalk
+    private var pushToTalkHeld = false
 
     /** The replay retry waiting, and the time core asked for it at. */
     private var replayRetry: Pair<ULong, Job>? = null
@@ -556,14 +760,80 @@ class VoiceStore(
     /** Whether a [CallService] start was issued for the current call (stopped once, when it goes). */
     private var serviceUp = false
 
+    /** The volumes kept per person on this device, pushed into core before every join. */
+    private val volumes: ParticipantVolumeStorage = platform.volumes ?: MemoryParticipantVolumes()
+
+    /**
+     * The server signed in to (AppModel sets it, as it does the community-add store's): with our
+     * user id, the account the kept volumes belong to.
+     */
+    @Volatile var server: String? = null
+
+    /** The signed-in account's key for the kept volumes; null when not signed in. */
+    private fun account(): String? {
+        val server = server ?: return null
+        val me = runCatching { core.meId() }.getOrNull() ?: return null
+        return accountKey(server, me)
+    }
+
+    /** Someone's options sheet, while open; dropped when they leave the call. */
+    private var sheet: ParticipantSheetState? = null
+
+    /** The channel of the call we are in, for its moderation rights' change events. */
+    @Volatile private var callChannelId: String? = null
+
     init {
         voiceHost.follow(events, { core.view().status })
         work.launch {
             events.filterIsInstance<CoreEvent.ViewChanged>()
-                .filter { it.view == ViewKey.Voice }
+                .filter { event ->
+                    val view = event.view
+                    view == ViewKey.Voice || (view is ViewKey.ChannelModeration && view.channelId == callChannelId)
+                }
                 .collect { refresh() }
         }
         work.launch { refresh() }
+        // The input mode is live: changing it in Settings updates the bar, and leaving push to
+        // talk releases the talk button (the engine's gate follows too).
+        mediaSettings?.let { settings ->
+            work.launch {
+                settings.collect { changed ->
+                    val mode = changed.inputMode == InputMode.PushToTalk
+                    if (mode == pushToTalkMode) return@collect
+                    pushToTalkMode = mode
+                    if (!mode) releasePushToTalk()
+                    callState.value = callState.value?.copy(pushToTalk = mode, pushToTalkHeld = pushToTalkHeld)
+                }
+            }
+        }
+    }
+
+    /**
+     * The talk button went down, or came up (a pointer cancel or the bar leaving the screen comes
+     * as a release). Only a call in push to talk with a usable mic holds the gate open.
+     */
+    fun setPushToTalkHeld(held: Boolean) {
+        work.launch {
+            val call = callState.value
+            val wanted = held && pushToTalkMode && call != null &&
+                call.status != CallStatus.Connecting && call.micAllowed && !micOff(call)
+            if (wanted == pushToTalkHeld) return@launch
+            pushToTalkHeld = wanted
+            engineControls.setPushToTalkHeld(wanted)
+            callState.value = callState.value?.copy(pushToTalkHeld = wanted)
+        }
+    }
+
+    /** Switches the camera the call captures from (a flip); the engine keeps it for the call. */
+    fun switchCamera() {
+        work.launch { engineControls.switchCamera() }
+    }
+
+    private fun releasePushToTalk() {
+        if (!pushToTalkHeld) return
+        pushToTalkHeld = false
+        engineControls.setPushToTalkHeld(false)
+        callState.value = callState.value?.copy(pushToTalkHeld = false)
     }
 
     /** The room the app is in, for the call bar to open and for a retry. */
@@ -736,6 +1006,28 @@ class VoiceStore(
     }
 
     /**
+     * Watch ([on]) or Stop watching someone's camera or screen share, by their user id: core then
+     * receives it (and a screen's audio), or stops. Someone no longer in the call is ignored, and
+     * so is a Watch of a stream they have not published: a watch is for a stream that is there,
+     * not one that may start later (that would download it without its own Watch).
+     */
+    fun setWatching(personId: String, kind: StreamKind, on: Boolean) {
+        work.launch {
+            val person = core.view().participants.firstOrNull { it.user.id == personId && !it.isSelf }
+                ?: return@launch
+            if (on) {
+                val published = when (kind) {
+                    StreamKind.Camera -> person.camera != null
+                    StreamKind.Screen -> person.screenShare != null
+                }
+                if (!published) return@launch
+            }
+            watches.set(person.identity, if (kind == StreamKind.Camera) WatchKind.CAMERA else WatchKind.SCREEN, on)
+            refresh()
+        }
+    }
+
+    /**
      * The permission dialog answered. A pending join starts: with the mic when [micGranted],
      * listening only otherwise. A pending mic request turns the mic on when granted. An answer
      * with nothing pending (a dialog the store did not ask for) does nothing.
@@ -778,6 +1070,7 @@ class VoiceStore(
         // core stays connected for the whole connect.
         startService(name, micAllowed, muted)
         val options = VoiceJoinOptions(muted = muted, deafened = false)
+        val before = lastFailure()
         val result = runCatching { joinRoom(room, options) }
         joining = false
         dmJoin = null
@@ -785,7 +1078,8 @@ class VoiceStore(
         if (failure != null) {
             callRoomName = previous.first
             lastMicAllowed = previous.second
-            joinErrorState.value = failure.message ?: "Couldn't join the call."
+            retryTarget = RetryTarget.Join(dm, muted, micAllowed)
+            joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
             prejoinState.value = prejoinState.value?.copy(joiningMuted = null)
             roomState.value = currentRoom
             refresh()
@@ -808,9 +1102,137 @@ class VoiceStore(
         onJoined(room)
     }
 
-    private suspend fun joinRoom(room: CallRoomRef, options: VoiceJoinOptions) = when (room) {
+    private suspend fun joinRoom(room: CallRoomRef, options: VoiceJoinOptions) {
+        applyKeptVolumes()
+        joinRoomNow(room, options)
+    }
+
+    /** Before any join: the volumes kept per person, as desktop's `prepare_join` does. */
+    private fun applyKeptVolumes() {
+        val account = account() ?: return
+        val kept = runCatching { volumes.load(account) }.getOrDefault(ParticipantVolumes())
+        kept.user.forEach { (id, percent) -> core.setParticipantVolume(id, percent) }
+        kept.stream.forEach { (id, percent) -> core.setScreenShareVolume(id, percent) }
+    }
+
+    private suspend fun joinRoomNow(room: CallRoomRef, options: VoiceJoinOptions) = when (room) {
         is VoiceRoomRef -> core.join(room.channelId, options)
         is DmCallRef -> core.joinDm(room.dmGroupId, options)
+    }
+
+    // ---- Someone's options in the call (ParticipantSheet). ----
+
+    /** Opens the options sheet on [id]: a tap of their tile, or a long press of any of theirs. */
+    fun openParticipant(id: String) {
+        work.launch {
+            sheet = ParticipantSheetState(id)
+            publishSheet()
+        }
+    }
+
+    fun closeParticipant() {
+        work.launch {
+            if (sheet == null) return@launch
+            sheet = null
+            publishSheet()
+        }
+    }
+
+    /** A volume while the slider moves: heard at once, kept by [saveVolume]. */
+    fun setVolume(id: String, percent: Int) {
+        work.launch { core.setParticipantVolume(id, clampVolume(percent)) }
+    }
+
+    /** Keeps the volume [id] now has (the slider let go). */
+    fun saveVolume(id: String) {
+        work.launch {
+            val now = participant(id)?.volumePercent?.toInt() ?: return@launch
+            val account = account() ?: return@launch
+            runCatching { volumes.saveUser(account, id, now) }
+        }
+    }
+
+    fun setStreamVolume(id: String, percent: Int) {
+        work.launch { core.setScreenShareVolume(id, clampVolume(percent)) }
+    }
+
+    fun saveStreamVolume(id: String) {
+        work.launch {
+            val now = participant(id)?.screenShareVolumePercent?.toInt() ?: return@launch
+            val account = account() ?: return@launch
+            runCatching { volumes.saveStream(account, id, now) }
+        }
+    }
+
+    /** "Mute for me": silence, or back to 100% (desktop's and the web's toggle), kept at once. */
+    fun setMutedForMe(id: String, muted: Boolean) {
+        val percent = if (muted) 0 else 100
+        work.launch {
+            core.setParticipantVolume(id, percent)
+            val account = account() ?: return@launch
+            runCatching { volumes.saveUser(account, id, percent) }
+        }
+    }
+
+    /** A moderator's server mute or unmute: the sheet closes once it went through. */
+    fun serverMute(id: String, mute: Boolean) {
+        work.launch {
+            val name = participantName(id)
+            sheet = sheet?.takeIf { it.id == id }?.copy(muteError = null)
+            publishSheet()
+            val failure = runCatching { core.serverMute(id, mute) }.exceptionOrNull()
+            if (sheet?.id != id) return@launch
+            // The server's reason when it gave one ("You can only server mute someone you outrank").
+            sheet = if (failure != null) sheet?.copy(muteError = coreErrorText(failure) ?: serverMuteError(name, mute)) else null
+            publishSheet()
+        }
+    }
+
+    /** "Remove from call" pressed: the confirm comes up. */
+    fun askRemove(id: String) {
+        work.launch {
+            sheet = sheet?.takeIf { it.id == id }?.copy(removal = RemovalState()) ?: return@launch
+            publishSheet()
+        }
+    }
+
+    fun cancelRemove() {
+        work.launch {
+            val current = sheet ?: return@launch
+            if (current.removal?.busy == true) return@launch
+            sheet = current.copy(removal = null)
+            publishSheet()
+        }
+    }
+
+    /** The confirm's Remove: the sheet closes once the server took them out, or says why not. */
+    fun confirmRemove() {
+        work.launch {
+            val current = sheet ?: return@launch
+            val removal = current.removal
+            if (removal == null || removal.busy) return@launch
+            val id = current.id
+            val name = participantName(id)
+            sheet = current.copy(removal = RemovalState(busy = true))
+            publishSheet()
+            val failure = runCatching { core.removeFromCall(id) }.exceptionOrNull()
+            if (sheet?.id != id) return@launch
+            sheet = if (failure != null) {
+                sheet?.copy(removal = RemovalState(error = coreErrorText(failure) ?: removeError(name)))
+            } else {
+                null
+            }
+            publishSheet()
+        }
+    }
+
+    private fun participant(id: String) = core.view().participants.firstOrNull { it.identity == id }
+
+    private fun participantName(id: String): String =
+        callState.value?.participants?.firstOrNull { it.id == id }?.name ?: "them"
+
+    private fun publishSheet() {
+        callState.value = callState.value?.copy(sheet = sheet)
     }
 
     /** Mute or unmute, as core decides: a moderator's mute refuses the unmute. */
@@ -857,12 +1279,14 @@ class VoiceStore(
             callRoomName = ended.model.roomName
             // Only while the app is visible; in the background it waits for the next foreground.
             startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
+            val before = lastFailure()
             val result = runCatching { joinRoom(ended.room, ended.options) }
             joining = false
             val failure = result.exceptionOrNull()
             if (failure != null) {
                 callRoomName = previousName
-                joinErrorState.value = failure.message ?: "Couldn't join the call."
+                retryTarget = RetryTarget.Ended(ended)
+                joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
                 refresh()
                 if (callState.value == null) stopService()
                 return@launch
@@ -899,6 +1323,94 @@ class VoiceStore(
         }
     }
 
+    /** The failed-join alert's Retry: the same join again, with the same mute and room. */
+    fun retryJoin() {
+        work.launch {
+            val target = retryTarget ?: return@launch
+            if (joining) return@launch
+            retryTarget = null
+            joinErrorState.value = null
+            when (target) {
+                is RetryTarget.Join -> {
+                    if (target.dm != null) dmJoin = target.dm
+                    join(target.muted, target.micAllowed)
+                }
+                is RetryTarget.Ended -> {
+                    endedState.value = target.ended
+                    retry()
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the call details sheet: core's debug view, refreshed with the engine's numbers every
+     * [DETAILS_REFRESH_MS] while it is open (desktop's panel does the same).
+     */
+    fun openDetails() {
+        work.launch {
+            publishDetails()
+            if (detailsLoop?.isActive == true) return@launch
+            detailsLoop = work.launch {
+                while (true) {
+                    try {
+                        core.refreshDiagnostics()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A failed refresh keeps the last numbers; the loop tries again.
+                    }
+                    // The sheet was closed while the refresh was in flight: it stays closed.
+                    if (!isActive || detailsLoop !== coroutineContext[Job]) return@launch
+                    publishDetails()
+                    delay(DETAILS_REFRESH_MS)
+                }
+            }
+        }
+    }
+
+    fun closeDetails() {
+        work.launch { closeDetailsNow() }
+    }
+
+    /**
+     * The app went to the background: the open sheet stops asking for numbers, and a held talk
+     * button is released (the same path as a mute), so no mic keeps sending under the service.
+     */
+    fun backgrounded() {
+        work.launch {
+            releasePushToTalk()
+            closeDetailsNow()
+        }
+    }
+
+    private fun closeDetailsNow() {
+        detailsLoop?.cancel()
+        detailsLoop = null
+        detailsState.value = null
+    }
+
+    /**
+     * Core's report for Copy report (core leaves out tokens, URLs, addresses and room ids), read
+     * on the store's dispatcher; empty when core could not give one.
+     */
+    suspend fun detailsReport(): String = withContext(dispatcher) {
+        try {
+            core.diagnosticsReport()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun publishDetails() {
+        val view = runCatching { core.diagnostics() }.getOrNull() ?: return
+        detailsState.value = callDetailsModel(view, callState.value)
+    }
+
+    private fun lastFailure(): JoinFailure? = runCatching { core.diagnostics()?.lastFailure }.getOrNull()
+
     fun dismissJoinError() {
         work.launch { joinErrorState.value = null }
     }
@@ -923,10 +1435,15 @@ class VoiceStore(
             endedState.value = null
             dismissed = null
             joinErrorState.value = null
+            retryTarget = null
+            detailsLoop?.cancel()
+            detailsLoop = null
+            detailsState.value = null
             pendingJoinMuted = null
             pendingMic = false
             pendingCamera = false
             lastDemands = emptyList()
+            demandsStale = false
             currentRoom = null
             dmJoin = null
             roomState.value = null
@@ -971,6 +1488,10 @@ class VoiceStore(
      */
     private suspend fun refresh() {
         val view = core.view()
+        // A call moving into CONNECTING is joining (again): the engine starts with no watches and
+        // no demands, so the CONNECTED view hands both over again.
+        if (view.status == VoiceStatus.CONNECTING && lastStatus != VoiceStatus.CONNECTING) demandsStale = true
+        lastStatus = view.status
         val communityId = (currentRoom as? VoiceRoomRef)?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }
         val output = outputs.selectedId()?.let { id ->
@@ -983,7 +1504,16 @@ class VoiceStore(
         }
         // A room that lets us only listen has no mic to ask the permission for.
         val micAllowed = lastMicAllowed || !view.local.maySpeak
-        callState.value = voiceCallModel(
+        val channelId = (view.room as? VoiceRoom.Channel)?.channelId
+        callChannelId = channelId
+        val moderation = channelId?.let { runCatching { core.moderation(it) }.getOrNull() } ?: CallModeration()
+        watches.onView(view)
+        watches.toSend()?.let { runCatching { core.setWatchedStreams(it) } }
+        if (view.status == VoiceStatus.CONNECTED && demandsStale) {
+            demandsStale = false
+            runCatching { core.setVideoDemands(lastDemands) }
+        }
+        val model = voiceCallModel(
             view,
             callRoomName,
             output,
@@ -991,7 +1521,22 @@ class VoiceStore(
             cameraAllowed = cameraAllowed(),
             videoSurface = videoSurface,
             waitingFor = callRoomName,
+            watched = watches.streams,
         )
+        // Someone who left takes their open sheet with them.
+        if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
+        // A mic that cannot talk now cannot hold the gate: no call, a mute (ours or a moderator's),
+        // no permission, or a join still connecting.
+        if (model == null || model.status == CallStatus.Connecting || !model.micAllowed || micOff(model)) {
+            releasePushToTalk()
+        }
+        callState.value = model?.copy(
+            moderation = moderation,
+            sheet = sheet,
+            pushToTalk = pushToTalkMode,
+            pushToTalkHeld = pushToTalkHeld,
+        )
+        if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) stopService()
@@ -1006,6 +1551,7 @@ class VoiceStore(
             notifiedMuted = null
             notifiedCamera = null
             lastDemands = emptyList()
+            demandsStale = false
         } else {
             inCall = true
             dismissed = null

@@ -4,7 +4,7 @@
 use super::lists::{LineTone, RowPaint, line_tone, row_name};
 use super::overlays::{MenuKey, menu_key, state_over};
 use super::{
-    Button, Dialog, DialogCloseReason, ListRow, Menu, MenuCloseReason, MenuEntry, MenuItem,
+    Button, Dialog, DialogCloseReason, ListRow, Menu, MenuCloseReason, MenuEntry, MenuItem, Pill,
     Placement, Popover, PopoverPadding, PopoverPanel, Table, TableColumn, TableRow, with_tip,
 };
 use crate::dms::rig::{Rig, rig};
@@ -688,4 +688,45 @@ fn a_tooltip_shows_its_text_on_hover(cx: &mut TestAppContext) {
         );
         assert!(window.try_find_by_label("Mute microphone").is_some());
     });
+}
+
+#[test]
+fn a_capped_trailing_slot_takes_two_fifths_and_an_uncapped_one_half() {
+    use super::lists::{TRAILING_CAP, trailing_share};
+    assert_eq!(trailing_share(true), TRAILING_CAP);
+    assert_eq!(TRAILING_CAP, 0.4);
+    assert_eq!(trailing_share(false), 0.5);
+}
+
+/// The width of a row's trailing slot, with a long name and a long tag in a 300px row.
+fn trailing_width(cx: &mut TestAppContext, cap: bool, role: &'static str) -> (f32, f32) {
+    let (rig, _) = host(cx, move |_| {
+        div()
+            .w(px(300.))
+            .child(
+                ListRow::new("r", "Bartholomew Montgomery-Featherstonehaugh the third")
+                    .cap_trailing(cap)
+                    .trailing(Pill::new(role)),
+            )
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        let row = window.find("r-trailing").bounds();
+        (f32::from(row.size.width), 300.)
+    })
+}
+
+#[gpui_kit::test]
+fn a_long_tag_is_cut_to_two_fifths_of_the_row_with_the_cap(cx: &mut TestAppContext) {
+    let long = "Community moderators and event organisers of every kind";
+    let (capped, row) = trailing_width(cx, true, long);
+    assert!((capped - row * 0.4).abs() < 1., "capped {capped}");
+    let (open, _) = trailing_width(cx, false, long);
+    assert!((open - row * 0.5).abs() < 1., "open {open}");
+}
+
+#[gpui_kit::test]
+fn a_short_tag_keeps_its_own_width_with_the_cap(cx: &mut TestAppContext) {
+    let (capped, row) = trailing_width(cx, true, "Admin");
+    assert!(capped < row * 0.4, "capped {capped}");
 }

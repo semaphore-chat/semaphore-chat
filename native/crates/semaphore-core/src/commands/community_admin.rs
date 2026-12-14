@@ -136,7 +136,7 @@ pub(crate) fn view_for(key: &QueryKey) -> Option<ViewKey> {
         k::ALIAS_GROUP => ViewKey::AliasGroup { group_id: id },
         k::EMOJIS => ViewKey::CustomEmoji { community_id: id },
         k::WEBHOOKS => ViewKey::Webhooks { channel_id: id },
-        k::INVITES => ViewKey::Invites,
+        k::INVITES => ViewKey::Invites { community_id: id },
         _ => return None,
     })
 }
@@ -150,7 +150,7 @@ pub(crate) fn key_for(view: &ViewKey) -> Option<QueryKey> {
         ViewKey::AliasGroup { group_id } => keys::scoped(k::ALIAS_GROUP, group_id),
         ViewKey::CustomEmoji { community_id } => keys::scoped(k::EMOJIS, community_id),
         ViewKey::Webhooks { channel_id } => keys::scoped(k::WEBHOOKS, channel_id),
-        ViewKey::Invites => keys::op(k::INVITES),
+        ViewKey::Invites { community_id } => keys::scoped(k::INVITES, community_id),
         _ => return None,
     })
 }
@@ -585,14 +585,8 @@ impl State {
         ] {
             self.cache.remove_prefix(&keys::scoped(op, community_id));
         }
-        self.w5a_invites_edit(&keys::op(k::INVITES), |invites| {
-            invites.retain(|invite| {
-                !invite
-                    .default_communities
-                    .iter()
-                    .any(|community| community.community_id == community_id)
-            })
-        });
+        self.cache
+            .remove_prefix(&keys::scoped(k::INVITES, community_id));
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Channels {
             community_id: community_id.to_owned(),
@@ -785,7 +779,7 @@ impl Core {
             ),
             k::INVITES => W5aValue::Invites(
                 backend
-                    .invite_controller_get_invites()
+                    .invite_controller_get_community_invites(id)
                     .await
                     .map_err(failed)?,
             ),
@@ -828,7 +822,7 @@ impl Core {
     ) -> Result<T, CoreError> {
         let result = result.map_err(|error: BackendError| {
             let shown = error.view();
-            (shown, self.backend_failed(error))
+            (shown, self.backend_refused(error))
         });
         let landed = self.write(|state, now| {
             if state.session_epoch != epoch {

@@ -22,19 +22,25 @@ import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.AudioOutputSheet
 import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.CallControlButton
 import app.semaphorechat.android.kit.voice.CallControlStyle
 import app.semaphorechat.android.kit.voice.FocusedShare
 import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
 import app.semaphorechat.android.kit.voice.ParticipantGrid
+import app.semaphorechat.android.kit.voice.QualityBars
+import app.semaphorechat.android.kit.voice.label
 import app.semaphorechat.android.kit.voice.ScreenShareTile
+import app.semaphorechat.android.kit.voice.SoundTile
+import app.semaphorechat.android.kit.voice.SoundTileState
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTile
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.gridBucket
 
 private val none: () -> Unit = {}
+private val hold: (Boolean) -> Unit = {}
 
 private val VideoParticipant = VoiceParticipant("u-1", "Priya Raman", speaking = true)
 
@@ -87,6 +93,20 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-sound-tile") {
+        Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                Box(Modifier.weight(1f)) { SoundTile("Airhorn", "\uD83D\uDCEF", onClick = none) }
+                Box(Modifier.weight(1f)) { SoundTile("Crickets", null, onClick = none) }
+                Box(Modifier.weight(1f)) { SoundTile("Rimshot", "\uD83E\uDD41", onClick = none, state = SoundTileState.Starting) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                Box(Modifier.weight(1f)) { SoundTile("Sad trombone", "\uD83C\uDFBA", onClick = none, state = SoundTileState.Playing) }
+                Box(Modifier.weight(1f)) { SoundTile("Applause", "\uD83D\uDC4F", onClick = none, enabled = false) }
+                Box(Modifier.weight(1f)) { SoundTile("A sound with a name far too long", "\uD83D\uDD14", onClick = none) }
+            }
+        }
+    },
     Story("kit-incoming-call-banner") {
         Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Labelled("A 1:1 call") { IncomingCallBanner("Priya Raman", isGroup = false, onJoin = none, onDecline = none) }
@@ -106,6 +126,21 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         }
     },
     Story("kit-incoming-call-screen") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) },
+    Story("kit-incoming-call-pictures") {
+        WithImages {
+            Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Labelled("A 1:1 call, the caller's picture") {
+                    IncomingCallBanner("Priya Raman", isGroup = false, onJoin = none, onDecline = none, picture = "avatar-warm-priya")
+                }
+                Labelled("Still loading: initials") {
+                    IncomingCallBanner("Sam", isGroup = false, onJoin = none, onDecline = none, picture = "slow-sam")
+                }
+            }
+        }
+    },
+    Story("kit-incoming-call-screen-picture") {
+        WithImages { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none, picture = "avatar-warm-priya") }
+    },
     Story("kit-incoming-call-screen-group-long") {
         IncomingCallScreen("Launch crew 🚀 and the late-night design review group", isGroup = true, onAnswer = none, onDecline = none)
     },
@@ -134,6 +169,79 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                 )
             }
         }
+    },
+    Story("kit-call-bar-push-to-talk") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Idle: the mic is closed") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = false,
+                )
+            }
+            Labelled("Held: the mic is open") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = true,
+                )
+            }
+            Labelled("Muted: a tap unmutes") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = true, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = false,
+                )
+            }
+            Labelled("No mic permission: a tap asks for it") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, pushToTalkHeld = false, micAllowed = false,
+                )
+            }
+        }
+    },
+    Story("kit-call-bar-camera-flip") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Your camera is on") {
+                CallBar(
+                    "Lounge", "Connected · 5 here", muted = false, deafened = false,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    cameraOn = true, onFlipCamera = none,
+                )
+            }
+        }
+    },
+    Story("kit-quality-bars") {
+        Column(Modifier.padding(Tokens.Space.Lg), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+            CallQuality.entries.forEach { quality ->
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+                    QualityBars(quality)
+                    Text(quality.name + " · " + quality.label())
+                }
+            }
+        }
+    },
+    Story("kit-call-bar-poor-connection") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("Poor") {
+                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, quality = CallQuality.Poor)
+            }
+            Labelled("Lost, long name") {
+                CallBar(
+                    "A voice room with a name too long to fit on a phone",
+                    "Connected · 12 here",
+                    muted = true, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, quality = CallQuality.Lost,
+                )
+            }
+        }
+    },
+    Story("kit-participant-grid-quality") {
+        Grid(4, voiceRoom(4).mapIndexed { i, p -> p.copy(quality = if (i == 1) CallQuality.Poor else if (i == 3) CallQuality.Lost else p.quality) })
+    },
+    Story("kit-participant-grid-quality-12") {
+        Grid(12, voiceRoom(12).mapIndexed { i, p -> p.copy(quality = if (i % 4 == 1) CallQuality.Poor else if (i % 4 == 3) CallQuality.Lost else p.quality) })
     },
     Story("kit-participant-grid-1") { Grid(1) },
     Story("kit-participant-grid-2") { Grid(2) },
@@ -199,28 +307,31 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         }
     },
     Story("kit-screen-share-tile") {
-        val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface)
+        val person = VideoParticipant.copy(screenTrack = "screen-1", screenVideo = FakeVideoSurface, screenWatched = true)
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
             ScreenShareTile(person, Modifier.fillMaxSize(), onClick = none)
         }
     },
     Story("kit-screen-share-tile-states") {
         Column(Modifier.fillMaxSize().padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            Labelled("Waiting for the first frame") {
+            Labelled("Not watched yet") {
                 ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1"), Modifier.fillMaxWidth().height(120.dp), onClick = none)
+            }
+            Labelled("Watched, waiting for the first frame") {
+                ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1", screenWatched = true), Modifier.fillMaxWidth().height(120.dp), onClick = none)
             }
             Labelled("Your own share") {
                 ScreenShareTile(VideoParticipant.copy(self = true, screenTrack = "screen-2"), Modifier.fillMaxWidth().height(120.dp))
             }
             Labelled("Focused") {
                 ScreenShareTile(
-                    VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface),
+                    VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface, screenWatched = true),
                     Modifier.fillMaxWidth().height(120.dp),
                     focused = true,
                     onClick = none,
                 )
             }
-            Labelled("Compact, long name") {
+            Labelled("Compact, long name, not watched") {
                 ScreenShareTile(
                     VideoParticipant.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder", screenTrack = "screen-4"),
                     Modifier.fillMaxWidth().height(96.dp),
@@ -232,13 +343,43 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-participant-grid-share") {
         val people = voiceRoom(4).mapIndexed { i, p ->
-            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}) }
     },
     Story("kit-focused-share") {
         val people = voiceRoom(6).mapIndexed { i, p ->
-            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface) else p
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+            FocusedShare(people[1], people, onBack = none, onFullscreen = none, onStopWatching = none)
+        }
+    },
+    // Watch (#1125): cameras and shares nobody watched yet.
+    Story("kit-participant-grid-watch") {
+        val people = voiceRoom(4).mapIndexed { i, p ->
+            when (i) {
+                1 -> p.copy(cameraTrack = "cam-$i")
+                2 -> p.copy(cameraTrack = "cam-$i", screenTrack = "screen-$i")
+                else -> p
+            }
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}, onWatch = { _, _ -> }) }
+    },
+    Story("kit-participant-grid-watch-12") {
+        val people = voiceRoom(12).mapIndexed { i, p ->
+            when {
+                i == 0 -> p
+                i == 6 -> p.copy(screenTrack = "screen-$i")
+                i % 2 == 1 -> p.copy(cameraTrack = "cam-$i")
+                else -> p.copy(cameraTrack = "cam-$i", video = FakeVideoSurface, cameraWatched = true)
+            }
+        }
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { ParticipantGrid(people, onOpenShare = {}, onWatch = { _, _ -> }) }
+    },
+    Story("kit-focused-share-back-only") {
+        val people = voiceRoom(6).mapIndexed { i, p ->
+            if (i == 1) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
         }
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { FocusedShare(people[1], people, onBack = none) }
     },

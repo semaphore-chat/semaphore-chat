@@ -11,6 +11,8 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.RadioGroup
 import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.SelectField
+import app.semaphorechat.android.kit.SelectOption
 import app.semaphorechat.android.kit.Slider
 import app.semaphorechat.android.kit.Switch
 
@@ -97,6 +99,23 @@ val CONTROL_KIT_STORIES: List<Story> = listOf(
                         "And a description that goes on and on to show how the circle keeps its place beside the first line.",
                     ),
                 ),
+            )
+        }
+    },
+    Story("kit-select-states") {
+        Page {
+            SelectField(
+                "https",
+                noneString,
+                listOf(SelectOption("https", "https://"), SelectOption("http", "http://")),
+                "Protocol",
+            )
+            SelectField(
+                "https",
+                noneString,
+                listOf(SelectOption("https", "https://"), SelectOption("http", "http://")),
+                "Protocol",
+                enabled = false,
             )
         }
     },

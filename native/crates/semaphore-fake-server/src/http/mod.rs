@@ -228,17 +228,13 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
 
     // The idle control waits for every request to finish; the control request
     // itself must not count, or it would wait for itself.
-    let tracked = !path.starts_with("/__control/");
-    if tracked {
-        inner.begin();
-    }
+    // A guard, so a request dropped mid-way (the client gone) isn't counted for ever.
+    let tracked = (!path.starts_with("/__control/")).then(|| inner.track());
     let response = next.run(request).await;
     if let Some(hold) = inner.response_hold(operation) {
-        tokio::time::sleep(hold).await;
+        inner.hold_response(hold).await;
     }
-    if tracked {
-        inner.end();
-    }
+    drop(tracked);
     inner.record_http(
         method.as_str(),
         &path,
@@ -554,6 +550,18 @@ async fn control(
         }
         // W9: a read receipt a test plants for another user (or for me on another device). A DM's
         // is announced to the group, as `markReadAndAnnounce` does; a channel's stays private.
+        "set_unread" => {
+            // How many of a channel's or DM's newest messages the signed-in user hasn't read (and
+            // how many mention them), as the next `unread-counts` read says.
+            let Some(context) = request.get("contextId").and_then(Value::as_str) else {
+                return invalid("contextId is required");
+            };
+            let count = |name: &str| request.get(name).and_then(Value::as_i64).unwrap_or(0);
+            lock(&inner.data).unread.insert(
+                context.to_owned(),
+                (count("unreadCount"), count("mentionCount")),
+            );
+        }
         "read_receipt" => {
             let field = |name: &str| request.get(name).and_then(Value::as_str);
             let Some(user) = field("userId") else {

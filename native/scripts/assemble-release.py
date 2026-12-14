@@ -13,11 +13,12 @@ scripts/package-linux.sh), the Windows portable zip and the NSIS installer (from
 (scripts/android.sh --release). Each is copied into <dir>, whose contents are then exactly the
 release's assets apart from the signature:
 
-  - latest.json: the manifest the desktop updater reads (the format in docs/packaging.md,
-    "Auto-update"), with every URL pointing at this tag's release assets and notes_url at its
-    release page. The APK is not in it: the desktop updater has no use for it, and Android users
-    update through Obtainium, which reads the GitHub release itself;
-  - SHA256SUMS: sha256sum lines for every file, the APK included.
+  - latest.json: the update manifest (the format in docs/packaging.md, "Auto-update"), with
+    every URL pointing at this tag's release assets and notes_url at its release page. It lists
+    the desktop artifacts (`arch: x86_64`) and the Android APK (`kind: apk`, `arch: arm64`): the
+    desktop updater ignores kinds and architectures it doesn't install, and the Android client
+    picks the APK for its ABI;
+  - SHA256SUMS: sha256sum lines for every file.
 
 Refuses a version that isn't X.Y.Z, a tag that isn't v<version>, a file whose name
 doesn't carry the version (so a package built from another version can't slip in), and a set
@@ -36,17 +37,15 @@ import sys
 # [0-9A-Za-z.] in a version, and every native release is already a GitHub pre-release.
 VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$", re.ASCII)
 
-# kind -> (file name pattern with {v} for the version, what it is)
+# kind -> (file name pattern with {v} for the version, what it is, the manifest's arch)
 KINDS = {
-    "appimage": ("Semaphore-Chat-Native-{v}-x86_64.AppImage", "AppImage"),
-    "deb": ("semaphore-chat-native_{v}_amd64.deb", ".deb"),
-    "rpm": ("semaphore-chat-native-{v}-1.x86_64.rpm", ".rpm"),
-    "windows-zip": ("semaphore-chat-native-{v}-windows-x86_64.zip", "Windows zip"),
-    "windows-nsis": ("Semaphore-Chat-Native-Setup-{v}-x64.exe", "Windows installer"),
-    "android-arm64": ("semaphore-chat-native-{v}-android-arm64.apk", "Android APK"),
+    "appimage": ("Semaphore-Chat-Native-{v}-x86_64.AppImage", "AppImage", "x86_64"),
+    "deb": ("semaphore-chat-native_{v}_amd64.deb", ".deb", "x86_64"),
+    "rpm": ("semaphore-chat-native-{v}-1.x86_64.rpm", ".rpm", "x86_64"),
+    "windows-zip": ("semaphore-chat-native-{v}-windows-x86_64.zip", "Windows zip", "x86_64"),
+    "windows-nsis": ("Semaphore-Chat-Native-Setup-{v}-x64.exe", "Windows installer", "x86_64"),
+    "apk": ("semaphore-chat-native-{v}-android-arm64.apk", "Android APK", "arm64"),
 }
-# Kinds published and summed but left out of latest.json (see above).
-NOT_IN_MANIFEST = {"android-arm64"}
 # Which kind a file is, by its suffix.
 SUFFIXES = {
     ".AppImage": "appimage",
@@ -54,7 +53,7 @@ SUFFIXES = {
     ".rpm": "rpm",
     ".zip": "windows-zip",
     ".exe": "windows-nsis",
-    ".apk": "android-arm64",
+    ".apk": "apk",
 }
 
 
@@ -132,10 +131,9 @@ def main():
         size = os.path.getsize(target)
         sums.append(f"{digest}  {name}\n")
         print(f"  {kind:<13} {size:>10} bytes  {digest[:16]}...  {name}")
-        if kind not in NOT_IN_MANIFEST:
-            artifacts.append(
-                {"kind": kind, "arch": "x86_64", "url": f"{base}/{name}", "sha256": digest, "size": size}
-            )
+        artifacts.append(
+            {"kind": kind, "arch": KINDS[kind][2], "url": f"{base}/{name}", "sha256": digest, "size": size}
+        )
 
     manifest = {
         "version": version,

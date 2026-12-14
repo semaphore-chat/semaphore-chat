@@ -1,7 +1,7 @@
 //! W4: the replay buffer (the server's recording of my screen share), capturing clips from it, and
 //! the clip library.
 
-use super::{ErrorView, LoadState};
+use super::{ErrorView, LoadState, ShareVideoFormat};
 use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,29 @@ pub enum ReplayState {
     Failed {
         message: String,
     },
+    /// The share asked for H.264, but its encoder couldn't encode it and the sender fell back to
+    /// VP8: there is nothing for the buffer to copy. `format` is the share's top layer, when the
+    /// engine knew it; the capture dialog says what to lower and disables Capture.
+    Unsupported {
+        format: Option<ShareVideoFormat>,
+    },
+}
+
+/// What the replay capture dialog says about a share the encoder couldn't handle, and what to do
+/// about it. `format` is the share's top layer, when the engine knew it.
+pub fn replay_unsupported_line(format: Option<ShareVideoFormat>) -> String {
+    match format {
+        Some(format) => format!(
+            "Replay can't record this share: your video encoder couldn't handle {}x{} at {} fps. \
+             Lower the screen share resolution or frame rate in Settings \u{2192} Voice & video, \
+             then share again.",
+            format.width, format.height, format.fps
+        ),
+        None => "Replay can't record this share: your video encoder couldn't handle it. Lower the \
+                 screen share resolution or frame rate in Settings \u{2192} Voice & video, then \
+                 share again."
+            .into(),
+    }
 }
 
 /// How far back a capture reaches. The server takes these four only.

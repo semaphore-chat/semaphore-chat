@@ -33,6 +33,8 @@ const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
     // A channel's readers advance with no event (its receipts stay private), so a gap may have
     // missed them. A DM's are in the web's table above.
     keys::MESSAGE_READERS,
+    // Friendship events missed during the gap: nothing else reads the list again.
+    keys::FRIENDS,
 ];
 
 /// Fetched again at once on reconnect, used or not: no view's read asks for these (the call bar
@@ -85,21 +87,17 @@ impl State {
     /// capabilities core holds. A gap hides `channelPermissionsUpdated`, role changes and
     /// `userTimedOut`, all of which invalidate this query on the web; running it on the first
     /// connection too costs one query per community already on screen.
+    /// A first read still on its way counts too: it may have been answered during the gap.
     pub fn refresh_channel_capabilities(&mut self) {
-        let capabilities: Vec<QueryKey> = self.cache.keys_with_op(keys::CAPABILITIES);
-        for key in capabilities {
-            self.invalidate(&key);
-        }
+        self.invalidate(&keys::op(keys::CAPABILITIES));
     }
 
     /// Marks matching queries stale without fetching them, and tells the views that read them.
     /// A fetch already on its way is marked dirty, so it is fetched again when it lands.
     fn mark_stale(&mut self, prefix: &QueryKey) -> Vec<QueryKey> {
+        self.mark_fetches_dirty(prefix);
         let marked = self.cache.invalidate_prefix(prefix);
         for key in &marked {
-            if let Some(dirty) = self.fetching.get_mut(key) {
-                *dirty = true;
-            }
             for view in self.views_reading(key) {
                 self.view_changed(view);
             }
@@ -143,6 +141,7 @@ impl State {
             }
             keys::NOTIFICATION_COUNT => vec![ViewKey::Badge, ViewKey::Rail],
             keys::NOTIFICATIONS => vec![ViewKey::Notifications],
+            keys::FRIENDS => vec![ViewKey::Friends],
             keys::MEMBERS => key
                 .segments
                 .get(1)

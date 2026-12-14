@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -81,6 +83,13 @@ object SettingsTags {
     const val SIGN_OUT_ROW = "settings-sign-out"
     const val SAVE = "settings-save"
     const val RESET = "settings-reset"
+    const val UPDATE_AUTOMATIC = "settings-update-automatic"
+    const val UPDATE_CHECK_NOW = "settings-update-check-now"
+    const val VERSION = "settings-version"
+    const val ABOUT_SOURCE = "settings-about-source"
+    const val ABOUT_LICENCES = "settings-about-licences"
+    const val LICENCES_TEXT = "settings-licences-text"
+    const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
 
 /**
@@ -128,21 +137,28 @@ internal fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 
 /** A section while its settings load: placeholder rows, announced by [label]. */
 @Composable
-private fun SectionSkeleton(label: String, rows: Int = 4) {
+internal fun SectionSkeleton(label: String, rows: Int = 4) {
     Column(
         modifier = Modifier.semantics { contentDescription = label },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
     ) { repeat(rows) { Skeleton(SkeletonShape.TextLines(2)) } }
 }
 
-/** The unsaved-changes bar (the web's `useSettingsFooter`): what is unsaved, Reset and Save. */
+/** The unsaved-changes bar (the web's `useSettingsFooter`): what is unsaved, Reset and Save ([saveLabel]: "Create role" on a new one). */
 @Composable
-private fun UnsavedBar(text: String, danger: Boolean, saving: Boolean, onReset: () -> Unit, onSave: () -> Unit) {
+internal fun UnsavedBar(
+    text: String,
+    danger: Boolean,
+    saving: Boolean,
+    onReset: () -> Unit,
+    onSave: () -> Unit,
+    saveLabel: String = SettingsText.SAVE,
+) {
     Card(modifier = Modifier.testTag("settings-unsaved-bar")) {
         Text(text, tone = if (danger) TextTone.Danger else TextTone.Secondary)
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), modifier = Modifier.fillMaxWidth()) {
             Button(SettingsText.RESET, onClick = onReset, variant = ButtonVariant.Ghost, enabled = !saving, modifier = Modifier.weight(1f).testTag(SettingsTags.RESET))
-            Button(SettingsText.SAVE, onClick = onSave, variant = ButtonVariant.Primary, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
+            Button(saveLabel, onClick = onSave, variant = ButtonVariant.Primary, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
         }
     }
 }
@@ -152,7 +168,8 @@ private fun UnsavedBar(text: String, danger: Boolean, saving: Boolean, onReset: 
 /**
  * Settings on a phone: Back, the account, then a row per section and Sign out… at the foot (the
  * web's phone Lounge has Settings, Your profile and Sign out… in its "All communities" sheet;
- * Discord's list ends with Log Out).
+ * Discord's list ends with Log Out), the version under them. [version] comes from the app module
+ * (BuildConfig's VERSION_NAME); null hides it.
  */
 @Composable
 fun SettingsListScreen(
@@ -160,12 +177,16 @@ fun SettingsListScreen(
     onBack: () -> Unit,
     onOpen: (SettingsSection) -> Unit,
     onSignOut: () -> Unit,
+    version: String? = null,
+    /** The user holds any instance admin action: Settings offers the instance admin (#1191). */
+    instanceAdmin: Boolean = false,
+    onInstanceAdmin: () -> Unit = {},
 ) {
     SettingsFrame(SettingsText.TITLE, onBack) {
         if (account != null) {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
-                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true)
+                    Avatar(account.name, colour = personColour(account.id), size = AvatarSize.Lg, decorative = true, picture = account.avatarFileId)
                     Column(Modifier.weight(1f)) {
                         Text(account.name, variant = TextVariant.Name, truncate = true)
                         Text("@${account.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
@@ -185,6 +206,16 @@ fun SettingsListScreen(
                 )
             }
         }
+        if (instanceAdmin) {
+            ListRow(
+                InstanceAdminText.ADMIN_ENTRY,
+                size = app.semaphorechat.android.kit.ListRowSize.Lg,
+                leading = { Icon(Icons.ShieldUser, size = IconSize.Md) },
+                chevron = true,
+                onClick = onInstanceAdmin,
+                modifier = Modifier.testTag(SettingsTags.INSTANCE_ADMIN_ROW),
+            )
+        }
         ListRow(
             SettingsText.SIGN_OUT_ROW,
             size = app.semaphorechat.android.kit.ListRowSize.Lg,
@@ -192,6 +223,85 @@ fun SettingsListScreen(
             onClick = onSignOut,
             modifier = Modifier.testTag(SettingsTags.SIGN_OUT_ROW),
         )
+        if (version != null) {
+            Text(
+                AboutText.version(version),
+                variant = TextVariant.Small,
+                tone = TextTone.Secondary,
+                modifier = Modifier.testTag(SettingsTags.VERSION),
+            )
+        }
+    }
+}
+
+// ----- updates ---------------------------------------------------------------------------------
+
+/**
+ * Settings > Updates: the automatic switch (on by default), "Check now", and what the last
+ * answer was. A failure is a warning with Try again, never a blocking dialog. The Android
+ * "install unknown apps" grant is asked for only when an update is ready.
+ */
+@Composable
+fun UpdatesScreen(model: UpdateSettingsModel, actions: UpdateSettingsActions, onBack: () -> Unit) {
+    SettingsFrame(SettingsSection.Updates.title, onBack) {
+        SettingsGroup(UpdateText.TITLE) {
+            Switch(
+                checked = model.automatic,
+                onCheckedChange = actions.onAutomatic,
+                label = UpdateText.AUTOMATIC,
+                description = UpdateText.AUTOMATIC_DESCRIPTION,
+                modifier = Modifier.testTag(SettingsTags.UPDATE_AUTOMATIC),
+            )
+            ListRow(
+                UpdateText.CHECK_NOW,
+                leading = { Icon(Icons.RefreshCw, size = IconSize.Md) },
+                onClick = actions.onCheckNow,
+                modifier = Modifier.testTag(SettingsTags.UPDATE_CHECK_NOW),
+            )
+        }
+        when (val state = model.state) {
+            UpdateState.Idle -> Text(UpdateText.NOT_CHECKED, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            UpdateState.Checking -> Text(UpdateText.CHECKING, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            UpdateState.UpToDate -> Text(UpdateText.UP_TO_DATE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            is UpdateState.Available -> {
+                Text(UpdateText.available(state.update.version), variant = TextVariant.BodyStrong)
+                Button(
+                    UpdateText.UPDATE,
+                    onClick = { actions.onInstall(state.update) },
+                    variant = ButtonVariant.Primary,
+                    fullWidth = true,
+                )
+            }
+            is UpdateState.Downloading -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Text(UpdateText.downloading(state.received, state.total), variant = TextVariant.Meta, tone = TextTone.Secondary)
+                UpdateProgressBar(if (state.total > 0) state.received.toFloat() / state.total else 0f)
+            }
+            is UpdateState.Verifying -> Text(UpdateText.VERIFYING, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            is UpdateState.Installing -> Text(UpdateText.INSTALLING, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            is UpdateState.NeedsPermission -> Alert(
+                AlertSeverity.Warning,
+                UpdateText.INSTALL_PERMISSION,
+                action = AlertAction(UpdateText.OPEN_SETTINGS, actions.onOpenSettings),
+            )
+            is UpdateState.Failed -> Alert(
+                AlertSeverity.Danger,
+                state.message,
+                title = UpdateText.FAILED,
+                action = AlertAction(UpdateText.RETRY, actions.onRetry),
+            )
+        }
+    }
+}
+
+/** A thin determinate bar for the update download (the same look as an attachment upload's). */
+@Composable
+internal fun UpdateProgressBar(fraction: Float) {
+    val palette = Kit.palette
+    Box(
+        Modifier.fillMaxWidth().height(Tokens.Space.Xs).clip(CircleShape).background(palette.hairline)
+            .clearAndSetSemantics {},
+    ) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(palette.accent))
     }
 }
 
@@ -202,6 +312,8 @@ private fun SettingsSection.icon() = when (this) {
     SettingsSection.Appearance -> Icons.Eye
     SettingsSection.Privacy -> Icons.Lock
     SettingsSection.Sessions -> Icons.Shield
+    SettingsSection.Updates -> Icons.RefreshCw
+    SettingsSection.About -> Icons.Info
 }
 
 /** The confirm Sign out… opens (the web's `signOutConfirm`). */
@@ -273,42 +385,42 @@ fun NotificationsScreen(
 @Composable
 private fun NotificationsFields(values: NotificationValues, actions: NotificationsActions, enabled: Boolean) {
     fun edit(change: NotificationValues) = actions.onChange(change)
-    SettingsGroup("General") {
+    SettingsGroup(SettingsText.GENERAL) {
         Switch(
             checked = values.enabled,
             onCheckedChange = { edit(values.copy(enabled = it)) },
-            label = "Notifications",
-            description = "Show notifications for new messages and mentions.",
+            label = SettingsText.NOTIFICATIONS_LABEL,
+            description = SettingsText.NOTIFICATIONS_DESCRIPTION,
             enabled = enabled,
         )
         Switch(
             checked = values.dmNotifications,
             onCheckedChange = { edit(values.copy(dmNotifications = it)) },
-            label = "Direct messages",
-            description = "Get notified for every direct message.",
+            label = SettingsText.DIRECT_MESSAGES,
+            description = SettingsText.DIRECT_MESSAGES_DESCRIPTION,
             enabled = enabled,
         )
     }
-    SettingsGroup("Channels") {
+    SettingsGroup(SettingsText.CHANNELS) {
         RadioGroup(
-            label = "Default for channels",
+            label = SettingsText.DEFAULT_FOR_CHANNELS,
             value = values.channelLevel.name,
             onValueChange = { edit(values.copy(channelLevel = ChannelLevel.valueOf(it))) },
             options = ChannelLevel.entries.map { RadioOption(it.name, it.label, it.description) },
             enabled = enabled,
         )
     }
-    SettingsGroup("Sounds") {
+    SettingsGroup(SettingsText.SOUNDS) {
         Switch(
             checked = values.playSound,
             onCheckedChange = { edit(values.copy(playSound = it)) },
-            label = "Notification sounds",
-            description = "Play a sound when a notification arrives.",
+            label = SettingsText.NOTIFICATION_SOUNDS,
+            description = SettingsText.NOTIFICATION_SOUNDS_DESCRIPTION,
             enabled = enabled,
         )
         if (values.playSound) {
             RadioGroup(
-                label = "Sound",
+                label = SettingsText.SOUND,
                 value = values.sound.name,
                 onValueChange = { edit(values.copy(sound = SoundChoice.valueOf(it))) },
                 options = SoundChoice.entries.map { RadioOption(it.name, it.label) },
@@ -316,12 +428,12 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
             )
         }
     }
-    SettingsGroup("Do Not Disturb") {
+    SettingsGroup(SettingsText.DO_NOT_DISTURB) {
         Switch(
             checked = values.doNotDisturb,
             onCheckedChange = { edit(values.copy(doNotDisturb = it)) },
-            label = "Do Not Disturb",
-            description = "No notifications between these times, in this device's time zone.",
+            label = SettingsText.DO_NOT_DISTURB,
+            description = SettingsText.DO_NOT_DISTURB_DESCRIPTION,
             enabled = enabled,
         )
         if (values.doNotDisturb) {
@@ -329,7 +441,7 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
                 TextField(
                     values.dndStart,
                     { edit(values.copy(dndStart = it.take(TIME_LENGTH))) },
-                    label = "From",
+                    label = SettingsText.FROM,
                     placeholder = DEFAULT_DND_START,
                     error = values.startError,
                     enabled = enabled,
@@ -338,7 +450,7 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
                 TextField(
                     values.dndEnd,
                     { edit(values.copy(dndEnd = it.take(TIME_LENGTH))) },
-                    label = "Until",
+                    label = SettingsText.UNTIL,
                     placeholder = DEFAULT_DND_END,
                     error = values.endError,
                     enabled = enabled,
@@ -367,6 +479,15 @@ object VoiceSettingsTags {
 @Composable
 fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions, onBack: () -> Unit) {
     SettingsFrame(SettingsSection.Voice.title, onBack) {
+        SettingsGroup(VoiceSettingsText.INPUT_MODE) {
+            RadioGroup(
+                label = VoiceSettingsText.INPUT_MODE,
+                labelHidden = true,
+                value = model.inputMode.name,
+                onValueChange = { actions.onInputMode(InputModeChoice.valueOf(it)) },
+                options = InputModeChoice.entries.map { RadioOption(it.name, it.label, it.description) },
+            )
+        }
         SettingsGroup(VoiceSettingsText.PROCESSING) {
             Switch(
                 checked = model.noiseSuppression,
@@ -395,15 +516,22 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 description = VoiceSettingsText.AUTO_GAIN_DESCRIPTION,
             )
         }
-        SettingsGroup(VoiceSettingsText.SENSITIVITY) {
-            Text(VoiceSettingsText.SENSITIVITY_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
-            Slider(
-                label = VoiceSettingsText.THRESHOLD,
-                value = model.sensitivity.toFloat(),
-                onValueChange = { actions.onSensitivity(Math.round(it)) },
-                formatValue = { VoiceSettingsText.sensitivityValue(Math.round(it)) },
-            )
-            MicMeter(model)
+        if (model.inputMode == InputModeChoice.PushToTalk) {
+            // The threshold does nothing with the gate held shut: say how speaking works instead.
+            SettingsGroup(InputModeChoice.PushToTalk.label) {
+                Text(VoiceSettingsText.PUSH_TO_TALK_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
+        } else {
+            SettingsGroup(VoiceSettingsText.SENSITIVITY) {
+                Text(VoiceSettingsText.SENSITIVITY_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                Slider(
+                    label = VoiceSettingsText.THRESHOLD,
+                    value = model.sensitivity.toFloat(),
+                    onValueChange = { actions.onSensitivity(Math.round(it)) },
+                    formatValue = { VoiceSettingsText.sensitivityValue(Math.round(it)) },
+                )
+                MicMeter(model)
+            }
         }
         SettingsGroup(VoiceSettingsText.VOLUME) {
             Slider(
@@ -419,6 +547,12 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 onValueChange = { actions.onOutputVolume(Math.round(it)) },
                 max = 200f,
                 formatValue = { VoiceSettingsText.percent(Math.round(it)) },
+            )
+            Switch(
+                checked = model.soundboardSounds,
+                onCheckedChange = actions.onSoundboardSounds,
+                label = VoiceSettingsText.SOUNDBOARD_SOUNDS,
+                description = VoiceSettingsText.SOUNDBOARD_SOUNDS_DESCRIPTION,
             )
         }
         SettingsGroup(VoiceSettingsText.QUALITY) {
@@ -438,6 +572,34 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 label = VoiceSettingsText.DATA_SAVER,
                 description = VoiceSettingsText.DATA_SAVER_DESCRIPTION,
             )
+        }
+        CallSoundsSettings(model.callSounds, actions)
+    }
+}
+
+/**
+ * Settings > Voice & video > Call sounds: one switch for the call's sound cues, then a switch per
+ * cue while it is on (desktop's rows, without the ring, which is the phone's ringtone, and without
+ * disconnected: nothing plays once a call is over).
+ */
+@Composable
+fun CallSoundsSettings(sounds: CallSoundsModel, actions: VoiceSettingsActions) {
+    SettingsGroup(VoiceSettingsText.CALL_SOUNDS) {
+        Switch(
+            checked = sounds.enabled,
+            onCheckedChange = actions.onCallSounds,
+            label = VoiceSettingsText.PLAY_CALL_SOUNDS,
+            description = VoiceSettingsText.CALL_SOUNDS_DESCRIPTION,
+        )
+        // The rows only while the switch is on, as the notification sound's choice.
+        if (sounds.enabled) {
+            CallSoundRow.entries.forEach { row ->
+                Switch(
+                    checked = row !in sounds.off,
+                    onCheckedChange = { actions.onCallSound(row, it) },
+                    label = row.label,
+                )
+            }
         }
     }
 }
@@ -497,9 +659,9 @@ private val METER_MARK = Tokens.Space.TwoXs
 fun AppearanceScreen(model: AppearanceModel, actions: AppearanceActions, onBack: () -> Unit) {
     SettingsFrame(SettingsSection.Appearance.title, onBack) {
         Text(SettingsText.APPEARANCE_DESCRIPTION, tone = TextTone.Secondary)
-        SettingsGroup("Mode") {
+        SettingsGroup(SettingsText.MODE) {
             RadioGroup(
-                label = "Mode",
+                label = SettingsText.MODE,
                 labelHidden = true,
                 value = model.mode.name,
                 onValueChange = { actions.onMode(ModeChoice.valueOf(it)) },
@@ -511,17 +673,17 @@ fun AppearanceScreen(model: AppearanceModel, actions: AppearanceActions, onBack:
                 Switch(
                     checked = model.matchSystem,
                     onCheckedChange = actions.onMatchSystem,
-                    label = "Match system",
-                    description = "Follow your device's light or dark setting.",
+                    label = SettingsText.MATCH_SYSTEM,
+                    description = SettingsText.MATCH_SYSTEM_DESCRIPTION,
                 )
             }
         }
-        SettingsGroup("Colour") {
+        SettingsGroup(SettingsText.COLOUR) {
             ColourPicker(model, actions.onColour)
         }
-        SettingsGroup("Intensity") {
+        SettingsGroup(SettingsText.INTENSITY) {
             RadioGroup(
-                label = "Intensity",
+                label = SettingsText.INTENSITY,
                 labelHidden = true,
                 value = model.intensity.name,
                 onValueChange = { actions.onIntensity(IntensityChoice.valueOf(it)) },
@@ -616,7 +778,7 @@ private fun CustomColour(applied: String, onColour: (String) -> Unit) {
             typed = it.take(HEX_LENGTH)
             if (validColour(typed)) onColour(typed.trim().lowercase())
         },
-        label = "Custom colour",
+        label = SettingsText.CUSTOM_COLOUR,
         error = if (validColour(typed)) null else SettingsText.COLOUR_ERROR,
         helper = SettingsText.COLOUR_HELPER,
         modifier = Modifier.testTag("custom-colour"),
@@ -656,7 +818,7 @@ fun SessionsScreen(model: SessionsModel, actions: SessionsActions, onBack: () ->
 private fun SessionLists(sessions: List<SessionItem>, actions: SessionsActions) {
     val current = sessions.filter { it.current }
     val rest = sessions.filter { !it.current }
-    SettingsGroup("This device") {
+    SettingsGroup(SettingsText.THIS_DEVICE) {
         current.forEach { session ->
             ListRow(
                 session.name,
@@ -665,7 +827,7 @@ private fun SessionLists(sessions: List<SessionItem>, actions: SessionsActions) 
             )
         }
     }
-    SettingsGroup("Other devices") {
+    SettingsGroup(SettingsText.OTHER_DEVICES) {
         if (rest.isEmpty()) {
             Text(SettingsText.ALONE, tone = TextTone.Secondary)
         } else {
@@ -678,7 +840,7 @@ private fun SessionLists(sessions: List<SessionItem>, actions: SessionsActions) 
                         trailing = {
                             IconButton(
                                 Icons.LogOut,
-                                label = "Sign out of ${session.name}",
+                                label = SettingsText.signOutOf(session.name),
                                 onClick = { actions.onAskRevoke(session.id) },
                             )
                         },
@@ -720,6 +882,63 @@ private fun SessionConfirmDialog(confirm: SessionConfirm?, actions: SessionsActi
         busy = confirm?.busy == true,
         error = confirm?.error,
     )
+}
+
+// ----- about ---------------------------------------------------------------------------------------
+
+/**
+ * Settings > About: what this build is. Its [version] (from the app module's BuildConfig), the
+ * licence, the source repository (opened in the browser, [onOpenSource]) and the third-party
+ * licences, whose page ([onOpenLicences]) lists the bundled libraries and their full texts.
+ */
+@Composable
+fun AboutScreen(version: String, onOpenSource: () -> Unit, onOpenLicences: () -> Unit, onBack: () -> Unit) {
+    SettingsFrame(AboutText.TITLE, onBack) {
+        SettingsGroup(AboutText.APP) {
+            Text(AboutText.version(version), tone = TextTone.Secondary)
+            Text(AboutText.LICENCE, tone = TextTone.Secondary)
+        }
+        ListRow(
+            AboutText.SOURCE,
+            leading = { Icon(Icons.Link, size = IconSize.Md) },
+            onClick = onOpenSource,
+            modifier = Modifier.testTag(SettingsTags.ABOUT_SOURCE),
+        )
+        ListRow(
+            AboutText.THIRD_PARTY,
+            leading = { Icon(Icons.Info, size = IconSize.Md) },
+            chevron = true,
+            onClick = onOpenLicences,
+            modifier = Modifier.testTag(SettingsTags.ABOUT_LICENCES),
+        )
+    }
+}
+
+/**
+ * Settings > About > Third-party licences: the short list the About page used to hold, then the
+ * bundled licences' full texts. [licenceText] is the app module's asset, read there and handed
+ * down (the screens module never touches assets); null or blank hides the full texts, leaving the
+ * short list.
+ */
+@Composable
+fun LicencesScreen(licenceText: String?, onBack: () -> Unit) {
+    SettingsFrame(AboutText.THIRD_PARTY, onBack) {
+        SettingsGroup(AboutText.LIBRARIES_TITLE) {
+            AboutText.LIBRARIES.forEach { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
+        }
+        if (!licenceText.isNullOrBlank()) {
+            SettingsGroup(AboutText.FULL_LICENCES) {
+                SelectionContainer {
+                    Text(
+                        licenceText,
+                        variant = TextVariant.Small,
+                        tone = TextTone.Secondary,
+                        modifier = Modifier.testTag(SettingsTags.LICENCES_TEXT),
+                    )
+                }
+            }
+        }
+    }
 }
 
 // ----- profile -------------------------------------------------------------------------------------
@@ -772,11 +991,19 @@ fun ProfileScreen(form: Load<ProfileForm>, actions: ProfileActions, onBack: () -
 @Composable
 private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
     Text(SettingsText.PROFILE_DESCRIPTION, tone = TextTone.Secondary)
-    SettingsGroup("Preview") {
+    SettingsGroup(SettingsText.PREVIEW) {
         Card {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 val name = form.draft.displayName.trim().ifEmpty { form.username }
-                Avatar(name, colour = personColour(form.id.ifEmpty { form.username }), size = AvatarSize.Lg, decorative = true)
+                // What Save would leave: the saved picture, the picked one (once decoded), or none.
+                Avatar(
+                    name,
+                    colour = personColour(form.id.ifEmpty { form.username }),
+                    size = AvatarSize.Lg,
+                    decorative = true,
+                    picture = form.avatarFileId.takeIf { form.avatar.kind == PictureKind.Keep },
+                    bitmap = form.pickedAvatar.takeIf { form.avatar.kind == PictureKind.Replace },
+                )
                 Column(Modifier.weight(1f)) {
                     Text(name, variant = TextVariant.Name, truncate = true)
                     Text("@${form.username}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
@@ -786,19 +1013,19 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
             if (form.draft.bio.isNotBlank()) Text(form.draft.bio, variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
     }
-    SettingsGroup("Avatar") {
-        PicturePicker(Picture.Avatar, form.avatar, form.avatarProblem, !form.saving, actions)
+    SettingsGroup(SettingsText.AVATAR) {
+        PicturePicker(Picture.Avatar, form.avatar, form.avatarProblem, !form.saving, actions.onPick, actions.onRemove)
     }
-    SettingsGroup("Banner") {
-        PicturePicker(Picture.Banner, form.banner, form.bannerProblem, !form.saving, actions)
+    SettingsGroup(SettingsText.BANNER) {
+        PicturePicker(Picture.Banner, form.banner, form.bannerProblem, !form.saving, actions.onPick, actions.onRemove)
     }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
         TextField(
             form.draft.displayName,
             { actions.onChange(ProfileField.DisplayName, it.take(ProfileLimits.DISPLAY_NAME)) },
-            label = "Display name",
+            label = SettingsText.DISPLAY_NAME,
             required = true,
-            helper = "Shown instead of your username, @${form.username}.",
+            helper = SettingsText.displayNameHelp(form.username),
             error = form.errors[ProfileField.DisplayName],
             enabled = !form.saving,
             modifier = Modifier.testTag("profile-display-name"),
@@ -806,8 +1033,8 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
         TextField(
             form.draft.status,
             { actions.onChange(ProfileField.Status, it.take(ProfileLimits.STATUS)) },
-            label = "Status",
-            placeholder = "What are you up to?",
+            label = SettingsText.STATUS,
+            placeholder = SettingsText.STATUS_PLACEHOLDER,
             helper = "${form.draft.status.length}/${ProfileLimits.STATUS}",
             error = form.errors[ProfileField.Status],
             enabled = !form.saving,
@@ -816,8 +1043,8 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
         TextField(
             form.draft.bio,
             { actions.onChange(ProfileField.Bio, it.take(ProfileLimits.BIO)) },
-            label = "About me",
-            placeholder = "Tell others about yourself",
+            label = SettingsText.ABOUT_ME,
+            placeholder = SettingsText.ABOUT_ME_PLACEHOLDER,
             helper = "${form.draft.bio.length}/${ProfileLimits.BIO}",
             error = form.errors[ProfileField.Bio],
             enabled = !form.saving,
@@ -827,29 +1054,38 @@ private fun ProfileFields(form: ProfileForm, actions: ProfileActions) {
     }
 }
 
-/** Change and Remove for one picture. A refused file says why under them. */
+/** Change and Remove for one picture (a profile's or a community's). A refused file says why under them. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PicturePicker(picture: Picture, state: PictureState, problem: String?, enabled: Boolean, actions: ProfileActions) {
-    val name = if (picture == Picture.Avatar) "avatar" else "banner"
+internal fun PicturePicker(
+    picture: Picture,
+    state: PictureState,
+    problem: String?,
+    enabled: Boolean,
+    onPick: (Picture) -> Unit,
+    onRemove: (Picture) -> Unit,
+    /** What the [Picture.Avatar] is called here: a community's is its "icon". */
+    avatarName: String = SettingsText.AVATAR_NAME,
+) {
+    val name = if (picture == Picture.Avatar) avatarName else SettingsText.BANNER_NAME
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         if (state.kind == PictureKind.Replace && state.fileName != null) {
-            Text("New $name: ${state.fileName}", variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+            Text(SettingsText.newPicture(name, state.fileName), variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
         } else if (state.kind == PictureKind.Remove) {
-            Text("The $name is removed when you save.", variant = TextVariant.Meta, tone = TextTone.Secondary)
+            Text(SettingsText.pictureRemoved(name), variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Button(
-                "Change $name",
-                onClick = { actions.onPick(picture) },
+                SettingsText.changePicture(name),
+                onClick = { onPick(picture) },
                 startIcon = Icons.Image,
                 enabled = enabled,
                 modifier = Modifier.testTag("change-$name"),
             )
             if (state.shown) {
                 Button(
-                    "Remove $name",
-                    onClick = { actions.onRemove(picture) },
+                    SettingsText.removePicture(name),
+                    onClick = { onRemove(picture) },
                     variant = ButtonVariant.Ghost,
                     startIcon = Icons.Trash2,
                     enabled = enabled,

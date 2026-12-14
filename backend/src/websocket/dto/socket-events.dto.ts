@@ -364,6 +364,12 @@ export class MemberAddedToCommunityPayloadDto {
   userId: string;
 }
 
+/** MEMBER_LEFT_COMMUNITY: the user left on their own; sent to their own sessions. */
+export class MemberLeftCommunityPayloadDto {
+  communityId: string;
+  userId: string;
+}
+
 /** FRIEND_REQUEST_* and FRIEND_REMOVED: the friendship and the two users. */
 export class FriendshipPayloadDto {
   friendshipId: string;
@@ -413,6 +419,15 @@ export class RoleUnassignedPayloadDto {
   communityId: string;
   userId: string;
   roleId: string;
+}
+
+/**
+ * USER_BLOCKS_CHANGED: the receiver blocked (`blocked: true`) or unblocked someone. Sent to the
+ * blocker's own sessions only, never to the user blocked.
+ */
+export class UserBlocksChangedPayloadDto {
+  blockedUserId: string;
+  blocked: boolean;
 }
 
 /** INSTANCE_ROLES_UPDATED: the user and the instance role that changed. */

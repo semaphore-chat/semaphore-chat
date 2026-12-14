@@ -10,6 +10,39 @@ import org.junit.Test
 
 class NavigatorTest {
     @Test
+    fun aSearchIsItsCommunitysScreenAndADmsIsNone() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.push(Route.Search("c1", "general"))
+        assertEquals("c1", navigator.community)
+        navigator.reset(Route.Inbox)
+        navigator.push(Route.Dm("g1"))
+        navigator.push(Route.Search(dmId = "g1"))
+        assertNull(navigator.community)
+    }
+
+    @Test
+    fun aRemovedChannelTakesItsSearchAndItsChatAway() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.push(Route.Search("c1", "general"))
+        navigator.closeChannel("design")
+        assertEquals("another channel's removal leaves it", Route.Search("c1", "general"), navigator.top)
+        navigator.closeChannel("general")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        // Its chat alone, as before.
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.closeChannel("general")
+        assertEquals(Route.Community("c1"), navigator.top)
+        // A DM's search stays.
+        navigator.reset(Route.Inbox)
+        navigator.push(Route.Dm("g1"))
+        navigator.push(Route.Search(dmId = "g1"))
+        navigator.closeChannel("general")
+        assertEquals(Route.Search(dmId = "g1"), navigator.top)
+    }
+
+    @Test
     fun backPopsToTheRootAndThenLeavesItToThePlatform() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.push(Route.Channel("c1", "general"))
@@ -163,5 +196,244 @@ class NavigatorTest {
         navigator.openSettingsSection(SettingsSection.Profile)
         navigator.reset(Route.Connect)
         assertEquals(listOf<Route>(Route.Connect), navigator.stack.value)
+    }
+
+    @Test
+    fun communitySettingsAreTheirCommunitysAndCloseToItsHome() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Invites)
+        assertEquals("a community's settings are that community's", "c1", navigator.community)
+        navigator.closeCommunitySettings("c1", CommunitySection.Invites)
+        assertEquals(Route.CommunitySettings("c1"), navigator.top)
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1")), navigator.stack.value)
+        // Closed with nothing under them: the community's home.
+        navigator.reset(Route.CommunitySettings("c2"))
+        navigator.closeCommunitySettings("c2")
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+    }
+
+    @Test
+    fun editChannelSitsOverChannelsAndClosesWithItOrItsChannel() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Channels)
+        navigator.openChannelSettings("c1", "ch1")
+        navigator.openChannelSettings("c1", "ch1")
+        assertEquals(Route.ChannelSettings("c1", "ch1"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(4, navigator.stack.value.size)
+        // Another section closing leaves it.
+        navigator.closeCommunitySettings("c1", CommunitySection.Invites)
+        assertEquals(Route.ChannelSettings("c1", "ch1"), navigator.top)
+        // Its channel gone: it goes, Back's place is the list.
+        navigator.closeChannelSettings("ch1")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Channels), navigator.top)
+        // Channels closing takes the channel's page with it.
+        navigator.openChannelSettings("c1", "ch2")
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        navigator.openCommunitySection("c1", CommunitySection.Channels)
+        navigator.openChannelSettings("c1", "ch2")
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1")), navigator.stack.value)
+        // With nothing under it: the community's home.
+        navigator.reset(Route.ChannelSettings("c1", "ch3"))
+        navigator.closeChannelSettings("ch3")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        // Another channel's page changes nothing.
+        navigator.closeChannelSettings("ch9")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
+    fun aMentionGroupsEditorSitsOverItsListAndClosesWithItOrAlone() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.MentionGroups)
+        navigator.openMentionGroupSettings("c1", "g1")
+        navigator.openMentionGroupSettings("c1", "g1")
+        assertEquals(Route.MentionGroupSettings("c1", "g1"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(4, navigator.stack.value.size)
+        // Another section closing leaves it.
+        navigator.closeCommunitySettings("c1", CommunitySection.Members)
+        assertEquals(Route.MentionGroupSettings("c1", "g1"), navigator.top)
+        // Saved or deleted: it goes, Back's place is the list; another group's changes nothing.
+        navigator.closeMentionGroupSettings("c1", "g9")
+        navigator.closeMentionGroupSettings("c1", "g1")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.MentionGroups), navigator.top)
+        // Mention groups closing takes New mention group with it.
+        navigator.openMentionGroupSettings("c1", null)
+        navigator.closeCommunitySettings("c1", CommunitySection.MentionGroups)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        // With nothing under it: the community's home.
+        navigator.reset(Route.MentionGroupSettings("c1", null))
+        navigator.closeMentionGroupSettings("c1", null)
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
+    fun aRoleEditorSitsOverRolesAndClosesWithItOrItsRole() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Roles)
+        navigator.openRoleSettings("c1", "mods")
+        navigator.openRoleSettings("c1", "mods")
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(4, navigator.stack.value.size)
+        // Another section closing leaves it.
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        // Its role gone: it goes, Back's place is the list; another role's changes nothing.
+        navigator.closeRoleSettings("c1", "crew")
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        navigator.closeRoleSettings("c1", "mods")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Roles), navigator.top)
+        // Create role (no id) closes once made.
+        navigator.openRoleSettings("c1", null)
+        navigator.closeRoleSettings("c1", null)
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Roles), navigator.top)
+        // Roles closing takes the editor with it.
+        navigator.openRoleSettings("c1", "mods")
+        navigator.closeCommunitySettings("c1", CommunitySection.Roles)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        // With nothing under it: the community's home.
+        navigator.reset(Route.RoleSettings("c1", "x"))
+        navigator.closeRoleSettings("c1", "x")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
+    fun aRolesMembersSitsOverItsOpenerAndClosesWithRolesOrItsRole() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Roles)
+        navigator.openRoleSettings("c1", "mods")
+        navigator.openRoleMembers("c1", "mods")
+        navigator.openRoleMembers("c1", "mods")
+        assertEquals(Route.RoleMembers("c1", "mods"), navigator.top)
+        assertEquals("c1", navigator.community)
+        assertEquals(5, navigator.stack.value.size)
+        // Another role's changes nothing; its own role gone, Back's place is the editor.
+        navigator.closeRoleMembers("c1", "crew")
+        assertEquals(Route.RoleMembers("c1", "mods"), navigator.top)
+        navigator.closeRoleMembers("c1", "mods")
+        assertEquals(Route.RoleSettings("c1", "mods"), navigator.top)
+        // Another section closing leaves it; Roles closing takes it.
+        navigator.openRoleMembers("c1", "mods")
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(Route.RoleMembers("c1", "mods"), navigator.top)
+        navigator.closeCommunitySettings("c1", CommunitySection.Roles)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        navigator.reset(Route.RoleMembers("c1", "x"))
+        navigator.closeRoleMembers("c1", "x")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
+    fun aMembersManageRolesClosesForThemForEveryoneOrWithTheSettings() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openMemberRoles("c1", "ada")
+        assertEquals(Route.MemberRoles("c1", "ada"), navigator.top)
+        assertEquals("c1", navigator.community)
+        // Someone else leaving changes nothing; they leaving closes it.
+        navigator.closeMemberRoles("c1", "bo")
+        assertEquals(Route.MemberRoles("c1", "ada"), navigator.top)
+        navigator.closeMemberRoles("c1", "ada")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        // The right gone: every member's goes; another community's stays.
+        navigator.openMemberRoles("c2", "cy")
+        navigator.openMemberRoles("c1", "ada")
+        navigator.openMemberRoles("c1", "bo")
+        navigator.closeMemberRoles("c1")
+        assertEquals(listOf(Route.Community("c1"), Route.MemberRoles("c2", "cy")), navigator.stack.value)
+        // A section closing leaves it; all the community's settings closing takes it.
+        navigator.openCommunitySettings("c1")
+        navigator.openMemberRoles("c1", "ada")
+        navigator.closeCommunitySettings("c1", CommunitySection.Roles)
+        assertEquals(Route.MemberRoles("c1", "ada"), navigator.top)
+        navigator.closeCommunitySettings("c1")
+        assertEquals(listOf(Route.Community("c1"), Route.MemberRoles("c2", "cy")), navigator.stack.value)
+        navigator.reset(Route.MemberRoles("c1", "x"))
+        navigator.closeMemberRoles("c1", "x")
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+    }
+
+    @Test
+    fun aChannelsMembersAndWebhooksCloseWithTheirOwnSection() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.PrivateChannels)
+        navigator.openChannelSettings("c1", "p1", ChannelPage.Members)
+        assertEquals(Route.ChannelSettings("c1", "p1", ChannelPage.Members), navigator.top)
+        // Channels closing leaves Members (it belongs to Private channels).
+        navigator.closeCommunitySettings("c1", CommunitySection.Channels)
+        assertEquals(Route.ChannelSettings("c1", "p1", ChannelPage.Members), navigator.top)
+        navigator.closeCommunitySettings("c1", CommunitySection.PrivateChannels)
+        assertEquals(listOf(Route.Community("c1"), Route.CommunitySettings("c1")), navigator.stack.value)
+        // Edit channel, then its Webhooks over it: closing only Webhooks keeps the editor.
+        navigator.openCommunitySection("c1", CommunitySection.Channels)
+        navigator.openChannelSettings("c1", "t1")
+        navigator.openChannelSettings("c1", "t1", ChannelPage.Webhooks)
+        navigator.closeChannelSettings("t1", ChannelPage.Webhooks)
+        assertEquals(Route.ChannelSettings("c1", "t1"), navigator.top)
+        // The channel gone: every page of it goes.
+        navigator.openChannelSettings("c1", "t1", ChannelPage.Webhooks)
+        navigator.closeChannelSettings("t1")
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Channels), navigator.top)
+        assertEquals("c1", Navigator.communityOf(Route.ChannelSettings("c1", "t1", ChannelPage.Webhooks)))
+    }
+
+    @Test
+    fun friendsSitOverTheInboxAndAMessageFromThereReturnsToFriends() {
+        val navigator = Navigator(Route.Inbox)
+        navigator.openFriends()
+        navigator.openFriends()
+        assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+        assertTrue(navigator.inInbox)
+        navigator.openDm("dm-ava")
+        assertEquals(listOf(Route.Inbox, Route.Friends, Route.Dm("dm-ava")), navigator.stack.value)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Friends, navigator.top)
+        assertTrue(navigator.pop())
+        assertEquals(Route.Inbox, navigator.top)
+        // From a community, Friends still sits over the inbox.
+        navigator.openCommunity("c1")
+        navigator.openFriends()
+        assertEquals(listOf(Route.Inbox, Route.Friends), navigator.stack.value)
+    }
+
+    @Test
+    fun resetIfAndPopIfDecideOnTheTopTheyChange() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.CommunitySettings("c1"))
+        assertFalse(navigator.resetIf(Route.Community("c2")) { Navigator.communityOf(it) == "c2" })
+        assertEquals(Route.CommunitySettings("c1"), navigator.top)
+        assertTrue(navigator.resetIf(Route.Community("c2")) { Navigator.communityOf(it) == "c1" })
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+        navigator.push(Route.Voice("c2", "lounge"))
+        assertFalse(navigator.popIf { it is Route.DmCall })
+        assertTrue(navigator.popIf { it is Route.Voice })
+        assertFalse("never past the root", navigator.popIf { true })
+        assertEquals(listOf(Route.Community("c2")), navigator.stack.value)
+    }
+
+    @Test
+    fun revisionsMoveOnWhenTheStackComesBackToTheSameList() {
+        val navigator = Navigator(Route.Community("c1"))
+        val start = navigator.revisions.value
+        navigator.openCommunitySettings("c1")
+        navigator.closeCommunitySettings("c1")
+        // The stack is the list it was, a value its StateFlow skips; the revisions are not.
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        assertEquals(start + 2, navigator.revisions.value)
+        // A change that changes nothing is no revision.
+        navigator.closeCommunitySettings("c1")
+        navigator.push(Route.Community("c1"))
+        assertFalse(navigator.pop())
+        assertEquals(start + 2, navigator.revisions.value)
     }
 }

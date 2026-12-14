@@ -1276,7 +1276,7 @@ static int render_sequence(VA264Context* context) {
   VAEncMiscParameterBuffer *misc_param, *misc_param_tmp;
   VAEncMiscParameterRateControl* misc_rate_ctrl;
 
-  context->seq_param.level_idc = 41 /*SH_LEVEL_3*/;
+  context->seq_param.level_idc = context->config.level_idc;
   context->seq_param.picture_width_in_mbs = context->frame_width_mbaligned / 16;
   context->seq_param.picture_height_in_mbs =
       context->frame_height_mbaligned / 16;
@@ -1753,7 +1753,8 @@ bool VaapiH264EncoderWrapper::Initialize(int width,
                                          int ip_period,
                                          int frame_rate,
                                          VAProfile profile,
-                                         int rc_mode) {
+                                         int rc_mode,
+                                         int level_idc) {
   // Release any previous or partially initialized encoder before reinitializing.
   Destroy();
 
@@ -1768,6 +1769,7 @@ bool VaapiH264EncoderWrapper::Initialize(int width,
   context_->config.intra_idr_period = idr_period;
   context_->config.ip_period = ip_period;
   context_->config.rc_mode = rc_mode;
+  context_->config.level_idc = level_idc;
   context_->h264_maxref = (1 << 16 | 1);
   context_->requested_entrypoint = context_->selected_entrypoint = -1;
 

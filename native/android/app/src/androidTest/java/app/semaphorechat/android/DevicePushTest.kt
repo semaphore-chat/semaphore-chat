@@ -32,7 +32,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.ConnectText
-import app.semaphorechat.android.screens.INSECURE_WARNING
 import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.PushCheckId
@@ -219,7 +218,7 @@ class DevicePushTest {
             waitFor(hasText(ConnectText.TITLE))
             compose.onNode(hasSetTextAction()).performTextInput(server)
             compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
-            waitFor(hasText(INSECURE_WARNING))
+            waitFor(hasText(ConnectText.CONTINUE) and hasClickAction())
             compose.onNode(hasText(ConnectText.CONTINUE) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText(SignInText.USERNAME))
             val fields = compose.onAllNodes(hasSetTextAction())

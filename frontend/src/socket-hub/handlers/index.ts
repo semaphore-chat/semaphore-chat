@@ -54,6 +54,7 @@ export const handlerRegistry: {
 
   // Community
   [ServerEvents.MEMBER_ADDED_TO_COMMUNITY]: [communityHandlers.handleMemberAddedToCommunity],
+  [ServerEvents.MEMBER_LEFT_COMMUNITY]: [communityHandlers.handleMemberLeftCommunity],
 
   // Friends (every friendship event has the same payload: ids only)
   [ServerEvents.FRIEND_REQUEST_SENT]: [friendHandlers.handleFriendshipChanged],
@@ -61,6 +62,7 @@ export const handlerRegistry: {
   [ServerEvents.FRIEND_REQUEST_DECLINED]: [friendHandlers.handleFriendshipChanged],
   [ServerEvents.FRIEND_REQUEST_CANCELLED]: [friendHandlers.handleFriendshipChanged],
   [ServerEvents.FRIEND_REMOVED]: [friendHandlers.handleFriendshipChanged],
+  [ServerEvents.USER_BLOCKS_CHANGED]: [friendHandlers.handleUserBlocksChanged],
 
   // DM groups
   [ServerEvents.DM_GROUP_CREATED]: [dmGroupHandlers.handleDmGroupCreated],

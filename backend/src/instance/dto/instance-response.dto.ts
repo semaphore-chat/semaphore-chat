@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import { RegistrationModeValues } from '@/common/enums/swagger-enums';
 
 export class PublicSettingsResponseDto {
@@ -10,6 +11,10 @@ export class PublicSettingsResponseDto {
 
   @ApiProperty({ type: 'integer', format: 'int64' })
   maxFileSizeBytes: number;
+
+  /** The longest message text a client may send, in Unicode code points. */
+  @ApiProperty({ type: 'integer', example: MAX_MESSAGE_LENGTH })
+  maxMessageLength: number;
 
   /** Whether the Giphy GIF picker is available (GIPHY_API_KEY configured). */
   @ApiProperty()
@@ -25,6 +30,15 @@ export class PublicSettingsResponseDto {
    */
   @ApiProperty()
   desktopBrowserLogin: boolean;
+
+  /**
+   * The Android app can sign in through the browser: the web page's
+   * `/#/desktop-login?return=android` hands the code back to the app with an
+   * intent for its package instead of a loopback redirect. Older servers
+   * don't send it: the app hides the button for them.
+   */
+  @ApiProperty()
+  appBrowserLogin: boolean;
 }
 
 export class InstanceStatsResponseDto {

@@ -3,7 +3,17 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.AboutScreen
+import app.semaphorechat.android.screens.CallSoundRow
+import app.semaphorechat.android.screens.CallSoundsSettings
+import app.semaphorechat.android.screens.SettingsFrame
+import app.semaphorechat.android.screens.SettingsSection
+import app.semaphorechat.android.screens.CallSoundsModel
 import app.semaphorechat.android.screens.AppearanceActions
 import app.semaphorechat.android.screens.PrivacyActions
 import app.semaphorechat.android.screens.PrivacyModel
@@ -13,6 +23,7 @@ import app.semaphorechat.android.screens.AppearanceScreen
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.IntensityChoice
+import app.semaphorechat.android.screens.LicencesScreen
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.ModeChoice
@@ -38,9 +49,16 @@ import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SignOutDialog
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.SoundChoice
+import app.semaphorechat.android.screens.InputModeChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
 import app.semaphorechat.android.screens.VoiceSettingsModel
+import app.semaphorechat.android.screens.UpdateBanner
+import app.semaphorechat.android.screens.UpdateInfo
+import app.semaphorechat.android.screens.UpdateSettingsActions
+import app.semaphorechat.android.screens.UpdateSettingsModel
+import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
 
 private val none: () -> Unit = {}
@@ -48,7 +66,7 @@ private val ACCOUNT = SettingsAccount("u-me", "Alex Rivera", "alex")
 
 @Composable
 private fun ListScreen(dialog: SignOutPhase = SignOutPhase.Idle) {
-    SettingsListScreen(ACCOUNT, none, {}, none)
+    SettingsListScreen(ACCOUNT, none, {}, none, version = "0.13.0")
     SignOutDialog(dialog, none, none)
 }
 
@@ -69,6 +87,10 @@ private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, Appeara
 @Composable
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
 
+@Composable
+private fun CallSounds(model: CallSoundsModel) =
+    SettingsFrame(SettingsSection.Voice.title, none) { CallSoundsSettings(model, VoiceSettingsActions()) }
+
 private fun item(id: String, name: String, current: Boolean = false, ip: String? = "203.0.113.${id.length}") =
     SessionItem(id, name, "Active 5 minutes ago" + (ip?.let { " · $it" } ?: ""), current)
 
@@ -83,6 +105,17 @@ private fun Privacy(model: PrivacyModel) = PrivacyScreen(model, PrivacyActions()
 
 @Composable
 private fun Sessions(model: SessionsModel) = SessionsScreen(model, SessionsActions(), none)
+
+@Composable
+private fun Updates(model: UpdateSettingsModel) = UpdatesScreen(model, UpdateSettingsActions(), none)
+
+private val UPDATE = UpdateInfo(
+    version = "0.13.0",
+    url = "https://example.org/semaphore-chat-native-0.13.0-android-arm64.apk",
+    sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    size = 30_345_720,
+    notesUrl = "https://example.org/releases/tag/v0.13.0",
+)
 
 private val PROFILE = ProfileForm(
     username = "alex",
@@ -114,13 +147,12 @@ val SETTINGS_STORIES: List<Story> = listOf(
             onCloseAll = none,
             onOpenChannel = {},
             onRetry = none,
-            onOpenWeb = none,
             onOpenSettings = none,
             onSignOut = none,
         )
     },
     Story("settings-lounge-sheet-foot-no-communities") {
-        LoungeScreen(Load.Ready(emptyList()), null, true, "", {}, {}, none, none, {}, none, none, onOpenSettings = none, onSignOut = none)
+        LoungeScreen(Load.Ready(emptyList()), null, true, "", {}, {}, none, none, {}, none, onOpenSettings = none, onSignOut = none)
     },
 
     Story("settings-notifications") { Notifications(notifications()) },
@@ -155,6 +187,16 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
     Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },
     Story("settings-voice-in-call-no-gate") { Voice(VoiceSettingsModel(level = 12f, sending = true)) },
+    Story("settings-voice-push-to-talk") { Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk)) },
+    Story("settings-voice-push-to-talk-in-call") {
+        Voice(VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk, level = 58f, sending = false))
+    },
+    // The section's last group, by itself: below the fold of the whole section.
+    Story("settings-voice-call-sounds") { CallSounds(CallSoundsModel()) },
+    Story("settings-voice-call-sounds-some-off") {
+        CallSounds(CallSoundsModel(off = setOf(CallSoundRow.JoinLeave, CallSoundRow.ShareFailed)))
+    },
+    Story("settings-voice-call-sounds-off") { CallSounds(CallSoundsModel(enabled = false)) },
     Story("settings-voice-changed") {
         Voice(
             VoiceSettingsModel(
@@ -206,6 +248,30 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
 
     Story("settings-profile") { Profile(Load.Ready(PROFILE)) },
+    Story("settings-profile-picture") { WithImages { Profile(Load.Ready(PROFILE.copy(avatarFileId = "avatar-warm"))) } },
+    Story("settings-profile-picked-picture") {
+        // A picked, unsaved picture shows in the preview in place of the saved one.
+        val palette = Kit.palette
+        val picked = remember(palette) { storyImage(120, 80, palette.positive, palette.accent) }
+        WithImages {
+            Profile(
+                Load.Ready(
+                    PROFILE.copy(
+                        avatarFileId = "avatar-warm",
+                        dirty = true,
+                        changes = 1,
+                        avatar = PictureState(PictureKind.Replace, true, "IMG_2041.jpg"),
+                        pickedAvatar = picked,
+                    ),
+                ),
+            )
+        }
+    },
+    Story("settings-profile-removed-picture") {
+        WithImages {
+            Profile(Load.Ready(PROFILE.copy(avatarFileId = "avatar-warm", dirty = true, changes = 1, avatar = PictureState(PictureKind.Remove, true))))
+        }
+    },
     Story("settings-profile-loading") { Profile(Load.Loading) },
     Story("settings-profile-error") { Profile(Load.Failed("x")) },
     Story("settings-profile-dirty") {
@@ -253,4 +319,56 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-profile-saved") {
         Profile(Load.Ready(PROFILE.copy(notice = SettingsNotice("Profile saved", true))))
     },
+
+    Story("settings-updates") { Updates(UpdateSettingsModel(automatic = true)) },
+    Story("settings-updates-off") { Updates(UpdateSettingsModel(automatic = false)) },
+    Story("settings-updates-checking") { Updates(UpdateSettingsModel(state = UpdateState.Checking)) },
+    Story("settings-updates-up-to-date") { Updates(UpdateSettingsModel(state = UpdateState.UpToDate)) },
+    Story("settings-updates-available") { Updates(UpdateSettingsModel(state = UpdateState.Available(UPDATE))) },
+    Story("settings-updates-downloading") {
+        Updates(UpdateSettingsModel(state = UpdateState.Downloading(UPDATE, 12_000_000, UPDATE.size)))
+    },
+    Story("settings-updates-verifying") { Updates(UpdateSettingsModel(state = UpdateState.Verifying(UPDATE))) },
+    Story("settings-updates-installing") { Updates(UpdateSettingsModel(state = UpdateState.Installing(UPDATE))) },
+    Story("settings-updates-needs-permission") { Updates(UpdateSettingsModel(state = UpdateState.NeedsPermission(UPDATE))) },
+    Story("settings-updates-failed") {
+        Updates(
+            UpdateSettingsModel(
+                state = UpdateState.Failed(UPDATE, "The download was damaged, so it wasn't installed. Try again."),
+            ),
+        )
+    },
+    Story("settings-updates-failed-check") {
+        Updates(UpdateSettingsModel(state = UpdateState.Failed(null, "The update feed couldn't be reached.")))
+    },
+    Story("update-banner-available") { UpdateBanner(UpdateState.Available(UPDATE), {}, {}, {}) },
+    Story("update-banner-downloading") { UpdateBanner(UpdateState.Downloading(UPDATE, 12_000_000, UPDATE.size), {}, {}, {}) },
+    Story("update-banner-needs-permission") { UpdateBanner(UpdateState.NeedsPermission(UPDATE), {}, {}, {}) },
+    Story("update-banner-failed") { UpdateBanner(UpdateState.Failed(UPDATE, "The download didn't finish. Check your connection and try again."), {}, {}, {}) },
+    Story("settings-updates-long-version") { Updates(UpdateSettingsModel(state = UpdateState.Available(UPDATE.copy(version = "2099.999.999")))) },
+
+    Story("settings-about") { AboutScreen("0.13.0", none, none, none) },
+    Story("settings-about-long-version") { AboutScreen("2099.999.999", none, none, none) },
+    Story("settings-licences") {
+        LicencesScreen(
+            """
+            Fonts: Figtree and Bricolage Grotesque
+            =====================================
+
+            SIL Open Font License, Version 1.1.
+            Copyright (c) 2019 The Figtree Project Authors.
+
+            This Font Software is licensed under the SIL Open Font License, Version 1.1.
+            This license is copied below, and is also available with a FAQ at:
+            https://openfontlicense.org
+
+            Icons: Lucide
+            =============
+
+            ISC License. Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022.
+            """.trimIndent(),
+            none,
+        )
+    },
+    Story("settings-licences-missing") { LicencesScreen(null, none) },
 )

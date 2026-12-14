@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,10 +44,22 @@ import app.semaphorechat.android.kit.pressedColour
 import app.semaphorechat.android.kit.standOutFill
 
 /**
+ * The call bar's control names, shared with the tests.
+ */
+object CallBarText {
+    const val MUTE = "Mute"
+    const val UNMUTE = "Unmute"
+    const val DEAFEN = "Deafen"
+    const val UNDEAFEN = "Undeafen"
+    const val LEAVE = "Leave call"
+}
+
+/**
  * The strip shown while you are in a call and looking at something else: the room's name, the
  * call's [status] ("Connecting…", "Reconnecting voice (3)…", or what the caller says when it is
  * fine), and mute, deafen and leave. [busy] puts a spinner where the call's icon is (connecting
- * or reconnecting). [onOpen] makes the left side open the call.
+ * or reconnecting). [onOpen] makes the left side open the call. A poor or lost [quality] shows
+ * its bars in the call icon's place.
  */
 @Composable
 fun CallBar(
@@ -60,6 +73,22 @@ fun CallBar(
     modifier: Modifier = Modifier,
     busy: Boolean = false,
     onOpen: (() -> Unit)? = null,
+    /** Your connection: the strip shows the bars only when it is in trouble. */
+    quality: CallQuality = CallQuality.Unknown,
+    /**
+     * Push to talk: the mic button becomes the talk button, which opens the mic only while held.
+     * Null on voice activity, where the mic button is a mute toggle.
+     */
+    onPushToTalk: ((Boolean) -> Unit)? = null,
+    pushToTalkHeld: Boolean = false,
+    pushToTalkEnabled: Boolean = true,
+    /** The device lets the call use the microphone: false makes the talk button ask for it. */
+    micAllowed: Boolean = true,
+    /** A moderator muted you: the talk button cannot unmute that. */
+    serverMuted: Boolean = false,
+    /** Your camera is published: the strip offers the flip. */
+    cameraOn: Boolean = false,
+    onFlipCamera: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
@@ -96,6 +125,9 @@ fun CallBar(
         ) {
             if (busy) {
                 Spinner(size = SpinnerSize.Sm)
+            } else if (quality.isTrouble()) {
+                // A poor or lost connection takes the call icon's place: the status keeps its room.
+                Box(Modifier.size(IconSize.Lg.side), contentAlignment = Alignment.Center) { QualityBars(quality) }
             } else {
                 Icon(Icons.Volume2, size = IconSize.Lg, colour = palette.positive)
             }
@@ -109,19 +141,50 @@ fun CallBar(
         CompositionLocalProvider(
             LocalKitSurface provides if (Kit.surface == KitSurface.Fill) KitSurface.Surface else KitSurface.Fill,
             LocalContentColor provides palette.text) {
-            IconButton(
-                icon = if (muted) Icons.MicOff else Icons.Mic,
-                label = if (muted) "Unmute" else "Mute",
-                onClick = onMute,
-                selected = muted,
-            )
+            if (onPushToTalk != null) {
+                if (!muted && micAllowed && !serverMuted) {
+                    IconButton(
+                        icon = Icons.Mic,
+                        label = PUSH_TO_TALK_BUTTON,
+                        onClick = {},
+                        onHold = onPushToTalk,
+                        held = pushToTalkHeld,
+                        selected = pushToTalkHeld,
+                        enabled = pushToTalkEnabled,
+                    )
+                } else {
+                    // The mic is muted or not allowed: a tap unmutes or asks for the permission.
+                    // A moderator's mute leaves the button disabled.
+                    IconButton(
+                        icon = Icons.MicOff,
+                        label = when {
+                            serverMuted -> MUTED_BY_MODERATOR
+                            !micAllowed -> MIC_PERMISSION_BUTTON
+                            else -> UNMUTE_BUTTON
+                        },
+                        onClick = onMute,
+                        selected = muted,
+                        enabled = pushToTalkEnabled && !serverMuted,
+                    )
+                }
+            } else {
+                IconButton(
+                    icon = if (muted) Icons.MicOff else Icons.Mic,
+                    label = if (muted) CallBarText.UNMUTE else CallBarText.MUTE,
+                    onClick = onMute,
+                    selected = muted,
+                )
+            }
+            if (cameraOn && onFlipCamera != null) {
+                IconButton(Icons.SwitchCamera, label = SWITCH_CAMERA, onClick = onFlipCamera)
+            }
             IconButton(
                 icon = if (deafened) Icons.HeadphoneOff else Icons.Headphones,
-                label = if (deafened) "Undeafen" else "Deafen",
+                label = if (deafened) CallBarText.UNDEAFEN else CallBarText.DEAFEN,
                 onClick = onDeafen,
                 selected = deafened,
             )
-            IconButton(Icons.PhoneOff, label = "Leave call", onClick = onLeave, variant = IconButtonVariant.Danger)
+            IconButton(Icons.PhoneOff, label = CallBarText.LEAVE, onClick = onLeave, variant = IconButtonVariant.Danger)
         }
     }
 }

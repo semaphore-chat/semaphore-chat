@@ -179,4 +179,12 @@ describe('MessageEditForm', () => {
 
     expect(onCancel).toHaveBeenCalledOnce();
   });
+
+  it("shows why a save was refused, in the server's words, as an alert under the field", () => {
+    const { rerender } = renderWithProviders(<MessageEditForm {...defaultProps({ editText: 'long' })} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    rerender(<MessageEditForm {...defaultProps({ editText: 'long', error: 'Message is too long (max 4000 characters)' })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Message is too long (max 4000 characters)');
+    expect(screen.getByRole('textbox')).toHaveAttribute('aria-invalid', 'true');
+  });
 });

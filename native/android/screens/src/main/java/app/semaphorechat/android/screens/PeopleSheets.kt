@@ -182,7 +182,7 @@ private fun Results(mode: PickerMode, model: PeoplePickerModel, actions: PeopleP
                         person.name,
                         secondary = "@${person.username}",
                         size = ListRowSize.Lg,
-                        leading = { Avatar(person.name, colour = personColour(person.id), decorative = true) },
+                        leading = { Avatar(person.name, colour = personColour(person.id), decorative = true, picture = person.avatarFileId) },
                         trailing = { SelectMark(picked) },
                         trailingLabel = PeopleText.selectedLabel(picked),
                         enabled = !model.submitting,
@@ -196,7 +196,7 @@ private fun Results(mode: PickerMode, model: PeoplePickerModel, actions: PeopleP
 
 /** The row's check: a ring, filled with a tick once picked (the web's `Checkbox`). */
 @Composable
-private fun SelectMark(picked: Boolean) {
+internal fun SelectMark(picked: Boolean) {
     val palette = Kit.palette
     Box(
         modifier = Modifier
@@ -214,6 +214,10 @@ class DmDetailsActions(
     val onAddPeople: () -> Unit = {},
     val onLeave: () -> Unit = {},
     val onClose: () -> Unit = {},
+    /** A person's row: their profile, by user id. */
+    val onOpenPerson: (String) -> Unit = {},
+    /** "Search messages" (#1171, as Discord mobile's DM profile has it); null: no row. */
+    val onSearch: (() -> Unit)? = null,
 )
 
 /**
@@ -230,6 +234,9 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
             else -> null
         }
         subtitle?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
+        actions.onSearch?.let { search ->
+            ListRow(SearchText.OPEN, leading = { Icon(Icons.Search, size = IconSize.Md) }, onClick = search)
+        }
         LazyColumn(
             Modifier.weight(1f, fill = false).fillMaxWidth().testTag(PeopleText.MEMBERS_TAG),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
@@ -246,8 +253,10 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
                             colour = personColour(member.id),
                             presence = if (model.isGroup) null else model.online?.let { if (it) Presence.Online else Presence.Offline },
                             decorative = true,
+                            picture = member.avatarFileId,
                         )
                     },
+                    onClick = { actions.onOpenPerson(member.id) },
                 )
             }
         }

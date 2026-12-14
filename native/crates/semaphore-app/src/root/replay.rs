@@ -32,7 +32,7 @@ use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayWait, ViewKey, VoiceRoom,
+    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, VoiceRoom, replay_unsupported_line,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
@@ -66,6 +66,9 @@ pub(super) struct Replay {
     retry: Option<(u64, Task<()>)>,
     /// Queued clips (`Core::queue_replay_capture`) and ends that beat their 202 here.
     jobs: ClipJobs,
+    /// Whether the last voice view had a share replay can't record: the failure toast shows once
+    /// per share, not on every voice change.
+    unsupported: bool,
 }
 
 struct Capture {
@@ -119,8 +122,14 @@ struct Library {
 /// What a dialog says when the server refused: its words, else what failed.
 fn refusal(what: &str, error: &CoreError) -> String {
     match error {
-        CoreError::Failed { message } if !message.trim().is_empty() => message.clone(),
-        CoreError::Failed { .. } | CoreError::Cancelled { .. } => what.to_owned(),
+        CoreError::Failed { message } | CoreError::Refused { message, .. }
+            if !message.trim().is_empty() =>
+        {
+            message.clone()
+        }
+        CoreError::Failed { .. } | CoreError::Refused { .. } | CoreError::Cancelled { .. } => {
+            what.to_owned()
+        }
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
     }
 }
@@ -155,6 +164,17 @@ fn dm_choices(core: &Core) -> Choices {
             .map(|row| PickOption::new(row.id.clone(), semaphore_ui::dms::names::dm_title(row)))
             .collect(),
     )
+}
+
+/// The capture dialog's info note for a share the server can't replay: why it wasn't H.264. An
+/// encoder failure isn't a note: the dialog's failed status line says that, with the size to
+/// lower.
+fn screen_replay_note(voice: &semaphore_core::model::VoiceView) -> Option<String> {
+    voice
+        .local
+        .screen_vp8_reason
+        .filter(|reason| *reason != ShareVp8Reason::EncoderFailed)
+        .map(|reason| reason.replay_note().to_owned())
 }
 
 /// My communities; `None` while they load.
@@ -194,6 +214,7 @@ impl AppRoot {
             ViewKey::Voice => {
                 self.schedule_audio_wait(&core, cx);
                 self.schedule_replay_retry(&core, cx);
+                self.note_unsupported_share(&core, cx);
                 self.refresh_capture(&core, cx);
             }
             ViewKey::ReplaySession => self.refresh_capture(&core, cx),
@@ -315,10 +336,7 @@ impl AppRoot {
         let dialog = cx.new(|cx| CaptureReplayDialog::new(window, cx));
         let voice = core.voice();
         let session = core.replay_session();
-        let note = voice
-            .local
-            .screen_vp8_reason
-            .map(|reason| reason.replay_note().to_owned());
+        let note = screen_replay_note(&voice);
         let players = self.players.clone();
         dialog.update(cx, |dialog, cx| {
             dialog.set_players(players, cx);
@@ -387,10 +405,7 @@ impl AppRoot {
             return;
         };
         let (voice, session) = (core.voice(), core.replay_session());
-        let note = voice
-            .local
-            .screen_vp8_reason
-            .map(|reason| reason.replay_note().to_owned());
+        let note = screen_replay_note(&voice);
         capture.dialog.update(cx, |dialog, cx| {
             dialog.set_state(voice.replay, session, cx);
             dialog.set_screen_replay_note(note, cx);
@@ -461,7 +476,7 @@ impl AppRoot {
             CaptureEvent::Capture(request) => {
                 self.queue_capture(dialog, request, window, cx);
             }
-            CaptureEvent::DownloadOnly { minutes } => {
+            CaptureEvent::DownloadOnly { minutes, trim } => {
                 let now_ms = self.config.clock.now_ms();
                 // The share's codec decides the name before the dialog opens it, so the path the
                 // user confirms is the one written, overwrite prompt included.
@@ -476,7 +491,7 @@ impl AppRoot {
                     };
                     this.update_in(cx, |root, window, cx| {
                         if session.upgrade().is_some() {
-                            root.download_replay(weak, minutes, path, window, cx);
+                            root.download_replay(weak, minutes, trim, path, window, cx);
                         }
                     })
                     .ok();
@@ -610,6 +625,7 @@ impl AppRoot {
         &mut self,
         dialog: WeakEntity<CaptureReplayDialog>,
         minutes: ReplayMinutes,
+        trim: Option<ReplayTrim>,
         path: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -633,7 +649,9 @@ impl AppRoot {
             window,
             cx,
             async move {
-                let download = core.download_replay_waiting(minutes, &task_wait).await?;
+                let download = core
+                    .download_replay_waiting(minutes, trim, &task_wait)
+                    .await?;
                 // The name came from the share's codec, so the server should agree. If it
                 // doesn't, keep the path the user confirmed: it's theirs to choose.
                 if let Some(content_type) = download.content_type.as_deref()
@@ -910,6 +928,21 @@ impl AppRoot {
     fn show_failure_toast(&mut self, message: &str, cx: &mut Context<Self>) {
         let request = ToastRequest::new(message).id(REPLAY_TOAST).danger();
         self.toasts().show(request, cx);
+    }
+
+    /// A share the encoder couldn't encode went out as VP8: say once, while it is shared, that
+    /// replay can't record it and what to lower. The capture dialog says the same while it's open.
+    fn note_unsupported_share(&mut self, core: &Core, cx: &mut Context<Self>) {
+        let state = core.voice().replay;
+        let unsupported = matches!(state, ReplayState::Unsupported { .. });
+        if unsupported == self.replay.unsupported {
+            return;
+        }
+        self.replay.unsupported = unsupported;
+        if let ReplayState::Unsupported { format } = state {
+            let message = replay_unsupported_line(format);
+            self.show_failure_toast(&message, cx);
+        }
     }
 
     /// While a share's audio track is awaited, `Core::expire_replay_audio_wait` at its deadline.

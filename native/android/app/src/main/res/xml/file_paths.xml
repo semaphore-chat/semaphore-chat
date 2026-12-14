@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the FileProvider may serve: only opened attachments, under cache/open (FileOpener). -->
+<!-- What the FileProvider may serve: opened attachments under cache/open (FileOpener), and the
+     camera app's photo or video under cache/capture (CameraCapture, #1178). Shared files copied in
+     from other apps (cache/share) are never served. -->
 <paths>
     <cache-path name="open" path="open/" />
+    <cache-path name="capture" path="capture/" />
 </paths>

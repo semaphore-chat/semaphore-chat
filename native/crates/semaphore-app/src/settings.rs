@@ -41,6 +41,9 @@ pub struct VoiceSettings {
     /// Fetch Cisco's OpenH264 where this build has no H.264 encoder of its own (`crate::openh264`).
     /// On by default, and missing from older files reads as on: nobody is asked.
     pub openh264: bool,
+    /// Settings › Voice & video › Video encoder: a stable id from `video_encoder_options()`, or
+    /// `None` for Automatic. This device's choice; a screen share tries it first.
+    pub video_encoder: Option<String>,
 }
 
 /// How the microphone opens.
@@ -178,6 +181,7 @@ impl Default for VoiceSettings {
             camera_device: None,
             screen_share: ShareSettings::default(),
             openh264: true,
+            video_encoder: None,
         }
     }
 }

@@ -20,10 +20,10 @@
 //!
 //! **Trust.** The manifest is read over HTTPS (or plain HTTP to a loopback address, which is how
 //! tests and rigs serve one), its detached Ed25519 signature is checked against the build's keys
-//! before this parser sees it ([`crate::update::signature`]), and the artifact must hash to the
+//! before this parser sees it ([`crate::signature`]), and the artifact must hash to the
 //! SHA-256 the manifest names.
 
-use crate::update::version::parse_version;
+use crate::version::parse_version;
 use semver::Version;
 use serde_json::Value;
 use std::fmt;
@@ -46,6 +46,9 @@ pub enum ArtifactKind {
     /// The NSIS installer (`Semaphore-Chat-Native-Setup-<version>-x64.exe`): what a copy the
     /// installer installed downloads and runs (`/S /RELAUNCH`) to update.
     WindowsNsis,
+    /// The Android release APK (`semaphore-chat-native-<version>-android-arm64.apk`): what the
+    /// Android client downloads and hands to Android's PackageInstaller.
+    Apk,
 }
 
 impl ArtifactKind {
@@ -57,6 +60,7 @@ impl ArtifactKind {
             "rpm" => Some(Self::Rpm),
             "windows-zip" => Some(Self::WindowsZip),
             "windows-nsis" => Some(Self::WindowsNsis),
+            "apk" => Some(Self::Apk),
             _ => None,
         }
     }
@@ -68,6 +72,7 @@ impl ArtifactKind {
             Self::Rpm => "rpm",
             Self::WindowsZip => "windows-zip",
             Self::WindowsNsis => "windows-nsis",
+            Self::Apk => "apk",
         }
     }
 
@@ -79,6 +84,7 @@ impl ArtifactKind {
             Self::Rpm => "rpm",
             Self::WindowsZip => "zip",
             Self::WindowsNsis => "exe",
+            Self::Apk => "apk",
         }
     }
 }
@@ -88,6 +94,8 @@ impl ArtifactKind {
 pub enum Arch {
     X86_64,
     Aarch64,
+    /// The Android feed's spelling for 64-bit ARM (the APK's `arm64-v8a`).
+    Arm64,
 }
 
 impl Arch {
@@ -95,6 +103,7 @@ impl Arch {
         match text {
             "x86_64" => Some(Self::X86_64),
             "aarch64" => Some(Self::Aarch64),
+            "arm64" => Some(Self::Arm64),
             _ => None,
         }
     }
@@ -103,6 +112,7 @@ impl Arch {
         match self {
             Self::X86_64 => "x86_64",
             Self::Aarch64 => "aarch64",
+            Self::Arm64 => "arm64",
         }
     }
 
@@ -372,7 +382,7 @@ pub fn is_trusted_url(url: &Url) -> bool {
     }
 }
 
-pub(crate) fn is_loopback(url: &Url) -> bool {
+pub fn is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
         Some(Host::Ipv4(address)) => address.is_loopback(),
@@ -743,10 +753,14 @@ mod tests {
             ArtifactKind::Rpm,
             ArtifactKind::WindowsZip,
             ArtifactKind::WindowsNsis,
+            ArtifactKind::Apk,
         ] {
             assert_eq!(ArtifactKind::parse(kind.name()), Some(kind));
         }
         assert_eq!(ArtifactKind::WindowsNsis.extension(), "exe");
+        assert_eq!(ArtifactKind::Apk.extension(), "apk");
+        assert_eq!(Arch::parse("arm64"), Some(Arch::Arm64));
+        assert_eq!(Arch::Arm64.name(), "arm64");
     }
 
     #[test]

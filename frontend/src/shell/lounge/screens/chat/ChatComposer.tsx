@@ -34,9 +34,11 @@ import type { GifResultDto } from '../../../../api-client/types.gen';
 import { pickText, type EmojiPick } from '../../../../data/chat/useEmojiPicker';
 import { ACCEPTED_FILE_TYPES } from '../../../../constants/messages';
 import { useChannelComposer, type ComposerNoticeKind } from '../../../../data/chat/useChannelComposer';
+import { tooLongText } from '../../../../data/chat/messageLimit';
 import { chatTargetContext, type ChatTarget } from '../../../../data/chat/chatTarget';
 import { useThreadReplySend } from '../../../../data/chat/useThreadReplySend';
 import { useTouchFirst } from '../../../../data/touchFirst';
+import { useFriendActions } from '../../../../data/friends';
 import { useMessageFileUpload } from '../../../../hooks/useMessageFileUpload';
 import type { MentionSuggestion } from '../../../../hooks/useMentionAutocomplete';
 import type { Message, Span } from '../../../../types/message.type';
@@ -49,6 +51,7 @@ const NOTICE_ICON: Record<ComposerNoticeKind, IconName> = {
   'no-permission': 'Lock',
   'timed-out': 'Shield',
   banned: 'Lock',
+  blocked: 'Lock',
 };
 
 function toSuggestion(mention: MentionSuggestion): Suggestion {
@@ -138,8 +141,53 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const listId = `${useId()}-mentions`;
   const optionId = useCallback((index: number) => `${listId}-${index}`, [listId]);
 
+  // A 1:1 DM with someone the reader blocked (#1259): the notice offers Unblock; once the block list refetches the
+  // field comes back. A reply open when the block lands is cancelled (the edit in place is the screen's).
+  const blockedPartnerId = composer.notice?.kind === 'blocked' ? composer.notice.partnerId : null;
+  const { unblock } = useFriendActions();
+  // The partner being unblocked, not a flag: the button stays busy until the block read refetches and the notice
+  // goes (`useFriendActions` does not await its invalidation), so a second press cannot send a second unblock.
+  // A failed unblock clears it; so does the notice changing to another partner or going away.
+  const [unblockingId, setUnblockingId] = useState<string | null>(null);
+  const unblocking = blockedPartnerId !== null && unblockingId === blockedPartnerId;
+  const onUnblock = useCallback(async () => {
+    if (blockedPartnerId === null || unblockingId === blockedPartnerId) return;
+    setUnblockingId(blockedPartnerId);
+    try {
+      await unblock(blockedPartnerId);
+    } catch {
+      setUnblockingId(null);
+      onError("Couldn't unblock. Try again.");
+    }
+  }, [blockedPartnerId, unblockingId, unblock, onError]);
+  const replying = replyTo !== null;
+  useEffect(() => {
+    if (blockedPartnerId !== null && replying) onCancelReply();
+  }, [blockedPartnerId, replying, onCancelReply]);
+  // The notice has gone and the field is back: a keyboard reader goes into it (as after inserting a pick).
+  // A notice that went away or changed partner ends that unblock's busy state, so blocking them again later shows a
+  // usable Unblock.
+  useEffect(() => {
+    if (unblockingId !== null && unblockingId !== blockedPartnerId) setUnblockingId(null);
+  }, [blockedPartnerId, unblockingId]);
+  const wasBlocked = useRef(blockedPartnerId !== null);
+  useEffect(() => {
+    const blocked = blockedPartnerId !== null;
+    if (wasBlocked.current && !blocked && !touch) {
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }
+    wasBlocked.current = blocked;
+  }, [blockedPartnerId, touch, inputRef]);
   const notice: ComposerNotice | undefined =
-    composer.notice === null ? undefined : { text: composer.notice.text, icon: NOTICE_ICON[composer.notice.kind] };
+    composer.notice === null
+      ? undefined
+      : {
+          text: composer.notice.text,
+          icon: NOTICE_ICON[composer.notice.kind],
+          ...(blockedPartnerId === null
+            ? {}
+            : { action: { label: 'Unblock', onClick: () => void onUnblock(), busy: unblocking } }),
+        };
   const { attach, mentions } = composer;
 
   // Dropped files go to this composer's tray.
@@ -187,7 +235,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           </>
         }
         canSend={composer.canSend}
-        onSendUnavailablePress={() => announce('Write a message or attach a file first')}
+        counter={composer.counter}
+        onSendUnavailablePress={() =>
+          announce(composer.over ? tooLongText(composer.remaining) : 'Write a message or attach a file first')
+        }
         sending={composer.sending}
         submitOnEnter={!touch}
         cap={range === 'phone' ? (keyboardUp ? 'keyboard' : 'phone') : 'desktop'}

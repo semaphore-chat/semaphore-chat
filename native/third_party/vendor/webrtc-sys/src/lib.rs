@@ -32,6 +32,9 @@ pub mod media_stream;
 pub mod media_stream_track;
 // Semaphore patch: Cisco's OpenH264 at runtime.
 pub mod openh264;
+// Semaphore patch: the Media Foundation H.264 encoder (Windows only).
+#[cfg(target_os = "windows")]
+pub mod mediafoundation;
 pub mod vaapi;
 // Semaphore patch: the NVENC encoder, probed only when asked.
 pub mod nvenc;

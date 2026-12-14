@@ -260,9 +260,11 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "name": "Semaphore fake server",
         "registrationMode": "INVITE_ONLY",
         "maxFileSizeBytes": 10 * 1024 * 1024,
+        "maxMessageLength": 4000,
         "gifSearchEnabled": false,
         "passwordResetEnabled": false,
         "desktopBrowserLogin": true,
+        "appBrowserLogin": true,
     });
     if let Some(object) = settings.as_object_mut() {
         for (key, value) in &crate::lock(&inner.accounts).public_settings {

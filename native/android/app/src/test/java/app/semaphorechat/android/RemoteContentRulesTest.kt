@@ -7,13 +7,19 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.chat.GifAllow
+import app.semaphorechat.android.kit.chat.GifItem
+import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.kit.chat.gifBox
 import app.semaphorechat.android.screens.PrivacyModel
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ErrorView
+import uniffi.semaphore.GifView
+import uniffi.semaphore.GifResultsView
 import uniffi.semaphore.LinkPreviewView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.PrivacyView
@@ -89,9 +95,20 @@ class RemoteContentRulesTest {
      * The one gate: nothing in the app's own code may fetch from the network itself, so every
      * picture from another site goes through the mobile library's `thirdPartyImage` (which refuses
      * while the Privacy setting is off), and the tests' private-address allowance never ships.
+     *
+     * `UpdateDownloader.kt` is the one deliberate exception: it downloads only the release APK a
+     * feed signed, after semaphore-update verified the feed's Ed25519 signature, and the
+     * controller checks its exact size and SHA-256 before Android installs it. It never carries a
+     * session, a picture or a private-address allowance.
+     *
+     * `VideoPlayback.kt` may call `setDataSource`, but only with its own [RangeDataSource]: the
+     * player reads the bytes core fetched (`file_range`, the session's server), never a URL.
+     * `AudioPlayer.kt` likewise, for a chat audio attachment's inline player.
+     * `SoundboardDecoder.kt` likewise: its extractor reads only the clip bytes core handed it.
      */
     @Test
     fun noMainSourceFetchesOnItsOwnOrLetsTheFetcherReachPrivateAddresses() {
+        val updater = setOf("UpdateDownloader.kt")
         val forbidden = listOf(
             "HttpURLConnection", "openConnection", "OkHttpClient", "okhttp3", "coil", "AsyncImage",
             "java.net.URL", "URL(", "allowPrivateMediaForTests", "allow_private_media_for_tests", "Glide",
@@ -102,10 +119,69 @@ class RemoteContentRulesTest {
         roots.forEach { assertTrue("a scanned source folder is missing: ${it.absolutePath}", it.isDirectory) }
         val sources = roots.flatMap { root -> root.walkTopDown().filter { it.extension == "kt" || it.extension == "java" }.toList() }
         assertTrue("found the sources: ${roots.map { it.absolutePath }}", sources.size > 20)
-        val found = sources.flatMap { file ->
-            val text = file.readText()
+        val found = sources.filter { it.name !in updater }.flatMap { file ->
+            var text = file.readText()
+            if (file.name == "VideoPlayback.kt") {
+                // The one player, fed from memory: `setDataSource(source)` where source is a MediaDataSource.
+                assertTrue(text.contains("class MediaPlayerEngine(private val source: MediaDataSource)"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("player.setDataSource(source)", "")
+                // Nothing in it may hand the player a location: no create from a URI, no timed
+                // text from a path or URL, no URI or file descriptor at all.
+                listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("VideoPlayback.kt must not use $found") }
+            }
+            if (file.name == "AudioPlayer.kt") {
+                // The chat's audio player, fed from memory: `setDataSource(source)` with a
+                // MediaDataSource over core's ranged reads.
+                assertTrue(text.contains("class MediaPlayerAudio(private val source: MediaDataSource)"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("player.setDataSource(source)", "")
+                listOf("MediaPlayer.create", "addTimedTextSource", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("AudioPlayer.kt must not use $found") }
+            }
+            if (file.name == "SoundboardDecoder.kt") {
+                // The extractor, fed from memory: the clip bytes core fetched for a sound.
+                assertTrue(text.contains("class ClipSource(private val bytes: ByteArray) : MediaDataSource()"))
+                assertEquals(1, Regex("setDataSource").findAll(text).count())
+                text = text.replace("extractor.setDataSource(ClipSource(bytes))", "")
+                listOf("Uri", "FileDescriptor", "http", "AssetFileDescriptor", "String)")
+                    .filter { it in text }
+                    .forEach { found -> fail("SoundboardDecoder.kt must not use $found") }
+            }
+            if (file.name == "SoundPreview.kt") {
+                // The soundboard preview and its length reader, fed from memory only: the bytes core
+                // fetched (or the picked clip's), through its own BytesDataSource.
+                assertEquals(2, Regex("setDataSource").findAll(text).count())
+                text = text.replace("made.setDataSource(BytesDataSource(bytes))", "").replace("retriever.setDataSource(BytesDataSource(bytes))", "")
+                listOf("MediaPlayer.create", "Uri", "FileDescriptor", "http", "AssetFileDescriptor")
+                    .filter { it in text }
+                    .forEach { found -> fail("SoundPreview.kt must not use $found") }
+            }
             forbidden.filter { it in text }.map { "${file.path}: $it" }
         }
         assertEquals(emptyList<String>(), found)
+    }
+
+    /**
+     * The GIF tab's privacy rules (#1060): core's `needs_permission` is the notice, whatever results
+     * it holds; the notice's Allow follows the Privacy setting; a failed page shows only while more
+     * wait and none is on its way.
+     */
+    @Test
+    fun theGifTabFollowsThePrivacySetting() {
+        val gif = GifView("g1", "Fixture GIF 1", "https://media.example/g1.gif", null, "https://media.example/g1-preview.gif", 200u, 150u)
+        fun gifs(needsPermission: Boolean = false, more: Boolean = true, loadingMore: Boolean = false) =
+            GifResultsView(LoadState.Ready, "", listOf(gif), more, loadingMore, true, needsPermission)
+        assertEquals(GifPanel.Notice(GifAllow.Ready), panelOf(gifs(needsPermission = true), moreFailed = true))
+        assertEquals(GifPanel.Results(listOf(GifItem("g1", "Fixture GIF 1", "https://media.example/g1-preview.gif")), more = true, moreFailed = true), panelOf(gifs(), moreFailed = true))
+        assertEquals(false, (panelOf(gifs(loadingMore = true), moreFailed = true) as GifPanel.Results).moreFailed)
+        assertEquals(false, (panelOf(gifs(more = false), moreFailed = true) as GifPanel.Results).moreFailed)
+        assertEquals(GifAllow.Ready, gifAllow(PrivacyModel(ready = true)))
+        assertEquals(GifAllow.Waiting, gifAllow(PrivacyModel(ready = false)))
+        assertEquals(GifAllow.Saving, gifAllow(PrivacyModel(ready = true, saving = true)))
+        assertEquals(GifAllow.ReadFailed, gifAllow(PrivacyModel(failedRead = true)))
     }
 }

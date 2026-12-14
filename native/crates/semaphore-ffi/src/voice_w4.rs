@@ -131,8 +131,15 @@ pub struct SoundboardView {
 pub enum ReplayState {
     Off,
     Starting,
-    Recording { session_id: String },
-    Failed { message: String },
+    Recording {
+        session_id: String,
+    },
+    Failed {
+        message: String,
+    },
+    Unsupported {
+        format: Option<semaphore_core::model::ShareVideoFormat>,
+    },
 }
 
 #[uniffi::remote(Enum)]
@@ -345,6 +352,11 @@ impl SemaphoreCore {
             .await
     }
 
+    pub async fn remove_from_call(&self, identity: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.remove_from_call(identity).await })
+            .await
+    }
+
     pub async fn kick_member(
         &self,
         community_id: String,
@@ -392,7 +404,7 @@ impl SemaphoreCore {
 
     pub async fn download_replay(&self, minutes: ReplayMinutes) -> Result<Vec<u8>, CoreError> {
         self.run(move |core| async move {
-            core.download_replay(minutes)
+            core.download_replay(minutes, None)
                 .await
                 .map(|download| download.bytes)
         })

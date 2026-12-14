@@ -20,17 +20,20 @@ import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioProcessorInterface
 import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
+import io.livekit.android.room.Room
 import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.LocalVideoTrack
@@ -45,13 +48,24 @@ import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import livekit.org.webrtc.RTCStatsReport
 import uniffi.semaphore.ConnectionQuality
 
 /**
@@ -71,20 +85,18 @@ class LiveKitRoomGateway(
 ) : RoomGateway {
     private val appContext = context.applicationContext
 
+    /** The soundboard sound playing, mixed into the mic's frames and into what we hear (#1182). */
+    private val soundboard = SoundboardMixer()
+
     /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
-    private val mic = MicProcessor()
+    private val mic = MicProcessor(soundboard = soundboard)
 
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
 
     private val room = LiveKit.create(
         appContext,
-        overrides = LiveKitOverrides(
-            audioOptions = AudioOptions(
-                audioOutputType = AudioType.CallAudioType(),
-                audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic),
-            ),
-        ),
+        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic, soundboard.renderProcessor)),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
         // and decode, and a tile that leaves the grid stops asking.
@@ -98,6 +110,42 @@ class LiveKitRoomGateway(
     override val events: Flow<RoomGateway.Event> = channel.receiveAsFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The connectivity callback [watchMetered] registered, to unregister on [release]. */
+    @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * Ends the gateway's life: [release] runs once, and every use of the room goes through it, so
+     * nothing reaches the room once it is released.
+     */
+    private val lifetime = GatewayLifetime(
+        disconnect = { if (room.state != Room.State.DISCONNECTED) room.disconnect() },
+        cancelScope = { scope.cancel() },
+        unregisterNetwork = {
+            val callback = networkCallback
+            networkCallback = null
+            if (callback != null) {
+                runCatching { appContext.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+            }
+        },
+        releaseRoom = { room.release() },
+    )
+
+    /** The room, or a [CancellationException] once released (a call racing the sign-out ends quietly). */
+    private fun liveRoom(): Room {
+        lifetime.check()
+        return room
+    }
+
+    /**
+     * Releases the room (its PeerConnectionFactory and audio device module), the scope and the
+     * network callback, after a disconnect. Once only: later calls, and any call into the gateway
+     * after it, do nothing and never touch the room.
+     */
+    fun release() = lifetime.release()
+
+    /** Whether [release] has run (for the device tests). */
+    internal val released: Boolean get() = lifetime.isReleased
 
     /** Subscribed audio, by publication sid: the participant it belongs to and how to drive it. */
     private val tracks = ConcurrentHashMap<String, Pair<String, RoomGateway.AudioTrack>>()
@@ -128,18 +176,34 @@ class LiveKitRoomGateway(
         mic.newCall()
         // Streams are opt-in: nothing downloads until the engine subscribes it (see
         // [subscriptions]), so a camera or a share nobody watches costs nothing.
-        room.connect(url, token, ConnectOptions(autoSubscribe = false))
+        liveRoom().connect(url, token, ConnectOptions(autoSubscribe = false))
         // The permission event may have arrived during the connect handshake; read it again.
-        val canPublish = room.localParticipant.permissions?.canPublish == true
-        permissions.set(RoomGateway.Permissions(canPublish))
+        val granted = liveRoom().localParticipant.permissions
+        permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
     }
 
     override fun disconnect() {
-        room.disconnect()
+        lifetime.whileLive { room.disconnect() }
     }
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
-        room.localParticipant.setMicrophoneEnabled(on)
+        liveRoom().localParticipant.setMicrophoneEnabled(on)
+    }
+
+    override fun setPushToTalk(held: Boolean) {
+        mic.setPushToTalkHeld(held)
+    }
+
+    /** The camera's capturer takes the position now; the engine keeps it for the next publish. */
+    override suspend fun switchCamera(facing: CameraFacing): Boolean {
+        val local = runCatching { liveRoom().localParticipant }.getOrNull() ?: return false
+        val track = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return false
+        return runCatching { track.switchCamera(position = facing.toCameraPosition()) }.isSuccess
+    }
+
+    private fun CameraFacing.toCameraPosition(): CameraPosition = when (this) {
+        CameraFacing.Front -> CameraPosition.FRONT
+        CameraFacing.Back -> CameraPosition.BACK
     }
 
     /**
@@ -148,7 +212,7 @@ class LiveKitRoomGateway(
      * so a track captured at the other size is unpublished first and the SDK makes a new one.
      */
     override suspend fun setCameraEnabled(on: Boolean) {
-        val local = room.localParticipant
+        val local = liveRoom().localParticipant
         if (on) {
             val profile = CameraProfile.of(settings, metered())
             val defaults = LocalVideoTrackOptions()
@@ -177,8 +241,8 @@ class LiveKitRoomGateway(
     override suspend fun applySettings(settings: MediaSettings): Boolean {
         val wanted = settings.clamped()
         this.settings = wanted
-        mic.update(wanted.inputVolume, wanted.sensitivity)
-        val local = room.localParticipant
+        mic.update(wanted.inputVolume, wanted.sensitivity, wanted.inputMode == InputMode.PushToTalk)
+        val local = liveRoom().localParticipant
         val options = audioOptions(wanted)
         local.audioTrackCaptureDefaults = options
         local.audioTrackPublishDefaults = AudioTrackPublishDefaults(
@@ -199,24 +263,26 @@ class LiveKitRoomGateway(
     }
 
     /** The mic's level and whether its gate is sending, or null when no audio is being captured. */
-    fun micState(): MicState? = mic.state()
+    override fun micState(): MicState? = mic.state()
 
     /**
      * Tells the engine when the network turns metered or unmetered (Wi-Fi to mobile data, a
      * hotspot), so a camera under data saver can change its size mid-call. Registered for the
-     * gateway's life, which is the process's.
+     * gateway's life, until [release].
      */
     private fun watchMetered() {
         val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return
         val last = AtomicReference<Boolean?>(null)
         runCatching {
-            connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                     val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                     val before = last.getAndSet(metered)
                     if (before != null && before != metered) send(RoomGateway.Event.MeteredChanged(metered))
                 }
-            })
+            }
+            networkCallback = callback
+            connectivity.registerDefaultNetworkCallback(callback)
         }.onFailure { Log.w(TAG, "network changes are not watched; data saver applies when the camera turns on", it) }
     }
 
@@ -245,7 +311,7 @@ class LiveKitRoomGateway(
         val consent = ScreenConsent.take() ?: throw IllegalStateException("no screen-capture consent")
         val (screenWidth, screenHeight) = screenSize()
         val (width, height) = capture.frame(screenWidth, screenHeight)
-        val local = room.localParticipant
+        val local = liveRoom().localParticipant
         // The SDK reads width as the long side and height as the short one, for either orientation.
         local.screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
             isScreencast = true,
@@ -281,7 +347,7 @@ class LiveKitRoomGateway(
         // The SDK takes the same per-source lock as a start in flight: this waits for it, then
         // unpublishes. It does not call the share's `onStop`, so the track is released here.
         val disposal = shareTrack.get()
-        room.localParticipant.setScreenShareEnabled(false)
+        liveRoom().localParticipant.setScreenShareEnabled(false)
         if (disposal != null && shareTrack.compareAndSet(disposal, null)) disposal.dispose()
     }
 
@@ -294,7 +360,30 @@ class LiveKitRoomGateway(
         return metrics.widthPixels to metrics.heightPixels
     }
 
-    override fun snapshot(): RoomGateway.Snapshot {
+    override fun snapshot(): RoomGateway.Snapshot = lifetime.whileLive { snapshotOf(room) } ?: RoomGateway.Snapshot(
+        localIdentity = "",
+        localName = "",
+        localSpeaking = false,
+        localQuality = ConnectionQuality.UNKNOWN,
+        permissions = RoomGateway.Permissions(false),
+        participants = emptyList(),
+    )
+
+    override suspend fun stats(): RoomGateway.Stats? {
+        // Each callback fires once; one that never comes (no transport yet) is given up on.
+        val publisher = CompletableDeferred<List<RtcStat>>()
+        val subscriber = CompletableDeferred<List<RtcStat>>()
+        lifetime.whileLive {
+            room.getPublisherRTCStats { report -> publisher.complete(statsOf(report)) }
+            room.getSubscriberRTCStats { report -> subscriber.complete(statsOf(report)) }
+        } ?: return null
+        return bothSidesStats(publisher, subscriber, STATS_TIMEOUT_MS)
+    }
+
+    private fun statsOf(report: RTCStatsReport): List<RtcStat> =
+        report.statsMap.values.map { RtcStat(id = it.id, type = it.type, members = it.members) }
+
+    private fun snapshotOf(room: Room): RoomGateway.Snapshot {
         val local = room.localParticipant
         val self = local.identity?.value ?: ""
         return RoomGateway.Snapshot(
@@ -341,7 +430,19 @@ class LiveKitRoomGateway(
             override val muted: Boolean get() = publication.muted
 
             override fun surface(): VideoSurface? =
-                (publication.track as? VideoTrack)?.let { surfaces.getOrPut(it) { LiveKitVideoSurface(room, it) } }
+                (publication.track as? VideoTrack)?.let { surfaces.getOrPut(it) { guarded(LiveKitVideoSurface(room, it)) } }
+        }
+    }
+
+    /** A tile's surface that does nothing once the room is released. */
+    private fun guarded(inner: VideoSurface) = object : VideoSurface {
+        override fun attach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+            lifetime.whileLive { inner.attach(renderer) } ?: renderer.release()
+        }
+
+        override fun detach(renderer: io.livekit.android.renderer.TextureViewRenderer) {
+            // Detaching only touches the track and the renderer, never the room.
+            inner.detach(renderer)
         }
     }
 
@@ -361,7 +462,7 @@ class LiveKitRoomGateway(
             override val desired: Boolean get() = publication.isDesired
 
             override fun setSubscribed(on: Boolean) {
-                publication.setSubscribed(on)
+                lifetime.whileLive { publication.setSubscribed(on) }
             }
         }
 
@@ -459,7 +560,10 @@ class LiveKitRoomGateway(
             is RoomEvent.TrackUnmuted ->
                 send(RoomGateway.Event.MutedChanged(event.participant.identity?.value ?: "", false))
             is RoomEvent.ParticipantPermissionsChanged -> {
-                val granted = RoomGateway.Permissions(event.newPermissions?.canPublish == true)
+                val granted = RoomGateway.Permissions.of(
+                    event.newPermissions?.canPublish == true,
+                    event.newPermissions?.canPublishSources?.map { it.name },
+                )
                 permissions.set(granted)
                 send(RoomGateway.Event.LocalPermissionsChanged(granted))
             }
@@ -499,8 +603,13 @@ class LiveKitRoomGateway(
         else -> false
     }
 
+    override fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit) = soundboard.play(clip, onEnd)
+
+    override fun stopSoundboard(): Boolean = soundboard.stop()
+
     override fun setPlayback(playback: RoomGateway.Playback) {
         this.playback.set(playback)
+        soundboard.renderGain = playback.soundboardVolume.toFloat()
     }
 
     private fun send(event: RoomGateway.Event) {
@@ -543,6 +652,25 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
 }
 
 /**
+ * The room's audio: call routing ([AudioType.CallAudioType]), [mic] after WebRTC's own
+ * processing, [render] before what plays (the soundboard's sound, [SoundboardMixer]), and no mic
+ * prewarm.
+ *
+ * Prewarm (LiveKit's default) starts WebRTC's `AudioRecordJavaThread` when the mic is enabled,
+ * before WebRTC's native `InitRecording`. In webrtc-sdk 150.7871.x the thread starts handing
+ * buffers to native code once the Java `initRecording` has begun, but the native side only stores
+ * `frames_per_buffer_` after that call returns. A buffer delivered in between, on a new audio
+ * device module (`frames_per_buffer_` still 0), is empty, and WebRTC aborts the app on its
+ * `AudioRecordJava` thread (`span:521 ... index out of range`, #1044, #1262). Without prewarm the
+ * thread only starts in native `StartRecording`, after `InitRecording` has finished.
+ */
+internal fun liveKitAudioOptions(mic: AudioProcessorInterface, render: AudioProcessorInterface? = null) = AudioOptions(
+    audioOutputType = AudioType.CallAudioType(),
+    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic, renderPreProcessor = render),
+    disableAudioPrewarming = true,
+)
+
+/**
  * Whether a failed live change of the mic's processing is worth a republish: only a native
  * failure (`MediaException`) that WebRTC did not reject as such. A `REJECTED_*` result (the
  * platform can't switch it, or an invalid combination) would come back the same on a new track
@@ -561,10 +689,68 @@ internal fun audioOptions(settings: MediaSettings) = LocalAudioTrackOptions(
 
 private const val TAG = "LiveKitRoomGateway"
 
+/** How long the call details sheet waits for a peer connection's stats. */
+private const val STATS_TIMEOUT_MS = 2_000L
+
+/**
+ * Both peer connections' stats, each given [timeoutMs] on its own: a side that never answers is
+ * an empty list, not the whole read. Both waits start together, so the read takes one timeout.
+ */
+internal suspend fun bothSidesStats(
+    publisher: Deferred<List<RtcStat>>,
+    subscriber: Deferred<List<RtcStat>>,
+    timeoutMs: Long,
+): RoomGateway.Stats = coroutineScope {
+    val publisherSide = async { withTimeoutOrNull(timeoutMs) { publisher.await() } ?: emptyList() }
+    val subscriberSide = async { withTimeoutOrNull(timeoutMs) { subscriber.await() } ?: emptyList() }
+    RoomGateway.Stats(publisher = publisherSide.await(), subscriber = subscriberSide.await())
+}
+
 private fun LiveKitQuality.toCore(): ConnectionQuality = when (this) {
     LiveKitQuality.EXCELLENT -> ConnectionQuality.EXCELLENT
     LiveKitQuality.GOOD -> ConnectionQuality.GOOD
     LiveKitQuality.POOR -> ConnectionQuality.POOR
     LiveKitQuality.LOST -> ConnectionQuality.LOST
     LiveKitQuality.UNKNOWN -> ConnectionQuality.UNKNOWN
+}
+
+/**
+ * The life of a gateway's room: live until [release], which runs once. A use of the room goes
+ * through [whileLive] (a read lock), and [release] takes the write lock before it releases the
+ * room, so a call on another thread either finishes first or finds the gateway released; it never
+ * runs on a released room. A suspending use calls [check] at its start: it cannot hold the lock
+ * across a suspension. [release] disconnects first, which ends a connect in flight (the room's
+ * disconnect cancels the scope that owns it). A mic, camera or screen-share enable is not
+ * cancelled: it runs in its caller's coroutine and carries on after the release; what makes it
+ * harmless is LiveKit's own guard, which turns work on the RTC thread into a no-op once the
+ * factory is disposed, so it ends with an exception that the engine logs.
+ */
+internal class GatewayLifetime(
+    private val disconnect: () -> Unit,
+    private val cancelScope: () -> Unit,
+    private val unregisterNetwork: () -> Unit,
+    private val releaseRoom: () -> Unit,
+) {
+    private val lock = ReentrantReadWriteLock()
+    private val released = AtomicBoolean(false)
+
+    val isReleased: Boolean get() = released.get()
+
+    /** Throws [CancellationException] once released. */
+    fun check() {
+        if (released.get()) throw CancellationException("the room gateway is released")
+    }
+
+    /** Runs [block] unless released, holding off [release] meanwhile; null when released. */
+    fun <T> whileLive(block: () -> T): T? = lock.read { if (released.get()) null else block() }
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        // Disconnect first, outside the lock: it ends a connect in flight, whose callbacks may
+        // hold the read lock.
+        runCatching(disconnect)
+        cancelScope()
+        runCatching(unregisterNetwork)
+        lock.write { runCatching(releaseRoom) }
+    }
 }

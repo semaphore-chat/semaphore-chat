@@ -6,6 +6,32 @@ import app.semaphorechat.android.kit.voice.VideoSurface
 import kotlinx.coroutines.flow.Flow
 import uniffi.semaphore.ConnectionQuality
 
+/** Which camera the local track captures from. */
+enum class CameraFacing {
+    Front,
+    Back,
+    ;
+
+    fun other(): CameraFacing = if (this == Front) Back else Front
+}
+
+/**
+ * The engine's controls the app's screens use beside core's commands: the push-to-talk hold and
+ * the camera flip. The engine is the app's, not core's: core has no push to talk (it runs the
+ * gate on the phone), and a flip is a capturer choice the engine keeps for the call.
+ */
+interface VoiceEngineControls {
+    /** The push-to-talk button went down (true) or came up, was cancelled, or left the screen (false). */
+    fun setPushToTalkHeld(held: Boolean) {}
+
+    /** Switches to the other camera; the choice lasts for the call. */
+    fun switchCamera() {}
+
+    companion object {
+        val None = object : VoiceEngineControls {}
+    }
+}
+
 /**
  * The LiveKit room, behind an interface of our own.
  *
@@ -74,13 +100,30 @@ interface RoomGateway {
         val micVolumes: Map<String, Double> = emptyMap(),
         val shareVolumes: Map<String, Double> = emptyMap(),
         val defaultVolume: Double = 1.0,
+        /** Our own soundboard sound as we hear it: Settings > Output volume, 0 to 2. */
+        val soundboardVolume: Double = 1.0,
     ) {
         fun volume(identity: String, screenShareAudio: Boolean): Double =
             (if (screenShareAudio) shareVolumes else micVolumes)[identity] ?: defaultVolume
     }
 
-    /** What the room lets us publish. */
-    data class Permissions(val canPublish: Boolean)
+    /**
+     * What the room lets us publish. A server mute keeps [canPublish] for a member who may still
+     * share video, and takes only the microphone out of the allowed sources: [canPublishMicrophone]
+     * says whether the mic (and with it the soundboard, mixed into it) may go out.
+     */
+    data class Permissions(val canPublish: Boolean, val canPublishMicrophone: Boolean = canPublish) {
+        companion object {
+            /**
+             * From LiveKit's grant, its sources by name (`Track.Source.name`): no listed sources
+             * means every source.
+             */
+            fun of(canPublish: Boolean, sources: Collection<String>?) = Permissions(
+                canPublish = canPublish,
+                canPublishMicrophone = canPublish && (sources.isNullOrEmpty() || "MICROPHONE" in sources),
+            )
+        }
+    }
 
     /**
      * One remote publication, audio or video, subscribed or not. The room connects with
@@ -168,8 +211,17 @@ interface RoomGateway {
     /** Publishes or stops the mic. */
     suspend fun setMicrophoneEnabled(on: Boolean)
 
+    /** The push-to-talk button's gate, on the audio thread's side of the processor. */
+    fun setPushToTalk(held: Boolean)
+
     /** Publishes or stops the camera. */
     suspend fun setCameraEnabled(on: Boolean)
+
+    /**
+     * Captures from [facing] from now on (and after a camera off/on, if its track was replaced).
+     * Returns false when there is no camera track to switch, or the switch failed.
+     */
+    suspend fun switchCamera(facing: CameraFacing): Boolean
 
     /**
      * Settings > Voice & video, for this call and the next: the mic's processing (live, on the
@@ -207,6 +259,28 @@ interface RoomGateway {
     /** The room as it is now. */
     fun snapshot(): Snapshot
 
+    /**
+     * The mic's level (0..100) and gate state now, or null when no audio is being captured; the
+     * engine's own speaking ring under push to talk follows its local level.
+     */
+    fun micState(): MicState? = null
+
+    /** Both peer connections' WebRTC stats now, for the call details sheet. */
+    data class Stats(val publisher: List<RtcStat>, val subscriber: List<RtcStat>)
+
+    /** The room's stats now, or null outside a room. */
+    suspend fun stats(): Stats?
+
     /** How a remote audio track plays from the moment it is subscribed (see [Playback]). */
     fun setPlayback(playback: Playback)
+
+    /**
+     * Plays [clip] into the call, mixed into the mic after its gate, and into what we hear,
+     * replacing any sound playing ([SoundboardMixer]). [onEnd] runs once, on an audio thread, when
+     * it has played out; a stop or a newer sound means it never does.
+     */
+    fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit)
+
+    /** Stops the soundboard sound, if one plays. True if one was playing. */
+    fun stopSoundboard(): Boolean
 }

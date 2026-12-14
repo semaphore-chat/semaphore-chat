@@ -1,7 +1,9 @@
 import { $Enums } from '@prisma/client';
 import { Exclude, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsEnum,
+  IsIn,
   IsString,
   IsOptional,
   IsArray,
@@ -16,6 +18,10 @@ import {
   ApiProperty,
   ApiPropertyOptional,
 } from '@nestjs/swagger';
+import {
+  MAX_MESSAGE_SPANS,
+  SPECIAL_MENTION_KINDS,
+} from '@semaphore-chat/shared';
 import { SpanTypeValues } from '@/common/enums/swagger-enums';
 import { ArrayMinLength } from '../../decorators/array-min-length.decorator';
 
@@ -39,9 +45,15 @@ export class CreateMessageSpanDto {
   @IsUUID()
   userId?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  /** For SPECIAL_MENTION: the known @here / @channel kinds only. */
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    enum: SPECIAL_MENTION_KINDS,
+  })
   @IsOptional()
   @IsString()
+  @IsIn(SPECIAL_MENTION_KINDS)
   specialKind?: string | null;
 
   @ApiPropertyOptional({ type: String, nullable: true })
@@ -119,6 +131,7 @@ export class CreateMessageDto {
   @ApiProperty({ type: [CreateMessageSpanDto] })
   @IsArray()
   @ArrayMinLength(1, { message: 'At least one span is required' })
+  @ArrayMaxSize(MAX_MESSAGE_SPANS)
   @ValidateNested({ each: true })
   @Type(() => CreateMessageSpanDto)
   spans: CreateMessageSpanDto[];

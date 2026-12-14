@@ -3,7 +3,7 @@ with the closing flag, and RemoteParticipant::teardown (participant/remote_parti
 participant/mod.rs are 0.11.0's files verbatim). That part goes when livekit is bumped to 0.11 or
 later: https://github.com/semaphore-chat/semaphore-chat/issues/1092
 (2) Ours, marked "Semaphore patch": backup codecs (TrackPublishOptions::backup_codec), and the
-semaphore-test-hooks feature's receive-codec filter. Rebase it at that bump. See PATCHES.md.
+semaphore-test-hooks feature's receive-codec filter, and RoomOptions::publisher_max_bitrate_bps (#1156). Rebase it at that bump. See PATCHES.md.
 
 diff -ruN a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -20,7 +20,28 @@ diff -ruN a/Cargo.toml b/Cargo.toml
 diff -ruN a/src/room/mod.rs b/src/room/mod.rs
 --- a/src/room/mod.rs
 +++ b/src/room/mod.rs
-@@ -534,6 +534,8 @@
+@@ -451,6 +451,12 @@
+     /// Timeout for each individual signal connection attempt
+     pub connect_timeout: Duration,
+     pub data_stream: RoomDataStreamOptions,
++    /// Semaphore patch: a cap for the publisher connection's bandwidth estimator, set with
++    /// `PeerConnection::set_bitrate` on every publisher connection (a full reconnect's new one
++    /// too). `None` sets nothing, as upstream. Without a maximum, libwebrtc's probe controller
++    /// never probes above 5 Mbps (`kDefaultMaxProbingBitrate`), so a sender whose encoder sends
++    /// less than its target (a high-resolution screen share) stays stuck near 1.5x what it sends.
++    pub publisher_max_bitrate_bps: Option<u64>,
+ }
+ 
+ impl Default for RoomOptions {
+@@ -469,6 +475,7 @@
+             single_peer_connection: true,
+             connect_timeout: SIGNAL_CONNECT_TIMEOUT,
+             data_stream: Default::default(),
++            publisher_max_bitrate_bps: None,
+         }
+     }
+ }
+@@ -534,6 +541,8 @@
      handle: AsyncMutex<Option<Handle>>,
      /// Set once the room reaches `Disconnected`, which is final from then on.
      disconnected: AtomicBool,
@@ -29,7 +50,15 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
  }
  
  struct Handle {
-@@ -753,6 +755,7 @@
+@@ -585,6 +594,7 @@
+                 signal_options,
+                 join_retries: options.join_retries,
+                 single_peer_connection: options.single_peer_connection,
++                publisher_max_bitrate_bps: options.publisher_max_bitrate_bps,
+             },
+             Some(e2ee_manager.clone()),
+         )
+@@ -753,6 +763,7 @@
              rpc_server: RpcServerManager::new(),
              handle: Default::default(),
              disconnected: AtomicBool::new(false),
@@ -37,7 +66,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
          });
          inner.local_participant.set_session(Arc::downgrade(&inner));
  
-@@ -808,7 +811,9 @@
+@@ -808,7 +819,9 @@
                          .collect(),
                  )
              };
@@ -48,7 +77,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
          }
  
          // Get the initial states (Can be useful on some usecases, like the FfiServer)
-@@ -1191,9 +1196,38 @@
+@@ -1191,9 +1204,38 @@
          Ok(())
      }
  
@@ -87,7 +116,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
          // remove published tracks
          for (sid, _) in self.local_participant.track_publications().iter() {
              let _ = self.local_participant.unpublish_track(sid).await;
-@@ -1309,7 +1343,7 @@
+@@ -1309,7 +1351,7 @@
                  participants.push(Participant::Remote(remote_participant));
              } else {
                  // Create a new participant
@@ -96,7 +125,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
                      let pi = pi.clone();
                      let pi_kind = pi.kind().into();
                      let pi_kind_details = crate::utils::convert_kind_details(&pi.kind_details);
-@@ -1331,6 +1365,8 @@
+@@ -1331,6 +1373,8 @@
                              .filter_map(|&c| ClientCapability::try_from(c).ok())
                              .collect(),
                      )
@@ -105,7 +134,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
                  };
  
                  self.dispatcher
-@@ -2087,6 +2123,55 @@
+@@ -2087,6 +2131,55 @@
              }
          };
  
@@ -161,7 +190,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
          let qualities: Vec<proto::SubscribedQuality> = if !update.subscribed_codecs.is_empty() {
              // This is the requested codec, which we also advertise in simulcast_codecs and use
              // for sender codec preferences, so it should match the SFU's subscribed codec key.
-@@ -2160,7 +2245,12 @@
+@@ -2160,7 +2253,12 @@
          permission: Option<proto::ParticipantPermission>,
          client_protocol: i32,
          capabilities: Vec<ClientCapability>,
@@ -175,7 +204,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
          let participant = RemoteParticipant::new(
              self.rtc_engine.clone(),
              kind,
-@@ -2290,9 +2380,8 @@
+@@ -2290,9 +2388,8 @@
              }
          });
  
@@ -1023,7 +1052,16 @@ diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
  
  // Re-exported to preserve the public `rtc_engine::RECONNECT_*` paths.
  #[allow(deprecated)]
-@@ -431,6 +433,21 @@
+@@ -125,6 +127,8 @@
+     pub join_retries: u32,
+     /// Enable single peer connection mode
+     pub single_peer_connection: bool,
++    /// Semaphore patch: `RoomOptions::publisher_max_bitrate_bps`.
++    pub publisher_max_bitrate_bps: Option<u64>,
+ }
+ 
+ #[derive(Debug)]
+@@ -431,6 +435,21 @@
          session.create_sender(track, options, encodings).await
      }
  
@@ -1058,7 +1096,20 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
  
      // Publisher data channels
      // used to send data to other participants (The SFU forwards the messages)
-@@ -685,6 +688,7 @@
+@@ -646,6 +649,12 @@
+                 (publisher_pc, dcs.0, dcs.1, dcs.2)
+             };
+ 
++        // Semaphore patch: the publisher connection's estimator cap. Every session of a full
++        // reconnect comes through here with the same options, so its new connection gets it too.
++        if let Some(max) = options.publisher_max_bitrate_bps {
++            apply_publisher_max_bitrate(&publisher_pc.peer_connection(), max);
++        }
++
+         // In single PC mode, subscriber_pc is None
+         let mut subscriber_pc = if single_pc_mode {
+             None
+@@ -685,6 +694,7 @@
              mid_to_track_id: Mutex::new(HashMap::new()),
              dispatched_streams: Mutex::new(HashSet::new()),
              pending_tracks: Default::default(),
@@ -1066,7 +1117,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              lossy_dc,
              lossy_dc_buffered_amount_low_threshold: AtomicU64::new(
                  INITIAL_BUFFERED_AMOUNT_LOW_THRESHOLD,
-@@ -824,7 +828,10 @@
+@@ -824,7 +834,10 @@
              pc.add_transceiver_for_media(MediaType::Audio, recvonly_init.clone())?;
          }
          for _ in 0..video_count {
@@ -1078,7 +1129,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
          }
          Ok(())
      }
-@@ -868,6 +875,25 @@
+@@ -868,6 +881,25 @@
          self.inner.create_sender(track, options, encodings).await
      }
  
@@ -1104,7 +1155,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
      /// Close the PeerConnections and the SignalClient
      pub async fn close(&self, reason: DisconnectReason) {
          // Close the tasks
-@@ -1586,6 +1612,22 @@
+@@ -1586,6 +1618,22 @@
                      _ = self.emitter.send(SessionEvent::LocalDataTrackInput(event.into()));
                      return Ok(());
                  }
@@ -1127,7 +1178,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
                  let mut pending_requests = self.pending_requests.lock();
                  if let Some(tx) = pending_requests.remove(&request_response.request_id) {
                      let _ = tx.send(request_response);
-@@ -2009,16 +2051,24 @@
+@@ -2009,16 +2057,24 @@
          self.signal_client.send(proto::signal_request::Message::AddTrack(req)).await;
  
          // Wait the result from the server (TrackInfo)
@@ -1155,7 +1206,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
      }
  
      fn remove_track(&self, sender: RtpSender) -> EngineResult<()> {
-@@ -2044,9 +2094,23 @@
+@@ -2044,9 +2100,23 @@
          options: TrackPublishOptions,
          encodings: Vec<RtpEncodingParameters>,
      ) -> EngineResult<RtpTransceiver> {
@@ -1180,7 +1231,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              let ultimate_bps: Option<u64> = {
                  let sum: u64 = encodings.iter().filter_map(|e| e.max_bitrate).sum();
                  (sum > 0).then_some(sum)
-@@ -2061,10 +2125,9 @@
+@@ -2061,10 +2131,9 @@
              send_encodings: encodings,
          };
  
@@ -1193,7 +1244,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              transceiver.sender().set_video_encoder_backend(options.video_encoder);
  
              // LocalParticipant already settled on a codec this sender can
-@@ -2108,6 +2171,30 @@
+@@ -2108,6 +2177,30 @@
                      "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
                  );
                  matched = producible_codecs;
@@ -1224,7 +1275,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              }
  
              transceiver.set_codec_preferences(matched)?;
-@@ -3037,3 +3124,36 @@
+@@ -3037,3 +3130,51 @@
          assert_eq!(parse_sdp_max_message_size("a=max-message-size:\r\n"), None);
      }
  }
@@ -1259,5 +1310,20 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 +            .filter(|codec| !excluded.contains(&codec.mime_type.to_lowercase()))
 +            .collect();
 +        transceiver.set_codec_preferences(codecs)
++    }
++}
++
++/// Semaphore patch: caps the publisher connection's bandwidth estimator at `max` bps
++/// (`RoomOptions::publisher_max_bitrate_bps`). It also lets libwebrtc's probes go above their
++/// 5 Mbps default, up to twice what the published encodings may send. A failure is logged, not
++/// fatal: the call works as upstream without it.
++fn apply_publisher_max_bitrate(pc: &PeerConnection, max: u64) {
++    let settings = libwebrtc::peer_connection::BitrateSettings {
++        max_bitrate_bps: Some(max),
++        ..Default::default()
++    };
++    match pc.set_bitrate(settings) {
++        Ok(()) => log::info!("publisher max bitrate set to {max} bps"),
++        Err(err) => log::warn!("failed to set the publisher max bitrate to {max} bps: {err:?}"),
 +    }
 +}

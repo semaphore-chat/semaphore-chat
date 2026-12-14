@@ -31,11 +31,17 @@ pub struct ServerInfo {
     pub url: String,
     pub name: Option<String>,
     pub max_file_bytes: Option<u64>,
+    /// The longest message text the server takes, in code points (`maxMessageLength`); 0 from a
+    /// server older than the field (#1215), which has no limit: no counter, no local refusal.
+    pub max_message_length: u32,
     pub password_reset: bool,
     /// Who may register. Hide Register when `Closed`.
     pub registration: RegistrationMode,
     /// The server offers sign in with browser (`Core::start_browser_sign_in`).
     pub browser_sign_in: bool,
+    /// The server's sign-in page can hand the code back to the Android app
+    /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`); false from an older server.
+    pub app_browser_sign_in: bool,
     /// W7: the server offers GIF search (`gifSearchEnabled`).
     pub gif_search: bool,
     /// W6: the server has no users yet and must be set up in a browser first (`GET

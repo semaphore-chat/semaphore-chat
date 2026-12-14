@@ -760,7 +760,7 @@ pub fn package_name(url: &str, version: &str, extension: &str) -> String {
             url.path_segments()
                 .and_then(|mut segments| segments.next_back().map(str::to_owned))
         })
-        .filter(|name| safe_file_name(name).as_deref() == Some(name.as_str()))
+        .filter(|name| safe_file_name(name).as_deref() == Some(&name[..]))
         .filter(|name| name.ends_with(&format!(".{extension}")));
     from_url.unwrap_or_else(|| format!("semaphore-chat-native-{version}.{extension}"))
 }

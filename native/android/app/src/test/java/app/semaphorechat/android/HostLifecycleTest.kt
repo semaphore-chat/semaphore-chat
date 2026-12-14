@@ -131,4 +131,48 @@ class HostLifecycleTest {
         refreshAfterRefusal(foreground = true) { refreshes++ }
         assertEquals(1, refreshes)
     }
+
+    @Test
+    fun aNotificationActionInTheBackgroundResumesCoreAndSuspendsItAfter() {
+        state.foregrounded()
+        state.started()
+        assertEquals(Action.Suspend, state.backgrounded())
+        assertEquals(Action.Resume, state.notificationAction(true))
+        assertEquals("a second action rides on the first", Action.None, state.notificationAction(true))
+        assertEquals("one is still running", Action.None, state.notificationAction(false))
+        assertEquals(Action.Suspend, state.notificationAction(false))
+    }
+
+    @Test
+    fun anActionInAProcessItStartedSuspendsCoreWhenItEnds() {
+        // No window has ever started: the push woke nothing but the notification.
+        assertEquals(Action.None, state.notificationAction(true))
+        assertEquals("not suspended while the action runs", Action.None, state.started())
+        assertEquals(Action.Suspend, state.notificationAction(false))
+    }
+
+    @Test
+    fun anActionLeavesCoreAloneWhileTheAppIsOnScreenOrSomethingElseKeepsIt() {
+        state.foregrounded()
+        state.started()
+        state.notificationAction(true)
+        assertEquals("on screen", Action.None, state.notificationAction(false))
+
+        state.keepConnected(true)
+        state.backgrounded()
+        state.notificationAction(true)
+        assertEquals("the service keeps it", Action.None, state.notificationAction(false))
+        assertEquals(Action.Suspend, state.keepConnected(false))
+    }
+
+    @Test
+    fun theServiceStoppingDuringAnActionWaitsForTheAction() {
+        state.foregrounded()
+        state.started()
+        state.keepConnected(true)
+        state.backgrounded()
+        state.notificationAction(true)
+        assertEquals("the action still needs the socket", Action.None, state.keepConnected(false))
+        assertEquals(Action.Suspend, state.notificationAction(false))
+    }
 }

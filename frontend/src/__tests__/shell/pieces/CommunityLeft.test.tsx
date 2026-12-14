@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   callBar: null as unknown,
   aroundCount: 9 as number | null,
   notice: null as unknown,
+  activeCall: null as null | { communityId: string | null; leave: () => void },
 }));
 vi.mock('../../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({
@@ -43,7 +44,7 @@ vi.mock('../../../hooks/useVoiceConnection', () => ({
     actions: { joinVoiceChannel: mocks.joinVoiceChannel, leaveVoiceChannel: mocks.leaveVoiceChannel },
   }),
 }));
-vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => mocks.callBar }));
+vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => mocks.callBar, useActiveChannelCall: () => mocks.activeCall }));
 vi.mock('../../../data/voiceNotice', () => ({ useVoiceNotice: () => mocks.notice }));
 vi.mock('../../../features/roles/useUserPermissions', () => ({
   useCanPerformAction: (_type: string, _id: string | undefined, action: string) => mocks.permissions.has(action),
@@ -204,6 +205,7 @@ beforeEach(() => {
   mocks.callBar = null;
   mocks.aroundCount = 9;
   mocks.notice = null;
+  mocks.activeCall = null;
   mocks.joinVoiceChannel.mockResolvedValue(undefined);
   act(() => setPendingVoiceJoin(null));
   location = '';
@@ -222,13 +224,15 @@ const weight = (element: HTMLElement) => Number(getComputedStyle(element).fontWe
 const line = (name: string) => screen.getAllByText((_, el) => !!el && el.childNodes[0]?.nodeValue === name)[0];
 
 describe('CommunityLeft (connected)', () => {
-  it('a plain member: the header is a heading, not a button, and there is no menu', async () => {
+  it('a plain member: the header is a heading, not a button; the menu offers only Leave community', async () => {
     serve();
-    renderLeft();
+    const { user } = renderLeft();
     const heading = await screen.findByRole('heading', { name: 'Couch Co-op', level: 2 });
     expect(heading.closest('button, a')).toBeNull();
-    expect(screen.queryByRole('button', { name: /community menu/i })).toBeNull();
     expect(screen.getByText('9 online')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
+    const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Leave community']);
   });
 
   it('only the channels the server returned: a private channel the user is not in never shows', async () => {
@@ -253,7 +257,7 @@ describe('CommunityLeft (connected)', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
     await user.click(button);
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Community settings']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Community settings', 'Leave community']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Community settings' }));
     await waitFor(() => expect(location).toBe('/community/c-1/settings'));
   });
@@ -265,9 +269,89 @@ describe('CommunityLeft (connected)', () => {
     expect(await screen.findByRole('button', { name: 'Couch Co-op, community menu' })).toBeInTheDocument();
     first.unmount();
     mocks.permissions = new Set(['READ_MEMBER', 'READ_SOUNDBOARD_SOUND', 'READ_ALIAS_GROUP']);
-    renderLeft();
-    await screen.findByText('9 online');
-    expect(screen.queryByRole('button', { name: /community menu/i })).toBeNull();
+    const { user } = renderLeft();
+    await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
+    const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Community settings' })).toBeNull();
+  });
+
+  describe('Leave community', () => {
+    const OWNER = "The owner can't leave the community. Transfer ownership first, or delete the community.";
+    const openLeave = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Leave community' }));
+      return screen.findByRole('dialog', { name: 'Leave Couch Co-op?' });
+    };
+
+    it('asks first, naming the community and what is lost; Cancel leaves nothing', async () => {
+      serve();
+      const left = vi.fn();
+      server.use(http.delete(`${BASE}/api/membership/leave/c-1`, () => { left(); return new HttpResponse(null, { status: 204 }); }));
+      const { user } = renderLeft();
+      const dialog = await openLeave(user);
+      expect(dialog).toHaveTextContent("You'll lose access to its channels and messages. To come back, you'll need a new invite.");
+      expect(dialog).not.toHaveTextContent('voice call');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(left).not.toHaveBeenCalled();
+    });
+
+    it('in a call there: says the call ends too, and ends it once the server agrees; then home', async () => {
+      serve();
+      const leave = vi.fn();
+      mocks.activeCall = { communityId: 'c-1', leave };
+      let answer!: () => void;
+      server.use(
+        http.delete(`${BASE}/api/membership/leave/c-1`, () => new Promise<Response>((resolve) => {
+          answer = () => resolve(new HttpResponse(null, { status: 204 }));
+        })),
+      );
+      const { user } = renderLeft();
+      const dialog = await openLeave(user);
+      expect(dialog).toHaveTextContent("You'll also leave the voice call.");
+      await user.click(within(dialog).getByRole('button', { name: 'Leave community' }));
+      // Nothing goes before the server agrees: the community and the call stay.
+      await waitFor(() => expect(answer).toBeDefined());
+      expect(leave).not.toHaveBeenCalled();
+      expect(location).toBe('/community/c-1');
+      // (The dialog is modal: the island behind it is hidden from the accessibility tree.)
+      expect(screen.getByRole('heading', { name: 'Couch Co-op', level: 2, hidden: true })).toBeInTheDocument();
+      // The community was remembered for Home when it loaded; leaving forgets it.
+      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
+      answer();
+      await waitFor(() => expect(location).toBe('/'));
+      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBeNull();
+      expect(leave).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText('Left Couch Co-op')).toBeInTheDocument();
+    });
+
+    it('a call in another community stays, and is not mentioned', async () => {
+      serve();
+      const leave = vi.fn();
+      mocks.activeCall = { communityId: 'c-2', leave };
+      server.use(http.delete(`${BASE}/api/membership/leave/c-1`, () => new HttpResponse(null, { status: 204 })));
+      const { user } = renderLeft();
+      const dialog = await openLeave(user);
+      expect(dialog).not.toHaveTextContent('voice call');
+      await user.click(within(dialog).getByRole('button', { name: 'Leave community' }));
+      await waitFor(() => expect(location).toBe('/'));
+      expect(leave).not.toHaveBeenCalled();
+    });
+
+    it("the owner is refused: the server's words in the dialog, and the community stays", async () => {
+      serve();
+      server.use(
+        http.delete(`${BASE}/api/membership/leave/c-1`, () =>
+          HttpResponse.json({ statusCode: 403, message: OWNER, errorCode: 'FORBIDDEN' }, { status: 403 }),
+        ),
+      );
+      const { user } = renderLeft();
+      const dialog = await openLeave(user);
+      await user.click(within(dialog).getByRole('button', { name: 'Leave community' }));
+      expect(await within(dialog).findByText(OWNER)).toBeInTheDocument();
+      expect(location).toBe('/community/c-1');
+      expect(localStorage.getItem(LAST_COMMUNITY_KEY)).toBe('c-1');
+    });
   });
 
   it('channel rows: links to the channel routes, the selected one current, mentions counted, private marked', async () => {

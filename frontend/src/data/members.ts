@@ -19,6 +19,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   channelMembershipControllerFindAllForChannelOptions,
+  membershipControllerFindOneOptions,
   presenceControllerGetBulkPresenceOptions,
   presenceControllerGetCommunityPresenceOptions,
   voicePresenceControllerGetChannelPresenceOptions,
@@ -53,6 +54,61 @@ export function computeDisplayRole(roles?: RoleDto[]): MemberDisplayRole | undef
   if (nonMemberRoles.length === 0) return undefined;
   const bestRole = nonMemberRoles.reduce((best, role) => (role.position < best.position ? role : best));
   return { id: bestRole.id, name: bestRole.name, position: bestRole.position };
+}
+
+/**
+ * The profile's "Roles": every role but the default Member one, highest (lowest position) first, as Discord's profile
+ * lists them. Equal positions keep the server's order.
+ */
+export function profileRoles(roles?: readonly RoleDto[]): string[] {
+  if (!roles) return [];
+  return roles
+    .filter((r) => !(r.isDefault && r.name === 'Member'))
+    .map((r, index) => ({ r, index }))
+    .sort((a, b) => a.r.position - b.r.position || a.index - b.index)
+    .map(({ r }) => r.name);
+}
+
+/** "Mar 14, 2025": the profile's "Member since". Empty for a date it can't read. */
+export function memberSince(iso: string, locale?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  return at.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export interface ProfileMembership {
+  roles: string[];
+  /** "Mar 14, 2025", or empty. */
+  memberSince: string;
+}
+
+export interface ProfileMembershipLoad {
+  /** Still asking: the profile holds its skeleton until this is answered, so nothing moves when it lands. */
+  pending: boolean;
+  /**
+   * Undefined outside a community (`communityId` null) and when they aren't a member or it can't be read, including
+   * after a kick or ban turns a loaded entry into a 404 (the last answer is not kept).
+   */
+  membership?: ProfileMembership;
+}
+
+/** What a community knows of a person, for their profile: their roles and when they joined. */
+export function useProfileMembership(communityId: string | null, userId: string, enabled = true): ProfileMembershipLoad {
+  const asks = enabled && communityId !== null && communityId !== '' && userId !== '';
+  const query = useQuery({
+    ...membershipControllerFindOneOptions({ path: { communityId: communityId ?? '', userId } }),
+    enabled: asks,
+    retry: false,
+  });
+  const data = query.isError ? undefined : query.data;
+  const pending = asks && query.isPending;
+  return useMemo(
+    () =>
+      data === undefined
+        ? { pending }
+        : { pending, membership: { roles: profileRoles(data.roles), memberSince: memberSince(data.joinedAt) } },
+    [data, pending],
+  );
 }
 
 /**

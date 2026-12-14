@@ -27,8 +27,8 @@ use crate::client::{Core, Effect, State};
 use crate::model::{
     Conversation, ErrorView, IncomingCallView, JoinFailure, LoadState, LocalShare,
     MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
-    REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState, SoundCue, UserView, ViewKey, VoiceDiagnosticEvent,
-    VoiceJoinOptions, VoiceRoom, VoiceStatus,
+    REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState, ShareVp8Reason, SoundCue, UserView, ViewKey,
+    VoiceDiagnosticEvent, VoiceJoinOptions, VoiceRoom, VoiceStatus,
 };
 use crate::platform::{CoreError, CoreEvent, KeepAwake};
 use crate::resync::unavailable;
@@ -123,6 +123,8 @@ pub struct W4State {
     pub(crate) replay_audio_waived: Option<String>,
     /// The share's video track whose start the server refused (400), and when it's asked again.
     pub(crate) replay_retry: Option<(String, u64)>,
+    /// When `session-info` is read again while the buffer still reports no seconds.
+    pub(crate) replay_session_poll_at: Option<u64>,
     /// How many times this share's start has been asked again (`REPLAY_RETRY_DELAYS_MS`).
     pub(crate) replay_retries: usize,
     pub(crate) clips_busy: Vec<String>,
@@ -385,6 +387,9 @@ impl State {
                 parent_message_id: None,
                 // The ring is its sound.
                 sound: None,
+                sender: None,
+                conversation_title: None,
+                is_group: false,
             },
         });
         self.w4.incoming = Some(IncomingCallView {
@@ -670,6 +675,24 @@ impl State {
             }
             return;
         };
+        // The share asked for H.264 but its encoder failed and the sender is sending VP8: the
+        // server has nothing replay can copy, so no buffer is started and the capture dialog
+        // says why. This also catches the fallback found while the share runs, after a buffer
+        // did start: that one is stopped.
+        if self.voice.local.screen_vp8_reason == Some(ShareVp8Reason::EncoderFailed) {
+            let format = media_local.and_then(|local| local.screen_video);
+            self.w4.replay_done_for = Some(tracks.video_sid.clone());
+            self.w4_audio_wait(None);
+            if self.w4.replay_live {
+                self.w4.replay_live = false;
+                self.w4_replay_op(ReplayOp::Stop);
+            }
+            if self.voice.replay != (ReplayState::Unsupported { format }) {
+                self.voice.replay = ReplayState::Unsupported { format };
+                self.view_changed(ViewKey::Voice);
+            }
+            return;
+        }
         if self.w4.replay_done_for.as_deref() == Some(tracks.video_sid.as_str()) {
             self.w4_audio_wait(None);
             return;

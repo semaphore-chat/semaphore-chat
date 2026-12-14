@@ -2,8 +2,10 @@
 
 package app.semaphorechat.android.kit
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +16,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -44,8 +51,12 @@ enum class ListRowSize { Md, Lg }
  * [leading] avatar or icon and a [trailing] badge, pill or icon button. [selected] paints it
  * in the accent; [unread] and [strong] embolden the primary text; [muted] dims it. With
  * [onClick] it is one button; [chevron] shows that it goes somewhere. [busy] shows a spinner
- * at the end.
+ * at the end. [onLongClick] is the touch path to a row's actions (Android's long press, the web's
+ * right-click), named [longClickLabel] for TalkBack's actions menu; give the screen a visible way
+ * to the same actions too. [capTrailing] keeps a long [trailing] tag (a Pill) to two fifths of the width beside
+ * [leading], cut with an ellipsis, so the primary text keeps most of the row.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListRow(
     primary: String,
@@ -64,6 +75,9 @@ fun ListRow(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource? = null,
+    capTrailing: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -89,7 +103,18 @@ fun ListRow(
         else -> palette.textSecondary
     }
     val secondaryColour = if (selected) palette.onAccent else if (muted) palette.textDim else palette.textDim
-    val clickable = if (onClick != null) {
+    val clickable = if (onLongClick != null && onClick != null) {
+        // combinedClickable names the long press for TalkBack (its actions menu) by [longClickLabel].
+        Modifier.combinedClickable(
+                interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onLongClickLabel = longClickLabel,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+    } else if (onClick != null) {
         Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
     } else {
         Modifier
@@ -101,7 +126,7 @@ fun ListRow(
                 if (selected) this.selected = true
                 // Spoken state, as the web's name carries ", unread" and the trailing label.
                 val spoken = listOfNotNull(
-                    if (busy) "Busy" else null,
+                    if (busy) KitText.BUSY else null,
                     if (unread && !selected) "unread" else null,
                     trailingLabel,
                 )
@@ -153,10 +178,37 @@ fun ListRow(
                 BasicText(text = trailingLabel, style = kitTextStyle(TextVariant.Meta).copy(color = secondaryColour))
             }
             if (busy) Spinner(size = SpinnerSize.Sm, colour = ink)
-            trailing?.invoke()
+            // With [capTrailing] the slot takes at most two fifths of the width beside the leading
+            // slot (so never more than half the row, design/guide/components.md, ListRow): a long
+            // tag (a role written out in full) cuts with an ellipsis and the name keeps most of it.
+            if (trailing != null) {
+                if (capTrailing) {
+                    Row(
+                        Modifier.layout { measurable, constraints -> trailingWidth(measurable, constraints) },
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { trailing() }
+                } else {
+                    trailing()
+                }
+            }
             if (chevron) {
                 Icon(Icons.ChevronRight, contentDescription = null, tint = ink, modifier = Modifier.size(Tokens.Icon.Sm))
             }
         }
     }
 }
+
+/** Measures a row's trailing slot within its share of the width the row has left for it. */
+private fun MeasureScope.trailingWidth(measurable: Measurable, constraints: Constraints): MeasureResult {
+    val capped = if (constraints.hasBoundedWidth) {
+        constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth * TRAILING_FIFTHS / 5)
+    } else {
+        constraints
+    }
+    val placeable = measurable.measure(capped)
+    return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+}
+
+/** The trailing slot's share of the width beside the leading slot, in fifths. */
+private const val TRAILING_FIFTHS = 2

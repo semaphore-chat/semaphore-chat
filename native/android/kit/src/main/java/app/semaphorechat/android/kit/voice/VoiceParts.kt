@@ -26,7 +26,66 @@ data class VoiceParticipant(
     val screenTrack: String? = null,
     /** Their screen's frames, once subscribed. Always null for yourself: your share is not drawn. */
     val screenVideo: VideoSurface? = null,
+    /** Their avatar file id: the tile draws it in place of the initials once it has loaded. */
+    val picture: String? = null,
+    /** How loud they play here, 0 to 200 percent; 0 is "Mute for me". */
+    val volumePercent: Int = 100,
+    /** How loud their screen share's audio plays here, 0 to 200 percent. */
+    val streamVolumePercent: Int = 100,
+    /** Their screen share carries audio: the options offer a volume for it. */
+    val shareAudio: Boolean = false,
+    /** Their connection to the call: a tile shows it only when it is poor or lost. */
+    val quality: CallQuality = CallQuality.Unknown,
+    /**
+     * We watch their camera (Watch): only then is it downloaded and drawn. Streams are opt-in, as
+     * on Discord: a camera you have not watched shows the avatar and a Watch button.
+     */
+    val cameraWatched: Boolean = false,
+    /** We watch their screen share (and so hear its audio). An unwatched share shows Watch stream. */
+    val screenWatched: Boolean = false,
 )
+
+/** Which of someone's streams a Watch is for (core's `WatchKind`). */
+enum class StreamKind { Camera, Screen }
+
+/** Someone else's camera is on and we don't watch it: their tile offers Watch. */
+fun VoiceParticipant.offersCameraWatch(): Boolean = !self && cameraTrack != null && !cameraWatched
+
+/** Someone else's share is up and we don't watch it: its tile offers Watch stream. */
+fun VoiceParticipant.offersScreenWatch(): Boolean = !self && screenTrack != null && !screenWatched
+
+/** The words of Watch and Stop watching, shared with the tests. */
+object WatchText {
+    const val WATCH = "Watch"
+    const val WATCH_STREAM = "Watch stream"
+    const val WATCH_CAMERA = "Watch camera"
+    const val STOP_WATCHING_CAMERA = "Stop watching camera"
+    const val STOP_WATCHING_STREAM = "Stop watching stream"
+
+    /** TalkBack's name for a camera tile's Watch. */
+    fun watchCamera(name: String): String = "Watch $name's camera"
+
+    /** TalkBack's name for a share tile's Watch. */
+    fun watchScreen(name: String): String = "Watch $name's screen"
+}
+
+/** TalkBack's name for opening someone's options from their tile (a tap, or a long press). */
+const val TILE_OPTIONS_ACTION = "Show options"
+
+/** The push-to-talk button's name: it opens the mic only while it is held down. */
+const val PUSH_TO_TALK_BUTTON = "Hold to talk"
+
+/** The push-to-talk button's name while the user muted themselves: a tap turns the mic back on. */
+const val UNMUTE_BUTTON = "Unmute"
+
+/** The push-to-talk button's name while the device has not given the app the mic permission. */
+const val MIC_PERMISSION_BUTTON = "Allow the microphone to speak"
+
+/** The push-to-talk button's name under a moderator's mute, which the user cannot lift. */
+const val MUTED_BY_MODERATOR = "Muted by a moderator"
+
+/** The flip button's name, shown while your camera is on. */
+const val SWITCH_CAMERA = "Switch camera"
 
 /** The name a share tile shows: "Sharing your screen" for yours, or "Sam's screen". */
 fun VoiceParticipant.screenName(): String = if (self) "Sharing your screen" else "$name's screen"
@@ -71,7 +130,9 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
             }
         ).joinToString(", ")
 
-fun VoiceParticipant.description(): String = voiceDescription(shownName(), speaking, badges())
+fun VoiceParticipant.description(): String =
+    voiceDescription(shownName(), speaking, badges()) +
+        (if (quality.isTrouble()) ", " + quality.label().lowercase() else "")
 
 /**
  * How the participant grid lays out a room of this size at phone width: the columns, the avatar

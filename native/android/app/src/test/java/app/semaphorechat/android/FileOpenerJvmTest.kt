@@ -13,6 +13,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.chat.ImageLoad
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -199,6 +200,27 @@ class FileOpenerJvmTest {
         job.join()
         assertNull(result)
         assertCacheHasNoFiles()
+    }
+
+    @Test
+    fun avatarsAskForTheWholeFileThroughTheirOwnLoader() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val asked = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Boolean>>()
+            val loader = AttachmentLoader(
+                { id, thumbnail -> asked += id to thumbnail; throw IllegalStateException("offline") },
+                scope,
+                maxSide = 96,
+                budgetBytes = 1024,
+            )
+            val flow = AvatarLoaders(loader, loader).avatar("f-ava", AvatarSize.Md)
+            assertTrue(withTimeout(5_000) { flow.first { it !is ImageLoad.Loading } } is ImageLoad.Failed)
+            // The server keeps no small copy of an avatar: desktop asks for the file too.
+            assertEquals(listOf("f-ava" to false), asked.toList())
+            loader.clear()
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

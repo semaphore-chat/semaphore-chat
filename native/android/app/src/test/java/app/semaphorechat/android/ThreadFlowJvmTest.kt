@@ -453,7 +453,16 @@ class ThreadFlowJvmTest {
             val community = (store.communities.value as Load.Ready).value.first { it.id.isNotEmpty() }
             val channels = store.watch(community.id)
             until("the community's channels") { channels.value is Load.Ready }
-            val general = (channels.value as Load.Ready).value.text.first { it.name == "general" }
+            // #1224: this once found a ready list with no "general" (every showcase community has
+            // one). No wait here: the message says what the list held, for the next failure.
+            val listed = (channels.value as Load.Ready).value
+            val general = listed.text.firstOrNull { it.name == "general" } ?: error(
+                "#1224: no text channel \"general\" in the ready list of ${community.id} (${community.name}); " +
+                    "text=${listed.text.map { it.name }} voice=${listed.voice.map { it.name }} " +
+                    "communities=${(store.communities.value as? Load.Ready)?.value?.map { "${it.id}:${it.name}" }} " +
+                    "top=${model.navigator.top} core rows=${core.channels(community.id).map { "${it.name}:${it.kind}" }} " +
+                    "core state=${core.loadState(uniffi.semaphore.ViewKey.Channels(community.id))}",
+            )
             val me = (core.session() as SessionState.SignedIn).me.id
             control("advance_clock", """{"ms":1}""")
             control("post_as", """{"channelId":"${general.id}","authorId":"$authorId","text":"a mention with nothing to show","broadcast":true,"mentionUserId":"$me"}""")

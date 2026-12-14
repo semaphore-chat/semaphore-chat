@@ -2,7 +2,11 @@
 
 package app.semaphorechat.android.kit.voice
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,20 +25,34 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
+import app.semaphorechat.android.kit.IconButton
+import app.semaphorechat.android.kit.IconButtonVariant
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.focusRing
 import app.semaphorechat.android.kit.standOutFill
 
 /**
@@ -48,6 +66,8 @@ fun ParticipantTile(
     person: VoiceParticipant,
     bucket: GridBucket,
     modifier: Modifier = Modifier,
+    /** Under the name: the Watch button of a camera not watched yet. */
+    action: (@Composable () -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
@@ -71,6 +91,7 @@ fun ParticipantTile(
             deafened = person.deafened,
             serverMuted = person.serverMuted,
             ring = false,
+            picture = person.picture,
             // The badges hang past the avatar's corner; keep them inside the tile.
             modifier = Modifier.padding(end = Tokens.Space.Xs, bottom = Tokens.Space.Xs),
         )
@@ -81,6 +102,9 @@ fun ParticipantTile(
             truncate = true,
             modifier = Modifier.padding(top = Tokens.Space.Xs),
         )
+        if (action != null) {
+            Box(Modifier.padding(top = Tokens.Space.Xs)) { action() }
+        }
     }
 }
 
@@ -108,10 +132,14 @@ fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap {
  * height between them, within the bucket's limits; the last row is centred; a room too big for
  * the height scrolls rather than cutting tiles off.
  *
- * A person with a camera draws as a [VideoTile], and someone sharing their screen has a
- * [ScreenShareTile] after theirs; the tiles on screen are reported through [onVideoTiles]
- * (physical pixels), so core subscribes those tracks and pauses the rest. Your own share is never
- * subscribed. A press of someone's share calls [onOpenShare] with their id.
+ * Streams are opt-in (Discord's Watch): someone else's camera draws as their avatar with a Watch
+ * button until watched, then as a [VideoTile]; someone sharing their screen has a [ScreenShareTile]
+ * after theirs that says Watch stream until watched. [onWatch] is a Watch press (their id and the
+ * stream). The watched tiles on screen are reported through [onVideoTiles] (physical pixels), so
+ * core receives those and pauses the other watched ones. Your own share is never subscribed. A
+ * press of someone's share calls [onOpenShare] with their id (the screen watches it first if it
+ * isn't). A press of a person's tile, or a long press of any tile, calls [onOpenPerson] with their
+ * id (their options sheet, as Discord's mobile call has it).
  */
 @Composable
 fun ParticipantGrid(
@@ -119,6 +147,8 @@ fun ParticipantGrid(
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
     onOpenShare: ((String) -> Unit)? = null,
+    onOpenPerson: ((String) -> Unit)? = null,
+    onWatch: ((String, StreamKind) -> Unit)? = null,
 ) {
     val tiles = callTiles(people)
     val bucket = gridBucket(tiles.size)
@@ -161,7 +191,7 @@ fun ParticipantGrid(
                 ) {
                     row.forEach { tile ->
                         key(tile.key) {
-                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare)
+                            CallTileView(tile, bucket, Modifier.width(tileWidth).height(tileHeight), onOpenShare, onOpenPerson, onWatch)
                         }
                     }
                 }
@@ -170,11 +200,18 @@ fun ParticipantGrid(
     }
 }
 
-/** The demand a tile on screen makes: a camera's, someone else's share's; none for an avatar or our own share. */
+/**
+ * The demand a tile on screen makes: a watched camera's (or our own), a watched share's of someone
+ * else; none for an avatar, a stream not watched, or our own share. Core receives whatever a tile
+ * demands, so an unwatched stream must never be demanded: nothing downloads before Watch.
+ */
 fun tileDemand(tile: CallTile, widthPx: Int, heightPx: Int, focused: Boolean = false): VideoTileRequest? = when (tile) {
-    is CallTile.Person -> tile.person.cameraTrack?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
-    is CallTile.Screen ->
-        tile.person.screenTrack?.takeIf { !tile.person.self }?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
+    is CallTile.Person -> tile.person.cameraTrack
+        ?.takeIf { tile.person.self || tile.person.cameraWatched }
+        ?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
+    is CallTile.Screen -> tile.person.screenTrack
+        ?.takeIf { !tile.person.self && tile.person.screenWatched }
+        ?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
 }
 
 @Composable
@@ -183,21 +220,102 @@ private fun CallTileView(
     bucket: GridBucket,
     modifier: Modifier,
     onOpenShare: ((String) -> Unit)?,
+    onOpenPerson: ((String) -> Unit)?,
+    onWatch: ((String, StreamKind) -> Unit)? = null,
 ) {
     val person = tile.person
     when (tile) {
-        is CallTile.Person ->
-            if (person.video != null) {
-                VideoTile(person, bucket, person.video, modifier, mirror = person.self)
-            } else {
-                ParticipantTile(person, bucket, modifier)
+        is CallTile.Person -> {
+            val watch = onWatch?.takeIf { person.offersCameraWatch() }?.let { watch -> { watch(person.id, StreamKind.Camera) } }
+            PersonPress(person, modifier, onOpenPerson, watch) { inner ->
+                Box(inner) {
+                    // The store hands in frames only for a camera we watch (or our own): before
+                    // Watch, the avatar.
+                    if (person.video != null) {
+                        VideoTile(person, bucket, person.video, Modifier.fillMaxSize(), mirror = person.self)
+                    } else {
+                        // Watch, under the name: words where they fit, the eye alone in a crowd.
+                        val action: (@Composable () -> Unit)? = watch?.let { press ->
+                            {
+                                if (bucket == GridBucket.Crowd) {
+                                    IconButton(
+                                        icon = Icons.Eye,
+                                        label = WatchText.watchCamera(person.name),
+                                        onClick = press,
+                                        variant = IconButtonVariant.Primary,
+                                        size = ButtonSize.Sm,
+                                    )
+                                } else {
+                                    Button(
+                                        WatchText.WATCH,
+                                        onClick = press,
+                                        variant = ButtonVariant.Primary,
+                                        size = ButtonSize.Sm,
+                                        startIcon = Icons.Eye,
+                                    )
+                                }
+                            }
+                        }
+                        ParticipantTile(person, bucket, Modifier.fillMaxSize(), action)
+                    }
+                    // A poor or lost connection, at the tile's top-start corner (desktop's place).
+                    TileQuality(person.quality, Modifier.align(Alignment.TopStart).padding(Tokens.Space.Sm))
+                }
             }
-        is CallTile.Screen -> ScreenShareTile(
-            person,
-            modifier,
-            compact = bucket == GridBucket.Crowd,
-            onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
-        )
+        }
+        is CallTile.Screen -> {
+            val watching = person.screenWatched
+            ScreenShareTile(
+                person,
+                modifier,
+                compact = bucket == GridBucket.Crowd,
+                // Watch stream and opening it large are one press (the screen watches it first).
+                clickLabel = if (watching) shareTileAction(focused = false) else WatchText.watchScreen(person.name),
+                onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
+                onLongClick = onOpenPerson?.let { open -> { open(person.id) } },
+            )
+        }
+    }
+}
+
+/**
+ * A person's tile that opens their options on a tap or a long press ([onOpen] with their id), one
+ * button for TalkBack that still says the whole tile. Without [onOpen] it is the tile alone.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PersonPress(
+    person: VoiceParticipant,
+    modifier: Modifier,
+    onOpen: ((String) -> Unit)?,
+    onWatch: (() -> Unit)? = null,
+    tile: @Composable (Modifier) -> Unit,
+) {
+    if (onOpen == null) {
+        tile(modifier)
+        return
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Tokens.Radius.Card)
+    val open = { onOpen(person.id) }
+    Box(
+        // No clip of its own: the tile inside rounds itself, and a second clip would change its
+        // corners' edge pixels.
+        modifier
+            .focusRing(interaction, shape)
+            .combinedClickable(interaction, indication = null, role = Role.Button, onLongClick = open, onClick = open)
+            .clearAndSetSemantics {
+                contentDescription = person.description()
+                role = Role.Button
+                onClick(label = TILE_OPTIONS_ACTION) { open(); true }
+                onLongClick(label = TILE_OPTIONS_ACTION) { open(); true }
+                // The tile is one node for TalkBack, so its Watch button is an action on it.
+                if (onWatch != null) {
+                    customActions = listOf(CustomAccessibilityAction(WatchText.watchCamera(person.name)) { onWatch(); true })
+                }
+            },
+    ) {
+        tile(Modifier.fillMaxSize())
     }
 }
 
@@ -205,7 +323,11 @@ private fun CallTileView(
  * Someone's screen share, large (the web's focused layout): the share fills the space above, and
  * everyone in the call sits in a strip under it that scrolls sideways. The share's demand is
  * [VideoTileRequest.focused], at its real size; the strip's cameras are demanded too. A press of
- * the share, or [onBack], goes back to the grid.
+ * the share, or [onBack], goes back to the grid, and the share's corner has that button: the grid
+ * icon, beside [onFullscreen]'s fullscreen button and [onStopWatching]'s Stop watching when there
+ * are. The strip draws only the cameras we watch; the others are avatars (their options sheet
+ * offers Watch camera). A long press of the share, or
+ * a press of someone in the strip, calls [onOpenPerson] with their id.
  */
 @Composable
 fun FocusedShare(
@@ -214,6 +336,9 @@ fun FocusedShare(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
+    onOpenPerson: ((String) -> Unit)? = null,
+    onFullscreen: (() -> Unit)? = null,
+    onStopWatching: (() -> Unit)? = null,
 ) {
     val gap = Tokens.Space.Sm
     val stripTile = 88.dp
@@ -231,7 +356,10 @@ fun FocusedShare(
                 sharer,
                 Modifier.fillMaxWidth().height(shareHeight),
                 focused = true,
+                // Real buttons take the corner the tile's own icon would use.
+                showActionIcon = false,
                 onClick = onBack,
+                onLongClick = onOpenPerson?.let { open -> { open(sharer.id) } },
             )
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -239,10 +367,43 @@ fun FocusedShare(
             ) {
                 people.forEach { person ->
                     key(person.id) {
-                        CallTileView(CallTile.Person(person), GridBucket.Crowd, Modifier.size(stripTile), null)
+                        CallTileView(CallTile.Person(person), GridBucket.Crowd, Modifier.size(stripTile), null, onOpenPerson)
                     }
                 }
             }
         }
+        Row(
+            modifier = Modifier.align(Alignment.TopEnd).padding(Tokens.Space.Xs),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            onStopWatching?.let { stop ->
+                IconButton(
+                    icon = Icons.EyeOff,
+                    label = WatchText.STOP_WATCHING_STREAM,
+                    onClick = stop,
+                    variant = IconButtonVariant.Soft,
+                )
+            }
+            onFullscreen?.let { fullscreen ->
+                IconButton(
+                    icon = Icons.Maximize,
+                    label = FocusedShareText.FULLSCREEN,
+                    onClick = fullscreen,
+                    variant = IconButtonVariant.Soft,
+                )
+            }
+            IconButton(
+                icon = Icons.LayoutGrid,
+                label = shareTileAction(focused = true),
+                onClick = onBack,
+                variant = IconButtonVariant.Soft,
+            )
+        }
     }
+}
+
+/** The focused share's own words. */
+object FocusedShareText {
+    const val FULLSCREEN = "Fullscreen"
 }

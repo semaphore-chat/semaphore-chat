@@ -227,11 +227,12 @@ next to the packages it built, which `scripts/test-packages.sh` checks:
   version newer. **A stable build ignores pre-release versions** in the feed; a pre-release build
   (`2.0.0-beta.1`) accepts them.
 - `notes_url` is optional; the update card links it when it is there.
-- `kind` is `appimage`, `deb`, `rpm`, `windows-zip` or `windows-nsis` (the installer, which an
-  installer-installed copy downloads and runs; the portable zip is only announced). A kind this
-  build doesn't know, or another
-  `arch` (`x86_64`, `aarch64`), is ignored, so a future macOS artifact doesn't stop today's
-  client. Two artifacts for the same kind and architecture are refused.
+- `kind` is `appimage`, `deb`, `rpm`, `windows-zip`, `windows-nsis` (the installer, which an
+  installer-installed copy downloads and runs; the portable zip is only announced) or `apk` (the
+  Android release APK, `arch: arm64`). A kind this build doesn't know, or another
+  `arch` (`x86_64`, `aarch64`, `arm64`), is ignored, so a future macOS artifact or the Android
+  APK doesn't stop today's desktop client. Two artifacts for the same kind and architecture are
+  refused. The Android client reads the same manifest and picks `kind: apk` for its ABI.
 - Every artifact must have `url`, `sha256` (64 hex digits) and `size` (1 byte to 512 MiB).
 - `url` and `notes_url` must be `https`; plain `http` is accepted only for a loopback address,
   which is how the end-to-end rig serves a feed. A URL with a user name or password is refused.
@@ -986,15 +987,42 @@ refuses to install one over the other: uninstall a debug build before installing
 and the other way round. One package name keeps push registration, deep links and the
 instrumented tests on one identity.
 
-**Obtainium.** Add the app from the repository URL
-(`https://github.com/semaphore-chat/semaphore-chat`) with the GitHub source, set **Filter release titles by
-regular expression** to `^Semaphore Chat` (releases are titled `Semaphore Chat X.Y.Z`; the older
-Electron releases, titled `vX.Y.Z`, carry no APK), and the APK filter to `android-arm64\.apk$`. A setup
-made for the 0.1.x previews with the title filter `^Semaphore Chat native` never sees 0.12.0 or
-later: change the filter to `^Semaphore Chat`. **Include prereleases** is no longer needed: the
-native-only pre-releases are retired and every APK is on a full release. Obtainium reads the versioned GitHub release; the APK
-is deliberately not in `latest.json`, which only the desktop updater reads and whose kinds
-`check-manifest.py` and the updater limit to the desktop packages.
+**Updates.** The APK updates itself from the same signed feed as the desktop clients. On launch,
+and then at most every six hours while the app is running, it reads `latest.json` and
+`latest.json.sig` from `native-preview-feed`, verifies the Ed25519 signature before parsing (the
+same trusted keys and policy as the desktop updater), picks the `apk` artifact for `arm64`, and
+compares versions. A newer release shows a non-blocking "Update available (X.Y.Z)" row; pressing
+Update downloads the APK to the app's cache, checks its exact size and SHA-256 against the signed
+manifest, and installs it through Android's `PackageInstaller`. The file is deleted once the
+install session has it. On API 31 and later the session asks for no user action, so after the
+one-time grant below, later updates install without a tap; older releases show Android's
+confirmation.
+
+**The one-time permission.** Android installs an APK only if the app may "install unknown apps".
+The first Update explains this and opens this app's page in Settings
+(`ACTION_MANAGE_UNKNOWN_APP_SOURCES`); the download waits and continues when the user returns. The
+app never asks for it at install time, and the setting can be revoked later.
+
+**The same signing key is mandatory.** Android refuses an APK signed by a different certificate
+than the installed app (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Every release APK is signed with
+the keystore above, so updates work; a build signed with another key (a debug build, a throwaway
+signing key, or a future release key) cannot update the installed app. The app says so plainly
+and points at the release page, where uninstalling and installing again is the only way over it.
+A debug build does not check for updates unless it was built with
+`-Psemaphore.updateChecksInDebug=true`, so a development install never tries to replace itself.
+Settings → Updates has "Check for updates automatically" (on by default) and "Check now". The
+two-version run with throwaway keys, and the failure paths to look at, are in
+`native/docs/android-update-test.md`.
+
+**Obtainium, as an alternative.** Obtainium needs no permission of its own and can also update
+the app: add the repository URL (`https://github.com/semaphore-chat/semaphore-chat`) with the
+GitHub source, set **Filter release titles by regular expression** to `^Semaphore Chat` (releases
+are titled `Semaphore Chat X.Y.Z`; the older Electron releases, titled `vX.Y.Z`, carry no APK),
+and the APK filter to `android-arm64\.apk$`. A setup made for the 0.1.x previews with the title
+filter `^Semaphore Chat native` never sees 0.12.0 or later: change the filter to `^Semaphore
+Chat`. **Include prereleases** is no longer needed: the native-only pre-releases are retired and
+every APK is on a full release. Do not run both updaters at once: two installs in flight race for
+the same package.
 
 ## Known gaps
 

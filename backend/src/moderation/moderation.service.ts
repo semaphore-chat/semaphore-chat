@@ -35,6 +35,7 @@ import {
 } from '@prisma/client';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
+import { removeCommunityMemberData } from '@/membership/member-removal.util';
 
 @Injectable()
 export class ModerationService {
@@ -475,33 +476,7 @@ export class ModerationService {
     userId: string,
     communityId: string,
   ): Promise<void> {
-    // Remove user from all channels in the community
-    await tx.channelMembership.deleteMany({
-      where: {
-        userId,
-        channel: { communityId },
-      },
-    });
-
-    // Thread subscriptions must not outlive access (no reply notifications)
-    await tx.threadSubscriber.deleteMany({
-      where: { userId, parentMessage: { channel: { communityId } } },
-    });
-
-    // Alias groups list the community's members
-    await tx.aliasGroupMember.deleteMany({
-      where: { userId, aliasGroup: { communityId } },
-    });
-
-    // Remove user roles in the community
-    await tx.userRoles.deleteMany({
-      where: { userId, communityId },
-    });
-
-    // Remove the membership
-    await tx.membership.delete({
-      where: { userId_communityId: { userId, communityId } },
-    });
+    await removeCommunityMemberData(tx, userId, communityId);
   }
 
   // =========================================

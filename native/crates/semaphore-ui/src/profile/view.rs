@@ -1,9 +1,11 @@
 //! `ProfileModal` and `ProfilePage` drawn.
 
 use super::header::{HeaderSize, banner, profile_skeleton, profile_text, ringed_avatar};
-use super::{FriendAction, ProfileActions, ProfileEvent, ProfileModal, ProfilePage};
+use super::{FriendAction, ProfileActions, ProfileEvent, ProfileMember, ProfileModal, ProfilePage};
+use crate::community_settings::rules::date_label;
 use crate::dms::names::user_name;
 use crate::kit::{Button, ButtonSize, Icon, IconButton, Paper, Pill, Variant, spacing, text};
+use crate::messages::TimeFormat;
 use crate::panel::common::{error_block_lounge, is_phone};
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::base;
@@ -96,6 +98,51 @@ fn other_actions<V: EventEmitter<ProfileEvent>>(
         ),
     }
     out
+}
+
+/// A section of the card: its caption ("ABOUT ME"'s look), then its content.
+fn section(id: &'static str, caption: &'static str, content: impl IntoElement, cx: &App) -> Div {
+    let sem = cx.sem();
+    div()
+        .mt(spacing(2.))
+        .flex()
+        .flex_col()
+        .gap(spacing(0.5))
+        .child(
+            text(Variant::Caption, caption)
+                .font_weight(FontWeight(600.))
+                .text_color(sem.role.text_secondary),
+        )
+        .child(div().id(id).test_support().child(content))
+}
+
+/// "MEMBER SINCE" and "ROLES", from the community it was opened in. A member with only the
+/// default role has no "ROLES".
+fn member_sections(member: &ProfileMember, time: &TimeFormat, cx: &App) -> Div {
+    let sem = cx.sem();
+    div()
+        .flex()
+        .flex_col()
+        .children(member.joined_at_ms.map(|ms| {
+            section(
+                "profile-member-since",
+                "MEMBER SINCE",
+                text(Variant::Body2, date_label(time, ms)).text_color(sem.role.text),
+                cx,
+            )
+        }))
+        .when(!member.roles.is_empty(), |sections| {
+            sections.child(section(
+                "profile-roles",
+                "ROLES",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(spacing(0.5))
+                    .children(member.roles.iter().map(|role| Pill::new(role.clone()))),
+                cx,
+            ))
+        })
 }
 
 impl Render for ProfileModal {
@@ -204,6 +251,11 @@ impl Render for ProfileModal {
                                     )),
                             )
                             .child(profile_text(profile, size, cx))
+                            .children(
+                                self.member
+                                    .as_ref()
+                                    .map(|member| member_sections(member, &self.time, cx)),
+                            )
                             .child(
                                 div()
                                     .mt(spacing(2.))

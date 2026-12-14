@@ -18,6 +18,14 @@ describe('moderationHandlers', () => {
   });
 
   describe('handleUserBanned', () => {
+    it("invalidates one member's entry, so an open profile loses their roles", () => {
+      handleUserBanned({} as never, queryClient);
+
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [{ _id: 'membershipControllerFindOne' }] }),
+      );
+    });
+
     it('invalidates the members list', () => {
       handleUserBanned({} as never, queryClient);
 
@@ -38,9 +46,9 @@ describe('moderationHandlers', () => {
       );
     });
 
-    it('invalidates members, communities, the ban list and the log', () => {
+    it('invalidates members, one member’s entry, communities, the ban list and the log', () => {
       handleUserBanned({} as never, queryClient);
-      expect(invalidateSpy).toHaveBeenCalledTimes(4);
+      expect(invalidateSpy).toHaveBeenCalledTimes(5);
     });
   });
 
@@ -69,6 +77,14 @@ describe('moderationHandlers', () => {
   });
 
   describe('handleUserKicked', () => {
+    it("invalidates one member's entry, so an open profile loses their roles", () => {
+      handleUserKicked({} as never, queryClient);
+
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [{ _id: 'membershipControllerFindOne' }] }),
+      );
+    });
+
     it('invalidates the members list', () => {
       handleUserKicked({} as never, queryClient);
 
@@ -89,9 +105,9 @@ describe('moderationHandlers', () => {
       );
     });
 
-    it('invalidates members, communities, the ban list and the log', () => {
+    it('invalidates members, one member’s entry, communities, the ban list and the log', () => {
       handleUserKicked({} as never, queryClient);
-      expect(invalidateSpy).toHaveBeenCalledTimes(4);
+      expect(invalidateSpy).toHaveBeenCalledTimes(5);
     });
   });
 

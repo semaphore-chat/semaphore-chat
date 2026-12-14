@@ -39,6 +39,7 @@ object RingExtras {
     private const val STARTED = "ring.started"
     private const val EXPIRES = "ring.expires"
     private const val TOKEN = "ring.token"
+    private const val AVATAR = "ring.avatar"
 
     fun put(intent: Intent, ring: Ring): Intent = intent.apply {
         putExtra(DM, ring.dmGroupId)
@@ -49,6 +50,7 @@ object RingExtras {
         putExtra(STARTED, ring.startedAtMs)
         putExtra(EXPIRES, ring.expiresAtMs)
         ring.declineToken?.let { putExtra(TOKEN, it) }
+        ring.callerAvatarFileId?.let { putExtra(AVATAR, it) }
     }
 
     fun of(extras: Bundle?): Ring? {
@@ -63,6 +65,7 @@ object RingExtras {
             startedAtMs = extras.getLong(STARTED),
             expiresAtMs = extras.getLong(EXPIRES),
             declineToken = extras.getString(TOKEN),
+            callerAvatarFileId = extras.getString(AVATAR),
         )
     }
 }
@@ -72,6 +75,9 @@ object RingText {
     fun title(ring: Ring): String = "${BidiFormatter.getInstance().unicodeWrap(ring.name.ifBlank { "Someone" })} is calling"
 
     fun body(ring: Ring): String = if (ring.isGroup) "Incoming group call" else "Incoming voice call"
+
+    /** The missed call's line: what it was. */
+    const val MISSED_BODY = "Voice call"
 
     fun missedTitle(callerName: String): String =
         "Missed call from ${BidiFormatter.getInstance().unicodeWrap(callerName.ifBlank { "someone" })}"
@@ -236,7 +242,7 @@ object IncomingCallNotification {
         val missed = NotificationCompat.Builder(context, NotifyChannels.DIRECT_MESSAGES)
             .setSmallIcon(android.R.drawable.stat_notify_missed_call)
             .setContentTitle(RingText.missedTitle(callerName))
-            .setContentText("Voice call")
+            .setContentText(RingText.MISSED_BODY)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)

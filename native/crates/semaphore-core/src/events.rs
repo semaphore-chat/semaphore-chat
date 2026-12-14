@@ -223,7 +223,7 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "moderationControllerGetBanList",
             "moderationControllerGetModerationLogs",
         ]),
-        "userBanned" | "userKicked" => MODERATION_REMOVED_RULE,
+        "memberLeftCommunity" | "userBanned" | "userKicked" => MODERATION_REMOVED_RULE,
         "webhookCreated" | "webhookDeleted" => {
             invalidates(&["webhooksControllerFindAllForChannel:channelId"])
         }
@@ -890,6 +890,7 @@ impl State {
             }
             // Who's listed changed. The rules hold the web's keys, and this read has its own.
             ServerEvent::MemberAddedToCommunity(_)
+            | ServerEvent::MemberLeftCommunity(_)
             | ServerEvent::UserBanned(_)
             | ServerEvent::UserKicked(_) => {
                 self.invalidate_for(name);
@@ -927,17 +928,23 @@ impl State {
             // W4: a DM call the other person declined, or one that ended.
             ServerEvent::DmVoiceCallDeclined(event) => self.w4_declined(&event),
             ServerEvent::DmVoiceCallEnded(event) => self.w4_ended(&event.dm_group_id),
-            // A DM group or a friendship changed, on this device or another: core reads the DM and
-            // friend lists again after its own changes and when they're shown, so these add
-            // nothing yet.
+            // A DM group changed, on this device or another: core reads the DM list again after
+            // its own changes and when it's shown, so these add nothing yet.
             ServerEvent::DmGroupCreated(_)
             | ServerEvent::DmGroupMemberAdded(_)
-            | ServerEvent::DmGroupMemberLeft(_)
-            | ServerEvent::FriendRemoved(_)
+            | ServerEvent::DmGroupMemberLeft(_) => {}
+            // A friendship changed, here or by the other person: the friends list (and with it a
+            // pending-request badge) is read again at once, not only when next shown (#1174).
+            ServerEvent::FriendRemoved(_)
             | ServerEvent::FriendRequestAccepted(_)
             | ServerEvent::FriendRequestCancelled(_)
             | ServerEvent::FriendRequestDeclined(_)
-            | ServerEvent::FriendRequestSent(_) => {}
+            | ServerEvent::FriendRequestSent(_)
+            // This user blocked or unblocked someone, maybe on another device: the block list
+            // (with the friends) is read again, and with it an open DM's composer notice (#1259).
+            | ServerEvent::UserBlocksChanged(_) => {
+                self.invalidate(&keys::op(keys::FRIENDS));
+            }
             // An instance role assignment: the next read of the instance roles (W6's screens, and
             // the admin entry) picks it up, as it did before the event existed.
             ServerEvent::InstanceRolesUpdated(_) => {}

@@ -8,8 +8,9 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::model::{
-    ConnectionQuality, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
+    ConnectionQuality, LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView,
+    ScreenShareRequest, ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
+    WatchedStream,
 };
 use semaphore_core::platform::{CoreError, MediaEngine, ScreenShareStarted};
 use std::sync::Arc;
@@ -95,6 +96,9 @@ pub trait MediaEngineHost: Send + Sync {
     /// Replaces what's on screen. An SDK that chooses layers by itself can use this for pausing
     /// alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>) -> Result<(), MediaError>;
+    /// Replaces the streams the user watches (Watch / Stop watching): only a watched camera or
+    /// screen, and a watched screen's audio, is received. See `track_reception`.
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>) -> Result<(), MediaError>;
     /// Sends the camera, or stops it. Only during a call; a rejoin republishes it.
     async fn set_camera(&self, on: bool) -> Result<(), MediaError>;
     /// Starts sharing a screen or window, replacing any share. Returns once it's published, which
@@ -109,6 +113,17 @@ pub trait MediaEngineHost: Send + Sync {
     fn set_participant_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
     /// The same for the audio of their screen share, which is kept apart from the mic's.
     fn set_screen_share_volume(&self, identity: String, percent: u32) -> Result<(), MediaError>;
+    /// What the engine measures about the call now, for the call details panel: candidate types
+    /// (never addresses), RTT, loss, jitter, what video we send, the audio codec and bitrates.
+    /// `None` outside a call or when it can't tell. Core asks on `refresh_voice_diagnostics`.
+    async fn diagnostics(&self) -> Option<MediaDiagnostics>;
+    /// Plays a soundboard sound into the call and on our own speakers. `bytes` is the sound's
+    /// file as uploaded (MP3, WAV, OGG, WebM or AAC, at most 1 MiB); the engine decodes it and may
+    /// keep it by `sound_id`. A sound playing already stops. Returns once it has started; while it
+    /// plays, reports carry `local.soundboard`. Only during a call.
+    async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), MediaError>;
+    /// Stops the soundboard sound playing, if any.
+    fn stop_soundboard(&self) -> Result<(), MediaError>;
 }
 
 /// The call's state, as the engine sees it.
@@ -172,6 +187,8 @@ pub struct MediaLocal {
     /// Our published screen share's tracks while one runs, for the replay buffer. The audio sid
     /// can come later than the video's.
     pub screen_tracks: Option<ShareTracks>,
+    /// The soundboard sound playing now, by its id, until it ends or is stopped.
+    pub soundboard: Option<String>,
 }
 
 /// The engine's view of the call, handed to `SemaphoreCore::ingest_media_report`.
@@ -254,6 +271,7 @@ impl MediaReport {
                 screen: share(self.local.screen_on),
                 screen_codec: semaphore_core::model::ShareVideoCodec::H264,
                 screen_vp8_reason: None,
+                screen_video: None,
                 screen_audio: share_audio(
                     self.local.screen_audio_on,
                     self.local.screen_audio_error,
@@ -262,7 +280,7 @@ impl MediaReport {
                 may_share: self.local.may_share,
                 may_speak: self.local.may_speak,
                 screen_tracks: self.local.screen_tracks,
-                soundboard: None,
+                soundboard: self.local.soundboard,
             },
             ..VoiceView::default()
         }
@@ -277,8 +295,7 @@ fn logged(what: &str, result: Result<(), MediaError>) {
     }
 }
 
-/// Core's `MediaEngine`, over the host's [`MediaEngineHost`]. The methods core leaves to the
-/// platform (`play_soundboard`, `diagnostics`, `stop_soundboard`) stay core's defaults.
+/// Core's `MediaEngine`, over the host's [`MediaEngineHost`].
 pub struct ForeignMedia(Arc<dyn MediaEngineHost>);
 
 impl ForeignMedia {
@@ -310,6 +327,10 @@ impl MediaEngine for ForeignMedia {
 
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         logged("set_video_demands", self.0.set_video_demands(demands));
+    }
+
+    fn set_watched_streams(&self, watched: Vec<WatchedStream>) {
+        logged("set_watched_streams", self.0.set_watched_streams(watched));
     }
 
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
@@ -344,6 +365,21 @@ impl MediaEngine for ForeignMedia {
             "set_screen_share_volume",
             self.0.set_screen_share_volume(identity, percent),
         );
+    }
+
+    async fn diagnostics(&self) -> Option<MediaDiagnostics> {
+        self.0.diagnostics().await
+    }
+
+    async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), CoreError> {
+        self.0
+            .play_soundboard(sound_id, bytes)
+            .await
+            .map_err(CoreError::from)
+    }
+
+    fn stop_soundboard(&self) {
+        logged("stop_soundboard", self.0.stop_soundboard());
     }
 }
 
@@ -390,6 +426,14 @@ mod tests {
         early_report: Mutex<Option<MediaReport>>,
         /// The core to report into, for `early_report`.
         core: Mutex<Option<Weak<SemaphoreCore>>>,
+        /// What `diagnostics` measures.
+        diagnostics: Mutex<Option<MediaDiagnostics>>,
+        /// Each `play_soundboard`: the sound and its file's length.
+        plays: Mutex<Vec<(String, usize)>>,
+        play_error: Mutex<Option<MediaError>>,
+        stops: Mutex<u32>,
+        /// Each `set_watched_streams`.
+        watched: Mutex<Vec<Vec<WatchedStream>>>,
     }
 
     #[async_trait]
@@ -433,6 +477,11 @@ mod tests {
             Ok(())
         }
 
+        fn set_watched_streams(&self, watched: Vec<WatchedStream>) -> Result<(), MediaError> {
+            self.watched.lock().unwrap().push(watched);
+            Ok(())
+        }
+
         async fn set_camera(&self, _on: bool) -> Result<(), MediaError> {
             match self.camera_error.lock().unwrap().take() {
                 Some(error) => Err(error),
@@ -470,6 +519,29 @@ mod tests {
             _percent: u32,
         ) -> Result<(), MediaError> {
             Ok(())
+        }
+
+        async fn diagnostics(&self) -> Option<MediaDiagnostics> {
+            self.diagnostics.lock().unwrap().clone()
+        }
+
+        async fn play_soundboard(
+            &self,
+            sound_id: String,
+            bytes: Vec<u8>,
+        ) -> Result<(), MediaError> {
+            self.plays.lock().unwrap().push((sound_id, bytes.len()));
+            match self.play_error.lock().unwrap().take() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
+
+        fn stop_soundboard(&self) -> Result<(), MediaError> {
+            *self.stops.lock().unwrap() += 1;
+            Err(MediaError::Failed {
+                reason: "a stop's failure is only logged".into(),
+            })
         }
     }
 
@@ -918,6 +990,88 @@ mod tests {
                 Some("share-video")
             );
         });
+    }
+
+    /// Watch and Stop watching reach the host's engine through core, in order.
+    #[test]
+    fn watched_streams_reach_the_host() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost::default());
+            let core = core_over(host.clone());
+            core.sign_in("http://server".into(), "me".into(), "pw".into())
+                .await
+                .unwrap();
+            core.join_voice("chan".into()).await.unwrap();
+            let bob = WatchedStream {
+                identity: "bob".into(),
+                kind: semaphore_core::model::WatchKind::Screen,
+            };
+            core.set_watched_streams(vec![bob.clone()]);
+            core.set_watched_streams(Vec::new());
+            assert_eq!(*host.watched.lock().unwrap(), vec![vec![bob], Vec::new()]);
+        });
+    }
+
+    #[test]
+    fn diagnostics_come_from_the_host() {
+        runtime().block_on(async {
+            let measured = MediaDiagnostics {
+                candidate_types: vec!["relay".into()],
+                rtt_ms: Some(42),
+                ..MediaDiagnostics::default()
+            };
+            let host = Arc::new(RecordingHost {
+                diagnostics: Mutex::new(Some(measured.clone())),
+                ..RecordingHost::default()
+            });
+            assert_eq!(ForeignMedia::new(host).diagnostics().await, Some(measured));
+            let silent = ForeignMedia::new(Arc::new(RecordingHost::default()));
+            assert_eq!(silent.diagnostics().await, None);
+        });
+    }
+
+    #[test]
+    fn the_soundboard_goes_to_the_host() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost::default());
+            let media = ForeignMedia::new(host.clone());
+            assert_eq!(media.play_soundboard("s1".into(), vec![0; 7]).await, Ok(()));
+            media.stop_soundboard();
+            assert_eq!(*host.plays.lock().unwrap(), vec![("s1".to_string(), 7)]);
+            assert_eq!(*host.stops.lock().unwrap(), 1);
+
+            let refusing = Arc::new(RecordingHost {
+                play_error: Mutex::new(Some(MediaError::Failed {
+                    reason: "the call refused the soundboard".into(),
+                })),
+                ..RecordingHost::default()
+            });
+            assert_eq!(
+                ForeignMedia::new(refusing)
+                    .play_soundboard("s1".into(), vec![1])
+                    .await,
+                Err(CoreError::Failed {
+                    message: "the call refused the soundboard".into()
+                })
+            );
+        });
+    }
+
+    #[test]
+    fn the_report_says_which_sound_plays() {
+        let mut report = MediaReport {
+            status: MediaStatus::Connected,
+            muted: false,
+            deafened: false,
+            participants: vec![],
+            local: MediaLocal::default(),
+        };
+        assert_eq!(report.clone().into_voice_view().local.soundboard, None);
+        report.local.soundboard = Some("s1".into());
+        assert_eq!(
+            report.into_voice_view().local.soundboard,
+            Some("s1".to_string())
+        );
     }
 
     #[test]

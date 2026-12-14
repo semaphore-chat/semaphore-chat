@@ -12,6 +12,9 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import app.semaphorechat.android.kit.chat.AttachmentText
 import app.semaphorechat.android.kit.chat.ImageLoad
+import app.semaphorechat.android.kit.chat.MediaViewerText
+import app.semaphorechat.android.screens.SignInText
+import androidx.compose.ui.test.onLast
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.MessageState
 import java.io.ByteArrayOutputStream
@@ -20,6 +23,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import android.view.View
 import androidx.compose.ui.test.ExperimentalTestApi
+import uniffi.semaphore.ProfilePatch
+import uniffi.semaphore.ImageChange
+import uniffi.semaphore.DraftFile
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOn
@@ -231,6 +241,8 @@ class DeviceChatTest {
         runBlocking { SemaphoreHost.shutdownForTest() }
         listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
+        // No recent emoji left from an earlier test: the quick reactions start at the defaults.
+        context.getSharedPreferences(PrefsRecentEmoji.FILE, android.content.Context.MODE_PRIVATE).edit().clear().commit()
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
@@ -253,8 +265,54 @@ class DeviceChatTest {
         waitFor(chip, DeviceSignIn.timeoutMs)
         compose.onAllNodes(hasContentDescription("Search emoji")).assertCountEquals(0)
         compose.onNode(chip).assertIsOn()
+
+        // Recently used (#1164): pick fire, not a default quick reaction, through the picker...
+        compose.onNode(hasText("pick a reaction for this")).whenStill(compose).performTouchInput { longClick() }
+        waitFor(hasContentDescription("More reactions"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("More reactions")).whenStill(compose).performClick()
+        waitFor(hasContentDescription("Search emoji"), DeviceSignIn.timeoutMs)
+        // ...where the blank search opens on "Recently used", the thumbs up in it.
+        waitFor(hasText("Recently used"), DeviceSignIn.timeoutMs)
+        compose.onNode(hasContentDescription("Search emoji")).performTextInput("fire")
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(hasContentDescription("fire") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasContentDescription("fire") and hasClickAction())[0].whenStill(compose).performClick()
+        waitFor(hasContentDescription("fire reaction, 1"), DeviceSignIn.timeoutMs)
+        // ...and it leads the quick reactions the next time the sheet opens.
+        compose.onNode(hasText("pick a reaction for this")).whenStill(compose).performTouchInput { longClick() }
+        waitFor(hasContentDescription("React with fire"), DeviceSignIn.timeoutMs)
         closeAndAwaitDetach(scenario)
         runBlocking { SemaphoreHost.shutdownForTest() }
+    }
+
+    @Test
+    fun theComposersGifTabSendsAPickedGif() {
+        val server = argument("server")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        // A server with GIF search: the sign-in probe reads it.
+        control(server, "public_settings", """{"gifSearchEnabled":true}""")
+        try {
+            val scenario = ActivityScenario.launch(MainActivity::class.java)
+            DeviceSignIn.signIn(compose, server)
+            waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+
+            // The emoji button opens the panel on Emoji; its GIFs tab shows the featured list.
+            waitFor(hasContentDescription("Add emoji"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Add emoji")).whenStill(compose).performClick()
+            waitFor(hasContentDescription("GIFs") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("GIFs") and hasClickAction()).whenStill(compose).performClick()
+            waitFor(hasContentDescription("Fixture GIF 1") and hasClickAction(), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Fixture GIF 1") and hasClickAction()).whenStill(compose).performClick()
+
+            // Sent as its medium rendition's address, a message of its own; the panel closed.
+            waitFor(hasText("gif-1-medium.gif", substring = true), DeviceSignIn.timeoutMs)
+            compose.onAllNodes(hasContentDescription("Search GIFs")).assertCountEquals(0)
+            closeAndAwaitDetach(scenario)
+        } finally {
+            control(server, "public_settings", """{"gifSearchEnabled":false}""")
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
     }
 
     @Test
@@ -417,6 +475,166 @@ class DeviceChatTest {
         closeAndAwaitDetach(scenario)
     }
 
+    /**
+     * A real MP4 sent to the channel opens in the viewer and plays on the platform player (the
+     * position under it moves), reading its bytes through core's `file_range`. Close leaves at
+     * once and frees the player; opened again, the real sign-out takes the screen and frees it too.
+     */
+    @Test
+    fun aSentVideoPlaysInTheViewerAndSignOutReleasesIt() {
+        val server = argument("server")
+        val channel = argument("channel")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+        waitFor(hasContentDescription(AttachmentText.ATTACH) and hasClickAction(), DeviceSignIn.timeoutMs)
+
+        val session = checkNotNull(SemaphoreHost.current())
+        val core = session.host.core()
+        val communityId = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
+        // 4 s of H.264 baseline, 160x120 (src/androidTest/assets): what a phone's software decoder plays.
+        val mp4 = InstrumentationRegistry.getInstrumentation().context.assets.open("viewer-clip.mp4").use { it.readBytes() }
+        val source = File(context.cacheDir, "$OPEN_DIR/device-pick/viewer clip.mp4").apply {
+            parentFile!!.mkdirs()
+            writeBytes(mp4)
+        }
+        val picked = pickedFile(context.contentResolver, FileProvider.getUriForFile(context, fileAuthority(context), source), ComposerCaps.MAX_FILE_BYTES)
+        assertEquals("video/mp4", picked.mimeType)
+        session.model.composer(communityId, channel).attach(listOf(picked))
+        waitFor(hasContentDescription(AttachmentText.remove("viewer clip.mp4")))
+        val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
+        waitFor(send and isEnabled())
+        compose.onNode(send).whenStill(compose).performClick()
+        val chat = session.model.chat(channel)
+        until("the video confirmed") {
+            chat.state.value.messages.lastOrNull()?.let { it.state == MessageState.Sent && it.attachments.singleOrNull()?.name == "viewer clip.mp4" } == true
+        }
+        assertEquals(0, MediaPlayerEngine.alive.get())
+
+        val tile = (hasContentDescription("viewer clip.mp4") or hasText("viewer clip.mp4")) and hasClickAction()
+        fun openAndPlay() {
+            waitFor(tile, DeviceSignIn.timeoutMs)
+            compose.onAllNodes(tile).onLast().whenStill(compose).performClick()
+            waitFor(hasTestTag("media-viewer"))
+            // Playing: the position under it moves past the start (the clip is 0:04 long).
+            waitFor(hasText("0:01") or hasText("0:02"), 30_000)
+            assertEquals(1, MediaPlayerEngine.alive.get())
+        }
+
+        openAndPlay()
+        val closing = System.nanoTime()
+        compose.onNode(hasContentDescription(MediaViewerText.CLOSE) and hasClickAction()).whenStill(compose).performClick()
+        compose.waitForIdle()
+        val closedMs = (System.nanoTime() - closing) / 1_000_000
+        Log.i("DeviceChatTest", "viewer closed in $closedMs ms")
+        assertTrue("Close returns at once (no wait on the player): $closedMs ms", closedMs < 2_000)
+        compose.onNode(hasTestTag("media-viewer")).assertDoesNotExist()
+        until("the player released after Close", 10_000) { MediaPlayerEngine.alive.get() == 0 }
+
+        openAndPlay()
+        runBlocking { core.signOut() }
+        waitFor(hasText(SignInText.SIGN_IN) and hasClickAction(), DeviceSignIn.timeoutMs)
+        compose.onNode(hasTestTag("media-viewer")).assertDoesNotExist()
+        until("the player released after sign-out", 10_000) { MediaPlayerEngine.alive.get() == 0 }
+        closeAndAwaitDetach(scenario)
+    }
+
+    /**
+     * The reader's avatar, set through core, is fetched with the session's auth, decoded and drawn
+     * on their message's row on a real runtime: the picture is solid magenta, a colour no palette
+     * role uses, so finding it on the screen is finding the picture and not the initials.
+     */
+    @Test
+    fun anAvatarIsFetchedFromTheServerAndDrawnOnTheAuthorsRow() {
+        val server = argument("server")
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        DeviceSignIn.signIn(compose, server)
+        waitFor(hasText("general") and hasClickAction(), DeviceSignIn.timeoutMs)
+        val session = checkNotNull(SemaphoreHost.current())
+        val core = session.host.core()
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
+        val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val avatar = { change: ImageChange? -> ProfilePatch(displayName = null, bio = null, status = null, avatar = change, banner = null) }
+        runBlocking { core.updateProfile(avatar(ImageChange.Set(DraftFile("me.png", "image/png", png)))) }
+        try {
+            compose.onNode(hasText("general") and hasClickAction()).whenStill(compose).performClick()
+            val field = hasTestTag(ComposerText.FIELD_TAG)
+            val send = hasContentDescription(ComposerText.SEND) and hasClickAction()
+            waitFor(field)
+            compose.onNode(field).performTextInput("my avatar on the device")
+            waitFor(send and isEnabled(), DeviceSignIn.timeoutMs)
+            compose.onNode(send).whenStill(compose).performClick()
+            waitFor(hasText("my avatar on the device") and !field, DeviceSignIn.timeoutMs)
+
+            var shot: android.graphics.Bitmap? = null
+            var pictured = 0
+            until("the avatar drawn on the screen") {
+                compose.waitForIdle()
+                shot = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap()
+                pictured = magentaPixels(shot!!)
+                pictured > MIN_AVATAR_PIXELS
+            }
+            Log.i(AVATAR_TAG, "avatar drawn: $pictured magenta pixels on a ${shot!!.width}x${shot!!.height} screen")
+            saveShot(shot!!, "avatar-on-the-authors-row.png")
+
+            // The space under the composer in that shot: the soft keyboard's inset (the field has
+            // focus; the keyboard's own window isn't in a capture of the app's), or the chat not
+            // filling the screen? With the keyboard put away, the composer sits at the bottom.
+            fun imeShown(): Boolean {
+                var shown = false
+                scenario.onActivity { activity ->
+                    shown = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
+                        ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+                }
+                return shown
+            }
+            Log.i(AVATAR_TAG, "keyboard shown while the composer has focus: ${imeShown()}")
+            scenario.onActivity { activity ->
+                activity.currentFocus?.clearFocus()
+                androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+            }
+            until("the keyboard put away") { !imeShown() }
+            compose.waitForIdle()
+            val root = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
+            val composerBottom = compose.onNode(hasTestTag(ComposerText.FIELD_TAG)).fetchSemanticsNode().boundsInRoot.bottom
+            val closed = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap()
+            saveShot(closed, "chat-keyboard-closed.png")
+            Log.i(AVATAR_TAG, "keyboard closed: composer bottom at ${composerBottom.toInt()} of ${root.height.toInt()} px")
+            assertTrue(
+                "with the keyboard away the composer sits at the bottom (${composerBottom.toInt()} of ${root.height.toInt()} px)",
+                composerBottom > root.height * 0.85f,
+            )
+        } finally {
+            runCatching { runBlocking { core.updateProfile(avatar(ImageChange.Remove)) } }
+            closeAndAwaitDetach(scenario)
+            runBlocking { SemaphoreHost.shutdownForTest() }
+        }
+    }
+
+    private fun magentaPixels(image: Bitmap): Int {
+        val pixels = IntArray(image.width * image.height)
+        image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+        return pixels.count { (it and 0xFFFFFF) == 0xFF00FF }
+    }
+
+    /** Where the run keeps it: the instrumentation's additional output, which Gradle pulls into the build's outputs. */
+    private fun saveShot(image: Bitmap, name: String) {
+        val dir = arguments.getString("additionalTestOutputDir")?.let(::File) ?: File(context.cacheDir, "device-shots")
+        runCatching {
+            dir.mkdirs()
+            File(dir, name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            Log.i(AVATAR_TAG, "screenshot: ${File(dir, name)}")
+        }.onFailure { Log.w(AVATAR_TAG, "screenshot not saved: $it") }
+    }
+
     private class MemorySecrets : SecretStore {
         val values = ConcurrentHashMap<String, String>()
         override fun load(key: String): String? = values[key]
@@ -517,6 +735,9 @@ class DeviceChatTest {
     }
 
     companion object {
+        const val AVATAR_TAG = "SemaphoreAvatar"
+        /** A 40 dp avatar is thousands of pixels on any emulator screen; a stray pixel is not. */
+        const val MIN_AVATAR_PIXELS = 500
         const val TIMING_TAG = "SemaphoreTiming"
     }
 }

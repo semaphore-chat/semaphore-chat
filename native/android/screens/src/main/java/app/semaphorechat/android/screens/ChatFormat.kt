@@ -67,6 +67,12 @@ class ChatFormat(
         }
     }
 
+    /** A day with its year, "Mar 12, 2025": a profile's "Member since". */
+    fun date(ms: Long): String = zoned(ms).format(shortOtherYear)
+
+    /** A moment, near or ahead: the clock today ("8:19 PM"), else the day too ("Mar 12, 2027, 8:19 PM"). */
+    fun moment(ms: Long): String = if (day(ms) == day(nowMs())) time(ms) else "${date(ms)}, ${time(ms)}"
+
     companion object {
         /** A fixed clock in UTC, for stories and tests. */
         fun fixed(nowMs: Long, use24Hour: Boolean = false) = ChatFormat(ZoneOffset.UTC, use24Hour) { nowMs }
@@ -88,6 +94,11 @@ sealed interface ChatEntry {
         override val key get() = "day-$beforeKey"
     }
 
+    /** Where the unread messages start: below the row [afterKey]. One per list. */
+    data class Unread(val afterKey: Long) : ChatEntry {
+        override val key get() = UNREAD_KEY
+    }
+
     /** [continued]: drawn without the avatar and the header, under the row before. */
     data class Message(val message: ChatMessage, val continued: Boolean) : ChatEntry {
         override val key get() = "m-${message.key}"
@@ -107,15 +118,25 @@ fun continues(previous: ChatMessage, row: ChatMessage, format: ChatFormat): Bool
         previous.replyCount == 0
 }
 
-/** [messages] (oldest first) with a separator before each new day, and each row's grouping. */
-fun chatEntries(messages: List<ChatMessage>, format: ChatFormat): List<ChatEntry> {
+/** The list key of [ChatEntry.Unread]. */
+const val UNREAD_KEY = "unread"
+
+/**
+ * [messages] (oldest first) with a separator before each new day, and each row's grouping. With
+ * [unreadAfter], the unread divider goes below that row when a row follows it (above a day's
+ * separator there), and the row after it starts a new group.
+ */
+fun chatEntries(messages: List<ChatMessage>, format: ChatFormat, unreadAfter: Long? = null): List<ChatEntry> {
     val entries = ArrayList<ChatEntry>(messages.size + 8)
     var previous: ChatMessage? = null
     for (message in messages) {
         val day = format.day(message.sentAtMs)
         val newDay = previous == null || format.day(previous.sentAtMs) != day
+        val before = previous
+        val unreadHere = before != null && unreadAfter != null && before.key == unreadAfter
+        if (unreadHere && unreadAfter != null) entries += ChatEntry.Unread(unreadAfter)
         if (newDay) entries += ChatEntry.Day(format.dayLabel(message.sentAtMs), day.toEpochDay(), message.key)
-        val continued = !newDay && previous != null && continues(previous, message, format)
+        val continued = !newDay && !unreadHere && before != null && continues(before, message, format)
         entries += ChatEntry.Message(message, continued)
         previous = message
     }

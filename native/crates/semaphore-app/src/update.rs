@@ -18,8 +18,8 @@
 //! update at all, and why not when it can't (the settings row shows that reason).
 
 use semaphore_platform_desktop::update::{
-    Arch, FeedSource, InstallEnv, InstallKind, PublicKey, ReadyAction, Schedule, SignatureCheck,
-    UpdateState, feed_url_is_trusted, signature_policy,
+    Arch, FeedSource, InstallEnv, InstallKind, ReadyAction, Schedule, SignatureCheck, UpdateState,
+    feed_url_is_trusted, signature_policy,
 };
 use semaphore_ui::update::{ReadyHow, UpdateStatus};
 use std::ffi::{OsStr, OsString};
@@ -32,28 +32,9 @@ pub const FEED_URL_ENV: &str = "SEMAPHORE_UPDATE_URL";
 /// Ignored for the build's own feed.
 pub const UPDATE_KEY_ENV: &str = "SEMAPHORE_UPDATE_PUBLIC_KEY";
 
-/// The Ed25519 public keys the release feed may be signed with, as base64 of the raw 32 bytes
-/// (the last 32 bytes of the PEM's DER). Any one of them verifying is enough.
-///
-/// **Rotating the key**: add the new key here, ship a release signed with the OLD key (every
-/// installed build trusts only the old one), then sign releases with the new key and, once
-/// builds without it are no longer expected to update, remove the old one. A key that may have
-/// leaked is removed in that same release, which is still signed with it. The committed PEM of
-/// the current key is `packaging/update-signing-key.pub.pem`; a test checks it is listed here.
-/// See `docs/packaging.md`, "Key rotation".
-pub const TRUSTED_UPDATE_KEYS: &[&str] = &[
-    // 2026-11: the first release key (repository secret NATIVE_UPDATE_SIGNING_KEY).
-    "npKGI6KciDhyJ24dpEeOaehvJuJv8TeZCnzch3tEbKk=",
-];
-
-/// [`TRUSTED_UPDATE_KEYS`], parsed. An entry that doesn't parse is a build error caught by the
-/// tests, and is skipped here rather than trusted.
-pub fn trusted_update_keys() -> Vec<PublicKey> {
-    TRUSTED_UPDATE_KEYS
-        .iter()
-        .filter_map(|text| PublicKey::parse(text))
-        .collect()
-}
+/// The trusted keys and their parsing live with the feed's parser, shared with Android
+/// (`semaphore-update`). See that constant's comment for rotation.
+pub use semaphore_update::{TRUSTED_UPDATE_KEYS, trusted_update_keys};
 
 /// The feed a release build is compiled with. Empty until releases are published, which is why
 /// the shipped app never checks.
@@ -323,7 +304,7 @@ pub fn status_of(state: &UpdateState) -> UpdateStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use semaphore_platform_desktop::update::ReadyAction;
+    use semaphore_platform_desktop::update::{PublicKey, ReadyAction};
     use semaphore_ui::update::UpdateStatus;
 
     #[test]

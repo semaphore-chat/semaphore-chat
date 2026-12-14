@@ -9,6 +9,9 @@
 //! - Every line is one line, with a UTC timestamp, and goes through [`semaphore_core::redact`]:
 //!   tokens, passwords, invite codes and URL query strings never reach the file. Message text is
 //!   never logged anywhere to begin with.
+//! - Every line, on stderr and in both files, is also passed through
+//!   [`semaphore_core::redact::redact_addresses`]:
+//!   network addresses are redacted from every target before the line is written.
 //! - The logs folder is private to the user (0700) and its files 0600, on Unix.
 //! - Files start only once this process is the app ([`attach_files`] after the single-instance
 //!   lock): a launch that hands a link to the running app logs to stderr only.
@@ -18,6 +21,7 @@
 //!   they go to `voice.log` and to stderr, and not to `semaphore.log`.
 
 use log::{LevelFilter, Log, Metadata, Record};
+use semaphore_core::redact::redact_addresses;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -81,7 +85,10 @@ pub fn init() -> LevelFilter {
     let dependencies = std::env::var(LOG_DEPENDENCIES_VAR).is_ok_and(|value| value == "1");
     let sink = SINK.get_or_init(|| Sink::stderr_only(level, dependencies));
     if log::set_logger(sink).is_ok() {
-        log::set_max_level(level);
+        // Info must pass the macro gate even at the warn default or with
+        // SEMAPHORE_LOG=off: `Sink::enabled` keeps only the voice target's
+        // info lines then, and everything else still follows `level`.
+        log::set_max_level(level.max(LevelFilter::Info));
     }
     level
 }
@@ -189,7 +196,11 @@ impl Sink {
 
 impl Log for Sink {
     fn enabled(&self, metadata: &Metadata) -> bool {
+        // Voice events are always written, at info and above, whatever
+        // SEMAPHORE_LOG says: a packaged build's defaults must not hide the
+        // one log that explains a call.
         metadata.level() <= self.level
+            || (metadata.target() == VOICE_TARGET && metadata.level() <= log::Level::Info)
     }
 
     fn log(&self, record: &Record) {
@@ -197,7 +208,11 @@ impl Log for Sink {
             return;
         }
         // stderr keeps the format it had before there were files.
-        let message = one_line(&semaphore_core::redact::redact(&record.args().to_string()));
+        let redacted = semaphore_core::redact::redact(&record.args().to_string());
+        // Addresses are redacted before the line breaks are escaped: a literal `n` before an
+        // address would otherwise hide it. Every target: libwebrtc's own lines (target
+        // `libwebrtc…`) print ICE candidates.
+        let message = one_line(&redact_addresses(&redacted));
         stderr_line(format_args!(
             "{} {}: {}",
             record.level(),
@@ -674,6 +689,33 @@ mod tests {
     }
 
     #[test]
+    fn voice_info_reaches_voice_log_at_the_warn_default() {
+        let dir = TempDir::new();
+        let sink = Sink::with_sizes(&dir.0, LevelFilter::Warn, tiny(3, 800));
+        log_line(&sink, Level::Info, "semaphore_app", "app info stays out");
+        log_line(
+            &sink,
+            Level::Info,
+            VOICE_TARGET,
+            "encoder backend Media Foundation: listed",
+        );
+        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap_or_default();
+        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
+        assert!(!app.contains("app info stays out"), "{app}");
+        assert!(
+            voice.contains("INFO  voice: encoder backend Media Foundation: listed"),
+            "{voice}"
+        );
+        // The macro gate must let it through too, not just this sink.
+        assert_eq!(LevelFilter::Warn.max(LevelFilter::Info), LevelFilter::Info);
+        assert_eq!(LevelFilter::Off.max(LevelFilter::Info), LevelFilter::Info);
+        assert_eq!(
+            LevelFilter::Debug.max(LevelFilter::Info),
+            LevelFilter::Debug
+        );
+    }
+
+    #[test]
     fn voice_events_take_their_own_file() {
         let dir = TempDir::new();
         let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 400));
@@ -736,6 +778,61 @@ mod tests {
                 "{secret} was written:\n{written}"
             );
         }
+    }
+
+    #[test]
+    fn an_address_after_a_newline_is_redacted() {
+        let dir = TempDir::new();
+        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
+        log_line(
+            &sink,
+            Level::Error,
+            "semaphore_app",
+            "error:\n1.2.3.4 refused",
+        );
+        log_line(&sink, Level::Error, "semaphore_app", "lines\nfe80::1 down");
+        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
+        assert!(app.contains("error:\\n<addr> refused"), "{app}");
+        assert!(app.contains("lines\\n<addr> down"), "{app}");
+        assert!(!app.contains("1.2.3.4"), "{app}");
+        assert!(!app.contains("fe80"), "{app}");
+    }
+
+    #[test]
+    fn voice_lines_lose_their_network_addresses() {
+        let dir = TempDir::new();
+        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
+        log_line(
+            &sink,
+            Level::Warn,
+            VOICE_TARGET,
+            "libwebrtc: Candidate has an unknown component: \
+             Cand[1:udp:16843009:1.2.3.x:5000:typ srflx raddr 0.0.0.0 rport 0]",
+        );
+        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
+        assert!(voice.contains("<addr>:<port>"), "{voice}");
+        assert!(voice.contains("typ srflx"), "{voice}");
+        assert!(!voice.contains("1.2.3.x"), "{voice}");
+        assert!(!voice.contains("0.0.0.0"), "{voice}");
+        assert!(!voice.contains(":5000"), "{voice}");
+    }
+
+    #[test]
+    fn libwebrtc_lines_lose_their_network_addresses_too() {
+        let dir = TempDir::new();
+        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
+        log_line(
+            &sink,
+            Level::Warn,
+            "libwebrtc",
+            "Candidate has an unknown component: \
+             Cand[1:udp:16843009:203.0.113.x:5000:typ srflx raddr [2001:db8::1]:9 rport 0]",
+        );
+        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
+        assert!(app.contains("typ srflx"), "{app}");
+        assert!(!app.contains("203.0.113"), "{app}");
+        assert!(!app.contains("2001:db8"), "{app}");
+        assert!(!app.contains(":5000"), "{app}");
     }
 
     #[test]

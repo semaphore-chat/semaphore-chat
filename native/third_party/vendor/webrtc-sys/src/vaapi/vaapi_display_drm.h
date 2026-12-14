@@ -20,6 +20,10 @@ struct VaapiProbeResult {
   std::string device;
   // The driver's vendor string, if a device was found.
   std::string vendor;
+  // The largest H.264 frame the driver takes (VAConfigAttribMaxPictureWidth and
+  // MaxPictureHeight), when it says; 0 otherwise. A screen share's top layer is capped to it.
+  uint32_t max_width = 0;
+  uint32_t max_height = 0;
   // One line per render node: what was found, or why it was skipped.
   std::string report;
 };
@@ -49,6 +53,22 @@ bool VaapiLikelyIn(const std::string& sys_class_drm,
                    const std::vector<std::string>& driver_dirs,
                    const std::string& driver_name,
                    std::string* reason);
+
+// One render node that could encode with VA-API, from files alone: its
+// /dev/dri path and the kernel driver behind it. Nothing is opened or loaded.
+struct VaapiNode {
+  std::string device;
+  std::string kernel_driver;
+};
+
+// Every render node a VA driver could serve here, in /dev/dri order. For the
+// Video encoder setting's list; a share still probes for real.
+std::vector<VaapiNode> VaapiCandidates();
+
+// The render node `ProbeVaapi` tries first, if it is among the candidates.
+// Empty (the default) keeps the /dev/dri order. Set before the probe runs; a
+// node that fails falls through to the others.
+void SetVaapiPreferredDevice(const std::string& device);
 
 // VAAPI drm display wrapper class
 class VaapiDisplayDrm {

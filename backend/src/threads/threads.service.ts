@@ -18,6 +18,7 @@ import { PermissionsService } from '@/roles/permissions.service';
 import { flattenSpansToText } from '@/common/utils/text.utils';
 import { sanitizeEmojiSpans } from '@/common/utils/emoji-span.utils';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
+import { assertMessageLength } from '@/common/utils/message-length.utils';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { sanitizeChannelMentionSpans } from '@/common/utils/channel-mention-span.utils';
 import { ChannelAccessService } from '@/roles/channel-access.service';
@@ -291,6 +292,9 @@ export class ThreadsService {
       (userId, channelId) =>
         this.channelAccessService.canViewChannel(userId, channelId),
     );
+    // After sanitizing: a downgraded channel mention can change the text.
+    assertMessageLength(sanitizedSpans);
+
     const searchText = flattenSpansToText(sanitizedSpans);
 
     // Use transaction to ensure atomicity

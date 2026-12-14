@@ -5,7 +5,7 @@
 # 1. Probe the server, then sign in.
 app 1280 800
 wait idle
-expect label "Server URL"
+expect label "Server address"
 shot 01-server-url
 click auth-connect
 wait core label "Username" within 5

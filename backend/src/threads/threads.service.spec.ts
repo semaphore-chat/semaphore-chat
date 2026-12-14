@@ -1,7 +1,8 @@
 import { WebsocketService } from '@/websocket/websocket.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { LinkPreviewsService } from '@/link-previews/link-previews.service';
-import { ServerEvents } from '@semaphore-chat/shared';
+import { MAX_MESSAGE_LENGTH, ServerEvents } from '@semaphore-chat/shared';
+import { MESSAGE_TOO_LONG_MESSAGE } from '@/common/utils/message-length.utils';
 import { TestBed } from '@suites/unit';
 import {
   NotFoundException,
@@ -623,6 +624,40 @@ describe('ThreadsService', () => {
         mockDatabase.message.create.mock.calls[0][0].data.spans.create;
       expect(spans[0]).toMatchObject({ type: 'PLAINTEXT', emojiId: null });
       expect(mockDatabase.channel.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses a reply one code point over the shared limit, before writing', async () => {
+      const parent = MessageFactory.build({
+        id: parentMessageId,
+        channelId,
+        directMessageGroupId: null,
+        parentMessageId: null,
+      });
+      mockDatabase.message.findUnique.mockResolvedValue(parent);
+
+      let caught: unknown;
+      try {
+        await service.createThreadReply(
+          {
+            ...dto,
+            spans: [
+              {
+                ...dto.spans[0],
+                text: 'a'.repeat(MAX_MESSAGE_LENGTH + 1),
+              },
+            ],
+          },
+          authorId,
+        );
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException);
+      expect((caught as BadRequestException).getResponse()).toMatchObject({
+        message: MESSAGE_TOO_LONG_MESSAGE,
+      });
+      expect(mockDatabase.message.create).not.toHaveBeenCalled();
     });
 
     it('should throw when parent message is itself a thread reply', async () => {

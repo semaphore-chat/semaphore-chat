@@ -8,7 +8,6 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.AppearanceModel
-import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.IntensityChoice
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.ModeChoice
@@ -33,7 +32,12 @@ import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validateProfile
 import kotlinx.coroutines.CoroutineScope
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -48,7 +52,6 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.NotificationSettings
 import uniffi.semaphore.NotificationSettingsPatch
 import uniffi.semaphore.NotificationSettingsView
-import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.NotifySound
 import uniffi.semaphore.ProfileEditView
 import uniffi.semaphore.ProfilePatch
@@ -94,11 +97,7 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
 fun notificationValues(settings: NotificationSettings): NotificationValues = NotificationValues(
     enabled = settings.desktopEnabled,
     dmNotifications = settings.dmNotifications,
-    channelLevel = when (settings.defaultLevel) {
-        NotifyLevel.ALL -> ChannelLevel.All
-        NotifyLevel.MENTIONS -> ChannelLevel.Mentions
-        NotifyLevel.MUTED -> ChannelLevel.Nothing
-    },
+    channelLevel = channelLevel(settings.defaultLevel),
     playSound = settings.playSound,
     sound = when (settings.sound) {
         NotifySound.DEFAULT -> SoundChoice.Default
@@ -129,11 +128,7 @@ fun notificationPatch(values: NotificationValues, timezone: String): Notificatio
         dndStart = if (times) values.dndStart else null,
         dndEnd = if (times) values.dndEnd else null,
         dndTimezone = timezone,
-        defaultLevel = when (values.channelLevel) {
-            ChannelLevel.All -> NotifyLevel.ALL
-            ChannelLevel.Mentions -> NotifyLevel.MENTIONS
-            ChannelLevel.Nothing -> NotifyLevel.MUTED
-        },
+        defaultLevel = notifyLevel(values.channelLevel),
         dmNotifications = values.dmNotifications,
     )
 }
@@ -485,9 +480,16 @@ class ProfileEditStore(
     private val meId: () -> String?,
     /** Runs work on [CoreStore]'s collector, after every event core has sent so far (inline without one). */
     private val onCollector: (() -> Unit) -> Unit = { it() },
+    /** A picked avatar decoded for the preview, or null when it won't decode: a test's own. */
+    private val previewOf: suspend (PickedFile) -> ImageBitmap? = ::avatarPreviewOf,
 ) {
     private val lock = Any()
     private val state = MutableStateFlow<Load<ProfileForm>>(Load.Loading)
+    /** The saved avatar's file id, for the preview. */
+    private var savedAvatarId: String? = null
+    /** The picked, unsaved avatar as the preview draws it, once decoded. */
+    private var avatarPreview: ImageBitmap? = null
+    private var previewJob: Job? = null
     private var username = ""
     private var userId = ""
     private var saved: ProfileDraft? = null
@@ -547,6 +549,7 @@ class ProfileEditStore(
         bases.clear()
         avatar = PictureChange.Keep
         banner = PictureChange.Keep
+        dropPreview()
         showErrors = false
         saveError = null
         avatarProblem = null
@@ -586,6 +589,7 @@ class ProfileEditStore(
                     saved = loaded
                     edits = merged
                     savedAvatar = user.avatarFileId != null
+                    savedAvatarId = user.avatarFileId
                     savedBanner = profile.bannerFileId != null
                     failure = null
                 }
@@ -632,10 +636,34 @@ class ProfileEditStore(
             saveError = null
             flagged = false
             notice = null
-            if (picture == Picture.Avatar) avatar = PictureChange.Replace(file) else banner = PictureChange.Replace(file)
+            if (picture == Picture.Avatar) {
+                avatar = PictureChange.Replace(file)
+                showPreview(file)
+            } else {
+                banner = PictureChange.Replace(file)
+            }
         }
         publish()
         problem
+    }
+
+    /** Decodes [file] for the preview off the lock; it lands only while it is still the pick. Under [lock]. */
+    private fun showPreview(file: PickedFile) {
+        dropPreview()
+        previewJob = scope.launch {
+            val image = previewOf(file) ?: return@launch
+            synchronized(lock) {
+                if ((avatar as? PictureChange.Replace)?.file !== file) return@launch
+                avatarPreview = image
+                publish()
+            }
+        }
+    }
+
+    private fun dropPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        avatarPreview = null
     }
 
     /** Remove: with no saved picture there is nothing to remove, so dropping a picked one is all it takes. */
@@ -648,6 +676,7 @@ class ProfileEditStore(
         val next = if (hasSaved) PictureChange.Remove else PictureChange.Keep
         if (picture == Picture.Avatar) {
             avatar = next
+            dropPreview()
             avatarProblem = null
         } else {
             banner = next
@@ -750,6 +779,8 @@ class ProfileEditStore(
                         draft = edits,
                         errors = errors,
                         avatar = pictureState(avatar, savedAvatar),
+                        avatarFileId = savedAvatarId,
+                        pickedAvatar = avatarPreview.takeIf { avatar is PictureChange.Replace },
                         banner = pictureState(banner, savedBanner),
                         dirty = changes > 0,
                         changes = changes,
@@ -774,6 +805,31 @@ class ProfileEditStore(
         is PictureChange.Replace -> PictureState(PictureKind.Replace, hasSaved, change.file.name)
     }
 }
+
+/**
+ * A picked avatar for the profile preview: decoded off the main thread to about twice the
+ * preview's size and cropped square by the avatar; null when it can't be read or decoded (the
+ * preview keeps the initials, and Save still says what's wrong).
+ */
+suspend fun avatarPreviewOf(file: PickedFile): ImageBitmap? = withContext(Dispatchers.IO) {
+    try {
+        val bytes = file.read()
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (!imageDecodable(bytes.size, bounds.outWidth, bounds.outHeight, bounds.outMimeType)) return@withContext null
+        val shorter = minOf(bounds.outWidth, bounds.outHeight)
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(shorter, shorter, PREVIEW_SIDE) }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return@withContext null
+        coverScaled(bitmap, PREVIEW_SIDE).asImageBitmap()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** The preview's avatar is `avatar.lg`: 44 dp, under 200 px on any phone. */
+private const val PREVIEW_SIDE = 192
 
 // ----- appearance ----------------------------------------------------------------------------------
 
@@ -922,7 +978,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.open()
             SettingsSection.Sessions -> sessions.open()
             SettingsSection.Profile -> profile.open()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy -> Unit
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
         onOpened()
     }
@@ -933,7 +989,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.hide()
             SettingsSection.Sessions -> sessions.hide()
             SettingsSection.Profile -> profile.hide()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy -> Unit
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
     }
 
@@ -943,7 +999,7 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.close()
             SettingsSection.Sessions -> sessions.close()
             SettingsSection.Profile -> profile.close()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy -> Unit
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
         }
     }
 

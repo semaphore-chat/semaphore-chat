@@ -232,6 +232,10 @@ pub enum ShareVp8Reason {
     NextCall,
     /// No H.264 encoder on this computer at all.
     NoEncoder,
+    /// The share asked for H.264, but the encoder couldn't encode it and libwebrtc moved the
+    /// sender to the VP8 backup. The capture dialog names the size and frame rate it refused, and
+    /// replay can't record the share.
+    EncoderFailed,
 }
 
 impl ShareVp8Reason {
@@ -249,6 +253,11 @@ impl ShareVp8Reason {
             }
             Self::NoEncoder => {
                 "Replay needs an H.264 screen share; this one is VP8 (this computer has no H.264 encoder)."
+            }
+            // The capture dialog's status line says this, with the size: see
+            // `ReplayState::Unsupported` and `replay_unsupported_line`.
+            Self::EncoderFailed => {
+                "Replay can't record this share: your video encoder couldn't handle it."
             }
         }
     }
@@ -276,6 +285,9 @@ pub struct LocalMediaView {
     /// VP8 does not, and [`Self::screen_vp8_reason`] says why.
     pub screen_codec: ShareVideoCodec,
     pub screen_vp8_reason: Option<ShareVp8Reason>,
+    /// The share's top layer as the engine sends it (after any H.264 cap), when it knows: the
+    /// replay capture dialog names it when the encoder couldn't handle it.
+    pub screen_video: Option<ShareVideoFormat>,
     /// The system audio that goes with the screen. Its failing leaves the screen on.
     pub screen_audio: LocalShare,
     /// Whether this call lets us send a camera, and a screen with its audio: the room's publish
@@ -290,6 +302,14 @@ pub struct LocalMediaView {
     /// W4: the soundboard sound playing into the call (`MediaEngine::play_soundboard`'s
     /// `sound_id`), until it ends or is stopped.
     pub soundboard: Option<String>,
+}
+
+/// A screen share's top layer: the size and frame rate the engine encodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShareVideoFormat {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 /// Our published screen share, as the server's replay buffer names it.

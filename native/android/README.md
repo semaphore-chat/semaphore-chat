@@ -311,6 +311,18 @@ count, a live DM landing in the list, its row opening the conversation, a reply 
 Back to the inbox with the conversation read, and, sent home, a DM posted to the shade whose tap
 opens that conversation over the inbox.
 
+`DeviceFriendsTest` covers friends over the fake server's friends routes: the inbox's Friends
+entry with the scenario's incoming request on its badge, Accept on Pending, Add friend by
+username, and Block (confirmed) then Unblock on a friend's profile. The other side of each request
+is the scenario's: the fake server serves one signed-in user, not a second live client.
+
+`DeviceCallTeardownTest` joins the LiveKit stack's room 12 times (`teardownRuns=<n>` in
+`ANDROID_TEST_ARGS` for more) and closes the room from another thread at the first ICE candidate
+after the server's answer or offer, with 0 to 1.5 ms of jitter, then leaves through core: a call
+that ends while LiveKit is still applying a description must not take the app down (#1258, see
+[LiveKit patch](#livekit-patch)). The window is a few milliseconds wide, so it is a regression
+loop rather than a sure reproduction; the `SemaphoreTeardown` log line says how many closes landed.
+
 `DeviceDmCallTest` covers DM calls, with push through the fake distributor: a socket ring in the
 DM's prompt and its Decline reaching the server; the DM header's call button joining the DM's room
 in the real LiveKit and opening the call screen; in the background, a ring push posted as the
@@ -329,6 +341,171 @@ trusted-certificate test needs outbound HTTPS from the container (`https://dl.go
 `Dockerfile.android-emulator` pins the emulator (build 16970787, 37.3.10) and the system image
 (`x86_64-34_r04.zip`) by their build-numbered URLs and a sha256 each, like cmdline-tools and
 Gradle, so the runtime cannot change behind a `docker build`.
+
+## LiveKit patch
+
+The app ships fixes for two native crashes in livekit-android 2.31.0 as patches of two of its
+source files.
+
+**`PeerConnectionTransport` (#1258).** A native SIGSEGV in `PeerConnection.addIceCandidate` on
+`LK_RTC_THREAD_1`. `PeerConnectionTransport` applies a remote description inside
+`launchRTCIfNotClosed`, which checks `isClosed()` only before its block, and the block waits for
+libwebrtc's answer with the RTC thread free. A close in that wait (`Room.disconnect()`, a hang-up
+during connect, or the SDK's own full reconnect) disposes the PeerConnection; when the wait ends,
+the block adds the ICE candidates it queued meanwhile to the freed connection. An ICE restart's
+rollback has the same gap and creates an offer on it. Upstream: issue
+[livekit/client-sdk-android#1090](https://github.com/livekit/client-sdk-android/issues/1090), fix
+[livekit/client-sdk-android#1091](https://github.com/livekit/client-sdk-android/pull/1091) (open,
+not in 2.32.0; checked 2026-12-12).
+
+**`LocalParticipant` (#1296).** A native SIGSEGV in `MediaStreamTrack.nativeGetId` (fault address
+0) when a room closes during the mic publish right after a join. `publishTrackImpl` checks
+`track.isDisposed` once, then calls `track.rtcTrack.id()` on the caller's thread, outside
+`withRTCTrack`; `MediaStreamTrack.id()` itself checks the native pointer, then reads it again for
+the native call. `Room.disconnect()` (or the SDK's own disconnect: a server leave, a room closed
+by the server, a failed reconnect) disposes the track on the RTC thread with no ordering against
+that read, so a dispose between the checks and the read hands the native call a null or freed
+track. `publishTracksInfo()` (the published tracks a resume reports) and the backup-codec publish
+read the id the same way. The fix reads the id with `withRTCTrack(null) { id() }`, on the RTC
+thread after an `isDisposed` check there, as `publishVideoTrack` already does: a disposed track
+fails the publish (`LocalTrackPublicationFailed`) or is left out of the report. Still in 2.32.0
+and upstream main (checked 2026-12-12); no upstream issue yet.
+
+How the patch is built:
+
+- `livekit-patch/` compiles the two files against the SDK they patch, each under a modification
+  notice:
+  - `PeerConnectionTransport.kt` from the `v2.31.0` tag with #1091's three `isClosed()` re-checks
+    applied (`livekit-pr-1091.patch` is that diff);
+  - `participant/LocalParticipant.kt` from the `v2.31.0` tag, trimmed to the `LocalParticipant`
+    class and the file's top-level functions, values and typealias (its top-level classes, the
+    publish options, `ParticipantTrackPermission`, `RpcInvocationData` and so on, are not
+    recompiled and stay the SDK's own), with the three id reads moved onto the RTC thread
+    (`livekit-local-participant.patch` is that diff, against the trimmed file).
+
+  The module sees the SDK's `internal` declarations (Kotlin friend paths) and compiles under the
+  SDK's module name (`livekit-android-sdk`, to which the plugin appends `_release`), so the
+  classes' internal members keep the JVM names the rest of the SDK calls
+  (`getPeerConnection$livekit_android_sdk_release`). Nothing depends on the module as a library.
+- `app/build.gradle.kts` registers an artifact transform (`LiveKitPatch`, its `FILES` list the two
+  files) on every configuration the app resolves: in livekit-android's AAR, the classes the module
+  compiled replace the SDK's own from each file (the class, its nested classes and lambdas, and the
+  `Kt` facade; Dagger's generated `_Factory` classes stay). The APK, the JVM tests and the
+  instrumented tests all run the patched classes. The transform fails the build when:
+  - a field or method of a replaced named class, other than a private or synthetic one, is
+    missing from the patched one (a call from the rest of the SDK would not link; an anonymous
+    class, a lambda, is reached only from its own file, and its captures shape its constructor);
+  - a named class of a patched file (not a lambda, an anonymous or a synthetic class) has no
+    patched counterpart, such as `LocalParticipant$PublishListener$DefaultImpls`, which other SDK
+    classes call (a compiler that stopped generating `DefaultImpls` would drop it);
+  - a named class the name rule takes for a patched file's was compiled from another source
+    file, or the module compiles a class of no patched file.
+- `app/src/test/.../io/livekit/android/room/LiveKitPatchTest.kt`, ported from #1091's
+  `PeerConnectionTransportCloseRaceTest`, closes a transport while a held remote description is
+  being applied, on the SDK class the build ships. Without the patch every case fails (1, 2 and 2
+  candidates reach the disposed connection, and the rollback creates 1 offer on it).
+- `app/src/test/.../io/livekit/android/room/participant/LocalParticipantPatchTest.kt` builds a
+  real `Room` over the SDK's own test harness (`io.livekit:livekit-android-test`, test-only) with
+  a real single RTC thread, holds a fake track's `id()` open during a publish and during
+  `publishTracksInfo()`, disposes the track meanwhile as a disconnect does, and checks the dispose
+  waited for the read; and disposes a track just after the publish's early checks, which must
+  fail the publish (`LocalTrackPublicationFailed`) without reading its id. Without the patch the
+  dispose lands inside the read in both held cases, the late-disposed track's id is read, and a
+  disposed published track makes `publishTracksInfo()` throw.
+- Both run without the patch with:
+
+  ```
+  ./gradlew :app:testDebugUnitTest --tests '*LiveKitPatchTest' --tests '*LocalParticipantPatchTest' -Psemaphore.livekitPatch=off
+  ```
+
+  or the whole JVM suite with `SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android.sh`.
+- `DeviceCallTeardownTest` is the emulator's loop for a close mid-join, which can hit either race
+  (`SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android-device-test.sh` installs an APK with neither
+  patched file; its JVM stage still runs on the patched SDK).
+  The windows are too narrow for it to reproduce either crash reliably; the JVM tests are the proof.
+
+`-Psemaphore.livekitPatch=off` turns both files off together. It is for debug and test builds
+only: release configurations always take the patch, and a build that asks for a release task with
+the switch off fails.
+
+Three guards in `gradle.properties` tie the patch to the SDK it was taken from, whatever the switch:
+
+- `semaphore.livekitPatchedVersion`: `checkLiveKitPatchVersion` (before every build) and the
+  transform fail on any other livekit-android ("livekit-android is X, but
+  native/android/livekit-patch patches 2.31.0 ...");
+- `semaphore.livekitPatchedClassSha256` and `semaphore.livekitPatchedLocalParticipantSha256`: the
+  sha256 of that version's own `PeerConnectionTransport.class` and `LocalParticipant.class` (the
+  SDK publishes no sources jar). The transform compares each with the class it replaces, so a bump
+  that only changes the version property fails too.
+
+On a LiveKit bump, for each file:
+
+- if the new release has the fix (for `PeerConnectionTransport`, #1091 or another fix for #1090;
+  for `LocalParticipant`, every `rtcTrack.id()` in the file read inside `withRTCTrack`): delete the
+  file and its `.patch`, its entry in `LiveKitPatch.FILES` and its sha256 property, and check that
+  its test passes on the plain SDK (keep the test). With both files gone, delete `livekit-patch/`,
+  its `include` in `settings.gradle.kts`, the transform section of `app/build.gradle.kts` and the
+  version property;
+- if not, port it:
+  - `PeerConnectionTransport.kt`: take the new tag's file and apply `livekit-pr-1091.patch` (or
+    port it by hand);
+  - `LocalParticipant.kt`: take the new tag's
+    `livekit-android-sdk/src/main/java/io/livekit/android/room/participant/LocalParticipant.kt`,
+    delete its top-level classes, interfaces and enums (keep the `LocalParticipant` class and every
+    top-level `fun`, `val` and `typealias`), then apply `livekit-local-participant.patch` (or port
+    it by hand: every `rtcTrack.id()` read through `withRTCTrack(null) { id() }`, a null id
+    failing the publish), and `grep -n 'rtcTrack.id()'` it for new reads;
+  - then update the module's `compileOnly` versions from the SDK's POM, the version property and
+    the file's sha256 property (from the new AAR's `classes.jar`), the `livekit-android-test`
+    version in `app/build.gradle.kts`, and run both tests with and without the patch.
+
+## LiveKit mic prewarm is off
+
+`LiveKitRoomGateway` builds its room with `AudioOptions(disableAudioPrewarming = true)`
+(`liveKitAudioOptions`). With LiveKit's default prewarm, enabling the mic starts WebRTC's
+`AudioRecordJavaThread` before native `InitRecording`. In webrtc-sdk 150.7871.x
+(`WebRtcAudioRecord`), that thread starts handing buffers to native code once the Java
+`initRecording` has begun, but `AudioRecordJni` only stores `frames_per_buffer_` after that call
+returns. On a new audio device module, where it is still 0, a buffer delivered in between is
+empty, and WebRTC aborts the app on the `AudioRecordJava` thread (`span:521 ... index out of
+range`, #1044, #1262). Loaded emulators hit it often. Without prewarm, the thread starts in native
+`StartRecording`, after `InitRecording` has finished. The only cost is a little mic start-up time
+at publish: frames recorded before `InitRecording` were thrown away anyway. `LiveKitAudioOptionsTest`
+checks that prewarm stays off. `DeviceAudioInitRaceTest` is a stress loop for the race. On a
+4-core local emulator it did not crash in 60 rounds with prewarm on, so it proves nothing there.
+It is a `@StressTest`, which `android-device-test.sh` leaves out of its default run (a skipped test
+fails that run). Run it by naming it, or add `stress=true` to `ANDROID_TEST_ARGS` for a full run
+with it:
+
+```
+ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest native/scripts/android-device-test.sh
+```
+
+**A call whose publisher never negotiates (#1303).** In CI, `DeviceVoiceTest.cameraPublishesWhenTurnedOn`
+sometimes found no camera on LiveKit although the emulator's camera had opened and delivered
+frames. In those runs the call's sending (publisher) connection made its first offer before the
+server's first offer to the receiving connection was handled, and stayed in `have-local-offer`
+for the whole call: no answer was ever applied, and the camera's offer queued behind it (the SDK
+sets `renegotiate` and waits for that answer). Whether the server never answered or the SDK
+dropped the answer is not known yet, so three things now record it:
+
+- debug builds turn on the LiveKit SDK's log (`SemaphoreApp`), so a refused or stale answer is in
+  the per-test logcat;
+- `android-device-test.sh` runs the test LiveKit server at debug level and saves its whole log as
+  `app/build/outputs/androidTest-results/livekit-server.log` (CI uploads it with the results): it
+  shows each offer the server received and each answer it sent;
+- the camera test fails, not skips, when the camera does not arrive, and its message gives each
+  open peer connection's state (`PeerConnectionLog`, read from libwebrtc's logcat lines). It skips
+  only on a device whose `CameraManager` lists no camera.
+
+`DevicePublishLoopTest` (a `@StressTest`) joins the room 100 times on one session, every other
+join with busy threads loading the CPU, and checks each join's mic reaches LiveKit, logging which
+connection changed state first. Two local runs (200 joins) never had the publisher go first and
+never hung, so it does not reproduce the race on a local emulator:
+
+```
+ANDROID_TEST_CLASS=app.semaphorechat.android.DevicePublishLoopTest native/scripts/android-device-test.sh
+```
 
 ## Screen share
 
@@ -383,6 +560,41 @@ Incoming video is not capped by data saver: adaptive stream already asks for the
 tile's size needs. `DeviceVoiceTest.processingSwitchesReachTheMicLive` turns noise suppression
 and auto gain off in a call and checks LiveKit lists the same `MICROPHONE` track without them.
 
+### Watch / Stop watching (opt-in streams)
+
+Streams are opt-in, as on Discord, the web and the desktop (#1125): joining receives every mic and
+the soundboard, and someone's camera, screen share and share audio download nothing until Watch.
+A camera tile shows the avatar and a Watch button (an action on the tile for TalkBack); a share
+tile says Watch stream, and a tap of it watches it and opens it large. Stop watching is in the
+person's options sheet (Watch camera / Stop watching camera, Watch stream / Stop watching stream),
+beside the large share's Fullscreen button and in the fullscreen overlay.
+
+`VoiceStore` holds the watched set (`app/voice/CallWatches.kt`, by LiveKit identity and kind, the
+desktop's rules: a new room or the end of the call forgets it, a stream that goes away between two
+connected views stops being watched, a rejoin keeps it, and an activity recreation keeps it). The
+store hands it to core's `set_watched_streams`, which reaches `LiveKitMediaEngine.setWatchedStreams`.
+The engine asks core's `track_reception` (`app/voice/SubscriptionPolicy.kt`) what each track gets:
+Receive subscribes, Drop unsubscribes, and Pause (a watched picture no tile shows) keeps it
+subscribed while the SDK's adaptive stream pauses it at the server, since the tile's renderer
+detached. The call view demands only watched tiles, because core receives whatever a tile
+demands. `DeviceVoiceTest.joinsRealRoomPublishesAndSubscribes` checks the demo's camera stays
+unsubscribed until Watch, is subscribed after it, and is unsubscribed by Stop watching.
+
+### Someone's options in a call
+
+A tap of a person's tile, or a long press of any tile (a share too; a tap of a share still shows
+it large), opens their sheet (`screens/ParticipantSheet.kt`): Mute for me, User volume and Stream
+volume (0 to 200%, while their share carries audio), View profile, and for a moderator Server
+mute and Remove from call (after a confirm; the call only, core's `remove_from_call`). When the
+server refuses either, the sheet shows its reason ("You can only remove someone you outrank":
+core passes it on as `CoreException.Refused`), or a plain "Couldn't..." line. The volumes
+are a device preference like desktop's (`app/ParticipantVolumes.kt`, file `participant_volumes`),
+kept per signed-in account (the server and our user id), so another account on the phone does
+not inherit them: a slider is heard while it moves and kept when it is let go, and `VoiceStore`
+pushes the account's kept ones into core before every join. Per-user volumes are saved per account, and `LiveKitMediaEngine.sessionEnded()` clears the engine's live volumes at sign-out so the next account starts from its own. `DeviceVoiceTest.participantSheetKeepsAVolumeAndSendsModeratorActions`
+sets a volume on the LiveKit demo from its tile, checks a fresh core plays them at it again, and
+checks the fake server got the mute and the removal.
+
 ## Sideload
 
 ```
@@ -391,6 +603,43 @@ adb install -r native/android/out/semaphore-android-debug.apk
 
 `-r` re-installs over an existing copy, which works because the debug key comes from the volume
 above.
+
+## Updates
+
+Release installs update themselves from the signed release feed, like Signal's website APK: no
+Play Store, no Obtainium needed.
+
+- **Check.** At launch, and then at most every six hours while the process is alive,
+  `UpdateController` asks `semaphore-update` (through `checkForUpdate` in `semaphore-mobile`) for
+  the `apk` artifact on the `native-preview-feed` feed. The feed's Ed25519 signature is verified
+  with the same trusted keys and policy as the desktop updater, before the manifest is parsed.
+  The result is `UpdateState`: Idle, Checking, UpToDate, Available, Downloading, Verifying,
+  Installing, NeedsPermission or Failed. Nothing in the check is fatal; a failure is a state.
+- **Show.** A non-blocking `UpdateBanner` row ("Update available (X.Y.Z)") sits over every screen
+  except Settings → Updates, which has the same controls. Settings → Updates has "Check for
+  updates automatically" (on by default) and "Check now". A debug build checks only when built
+  with `-Psemaphore.updateChecksInDebug=true` (`SEMAPHORE_UPDATE_CHECKS_IN_DEBUG=1` through
+  `android.sh`), so a development install never tries to replace itself. `android.sh` also
+  forwards `SEMAPHORE_UPDATE_FEED_URL` and `SEMAPHORE_UPDATE_PUBLIC_KEY` for a test feed
+  (`native/docs/android-update-test.md`).
+- **Install.** Pressing Update downloads the APK to `cacheDir/updates`, checks the exact size and
+  SHA-256 against the signed manifest (`UpdateFiles`), and hands it to `UpdateInstaller`, which
+  uses `PackageInstaller` with `USER_ACTION_NOT_REQUIRED` on API 31+. The status broadcast is
+  handled: a confirmation intent on API 30 and older, success, or a clear failure — a signature
+  mismatch is named as such. The file is deleted once the session has it.
+- **Permission.** `REQUEST_INSTALL_PACKAGES` is in the manifest; Android still grants "install
+  unknown apps" per app. Without it the app explains, opens
+  `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` for its package, and continues the waiting
+  download when the user returns (`MainActivity.onStart`). This is the one-time step.
+- **Key.** Android only installs an update signed by the same certificate as the installed app.
+  Every release APK is signed with the release keystore (`docs/packaging.md`, "Android release
+  APK"); a debug or throwaway-signed build cannot update a release install. The app says so when
+  Android refuses it.
+
+The JVM tests cover the state machine (`screens/src/test/.../UpdateMachineTest.kt`), the hash and
+size checks, and the install failure words (`app/src/test/.../UpdateFilesRobolectricTest.kt`).
+The end-to-end run on the emulator is not automated yet: `native/docs/android-update-test.md` has
+the manual steps (two test-signed versions and a test-signed feed).
 
 ## CI
 

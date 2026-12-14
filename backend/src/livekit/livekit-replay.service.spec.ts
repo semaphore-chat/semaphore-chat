@@ -5,11 +5,14 @@ import * as path from 'path';
 import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
+  Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { LivekitReplayService } from './livekit-replay.service';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { PermissionsService } from '@/roles/permissions.service';
 import { StorageQuotaService } from '@/storage-quota/storage-quota.service';
 import { TrackType } from 'livekit-server-sdk';
@@ -156,6 +159,99 @@ describe('LivekitReplayService', () => {
         BadRequestException,
       );
     });
+
+    describe('segment readiness check', () => {
+      beforeEach(() => {
+        jest.useFakeTimers({
+          doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+        });
+        db.egressSession.findFirst.mockResolvedValue(null);
+        passthrough.start.mockResolvedValue(session);
+        db.egressSession.findUnique.mockResolvedValue(null);
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('runs 15 seconds after the buffer starts', async () => {
+        await service.startReplayBuffer(params);
+        expect(db.egressSession.findUnique).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        expect(db.egressSession.findUnique).toHaveBeenCalled();
+      });
+
+      it('does not run after shutdown', async () => {
+        await service.startReplayBuffer(params);
+
+        service.onModuleDestroy();
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        expect(db.egressSession.findUnique).not.toHaveBeenCalled();
+      });
+
+      it('a missing session directory is quiet, and the check retries until a chunk lands', async () => {
+        const warn = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => undefined);
+        const storage = unitRef.get(StorageService);
+        const websocket = unitRef.get(WebsocketService);
+        db.egressSession.findUnique.mockResolvedValue({
+          status: 'active',
+          segmentPath: 'session-1',
+        });
+        storage.directoryExists.mockResolvedValue(false);
+
+        await service.startReplayBuffer(params);
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        expect(storage.directoryExists).toHaveBeenCalledWith(
+          '/segments/session-1',
+        );
+        expect(warn).not.toHaveBeenCalled();
+        expect(websocket.sendToRoom).not.toHaveBeenCalled();
+
+        // Still warming up 10 s later.
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(storage.directoryExists).toHaveBeenCalledTimes(2);
+        expect(warn).not.toHaveBeenCalled();
+
+        // The recorder's first chunk created the directory: tell the user.
+        storage.directoryExists.mockResolvedValue(true);
+        storage.listFiles.mockResolvedValue(['chunk-00000.ts']);
+        await jest.advanceTimersByTimeAsync(10_000);
+
+        expect(websocket.sendToRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          ServerEvents.EGRESS_SEGMENTS_READY,
+          { sessionId: 'session-1', channelId: 'channel-1' },
+        );
+
+        // Found: the chain stops.
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(websocket.sendToRoom).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+      });
+
+      it('stops retrying once the buffer is stopped', async () => {
+        await service.startReplayBuffer(params);
+        db.egressSession.findFirst.mockResolvedValue(session);
+        db.egressSession.updateMany.mockResolvedValue({ count: 1 });
+        await service.stopReplayBuffer('user-1');
+        db.egressSession.findUnique.mockClear();
+
+        await jest.advanceTimersByTimeAsync(30_000);
+
+        expect(db.egressSession.findUnique).not.toHaveBeenCalled();
+        expect(unitRef.get(WebsocketService).sendToRoom).not.toHaveBeenCalledWith(
+          'user:user-1',
+          ServerEvents.EGRESS_SEGMENTS_READY,
+          expect.anything(),
+        );
+      });
+    });
   });
 
   describe('capture and stream', () => {
@@ -169,7 +265,7 @@ describe('LivekitReplayService', () => {
       });
       passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
 
-      await expect(service.streamReplay('user-1', 1)).resolves.toBe(
+      await expect(service.streamReplay('user-1', { durationMinutes: 1 })).resolves.toBe(
         '/work/clips/x.mp4',
       );
       expect(passthrough.copyClipNow).toHaveBeenCalledWith(snapshot, {
@@ -183,7 +279,7 @@ describe('LivekitReplayService', () => {
         ...session,
         videoCodec: 'vp8',
       });
-      await expect(service.streamReplay('user-1', 1)).rejects.toThrow(
+      await expect(service.streamReplay('user-1', { durationMinutes: 1 })).rejects.toThrow(
         UnprocessableEntityException,
       );
       expect(passthrough.createSnapshot).not.toHaveBeenCalled();
@@ -265,7 +361,7 @@ describe('LivekitReplayService', () => {
 
     it('has no active session answers 404', async () => {
       db.egressSession.findFirst.mockResolvedValue(null);
-      await expect(service.streamReplay('user-1', 1)).rejects.toThrow(
+      await expect(service.streamReplay('user-1', { durationMinutes: 1 })).rejects.toThrow(
         /No active replay/,
       );
     });

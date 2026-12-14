@@ -95,7 +95,7 @@ android.testOptions.unitTests.all { test ->
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     api("androidx.compose.material3:material3")
     api("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

@@ -11,8 +11,11 @@ import app.semaphorechat.android.kit.chat.RemotePicture
 import app.semaphorechat.android.kit.chat.RemoteKind
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.LinkCard
+import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.chat.GifEmbed
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -39,6 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
@@ -54,6 +62,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -85,8 +94,21 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.chat.ComposerBanner
 import app.semaphorechat.android.kit.chat.ComposerField
 import app.semaphorechat.android.kit.chat.ComposerNotice
+import app.semaphorechat.android.kit.chat.ComposerNoticeAction
 import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.kit.chat.DayDivider
+import app.semaphorechat.android.kit.chat.ListSeparator
+import app.semaphorechat.android.kit.chat.ListSeparatorVariant
+import app.semaphorechat.android.kit.chat.UnreadBar
+import app.semaphorechat.android.kit.chat.SeenLine
+import androidx.compose.runtime.DisposableEffect
+import app.semaphorechat.android.kit.Tabs
+import app.semaphorechat.android.kit.TabItem
+import app.semaphorechat.android.kit.TabsVariant
+import app.semaphorechat.android.kit.chat.GifItem
+import app.semaphorechat.android.kit.chat.GifPanel
+import app.semaphorechat.android.kit.chat.GifPicker
+import app.semaphorechat.android.kit.chat.GifPickerText
 import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiPicker
 import app.semaphorechat.android.kit.chat.EmojiPickerText
@@ -103,6 +125,9 @@ import app.semaphorechat.android.kit.chat.ReactionChip
 import app.semaphorechat.android.kit.chat.ReactionRow
 import app.semaphorechat.android.kit.chat.RowState
 import app.semaphorechat.android.kit.chat.TypingLine
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.AudioTile
 import app.semaphorechat.android.kit.chat.FileTile
 import app.semaphorechat.android.kit.chat.MediaTile
 import app.semaphorechat.android.kit.chat.UploadTile
@@ -128,21 +153,72 @@ object ChatText {
     const val ATTACH_TITLE = "Attach"
     const val ATTACH_MEDIA = "Photos and videos"
     const val ATTACH_FILES = "Files"
+    const val ATTACH_PHOTO = "Take a photo"
+    const val ATTACH_VIDEO = "Record a video"
     const val BACK_TO_INBOX = "Back to the inbox"
     fun start(name: String) = "This is the start of #$name."
+    /** The unread divider's label (the guide's `ListSeparator` "New"). */
+    const val UNREAD = "New"
+    const val COULDNT_MARK_READ = "Couldn't mark the conversation as read. Try again."
+
+    /** How many names "Seen by" spells out before "+N" (desktop's `LINE_NAMES`). */
+    const val SEEN_NAMES = 2
+
+    /** "Seen by Ava, Ben": the first [SEEN_NAMES] readers. */
+    fun seenNames(seen: SeenByModel): String = "Seen by " + seen.readers.take(SEEN_NAMES).joinToString(", ") { it.name }
+
+    /** The readers past the names on the line, never fewer than core counted. */
+    private fun seenRest(seen: SeenByModel): Int = (seen.count - seen.readers.take(SEEN_NAMES).size).coerceAtLeast(0)
+
+    /** "+3" after the names, or null when they are everyone. */
+    fun seenMore(seen: SeenByModel): String? = seenRest(seen).takeIf { it > 0 }?.let { "+$it" }
+
+    /** What TalkBack reads: "Seen by Ava, Ben and 3 more". */
+    fun seenLabel(seen: SeenByModel): String {
+        val rest = seenRest(seen)
+        return if (rest > 0) "${seenNames(seen)} and $rest more" else seenNames(seen)
+    }
+
+    /** The sheet's title: "Seen by Ava" for one, else "Seen by 4". */
+    fun seenTitle(seen: SeenByModel): String =
+        if (seen.count == 1 && seen.readers.isNotEmpty()) "Seen by ${seen.readers[0].name}" else "Seen by ${seen.count}"
+
+    /** The unread bar: "12 new messages since 3:42 PM", or without the time when it isn't loaded. */
+    fun unreadSince(count: Int, since: String?): String {
+        val messages = if (count == 1) "1 new message" else "$count new messages"
+        return if (since == null) messages else "$messages since $since"
+    }
+
+    /** What TalkBack says for several arriving messages: "3 new messages" (#1193). */
+    fun newMessages(count: Int) = "$count new messages"
+
+    /** What TalkBack says for one: "Ava: hello", or just the words when nobody is named. */
+    fun newMessage(author: String, preview: String) = if (author.isEmpty()) preview else "$author: $preview"
+
+    /** The preview of a message whose only words are its files. */
+    const val SENT_ATTACHMENT = "Sent an attachment"
+
+    /** The preview of a message with nothing to read. */
+    const val NEW_MESSAGE = "New message"
+
+    /** The live region the announcements are read from, for the tests. */
+    const val ANNOUNCEMENT_TAG = "chat-announcement"
 }
 
 /** The line at the top of a conversation's history: a channel's, or a DM's. */
 fun chatStartLine(header: ChatHeaderModel): String =
     header.dm?.let { dmStartLine(header.name, it.isGroup) } ?: ChatText.start(header.name)
 
-/** A conversation's avatar in its header: the other person's (with presence), or the group's stack. */
+/**
+ * A conversation's avatar: the other person's (with presence), or the group's stack of at most
+ * [max] faces and a count of the rest.
+ */
 @Composable
-internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
+internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md, max: Int = 2) {
     val first = dm.people.firstOrNull()
     if (dm.isGroup || first == null) {
         // The row and the header show the name as text: the stack keeps it out of the merged row.
-        AvatarStack(dm.people.map { StackPerson(it.id, it.name) }, max = 2, size = AvatarSize.Sm, decorative = true)
+        AvatarStack(dm.people.map { StackPerson(it.id, it.name, picture = it.avatarFileId) }, max = max, size = AvatarSize.Sm, decorative = true)
     } else {
         Avatar(
             first.name,
@@ -154,6 +230,7 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md) {
                 false -> Presence.Offline
             },
             decorative = true,
+            picture = first.avatarFileId,
         )
     }
 }
@@ -175,11 +252,19 @@ class ChatActions(
     val onBack: () -> Unit = {},
     /** A conversation's header was tapped: its details open (members, add people, leave). */
     val onOpenDetails: () -> Unit = {},
+    /** A channel header's Members: the community's members open. */
+    val onOpenMembers: () -> Unit = {},
+    /** A channel header's title or "Channel options": the channel sheet opens. */
+    val onOpenChannelMenu: () -> Unit = {},
     /** "Try again" after the first page failed. */
     val onRetry: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
     val onLoadNewer: () -> Unit = {},
     val onJump: () -> Unit = {},
+    /** The unread bar was tapped and the first unread isn't loaded: read the rows around it. */
+    val onJumpToUnread: () -> Unit = {},
+    /** The unread bar's "Mark as read": the conversation is read to its newest, the divider goes. */
+    val onMarkAllRead: () -> Unit = {},
     /** The reader scrolled away from the newest row (`true`), or back to it. */
     val onAwayChanged: (Boolean) -> Unit = {},
     /** The newest row is on screen, at the live edge: it may be marked read. */
@@ -187,6 +272,8 @@ class ChatActions(
     /** A link was tapped: its checked address (`check_link`'s, never the text it was written as). */
     val onOpenLink: (String) -> Unit = {},
     val onOpenChannel: (String) -> Unit = {},
+    /** A person's profile, by user id: a message author's name or avatar, or an @mention. */
+    val onOpenProfile: (String) -> Unit = {},
     /** The composer's text or caret changed. */
     val onDraftChange: (TextFieldValue) -> Unit = {},
     /** The composer's field has drawn this value (`ComposerField`'s `onShown`). */
@@ -201,10 +288,19 @@ class ChatActions(
     val onAttachMedia: () -> Unit = {},
     /** Pick any files (the system's document picker). */
     val onAttachFiles: () -> Unit = {},
+    /** Take a photo with the phone's camera app; null: no camera app, the row is hidden. */
+    val onTakePhoto: (() -> Unit)? = null,
+    /** Record a video with the phone's camera app; null: no camera app, the row is hidden. */
+    val onRecordVideo: (() -> Unit)? = null,
     /** Remove a picked file from the composer, by its place in the tray. */
     val onRemoveFile: (Int) -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
+    /**
+     * A picture or video tapped: the viewer over the message's [media] (its pictures and videos,
+     * in order) at [index]. Without one, the tap opens the file like any other.
+     */
+    val onOpenMedia: ((media: List<AttachmentModel>, index: Int) -> Unit)? = null,
     /** Retry a failed upload: the send's client nonce and core's upload id. */
     val onRetryUpload: (String, ULong) -> Unit = { _, _ -> },
     /** Remove an upload from its message: the send's client nonce and core's upload id. */
@@ -215,12 +311,18 @@ class ChatActions(
     val onOpenCall: () -> Unit = {},
     /** Decline the DM's ringing call. */
     val onDeclineCall: () -> Unit = {},
+    /** Unblock, on the notice in a DM with someone the reader blocked: their user id (#1259). */
+    val onUnblock: (String) -> Unit = {},
     /** Toggles the reader's reaction: the message id and the reaction's key. */
     val onReact: (String, String) -> Unit = { _, _ -> },
     /** Copy puts a message's words on the clipboard. */
     val onCopy: (String) -> Unit = {},
+    /** "Copy message link" (#1177): the message's web link to the clipboard; null: no row. */
+    val onCopyLink: ((ChatMessage) -> Unit)? = null,
     /** Deletes a message, once the sheet's question was answered. */
     val onDelete: (String) -> Unit = {},
+    /** A moderator's removal of someone else's message, with the reason typed (null: none). */
+    val onRemove: (String, String?) -> Unit = { id, _ -> onDelete(id) },
     val onPin: (String) -> Unit = {},
     val onUnpin: (String) -> Unit = {},
     /** Who reacted: the message id, and the reaction whose group comes first (null: the message's order). */
@@ -244,7 +346,35 @@ class ChatActions(
     val onFollowThread: () -> Unit = {},
     /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
     val onFocusShown: () -> Unit = {},
+    /** The composer's GIF tab is shown (`true`) or not: only while it is are GIFs read. */
+    val onGifShown: (Boolean) -> Unit = {},
+    /** The GIF search's text changed. */
+    val onGifQuery: (String) -> Unit = {},
+    /** A GIF was picked: it is sent as a message of its own. */
+    val onGifPick: (GifItem) -> Unit = {},
+    /** The GIF grid's end came into view. */
+    val onGifMore: () -> Unit = {},
+    /** "Try again" after the GIFs failed to load. */
+    val onGifRetry: () -> Unit = {},
+    /** The GIF notice's Allow: pictures from other sites on (the Privacy setting). */
+    val onGifAllow: () -> Unit = {},
+    /** An audio attachment's Play, Pause, Resume or replay, by its file id. */
+    val onAudioPlayPause: (String) -> Unit = {},
+    /** An audio attachment's seek bar moved, by its file id and the position in ms. */
+    val onAudioSeek: (String, Long) -> Unit = { _, _ -> },
 )
+
+/** The composer's GIF tab, when the server offers GIF search: the search's text, and what it shows (null until shown). */
+data class GifTab(val query: String = "", val panel: GifPanel? = null)
+
+/** The composer panel's tabs (Discord's phone picker): emoji, and GIFs when the server has them. */
+object ExpressionText {
+    const val EMOJI = "Emoji"
+    const val GIFS = GifPickerText.TAB
+    const val TABS = "Emoji and GIFs"
+    const val EMOJI_TAB = "emoji"
+    const val GIF_TAB = "gifs"
+}
 
 /**
  * Inserts [text] at the caret of [value], replacing the selection, and puts the caret after it
@@ -288,6 +418,12 @@ fun ChatScreen(
     initialReactFor: Long? = null,
     /** The composer's emoji panel is open at the start (a story's). */
     initialEmojiPanel: Boolean = false,
+    /** The composer's GIF tab; null when the server offers no GIF search. */
+    gifs: GifTab? = null,
+    /** The panel opens on its GIF tab (a story's). */
+    initialGifTab: Boolean = false,
+    /** The audio attachment playing (or loading, paused or failed), if any: its row shows this. */
+    audio: AudioPlayback = AudioPlayback(),
 ) {
     // The message whose actions are open, by its row key, and whether Delete's question shows.
     var actionKey by rememberSaveable { mutableStateOf(initialActionsFor) }
@@ -321,10 +457,60 @@ fun ChatScreen(
             actions.onEditEnded()
         }
     }
+    // TalkBack's announcement of messages arriving while the reader is scrolled up (#1193):
+    // MessageAnnouncer decides, the polite live region in the root Box says it, and a timer is the
+    // desktop's two-second window. A landing (a page of history, a conversation opened again) is a
+    // reset: the batch it interrupts is dropped, and its timer says nothing.
+    val announcer = remember { MessageAnnouncer() }
+    var announcement by remember { mutableStateOf("") }
+    val announcementTimer = remember { mutableStateOf<Job?>(null) }
+    val lastLanding = remember { mutableStateOf(chat.landing) }
+    // Away as it was before this change: rows landing at the live edge move the list's anchor for
+    // a frame (the newest row slides in below), which must not read as the reader having scrolled up.
+    val lastAway = remember { mutableStateOf(false) }
+    val announceScope = rememberCoroutineScope()
+    // The Jump to latest control's signal: the list has moved off its newest row.
+    val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(chat.messages, away, chat.atLiveEdge, chat.face, chat.landing) {
+        if (chat.landing != lastLanding.value) {
+            lastLanding.value = chat.landing
+            announcer.reset()
+            announcementTimer.value?.cancel()
+            announcementTimer.value = null
+        }
+        val awayBefore = lastAway.value
+        lastAway.value = away
+        // A detached list is not away from the live edge but at it: its newer pages are history.
+        val windowStarted = announcer.observe(
+            chat.messages,
+            away = awayBefore && chat.atLiveEdge,
+            loading = chat.face != ChatFace.Ready,
+        )
+        if (windowStarted) {
+            val epoch = announcer.epoch()
+            announcementTimer.value = announceScope.launch(UiDispatcher) {
+                delay(ANNOUNCEMENT_WINDOW_MS)
+                announcementTimer.value = null
+                val said = announcer.flush(epoch) ?: return@launch
+                // A live region only says a change: clear it, then set the words a frame later.
+                announcement = ""
+                delay(ANNOUNCEMENT_SETTLE_MS)
+                announcement = said.text
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            announcementTimer.value?.cancel()
+            announcementTimer.value = null
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
         Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
-            ChatHeader(header, actions)
+            // A DM with someone the reader blocked: no calls either, as no messages (#1259).
+            val blockedPartner = (composer.access as? ComposerAccess.Blocked)?.kind is BlockedKind.BlockedUser
+            ChatHeader(header, actions, callsBlocked = blockedPartner)
             header.call?.takeIf { it.mode == DmCallMode.Ringing }?.let { call ->
                 Box(Modifier.padding(horizontal = Tokens.Space.Sm).padding(bottom = Tokens.Space.Sm)) {
                     IncomingCallBanner(
@@ -333,6 +519,8 @@ fun ChatScreen(
                         onJoin = { actions.onCall(false) },
                         onDecline = actions.onDeclineCall,
                         elsewhere = call.elsewhere,
+                        // A 1:1's ring: the other person is the caller.
+                        picture = header.dm?.takeIf { !call.isGroup }?.people?.singleOrNull()?.avatarFileId,
                     )
                 }
             }
@@ -346,7 +534,7 @@ fun ChatScreen(
                     ChatFace.Ready -> if (chat.messages.isEmpty()) {
                         StateMessage(ChatText.EMPTY_TITLE, ChatText.EMPTY_LINE)
                     } else {
-                        ChatList(chatStartLine(header), chat, format, actions, listState) { actionKey = it.key }
+                        ChatList(chatStartLine(header), chat, format, actions, listState, away, audio) { actionKey = it.key }
                     }
                 }
             }
@@ -364,6 +552,8 @@ fun ChatScreen(
                 emoji = emoji,
                 emojiOpen = emojiPanel,
                 onEmojiOpenChange = { emojiPanel = it },
+                gifs = gifs,
+                initialGifTab = initialGifTab,
             ) {
                 val saving = composer.mode is ComposerMode.Editing
                 actions.onSend()
@@ -373,6 +563,16 @@ fun ChatScreen(
             }
         }
     }
+    // What "3 new messages" or "Ava: hello" is read from: a polite live region with no look.
+    Box(
+        Modifier
+            .size(Tokens.Space.Xs)
+            .testTag(ChatText.ANNOUNCEMENT_TAG)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = announcement
+            },
+    )
     AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
     MessageActionsSheet(
         actionMessage,
@@ -386,6 +586,7 @@ fun ChatScreen(
         actions,
         onMoreReactions = emoji?.let { { key -> reactKey = key } },
         onReplyInThread = { message -> actions.onOpenThread(message) },
+        emoji = emoji,
     )
     ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
@@ -414,7 +615,7 @@ internal fun ReactionPickerSheet(emoji: EmojiData?, message: ChatMessage?, onClo
     }
 }
 
-/** What to attach: photos and videos through the photo picker, or any file. */
+/** What to attach: photos and videos through the photo picker, any file, or a new photo or video from the camera app. */
 @Composable
 internal fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatActions) {
     Sheet(open = open, onClose = onClose, title = ChatText.ATTACH_TITLE) {
@@ -426,6 +627,18 @@ internal fun AttachSheet(open: Boolean, onClose: () -> Unit, actions: ChatAction
             onClose()
             actions.onAttachFiles()
         })
+        actions.onTakePhoto?.let { take ->
+            ListRow(ChatText.ATTACH_PHOTO, leading = { Icon(Icons.Camera, size = IconSize.Md) }, onClick = {
+                onClose()
+                take()
+            })
+        }
+        actions.onRecordVideo?.let { record ->
+            ListRow(ChatText.ATTACH_VIDEO, leading = { Icon(Icons.Video, size = IconSize.Md) }, onClick = {
+                onClose()
+                record()
+            })
+        }
     }
 }
 
@@ -442,6 +655,9 @@ internal fun ComposerArea(
     onEmojiOpenChange: (Boolean) -> Unit,
     /** The field's placeholder, when it isn't the channel's. */
     placeholder: String? = null,
+    /** The panel's GIF tab; null: emoji only. */
+    gifs: GifTab? = null,
+    initialGifTab: Boolean = false,
     onSend: () -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -513,11 +729,14 @@ internal fun ComposerArea(
             is ComposerAccess.Blocked -> ComposerNotice(
                 access.text,
                 when (access.kind) {
-                    BlockedKind.NoPermission -> Icons.Lock
+                    BlockedKind.NoPermission, is BlockedKind.BlockedUser -> Icons.Lock
                     BlockedKind.ReadOnly -> Icons.Megaphone
                     BlockedKind.TimedOut -> Icons.Info
                 },
                 reason = access.reason,
+                action = (access.kind as? BlockedKind.BlockedUser)?.let { blocked ->
+                    ComposerNoticeAction(BlockedDmText.UNBLOCK, { actions.onUnblock(blocked.userId) }, busy = blocked.busy, icon = Icons.LockOpen)
+                },
             )
             ComposerAccess.Open -> {
                 val suggestions = composer.suggestions
@@ -528,7 +747,7 @@ internal fun ComposerArea(
                             label = suggestion.label,
                             detail = suggestion.insertText.takeIf { suggestion.kind == SuggestionKind.User },
                             look = when (suggestion.kind) {
-                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id)
+                                SuggestionKind.User -> SuggestionLook.Person(suggestion.id, suggestion.avatarFileId)
                                 SuggestionKind.Channel -> SuggestionLook.Channel
                                 else -> SuggestionLook.Group
                             },
@@ -583,7 +802,8 @@ internal fun ComposerArea(
                     // The keyboard is up when it takes room at the bottom (`isImeVisible` reads true
                     // where no insets are dispatched at all, as under Robolectric).
                     maxLines = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) ComposerCaps.KEYBOARD_ROWS else ComposerCaps.PHONE_ROWS,
-                    canSend = ready && when (mode) {
+                    counter = composer.counter,
+                    canSend = ready && !composer.overLimit && when (mode) {
                         is ComposerMode.Editing -> draft.text.isNotBlank() || mode.allowBlank
                         else -> draft.text.isNotBlank() || composer.files.isNotEmpty()
                     },
@@ -620,12 +840,53 @@ internal fun ComposerArea(
                     val target = if (keyboardDp > 0f) keyboardDp.dp else minOf((screen * EMOJI_PANEL_FRACTION).dp, EMOJI_PANEL_MAX)
                     val imeDp = with(density) { ime.getBottom(density).toDp() }
                     val panel = if (imeDp > 0.dp) (target - imeDp).coerceAtLeast(EMOJI_PANEL_MIN) else target
-                    EmojiPicker(
-                        emoji,
-                        onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
-                        modifier = Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
-                        focusRequester = panelFocus,
-                    )
+                    // An edit can't send a GIF: the tab is offered for a new message (or a reply) only.
+                    val gifTab = gifs.takeIf { mode !is ComposerMode.Editing }
+                    // Each opening starts on Emoji, as Discord's does (a story may start on GIFs).
+                    var tab by rememberSaveable { mutableStateOf(if (initialGifTab) ExpressionText.GIF_TAB else ExpressionText.EMOJI_TAB) }
+                    val showingGifs = gifTab != null && tab == ExpressionText.GIF_TAB
+                    DisposableEffect(showingGifs) {
+                        actions.onGifShown(showingGifs)
+                        onDispose { if (showingGifs) actions.onGifShown(false) }
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().height(panel).testTag(EmojiPickerText.PANEL_TAG),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                    ) {
+                        if (gifTab != null) {
+                            Tabs(
+                                tabs = listOf(TabItem(ExpressionText.EMOJI_TAB, ExpressionText.EMOJI), TabItem(ExpressionText.GIF_TAB, ExpressionText.GIFS)),
+                                value = tab,
+                                onChange = { tab = it },
+                                label = ExpressionText.TABS,
+                                variant = TabsVariant.Segmented,
+                                fullWidth = true,
+                            )
+                        }
+                        if (showingGifs) {
+                            GifPicker(
+                                panel = gifTab?.panel ?: GifPanel.Loading,
+                                query = gifTab?.query.orEmpty(),
+                                onQueryChange = actions.onGifQuery,
+                                onPick = { item ->
+                                    // Sent at once, as its own message; the panel closes (Discord's).
+                                    actions.onGifPick(item)
+                                    onEmojiOpenChange(false)
+                                },
+                                onLoadMore = actions.onGifMore,
+                                onRetry = actions.onGifRetry,
+                                onAllow = actions.onGifAllow,
+                                modifier = Modifier.fillMaxWidth().weight(1f).testTag(GifPickerText.PANEL_TAG),
+                            )
+                        } else {
+                            EmojiPicker(
+                                emoji,
+                                onPick = { cell -> actions.onDraftChange(insertAtCaret(draft, cell.insertText())) },
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                focusRequester = panelFocus,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -633,7 +894,7 @@ internal fun ComposerArea(
 }
 
 @Composable
-private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
+private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions, callsBlocked: Boolean = false) {
     val onBack = actions.onBack
     Row(
         modifier = Modifier.fillMaxWidth().padding(Tokens.Space.Sm),
@@ -652,29 +913,39 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions) {
                 size = IconSize.Md,
             )
         } else {
-            DmLeading(dm)
+            // One face and the count: the header's call buttons and Info leave a phone's group name little room.
+            DmLeading(dm, max = 1)
         }
         val subtitle = if (dm != null) dmSubtitle(dm).orEmpty() else header.community
-        Column(Modifier.weight(1f)) {
+        // A channel's title opens its sheet, as Discord's; "Channel options" below is the visible way.
+        val titleTap = if (dm == null && header.menu) {
+            Modifier.clickable(onClickLabel = ChannelMenuText.OPEN, role = Role.Button, onClick = actions.onOpenChannelMenu)
+        } else {
+            Modifier
+        }
+        Column(Modifier.weight(1f).then(titleTap)) {
             Text(header.name, variant = TextVariant.Name, heading = true, truncate = true)
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
             }
         }
-        header.call?.let { call -> DmCallButtons(call, actions) }
+        header.call?.let { call -> DmCallButtons(call, actions, enabled = !callsBlocked) }
         if (dm != null) IconButton(Icons.Info, label = PeopleText.DETAILS, onClick = actions.onOpenDetails)
+        if (dm == null && header.members) IconButton(Icons.Users, label = MembersText.OPEN, onClick = actions.onOpenMembers)
+        if (dm == null && header.menu) IconButton(Icons.Ellipsis, label = ChannelMenuText.OPEN, onClick = actions.onOpenChannelMenu)
     }
 }
 
 /** The DM header's call buttons: voice and video, or "Open call" while the call is yours. */
 @Composable
-private fun DmCallButtons(call: DmCallModel, actions: ChatActions) {
+private fun DmCallButtons(call: DmCallModel, actions: ChatActions, enabled: Boolean = true) {
     when (call.mode) {
         DmCallMode.InCall, DmCallMode.Joining ->
             IconButton(Icons.Phone, label = DmCallText.OPEN, onClick = actions.onOpenCall, variant = IconButtonVariant.Soft, selected = true)
         DmCallMode.Idle, DmCallMode.Ringing -> {
-            IconButton(Icons.Phone, label = DmCallText.VOICE, onClick = { actions.onCall(false) })
-            IconButton(Icons.Video, label = DmCallText.VIDEO, onClick = { actions.onCall(true) })
+            // Off in a DM with someone blocked: a call can't start there.
+            IconButton(Icons.Phone, label = DmCallText.VOICE, onClick = { actions.onCall(false) }, enabled = enabled)
+            IconButton(Icons.Video, label = DmCallText.VIDEO, onClick = { actions.onCall(true) }, enabled = enabled)
         }
     }
 }
@@ -732,10 +1003,20 @@ private fun ChatList(
     format: ChatFormat,
     actions: ChatActions,
     listState: LazyListState,
+    /** The reader scrolled off the newest row (the screen's, shared with the announcements). */
+    away: Boolean,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
-    val entries = remember(chat.messages, format) { chatEntries(chat.messages, format).asReversed() }
+    val unreadAfter = chat.unread?.afterKey
+    val entries = remember(chat.messages, format, unreadAfter) { chatEntries(chat.messages, format, unreadAfter).asReversed() }
+    val dividerIndex = remember(entries) { entries.indexOfFirst { it is ChatEntry.Unread } }
     val scope = rememberCoroutineScope()
+    // "Seen by"'s list of everyone, opened from its line; it closes when the line goes.
+    var seenOpen by rememberSaveable { mutableStateOf(false) }
+    val showSeen = { seenOpen = true }
+    val seenGone = chat.seen == null
+    LaunchedEffect(seenGone) { if (seenGone) seenOpen = false }
 
     // Read at composition, before the new rows are laid out: was the newest row on screen?
     val newest = chat.messages.lastOrNull()?.key
@@ -754,12 +1035,45 @@ private fun ChatList(
         }
     }
 
+    // Opening where the unread start (Discord's): once this visit's open has landed
+    // ([ChatModel.landing]), a divider above the screen is brought to its top, once per landing.
+    // Rows and a divider shown before it are the last visit's and are never placed from. Until
+    // it's placed nothing is marked read, so the open doesn't read what the reader hasn't seen.
+    var placedLanding by remember(listState) { mutableStateOf(-1) }
+    val placed = chat.landing != 0 && placedLanding == chat.landing
+    LaunchedEffect(chat.landing, dividerIndex, chat.messages.isEmpty(), chat.focusKey) {
+        val landing = chat.landing
+        if (landing == 0 || placedLanding == landing || chat.messages.isEmpty()) return@LaunchedEffect
+        // Nothing to place (nothing unread, a mention's jump, or the divider's row isn't loaded):
+        // this landing is done all the same, so a divider that comes later doesn't move the list.
+        if (dividerIndex >= 0 && chat.focusKey == null && !dividerShown(listState, dividerIndex)) {
+            placeAtTop(listState, dividerIndex)
+        }
+        placedLanding = landing
+    }
+
+    // The bar shows while the divider is above the screen (or not loaded), until the reader has
+    // been at the newest row: reading on below the divider, it takes them back to it.
+    var readToNewest by remember(listState, chat.landing) { mutableStateOf(false) }
+    val dividerAbove by remember(listState, dividerIndex) {
+        derivedStateOf {
+            val top = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            dividerIndex < 0 || dividerIndex > top
+        }
+    }
+    val since = remember(chat.messages, unreadAfter) {
+        val after = chat.messages.indexOfFirst { it.key == unreadAfter }
+        if (after >= 0) chat.messages.getOrNull(after + 1)?.sentAtMs else null
+    }
+
     // Everything read from the list is keyed on it, and every effect on the actions: one call site
     // shows one channel, then another (a #mention, then Back), each with its own list and actions.
-    val away by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     LaunchedEffect(away, actions) { actions.onAwayChanged(away) }
-    LaunchedEffect(newest, away, chat.atLiveEdge, actions) {
-        if (!away && chat.atLiveEdge) actions.onSeenNewest()
+    LaunchedEffect(newest, away, chat.atLiveEdge, placed, actions) {
+        if (placed && !away && chat.atLiveEdge) {
+            readToNewest = true
+            actions.onSeenNewest()
+        }
     }
 
     val nearTop by remember(listState) {
@@ -787,7 +1101,17 @@ private fun ChatList(
             items(entries, key = { it.key }, contentType = { it::class }) { entry ->
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
-                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, onMessageActions)
+                    is ChatEntry.Unread -> ListSeparator(ChatText.UNREAD, ListSeparatorVariant.Unread)
+                    is ChatEntry.Message -> MessageItem(
+                        entry,
+                        format,
+                        actions,
+                        chat.rights,
+                        audio,
+                        onMessageActions,
+                        seen = chat.seen?.takeIf { it.messageKey == entry.message.key },
+                        onShowSeen = showSeen,
+                    )
                 }
             }
             item(key = "top", contentType = "top") { ListTop(startLine, chat, actions.onLoadOlder) }
@@ -804,7 +1128,41 @@ private fun ChatList(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.Sm),
             )
         }
+        val unread = chat.unread
+        if (unread != null && placed && !readToNewest && dividerAbove) {
+            UnreadBar(
+                ChatText.unreadSince(unread.count, since?.let(format::listTime)),
+                // Not loaded: the app reads the rows around it, and their landing places it.
+                onJump = {
+                    if (dividerIndex >= 0) scope.launch { placeAtTop(listState, dividerIndex) } else actions.onJumpToUnread()
+                },
+                onMarkRead = actions.onMarkAllRead,
+                modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),
+            )
+        }
     }
+    SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false })
+}
+
+/** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */
+private suspend fun dividerShown(listState: LazyListState, index: Int): Boolean {
+    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > index }
+    val info = listState.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+    return item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset
+}
+
+/**
+ * Brings the list's [index] to the top of the screen, the newer rows below it. The list is
+ * reversed, so the item is first brought to the bottom, then the list scrolls toward the newest
+ * by the rest of the screen.
+ */
+private suspend fun placeAtTop(listState: LazyListState, index: Int) {
+    listState.scrollToItem(index)
+    val info = listState.layoutInfo
+    val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
+    val rest = info.viewportEndOffset - info.viewportStartOffset - size
+    if (rest > 0) listState.scrollBy(-rest.toFloat())
 }
 
 @Composable
@@ -813,9 +1171,14 @@ internal fun MessageItem(
     format: ChatFormat,
     actions: ChatActions,
     rights: MessageRights,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
     /** Inside a thread: no "N replies" link (the thread's own count is the divider) and no nested thread. */
     inThread: Boolean = false,
+    /** "Seen by" when this is the reader's own newest message in a DM. */
+    seen: SeenByModel? = null,
+    /** A tap on "Seen by" in a group DM: everyone who has seen it. */
+    onShowSeen: () -> Unit = {},
 ) {
     val message = entry.message
     // A GIF message draws the GIF instead of its link while pictures from other sites are on and
@@ -831,6 +1194,7 @@ internal fun MessageItem(
     MessageRow(
         author = message.author,
         authorColourId = message.authorId,
+        authorPicture = message.authorAvatarFileId,
         time = format.time(message.sentAtMs),
         pieces = if (showGif) emptyList() else message.pieces,
         continued = entry.continued,
@@ -852,12 +1216,13 @@ internal fun MessageItem(
                     cards.forEach { card ->
                         LinkCard(card.site, card.title, card.description, card.imageUrl, onOpen = { actions.onOpenLink(card.url) })
                     }
-                    if (hasFiles) Attachments(message, actions)
+                    if (hasFiles) Attachments(message, actions, audio)
                 }
             }
         },
         onLink = actions.onOpenLink,
-        onMention = { target -> if (target is MentionTarget.Channel) actions.onOpenChannel(target.id) },
+        onMention = { target -> openMention(target, actions) },
+        onAuthor = message.authorId.takeIf { it.isNotBlank() }?.let { id -> { actions.onOpenProfile(id) } },
         onRetry = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onRetrySend(nonce) } },
         onDelete = message.clientNonce?.takeIf { message.state is MessageState.Failed }?.let { nonce -> { actions.onDiscardSend(nonce) } },
         reactions = message.reactions.takeIf { it.isNotEmpty() && message.id != null }?.let { list ->
@@ -884,6 +1249,17 @@ internal fun MessageItem(
         // action for one without.
         onLongPress = messageActions(message, rights)?.let { { onMessageActions(message) } },
         onOpenThread = message.id?.takeIf { !inThread && message.replyCount > 0 && !message.removed }?.let { { actions.onOpenThread(message) } },
+        seen = seen?.let { line ->
+            {
+                SeenLine(
+                    ChatText.seenNames(line),
+                    ChatText.seenMore(line),
+                    label = ChatText.seenLabel(line),
+                    // One reader is all the line says; with more, a tap lists them.
+                    onShow = onShowSeen.takeIf { line.count > 1 },
+                )
+            }
+        },
     )
 }
 
@@ -903,13 +1279,26 @@ internal fun ActionProblem(text: String, onDismiss: () -> Unit) {
 
 /** A message's files: what was sent, then what is still on its way, each with its own actions. */
 @Composable
-private fun Attachments(message: ChatMessage, actions: ChatActions) {
+private fun Attachments(message: ChatMessage, actions: ChatActions, audio: AudioPlayback) {
+    val media = message.attachments.filter { it.look != AttachmentLook.File }
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         message.attachments.forEach { file ->
-            val open = { actions.onOpenAttachment(file) }
+            val viewer = actions.onOpenMedia
+            val open = {
+                val at = media.indexOf(file)
+                if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
+            }
             val size = fileSizeText(file.sizeBytes)
-            when (file.look) {
-                AttachmentLook.File -> FileTile(file.name, size, if (file.mimeType.startsWith("audio/")) Icons.Music else Icons.Paperclip, open)
+            when {
+                // A sound plays in the row (the app's one player); it is not handed to another app.
+                file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
+                    name = file.name,
+                    size = size,
+                    state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
+                    onPlayPause = { actions.onAudioPlayPause(file.fileId) },
+                    onSeek = { actions.onAudioSeek(file.fileId, it) },
+                )
+                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open)
                 else -> MediaTile(
                     file.fileId,
                     file.name,
@@ -955,4 +1344,11 @@ private fun ListTop(startLine: String, chat: ChatModel, onLoadOlder: () -> Unit)
             else -> Spinner(size = SpinnerSize.Md, label = ChatText.LOADING)
         }
     }
+}
+
+/** A tapped mention: a #channel opens it, an @person their profile; the rest are only drawn. */
+internal fun openMention(target: MentionTarget, actions: ChatActions) = when (target) {
+    is MentionTarget.Channel -> actions.onOpenChannel(target.id)
+    is MentionTarget.User -> actions.onOpenProfile(target.id)
+    MentionTarget.None -> Unit
 }

@@ -4,8 +4,12 @@ import type { CreateMessageSpanDto, Message as WireMessage, ReplyToPreviewDto } 
 /**
  * A span as the client holds it. Spans from the server carry every field, but
  * a message being composed or sent optimistically only has the ones it set.
+ * `specialKind` stays a plain string: the wire `SpanDto` the server returns
+ * types it that way, while a send may only name 'here' / 'channel'.
  */
-export type Span = CreateMessageSpanDto;
+export type Span = Omit<CreateMessageSpanDto, 'specialKind'> & {
+  specialKind?: string | null;
+};
 
 /** Lifecycle status for an optimistically-sent message (PR-13). */
 export type SendStatus = 'pending' | 'failed';

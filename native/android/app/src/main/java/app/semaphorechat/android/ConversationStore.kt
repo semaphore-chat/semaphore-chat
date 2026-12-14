@@ -20,7 +20,10 @@ import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatConnection
+import app.semaphorechat.android.screens.ChatText
 import app.semaphorechat.android.screens.UploadModel
+import app.semaphorechat.android.screens.SeenByModel
+import app.semaphorechat.android.screens.UnreadModel
 import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
@@ -118,8 +121,15 @@ fun applyOps(rows: MutableList<MessageRow>, ops: List<ListOp>): Int {
 
 private fun nameOf(user: UserView): String = user.displayName?.takeIf { it.isNotBlank() } ?: user.username
 
-/** A core run as the kit draws it. A link's address is already `check_link`'s (`message_pieces`). */
-fun chatPiece(piece: MessagePiece, meId: String?): ChatPiece {
+/** Someone under a reaction, for the people sheet: their name and their avatar. */
+fun reactionPerson(user: UserView) = ReactionPerson(user.id, nameOf(user), user.avatarFileId)
+
+/**
+ * A core run as the kit draws it. A link's address is already `check_link`'s (`message_pieces`). A
+ * custom emoji gets its picture's file from [customEmoji] (the community's list): none in a DM, or
+ * for an emoji the list doesn't have, and it draws as `:name:`.
+ */
+fun chatPiece(piece: MessagePiece, meId: String?, customEmoji: (String) -> CustomEmojiRef? = { null }): ChatPiece {
     val style = PieceStyle(piece.style.bold, piece.style.italic, piece.style.strikethrough, piece.style.code)
     val kind = when (val kind = piece.kind) {
         is SegKind.Link -> PieceKind.Link(kind.url)
@@ -127,7 +137,7 @@ fun chatPiece(piece: MessagePiece, meId: String?): ChatPiece {
         is SegKind.SpecialMention -> PieceKind.Mention(MentionTarget.None, mine = kind.kind in EVERYONE)
         is SegKind.ChannelMention -> PieceKind.Mention(MentionTarget.Channel(kind.channelId))
         is SegKind.CommunityMention, is SegKind.AliasMention -> PieceKind.Mention(MentionTarget.None)
-        is SegKind.Emoji -> PieceKind.Emoji(kind.name)
+        is SegKind.Emoji -> PieceKind.Emoji(kind.name, customEmoji(kind.emojiId)?.fileId)
         SegKind.CodeBlock -> PieceKind.CodeBlock
         SegKind.Text -> PieceKind.Text
     }
@@ -166,7 +176,7 @@ fun chatMessage(
         authorId = row.webhook?.id ?: row.author.id,
         author = row.webhook?.name ?: nameOf(row.author),
         sentAtMs = row.sentAtMs,
-        pieces = rules.pieces(row.display, row.segs).map { chatPiece(it, meId) },
+        pieces = rules.pieces(row.display, row.segs).map { chatPiece(it, meId, customEmoji) },
         edited = row.edited,
         removed = row.removed,
         state = when (val state = row.sendState) {
@@ -197,6 +207,7 @@ fun chatMessage(
         reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji), customEmoji) },
         linkCards = if (row.removed) emptyList() else row.linkPreviews.map(::linkCardModel),
         gif = row.gif?.url?.takeIf { !row.removed },
+        authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
     )
 }
 
@@ -306,6 +317,8 @@ class ConversationStore(
      * published before the rows they belong to. Inline for a store with no CoreStore.
      */
     private val onCollector: (() -> Unit) -> Unit = { it() },
+    /** The reader's recent emoji, shared by every conversation; null: none kept (tests). */
+    private val recentEmoji: RecentEmoji? = null,
 ) {
     /** The list's scroll position, kept here rather than in the composition. */
     val listState = LazyListState()
@@ -321,7 +334,7 @@ class ConversationStore(
     private val emojiVersion = MutableStateFlow(0)
 
     /** The emoji picker's data for this conversation's community (built-ins only in a DM). */
-    val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion) }
+    val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion, recentEmoji) }
     private var face: ChatFace = ChatFace.Loading
     private var opening = false
     private var loadingOlder = false
@@ -330,6 +343,14 @@ class ConversationStore(
     private var newCount = 0
     private var connection = ConnectionState.CONNECTED
     private var marked: String? = null
+    /**
+     * The screen has placed the list since the conversation opened (at the first unread, or the
+     * newest) and seen the newest row: until then coming back to the app marks nothing read.
+     */
+    private var screenSawNewest = false
+    /** [ChatModel.landing]: 0 while an open or a jump is on its way, else the last one's number. */
+    private var landing = 0
+    private var landings = 0
     /** On screen with the app in front: only then is anything marked read. */
     private var shown = false
     /** The edge as last published: rows landing at the end count as new only from the live edge. */
@@ -355,6 +376,10 @@ class ConversationStore(
     @Volatile
     private var cachedRights: MessageRights? = null
     private val meId: String? by lazy { (core.session() as? SessionState.SignedIn)?.me?.id }
+    /** "Seen by" as last read from core ([readSeen]), the message it was read for, and whether to read it again. Under [lock]. */
+    private var seen: SeenByModel? = null
+    private var seenFor: String? = null
+    private var seenStale = true
 
     private val stateFlow = MutableStateFlow(ChatModel())
     val state: StateFlow<ChatModel> = stateFlow
@@ -363,6 +388,8 @@ class ConversationStore(
     fun apply(ops: List<ListOp>) = synchronized(lock) {
         ops.filterIsInstance<ListOp.Reset>().forEach { mapper.reset(it.rows) }
         val arrived = applyOps(rows, ops)
+        // A message of mine on its way: the unread divider goes, as Discord's does when you post.
+        if (rows.any { it.sendState == SendState.Pending }) clearUnreadMarker()
         // A page `load_newer` brought toward the present lands at the end too: that is history.
         if (away && wasAtLiveEdge) newCount += arrived
         mapped = mapper.map(rows, meId)
@@ -379,6 +406,7 @@ class ConversationStore(
     fun refresh(connection: ConnectionState, views: Set<ViewKey> = emptySet(), requested: Boolean = false) = synchronized(lock) {
         this.connection = connection
         if (requested || rightsViewsChanged(views)) cachedRights = readRights()
+        if (requested || seenViewsChanged(views)) seenStale = true
         if (emojiViewsChanged(views)) {
             // `Mentionables` also fires for member searches: only a different list is a change.
             // Otherwise every @mention search would redraw reactions and re-read the picker.
@@ -414,6 +442,21 @@ class ConversationStore(
         return known[id]
     }
 
+    /**
+     * Whether [views] changed "Seen by": the DM's read marks, its messages' readers, or the profile
+     * of someone named (a name arrives after the marks that name them).
+     */
+    private fun seenViewsChanged(views: Set<ViewKey>): Boolean {
+        val dm = (conversation as? Conversation.DirectMessage)?.id ?: return false
+        if (views.isEmpty()) return false
+        val named = seen?.readers?.map { it.id }.orEmpty()
+        return views.any { view ->
+            (view is ViewKey.DmPeerReads && view.dmGroupId == dm) ||
+                (view is ViewKey.SeenBy && view.conversation == conversation) ||
+                (view is ViewKey.Profile && view.userId in named)
+        }
+    }
+
     /** Whether [views] changed what [readRights] reads: the community's channels or this channel's moderation. */
     private fun rightsViewsChanged(views: Set<ViewKey>): Boolean {
         if (views.isEmpty()) return false
@@ -434,13 +477,17 @@ class ConversationStore(
         val target = synchronized(lock) {
             if (opening) return
             opening = true
+            screenSawNewest = false
+            // Until this open lands, the rows and the divider are the last visit's: not placed from.
+            landing = 0
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
             wanted?.takeIf { id -> rows.none { it.id == id } }
         }
         scope.launch {
             val failure = try {
-                if (target != null) core.openConversationAt(conversation, target) else core.openConversation(conversation)
+                // With many unread, core reads the rows around the first of them (Discord's open).
+                if (target != null) core.openConversationAt(conversation, target) else core.openConversationUnread(conversation)
                 null
             } catch (error: CoreException) {
                 errorText("", error.message.orEmpty())
@@ -448,6 +495,7 @@ class ConversationStore(
             onCollector {
                 synchronized(lock) {
                     opening = false
+                    landing = ++landings
                     face = when {
                         failure == null || rows.isNotEmpty() -> ChatFace.Ready
                         else -> ChatFace.Failed(failure)
@@ -480,10 +528,11 @@ class ConversationStore(
     }
 
     /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
-    private fun openAround(messageId: String) {
+    private fun openAround(messageId: String): Boolean {
         synchronized(lock) {
-            if (opening) return
+            if (opening) return false
             opening = true
+            landing = 0
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
         }
@@ -497,6 +546,7 @@ class ConversationStore(
             onCollector {
                 synchronized(lock) {
                     opening = false
+                    landing = ++landings
                     face = when {
                         failure == null || rows.isNotEmpty() -> ChatFace.Ready
                         else -> ChatFace.Failed(failure)
@@ -505,6 +555,7 @@ class ConversationStore(
                 }
             }
         }
+        return true
     }
 
     /**
@@ -591,9 +642,12 @@ class ConversationStore(
      * read if the reader is at it.
      */
     fun setShown(shown: Boolean) {
-        synchronized(lock) { this.shown = shown }
+        val saw = synchronized(lock) {
+            this.shown = shown
+            screenSawNewest
+        }
         core.setFocused(shown)
-        if (shown) markSeen()
+        if (shown && saw) markNewest()
     }
 
     /**
@@ -605,13 +659,20 @@ class ConversationStore(
         core.closeConversation(conversation)
     }
 
+    /** The screen saw the newest row (its list placed, at the bottom): it may be marked read. */
+    fun markSeen() {
+        synchronized(lock) { screenSawNewest = true }
+        markNewest()
+    }
+
     /**
-     * The newest row may be marked read: only while [shown] and at the bottom (not away), once per
+     * The newest row may be marked read: only while [shown], at the bottom (not away) and with the
+     * rows reaching the newest there is (a list opened into history doesn't hold it), once per
      * row. A mark that fails is sent again the next time.
      */
-    fun markSeen() {
+    private fun markNewest() {
         val newest = synchronized(lock) {
-            if (!shown || away) return
+            if (!shown || away || !core.atLiveEdge(conversation)) return
             val id = rows.lastOrNull { it.id != null && it.sendState == SendState.Sent }?.id
             if (id == null || id == marked) return
             marked = id
@@ -622,6 +683,47 @@ class ConversationStore(
                 core.markRead(conversation, newest)
             } catch (error: CoreException) {
                 synchronized(lock) { if (marked == newest) marked = null }
+            }
+        }
+    }
+
+    /** The unread divider goes until the conversation next opens. Under [lock] or not. */
+    private fun clearUnreadMarker() {
+        if (conversation !is Conversation.Thread) core.clearUnreadMarker(conversation)
+    }
+
+    /** The unread bar was tapped with the first unread not loaded: read the rows around it. */
+    fun jumpToUnread() {
+        val after = core.unreadMarker(conversation)?.afterMessageId
+        val fetching = after != null && synchronized(lock) { rows.none { it.id == after } } && openAround(after)
+        // Nothing to fetch (the row is held, or rows are on their way already): a landing all the
+        // same, so the list doesn't wait for a divider that may come later and move it unasked.
+        if (!fetching) {
+            synchronized(lock) {
+                if (!opening) landing = ++landings
+                publish()
+            }
+        }
+    }
+
+    /**
+     * The unread bar's "Mark as read": read to the newest, wherever the list is. The divider goes
+     * once the server has it; if it can't be marked, the divider stays and the chat says so.
+     */
+    fun markAllRead() {
+        scope.launch {
+            val marked = try {
+                core.markConversationRead(conversation)
+                true
+            } catch (error: CoreException) {
+                false
+            }
+            onCollector {
+                if (marked) clearUnreadMarker()
+                synchronized(lock) {
+                    if (!marked) actionProblem = ChatText.COULDNT_MARK_READ
+                    publish()
+                }
             }
         }
     }
@@ -691,8 +793,11 @@ class ConversationStore(
         }
     }
 
-    /** Deletes a message (the author's own, or a moderator's removal). Nothing changes until the server agrees. */
-    fun delete(messageId: String) = command(MessageActionText.COULDNT_DELETE) { core.deleteMessage(messageId, null) }
+    /**
+     * Deletes a message (the author's own, or a moderator's removal, with its [reason]). Nothing
+     * changes until the server agrees.
+     */
+    fun delete(messageId: String, reason: String? = null) = command(MessageActionText.COULDNT_DELETE) { core.deleteMessage(messageId, reason) }
 
     fun pin(messageId: String) = command(MessageActionText.COULDNT_PIN) { core.pinMessage(messageId, null) }
 
@@ -819,12 +924,61 @@ class ConversationStore(
                     emoji = shown.emoji,
                     label = shown.label,
                     count = shown.count,
-                    people = users.users.map { ReactionPerson(it.id, nameOf(it)) },
+                    people = users.users.map(::reactionPerson),
                     more = users.more.toInt(),
                     customFileId = shown.customFileId,
                 )
             },
         )
+    }
+
+    /** Core's unread divider for a channel or DM, as the list draws it. Under [lock]. */
+    private fun readUnread(): UnreadModel? {
+        // Before this visit's open lands, core still holds the last visit's divider.
+        if (conversation is Conversation.Thread || (landing == 0 && opening)) return null
+        val marker = core.unreadMarker(conversation) ?: return null
+        return UnreadModel(afterKey = marker.afterSeq, count = marker.unreadCount.toInt())
+    }
+
+    /**
+     * "Seen by" for a DM: who has read the reader's own newest message (sent, not removed), as
+     * desktop's `own_latest`. Only at the live edge: away from it, the newest own row loaded isn't
+     * the newest there is. Read from core again only when that message changes (a new one, or one
+     * removed) or [seenStale] (who read it changed: [seenViewsChanged]); other row changes (a
+     * reaction, an edit, a message from them) keep the last answer. An answer for another message,
+     * one still loading or failed, or nobody, is no line. Under [lock].
+     */
+    private fun readSeen(atLiveEdge: Boolean): SeenByModel? {
+        val target = if (conversation is Conversation.DirectMessage && atLiveEdge) {
+            rows.lastOrNull { it.mine && !it.removed && it.sendState == SendState.Sent && it.id != null }
+        } else {
+            null
+        }
+        val id = target?.id
+        if (target == null || id == null) {
+            seen = null
+            seenFor = null
+            return null
+        }
+        if (id == seenFor && !seenStale) {
+            // The same message under a new row key (a reload): the same answer, under that row.
+            seen = seen?.let { if (it.messageKey == target.seq) it else it.copy(messageKey = target.seq) }
+            return seen
+        }
+        seenFor = id
+        seenStale = false
+        val view = runCatching { core.seenBy(conversation, id) }.getOrNull()
+        seen = view
+            ?.takeIf { it.messageId == id && it.state is LoadState.Ready && it.readers.isNotEmpty() }
+            ?.let { answer ->
+                SeenByModel(
+                    messageKey = target.seq,
+                    messageId = id,
+                    readers = answer.readers.map(::reactionPerson),
+                    count = maxOf(answer.count.toInt(), answer.readers.size + answer.more.toInt()),
+                )
+            }
+        return seen
     }
 
     /** Builds the state from what is held and what core says now. Under [lock]. */
@@ -863,6 +1017,9 @@ class ConversationStore(
             actionProblem = actionProblem,
             thread = readThread(),
             focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
+            unread = readUnread(),
+            landing = landing,
+            seen = readSeen(atLiveEdge),
         )
         // Core drops a name once its typing goes quiet, without an event: look again soon.
         if (typingNames.isNotEmpty() && typingCheck?.isActive != true) {

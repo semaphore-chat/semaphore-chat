@@ -2,9 +2,11 @@
 
 package app.semaphorechat.android.kit.stories
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import app.semaphorechat.android.kit.chat.EmojiCategory
 import app.semaphorechat.android.kit.chat.EmojiCell
 import app.semaphorechat.android.kit.chat.EmojiData
+import app.semaphorechat.android.kit.chat.emojiSections
 
 /** The community's emoji in the stories and tests: their ids start `emoji` so `WithImages` draws them. */
 val STORY_CUSTOM_EMOJI: List<EmojiCell.Custom> = listOf(
@@ -29,7 +31,7 @@ private val NAMES = mapOf(
  * A picker's data for the stories and tests: nine categories (Smileys is the long one, eighty emoji), the community's [custom] emoji first, and a search that matches names as core's
  * does (case-insensitive, a custom emoji's name or a built-in's name or character).
  */
-fun storyEmojiData(custom: List<EmojiCell.Custom> = STORY_CUSTOM_EMOJI): EmojiData {
+fun storyEmojiData(custom: List<EmojiCell.Custom> = STORY_CUSTOM_EMOJI, recent: List<String> = emptyList()): EmojiData {
     val smileys = (listOf("😀", "😍", "😂", "😮", "😢") + codePoints(0x1F601, 78)).distinct()
     val categories = listOf(
         EmojiCategory("Smileys & Emotion", smileys),
@@ -44,10 +46,19 @@ fun storyEmojiData(custom: List<EmojiCell.Custom> = STORY_CUSTOM_EMOJI): EmojiDa
     )
     fun label(emoji: String) = NAMES[emoji] ?: "emoji ${emoji.codePointAt(0).toString(16)}"
     val all = categories.flatMap { it.emoji }.distinct().map { EmojiCell.Unicode(it, label(it)) }
-    return EmojiData(categories, search = { query ->
-        val needle = query.trim().lowercase()
-        val customHits = custom.filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
-        val builtIn = all.filter { needle.isEmpty() || it.emoji.contains(needle) || it.label.lowercase().contains(needle) }
-        customHits + builtIn
-    })
+    lateinit var data: EmojiData
+    data = EmojiData(
+        categories,
+        search = { query ->
+            val needle = query.trim().lowercase()
+            val customHits = custom.filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
+            val builtIn = all.filter { needle.isEmpty() || it.emoji.contains(needle) || it.label.lowercase().contains(needle) }
+            customHits + builtIn
+        },
+        // Computed here, on the composition's thread: a story's first frame has its grid, so the UI
+        // review's shot cannot catch the picker before its off-main-thread search has landed.
+        sections = { query -> emojiSections(data, query) },
+        recent = MutableStateFlow(recent),
+    )
+    return data
 }

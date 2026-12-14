@@ -236,7 +236,8 @@ class ChatFlowJvmTest {
             composer.removeFile(0)
 
             // Reading the picks runs out of memory: the text and a budget of files come back, and
-            // the tray names what could not (a third full-cap pick is past the budget).
+            // the tray says the phone ran out of memory for the rest (not "couldn't bring back":
+            // nothing was lost, the phone can't hold it).
             val cap = ComposerCaps.MAX_FILE_BYTES
             composer.attach(List(3) { PickedFile("oom$it.bin", cap, "application/octet-stream") { throw OutOfMemoryError() } })
             assertEquals(3, composer.state.value.files.size)
@@ -244,7 +245,7 @@ class ChatFlowJvmTest {
             composer.sendAndDraw()
             until("the draft back after running out of memory") { composer.draft.text == "out of memory" }
             assertEquals(listOf("oom0.bin", "oom1.bin"), composer.state.value.files.map { it.name })
-            assertEquals("Couldn't bring back \"oom2.bin\"", composer.state.value.fileProblem)
+            assertEquals("This phone ran out of memory for \"oom2.bin\"", composer.state.value.fileProblem)
             assertFalse("nothing sent", "out of memory" in requestLog())
             composer.state.value.files.indices.reversed().forEach(composer::removeFile)
             composer.onDraftChange(TextFieldValue())

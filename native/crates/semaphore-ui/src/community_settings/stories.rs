@@ -89,6 +89,7 @@ fn member_list(users: Vec<UserView>) -> MemberList {
                 status: None,
                 online: index % 3 == 0,
                 display_role: roles[index % roles.len()].clone(),
+                roles: roles[index % roles.len()].clone().into_iter().collect(),
                 joined_at_ms: (index < 8).then(|| NOW_MS - (index as i64 + 1) * 37 * DAY),
             })
             .collect(),
@@ -303,12 +304,11 @@ fn caps_owner() -> CommunityCaps {
     }
 }
 
-/// The default Community Admin: everything but invites (which need an instance role too) and
-/// deleting the community.
+/// The default Community Admin: everything but deleting the community. Its CREATE_INVITE and
+/// DELETE_INVITE are enough for invites (#685).
 fn caps_admin() -> CommunityCaps {
     CommunityCaps {
         delete_community: false,
-        create_invite: false,
         ..caps_owner()
     }
 }
@@ -478,6 +478,10 @@ fn invite(
         valid_until_ms: until,
         disabled,
         created_at_ms: NOW_MS - 3 * DAY,
+        // One whose maker's account is gone, as the web shows it: "Deleted user".
+        created_by: (code != "oldLink").then(|| "Ada Moreno".into()),
+        mine: code == "aB3x9Q",
+        deletable: true,
     }
 }
 

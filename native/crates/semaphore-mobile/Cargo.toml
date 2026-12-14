@@ -20,6 +20,9 @@ test-support = []
 semaphore-core.workspace = true
 semaphore-ffi = { path = "../semaphore-ffi" }
 semaphore-net.workspace = true
+semaphore-update.workspace = true
+# The update check fetches the feed and its signature on the core's runtime.
+reqwest.workspace = true
 log.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
@@ -117,6 +118,56 @@ class CoreStoreWatchJvmTest {
             val ready = channels.value as Load.Ready<CommunityChannels>
             assertEquals(listOf("general"), ready.value.text.map { it.name })
         } finally {
+            pipe.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aListThatLandsBetweenItsTwoReadsIsNeverAnEmptyReady() {
+        // #1053: the channel list lands while CoreStore reads it: one of core's two reads (the rows,
+        // the load state) sees it before and the other after. The fake core lands it at the end of
+        // whichever read comes first.
+        val community = "c-landing"
+        val pipe = EventPipe()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val landed = AtomicBoolean(false)
+        val rows = listOf(channel("general", community))
+        val testThread = Thread.currentThread()
+        // The collector's re-read waits until the test has looked at the first value.
+        val firstValueSeen = CountDownLatch(1)
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun session(): SessionState {
+                if (Thread.currentThread() != testThread) check(firstValueSeen.await(15, TimeUnit.SECONDS))
+                return SessionState.SignedIn(me = UserView("u-me", "me", "Me", null))
+            }
+
+            override fun loadState(view: ViewKey): LoadState {
+                if (view != ViewKey.Channels(community)) return LoadState.Loading
+                return (if (landed.get()) LoadState.Ready else LoadState.Loading).also { landed.set(true) }
+            }
+
+            override fun channels(communityId: String): List<ChannelRow> {
+                if (communityId != community) return emptyList()
+                return (if (landed.get()) rows else emptyList()).also { landed.set(true) }
+            }
+        }
+        val store = CoreStore(core, scope, pipe.events)
+        try {
+            // The value the watch starts with: the read on this thread, before the collector's.
+            val channels = store.watch(community)
+            val first = channels.value
+            firstValueSeen.countDown()
+            assertTrue(
+                "an empty list called Ready: $first",
+                first is Load.Loading || (first as? Load.Ready<CommunityChannels>)?.value?.text?.map { it.name } == listOf("general"),
+            )
+            // And the collector's re-read has the list.
+            until("the re-read") {
+                (channels.value as? Load.Ready<CommunityChannels>)?.value?.text?.map { it.name } == listOf("general")
+            }
+        } finally {
+            firstValueSeen.countDown()
             pipe.close()
             scope.cancel()
         }

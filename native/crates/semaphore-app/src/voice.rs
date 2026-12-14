@@ -205,6 +205,8 @@ impl AppVoice {
         // Whether a screen share may use Cisco's OpenH264 on a computer with no H.264 encoder of
         // its own; the setting wins even while an already loaded library stays until restart.
         self.engine.set_openh264(voice.openh264);
+        // The Video encoder setting: a screen share tries the chosen encoder first.
+        self.engine.set_video_encoder(voice.video_encoder.clone());
         // Voice activity's gate: 0 (always open) under push to talk, which gates on the key.
         let threshold = vad_threshold(voice);
         self.engine.set_vad_threshold(threshold);

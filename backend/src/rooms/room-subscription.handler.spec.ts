@@ -1670,6 +1670,30 @@ describe('RoomSubscriptionHandler', () => {
     });
   });
 
+  describe('onUserBlocksChanged', () => {
+    it.each([true, false])(
+      "tells only the blocker's own sessions (blocked: %s), never the user blocked",
+      (blocked) => {
+        handler.onUserBlocksChanged({
+          blockerId: 'blocker-1',
+          blockedUserId: 'blocked-1',
+          blocked,
+        });
+
+        expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+        expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+          'user:blocker-1',
+          ServerEvents.USER_BLOCKS_CHANGED,
+          { blockedUserId: 'blocked-1', blocked },
+        );
+        const rooms = websocketService.sendToRoom.mock.calls.map(
+          ([room]) => room,
+        );
+        expect(rooms).not.toContain('user:blocked-1');
+      },
+    );
+  });
+
   describe('onInstanceRolesUpdated', () => {
     it("tells the user's own sessions which role changed", () => {
       handler.onInstanceRolesUpdated({ userId: 'user-1', roleId: 'role-1' });

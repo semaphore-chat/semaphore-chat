@@ -3,7 +3,9 @@ import { MessagesGateway } from './messages.gateway';
 import { MessagesService } from './messages.service';
 import { ReactionsService } from './reactions.service';
 import { WebsocketService } from '@/websocket/websocket.service';
-import { ServerEvents } from '@semaphore-chat/shared';
+import { ErrorCode, ServerEvents } from '@semaphore-chat/shared';
+import { BadRequestException } from '@nestjs/common';
+import { MESSAGE_TOO_LONG_MESSAGE } from '@/common/utils/message-length.utils';
 import { MessageSendService } from './message-send.service';
 import type { Mocked } from '@suites/doubles.jest';
 
@@ -103,6 +105,15 @@ describe('MessagesGateway', () => {
 
     it('lets a failed send reach the exception filter', async () => {
       const error = new Error('database down');
+      messageSendService[sendMethod].mockRejectedValue(error);
+
+      await expect(gateway[handler](payload, client)).rejects.toBe(error);
+    });
+
+    it('lets the too-long refusal reach the exception filter (and its ack)', async () => {
+      const error = new BadRequestException(MESSAGE_TOO_LONG_MESSAGE, {
+        errorCode: ErrorCode.MESSAGE_TOO_LONG,
+      });
       messageSendService[sendMethod].mockRejectedValue(error);
 
       await expect(gateway[handler](payload, client)).rejects.toBe(error);

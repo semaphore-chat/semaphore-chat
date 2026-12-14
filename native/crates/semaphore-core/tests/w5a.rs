@@ -170,7 +170,7 @@ async fn a_refused_community_edit_puts_back_only_what_nothing_else_changed() {
         ));
         hold.send(()).unwrap();
     });
-    assert!(matches!(result, Err(CoreError::Failed { .. })));
+    assert!(matches!(result, Err(CoreError::Refused { .. })));
     let view = rig.core.community_settings(COMMUNITY.into());
     assert_eq!(view.name, "Theirs", "their change stays");
     assert_eq!(view.description.as_deref(), Some("About"), "mine goes back");
@@ -689,7 +689,7 @@ async fn private_members_read_again_when_shown_after_thirty_seconds() {
 async fn views_without_events_read_again_on_a_new_connection() {
     let mut rig = Rig::new().signed_in().await;
     rig.backend.w4.answer("webhooks", json!([]));
-    rig.backend.w4.answer("invites", json!([]));
+    rig.backend.w4.answer("community_invites", json!([]));
     rig.core.webhooks(TEXT_A.into());
     rig.core.community_invites(COMMUNITY.into());
     rig.settle().await;
@@ -697,7 +697,7 @@ async fn views_without_events_read_again_on_a_new_connection() {
     rig.core.ingest(connected());
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("webhooks"), 2);
-    assert_eq!(rig.backend.w4.count("invites"), 2);
+    assert_eq!(rig.backend.w4.count("community_invites"), 2);
 }
 
 #[tokio::test]
@@ -969,6 +969,27 @@ async fn a_refused_emoji_shows_the_servers_message() {
 }
 
 #[tokio::test]
+async fn a_refused_change_returns_the_servers_words_alone() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .fail_next("create_emoji", refusal(409, "CONFLICT"));
+    let error = rig
+        .core
+        .add_custom_emoji(COMMUNITY.into(), "wave".into(), file("w.png"))
+        .await
+        .unwrap_err();
+    // No `CONFLICT (409): ` prefix: the server's sentence as it is.
+    assert_eq!(
+        error,
+        CoreError::Refused {
+            code: "CONFLICT".into(),
+            message: "refused: CONFLICT".into(),
+        }
+    );
+}
+
+#[tokio::test]
 async fn a_sound_uploads_then_joins_the_soundboard_and_a_delete_takes_it_out() {
     let mut rig = Rig::new().signed_in().await;
     rig.backend
@@ -1079,23 +1100,61 @@ async fn a_webhooks_url_is_returned_once_and_never_kept() {
 }
 
 #[tokio::test]
-async fn invites_list_only_this_communitys_and_create_and_delete() {
+async fn invites_list_the_communitys_and_create_and_delete() {
     let mut rig = Rig::new().signed_in().await;
-    rig.backend.w4.answer(
-        "invites",
-        json!([
-            invite_json("mine", COMMUNITY),
-            invite_json("other", "elsewhere")
-        ]),
-    );
+    // The server filters by community (#685): anyone's invites, named by their maker.
+    let mut theirs = invite_json("theirs", COMMUNITY);
+    theirs["createdById"] = json!("u-other");
+    theirs["createdBy"] = json!({ "id": "u-other", "username": "kai", "displayName": "Kai" });
+    let mut mine = invite_json("mine", COMMUNITY);
+    mine["createdBy"] = json!({ "id": ME, "username": "me", "displayName": null });
+    let mut orphan = invite_json("orphan", COMMUNITY);
+    orphan["createdById"] = json!(null);
+    rig.backend
+        .w4
+        .answer("community_invites", json!([mine, theirs, orphan]));
     rig.core.community_invites(COMMUNITY.into());
     rig.settle().await;
+    assert!(
+        rig.backend
+            .w4
+            .calls()
+            .contains(&format!("community_invites {COMMUNITY}")),
+        "{:?}",
+        rig.backend.w4.calls()
+    );
+    assert_eq!(
+        rig.backend.w4.count("invites"),
+        0,
+        "not the instance-wide list"
+    );
     let view = rig.core.community_invites(COMMUNITY.into());
-    assert_eq!(view.invites.len(), 1);
+    let rows: Vec<_> = view
+        .invites
+        .iter()
+        .map(|row| (row.code.as_str(), row.created_by.as_deref(), row.mine))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("mine", Some("me"), true),
+            ("theirs", Some("Kai"), false),
+            ("orphan", None, false),
+        ]
+    );
     assert_eq!(
         (view.invites[0].uses, view.invites[0].max_uses),
         (1, Some(5))
     );
+    // Another community has a list (and a read) of its own: not this one's.
+    assert!(
+        rig.core
+            .community_invites("elsewhere".into())
+            .invites
+            .is_empty()
+    );
+    let view = rig.core.community_invites(COMMUNITY.into());
+    assert_eq!(view.invites.len(), 3);
 
     rig.backend
         .w4
@@ -1128,23 +1187,66 @@ async fn invites_list_only_this_communitys_and_create_and_delete() {
             .unwrap()
             .starts_with("2027-01-15")
     );
-    assert_eq!(
-        rig.core.community_invites(COMMUNITY.into()).invites[0].code,
-        "fresh"
-    );
+    let fresh = rig.core.community_invites(COMMUNITY.into()).invites[0].clone();
+    assert_eq!(fresh.code, "fresh");
+    // `createInvite` answers without `createdBy`: my own is named from my account.
+    assert!(fresh.mine);
+    assert!(fresh.created_by.is_some());
 
     rig.backend
         .w4
         .fail_next("delete_invite", refusal(403, "FORBIDDEN"));
-    assert!(rig.core.delete_invite("fresh".into()).await.is_err());
+    assert!(
+        rig.core
+            .delete_invite(COMMUNITY.into(), "fresh".into())
+            .await
+            .is_err()
+    );
     let view = rig.core.community_invites(COMMUNITY.into());
-    assert_eq!(view.invites.len(), 2);
+    assert_eq!(view.invites.len(), 4);
     shows_refusal(&view.op, "FORBIDDEN");
-    rig.core.delete_invite("fresh".into()).await.unwrap();
+    rig.core
+        .delete_invite(COMMUNITY.into(), "fresh".into())
+        .await
+        .unwrap();
     assert_eq!(
         rig.core.community_invites(COMMUNITY.into()).invites.len(),
-        1
+        3
     );
+}
+
+/// An invite naming two communities is in both lists; deleting it from one drops it from both.
+#[tokio::test]
+async fn a_deleted_invite_leaves_every_community_s_list() {
+    let mut rig = Rig::new().signed_in().await;
+    let other = "00000000-0000-4000-8000-0000000000c2";
+    let mut shared = invite_json("shared", COMMUNITY);
+    shared["defaultCommunities"] = json!([
+        { "id": "shared-dc1", "communityId": COMMUNITY },
+        { "id": "shared-dc2", "communityId": other },
+    ]);
+    rig.backend.w4.answer(
+        "community_invites",
+        json!([shared, invite_json("kept", COMMUNITY)]),
+    );
+    rig.core.community_invites(COMMUNITY.into());
+    rig.core.community_invites(other.into());
+    rig.settle().await;
+    assert_eq!(rig.core.community_invites(other.into()).invites.len(), 2);
+    rig.core
+        .delete_invite(COMMUNITY.into(), "shared".into())
+        .await
+        .unwrap();
+    for community in [COMMUNITY, other] {
+        let codes: Vec<String> = rig
+            .core
+            .community_invites(community.into())
+            .invites
+            .into_iter()
+            .map(|row| row.code)
+            .collect();
+        assert_eq!(codes, ["kept"], "{community}");
+    }
 }
 
 #[tokio::test]
@@ -1152,14 +1254,14 @@ async fn an_invite_deleted_after_a_new_session_is_not_put_back_or_taken_out_ther
     let mut rig = Rig::new().signed_in().await;
     rig.backend
         .w4
-        .answer("invites", json!([invite_json("mine", COMMUNITY)]));
+        .answer("community_invites", json!([invite_json("mine", COMMUNITY)]));
     rig.core.community_invites(COMMUNITY.into());
     rig.settle().await;
     let hold = rig.backend.w4.hold("delete_invite");
     rig.backend
         .w4
         .fail_next("delete_invite", refusal(403, "FORBIDDEN"));
-    let delete = rig.core.delete_invite("mine".into());
+    let delete = rig.core.delete_invite(COMMUNITY.into(), "mine".into());
     let (result, ()) = tokio::join!(delete, async {
         new_session_then(&rig, hold).await;
     });
@@ -1292,7 +1394,10 @@ async fn every_view_names_the_action_of_its_op() {
     rig.backend
         .w4
         .fail_next("delete_invite", refusal(404, "NOT_FOUND"));
-    rig.core.delete_invite("gone".into()).await.ok();
+    rig.core
+        .delete_invite(COMMUNITY.into(), "gone".into())
+        .await
+        .ok();
     assert_eq!(
         rig.core.community_invites(COMMUNITY.into()).op.action,
         Some(action(AdminActionKind::DeleteInvite, Some("gone")))

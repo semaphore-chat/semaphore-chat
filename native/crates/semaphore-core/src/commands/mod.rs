@@ -171,6 +171,12 @@ fn core_error_view(error: &CoreError) -> ErrorView {
             retryable: true,
             retry_after_ms: None,
         },
+        CoreError::Refused { code, message } => ErrorView {
+            code: code.clone(),
+            message: message.clone(),
+            retryable: false,
+            retry_after_ms: None,
+        },
         CoreError::Cancelled { .. } => ErrorView {
             code: "CANCELLED".into(),
             message: error.to_string(),
@@ -189,7 +195,12 @@ impl State {
         self.fetching.clear();
         self.failed_queries.clear();
         self.windows.clear();
-        self.sends.clear();
+        // Unsettled sends die with the session: remembered, so nobody reads them as delivered.
+        let ended: Vec<String> = self.sends.drain().map(|(nonce, _)| nonce).collect();
+        self.ended_sends.extend(ended);
+        while self.ended_sends.len() > crate::send::ENDED_SENDS_KEPT {
+            self.ended_sends.pop_front();
+        }
         self.typing.clear();
         self.mention_notifications.clear();
         self.actions = Default::default();
@@ -455,6 +466,7 @@ impl State {
                 self.hide_if_replaced(previous, conversation);
             }
             _ => {
+                self.reading.opens += 1;
                 let previous = self.main_conversation.replace(conversation.clone());
                 self.hide_if_replaced(previous, conversation);
             }

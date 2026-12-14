@@ -313,6 +313,21 @@ impl Shell {
                     })
                     .ok();
             });
+        let header = match self.leave_request.clone() {
+            Some(request) => {
+                let leave_view = view.clone();
+                header.on_leave(move |window, cx| {
+                    leave_view
+                        .update(cx, |shell, cx| {
+                            shell.menu_open = false;
+                            cx.notify();
+                        })
+                        .ok();
+                    request(window, cx);
+                })
+            }
+            None => header,
+        };
 
         let text_rows: Vec<&ChannelRow> = rows
             .iter()
@@ -733,6 +748,59 @@ impl Shell {
         confirm.dialog
     }
 
+    /// Leave community, asked first: stores the request for the community menu, and returns the
+    /// question while it is open. Nothing without the owner's slot or outside a community.
+    fn leave_confirm(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::kit::ConfirmDialog> {
+        self.leave_request = None;
+        let slot = self.leave_community.clone()?;
+        let community_id = self.nav.current().community_id()?.to_owned();
+        let name = self.community().map(|row| row.name).unwrap_or_default();
+        // A channel call here: the room's community, else its channel among this community's.
+        let voice = self.source.voice();
+        let (call_channel, call_community) = match voice.room {
+            Some(semaphore_core::model::VoiceRoom::Channel {
+                channel_id,
+                community_id,
+            }) => (Some(channel_id), community_id),
+            Some(_) => (None, None),
+            None => (voice.channel_id, None),
+        };
+        let in_call = call_community.as_deref() == Some(community_id.as_str())
+            || call_channel.is_some_and(|channel| {
+                matches!(
+                    self.source.channels(&community_id),
+                    Load::Ready(rows) if rows.iter().any(|row| row.id == channel)
+                )
+            });
+        let leaving = community_id.clone();
+        let confirm = crate::kit::confirm_destructive(
+            SharedString::from(format!("leave-community-{community_id}")),
+            crate::kit::ConfirmOptions::new(
+                super::leave_title(&name),
+                super::leave_description(in_call),
+                super::LEAVE_COMMUNITY,
+                move |window, cx| slot(leaving.clone(), window, cx),
+            ),
+            window,
+            cx,
+        );
+        if let Some(answer) = self.leave_story.take() {
+            let (request, run) = (confirm.request.clone(), confirm.confirm.clone());
+            window.defer(cx, move |window, cx| {
+                request(window, cx);
+                if answer {
+                    run(window, cx);
+                }
+            });
+        }
+        self.leave_request = Some(confirm.request);
+        confirm.dialog
+    }
+
     /// The inbox's left island: the DM list the owner draws for the DM routes, the settings nav
     /// on the settings routes, shown on every route outside a community until those screens
     /// convert (B14). Community settings use it too: their nav replaces the community's channels.
@@ -831,6 +899,7 @@ impl Render for Shell {
         let range = WidthRange::current(window);
         let phone = range.is_phone();
         let sign_out_dialog = self.sign_out_confirm(window, cx);
+        let leave_dialog = self.leave_confirm(window, cx);
         let route = self.nav.current().clone();
         let community_id = route.community_id().map(str::to_owned);
         // Community settings draws its nav in the left island in place of the community's
@@ -996,6 +1065,7 @@ impl Render for Shell {
             .children(drawer)
             .children(sheet)
             .children(sign_out_dialog)
+            .children(leave_dialog)
     }
 }
 

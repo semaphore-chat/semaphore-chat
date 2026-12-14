@@ -40,14 +40,19 @@ data class ServerSummary(
     val url: String,
     /** The instance's name, if it has one. */
     val name: String?,
-    /** Registration isn't closed: "Create an account" goes to the web. */
+    /** Registration isn't closed: sign-in offers "Create an account". */
     val canRegister: Boolean,
-    /** The server sends reset mails: "Forgot password?" goes to the web. */
+    /** The server sends reset mails: sign-in offers "Forgot your password?". */
     val passwordReset: Boolean,
+    /** The server's sign-in page hands a code back to this app: sign-in offers "Sign in with browser". */
+    val browserSignIn: Boolean = false,
 ) {
     /** Plain `http://`: passwords and messages cross the network readable. */
     val insecure: Boolean get() = url.startsWith("http://", ignoreCase = true)
 }
+
+/** The scheme chosen in the connect screen's selector. */
+enum class ServerScheme { Https, Http }
 
 /** Why the connect screen can't go on to sign-in. */
 sealed interface ConnectFailure {
@@ -59,15 +64,16 @@ sealed interface ConnectFailure {
     data object NotSemaphore : ConnectFailure
     /** The server has no users yet: it is set up in a browser first. */
     data class NeedsSetup(val url: String) : ConnectFailure
-    /** Not an address at all. */
-    data object Invalid : ConnectFailure
     /** The server answered with an error. */
     data class Failed(val message: String) : ConnectFailure
 }
 
 /** The connect screen: the address typed, and how the last try went. */
 data class ConnectState(
+    val scheme: ServerScheme = ServerScheme.Https,
     val url: String = "",
+    /** What is wrong with the address, in the field's error slot after a blur or Connect. */
+    val urlError: String? = null,
     val probing: Boolean = false,
     val failure: ConnectFailure? = null,
     /**
@@ -109,6 +115,8 @@ data class CommunitySummary(
     val name: String,
     val mentions: Int = 0,
     val unread: Boolean = false,
+    /** The community's icon file id, drawn in place of its initials once loaded. */
+    val iconFileId: String? = null,
 )
 
 /** The leading icon of a text channel row. */
@@ -122,15 +130,22 @@ data class TextChannelItem(
     val mentions: Int = 0,
 )
 
-data class PersonItem(val id: String, val name: String, val speaking: Boolean = false)
+data class PersonItem(val id: String, val name: String, val speaking: Boolean = false, val avatarFileId: String? = null)
 
 data class VoiceRoomItem(val id: String, val name: String, val people: List<PersonItem> = emptyList())
 
 /** A community's channels, in the two sections the web's community home shows. */
 data class CommunityChannels(val text: List<TextChannelItem>, val voice: List<VoiceRoomItem>)
 
-/** The community home: the community, and its channels as far as they've loaded. */
-data class CommunityHomeModel(val community: CommunitySummary, val channels: Load<CommunityChannels>)
+/**
+ * The community home: the community, its channels as far as they've loaded, and its members
+ * online ([onlineCount]: null while unknown).
+ */
+data class CommunityHomeModel(
+    val community: CommunitySummary,
+    val channels: Load<CommunityChannels>,
+    val online: Int? = null,
+)
 
 /** The second line of a community in the "All communities" sheet (the web's `communitiesModel`). */
 fun communityStateLine(community: CommunitySummary): String = when {

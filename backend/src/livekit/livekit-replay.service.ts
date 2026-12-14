@@ -59,6 +59,26 @@ import { promises as fsPromises } from 'fs';
 /** How long a synchronous capture (old clients) waits for a clip. */
 const SYNC_CLIP_WAIT_MS = 5 * 60 * 1000;
 
+/**
+ * When the buffer's first segments are looked for after a start, and how often
+ * after that until they exist or the deadline passes. The recorder's first
+ * chunk lands around 30 s, so one early look often finds the directory missing.
+ */
+const SEGMENT_CHECK_INITIAL_DELAY_MS = 15_000;
+const SEGMENT_CHECK_RETRY_DELAY_MS = 10_000;
+const SEGMENT_CHECK_DEADLINE_MS = 120_000;
+
+/** What part of the buffer a replay request takes. */
+type ReplayRange = Pick<
+  CaptureReplayDto,
+  'durationMinutes' | 'startSeconds' | 'endSeconds'
+>;
+
+/** One session's pending segment readiness check, cancelled when it stops. */
+interface SegmentCheck {
+  timer: NodeJS.Timeout;
+  cancelled: boolean;
+}
 @Injectable()
 export class LivekitReplayService implements OnModuleDestroy {
   private readonly logger = new Logger(LivekitReplayService.name);
@@ -69,8 +89,8 @@ export class LivekitReplayService implements OnModuleDestroy {
   private static readonly TRACK_LOOKUP_RETRIES = 4;
   private static readonly TRACK_LOOKUP_DELAY_MS = 500;
 
-  /** Pending segment readiness checks, cancelled at shutdown: they query the database. */
-  private readonly segmentChecks = new Set<NodeJS.Timeout>();
+  /** Pending segment readiness checks per session, cancelled on stop and at shutdown. */
+  private readonly segmentChecks = new Map<string, SegmentCheck>();
 
   constructor(
     @Inject(ROOM_SERVICE_CLIENT)
@@ -107,10 +127,9 @@ export class LivekitReplayService implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
-    for (const check of this.segmentChecks) {
-      clearTimeout(check);
+    for (const sessionId of [...this.segmentChecks.keys()]) {
+      this.clearSegmentCheck(sessionId);
     }
-    this.segmentChecks.clear();
   }
 
   /**
@@ -307,28 +326,118 @@ export class LivekitReplayService implements OnModuleDestroy {
   }
 
   /**
-   * Check if segments are available and notify the user via WebSocket.
+   * The buffer's user hears that it now holds segments. The recorder's first
+   * chunk and the readiness check both send it; both are cheap invalidates.
    */
+  notifySegmentsReady(
+    sessionId: string,
+    userId: string,
+    channelId: string,
+  ): void {
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.EGRESS_SEGMENTS_READY,
+      { sessionId, channelId },
+    );
+  }
+
+  /**
+   * Look for the buffer's segments after `delayMs`, and retry until they exist,
+   * the session ends, the deadline passes or the check is cleared. A directory
+   * the recorder hasn't created yet is not an error: it is how a warming buffer
+   * looks.
+   */
+  private scheduleSegmentCheck(
+    sessionId: string,
+    userId: string,
+    channelId: string,
+    deadline = Date.now() + SEGMENT_CHECK_DEADLINE_MS,
+    delayMs = SEGMENT_CHECK_INITIAL_DELAY_MS,
+  ): void {
+    this.clearSegmentCheck(sessionId);
+    const check: SegmentCheck = {
+      cancelled: false,
+      timer: undefined as unknown as NodeJS.Timeout,
+    };
+    check.timer = setTimeout(() => {
+      void this.runSegmentCheck(sessionId, userId, channelId, check, deadline);
+    }, delayMs);
+    check.timer.unref();
+    this.segmentChecks.set(sessionId, check);
+  }
+
+  /** Drop a session's pending check (it stopped, or the whole service is). */
+  private clearSegmentCheck(sessionId: string): void {
+    const check = this.segmentChecks.get(sessionId);
+    if (!check) return;
+    check.cancelled = true;
+    clearTimeout(check.timer);
+    this.segmentChecks.delete(sessionId);
+  }
+
+  private async runSegmentCheck(
+    sessionId: string,
+    userId: string,
+    channelId: string,
+    check: SegmentCheck,
+    deadline: number,
+  ): Promise<void> {
+    let ready = false;
+    try {
+      ready = await this.checkAndNotifySegmentsReady(
+        sessionId,
+        userId,
+        channelId,
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        this.logger.warn(
+          `Segment readiness check failed: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+
+    if (check.cancelled || this.segmentChecks.get(sessionId) !== check) return;
+    if (!ready && Date.now() + SEGMENT_CHECK_RETRY_DELAY_MS <= deadline) {
+      this.scheduleSegmentCheck(
+        sessionId,
+        userId,
+        channelId,
+        deadline,
+        SEGMENT_CHECK_RETRY_DELAY_MS,
+      );
+      return;
+    }
+    this.clearSegmentCheck(sessionId);
+  }
+
+  /** Whether the session's segments exist (and the user was told), or it ended. */
   private async checkAndNotifySegmentsReady(
     sessionId: string,
     userId: string,
     channelId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const session = await this.databaseService.egressSession.findUnique({
       where: { id: sessionId },
+      select: { status: true, segmentPath: true },
     });
 
-    if (!session || session.status !== 'active') return;
+    if (!session || session.status !== 'active') return true;
 
-    // Check if segments exist on disk
-    const segments = await this.storageService.listFiles(session.segmentPath);
-    if (segments.length > 0) {
-      this.websocketService.sendToRoom(
-        RoomName.user(userId),
-        ServerEvents.EGRESS_SEGMENTS_READY,
-        { sessionId, channelId },
-      );
+    // The recorder creates the directory with its first chunk; until then it
+    // is absent, quietly. (listFiles logs ENOENT as an error, so ask first.)
+    const segmentDir = this.storageService.resolveSegmentPath(
+      session.segmentPath,
+    );
+    if (!(await this.storageService.directoryExists(segmentDir))) {
+      return false;
     }
+
+    const segments = await this.storageService.listFiles(segmentDir);
+    if (segments.length === 0) return false;
+
+    this.notifySegmentsReady(sessionId, userId, channelId);
+    return true;
   }
 
   /**
@@ -354,6 +463,7 @@ export class LivekitReplayService implements OnModuleDestroy {
       );
     }
 
+    this.clearSegmentCheck(session.id);
     return this.stopPassthroughBuffer(userId, session);
   }
 
@@ -405,6 +515,8 @@ export class LivekitReplayService implements OnModuleDestroy {
     status: 'stopped' | 'failed',
     errorMessage?: string,
   ): Promise<void> {
+    this.clearSegmentCheck(session.id);
+
     // Don't update if already stopped/failed (idempotency)
     if (session.status !== 'active') {
       this.logger.debug(
@@ -505,17 +617,24 @@ export class LivekitReplayService implements OnModuleDestroy {
    * Creates a temporary file that should be deleted by the controller after streaming
    *
    * @param userId - ID of the user requesting the stream
-   * @param durationMinutes - How many minutes to capture (1, 2, 5, or 10)
+   * @param range - How much of the buffer to take: a preset or a custom range
    * @returns Path to temporary MP4 file for streaming
    */
-  async streamReplay(userId: string, durationMinutes: number): Promise<string> {
+  async streamReplay(userId: string, range: ReplayRange): Promise<string> {
     this.logger.log(
-      `Streaming ${durationMinutes}-minute replay for user ${userId}`,
+      `Streaming ${this.describeRange(range)} replay for user ${userId}`,
     );
 
     const session = await this.requireActiveSession(userId);
     await this.assertMayCapture(userId, session.channelId);
-    return this.streamPassthroughReplay(userId, session, durationMinutes);
+    return this.streamPassthroughReplay(userId, session, range);
+  }
+
+  /** "2-minute preset" or "custom range 10s-40s", for the logs. */
+  private describeRange(range: ReplayRange): string {
+    return range.startSeconds !== undefined && range.endSeconds !== undefined
+      ? `custom range ${range.startSeconds}s-${range.endSeconds}s`
+      : `${range.durationMinutes}-minute preset`;
   }
 
   /**
@@ -532,14 +651,8 @@ export class LivekitReplayService implements OnModuleDestroy {
     userId: string,
     dto: CaptureReplayDto,
   ): Promise<CaptureReplayResponseDto> {
-    const isCustomRange =
-      dto.startSeconds !== undefined && dto.endSeconds !== undefined;
-    const durationDescription = isCustomRange
-      ? `custom range ${dto.startSeconds}s-${dto.endSeconds}s`
-      : `${dto.durationMinutes}-minute preset`;
-
     this.logger.log(
-      `Capturing ${durationDescription} replay for user ${userId} (destination: ${dto.destination})`,
+      `Capturing ${this.describeRange(dto)} replay for user ${userId} (destination: ${dto.destination})`,
     );
 
     const session = await this.requireActiveSession(userId);
@@ -754,19 +867,10 @@ export class LivekitReplayService implements OnModuleDestroy {
         'Could not start the replay recorder. Please try screen sharing again.',
       );
     }
-    const segmentCheck = setTimeout(() => {
-      this.segmentChecks.delete(segmentCheck);
-      this.checkAndNotifySegmentsReady(
-        session.id,
-        params.userId,
-        params.channelId,
-      ).catch((err) =>
-        this.logger.warn(
-          `Segment readiness check failed: ${getErrorMessage(err)}`,
-        ),
-      );
-    }, 15_000).unref();
-    this.segmentChecks.add(segmentCheck);
+    // The recorder's first chunk lands around 30 s: the fallback check retries
+    // until it does, and the chunk event itself notifies sooner (see
+    // ReplayRecorderEventsService).
+    this.scheduleSegmentCheck(session.id, params.userId, params.channelId);
     return {
       sessionId: session.id,
       egressId: session.egressId,
@@ -907,16 +1011,16 @@ export class LivekitReplayService implements OnModuleDestroy {
   }
 
   /**
-   * replay/stream: the last N minutes, copied here and now.
+   * replay/stream: the requested preset or range, copied here and now.
    */
   private async streamPassthroughReplay(
     userId: string,
     session: EgressSession,
-    durationMinutes: number,
+    request: ReplayRange,
   ): Promise<string> {
     assertH264Codec(session.videoCodec);
     const snapshot = await this.passthrough.createSnapshot(userId, session);
-    const range = this.passthrough.resolveRange(snapshot, { durationMinutes });
+    const range = this.passthrough.resolveRange(snapshot, request);
     try {
       return await this.passthrough.copyClipNow(snapshot, range);
     } catch (error) {

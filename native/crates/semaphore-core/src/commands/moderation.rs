@@ -304,7 +304,7 @@ impl State {
     /// This user lost the community (kicked or banned): W5-A's `w5a_drop_community` leaves a call
     /// there, drops the shared caches and announces it once, however many times the server says
     /// so (#673); W5-B's own caches go after it.
-    fn w5b_removed(&mut self, community_id: &str, cause: RemovalCause) {
+    pub(crate) fn w5b_removed(&mut self, community_id: &str, cause: RemovalCause) {
         self.w5a_drop_community(community_id, Some(cause));
         self.w5b_drop_community(community_id);
     }
@@ -331,6 +331,11 @@ impl State {
                     },
                 );
             }
+            // Left in another session of this user's (or here, already dropped): as a kick, with
+            // nothing to announce (`RemovalCause::Left`).
+            ServerEvent::MemberLeftCommunity(event) if event.user_id == me => {
+                self.w5b_removed(&event.community_id, RemovalCause::Left);
+            }
             ServerEvent::UserBanned(event) if event.user_id == me => {
                 let until_ms = event.expires_at.map(|at| at.as_millisecond());
                 self.w5b_removed(
@@ -346,6 +351,9 @@ impl State {
                 self.w5b_drop_community(&event.community_id);
             }
             ServerEvent::UserKicked(event) => {
+                self.w5b_moderated(&event.community_id, &event.user_id);
+            }
+            ServerEvent::MemberLeftCommunity(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
             }
             ServerEvent::UserBanned(event) => {
@@ -809,25 +817,24 @@ impl Core {
                 return None;
             }
             let offset = pages.rows.len() as i64;
-            let filter = state
-                .w5b
-                .log_filter
-                .get(&community_id)
-                .and_then(|kind| action_name(*kind));
+            let filter = state.w5b.log_filter.get(&community_id).copied();
+            // How the list looked as this page was asked for: a different one means the page is
+            // the old list's.
+            let tail = pages.rows.last().map(|row| row.id.clone());
             state.w5b.log_loading.insert(community_id.clone());
             state.view_changed(ViewKey::ModerationLog {
                 community_id: community_id.clone(),
             });
-            Some((offset, filter))
+            Some((offset, filter, tail))
         });
-        let Some((offset, filter)) = start else {
+        let Some((offset, filter, tail)) = start else {
             return Ok(());
         };
         let page = services
             .backend
             .moderation_controller_get_moderation_logs(
                 community_id.clone(),
-                filter,
+                filter.and_then(action_name),
                 Some(LOG_PAGE),
                 Some(offset),
             )
@@ -840,6 +847,19 @@ impl Core {
             state.view_changed(ViewKey::ModerationLog {
                 community_id: community_id.clone(),
             });
+            // The filter or the list moved on while this page was on its way: it belongs to the
+            // one it started from, so show neither its rows nor its count.
+            let same_list = state.w5b.log_filter.get(&community_id).copied() == filter
+                && state.w5b_value(&key).is_some_and(|value| match value {
+                    W5bValue::Logs(pages) => {
+                        pages.rows.len() as i64 == offset
+                            && pages.rows.last().map(|row| row.id.as_str()) == tail.as_deref()
+                    }
+                    _ => false,
+                });
+            if !same_list {
+                return;
+            }
             if let (Ok(page), Some(CacheValue::W5b(W5bValue::Logs(pages)))) = (
                 &page,
                 state.cache.get_mut(&key).map(|entry| &mut entry.value),

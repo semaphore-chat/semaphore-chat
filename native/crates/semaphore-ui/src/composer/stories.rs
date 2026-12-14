@@ -389,6 +389,29 @@ pub fn stories() -> Vec<Story> {
                 )
             })
         }),
+        Story::new("composer-blocked", |_, window, cx| {
+            build(window, cx, |c, window, cx| {
+                c.set_availability(
+                    Availability::Blocked {
+                        user_id: "user-aiko".into(),
+                    },
+                    window,
+                    cx,
+                )
+            })
+        }),
+        Story::new("composer-blocked-unblocking", |_, window, cx| {
+            build(window, cx, |c, window, cx| {
+                c.set_availability(
+                    Availability::Blocked {
+                        user_id: "user-aiko".into(),
+                    },
+                    window,
+                    cx,
+                );
+                c.unblock(cx);
+            })
+        }),
         Story::new("composer-narrow", |_, window, cx| {
             build(window, cx, |c, window, cx| {
                 c.insert_at_caret("hey @a", window, cx)

@@ -38,7 +38,7 @@ describe('roleHandlers', () => {
       expect(keys).not.toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).not.toContain('membershipControllerGetMembers');
       // Invalidates community roles + membership (roles included in membership response)
-      expect(invalidateSpy).toHaveBeenCalledTimes(2);
+      expect(invalidateSpy).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -58,7 +58,7 @@ describe('roleHandlers', () => {
       expect(keys).not.toContain('membershipControllerGetMembers');
       // Invalidates community roles + my roles + membership + the 5
       // channel-permission queries (effective permissions depend on roles)
-      expect(invalidateSpy).toHaveBeenCalledTimes(8);
+      expect(invalidateSpy).toHaveBeenCalledTimes(9);
     });
   });
 
@@ -70,7 +70,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(8);
+      expect(invalidateSpy).toHaveBeenCalledTimes(9);
     });
   });
 
@@ -82,7 +82,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(8);
+      expect(invalidateSpy).toHaveBeenCalledTimes(9);
     });
   });
 
@@ -94,7 +94,19 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(8);
+      expect(invalidateSpy).toHaveBeenCalledTimes(9);
+    });
+  });
+
+  describe("an open profile's roles follow role changes", () => {
+    it.each([
+      ['updated', handleRoleUpdated],
+      ['deleted', handleRoleDeleted],
+      ['assigned', handleRoleAssigned],
+      ['unassigned', handleRoleUnassigned],
+    ] as const)('a role %s invalidates one member’s entry (membershipControllerFindOne)', (_, handler) => {
+      handler({} as never, queryClient);
+      expect(queryKeysInvalidated()).toContain('membershipControllerFindOne');
     });
   });
 

@@ -367,6 +367,9 @@ fn invite(uses: u32, max: Option<u32>, until: Option<i64>, disabled: bool) -> In
         valid_until_ms: until,
         disabled,
         created_at_ms: 0,
+        created_by: None,
+        mine: false,
+        deletable: true,
     }
 }
 
@@ -476,9 +479,15 @@ fn deleting_needs_the_exact_name() {
 fn tabs_lock_without_their_permission() {
     let none = CommunityCaps::default();
     for tab in CommunityTab::ALL {
-        let open = matches!(tab, CommunityTab::Overview | CommunityTab::Invites);
+        let open = matches!(tab, CommunityTab::Overview);
         assert_eq!(tab.locked(&none).is_none(), open, "{tab:?}");
     }
+    // Invites needs the community's CREATE_INVITE, as listing them does (#685).
+    let inviter = CommunityCaps {
+        create_invite: true,
+        ..CommunityCaps::default()
+    };
+    assert!(CommunityTab::Invites.locked(&inviter).is_none());
     let caps = CommunityCaps {
         delete_channel: true,
         read_sounds: true,
@@ -987,6 +996,7 @@ fn members_rig(cx: &mut TestAppContext, caps: CommunityCaps) -> Rig<MembersTab, 
                         status: None,
                         online: false,
                         display_role: None,
+                        roles: Vec::new(),
                         joined_at_ms: Some(1_793_491_200_000),
                     })
                     .collect(),

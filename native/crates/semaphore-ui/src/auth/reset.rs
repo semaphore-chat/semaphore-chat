@@ -2,7 +2,7 @@
 //! token from `?token=`, and what became of it. A missing token, a refusal and success are three
 //! states of the same card; success leads back to sign-in with the new password.
 
-use super::{PASSWORD_MAX, PASSWORD_MIN, brand, card, event_link, page, title};
+use super::{brand, card, event_link, page, title};
 use crate::kit::{
     Alert, Button, LiveElement, Severity, TextField, Variant, spacing, text, text_state,
 };
@@ -12,13 +12,6 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-
-/// What the web's helpers say, in its words.
-pub const TOO_SHORT: &str = "Must be at least 8 characters";
-pub const TOO_LONG: &str = "Must be at most 128 characters";
-pub const MISMATCH: &str = "Passwords do not match";
-pub const MISSING_TOKEN: &str = "This reset link is invalid.";
-pub const DONE: &str = "You can now sign in with your new password.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResetEvent {
@@ -31,51 +24,11 @@ pub enum ResetEvent {
     RequestNewLink,
 }
 
-/// Which field is wrong, for the helpers under each field.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ResetErrors {
-    pub too_short: bool,
-    pub too_long: bool,
-    pub mismatch: bool,
-}
-
-/// The web's field rules: a password being typed may be short until it is long enough, and the
-/// confirmation is only compared once something is in it.
-pub fn validate_reset(password: &str, confirm: &str) -> ResetErrors {
-    let length = password.chars().count();
-    ResetErrors {
-        too_short: length > 0 && length < PASSWORD_MIN,
-        too_long: length > PASSWORD_MAX,
-        mismatch: !confirm.is_empty() && password != confirm,
-    }
-}
-
-/// Whether the button runs: a token to redeem, a password the server will take, the same one
-/// twice, and nothing already happening.
-pub fn can_submit(
-    token: Option<&str>,
-    password: &str,
-    confirm: &str,
-    busy: bool,
-    success: bool,
-) -> bool {
-    let errors = validate_reset(password, confirm);
-    let length = password.chars().count();
-    token.is_some_and(|token| !token.is_empty())
-        && (PASSWORD_MIN..=PASSWORD_MAX).contains(&length)
-        && !errors.too_short
-        && !errors.too_long
-        && !errors.mismatch
-        && password == confirm
-        && !busy
-        && !success
-}
-
-/// The line on the card that says where the new password goes: a pasted token and a
-/// `semaphore://` link don't name a server, so the card does.
-pub fn target_line(host: &str) -> String {
-    format!("This will reset your password on {host}.")
-}
+// The field rules live in core, shared with the mobile apps.
+pub use semaphore_core::auth_forms::{
+    DONE, MISMATCH, MISSING_TOKEN, ResetErrors, TOO_LONG, TOO_SHORT, can_submit, target_line,
+    validate_reset,
+};
 
 pub struct ResetPasswordScreen {
     token: Option<String>,

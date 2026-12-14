@@ -704,6 +704,34 @@ async fn friend_and_dm_group_changes_send_no_socket_events() {
     assert!(heard.iter().all(Vec::is_empty), "{heard:?}");
 }
 
+#[tokio::test]
+async fn block_and_unblock_tell_only_the_blockers_own_sockets() {
+    let (server, client, base) = showcase().await;
+    let mut me = connect_as(&base, &id("me")).await;
+    let mut priya = connect_as(&base, &id("u-priya")).await;
+    let path = format!("/api/users/block/{}", id("u-priya"));
+    let (status, body) = post(&client, &base, &path, Value::Null).await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = request(&client, reqwest::Method::DELETE, &base, &path, None, true).await;
+    assert_eq!(status, 200, "{body}");
+    let heard = settle(&server, &mut [&mut me, &mut priya]).await;
+    assert_eq!(
+        heard[0],
+        vec![
+            (
+                "userBlocksChanged".to_owned(),
+                json!({ "blockedUserId": id("u-priya"), "blocked": true })
+            ),
+            (
+                "userBlocksChanged".to_owned(),
+                json!({ "blockedUserId": id("u-priya"), "blocked": false })
+            ),
+        ]
+    );
+    // The user blocked hears nothing.
+    assert!(heard[1].is_empty(), "{heard:?}");
+}
+
 // ----- notifications ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -730,6 +758,15 @@ async fn the_list_is_newest_first_with_dismissed_rows_and_the_backends_total() {
     assert_eq!(dismissed["id"], id("sc-notif-sc-trail-ridge"));
     assert_eq!(dismissed["communityId"], id("c-trail"));
     assert_eq!(rows[0]["communityId"], Value::Null);
+    // As the backend's list: each channel row names its channel, so a client can title it
+    // before it has that community's channels (DmFlowJvmTest's "in #design" raced on this).
+    let mention = rows
+        .iter()
+        .find(|row| row["id"] == id("sc-notif-sc-design-accent"))
+        .expect("the #design mention is listed");
+    assert_eq!(mention["channelName"], "design");
+    assert_eq!(dismissed["channelName"], "general");
+    assert_eq!(rows[0]["channelName"], Value::Null);
     assert_eq!(rows[0]["messageId"], message_uuid("sc-dm-pri-never"));
     assert_eq!(rows[0]["message"]["id"], message_uuid("sc-dm-pri-never"));
     for kind in [

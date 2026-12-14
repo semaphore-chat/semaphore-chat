@@ -74,6 +74,8 @@ pub(crate) enum Effect {
     AutoReadNotifications(Vec<String>),
     /// W3: wait for the browser on this sign-in attempt's listener, then redeem its code.
     BrowserSignIn(u64),
+    /// Time out this app-link sign-in attempt at its deadline, unless it ends first.
+    AppSignInDeadline(u64),
     /// W3: read this invite, before anyone signs in.
     FetchInvite(String),
     /// W4: hold off sleep, or stop holding it. `n` numbers each change, so a quick on-off-on isn't
@@ -131,6 +133,9 @@ pub(crate) struct State {
     pub use_counter: u64,
     pub focused: bool,
     pub sends: HashMap<String, PendingSend>,
+    /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
+    /// being delivered, so `send_state` reports them failed rather than gone. Bounded.
+    pub ended_sends: std::collections::VecDeque<String>,
     /// Files on their way to messages this client sent, by the send's nonce.
     pub uploads: HashMap<String, crate::uploads::UploadJob>,
     pub next_upload_id: u64,
@@ -214,6 +219,7 @@ impl State {
             use_counter: 0,
             focused: true,
             sends: HashMap::new(),
+            ended_sends: Default::default(),
             uploads: HashMap::new(),
             next_upload_id: 0,
             typing: HashMap::new(),
@@ -317,17 +323,24 @@ impl State {
     /// Marks matching queries and windows stale and refetches those in use. Keeps the data, so a
     /// UI can show it meanwhile.
     pub fn invalidate(&mut self, prefix: &QueryKey) -> Vec<QueryKey> {
+        // A read on its way may have been answered before the change. One whose key has no entry
+        // yet (its first read) has nothing for the cache to mark, so it is marked here (#1062).
+        // Before the retries below: a read started now is answered after the change.
+        self.mark_fetches_dirty(prefix);
         // Failures under it may be asked again at once: the data they failed on has changed. One a
         // view shows is fetched now; the rest wait for their next read.
+        let mut retried = Vec::new();
         for key in self.failed_queries.release_prefix(prefix) {
             if self.has_services && self.me.is_some() && !self.fetching.contains_key(&key) {
                 self.fetching.insert(key.clone(), false);
-                self.effects.push_back(Effect::FetchQuery(key));
+                self.effects.push_back(Effect::FetchQuery(key.clone()));
+                retried.push(key);
             }
         }
         let mut marked = self.cache.invalidate_prefix(prefix);
         for key in &marked {
             match self.fetching.get_mut(key) {
+                Some(_) if retried.contains(key) => {}
                 Some(dirty) => *dirty = true,
                 None if self.has_services && self.me.is_some() => {
                     self.fetching.insert(key.clone(), false);
@@ -348,6 +361,16 @@ impl State {
         }
         self.note_invalidated(marked.clone());
         marked
+    }
+
+    /// Every read on its way under `prefix`, cached or not, is fetched again when it lands: its
+    /// answer may be from before whatever made the caller invalidate.
+    pub(crate) fn mark_fetches_dirty(&mut self, prefix: &QueryKey) {
+        for (key, dirty) in &mut self.fetching {
+            if key.starts_with(prefix) {
+                *dirty = true;
+            }
+        }
     }
 
     /// A direct update to a query being fetched: the answer on its way is already old.
@@ -475,6 +498,9 @@ struct Inner {
     /// When the last join-failure report was booked, in Unix ms; 0 for never. The web's one a
     /// minute, kept outside the session so a sign-out doesn't reset it.
     last_join_failure_report_ms: AtomicU64,
+    /// Woken whenever a read of the unread counts ends, landed or failed: what
+    /// [`Core::open_conversation_unread`] waits on.
+    counts_read_ended: tokio::sync::Notify,
 }
 
 /// Cheap to clone: clones share one core.
@@ -517,6 +543,7 @@ impl Core {
                 events,
                 services,
                 app_version: OnceLock::new(),
+                counts_read_ended: tokio::sync::Notify::new(),
                 last_join_failure_report_ms: AtomicU64::new(0),
             }),
         }
@@ -555,6 +582,11 @@ impl Core {
 
     pub(crate) fn services(&self) -> Option<&Services> {
         self.inner.services.as_ref()
+    }
+
+    /// Woken whenever a read of the unread counts ends (`fetch_query`).
+    pub(crate) fn counts_read_ended(&self) -> &tokio::sync::Notify {
+        &self.inner.counts_read_ended
     }
 
     pub(crate) fn now_ms(&self) -> u64 {
@@ -749,6 +781,7 @@ impl Core {
             Effect::Idle(idle) => self.send_idle(idle).await,
             Effect::AutoReadNotifications(ids) => self.run_auto_read_notifications(ids).await,
             Effect::BrowserSignIn(attempt) => self.run_browser_sign_in(attempt).await,
+            Effect::AppSignInDeadline(attempt) => self.run_app_sign_in_deadline(attempt).await,
             Effect::FetchInvite(code) => self.fetch_invite(code).await,
             Effect::KeepAwake { on, .. } => self.set_awake(on),
             Effect::StartReplay(call) => self.start_replay(call).await,

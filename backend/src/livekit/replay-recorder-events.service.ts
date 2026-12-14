@@ -347,7 +347,13 @@ export class ReplayRecorderEventsService
     if (!sessionId) return;
     const session = await this.databaseService.egressSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, status: true, videoCodec: true },
+      select: {
+        id: true,
+        status: true,
+        videoCodec: true,
+        userId: true,
+        channelId: true,
+      },
     });
     if (!session || session.status !== 'active') {
       // Over (its directory is gone) or not ours
@@ -363,7 +369,13 @@ export class ReplayRecorderEventsService
         );
         return;
       case 'chunk':
-        await this.handleChunk(sessionId, event, session.videoCodec);
+        await this.handleChunk(
+          sessionId,
+          event,
+          session.videoCodec,
+          session.userId,
+          session.channelId,
+        );
         return;
       case 'ended':
         if (event.reason === 'unpublished' || event.reason === 'left') {
@@ -388,6 +400,8 @@ export class ReplayRecorderEventsService
     sessionId: string,
     event: RecorderEvent,
     sessionCodec: string | null,
+    userId: string,
+    channelId: string,
   ) {
     const chunk = parseChunkEvent(event);
     if (!chunk) {
@@ -411,6 +425,11 @@ export class ReplayRecorderEventsService
       });
     }
     await this.redis.del(failuresKey(sessionId));
+    // The first chunk is the moment the buffer has something to capture: tell
+    // its user now rather than wait for a timer that may have already passed.
+    // Every chunk keeps the trim timeline current, and the event is a cheap
+    // invalidate.
+    this.livekitReplayService.notifySegmentsReady(sessionId, userId, channelId);
   }
 
   private async handleFailed(sessionId: string, event: RecorderEvent) {

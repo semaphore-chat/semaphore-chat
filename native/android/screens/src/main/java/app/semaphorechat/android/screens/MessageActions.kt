@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.chat.EmojiCell
+
 /** The pin action a message offers, if any. */
 enum class PinAction { Pin, Unpin }
 
@@ -20,12 +22,16 @@ data class MessageActionsModel(
     val canReplyInThread: Boolean = false,
     val canEdit: Boolean = false,
     val canCopy: Boolean,
+    /** A sent message has a link to copy ("Copy message link"). */
+    val canCopyLink: Boolean = false,
     val canDelete: Boolean,
+    /** Delete is a moderator's removal of someone else's message: it asks for a reason (#1190). */
+    val removal: Boolean = false,
     val pin: PinAction?,
     val seeReactions: Boolean,
 ) {
     val any: Boolean
-        get() = canReact || canReply || canReplyInThread || canEdit || canCopy || canDelete || pin != null || seeReactions
+        get() = canReact || canReply || canReplyInThread || canEdit || canCopy || canCopyLink || canDelete || pin != null || seeReactions
 }
 
 /**
@@ -51,7 +57,9 @@ fun messageActions(
         canReplyInThread = sent && canPost && !inThread,
         canEdit = sent && canPost && message.mine,
         canCopy = message.state != MessageState.Pending && message.copyText.isNotEmpty(),
+        canCopyLink = sent,
         canDelete = sent && (message.mine || (!rights.inDm && rights.removeAny)),
+        removal = sent && !message.mine && !rights.inDm && rights.removeAny,
         pin = when {
             !sent || rights.inDm -> null
             message.pinned -> PinAction.Unpin.takeIf { rights.unpin }
@@ -79,6 +87,25 @@ val QUICK_REACTIONS: List<QuickReaction> = listOf(
     QuickReaction("🎉", "party"),
 )
 
+/**
+ * The quick reactions for a reader whose recent picks are [recent] (newest first): their built-in
+ * emoji lead, then the defaults fill the row, [QUICK_REACTIONS]'s six in all with no repeats, as
+ * Discord's row follows what the reader uses. A custom emoji stays in the picker's "Recently used":
+ * the row's buttons draw characters.
+ */
+fun quickReactions(recent: List<EmojiCell>): List<QuickReaction> =
+    (recent.filterIsInstance<EmojiCell.Unicode>().map { QuickReaction(it.emoji, it.label) } + QUICK_REACTIONS)
+        .distinctBy { it.emoji }
+        .take(QUICK_REACTIONS.size)
+
+/**
+ * The quick reactions straight from the recent list's [tokens] (newest first), before the
+ * catalogue's names are read: built-in emoji only, each labelled with itself. A `custom:<id>`
+ * entry is left out, so the row never shows that raw key.
+ */
+fun quickReactionsFromTokens(tokens: List<String>): List<QuickReaction> =
+    quickReactions(tokens.filterNot { it.startsWith("custom:") }.map { EmojiCell.Unicode(it, it) })
+
 /** The actions sheet's texts, shared with the tests (the web's labels). */
 object MessageActionText {
     const val TITLE = "Message"
@@ -92,6 +119,8 @@ object MessageActionText {
     const val EDIT_GONE = "The message you were editing is no longer here."
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
+    const val COPY_LINK = "Copy message link"
+    const val LINK_COPIED = "Link copied"
     const val DELETE = "Delete message"
     const val PIN = "Pin message"
     const val UNPIN = "Unpin message"
@@ -101,8 +130,10 @@ object MessageActionText {
     fun confirmReplies(count: Int) =
         "This message has $count thread ${if (count == 1) "reply" else "replies"}. Deleting it will also delete all replies."
     const val CONFIRM_DELETE = "Delete"
+    const val REMOVAL_LINE = "Moderators can still see it, with the reason."
     const val CANCEL = "Cancel"
     const val REACTIONS_TITLE = "Reactions"
+    const val NO_REACTIONS = "No reactions."
     fun more(count: Int) = "and $count more"
     const val DISMISS = "Dismiss"
     const val COULDNT_REACT = "Couldn't update the reaction. Try again."

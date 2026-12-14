@@ -53,7 +53,9 @@ import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.AvatarSize
+import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
+import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconButtonVariant
@@ -80,7 +82,18 @@ object ComposerText {
     const val CANCEL_EDIT = "Cancel edit"
     const val FIELD_TAG = "composer-field"
     const val BANNER_TAG = "composer-banner"
+    const val NOTICE_TAG = "composer-notice"
+    /** The second line of a refusal that gives a reason ("Reason: slow mode is on"). */
+    fun reason(reason: String) = "Reason: $reason"
     fun placeholder(channel: String) = if (channel.isEmpty()) "Message" else "Message #$channel"
+    const val COUNTER_TAG = "composer-counter"
+    /** The counter's spoken words, as the desktop's `ComposerCounter::spoken`. */
+    fun counterSpoken(remaining: Int) = when {
+        remaining == 1 -> "1 character left"
+        remaining >= 0 -> "$remaining characters left"
+        remaining == -1 -> "1 character over the limit"
+        else -> "${-remaining} characters over the limit"
+    }
 }
 
 /**
@@ -115,6 +128,11 @@ fun ComposerField(
      * it recomposes), so a caller that cleared the field can tell such a late command from typing.
      */
     onShown: ((TextFieldValue) -> Unit)? = null,
+    /**
+     * Characters left before the server's limit, shown at the field's end near the limit (the
+     * caller decides when: core's `draft_length`); negative, over it, in the danger colour.
+     */
+    counter: Int? = null,
 ) {
     if (onShown != null) SideEffect { onShown(value) }
     val palette = Kit.palette
@@ -158,6 +176,17 @@ fun ComposerField(
                     .then(if (onFocusChanged != null) Modifier.onFocusChanged { onFocusChanged(it.isFocused) } else Modifier)
                     .testTag(ComposerText.FIELD_TAG)
                     .semantics { contentDescription = placeholder },
+            )
+        }
+        counter?.let { remaining ->
+            Text(
+                remaining.toString(),
+                variant = TextVariant.Meta,
+                tone = if (remaining < 0) TextTone.Danger else TextTone.Secondary,
+                modifier = Modifier.testTag(ComposerText.COUNTER_TAG).semantics {
+                    contentDescription = ComposerText.counterSpoken(remaining)
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
         }
         onEmoji?.let {
@@ -216,11 +245,30 @@ fun ComposerBanner(
 }
 
 /**
+ * The notice's one action ([ComposerNotice]): a Soft button at its end, with [icon] when given,
+ * spinning and not pressable while [busy].
+ */
+data class ComposerNoticeAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val busy: Boolean = false,
+    val icon: ImageVector? = null,
+)
+
+/**
  * Stands in for the composer when the reader can't post here (`ComposerUnavailableNotice`): why,
  * and the moderator's [reason] when there is one. Announced politely, at about the field's height.
+ * An [action] (Unblock in a DM with someone blocked) is its own button after the words, so it
+ * stays a separate stop for TalkBack while the words are read as one.
  */
 @Composable
-fun ComposerNotice(text: String, icon: ImageVector, modifier: Modifier = Modifier, reason: String? = null) {
+fun ComposerNotice(
+    text: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    reason: String? = null,
+    action: ComposerNoticeAction? = null,
+) {
     val label = if (reason != null) "$text. Reason: $reason" else text
     Row(
         modifier = modifier
@@ -228,18 +276,35 @@ fun ComposerNotice(text: String, icon: ImageVector, modifier: Modifier = Modifie
             .heightIn(min = Kit.density.controlLg)
             .clip(RoundedCornerShape(Tokens.Radius.Field))
             .background(Kit.palette.standOutFill(Kit.surface))
-            .padding(horizontal = Tokens.Space.Lg, vertical = Tokens.Space.Sm)
-            .semantics(mergeDescendants = true) {
-                contentDescription = label
-                liveRegion = LiveRegionMode.Polite
-            },
+            .padding(start = Tokens.Space.Lg, end = if (action != null) Tokens.Space.Sm else Tokens.Space.Lg, top = Tokens.Space.Sm, bottom = Tokens.Space.Sm)
+            .testTag(ComposerText.NOTICE_TAG),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
     ) {
-        Icon(icon, size = IconSize.Sm)
-        Column(Modifier.weight(1f)) {
-            Text(text, variant = TextVariant.Small, tone = TextTone.Secondary)
-            reason?.let { Text("Reason: $it", variant = TextVariant.Small, tone = TextTone.Dim) }
+        Row(
+            Modifier.weight(1f).semantics(mergeDescendants = true) {
+                contentDescription = label
+                liveRegion = LiveRegionMode.Polite
+            },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+        ) {
+            Icon(icon, size = IconSize.Sm)
+            Column(Modifier.weight(1f)) {
+                Text(text, variant = TextVariant.Small, tone = TextTone.Secondary)
+                reason?.let { Text(ComposerText.reason(it), variant = TextVariant.Small, tone = TextTone.Dim) }
+            }
+        }
+        action?.let {
+            Button(
+                it.label,
+                onClick = it.onClick,
+                variant = ButtonVariant.Soft,
+                size = ButtonSize.Sm,
+                startIcon = it.icon,
+                // Busy spins and refuses taps (the kit button's loading); not disabled, which would hide the spinner.
+                loading = it.busy,
+            )
         }
     }
 }
@@ -247,7 +312,7 @@ fun ComposerNotice(text: String, icon: ImageVector, modifier: Modifier = Modifie
 /** What a suggestion is, for its leading picture. */
 sealed interface SuggestionLook {
     /** A member: their avatar, in their colour. */
-    data class Person(val colourId: String) : SuggestionLook
+    data class Person(val colourId: String, val picture: String? = null) : SuggestionLook
     data object Channel : SuggestionLook
     /** @here, @channel, a mention group. */
     data object Group : SuggestionLook
@@ -289,7 +354,7 @@ fun SuggestionList(
                     secondary = item.detail,
                     leading = {
                         when (val look = item.look) {
-                            is SuggestionLook.Person -> Avatar(item.label, colour = personColour(look.colourId), size = AvatarSize.Sm, decorative = true)
+                            is SuggestionLook.Person -> Avatar(item.label, colour = personColour(look.colourId), size = AvatarSize.Sm, decorative = true, picture = look.picture)
                             SuggestionLook.Channel -> Icon(Icons.Hash, size = IconSize.Md)
                             SuggestionLook.Group -> Icon(Icons.AtSign, size = IconSize.Md)
                         }

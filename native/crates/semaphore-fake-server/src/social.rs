@@ -261,6 +261,20 @@ pub(crate) fn notification_json(
             "communityId".to_owned(),
             community.map_or(Value::Null, Value::from),
         );
+        // The backend's list names the channel (`channelName: channel?.name ?? null`), so a
+        // client never needs that community's channel list to title a row. The scenario's rows
+        // carry no name; without this, a client's title depended on which list loaded first.
+        let channel_name = notification.channel_name.clone().or_else(|| {
+            notification
+                .channel_id
+                .as_deref()
+                .and_then(|channel| inner.scenario.channel(channel))
+                .map(|channel| channel.name.clone())
+        });
+        object.insert(
+            "channelName".to_owned(),
+            channel_name.map_or(Value::Null, Value::from),
+        );
         for key in ["author", "message"] {
             object.entry(key).or_insert(Value::Null);
         }

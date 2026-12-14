@@ -21,6 +21,7 @@
 mod card;
 
 use super::AppRoot;
+use super::account::ProfileFrom;
 use super::prejoin::was_left;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -739,7 +740,8 @@ impl AppRoot {
         match event {
             ParticipantMenuEvent::ViewProfile { user_id } => {
                 self.calls.menu = None;
-                self.open_profile(user_id.clone(), window, cx);
+                let from = ProfileFrom::call(Self::call_community(&core));
+                self.open_profile(user_id.clone(), from, window, cx);
             }
             ParticipantMenuEvent::SetVolume { identity, percent } => {
                 core.set_participant_volume(identity.clone(), *percent);

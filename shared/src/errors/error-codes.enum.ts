@@ -35,6 +35,8 @@ export enum ErrorCode {
   MESSAGE_DELETED = 'MESSAGE_DELETED',
   /** The 1:1 DM's other member blocked this user, or was blocked by them. */
   DM_BLOCKED = 'DM_BLOCKED',
+  /** The message text is longer than MAX_MESSAGE_LENGTH code points. */
+  MESSAGE_TOO_LONG = 'MESSAGE_TOO_LONG',
 
   // Sessions
   /**

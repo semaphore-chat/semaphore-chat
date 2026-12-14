@@ -31,7 +31,9 @@ import type {
   ReplayClipReadyPayloadDto,
   FriendshipPayloadDto,
   InstanceRolesUpdatedPayloadDto,
+  UserBlocksChangedPayloadDto,
   MemberAddedToCommunityPayloadDto,
+  MemberLeftCommunityPayloadDto,
   MessagePinnedPayloadDto,
   MessageUnpinnedPayloadDto,
   NewMessagePayloadDto,
@@ -201,6 +203,7 @@ export type ThreadReplyCountUpdatedPayload = ThreadReplyCountUpdatedPayloadDto;
 // =============================================================================
 
 export type MemberAddedToCommunityPayload = MemberAddedToCommunityPayloadDto;
+export type MemberLeftCommunityPayload = MemberLeftCommunityPayloadDto;
 
 // =============================================================================
 // Friend Payloads
@@ -208,6 +211,9 @@ export type MemberAddedToCommunityPayload = MemberAddedToCommunityPayloadDto;
 
 /** The friendship the change was made to, with the two users it connects. */
 export type FriendshipPayload = FriendshipPayloadDto;
+
+/** This user blocked or unblocked someone; sent to the blocker's own sessions only. */
+export type UserBlocksChangedPayload = UserBlocksChangedPayloadDto;
 
 // =============================================================================
 // Direct Message Group Payloads
@@ -369,6 +375,7 @@ export type ServerEventPayloads = {
 
   // Community Membership
   [ServerEvents.MEMBER_ADDED_TO_COMMUNITY]: MemberAddedToCommunityPayload;
+  [ServerEvents.MEMBER_LEFT_COMMUNITY]: MemberLeftCommunityPayload;
 
   // Friends
   [ServerEvents.FRIEND_REQUEST_SENT]: FriendshipPayload;
@@ -376,6 +383,7 @@ export type ServerEventPayloads = {
   [ServerEvents.FRIEND_REQUEST_DECLINED]: FriendshipPayload;
   [ServerEvents.FRIEND_REQUEST_CANCELLED]: FriendshipPayload;
   [ServerEvents.FRIEND_REMOVED]: FriendshipPayload;
+  [ServerEvents.USER_BLOCKS_CHANGED]: UserBlocksChangedPayload;
 
   // Channel Lifecycle
   [ServerEvents.CHANNEL_CREATED]: ChannelCreatedPayload;

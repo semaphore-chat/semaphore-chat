@@ -43,6 +43,7 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.chat.ChatKitText
+import app.semaphorechat.android.kit.chat.AudioPlayback
 import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.EmojiData
 import kotlinx.coroutines.launch
@@ -95,6 +96,10 @@ fun ThreadScreen(
     attaching: Boolean = false,
     onAttachingChange: (Boolean) -> Unit = {},
     emoji: EmojiData? = null,
+    /** The composer's GIF tab; null when the server offers no GIF search. */
+    gifs: GifTab? = null,
+    /** The audio attachment playing (or loading, paused or failed), if any: its row shows this. */
+    audio: AudioPlayback = AudioPlayback(),
 ) {
     // By message id, not row key: the parent and the replies are two windows, and their seqs can
     // coincide.
@@ -136,7 +141,7 @@ fun ThreadScreen(
                         chat.face is ChatFace.Failed -> StateMessage(ThreadText.FAILED, (chat.face as ChatFace.Failed).message) {
                             Button(ChatText.TRY_AGAIN, onClick = actions.onRetry)
                         }
-                        else -> ThreadList(parent, thread, chat, format, actions, listState, entries, onMessageActions = { actionId = it.id })
+                        else -> ThreadList(parent, thread, chat, format, actions, listState, entries, audio, onMessageActions = { actionId = it.id })
                     }
                 }
                 chat.actionProblem?.let { ActionProblem(it, actions.onDismissProblem) }
@@ -161,6 +166,7 @@ fun ThreadScreen(
                         emoji = emoji,
                         emojiOpen = emojiPanel,
                         onEmojiOpenChange = { emojiPanel = it },
+                        gifs = gifs,
                         onSend = {
                             val saving = composer.mode is ComposerMode.Editing
                             actions.onSend()
@@ -186,6 +192,7 @@ fun ThreadScreen(
             },
             actions,
             onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
+            emoji = emoji,
         )
         ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
         ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
@@ -248,6 +255,7 @@ private fun ThreadList(
     actions: ChatActions,
     listState: LazyListState,
     entries: List<ChatEntry>,
+    audio: AudioPlayback,
     onMessageActions: (ChatMessage) -> Unit,
 ) {
     LaunchedEffect(chat.focusKey, entries) {
@@ -265,7 +273,7 @@ private fun ThreadList(
     ) {
             item(key = "parent", contentType = "parent") {
                 if (parent != null) {
-                    MessageItem(ChatEntry.Message(parent, false), format, actions, chat.rights, onMessageActions, inThread = true)
+                    MessageItem(ChatEntry.Message(parent, false), format, actions, chat.rights, audio, onMessageActions, inThread = true)
                 } else {
                     Text(
                         ThreadText.PARENT_MISSING,
@@ -281,7 +289,9 @@ private fun ThreadList(
             items(entries, key = { it.key }, contentType = { it::class }) { entry ->
                 when (entry) {
                     is ChatEntry.Day -> DayDivider(entry.label)
-                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, onMessageActions, inThread = true)
+                    // A thread has no unread divider (core keeps none for it).
+                    is ChatEntry.Unread -> Unit
+                    is ChatEntry.Message -> MessageItem(entry, format, actions, chat.rights, audio, onMessageActions, inThread = true)
                 }
             }
         }

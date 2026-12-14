@@ -55,13 +55,21 @@ export class NotificationsController {
     @Req() req: AuthenticatedRequest,
     @Query() query: NotificationQueryDto,
   ): Promise<NotificationListResponseDto> {
-    const [notifications, total] = await Promise.all([
-      this.notificationsService.getUserNotifications(req.user.id, query),
-      this.notificationsService.countUserNotifications(req.user.id, query),
+    // One view of access for the page, the total and the unread count
+    const access = await this.notificationsService.accessFilter(req.user.id);
+    const [notifications, total, unreadCount] = await Promise.all([
+      this.notificationsService.getUserNotifications(
+        req.user.id,
+        query,
+        access,
+      ),
+      this.notificationsService.countUserNotifications(
+        req.user.id,
+        query,
+        access,
+      ),
+      this.notificationsService.getUnreadCount(req.user.id, access),
     ]);
-    const unreadCount = await this.notificationsService.getUnreadCount(
-      req.user.id,
-    );
 
     // Return response matching frontend NotificationListResponse interface
     return {

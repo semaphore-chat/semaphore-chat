@@ -160,7 +160,7 @@ jobs:
             --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
             --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
             release/latest.json \
-            release/*.AppImage release/*.deb release/*.rpm release/*.zip release/*.exe
+            release/*.AppImage release/*.deb release/*.rpm release/*.zip release/*.exe release/*.apk
           ( cd release && sha256sum -c SHA256SUMS )
       - name: Release notes
         run: |

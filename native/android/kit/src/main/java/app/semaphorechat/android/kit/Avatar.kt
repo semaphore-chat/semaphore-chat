@@ -2,15 +2,19 @@
 
 package app.semaphorechat.android.kit
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,13 +23,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.chat.ImageLoad
 import java.text.BreakIterator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** The web kit's avatar sizes (`avatar.*`). */
 enum class AvatarSize(val side: Dp) {
@@ -78,6 +87,30 @@ internal fun initialsOf(name: String): String {
     return picked.joinToString("") { it.uppercase() }
 }
 
+/**
+ * Where avatars get their pictures, by file id: the app's loader over core's `file`, or a story's
+ * fixtures. [size] is the size it is drawn at, so the picture is decoded no bigger. A picture that
+ * is loading or won't load leaves the initials in place.
+ */
+fun interface AvatarImages {
+    fun avatar(fileId: String, size: AvatarSize): StateFlow<ImageLoad>
+}
+
+private val NO_AVATARS = AvatarImages { _, _ -> MutableStateFlow(ImageLoad.Failed) }
+
+/** The avatars' pictures, provided around the app. Without one every avatar is its initials. */
+val LocalAvatarImages = staticCompositionLocalOf { NO_AVATARS }
+
+/** The picture for [fileId] once it has loaded, else null (no picture, loading, or failed). */
+@Composable
+private fun avatarPicture(fileId: String?, size: AvatarSize): ImageBitmap? {
+    if (fileId == null) return null
+    val images = LocalAvatarImages.current
+    val flow = remember(images, fileId, size) { images.avatar(fileId, size) }
+    // On the main thread: the loader sets the value from a worker (see collectOnMain).
+    return (flow.collectOnMain().value as? ImageLoad.Ready)?.image
+}
+
 private fun initialsStyle(size: AvatarSize): TextStyle = when (size) {
     AvatarSize.Xs -> kitTextStyle(TextVariant.Tag)
     AvatarSize.Xl -> kitTextStyle(TextVariant.Section)
@@ -85,7 +118,9 @@ private fun initialsStyle(size: AvatarSize): TextStyle = when (size) {
 }
 
 /**
- * Initials in a circle or a rounded square (the web kit's `Avatar`; pictures come with D6).
+ * A picture or initials in a circle or a rounded square (the web kit's `Avatar`). [picture] is the
+ * person's or community's avatar file id, drawn through [LocalAvatarImages] once it has loaded,
+ * cropped to the shape; until then, and when it won't load, the initials stand in.
  * [colour] is the person's or community's own colour, nudged in lightness until the ground or the
  * text colour reads on it at 4.5:1 ([readableBackground]); the initials take that ink.
  * [Presence.Speaking] wears the speaking ring instead of a dot. [decorative] hides it from accessibility when the
@@ -100,8 +135,12 @@ fun Avatar(
     shape: AvatarShape = AvatarShape.Circle,
     presence: Presence? = null,
     decorative: Boolean = false,
+    picture: String? = null,
+    /** A picture already at hand, drawn in place of [picture]: the profile editor's unsaved pick. */
+    bitmap: ImageBitmap? = null,
 ) {
     val palette = Kit.palette
+    val loaded = bitmap ?: avatarPicture(picture, size)
     val behind = palette.tintBase(Kit.surface)
     // null: a circle.
     val corner = when {
@@ -133,7 +172,11 @@ fun Avatar(
                 .background(background),
             contentAlignment = Alignment.Center,
         ) {
-            BasicText(text = initialsOf(name), style = initialsStyle(size).copy(color = ink))
+            if (loaded != null) {
+                Image(loaded, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                BasicText(text = initialsOf(name), style = initialsStyle(size).copy(color = ink))
+            }
         }
         // Speaking wears the ring instead of a dot, as on the web.
         if (presence != null && !speaking) {

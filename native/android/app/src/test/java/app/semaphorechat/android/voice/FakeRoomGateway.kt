@@ -25,6 +25,15 @@ class FakeRoomGateway : RoomGateway {
     val mic = mutableListOf<Boolean>()
     /** Every [setCameraEnabled] call, in order. */
     val cameras = mutableListOf<Boolean>()
+    /** Every [switchCamera] call, in order. */
+    val cameraSwitches = mutableListOf<CameraFacing>()
+    /** Whether [switchCamera] succeeds, as the SDK does when a camera track exists to switch. */
+    var switchCameraSucceeds = true
+    /** What [micState] answers: the processor's level and gate, or null with no frames. */
+    var micStateNow: MicState? = null
+    /** The push-to-talk gate's state, as the engine pushed it down. */
+    var pushToTalkHeld = false
+        private set
 
     /** Every [applySettings] call, in order. */
     val settings = mutableListOf<MediaSettings>()
@@ -78,6 +87,9 @@ class FakeRoomGateway : RoomGateway {
     /** Runs inside [connect] once it is recorded, for a test that cancels a connect mid-flight. */
     var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
+
+    /** Null: follows [canPublish]. False: a server mute that keeps video (no MICROPHONE source). */
+    var canPublishMicrophone: Boolean? = null
     var localIdentity = "me"
     var localName = "Me"
 
@@ -231,6 +243,42 @@ class FakeRoomGateway : RoomGateway {
         this.playback = playback
     }
 
+    /** Every clip [playSoundboard] got, in order, and the end callback of the one playing. */
+    val soundboardPlays = mutableListOf<SoundboardClip>()
+    var soundboardStops = 0
+        private set
+    private var soundboardEnd: (() -> Unit)? = null
+
+    override fun playSoundboard(clip: SoundboardClip, onEnd: () -> Unit) {
+        soundboardPlays += clip
+        soundboardEnd = onEnd
+    }
+
+    override fun stopSoundboard(): Boolean {
+        soundboardStops++
+        val was = soundboardEnd != null
+        soundboardEnd = null
+        return was
+    }
+
+    /** The sound playing plays out, as the mixer's capture side reaching its end. */
+    fun endSoundboard() {
+        soundboardEnd?.also { soundboardEnd = null }?.invoke()
+    }
+
+    /** What [stats] returns; a test sets it. Null outside a room. */
+    var nextStats: RoomGateway.Stats? = null
+    var statsFailure: Exception? = null
+
+    /** When set, [stats] waits on it once entered, as a slow platform read. */
+    var statsGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun stats(): RoomGateway.Stats? {
+        statsFailure?.let { throw it }
+        statsGate?.await()
+        return nextStats
+    }
+
     /** Every remote publication forgets its subscription, as a new room session would. */
     fun forgetSubscriptions() {
         participants.values.forEach { p -> (p.audio + p.video).forEach { it.forget() } }
@@ -300,6 +348,15 @@ class FakeRoomGateway : RoomGateway {
                 serverEnded = false,
             ),
         )
+    }
+
+    override fun setPushToTalk(held: Boolean) {
+        pushToTalkHeld = held
+    }
+
+    override suspend fun switchCamera(facing: CameraFacing): Boolean {
+        cameraSwitches += facing
+        return switchCameraSucceeds
     }
 
     override suspend fun setCameraEnabled(on: Boolean) {
@@ -373,12 +430,14 @@ class FakeRoomGateway : RoomGateway {
         calls += if (on) "mic on" else "mic off"
     }
 
+    override fun micState(): MicState? = micStateNow
+
     override fun snapshot() = RoomGateway.Snapshot(
         localIdentity = localIdentity,
         localName = localName,
         localSpeaking = localIdentity in speaking,
         localQuality = ConnectionQuality.GOOD,
-        permissions = RoomGateway.Permissions(canPublish),
+        permissions = RoomGateway.Permissions(canPublish, canPublishMicrophone ?: canPublish),
         participants = participants.values.map { participant ->
             RoomGateway.Participant(
                 identity = participant.identity,

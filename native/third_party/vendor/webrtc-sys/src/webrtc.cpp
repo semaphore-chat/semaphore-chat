@@ -181,4 +181,91 @@ rust::String create_random_uuid() {
   return webrtc::CreateRandomUuid();
 }
 
+// Semaphore patch: the H.264 level helpers (include/livekit/h264_level.h).
+namespace {
+
+struct H264LevelLimit {
+  uint32_t level_idc;
+  uint32_t max_fs;      // MaxFS, macroblocks.
+  uint32_t max_mbps;    // MaxMBPS, macroblocks per second.
+  uint32_t max_br_kbps; // MaxBR for Baseline/Main/Extended, 1000 bits/s.
+};
+
+// ITU-T H.264 Table A-1, the Constrained Baseline columns of MaxBR, in level
+// order. Level 1b is left out: the level an encoder writes is never that low.
+constexpr H264LevelLimit kH264LevelLimits[] = {
+    {10, 99, 1485, 64},        {11, 396, 3000, 192},
+    {12, 396, 6000, 384},      {13, 396, 11880, 768},
+    {20, 396, 11880, 2000},    {21, 792, 19800, 4000},
+    {22, 1620, 30000, 4000},   {30, 1620, 40500, 10000},
+    {31, 3600, 108000, 14000}, {32, 5120, 216000, 20000},
+    {40, 8192, 245760, 20000}, {41, 8192, 245760, 50000},
+    {42, 8192, 522240, 50000}, {50, 22080, 589824, 135000},
+    {51, 36864, 983040, 240000}, {52, 36864, 2073600, 240000},
+    {60, 139264, 4177920, 240000}, {61, 139264, 8355840, 480000},
+    {62, 139264, 16711680, 800000},
+};
+
+constexpr uint32_t kH264MaxLevelIdc = 62;
+
+}  // namespace
+
+uint32_t h264_level_idc(webrtc::H264Level level) {
+  if (level == webrtc::H264Level::kLevel1_b) {
+    return 9;
+  }
+  return static_cast<uint32_t>(level);
+}
+
+uint32_t h264_required_level_idc(uint32_t width,
+                                 uint32_t height,
+                                 uint32_t fps,
+                                 uint32_t bitrate_bps) {
+  const uint64_t frame_mbs =
+      static_cast<uint64_t>((width + 15) / 16) * ((height + 15) / 16);
+  const uint64_t mbps = frame_mbs * fps;
+  const uint64_t kbps = (static_cast<uint64_t>(bitrate_bps) + 999) / 1000;
+  for (const H264LevelLimit& limit : kH264LevelLimits) {
+    if (frame_mbs <= limit.max_fs && mbps <= limit.max_mbps &&
+        kbps <= limit.max_br_kbps) {
+      return limit.level_idc;
+    }
+  }
+  return kH264MaxLevelIdc;
+}
+
+uint32_t h264_encoder_level_idc(uint32_t negotiated_level_idc,
+                                uint32_t width,
+                                uint32_t height,
+                                uint32_t fps,
+                                uint32_t bitrate_bps,
+                                uint32_t max_level_idc) {
+  const uint32_t required =
+      h264_required_level_idc(width, height, fps, bitrate_bps);
+  uint32_t level = std::max(negotiated_level_idc, required);
+  level = std::min(level, max_level_idc == 0 ? kH264MaxLevelIdc : max_level_idc);
+  if (level > kH264MaxLevelIdc) {
+    level = kH264MaxLevelIdc;
+  }
+  if (negotiated_level_idc != 0 && level > negotiated_level_idc) {
+    EncoderDiagnostic("encoder H264: level raised from " +
+                      h264_level_name(negotiated_level_idc) + " to " +
+                      h264_level_name(level) + " for " +
+                      std::to_string(width) + "x" + std::to_string(height) +
+                      "@" + std::to_string(fps));
+  }
+  return level;
+}
+
+std::string h264_level_name(uint32_t level_idc) {
+  if (level_idc == 0) {
+    return "unknown";
+  }
+  if (level_idc == 9) {
+    return "1b";
+  }
+  return std::to_string(level_idc / 10) + "." +
+         std::to_string(level_idc % 10);
+}
+
 }  // namespace livekit_ffi

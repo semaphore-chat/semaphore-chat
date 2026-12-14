@@ -13,6 +13,7 @@
 //!   removal closes the menu, dialog and tab for that community and drops its timer.
 
 use super::AppRoot;
+use super::account::ProfileFrom;
 use super::roles::member_user;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
@@ -246,6 +247,11 @@ impl AppRoot {
                 }
                 m.timers.remove(community_id);
                 m.fired.remove(community_id);
+                // Leaving is this user's own doing: no notice, the shell just goes home.
+                if *cause == RemovalCause::Left {
+                    cx.notify();
+                    return;
+                }
                 let removal = Removal {
                     community_id: community_id.clone(),
                     name: name.clone(),
@@ -542,7 +548,7 @@ impl AppRoot {
         match event.clone() {
             ModerationMenuEvent::ViewProfile { user_id } => {
                 self.moderation.menu = None;
-                self.open_profile(user_id, window, cx);
+                self.open_profile(user_id, ProfileFrom::Community(c), window, cx);
             }
             ModerationMenuEvent::ChangeRoles { user_id } => {
                 self.moderation.menu = None;
@@ -687,6 +693,7 @@ impl AppRoot {
                 RemovalCause::Banned { .. } => "banned",
                 RemovalCause::Kicked { .. } => "kicked",
                 RemovalCause::Deleted => "deleted",
+                RemovalCause::Left => "left",
             };
             (removal.community_id.clone(), cause)
         })

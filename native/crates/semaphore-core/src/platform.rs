@@ -20,6 +20,10 @@ pub enum CoreError {
     /// The user called it off (a closed screen picker): not a failure, nothing to report.
     #[error("{what} was cancelled")]
     Cancelled { what: String },
+    /// The server (or core, on its behalf) refused the request and said why: show `message` as
+    /// it is. `code` is the server's `ErrorCode` (`MESSAGE_TOO_LONG`), kept verbatim.
+    #[error("{message}")]
+    Refused { code: String, message: String },
 }
 
 /// Pushed out of core to whatever UI is attached.

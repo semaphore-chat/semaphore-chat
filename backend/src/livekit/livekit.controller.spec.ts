@@ -749,6 +749,21 @@ describe('LivekitController', () => {
       expect(storageService.deleteFile).toHaveBeenCalledWith(replayPath);
     });
 
+    it('forwards a custom trim to the service', async () => {
+      const trimmed: StreamReplayDto = { startSeconds: 10, endSeconds: 40 };
+
+      await controller.streamReplay(
+        trimmed,
+        reqFor('replay-user-trim'),
+        makeDownloadResponse() as unknown as Response,
+      );
+
+      expect(replayService.streamReplay).toHaveBeenCalledWith(
+        'replay-user-trim',
+        trimmed,
+      );
+    });
+
     it('deletes the temp file when the client aborts', async () => {
       const res = makeDownloadResponse(() => {
         // Never finishes on its own: the client leaves first.

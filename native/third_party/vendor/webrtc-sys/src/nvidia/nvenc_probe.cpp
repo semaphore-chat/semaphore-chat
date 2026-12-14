@@ -149,46 +149,56 @@ bool SupportsInputFormat(NV_ENCODE_API_FUNCTION_LIST& fnList,
                      });
 }
 
-bool SupportsPositiveDimensionCaps(NV_ENCODE_API_FUNCTION_LIST& fnList,
-                                   void* hEncoder,
-                                   const GUID& encodeGuid) {
+// The largest frame the encoder takes (NV_ENC_CAPS_WIDTH_MAX and HEIGHT_MAX), when it answers.
+bool DimensionCaps(NV_ENCODE_API_FUNCTION_LIST& fnList,
+                   void* hEncoder,
+                   const GUID& encodeGuid,
+                   uint32_t* max_width,
+                   uint32_t* max_height) {
   NV_ENC_CAPS_PARAM caps = {NV_ENC_CAPS_PARAM_VER};
-  int max_width = 0;
+  int width = 0;
   caps.capsToQuery = NV_ENC_CAPS_WIDTH_MAX;
-  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &max_width) !=
+  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &width) !=
           NV_ENC_SUCCESS ||
-      max_width <= 0) {
+      width <= 0) {
     return false;
   }
-  int max_height = 0;
+  int height = 0;
   caps.capsToQuery = NV_ENC_CAPS_HEIGHT_MAX;
-  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &max_height) !=
+  if (fnList.nvEncGetEncodeCaps(hEncoder, encodeGuid, &caps, &height) !=
           NV_ENC_SUCCESS ||
-      max_height <= 0) {
+      height <= 0) {
     return false;
   }
+  *max_width = static_cast<uint32_t>(width);
+  *max_height = static_cast<uint32_t>(height);
   return true;
 }
 
 // What the app's encoder needs: an H.264 encoder that takes NV12 (NV_ENC_BUFFER_FORMAT_IYUV),
 // which is what NvidiaH264EncoderImpl feeds it, and can encode at a positive size. The
 // Constrained Baseline profile is set on the encoder itself
-// (NV_ENC_H264_PROFILE_BASELINE_GUID); NVENC has no profile capability query.
+// (NV_ENC_H264_PROFILE_BASELINE_GUID); NVENC has no profile capability query. The caps come
+// back with it: the app caps a screen share's top layer to them.
 bool SupportsAppH264Encoder(NV_ENCODE_API_FUNCTION_LIST& fnList,
-                            void* hEncoder) {
+                            void* hEncoder,
+                            uint32_t* max_width,
+                            uint32_t* max_height) {
   return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_H264_GUID) &&
          SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_H264_GUID,
                              NV_ENC_BUFFER_FORMAT_IYUV) &&
-         SupportsPositiveDimensionCaps(fnList, hEncoder,
-                                       NV_ENC_CODEC_H264_GUID);
+         DimensionCaps(fnList, hEncoder, NV_ENC_CODEC_H264_GUID, max_width,
+                       max_height);
 }
 
 bool SupportsAv1Encoder(NV_ENCODE_API_FUNCTION_LIST& fnList, void* hEncoder) {
+  uint32_t max_width = 0;
+  uint32_t max_height = 0;
   return SupportsEncodeGuid(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID) &&
          SupportsInputFormat(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID,
                              NV_ENC_BUFFER_FORMAT_IYUV) &&
-         SupportsPositiveDimensionCaps(fnList, hEncoder,
-                                       NV_ENC_CODEC_AV1_GUID);
+         DimensionCaps(fnList, hEncoder, NV_ENC_CODEC_AV1_GUID, &max_width,
+                       &max_height);
 }
 
 NvencProbeResult Probe() {
@@ -283,7 +293,8 @@ NvencProbeResult Probe() {
                       std::to_string(status) + ")";
       break;
     }
-    if (!SupportsAppH264Encoder(fnList, h_encoder)) {
+    if (!SupportsAppH264Encoder(fnList, h_encoder, &result.max_width,
+                               &result.max_height)) {
       result.report = std::string("\"") + device_name +
                       "\" cannot encode H.264 at a positive size from NV12";
       break;

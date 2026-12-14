@@ -14,13 +14,26 @@ use crate::store::{SendStatus, StoredMessage};
 use crate::text::{SpanInput, draft_to_spans};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::events::{SEND_DIRECT_MESSAGE, SEND_MESSAGE, SEND_THREAD_REPLY};
-use semaphore_wire::types::{MessageDto, SendAckDto};
+use semaphore_wire::types::{MessageDto, ReplyToPreviewDto, SendAckDto};
 use serde_json::{Value, json};
 
 /// How long the server gets to answer: the web's `SEND_ACK_TIMEOUT_MS`.
 pub const SEND_ACK_TIMEOUT_MS: u64 = 10_000;
 /// How long a send waits for the socket to come back: the web's `waitForReconnection`.
 pub const SEND_RECONNECT_WAIT_MS: u64 = 5_000;
+
+/// How many sends a session's end left unsettled `send_state` remembers.
+pub const ENDED_SENDS_KEPT: usize = 64;
+
+/// The error `send_state` gives a send the session's end cleared.
+pub fn session_ended() -> ErrorView {
+    ErrorView {
+        code: "SESSION_ENDED".into(),
+        message: "Not sent: the session ended".into(),
+        retryable: false,
+        retry_after_ms: None,
+    }
+}
 /// The prefix of an optimistic row's id, which the server has never seen.
 pub const OPTIMISTIC_ID_PREFIX: &str = "pending-";
 
@@ -35,6 +48,9 @@ pub struct PendingSend {
     /// The socket was down when this was due. It goes when the socket returns, or fails after
     /// [`SEND_RECONNECT_WAIT_MS`].
     pub parked_since: Option<u64>,
+    /// Why the last attempt failed, until a retry starts another. Kept here as well as on the
+    /// row, so a send made without a loaded window (a notification's reply) can be asked about.
+    pub failed: Option<ErrorView>,
 }
 
 /// True for an id the server has never seen, which must never go over the wire.
@@ -158,6 +174,24 @@ fn optimistic_dto(
     })
 }
 
+/// The quote a pending row shows for the message it replies to, when that message is loaded: the
+/// same preview the server sends back as `replyTo` once it settles. Without it the quote is absent
+/// until then.
+fn reply_to_preview(parent: &MessageDto) -> ReplyToPreviewDto {
+    ReplyToPreviewDto {
+        id: parent.id.clone(),
+        author_id: parent.author_id.clone(),
+        sent_at: parent.sent_at,
+        // A removed message has no words to quote, as the server's `toReplyToPreview` has it.
+        spans: if parent.deleted_at.is_some() {
+            Vec::new()
+        } else {
+            parent.spans.clone()
+        },
+        deleted_at: parent.deleted_at,
+    }
+}
+
 /// What a send's outcome means, in the words of `readSendAck`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendOutcome {
@@ -174,8 +208,9 @@ pub enum SendOutcome {
 /// What to tell the sender. Generic refusals read badly as the server words them.
 fn describe_refusal(code: &ErrorCode, message: &str) -> String {
     match code.as_str().as_ref() {
-        // A blocked DM reads as the web's words for it (`describeSendFailure`).
-        "FORBIDDEN" | "DM_BLOCKED" => "You can't send messages here".to_owned(),
+        // A blocked DM, either way, reads as Discord's: it doesn't say who blocked whom (#1259).
+        "DM_BLOCKED" => "Your message could not be delivered.".to_owned(),
+        "FORBIDDEN" => "You can't send messages here".to_owned(),
         "VALIDATION_FAILED" | "INTERNAL" | "UNKNOWN" => "Failed to send".to_owned(),
         _ if message.is_empty() => "Failed to send".to_owned(),
         _ => message.to_owned(),
@@ -302,6 +337,7 @@ impl State {
             return;
         };
         send.parked_since = None;
+        send.failed = Some(error.clone());
         let conversation = send.conversation.clone();
         let client_id = send.client_id.clone();
         if let Some(window) = self.windows.get_mut(&conversation) {
@@ -372,6 +408,7 @@ impl Core {
                 message: "nothing to send".into(),
             });
         }
+        self.refuse_too_long(&draft)?;
         // The bytes go to the upload job; the send itself only needs how many.
         let files = std::mem::take(&mut draft.files);
         let file_count = files.len();
@@ -395,8 +432,18 @@ impl Core {
                 });
             }
             let me = state.me_id().to_owned();
+            // A thread reply carries no quote: `wire_send` leaves its `replyToId` out.
+            let reply_parent = if matches!(&conversation, Conversation::Thread { .. }) {
+                None
+            } else {
+                draft
+                    .reply_to_message_id
+                    .as_deref()
+                    .and_then(|id| state.find_message(id))
+            };
             let mut dto =
                 optimistic_dto(&conversation, &client_id, &nonce, &me, &draft, &spans, now)?;
+            dto.reply_to = reply_parent.as_ref().map(reply_to_preview);
             dto.pending_attachments = Some(file_count as i64);
             if file_count > 0 {
                 let job = crate::uploads::UploadJob::new(
@@ -424,6 +471,7 @@ impl Core {
                     payload,
                     in_flight: false,
                     parked_since: None,
+                    failed: None,
                 },
             );
             state.push_effect(Effect::Send(nonce.clone()));
@@ -442,6 +490,7 @@ impl Core {
                 return;
             }
             send.parked_since = None;
+            send.failed = None;
             let conversation = send.conversation.clone();
             let client_id = send.client_id.clone();
             if let Some(window) = state.windows.get_mut(&conversation) {

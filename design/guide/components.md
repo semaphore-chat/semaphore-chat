@@ -15,14 +15,14 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-five components exist so far: Text, Button, Icon, IconButton, KeyCap,
+Fifty-seven components exist so far: Text, Button, Icon, IconButton, KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
-ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
+UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
 The Android app's Compose kit (`native/android/kit`) has the pieces its first
 screens need, with the same names and options in Compose's style (enums for
@@ -30,7 +30,9 @@ the variants, lambdas for the handlers, slots for `leading` and `trailing`):
 Text, Button, Icon, IconButton, TextField, ListRow, Avatar (with the
 `readableBackground` ink and the speaking ring), AvatarStack, Badge, Pill,
 Skeleton, Spinner, Alert, Island, Card, Sheet (a bottom sheet that takes the
-system Back while open) and Dock, DockDivider and DockItem. They take the touch values in [Tokens and colour](tokens-and-colour.md)
+system Back while open), ProfileCover and Dock, DockDivider and DockItem, and in
+`kit/chat` the chat pieces its conversation screens use (MessageRow,
+ListSeparator, JumpToLatest, UnreadBar, SeenLine, TypingLine and the rest). They take the touch values in [Tokens and colour](tokens-and-colour.md)
 ("Touch density"). Their stories are in
 `native/android/kit/src/test/.../stories/KitStories.kt` (ids `kit-text`,
 `kit-button`, `kit-icon-button`, `kit-text-field`, `kit-list-row`,
@@ -589,7 +591,9 @@ cover sits on. Put the name and handle under the cover: the banner names
 nothing, and the avatar is decorative unless it has a `presence`, when it is
 named with it ("Aiko, online") like any Avatar with a presence.
 
-Web only for now: the native kit follows in #1005.
+On the web and Android (`native/android/kit`, `ProfileCover`, with the file ids
+`avatarFileId` and `bannerFileId` in place of the addresses); the desktop native kit follows
+in #1005.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -600,7 +604,7 @@ Web only for now: the native kit follows in #1005.
 |`presence`|`online`, `away`, `offline`, `speaking`|none|The avatar's presence dot; it also names the avatar.|
 
 Stories: `kit-profile-cover--covers`, `kit-profile-cover--covers-light`,
-`kit-profile-cover--covers-tinted`.
+`kit-profile-cover--covers-tinted`; Android `kit-profile-cover`.
 
 ## MediaTile
 
@@ -1081,14 +1085,19 @@ used.
 |`chevron`|true, false|false|A chevron (`ChevronRight`, `icon.sm`) at the end of the link or button, before `trailing`: a visible sign, on touch too, that the row goes somewhere. It takes `icon.sm` + `space.sm` from the text. Hidden from screen readers. Ignored on a plain row. Web kit only so far.|
 |`busy`|true, false|false|The link or button is working: what it opens is still loading (a tapped channel whose screen is a chunk on its way). It sets `aria-busy`, shows a small Spinner (`icon.sm`) at the end of the link or button in place of the chevron, and stays focusable. A busy button ignores presses. Ignored on a plain or disabled row. Stories: `kit-list-row--busy`, `kit-list-row--busy-light`, `kit-list-row--busy-tinted`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list. See below.|
+|`onLongClick`, `longClickLabel`|a function; text|none|A touch long press on a button row opens the row's actions (a channel row's channel sheet). `longClickLabel` names it in TalkBack's actions menu ("Channel options"). It is never the only way to those actions: the screen also gives a visible button (the chat header's "Channel options"). Android kit only so far; the web and desktop counterpart is a right-click (#1236).|
 
 `leading` holds an Avatar (a person or a community) or an Icon (a channel, a
 setting). The text lines up in the same place whichever you use. `trailing`
 holds a Badge for an unread count, a Pill for a short tag, or an IconButton for
 a row action such as "More". Put one thing there, or a few small ones. The slot takes at most half
 the row: a long tag (a role written out in full) cuts with an ellipsis instead of
-squeezing the name (`kit-list-row--long-trailing-pill`). Web kit only so far; the
-native kit has not caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
+squeezing the name (`kit-list-row--long-trailing-pill`). The Android kit has it as
+`capTrailing`, for a row whose trailing slot is a tag: on a phone's narrower row the
+slot takes at most two fifths of the width beside `leading`, so the name keeps most of
+it (`screen-members-long-names`). The desktop native kit has it as
+`ListRow::cap_trailing(true)`: the slot takes at most two fifths of the row, cut with an
+ellipsis (`kit-list-row-capped-trailing`); the members island uses it for role pills.
 
 `trailing` sits outside the row's link or button, so its meaning is not in the row's
 name. Pass it as words in `trailingLabel` ("2 mentions", "admin"): the row adds them
@@ -1289,7 +1298,7 @@ Stories: `kit-call-stack--bounded`, `kit-call-stack--bounded-light`,
 ## Chat pieces
 
 The pieces a conversation is built from: MessageRow, MessageText,
-ListSeparator, ReactionChip, Composer and JumpToLatest. They hold no chat logic:
+ListSeparator, ReactionChip, Composer, JumpToLatest and UnreadBar. They hold no chat logic:
 the screen brings the data, the message list's scrolling and roving focus,
 drafts, mentions and sending.
 
@@ -1553,6 +1562,15 @@ save" (Discord's), and its words "cancel" and "save" are text buttons
 ("Cancel editing", "Save changes"); without `submitOnEnter` (touch) it reads
 "Cancel • Save". `onCancel` is its cancel.
 
+`counter` is the characters left before the server's message limit, drawn in
+the meta type beside Send (inline in save mode, at the end of the hint line),
+with its words for a screen reader ("212 characters left", "27 characters over
+the limit"). The screen passes it only in the last tenth of the limit (Discord's
+rule) and counts the way the server does (`messageTextLength` in
+`shared/src/messageLimits.ts`, over the spans the draft sends); a negative count
+is over the limit, in the danger colour, and the screen passes
+`canSend={false}` with it.
+
 `onPasteFiles` gets the files among what was pasted into the field (a picture, a
 copied file); plain text pastes as usual. `dropTarget` draws the composer as
 where dragged files go (a dashed accent outline over it with the label); the
@@ -1569,6 +1587,7 @@ drag events belong to the conversation (ChatPane's `dropZone`).
 |`canSend`|true, false|text not blank|Whether there is something to send.|
 |`onSendUnavailablePress`|function|none|Send was pressed with nothing to send: say why.|
 |`sending`|true, false|false|Send is busy.|
+|`counter`|a number|none (hidden)|Characters left near the limit; negative is over it, in danger.|
 |`submitOnEnter`|true, false|true|Enter sends.|
 |`onKeyDown`|function|none|The screen's keys, first.|
 |`onCaretMove`|function|none|The caret or selection moved (typing, keys, a tap): a suggestion list follows it.|
@@ -1576,12 +1595,12 @@ drag events belong to the conversation (ChatPane's `dropZone`).
 |`onAttach`|function|none|Shows the attach button.|
 |`attachUnavailable`|true, false|false|The attach button is `aria-disabled` and does not call `onAttach`.|
 |`onAttachUnavailablePress`|function|none|The unavailable attach button was pressed: say why.|
-|`emoji`|IconButtons|none|The emoji (and GIF) buttons.|
+|`emoji`|IconButtons|none|The emoji (and GIF) buttons. On Android it is one emoji button: its panel has Emoji and GIFs tabs (segmented Tabs, GIFs only when the server offers GIF search and not while editing), as Discord's phone app does.|
 |`onCancel`|function|none|Inline save mode: the hint's "cancel".|
 |`onPasteFiles`|function|none|Files pasted into the field.|
 |`dropTarget`|`active`, `label`|none|Files are dragged over the conversation: the drop look.|
 |`banner`|`kind` (`reply`, `editing`), `title`, `detail`, `cancelLabel`, `onCancel`|none|The reply or editing strip.|
-|`notice`|`text`, `icon`|none|Replaces the field.|
+|`notice`|`text`, `icon`, `action` (`label`, `onClick`, `busy`)|none|Replaces the field. `action` is a way out, a small soft Button at the end of the notice (Unblock in a 1:1 DM with someone the reader blocked); `busy` shows its spinner.|
 |`attachments`|kit pieces|none|The tray of queued files.|
 |`popup`|`listId`, `activeId`|none|A suggestion list is open: the field is its combobox input.|
 |`suggestions`|a SuggestionList|none|The open list, drawn over the conversation just above the composer, across its width. Not under a `notice`.|
@@ -1590,7 +1609,8 @@ Stories: `kit-composer--states`, `kit-composer--states-light`,
 `kit-composer--states-tinted`, `kit-composer--at-cap`,
 `kit-composer--at-phone-cap`, `kit-composer--at-keyboard-cap`,
 `kit-composer--mention-list`, `kit-composer--mention-list-light`,
-`kit-composer--mention-list-tinted`, `kit-composer--mention-list-loading`; inline
+`kit-composer--mention-list-tinted`, `kit-composer--mention-list-loading`,
+`kit-composer--counter`, `kit-composer--counter-light`; inline
 editing in a row: `kit-message-row--editing`.
 
 Inside a MessageRow (inline editing) the field owns its keys: ↑, ↓, Home, End
@@ -1640,6 +1660,74 @@ messages".
 
 Stories: `kit-jump-to-latest--states`, `kit-jump-to-latest--states-light`,
 `kit-jump-to-latest--states-tinted`.
+
+### UnreadBar
+
+The bar across the top of a message list that says how much is new since the
+reader last read it.
+
+**Use it when** a conversation opened with unread messages and the first of
+them is above the screen (Discord's "new messages since" bar).
+
+**Do not use it when** the reader has scrolled away from the newest message.
+Use JumpToLatest.
+
+The list places it across its top edge, a small gap in from the sides, over the
+rows. It is one line on the accent fill in the ink that reads on the accent,
+with a `sm` Soft Button "Mark as read" at the end. A long label is cut with an
+ellipsis. A tap anywhere else on it goes to the first unread message: its name
+is the label, and its action "Jump to the first unread message". It shows while
+the unread divider (ListSeparator `unread`) is above the screen or not loaded,
+until the reader has been at the newest message or marks the conversation
+read: reading on below the divider, it takes them back to it. The label is "1 new message since 3:42 PM", "12
+new messages since Yesterday", or "40 new messages" when the first unread
+message is not loaded, with the time as a list writes it.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|How many are new, and since when.|
+|`onJump`|function|none (required)|Go to the first unread message.|
+|`onMarkRead`|function|none (required)|Mark the conversation read to its newest message; the divider goes.|
+
+Stories: `kit-unread-bar` (Android: dark, light and tinted, short and long
+labels). Android kit only so far: the web and GPUI kits are #1238.
+
+### SeenLine
+
+"Seen by" under the reader's own newest message in a direct message: who has
+read it.
+
+**Use it when** a DM's newest sent message of the reader's has been read by
+someone in it.
+
+**Do not use it when** nobody has read it yet, the message is still sending,
+the list is away from the newest messages, or the conversation is a channel or
+a thread: draw nothing.
+
+One line in the message's column, under its reactions and thread link: an
+`xs` Eye icon, then "Seen by" and the first two readers' names ("Seen by Ava,
+Ben"), then "+N" for everyone else, all in `small` secondary text. The names
+are cut with an ellipsis when they don't fit; "+N" never is. Its accessible
+name is the whole line in words ("Seen by Ava, Ben and 3 more"). Readers are
+listed earliest first. The full list (up to 15 names, then "+N more") shows on
+hover on desktop and in a Sheet on a tap on Android, where the line is a button
+only when more than one person has read the message.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`names`|text|none (required)|"Seen by" and the first two names.|
+|`more`|text|none|"+N": the readers not named.|
+|`label`|text|`names` and `more`|What a screen reader says.|
+|`onShow`|function|none|Show everyone who read it (Android's Sheet); without it the line is not a button.|
+
+Both native clients draw it the same way. Desktop draws it in its message list
+(`semaphore-ui/src/messages/seen.rs`, `SeenLine`, and `row.rs`'s
+`render_seen`, with the full list in a tooltip); Android has it in the Compose
+kit (`kit/chat/ChatBits.kt`). The web marks each read message of the
+reader's with an eye and a tooltip (`SeenByTooltip`), outside the kit. Who has
+read it is core's `seen_by`.
+
+Stories: `kit-seen-line` (Android), and the screens' `screen-chat-dm-seen*`.
 
 ### PanelPane
 
@@ -2081,6 +2169,7 @@ the dialog asks for more than a yes (use Dialog).
 |`onConfirm`|a function|none (required)|The confirm button.|
 |`onCancel`|a function, given `'button'`, `'escape'` or `'scrim'`|none (required)|Cancel, Escape or a press on the dimmed page.|
 |`onPresence`|a function, given `true` or `false`|none (required)|`false`: the dialog went away without an answer (the layer it was opened from closed, or it left the page). `true`: it is on the page again.|
+|`phrase`|`{ phrase, typed, onTyped, label }` or none|none|A typed confirmation, for a loss too large for one tap (delete a community): a line "Type “Lumen Studio” to confirm." and a field labelled `label` sit above the buttons, and the danger button works only once `typed` is `phrase`. The caller holds `typed` and clears it when the dialog closes. Android kit only so far (`ConfirmPhrase`); the web and GPUI kits are #1268.|
 
 - Cancel comes first and takes focus; the danger button is second.
 - While working, the danger button is busy (it keeps focus and its name) and
@@ -2093,6 +2182,11 @@ the dialog asks for more than a yes (use Dialog).
   action works, a failure after that close shows only as a danger toast: the
   screen must render the toast region (`AppFrame` always does; a story or test
   outside it renders `<ToastRegion />`).
+- With `phrase`, the typed text matches when it is the same text, case and
+  accents included; spaces around either do not count, and an empty phrase never
+  matches (desktop's `confirms_name`). The field is disabled while working, and
+  Done on the keyboard confirms once it matches. Use it only where the loss is
+  the whole of something many people share; a channel or a message is one tap.
 - Words: [Writing](writing.md#confirm-a-destructive-action-by-naming-what-is-lost).
 
 Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light`,
@@ -2101,6 +2195,9 @@ Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light
 `kit-confirm-dialog--timed-out`, `kit-confirm-dialog--failed-long-text`,
 `kit-confirm-dialog--from-menu`,
 `kit-confirm-dialog--from-menu-never-ends`, `kit-confirm-dialog--parent-closes-then-fails`.
+Android: `kit-dialog-confirm-typed`, `kit-dialog-confirm-typed-wrong`,
+`kit-dialog-confirm-typed-matched`, `kit-dialog-confirm-typed-busy`,
+`kit-dialog-confirm-typed-failed`, `kit-dialog-confirm-typed-long`.
 
 ## MediaViewer
 
@@ -2140,7 +2237,45 @@ Stories: `kit-media-viewer--single`, `kit-media-viewer--single-light`,
 `kit-media-viewer--loading`, `kit-media-viewer--long-name`,
 `kit-media-viewer--failed`.
 
-Web kit only so far; the native kit has not caught up (see
+**Touch variant (Android).** The Android kit has it as `MediaViewer`
+(`native/android/kit`, `kit/chat/MediaViewer.kt`), shaped for a phone as
+Discord's is:
+
+- There are no Previous and Next buttons. A sideways swipe steps, and so do
+  the accessibility actions "Next picture" and "Previous picture", so a screen
+  reader never needs the gesture.
+- A pinch zooms a picture, up to four times its fitted size, about the
+  fingers. A double tap zooms in at the point tapped, and another goes back to
+  fitted. A drag pans a zoomed picture, and while it is zoomed the swipe
+  doesn't step.
+- A drag up or down on a fitted picture moves it and lets the chat show
+  through. Let go far enough, or flung, it closes. The system Back and Close
+  close it too.
+- A tap hides the bar and shows it again. It stays while a screen reader
+  explores by touch.
+- Share (the system share sheet) and Save sit beside Close, in place of
+  Download. Save puts the file in the gallery (`Pictures/Semaphore Chat`,
+  `Movies/Semaphore Chat`) on Android 10 and later, and asks where on 8 and 9.
+  Neither asks for a storage permission.
+- While the full picture loads, the tile's copy shows under the spinner. A
+  GIF or an animated WebP plays (Android 9 and later, with animations on).
+- A video plays in the viewer, by itself when its page shows, with Play or
+  Pause, the position (a Slider), the times and Mute along the bottom. While
+  it plays aloud it holds the sound (transient audio focus). It pauses when
+  another app or a call takes the sound, when headphones come out, or when a
+  call starts. One opened during a call starts muted. It stops (its player
+  released) when the page, the viewer or the app is left. The viewer, its
+  page and a save in progress survive a rotation.
+
+Stories: `kit-media-viewer`, `kit-media-viewer-several`,
+`kit-media-viewer-loading`, `kit-media-viewer-loading-bare`,
+`kit-media-viewer-failed`, `kit-media-viewer-failed-over-tile`,
+`kit-media-viewer-very-tall`, `kit-media-viewer-very-wide`,
+`kit-media-viewer-long-name`, `kit-media-viewer-video`,
+`kit-media-viewer-video-playing-muted`, `kit-media-viewer-video-loading`,
+`kit-media-viewer-video-failed`, `kit-media-viewer-video-still`.
+
+The desktop native kit has not caught up (see
 [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 ## Island
@@ -2436,6 +2571,7 @@ a request.
 |`top`|content|none|Content fixed under the title, above the scrolling body, such as a heading and a search field that filters the body. It never scrolls out of view. Web kit only so far.|
 |`size`|`md`, `lg`|`md`|The width. `md` is 560 pixels and `lg` is 800.|
 |`opener`|element|what had focus|Where focus returns when it closes. For a sheet opened from a layer that closes at the same moment (a "See reactions" row in another sheet), so focus does not return into the gone layer. Web kit only so far.|
+|`onBack`|a function|none|The sheet is on a second page (the channel sheet's Notifications levels): a Back arrow (`ArrowLeft`, "Back") before the title, and the system Back, return to the first page. Close and a press on the dimmed page still close the whole sheet. Android kit only so far.|
 
 When there are no `actions`, focus starts on the Close button (the panel is not
 a control). With actions, focus lands on the sheet itself, so Close is the first

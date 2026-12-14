@@ -72,6 +72,8 @@ vi.mock('../../../data/chat/useMessageActions', async () => {
         isEditing,
         editText,
         setEditText,
+        editLength: { remaining: 4000, counter: undefined, over: false },
+        editError: null,
         handleEditClick: () => {
           setEditText(message.spans.map((s) => s.text ?? '').join(''));
           setEditing(true);

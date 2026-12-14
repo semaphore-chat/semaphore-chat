@@ -134,6 +134,7 @@ export function loungeFriendsHandlers({
         gifSearchEnabled: false,
         passwordResetEnabled: true,
         desktopBrowserLogin: true,
+        appBrowserLogin: true,
       }),
     ),
   ];

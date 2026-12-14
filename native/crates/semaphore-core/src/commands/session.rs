@@ -5,6 +5,7 @@ use crate::ConnectionState;
 use crate::backend::{BackendError, client_codes};
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, user_view};
+use crate::links::{ServerScheme, canonical_server_url, split_server_input};
 use crate::model::{
     ProbeOutcome, RegistrationMode, RestoreOutcome, ServerInfo, SessionState, SignOutReason,
     ViewKey,
@@ -65,6 +66,7 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("signing in"))?
             .clone();
+        let server_url = canonical_server(&server_url)?;
         // A password sign-in replaces a browser sign-in still waiting.
         self.cancel_browser_sign_in();
         self.write(|state, _| {
@@ -134,7 +136,7 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("restoring a session"))?
             .clone();
-        let server_url = server_url.trim_end_matches('/').to_owned();
+        let server_url = canonical_server(&server_url)?;
         self.write(|state, _| {
             state.reading.server_url = Some(server_url.clone());
             state.use_server(&server_url);
@@ -260,7 +262,7 @@ impl Core {
         server_url: String,
     ) -> Result<Result<ServerInfo, BackendError>, CoreError> {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
-        let url = server_url.trim().trim_end_matches('/').to_owned();
+        let url = canonical_server(&server_url)?;
         services.backend.set_server_url(url.clone());
         let epoch = self.write(|state, _| {
             state.use_server(&url);
@@ -290,6 +292,10 @@ impl Core {
             max_file_bytes: u64::try_from(settings.max_file_size_bytes)
                 .ok()
                 .filter(|bytes| *bytes > 0),
+            max_message_length: settings
+                .max_message_length
+                .and_then(|length| u32::try_from(length).ok())
+                .unwrap_or(0),
             password_reset: settings.password_reset_enabled,
             registration: match settings.registration_mode {
                 semaphore_wire::enums::RegistrationMode::Open => RegistrationMode::Open,
@@ -298,6 +304,7 @@ impl Core {
                 _ => RegistrationMode::InviteOnly,
             },
             browser_sign_in: settings.desktop_browser_login,
+            app_browser_sign_in: settings.app_browser_login.unwrap_or(false),
             gif_search: settings.gif_search_enabled,
             needs_setup,
         };
@@ -321,6 +328,15 @@ impl Core {
     pub fn session(&self) -> SessionState {
         self.read(|state| state.session.clone())
     }
+}
+
+/// The address core stores and points the backend at: the parser's canonical origin, whatever
+/// the caller passed (a saved URL, or a typed one the screen already split).
+fn canonical_server(server_url: &str) -> Result<String, CoreError> {
+    let input = split_server_input(server_url, ServerScheme::Https);
+    canonical_server_url(&input).map_err(|error| CoreError::Failed {
+        message: error.to_string(),
+    })
 }
 
 /// What a failed probe means for the person typing the address.

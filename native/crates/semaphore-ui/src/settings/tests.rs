@@ -612,6 +612,55 @@ fn the_openh264_lines_say_what_happens() {
 }
 
 #[gpui_kit::test]
+fn the_video_encoder_field_lists_automatic_first_and_sends_the_new_state(cx: &mut TestAppContext) {
+    let rig = tall_rig(cx, |window, cx| {
+        let mut voice = VoiceVideoSettings::new(window, cx);
+        voice.set_devices(devices(), window, cx);
+        voice.set_state(VoiceVideoState::default(), window, cx);
+        voice.set_encoder_options(
+            vec![
+                EncoderOption {
+                    id: "nvenc".into(),
+                    label: "NVIDIA GeForce RTX 4090 (NVENC)".into(),
+                },
+                EncoderOption {
+                    id: "software".into(),
+                    label: "Software H.264 (Windows)".into(),
+                },
+            ],
+            window,
+            cx,
+        );
+        voice
+    });
+    assert_eq!(
+        VoiceVideoState::default().video_encoder,
+        None,
+        "Automatic is the default"
+    );
+    rig.with(cx, |view, _, cx| {
+        let encoder = view.read(cx).encoder.clone();
+        encoder.update(cx, |_, cx| {
+            cx.emit(SelectEvent::Confirm(Some(
+                "NVIDIA GeForce RTX 4090 (NVENC)".into(),
+            )))
+        });
+    });
+    assert_eq!(last_state(&rig).video_encoder.as_deref(), Some("nvenc"));
+    rig.with(cx, |view, _, cx| {
+        let encoder = view.read(cx).encoder.clone();
+        encoder.update(cx, |_, cx| {
+            cx.emit(SelectEvent::Confirm(Some("Automatic (recommended)".into())))
+        });
+    });
+    assert_eq!(
+        last_state(&rig).video_encoder,
+        None,
+        "Automatic clears the stored id"
+    );
+}
+
+#[gpui_kit::test]
 fn push_to_talk_keeps_a_key_already_chosen(cx: &mut TestAppContext) {
     let rig = voice(
         cx,

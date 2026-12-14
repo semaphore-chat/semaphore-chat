@@ -17,6 +17,8 @@ import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.MentionSuggestion
 import app.semaphorechat.android.screens.SuggestionKind
 import app.semaphorechat.android.kit.chat.ChatPiece
+import app.semaphorechat.android.kit.chat.AudioPhase
+import app.semaphorechat.android.kit.chat.AudioPlayback
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.kit.chat.PieceStyle
@@ -31,6 +33,13 @@ import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatScreen
 import app.semaphorechat.android.screens.JumpLabel
+import app.semaphorechat.android.screens.UnreadModel
+import app.semaphorechat.android.screens.SeenByModel
+import app.semaphorechat.android.screens.SeenBySheet
+import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPerson
+import app.semaphorechat.android.screens.DmHeaderModel
+import app.semaphorechat.android.screens.DmPerson
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.QuoteItem
 import app.semaphorechat.android.screens.ThreadHeaderModel
@@ -101,6 +110,31 @@ private val CONVERSATION: List<ChatMessage> = listOf(
     message(10, "You", "u-me", 1, text("On it, give me ten minutes.")),
 )
 
+/** "Seen by" in DMs (#1173): a 1:1 with Priya and a group of five. */
+private val DM_ONE = ChatHeaderModel("Priya Raman", dm = DmHeaderModel(isGroup = false, people = listOf(DmPerson("u-priya", "Priya Raman")), online = true))
+private val DM_GROUP = ChatHeaderModel(
+    "Launch crew",
+    dm = DmHeaderModel(isGroup = true, people = listOf(DmPerson("u-sam", "Sam"), DmPerson("u-noor", "Noor"), DmPerson("u-ivan", "Ivan"))),
+)
+
+private val DM_ROWS: List<ChatMessage> = listOf(
+    message(31, "Priya Raman", "u-priya", 40, text("Did the new type scale land?")),
+    message(32, "You", "u-me", 35, text("Yes, it's on main.")).copy(mine = true),
+    message(33, "Priya Raman", "u-priya", 20, text("Lovely. I'll look after lunch.")),
+    message(34, "You", "u-me", 3, text("Shout if the headings feel tight.")).copy(mine = true),
+)
+
+private val SAM = ReactionPerson("u-sam", "Sam")
+private val NOOR = ReactionPerson("u-noor", "Noor")
+private val IVAN = ReactionPerson("u-ivan", "Ivan")
+private val MAE = ReactionPerson("u-mae", "Mae")
+private val DIEGO = ReactionPerson("u-diego", "Diego")
+
+private val SEEN_ONE = SeenByModel(34, "m34", listOf(ReactionPerson("u-priya", "Priya Raman")), count = 1)
+private val SEEN_GROUP = SeenByModel(34, "m34", listOf(SAM, NOOR, IVAN, MAE, DIEGO), count = 5)
+
+private fun dm(seen: SeenByModel?, rows: List<ChatMessage> = DM_ROWS) = ready(rows).copy(seen = seen)
+
 @Composable
 private fun Chat(
     chat: ChatModel,
@@ -108,8 +142,10 @@ private fun Chat(
     draft: TextFieldValue = TextFieldValue(),
     composer: ComposerModel = ComposerModel(),
     attaching: Boolean = false,
+    actions: ChatActions = ChatActions(),
+    audio: AudioPlayback = AudioPlayback(),
 ) {
-    WithImages { ChatScreen(header, chat, FORMAT, ChatActions(), draft = draft, composer = composer, attaching = attaching) }
+    WithImages { ChatScreen(header, chat, FORMAT, actions, draft = draft, composer = composer, attaching = attaching, audio = audio) }
 }
 
 /** Every kind of file on a row, and a send whose files are still on their way. */
@@ -146,6 +182,11 @@ private val PICKED = listOf(
 )
 
 private fun suggestion(kind: SuggestionKind, id: String, label: String, insert: String) = MentionSuggestion(kind, id, label, insert)
+
+/** Forty rows, three authors, a few minutes apart. */
+private val LONG: List<ChatMessage> = (1L..40L).map { n ->
+    message(n, if (n % 3 == 0L) "Priya Raman" else "Sam", if (n % 3 == 0L) "u-priya" else "u-sam", 200 - n * 4, text("Message number $n in a long conversation"))
+}
 
 private fun ready(messages: List<ChatMessage>, atStart: Boolean = false) =
     ChatModel(face = ChatFace.Ready, messages = messages, atStart = atStart)
@@ -188,6 +229,11 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-chat-failed") { Chat(ChatModel(face = ChatFace.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-chat-empty") { Chat(ready(emptyList(), atStart = true)) },
     Story("screen-chat-list") { Chat(ready(CONVERSATION)) },
+    // Priya and Sam have pictures, Noor's is still loading and Ivan's fails: both keep their initials.
+    Story("screen-chat-avatars") {
+        val pictures = mapOf("u-priya" to "avatar-warm-priya", "u-sam" to "avatar-sam", "u-noor" to "slow-noor", "u-ivan" to "broken-ivan")
+        Chat(ready(CONVERSATION.map { it.copy(authorAvatarFileId = pictures[it.authorId]) }))
+    },
     Story("screen-chat-start") { Chat(ready(CONVERSATION.take(3), atStart = true)) },
     Story("screen-chat-loading-older") { Chat(ready(CONVERSATION.take(3)).copy(loadingOlder = true)) },
     Story("screen-chat-older-failed") {
@@ -204,7 +250,20 @@ val CHAT_STORIES: List<Story> = listOf(
         )
     },
     Story("screen-chat-attachments") { Chat(ready(WITH_FILES)) },
-    Story("screen-chat-attach-sheet") { Chat(ready(CONVERSATION), attaching = true) },
+    // Inline audio (#1176): the row of the take playing mid-way, and idle, failed and long-name rows.
+    Story("screen-chat-audio") {
+        val sounds = listOf(
+            AttachmentModel("aud-1", "take-one.ogg", "audio/ogg", 640_000, AttachmentLook.File),
+            AttachmentModel("aud-2", "take-two.mp3", "audio/mpeg", 1_240_000, AttachmentLook.File),
+            AttachmentModel("aud-3", "damaged.ogg", "audio/ogg", 120_000, AttachmentLook.File),
+            AttachmentModel("aud-4", "a recording name long enough that it cannot fit on one phone line at all.ogg", "audio/ogg", 940_000, AttachmentLook.File),
+        )
+        Chat(ready(listOf(message(70, "Sam", "u-sam", 9, text("The two takes")).copy(attachments = sounds))), audio = AudioPlayback("aud-2", AudioPhase.Playing, 42_000, 185_000))
+    },
+    // With a camera app: Take a photo and Record a video (#1178).
+    Story("screen-chat-attach-sheet") { Chat(ready(CONVERSATION), attaching = true, actions = ChatActions(onTakePhoto = {}, onRecordVideo = {})) },
+    // No camera app on the phone: the camera rows are hidden.
+    Story("screen-chat-attach-sheet-no-camera") { Chat(ready(CONVERSATION), attaching = true) },
     Story("screen-composer-files") {
         Chat(ready(CONVERSATION), draft = TextFieldValue("Here they are", TextRange(13)), composer = ComposerModel(files = PICKED))
     },
@@ -215,12 +274,52 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-chat-typing-jump") {
         Chat(ready(CONVERSATION).copy(typing = "Priya and Sam are typing…", jump = JumpLabel("3 new", "Jump to latest, 3 new messages", true)))
     },
+    // The unread divider (#1173): a few unread, the divider in view; many, read on below the
+    // divider (the bar and Jump to latest); and the bar while the first unread isn't loaded, in
+    // rows opened short of the newest.
+    Story("screen-chat-unread") { Chat(ready(CONVERSATION).copy(unread = UnreadModel(afterKey = 6, count = 4))) },
+    Story("screen-chat-unread-many") {
+        Chat(ready(LONG).copy(unread = UnreadModel(afterKey = 8, count = 32), atLiveEdge = false, jump = JumpLabel("Jump to latest", "Jump to latest", false)))
+    },
+    Story("screen-chat-unread-bar") {
+        Chat(ready(LONG).copy(unread = UnreadModel(afterKey = null, count = 128), atLiveEdge = false, jump = JumpLabel("Jump to latest", "Jump to latest", false)))
+    },
+    // "Seen by" under my newest message in a DM (#1173): seen in a 1:1, not seen yet, a group
+    // with "+N", long names cut at phone width, under reactions and a thread link, kept on the
+    // last sent message while a new one is on its way, and the group's list of everyone.
+    Story("screen-chat-dm-seen") { Chat(dm(SEEN_ONE), header = DM_ONE) },
+    Story("screen-chat-dm-not-seen") { Chat(dm(null), header = DM_ONE) },
+    Story("screen-chat-dm-seen-group") { Chat(dm(SEEN_GROUP), header = DM_GROUP) },
+    Story("screen-chat-dm-seen-long-names") {
+        val long = SeenByModel(
+            34,
+            "m34",
+            listOf(ReactionPerson("u-a", "Bartholomew Fitzgerald-Wainwright"), ReactionPerson("u-b", "Maximiliana Oyelaran-Castellanos")),
+            count = 14,
+        )
+        Chat(dm(long), header = DM_GROUP)
+    },
+    Story("screen-chat-dm-seen-reactions") {
+        val rows = DM_ROWS.dropLast(1) + DM_ROWS.last().copy(
+            replyCount = 3,
+            reactions = listOf(ReactionModel("👍", "👍", "thumbs up", 2, mine = false)),
+        )
+        Chat(dm(SEEN_GROUP.copy(readers = listOf(SAM, NOOR), count = 2), rows), header = DM_GROUP)
+    },
+    Story("screen-chat-dm-seen-sending") {
+        val rows = DM_ROWS + message(35, "You", "u-me", 0, text("And the captions too"), MessageState.Pending).copy(mine = true, clientNonce = "n35")
+        Chat(dm(SEEN_ONE, rows), header = DM_ONE)
+    },
+    Story("screen-chat-dm-seen-sheet") {
+        Chat(dm(SEEN_GROUP), header = DM_GROUP)
+        SeenBySheet(SEEN_GROUP.copy(count = 9), onClose = {})
+    },
     Story("screen-chat-reconnecting") { Chat(ready(CONVERSATION).copy(connection = ChatConnection.Reconnecting)) },
     Story("screen-chat-offline") {
         Chat(ready(CONVERSATION).copy(connection = ChatConnection.Offline, jump = JumpLabel("Jump to latest", "Jump to latest", false)))
     },
     Story("screen-chat-long") {
-        val long = ChatHeaderModel("a-channel-name-that-goes-on-and-on-past-the-edge", ChannelIcon.Lock, "A community with a name far too long for a phone")
+        val long = ChatHeaderModel("a-channel-name-that-goes-on-and-on-past-the-edge", ChannelIcon.Lock, "A community with a name far too long for a phone", members = true, menu = true)
         Chat(
             ready(
                 (1L..40L).map { n ->

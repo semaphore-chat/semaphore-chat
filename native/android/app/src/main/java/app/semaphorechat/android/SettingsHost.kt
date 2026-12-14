@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -17,12 +18,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.AboutScreen
+import app.semaphorechat.android.screens.AboutText
+import app.semaphorechat.android.screens.LicencesScreen
 import app.semaphorechat.android.screens.PrivacyActions
 import app.semaphorechat.android.screens.PrivacyScreen
 import app.semaphorechat.android.screens.AppearanceActions
@@ -40,10 +45,16 @@ import app.semaphorechat.android.screens.SettingsAccount
 import app.semaphorechat.android.screens.SettingsListScreen
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignOutDialog
+import app.semaphorechat.android.screens.InputModeChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
 import app.semaphorechat.android.screens.VoiceSettingsModel
 import app.semaphorechat.android.screens.VoiceSettingsScreen
+import app.semaphorechat.android.screens.UpdateSettingsActions
+import app.semaphorechat.android.screens.UpdateSettingsModel
+import app.semaphorechat.android.screens.UpdateState
+import app.semaphorechat.android.screens.UpdatesScreen
+import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicPreset
 import app.semaphorechat.android.voice.MicState
@@ -56,20 +67,31 @@ import uniffi.semaphore.SessionState
 
 /**
  * The settings screen on top: the list, or a section over it. A section is read from core only
- * while it is shown (the store's [SettingsStore.open] and [SettingsStore.close]).
+ * while it is shown (the store's [SettingsStore.open] and [SettingsStore.close]). [openWeb] opens
+ * About's source repository in the browser (the app's own link opener); the version is this
+ * module's BuildConfig, never read inside the screens.
  */
 @Composable
-fun SettingsHost(model: AppModel, route: Route.Settings) {
+fun SettingsHost(
+    model: AppModel,
+    route: Route.Settings,
+    updates: UpdateController? = null,
+    openWeb: (String) -> Unit = {},
+) {
     val settings = model.store.settings
     val section = route.section
     if (section == null) {
         val session by model.store.session.collectOnMain()
+        val adminState by model.store.instanceAdmin.model.collectOnMain()
         val me = (session as? SessionState.SignedIn)?.me
         SettingsListScreen(
-            account = me?.let { SettingsAccount(it.id, personName(it), it.username) },
+            account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId) },
             onBack = model::back,
             onOpen = model::openSettingsSection,
             onSignOut = model.signOut::ask,
+            version = BuildConfig.VERSION_NAME,
+            instanceAdmin = adminState.rights?.showAdmin == true,
+            onInstanceAdmin = { model.navigator.openInstanceAdmin() },
         )
         return
     }
@@ -128,7 +150,72 @@ fun SettingsHost(model: AppModel, route: Route.Settings) {
             SessionsScreen(sessions, actions, onBack = model::back)
         }
         SettingsSection.Profile -> ProfileHost(model)
+        SettingsSection.About -> AboutScreen(
+            version = BuildConfig.VERSION_NAME,
+            onOpenSource = { openWeb(AboutText.SOURCE_URL) },
+            onOpenLicences = { model.navigator.push(Route.Licences) },
+            onBack = model::back,
+        )
         SettingsSection.Voice -> VoiceSettingsHost(model)
+        SettingsSection.Updates -> {
+            if (updates == null) {
+                UpdatesScreen(UpdateSettingsModel(), UpdateSettingsActions(), onBack = model::back)
+            } else {
+                val state by updates.state.collectOnMain()
+                val automatic by updates.automatic.collectOnMain()
+                val activity = LocalContext.current.findActivity()
+                val actions = remember(updates, activity) {
+                    UpdateSettingsActions(
+                        onAutomatic = updates::setAutomatic,
+                        onCheckNow = updates::checkNow,
+                        onInstall = { update -> activity?.let { updates.beginInstall(it, update) } },
+                        onOpenSettings = { activity?.let(updates::requestInstallPermission) },
+                        onRetry = {
+                            val waiting = (updates.state.value as? UpdateState.Failed)?.update
+                            if (waiting != null) activity?.let { updates.beginInstall(it, waiting) } else updates.checkNow()
+                        },
+                    )
+                }
+                UpdatesScreen(UpdateSettingsModel(automatic, state), actions, onBack = model::back)
+            }
+        }
+    }
+}
+
+/**
+ * Settings > About > Third-party licences. The full texts are the app's build-generated asset
+ * (`assets/open_source_licences.txt`, see app/build.gradle.kts); it is read here, in the app
+ * module, off the main thread and once per process ([LicenceTextAsset]), then handed to the
+ * screens. A missing asset reads as null, and the page shows the short list only.
+ */
+@Composable
+fun LicencesHost(model: AppModel) {
+    val context = LocalContext.current.applicationContext
+    val text by produceState(initialValue = LicenceTextAsset.cached, context) {
+        value = withContext(Dispatchers.IO) { LicenceTextAsset.load(context) }
+    }
+    LicencesScreen(licenceText = text, onBack = model::back)
+}
+
+/** The bundled licences' text asset, read once per process (null when it is missing or unreadable). */
+private object LicenceTextAsset {
+    private const val NAME = "open_source_licences.txt"
+
+    @Volatile
+    private var loaded = false
+
+    @Volatile
+    private var text: String? = null
+
+    val cached: String? get() = if (loaded) text else null
+
+    @Synchronized
+    fun load(context: Context): String? {
+        if (!loaded) {
+            text = runCatching { context.assets.open(NAME).bufferedReader().use { it.readText() } }.getOrNull()
+            loaded = true
+        }
+        return text
     }
 }
 
@@ -144,6 +231,8 @@ private fun VoiceSettingsHost(model: AppModel) {
         return
     }
     val settings by store.settings.collectOnMain()
+    val sounds = model.callSounds
+    val callSounds by (sounds?.settings ?: NO_CALL_SOUNDS).collectOnMain()
     var mic by remember { mutableStateOf<MicState?>(null) }
     LaunchedEffect(store) {
         while (isActive) {
@@ -161,9 +250,13 @@ private fun VoiceSettingsHost(model: AppModel) {
             onOutputVolume = store::setOutputVolume,
             onMicQuality = { store.setMicPreset(MicPreset.valueOf(it.name)) },
             onDataSaver = store::setDataSaver,
+            onSoundboardSounds = store::setSoundboardSounds,
+            onInputMode = { store.setInputMode(if (it == InputModeChoice.PushToTalk) InputMode.PushToTalk else InputMode.VoiceActivity) },
+            onCallSounds = { sounds?.setEnabled(it) },
+            onCallSound = { row, on -> sounds?.setRow(row, on) },
         )
     }
-    VoiceSettingsScreen(voiceSettingsModel(settings, mic), actions, onBack = model::back)
+    VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds), actions, onBack = model::back)
 }
 
 /** The stored settings and the mic's level and gate, as the section shows them. */
@@ -176,11 +269,15 @@ fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsM
     outputVolume = settings.outputVolume,
     micQuality = MicQualityChoice.valueOf(settings.micPreset.name),
     dataSaver = settings.dataSaver,
+    soundboardSounds = settings.soundboardSounds,
+    inputMode = if (settings.inputMode == InputMode.PushToTalk) InputModeChoice.PushToTalk else InputModeChoice.VoiceActivity,
     level = mic?.level,
     sending = mic?.sending ?: false,
 )
 
 private const val METER_REFRESH_MS = 100L
+
+private val NO_CALL_SOUNDS = kotlinx.coroutines.flow.MutableStateFlow(app.semaphorechat.android.screens.CallSoundsModel())
 
 /** The profile section, with the system's image picker behind Change avatar and Change banner. */
 @Composable

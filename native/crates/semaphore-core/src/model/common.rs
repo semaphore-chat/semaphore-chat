@@ -154,8 +154,10 @@ pub enum ViewKey {
     Webhooks {
         channel_id: String,
     },
-    /// W5: `Core::community_invites`, for every community (the server lists all of mine at once).
-    Invites,
+    /// W5: `Core::community_invites`: the community's invites this user may see.
+    Invites {
+        community_id: String,
+    },
     /// W5: `Core::community_permissions`.
     CommunityPermissions {
         community_id: String,

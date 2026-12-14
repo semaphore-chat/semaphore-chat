@@ -438,7 +438,12 @@ impl Core {
                 let label = spans_to_text(std::slice::from_ref(&input), Some(&channel_name));
                 let id = match input.kind.as_str() {
                     "USER_MENTION" => input.user_id.clone(),
-                    "SPECIAL_MENTION" => input.special_kind.clone(),
+                    // A kind the server no longer takes (`everyone`) stays as plain text, so the
+                    // edit can be saved.
+                    "SPECIAL_MENTION" => input
+                        .special_kind
+                        .clone()
+                        .filter(|kind| crate::text::SPECIAL_MENTION_KINDS.contains(&kind.as_str())),
                     "ALIAS_MENTION" => input.alias_id.clone(),
                     "CHANNEL_MENTION" => input.channel_id.clone(),
                     "COMMUNITY_MENTION" => input.community_id.clone(),
@@ -480,6 +485,7 @@ impl Core {
         if is_optimistic_id(&message_id) {
             return Err(failed("this message hasn't been sent yet"));
         }
+        self.refuse_too_long(&draft)?;
         let mut spans: Vec<Value> = draft_to_spans(&draft).iter().map(span_json).collect();
         if spans.is_empty() {
             // The web's rule: an edit always has a span.
@@ -538,7 +544,7 @@ impl Core {
             .backend
             .messages_controller_update(message_id.clone(), body)
             .await
-            .map_err(|error| self.backend_failed(error));
+            .map_err(|error| self.backend_refused(error));
         self.write(|state, _| {
             let Some(pending) = state.actions.pending_edits.get_mut(&message_id) else {
                 return;

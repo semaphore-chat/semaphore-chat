@@ -88,6 +88,12 @@ describe("describeSendFailure", () => {
     ).toBe("Slowmode is on");
   });
 
+  it("shows the server's words for a message over the length limit (both shells' failed rows)", () => {
+    expect(
+      describeSendFailure(failure(ErrorCode.MESSAGE_TOO_LONG, "Message is too long (max 4000 characters)")),
+    ).toBe("Message is too long (max 4000 characters)");
+  });
+
   it("shows the server message for a code this client does not know", () => {
     expect(describeSendFailure(failure("BRAND_NEW", "Something new"))).toBe(
       "Something new",
@@ -100,7 +106,7 @@ describe("describeSendFailure", () => {
     ).toBe("You can't send messages here");
     expect(
       describeSendFailure(failure(ErrorCode.DM_BLOCKED, "You cannot message this user")),
-    ).toBe("You can't send messages here");
+    ).toBe("Your message could not be delivered.");
     expect(describeSendFailure(failure(ErrorCode.INTERNAL, "Internal"))).toBe(
       "Failed to send",
     );

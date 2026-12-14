@@ -1,11 +1,13 @@
 /**
- * The headless half of "Sign in with browser" for the desktop app (#442): the confirm/hand-over/cancelled
- * phase machine, the approve call that mints the one-use code, and the redirect to the app's loopback
- * listener. The classic page and the Lounge's screen render the same states with their own look; neither
- * owns any of this. The password, the code and the challenge stay here: nothing is logged or stored.
+ * The headless half of "Sign in with browser" for the native apps (#442, #1170): the
+ * confirm/hand-over/cancelled phase machine, the approve call that mints the one-use code, and the
+ * redirect to the app: the desktop app's loopback listener, or the Android app's package (an `intent:`
+ * URL). The classic page and the Lounge's screen render the same states with their own look; neither
+ * owns any of this. The password, the code and the challenge stay here: nothing is logged or stored,
+ * and the hand-over URL is never rendered into the page.
  *
  * The page's own `utils/desktopLogin` stays where it is: it validates the link's parameters and builds the
- * two loopback URLs, and the screens import it for their return-to check.
+ * callback URLs, and the screens import it for their return-to check.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
@@ -28,6 +30,7 @@ export type DesktopLoginPhase = 'confirm' | 'handing-over' | 'cancelled';
 /**
  * Replace, not assign: neither the callback URL (with its code) nor this
  * confirm page stays in the browser's history, so Back can't replay either.
+ * The Android app's `intent:` URL goes the same way.
  */
 const defaultRedirect = (url: string) => window.location.replace(url);
 
@@ -82,6 +85,13 @@ export interface DesktopLogin {
   cancel(): void;
   /** Signs out and comes back here, for someone else to approve. */
   notMe(): void;
+  /**
+   * After approving for the Android app: the browser may not have opened the app by itself (no recent
+   * tap), so the screen offers "Return to the app", which hands the same code over again.
+   */
+  canReturnToApp: boolean;
+  /** Hands the approved code to the Android app again. Nothing before approval, or for the desktop app. */
+  returnToApp(): void;
   logoutLoading: boolean;
 }
 
@@ -120,6 +130,9 @@ export function useDesktopLogin({
   const authorize = useMutation(authControllerAuthorizeDesktopLoginMutation());
   // Synchronous re-entry guard: `authorize.isPending` only turns true after a render.
   const inFlight = useRef(false);
+  // The Android hand-over URL, held for "Return to the app": in a ref, never in the page.
+  const handOver = useRef<string | null>(null);
+  const [handedOver, setHandedOver] = useState(false);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
 
@@ -132,9 +145,14 @@ export function useDesktopLogin({
         body: { codeChallenge: params.challenge, codeChallengeMethod: 'S256', password },
       });
       setPhase('handing-over');
-      redirect(desktopCallbackUrl(params, code));
+      const url = desktopCallbackUrl(params, code);
+      if (params.app === 'android') {
+        handOver.current = url;
+        setHandedOver(true);
+      }
+      redirect(url);
     } catch (err) {
-      // Never the password: only the failure itself.
+      // Never the password or the code: only the failure itself.
       logger.error('[DesktopLogin] approving the desktop sign-in failed:', err);
     } finally {
       if (phaseRef.current === 'confirm') inFlight.current = false;
@@ -146,6 +164,11 @@ export function useDesktopLogin({
     setPhase('cancelled');
     redirect(desktopCancelUrl(params));
   }, [params, authorize.isPending, phase, redirect]);
+
+  const returnToApp = useCallback(() => {
+    if (phaseRef.current !== 'handing-over' || !handOver.current) return;
+    redirect(handOver.current);
+  }, [redirect]);
 
   const notMe = useCallback(() => {
     void handleLogout({ returnTo: `${DESKTOP_LOGIN_PATH}?${searchParams.toString()}` });
@@ -168,5 +191,7 @@ export function useDesktopLogin({
     cancel,
     notMe,
     logoutLoading,
+    canReturnToApp: phase === 'handing-over' && handedOver,
+    returnToApp,
   };
 }

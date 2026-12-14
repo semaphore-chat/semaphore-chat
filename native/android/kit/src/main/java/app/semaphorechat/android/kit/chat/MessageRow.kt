@@ -11,15 +11,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -29,6 +32,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -63,12 +67,17 @@ object ChatKitText {
     const val NOT_SENT = "Not sent"
     const val EDITED = "(edited)"
     const val REMOVED = "Message removed"
+    /** A reply's quote whose original was deleted. */
+    const val QUOTE_DELETED = "Original message was deleted"
     const val RETRY = "Retry"
     const val DELETE = "Delete"
     /** The row's long press, as the custom action TalkBack lists. */
     const val MESSAGE_ACTIONS = "Message actions"
     /** The "N replies" link, for tests that tap it. */
     const val REPLIES_TAG = "message-replies"
+    /** The author's name, pressable when the row opens profiles. */
+    const val AUTHOR_TAG = "message-author"
+    const val OPEN_PROFILE = "Open profile"
     fun replies(count: Int) = if (count == 1) "1 reply" else "$count replies"
 }
 
@@ -78,7 +87,7 @@ object ChatKitText {
  * drops the avatar and the header. [mentioned] tints it and draws the mention rail. A pending row
  * is dimmed and says "Sending…"; a failed one says why it wasn't sent, with Retry ([onRetry], busy
  * while it runs) and Delete ([onDelete]) when given. [attachments] draws the files under the words; [reactions] draws the reaction chips under them; [onLongPress] opens the message's actions; [extras] are lines for what this
- * build does not draw yet. [onOpenThread] makes "N replies" open the thread.
+ * build does not draw yet. [onOpenThread] makes "N replies" open the thread; [seen] goes under it.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -105,6 +114,12 @@ fun MessageRow(
     onLongPress: (() -> Unit)? = null,
     /** "N replies" opens the thread when given. */
     onOpenThread: (() -> Unit)? = null,
+    /** The author's avatar file id ([Avatar]'s `picture`). */
+    authorPicture: String? = null,
+    /** A tap on the author's name or avatar: their profile. A long press there still opens the actions. */
+    onAuthor: (() -> Unit)? = null,
+    /** "Seen by" ([SeenLine]) under the reader's own newest message, below the thread link. */
+    seen: (@Composable () -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -154,7 +169,17 @@ fun MessageRow(
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
     ) {
         Box(Modifier.width(Tokens.Avatar.Md)) {
-            if (!continued) Avatar(author, colour = personColour(authorColourId), size = AvatarSize.Md, decorative = true)
+            if (!continued) {
+                // The name below is the accessible way to the profile; the avatar is only a bigger target.
+                val tap = if (onAuthor != null) {
+                    Modifier.pointerInput(onAuthor, onLongPress) {
+                        detectTapGestures(onTap = { onAuthor() }, onLongPress = onLongPress?.let { open -> { open() } })
+                    }
+                } else {
+                    Modifier
+                }
+                Avatar(author, modifier = tap, colour = personColour(authorColourId), size = AvatarSize.Md, decorative = true, picture = authorPicture)
+            }
         }
         // A pending row's words are dimmed; its uploads are not: their Retry and Remove work.
         val dim = Modifier.alpha(if (state == RowState.Pending) Tokens.State.Disabled else 1f)
@@ -168,7 +193,21 @@ fun MessageRow(
             )
             if (!continued) {
                 Row(dim, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                    Box(Modifier.weight(1f, fill = false).semantics { heading() }) {
+                    val nameTap = if (onAuthor != null) {
+                        Modifier
+                            .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = ChatKitText.OPEN_PROFILE,
+                                role = Role.Button,
+                                onClick = onAuthor,
+                                onLongClick = onLongPress,
+                            )
+                            .testTag(ChatKitText.AUTHOR_TAG)
+                    } else {
+                        Modifier
+                    }
+                    Box(Modifier.weight(1f, fill = false).semantics { heading() }.then(nameTap)) {
                         Text(author, variant = TextVariant.Name, truncate = true)
                     }
                     Text(time, variant = TextVariant.Small, tone = TextTone.Dim)
@@ -206,6 +245,7 @@ fun MessageRow(
                     Text(ChatKitText.replies(replyCount), variant = TextVariant.Small, tone = TextTone.Accent)
                 }
             }
+            if (!removed) seen?.invoke()
             if (state is RowState.Failed) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     Icon(Icons.CircleAlert, size = IconSize.Xs, colour = palette.danger)
@@ -234,7 +274,7 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Reply, size = IconSize.Xs)
         if (quote.deleted) {
-            Text("Original message was deleted", variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
+            Text(ChatKitText.QUOTE_DELETED, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
         } else {
             // The name gets up to 40% of the line, the words the rest.
             Text(quote.author, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true, modifier = Modifier.weight(0.4f, fill = false))
@@ -243,17 +283,44 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
     }
 }
 
-/** A day's separator in the list: a hairline with the day in the middle. */
+/** Which break a [ListSeparator] marks (the web kit's `variant`). */
+enum class ListSeparatorVariant {
+    /** A new day: a hairline with the day's name in the middle ("Today"). */
+    Day,
+
+    /** Where the unread messages start: an accent line running to its name at the end ("New"). */
+    Unread,
+}
+
+/**
+ * A break in a list of messages (the web kit's `ListSeparator`): a new day, or where the unread
+ * messages start. A heading named by its label.
+ */
 @Composable
-fun DayDivider(label: String, modifier: Modifier = Modifier) {
-    val hairline = Kit.palette.hairline
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Sm).semantics { heading() },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-    ) {
-        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(hairline))
-        Text(label, variant = TextVariant.Small, tone = TextTone.Secondary)
-        Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(hairline))
+fun ListSeparator(label: String, variant: ListSeparatorVariant, modifier: Modifier = Modifier) {
+    val palette = Kit.palette
+    val line = if (variant == ListSeparatorVariant.Day) palette.hairline else palette.accent
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Sm).semantics { heading() }) {
+        // An unread label gets at most half the line, so a long one is cut and the rule still shows.
+        val labelMax = maxWidth / 2
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+        ) {
+            Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(line))
+            when (variant) {
+                ListSeparatorVariant.Day -> {
+                    Text(label, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true)
+                    Box(Modifier.weight(1f).height(Tokens.Border.Hairline).background(line))
+                }
+                ListSeparatorVariant.Unread ->
+                    Text(label, variant = TextVariant.Small, tone = TextTone.Accent, truncate = true, modifier = Modifier.widthIn(max = labelMax))
+            }
+        }
     }
 }
+
+/** A day's separator in the list: [ListSeparator]'s [ListSeparatorVariant.Day]. */
+@Composable
+fun DayDivider(label: String, modifier: Modifier = Modifier) = ListSeparator(label, ListSeparatorVariant.Day, modifier)

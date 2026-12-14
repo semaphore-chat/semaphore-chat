@@ -3,9 +3,10 @@
 
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
-    ReplayTrim,
+    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes,
+    ReplaySessionView, ReplayState, ReplayTrim, ShareVideoFormat, replay_unsupported_line,
 };
+use std::time::Duration;
 
 /// The four presets, in the web's order (`CaptureReplayModal.tsx`, `DURATION_PRESETS`).
 pub const PRESETS: [ReplayMinutes; 4] = [
@@ -44,20 +45,42 @@ pub enum BufferStatus {
     Failed {
         message: String,
     },
+    /// The share's H.264 encoder couldn't encode it and the sender fell back to VP8, so replay
+    /// can't record it. Capture stays disabled; the line says what to lower.
+    CantRecord {
+        format: Option<ShareVideoFormat>,
+    },
 }
 
-pub fn buffer_status(state: &ReplayState, session: &ReplaySessionView) -> BufferStatus {
+/// How far the line counts past the last session view: the server sends one about every 30 s.
+pub const BUFFER_LEAD: u32 = 40;
+
+/// The longest buffer: 10 minutes, the last preset (the server's `SNAPSHOT_MAX_SECONDS`).
+pub const BUFFER_CAP: u32 = 600;
+
+/// `elapsed` is the time since the session view's `total_seconds` arrived: the line counts up
+/// from it between server updates.
+pub fn buffer_status(
+    state: &ReplayState,
+    session: &ReplaySessionView,
+    elapsed: Duration,
+) -> BufferStatus {
     match state {
         ReplayState::Off => BufferStatus::NotRecording,
         ReplayState::Starting => BufferStatus::Starting,
         ReplayState::Failed { message } => BufferStatus::Failed {
             message: message.clone(),
         },
+        ReplayState::Unsupported { format } => BufferStatus::CantRecord { format: *format },
         ReplayState::Recording { .. } => match session.state {
             LoadState::Ready if session.total_seconds == 0 => BufferStatus::WarmingUp,
-            LoadState::Ready => BufferStatus::Recording {
-                seconds: Some(session.total_seconds),
-            },
+            LoadState::Ready => {
+                let ahead = elapsed.as_secs().min(u64::from(BUFFER_LEAD)) as u32;
+                let counted = session.total_seconds.saturating_add(ahead);
+                BufferStatus::Recording {
+                    seconds: Some(counted.min(BUFFER_CAP)),
+                }
+            }
             _ => BufferStatus::Recording { seconds: None },
         },
     }
@@ -84,6 +107,7 @@ impl BufferStatus {
             }
             Self::Recording { seconds: None } => "Recording.".into(),
             Self::Failed { message } => format!("The replay buffer stopped: {message}"),
+            Self::CantRecord { format } => replay_unsupported_line(*format),
         }
     }
 }

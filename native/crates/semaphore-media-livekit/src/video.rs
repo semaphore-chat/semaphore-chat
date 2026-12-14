@@ -1,5 +1,6 @@
 //! Receiving video: which simulcast layer a tile asks for, and getting decoded frames to the sink.
 
+pub mod encoder_choice;
 pub mod local;
 pub mod platform;
 pub mod publish;

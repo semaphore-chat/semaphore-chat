@@ -7,7 +7,7 @@ use super::camera_test::{self, CameraTestEvent, CameraTestState};
 use super::key_capture::{Capture, ptt_key_from, ptt_key_label};
 use super::shell::{caption, section, segmented, switch_row, tab_page};
 use super::{
-    DeviceLists, DeviceOption, InputMode, MicQuality, Openh264Status, VoiceLimits,
+    DeviceLists, DeviceOption, EncoderOption, InputMode, MicQuality, Openh264Status, VoiceLimits,
     VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 use crate::kit::{
@@ -30,6 +30,11 @@ use std::sync::Arc;
 
 /// The OpenH264 switch's label.
 const OPENH264_LABEL: &str = "Use Cisco's H.264 encoder (OpenH264)";
+
+/// The Video encoder setting's automatic row, and the line under the field.
+const ENCODER_AUTOMATIC_LABEL: &str = "Automatic (recommended)";
+const ENCODER_HELPER: &str =
+    "Which part of your computer encodes your screen share. Automatic picks the best one.";
 
 /// A device select's row: what it says, and the device it picks (`None` = the system default).
 pub(crate) type DeviceRow = (SharedString, Option<String>);
@@ -162,6 +167,7 @@ impl VoiceVideoSettings {
         let input = select_state(vec!["System default".into()], Some(0), window, cx);
         let output = select_state(vec!["System default".into()], Some(0), window, cx);
         let camera = select_state(vec!["System default".into()], Some(0), window, cx);
+        let encoder = select_state(vec![ENCODER_AUTOMATIC_LABEL.into()], Some(0), window, cx);
         let threshold = cx.new(|_| {
             SliderState::new()
                 .min(0.)
@@ -190,6 +196,9 @@ impl VoiceVideoSettings {
             }),
             cx.subscribe_in(&camera, window, |this, _, event, _, cx| {
                 this.on_device(DeviceKind::Camera, event, cx)
+            }),
+            cx.subscribe_in(&encoder, window, |this, _, event, _, cx| {
+                this.on_encoder(event, cx)
             }),
             cx.subscribe_in(&threshold, window, |this, _, event, _, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
@@ -229,6 +238,8 @@ impl VoiceVideoSettings {
             input,
             output,
             camera,
+            encoder,
+            encoder_options: Vec::new(),
             input_rows: Vec::new(),
             output_rows: Vec::new(),
             camera_rows: Vec::new(),
@@ -251,6 +262,7 @@ impl VoiceVideoSettings {
         }
         self.state = state;
         self.sync(window, cx);
+        self.sync_encoder(window, cx);
         cx.notify();
     }
 
@@ -272,6 +284,19 @@ impl VoiceVideoSettings {
             self.openh264 = status;
             cx.notify();
         }
+    }
+
+    /// The encoders this machine has, for the Video encoder field. Listed when the settings page
+    /// opens, off the UI thread; nothing is activated.
+    pub fn set_encoder_options(
+        &mut self,
+        options: Vec<EncoderOption>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.encoder_options = options;
+        self.sync_encoder(window, cx);
+        cx.notify();
     }
 
     /// What this build can't do: said in place of it.
@@ -452,6 +477,50 @@ impl VoiceVideoSettings {
 
     fn testing(&self) -> bool {
         self.mic_level.is_some()
+    }
+
+    /// Rebuilds the Video encoder field: Automatic first, then each encoder, with the saved choice
+    /// selected when it is still there (a stored id for a GPU that is gone reads as Automatic).
+    fn sync_encoder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut labels = vec![SharedString::from(ENCODER_AUTOMATIC_LABEL)];
+        labels.extend(
+            self.encoder_options
+                .iter()
+                .map(|option| SharedString::from(option.label.clone())),
+        );
+        let selected = self
+            .state
+            .video_encoder
+            .as_deref()
+            .and_then(|id| {
+                self.encoder_options
+                    .iter()
+                    .position(|option| option.id == id)
+            })
+            .map_or(0, |index| index + 1);
+        self.encoder = select_state(labels, Some(selected), window, cx);
+        self._subscriptions.push(cx.subscribe_in(
+            &self.encoder,
+            window,
+            |this, _, event, _, cx| this.on_encoder(event, cx),
+        ));
+    }
+
+    fn on_encoder(&mut self, event: &SelectEvent<Vec<SharedString>>, cx: &mut Context<Self>) {
+        let SelectEvent::Confirm(Some(label)) = event else {
+            return;
+        };
+        let chosen = if label.as_ref() == ENCODER_AUTOMATIC_LABEL {
+            Some(None)
+        } else {
+            self.encoder_options
+                .iter()
+                .find(|option| option.label == label.as_ref())
+                .map(|option| Some(option.id.clone()))
+        };
+        if let Some(choice) = chosen {
+            self.change(cx, |state| state.video_encoder = choice);
+        }
     }
 }
 
@@ -1092,7 +1161,17 @@ impl VoiceVideoSettings {
         });
         let audio_view = view.clone();
         let openh264_view = view.clone();
-        section("Screen Share", cx)
+        let share_section = section("Screen Share", cx);
+        // The encoder is a desktop choice: macOS has VideoToolbox only, so there is nothing to
+        // pick.
+        #[cfg(not(target_os = "macos"))]
+        let share_section = share_section.child(
+            SelectField::new("voice-video-encoder", &self.encoder, "Video encoder")
+                .helper(ENCODER_HELPER),
+        );
+        #[cfg(target_os = "macos")]
+        let share_section = share_section;
+        share_section
             .child(text(Variant::Body2, "Resolution").text_color(sem.role.text_secondary))
             .child(div().flex().flex_wrap().gap_x(spacing(1.)).children(sizes))
             .child(text(Variant::Body2, "Frame rate").text_color(sem.role.text_secondary))

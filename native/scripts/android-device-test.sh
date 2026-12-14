@@ -29,6 +29,18 @@
 #     `scripts/test-stack.sh ls`, so one left by a SIGKILL shows up there and the next run in this
 #     checkout removes it. No network is created or removed; no other container is touched.
 #
+# Two optional variables narrow a run, for a developer's loop (CI sets neither):
+#   ANDROID_TEST_CLASS      the instrumented tests to run (the runner's `class` argument), e.g.
+#                           app.semaphorechat.android.DeviceCallTeardownTest
+#   SEMAPHORE_LIVEKIT_PATCH off: install the APK with the SDK's own PeerConnectionTransport and
+#                           LocalParticipant, without native/android/livekit-patch (README.md,
+#                           "LiveKit patch"), to see a test fail without it. The build's JVM tests
+#                           still run on the patched SDK (the patch's own JVM tests would fail).
+#   ANDROID_TEST_ARGS       more `-Pandroid.testInstrumentationRunnerArguments.<name>=<value>`
+#                           words, e.g. teardownRuns=40 for DeviceCallTeardownTest. Without
+#                           ANDROID_TEST_CLASS, the run leaves out @StressTest classes unless
+#                           these include stress=true.
+#
 # Why the servers share the emulator's container: inside an emulator, 10.0.2.2 is QEMU's user-mode
 # network's alias for the *emulator process's* own loopback. A server in a second container is a
 # different host, reachable only as that container's bridge address, with the guest routing out
@@ -104,12 +116,20 @@ if [ "${1:-}" != --inner ]; then
   # Named per checkout, like the emulator's container, so a run in another checkout (which
   # starts and removes its own LiveKit) never removes this one's.
   export LK_STACK_NAME="native-android-lk-$checkout"
+  # At debug level the server logs each offer it receives and each answer it sends; the whole log
+  # is saved with the test results (CI uploads them), so a call that never negotiated says which
+  # side dropped its offer or answer (#1303).
+  export LK_LOG_LEVEL=debug
+  lk_log="$NATIVE_DIR/android/app/build/outputs/androidTest-results/livekit-server.log"
   voice_room="$(entity_uuid vc-squad)"
   remove_container() {
     if [ -n "$watcher_pid" ]; then kill "$watcher_pid" 2>/dev/null || true; fi
     rm -rf "$signal_dir"
     docker rm -f "$container" >/dev/null 2>&1 || true
-    if [ "$lk_up" = 1 ]; then bash "$LK_STACK" down >/dev/null 2>&1 || true; fi
+    if [ "$lk_up" = 1 ]; then
+      if [ -d "$(dirname "$lk_log")" ]; then bash "$LK_STACK" save "$lk_log" >/dev/null 2>&1 || true; fi
+      bash "$LK_STACK" down >/dev/null 2>&1 || true
+    fi
   }
   # Set before anything starts, so no signal can leave the container behind. A signal exits the
   # script, which runs the EXIT trap that removes the container. It
@@ -160,6 +180,9 @@ if [ "${1:-}" != --inner ]; then
     -e "SEMAPHORE_LK_SECRET=$lk_secret" \
     -e "SEMAPHORE_VOICE_ROOM=$voice_room" \
     -e "SEMAPHORE_DEMO_SIGNAL=$signal_dir" \
+    -e "ANDROID_TEST_CLASS=${ANDROID_TEST_CLASS:-}" \
+    -e "SEMAPHORE_LIVEKIT_PATCH=${SEMAPHORE_LIVEKIT_PATCH:-}" \
+    -e "ANDROID_TEST_ARGS=${ANDROID_TEST_ARGS:-}" \
     -w "$NATIVE_DIR" \
     "$image" bash scripts/android-device-test.sh --inner "$@" >/dev/null
 
@@ -252,7 +275,9 @@ echo no | avdmanager create avd --force -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_5 
 emulator_pid=$!
 
 echo "=== x86_64 libraries, bindings, APK and the JVM test (android.sh --inner)"
-SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 bash "$NATIVE_DIR/scripts/android.sh" --inner
+# Always on the patched SDK: SEMAPHORE_LIVEKIT_PATCH applies to the APK installed below only.
+SEMAPHORE_LIVEKIT_PATCH= SEMAPHORE_MOBILE_TEST_SUPPORT=1 ANDROID_ABIS=x86_64 \
+  bash "$NATIVE_DIR/scripts/android.sh" --inner
 
 echo "=== semaphore-fake-server on 127.0.0.1:$FAKE_PORT"
 /cache/target/debug/fake-server --scenario showcase --port "$FAKE_PORT" --bind 127.0.0.1 \
@@ -314,8 +339,11 @@ echo "=== microphone and camera permissions for DeviceVoiceTest"
 "$ADB" install -r -t "$APP/build/outputs/apk/debug/app-debug.apk" >/dev/null
 "$ADB" shell pm grant app.semaphorechat.android android.permission.RECORD_AUDIO
 "$ADB" shell pm grant app.semaphorechat.android android.permission.BLUETOOTH_CONNECT
-# The emulator may have no camera device: the camera test skips its publish assertion then.
+# The camera test skips only on a device whose CameraManager lists no camera (the CI emulator has one).
 "$ADB" shell pm grant app.semaphorechat.android android.permission.CAMERA
+# Room in the log buffer for the LiveKit SDK's debug lines: the per-test logcat and a test's own
+# read of the peer connections' states must not lose a call's start (#1303).
+"$ADB" logcat -G 16M || true
 
 # The demo participant joins now, not at the start: its tone is 30 minutes long (the run itself takes
 # about 7), and the build above can take a good part of that on a cold runner.
@@ -327,6 +355,19 @@ for _ in $(seq 1 240); do
   sleep 0.5
 done
 [ -e "$DEMO_SIGNAL/joined" ] || { echo "android-device-test: the demo participant never joined" >&2; exit 1; }
+
+# The narrowing a developer asked for (the header's ANDROID_TEST_CLASS, SEMAPHORE_LIVEKIT_PATCH and
+# ANDROID_TEST_ARGS); none in CI.
+narrow_args=()
+[ -n "${ANDROID_TEST_CLASS:-}" ] && narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.class=$ANDROID_TEST_CLASS")
+[ "${SEMAPHORE_LIVEKIT_PATCH:-}" = off ] && narrow_args+=(-Psemaphore.livekitPatch=off)
+for arg in ${ANDROID_TEST_ARGS:-}; do narrow_args+=("-Pandroid.testInstrumentationRunnerArguments.$arg"); done
+# Stress loops (@StressTest, e.g. DeviceAudioInitRaceTest) are opt-in. The default run leaves them
+# out rather than skipping them, since a skip fails the run (below). Naming classes in
+# ANDROID_TEST_CLASS runs what was named; `stress=true` in ANDROID_TEST_ARGS keeps them in.
+if [ -z "${ANDROID_TEST_CLASS:-}" ] && [[ " ${ANDROID_TEST_ARGS:-} " != *" stress=true "* ]]; then
+  narrow_args+=(-Pandroid.testInstrumentationRunnerArguments.notAnnotation=app.semaphorechat.android.StressTest)
+fi
 
 echo "=== gradle connectedDebugAndroidTest"
 results="$APP/build/outputs/androidTest-results"
@@ -346,8 +387,10 @@ for attempt in 1 2 3; do
   ./gradlew --no-daemon --console=plain connectedDebugAndroidTest \
     -Psemaphore.abis=x86_64 \
     -Pandroid.testInstrumentationRunnerArguments.server="http://10.0.2.2:$FAKE_PORT" \
+    -Pandroid.testInstrumentationRunnerArguments.community="$(entity c-couch)" \
     -Pandroid.testInstrumentationRunnerArguments.channel="$(entity cc-general)" \
     -Pandroid.testInstrumentationRunnerArguments.author="$(entity u-priya)" \
+    -Pandroid.testInstrumentationRunnerArguments.mod="$(entity u-marcus)" \
     -Pandroid.testInstrumentationRunnerArguments.dmGroup="$(entity dm-priya)" \
     -Pandroid.testInstrumentationRunnerArguments.bulkChannel="$(entity cc-lfg)" \
     -Pandroid.testInstrumentationRunnerArguments.tlsServer="https://10.0.2.2:$TLS_PORT" \
@@ -360,6 +403,7 @@ for attempt in 1 2 3; do
     -Pandroid.testInstrumentationRunnerArguments.livekitKey="$LK_KEY" \
     -Pandroid.testInstrumentationRunnerArguments.livekitSecret="$LK_SECRET" \
     -Pandroid.testInstrumentationRunnerArguments.ci="${CI:-false}" \
+    "${narrow_args[@]}" \
     2>&1 | tee "$gradle_log" || gradle_status=$?
   if [ "$gradle_status" = 0 ] || ran_tests || [ "$attempt" = 3 ]; then break; fi
   grep -qE 'Could not (resolve|GET|HEAD|download) |status code (429|5[0-9][0-9])|Too Many Requests|Read timed out|Connection (reset|refused|timed out)' "$gradle_log" \
@@ -378,10 +422,12 @@ if [ "$gradle_status" != 0 ] && ! ran_tests; then
   exit 1
 fi
 
-# DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state, and
-# DeviceNotifyTest's report of whether a mention arrives under forced Doze.
-echo "=== timings and Doze"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreDoze:I 2>/dev/null | grep -E 'SemaphoreTiming|SemaphoreDoze' || true
+# DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state and its avatar
+# check (pixels found, and where the screenshot went), and DeviceNotifyTest's report of whether a
+# mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed.
+echo "=== timings, avatar, Doze and teardown"
+"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I SemaphorePublishLoop:I 2>/dev/null \
+  | grep -E "SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop" || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then
@@ -411,7 +457,13 @@ print(f"\ninstrumented tests: {tests} run, {failures} failed, {skipped} skipped"
 sys.exit(1 if failures or skipped or not tests else 0)
 PY
 
-# The reason, not only the symptom: the saved per-test logcat has the verifier's own verdict.
+# The reason, not only the symptom: the saved per-test logcat has the verifier's own verdict. A run
+# narrowed to other tests (ANDROID_TEST_CLASS) has no TLS tests to read.
+if [ -n "${ANDROID_TEST_CLASS:-}" ]; then
+  echo "TLS reasons: not checked (ANDROID_TEST_CLASS=$ANDROID_TEST_CLASS)"
+  [ "$gradle_status" = 0 ] || { echo "android-device-test: gradle exited $gradle_status" >&2; exit 1; }
+  exit 0
+fi
 logcat_of() { find "$results" -name "logcat-*$1.txt" | head -1; }
 refused="$(logcat_of tlsVerifierRefusesACertificateTheDeviceDoesNotTrust)"
 accepted="$(logcat_of tlsVerifierAcceptsACertificateThePlatformStoreTrusts)"

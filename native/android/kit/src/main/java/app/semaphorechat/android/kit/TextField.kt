@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -34,14 +35,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import app.semaphorechat.android.design.Tokens
+
+/**
+ * What a field holds, for Android Autofill and password managers: they offer a saved username or
+ * password, suggest a strong new one, and offer to save it. Plain Compose `ContentType`s.
+ */
+enum class TextFieldContent(internal val autofill: ContentType) {
+    /** A sign-in or new account's username. */
+    Username(ContentType.Username),
+    /** A saved password, to sign in with. */
+    Password(ContentType.Password),
+    /** A password being chosen (a new account, a reset): suggest one, and offer to save it. */
+    NewPassword(ContentType.NewPassword),
+    Email(ContentType.EmailAddress),
+}
 
 /** The web kit's text field types, as Android keyboards. */
 enum class TextFieldType(val keyboard: KeyboardType) {
@@ -70,6 +87,8 @@ fun TextField(
     placeholder: String? = null,
     helper: String? = null,
     error: String? = null,
+    /** False when the caller shows [helper]/[error] itself (e.g. under a row of fields). */
+    showNote: Boolean = true,
     required: Boolean = false,
     enabled: Boolean = true,
     labelHidden: Boolean = false,
@@ -82,6 +101,8 @@ fun TextField(
     lines: Int = 1,
     /** With it, the caller moves focus here (the emoji picker's search on open). */
     focusRequester: FocusRequester? = null,
+    /** What the field holds, for Autofill (a credential field); none for anything else. */
+    contentType: TextFieldContent? = null,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -115,7 +136,17 @@ fun TextField(
             maxLines = if (lines <= 1) 1 else lines * 2,
             textStyle = text.copy(color = palette.text),
             cursorBrush = SolidColor(palette.accent),
-            keyboardOptions = KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction),
+            keyboardOptions = if (type == TextFieldType.Url) {
+                // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
+                KeyboardOptions(
+                    keyboardType = type.keyboard,
+                    imeAction = imeAction,
+                    autoCorrectEnabled = false,
+                    capitalization = KeyboardCapitalization.None,
+                )
+            } else {
+                KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
+            },
             keyboardActions = if (onImeAction != null) {
                 KeyboardActions(onAny = { onImeAction() })
             } else {
@@ -132,8 +163,9 @@ fun TextField(
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .semantics {
                     contentDescription = label
-                    if (required) stateDescription = "Required"
+                    if (required) stateDescription = KitText.REQUIRED
                     if (error != null) error(error)
+                    if (contentType != null) this.contentType = contentType.autofill
                 },
             decorationBox = { inner ->
                 Row(
@@ -160,7 +192,7 @@ fun TextField(
             },
         )
         val note = error ?: helper
-        if (note != null) {
+        if (showNote && note != null) {
             BasicText(
                 text = note,
                 style = kitTextStyle(TextVariant.Meta).copy(

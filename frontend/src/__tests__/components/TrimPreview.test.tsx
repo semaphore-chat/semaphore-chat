@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { renderWithProviders } from '../test-utils';
@@ -60,6 +60,45 @@ describe('TrimPreview', () => {
     renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
 
     expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
+  });
+
+  it('reads the buffer again while it is warming up, and snapshots once it has time in it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // The one-shot egressSegmentsReady never comes: the poll must find the growth.
+      const infos = [0, 120];
+      const snapshots = mockSnapshots(0, 120);
+      server.use(
+        http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
+          HttpResponse.json({
+            hasActiveSession: true,
+            totalDurationSeconds: infos.length > 1 ? infos.shift()! : infos[0],
+          }),
+        ),
+      );
+      renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
+
+      expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
+      expect(snapshots.made()).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+
+      const video = await screen.findByLabelText('Replay buffer preview');
+      await waitFor(() =>
+        expect(video.getAttribute('src')).toContain('/livekit/replay/preview/snapshot/snap-2'),
+      );
+      expect(snapshots.made()).toBe(2);
+
+      // Ready: no more polling, no more snapshots.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(snapshots.made()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('"Refresh segments" takes a fresh snapshot and grows the buffer', async () => {

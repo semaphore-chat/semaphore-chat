@@ -9,6 +9,7 @@ use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
 use crate::settings::{SettingsStore, ShareSettings, ShareSize};
 use crate::voice::{AppVoice, VoiceRequest};
+use account::ProfileFrom;
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
@@ -1222,18 +1223,7 @@ impl AppRoot {
             // UI freeze: WU's hub file.
             AuthEvent::OpenInBrowser { url } => self.u9_open_in_browser(url, cx),
             AuthEvent::ConnectServer { url, name } => {
-                if let Some(error) = semaphore_core::links::server_url_error(&url) {
-                    auth.update(cx, |auth, cx| {
-                        auth.set_step(
-                            AuthStep::ServerUrl {
-                                testing: false,
-                                error: Some(error.to_owned()),
-                            },
-                            cx,
-                        )
-                    });
-                    return;
-                }
+                // The connect screen checks the address with core's parser before it sends it.
                 auth.update(cx, |auth, cx| {
                     auth.set_step(
                         AuthStep::ServerUrl {
@@ -1384,6 +1374,20 @@ impl AppRoot {
             },
         );
         let connection = core.connection();
+        // Leave community: core's call on the net runtime, its refusal back to the question.
+        let leave = self.services.as_ref().map(|services| {
+            let (exec, leave_core) = (services.exec.clone(), core.clone());
+            let slot: semaphore_ui::shell::LeaveCommunitySlot =
+                Rc::new(move |community_id, _, cx| {
+                    let core = leave_core.clone();
+                    exec.task(cx, async move {
+                        core.leave_community(community_id)
+                            .await
+                            .map_err(|error| error.to_string())
+                    })
+                });
+            slot
+        });
         let route_sidebar = self.build_inbox(window, cx);
         // B14: a conversation's own right island (the other person, or the group's members).
         let aside_root = cx.entity().downgrade();
@@ -1414,7 +1418,7 @@ impl AppRoot {
                 let stage_shown = card_showing.get();
                 root.update(cx, |root, cx| root.call_card(stage_shown, window, cx))
             });
-            Shell::new(
+            let shell = Shell::new(
                 Rc::new(CoreSource(core.clone())),
                 Route::Home,
                 content,
@@ -1427,7 +1431,11 @@ impl AppRoot {
             .with_call_card(card)
             .with_route_sidebar(route_sidebar)
             .with_route_aside(route_aside)
-            .with_update_banner(root_update_banner)
+            .with_update_banner(root_update_banner);
+            match leave {
+                Some(leave) => shell.with_leave_community(leave),
+                None => shell,
+            }
         });
         self._subscriptions
             .push(cx.subscribe_in(&shell, window, Self::on_shell_event));
@@ -1443,7 +1451,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         if let PaneEvent::OpenProfile { user_id } = event {
-            self.open_profile(user_id.clone(), window, cx);
+            // The conversation on screen: a channel's community, or none in a DM.
+            self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx);
             return;
         }
         let Some(shell) = self.shell.clone() else {
@@ -1531,7 +1540,9 @@ impl AppRoot {
                 cx,
             ),
             ShellEvent::CreateCommunity => self.open_create_community(window, cx),
-            ShellEvent::OpenProfile { user_id } => self.open_profile(user_id.clone(), window, cx),
+            ShellEvent::OpenProfile { user_id } => {
+                self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
+            }
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room row's press, for a room you aren't in: join it; the row opens its

@@ -13,8 +13,10 @@ import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPerson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.AttachmentKind
@@ -73,6 +75,24 @@ class ConversationStoreTest {
     )
 
     private fun seqs(rows: List<MessageRow>) = rows.map { it.seq }
+
+    @Test
+    fun aCustomEmojiGetsItsPicturesFileFromTheCommunitysList() {
+        val segs = listOf(
+            TextSeg(3u, SegKind.Text, plain),
+            TextSeg(4u, SegKind.Emoji("e1", "party"), plain),
+            TextSeg(5u, SegKind.Emoji("gone", "old"), plain),
+        )
+        val known = mapOf("e1" to CustomEmojiRef("party", "file-1"))
+        val message = chatMessage(row(1, display = "hi xy", segs = segs), null, FakeRules, customEmoji = { known[it] })
+        assertEquals(
+            listOf(PieceKind.Text, PieceKind.Emoji("party", "file-1"), PieceKind.Emoji("old", null)),
+            message.pieces.map { it.kind },
+        )
+        // A DM (no community list): every custom emoji is its name.
+        val dm = chatMessage(row(1, display = "hi xy", segs = segs), null, FakeRules)
+        assertEquals(listOf(PieceKind.Emoji("party"), PieceKind.Emoji("old")), dm.pieces.map { it.kind }.filterIsInstance<PieceKind.Emoji>())
+    }
 
     @Test
     fun opsApplyInOrderAndClampToTheList() {
@@ -181,6 +201,22 @@ class ConversationStoreTest {
         val hook = chatMessage(row(1).copy(webhook = WebhookView("w1", "Deploy bot", null)), null, FakeRules)
         assertEquals("Deploy bot", hook.author)
         assertEquals("w1", hook.authorId)
+    }
+
+    @Test
+    fun someoneUnderAReactionCarriesTheirNameAndAvatar() {
+        assertEquals(ReactionPerson("u-sam", "Sam", "f-sam"), reactionPerson(UserView("u-sam", "sam", "Sam", "f-sam")))
+        assertEquals(ReactionPerson("u-noor", "noor", null), reactionPerson(UserView("u-noor", "noor", " ", null)))
+    }
+
+    @Test
+    fun theAuthorsAvatarComesWithTheRowButAWebhookHasNone() {
+        assertNull(chatMessage(row(1), null, FakeRules).authorAvatarFileId)
+        val pictured = row(1).copy(author = UserView("u-a", "u-a", null, "f-a"))
+        assertEquals("f-a", chatMessage(pictured, null, FakeRules).authorAvatarFileId)
+        // A webhook's avatar is a URL on another site, never the author's file.
+        val hook = pictured.copy(webhook = WebhookView("w1", "Deploy bot", "https://hooks.example/a.png"))
+        assertNull(chatMessage(hook, null, FakeRules).authorAvatarFileId)
     }
 
     /** Counts the rows it maps, so a test can tell a cache hit from a miss. */

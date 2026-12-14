@@ -8,7 +8,9 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import android.hardware.camera2.CameraManager
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -17,14 +19,31 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.screens.CallDetailsText
+import app.semaphorechat.android.screens.CallSoundboardText
 import app.semaphorechat.android.screens.LoungeText
+import app.semaphorechat.android.screens.MUTE_FOR_ME
+import app.semaphorechat.android.screens.REMOVE_FROM_CALL
+import app.semaphorechat.android.screens.USER_VOLUME
+import app.semaphorechat.android.screens.VIEW_PROFILE
+import app.semaphorechat.android.screens.serverMuteLabel
+import app.semaphorechat.android.kit.voice.TILE_OPTIONS_ACTION
+import app.semaphorechat.android.kit.voice.WatchText
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
+import java.util.UUID
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -57,14 +76,15 @@ import uniffi.semaphore.VoiceStatus
  * The server's own view is read over LiveKit's Twirp API with an admin token signed with the stack's
  * key, so "published" and "muted" are what LiveKit sees, not what the app believes.
  *
- * The demo participant publishes the CLI's demo video as its camera too: a tile on screen must
- * make the engine subscribe it (a mandatory assertion). Turning our camera on must publish a
+ * The demo participant publishes the CLI's demo video as its camera too: nothing subscribes it
+ * until Watch is pressed on its tile, then the engine must (a mandatory assertion). Turning our camera on must publish a
  * CAMERA track the server lists.
  *
- * Publishing needs an audio (or camera) capture device. When the emulator has none, the track
- * never reaches the server within [MIC_WAIT_MS] (or [CAMERA_WAIT_MS]) and that assertion is
- * skipped (an assumption that fails, with the reason), which `android-device-test.sh` counts as a
- * failed run: a run that proved nothing about publishing must not look green.
+ * Publishing the mic needs an audio capture device. When the emulator has none, the track never
+ * reaches the server within [MIC_WAIT_MS] and that assertion is skipped (an assumption that
+ * fails, with the reason), which `android-device-test.sh` counts as a failed run: a run that
+ * proved nothing about publishing must not look green. The camera test skips only on a device
+ * whose CameraManager lists no camera; a camera that does not reach the server fails it (#1303).
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -93,6 +113,18 @@ class DeviceVoiceTest {
         const val SHARE_HELD_MS = 5_000L
 
         const val TAG = "DeviceVoiceTest"
+
+        /** How long a soundboard sound may take to be heard, and then to stop being heard. */
+        const val SOUND_WAIT_MS = 8_000L
+
+        /** A Visualizer's silence, in millibels. */
+        const val SILENT_MB = -9_600
+
+        /** The output mix with nothing playing stays below this (-96 dB is silence). */
+        const val QUIET_MB = -8_000
+
+        /** A sound playing reads above this: 20 dB over the quiet line, whatever its level. */
+        const val HEARD_MB = -6_000
 
     }
 
@@ -211,10 +243,20 @@ class DeviceVoiceTest {
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
             assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
 
-            // The demo's camera tile is on screen, so it is watched: it gets subscribed, then stays
-            // subscribed (streams are opt-in, and only a tile that leaves the screen unsubscribes).
-            // The camera comes after the mic: its subscribe waits for core's report, the tile and
-            // its demand, then the server's next offer, so the mic being here says nothing yet.
+            // Streams are opt-in (#1125): the demo's camera tile is on screen, yet nothing of it
+            // downloads before Watch.
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                core.voice().participants.firstOrNull { it.identity == demo }?.camera != null
+            }
+            val unwatched = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
+            while (System.currentTimeMillis() < unwatched) {
+                assertEquals("an unwatched camera is not subscribed", 0, session.subscribedVideoTracks(demo))
+                Thread.sleep(250)
+            }
+
+            // Watch: it gets subscribed, then stays subscribed while its tile is on screen. The
+            // subscribe waits for the watch, the tile's demand, then the server's next offer.
+            val demoName = watchDemoCamera()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedVideoTracks(demo) >= 1 }
             val stable = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
             while (System.currentTimeMillis() < stable) {
@@ -225,6 +267,18 @@ class DeviceVoiceTest {
                 Thread.sleep(250)
             }
 
+            // Stop watching, from the demo's options: the camera is unsubscribed again. The sheet
+            // is closed after, or it would cover the Leave button the teardown presses.
+            compose.onAllNodes(demoTile(demoName))[0].whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(WatchText.STOP_WATCHING_CAMERA), DeviceSignIn.timeoutMs)
+            compose.onNode(hasText(WatchText.STOP_WATCHING_CAMERA)).whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(WatchText.WATCH_CAMERA), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(hasText(WatchText.WATCH_CAMERA)).fetchSemanticsNodes().isEmpty() }
+            // The engine asks the server to stop sending it (the SDK keeps the track object until the
+            // server renegotiates, so the subscribed count can lag).
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.desiredVideoTracks(demo) == 0 }
+
             // The publish side: our microphone, unmuted, as the server sees it.
             val mic = awaitPublishedMic()
             assertFalse("joining unmuted publishes the microphone unmuted", mic.optBoolean("muted", true))
@@ -233,10 +287,204 @@ class DeviceVoiceTest {
         }
     }
 
+    /**
+     * Someone's options in a real call (#1181): a long press of the LiveKit demo's tile opens
+     * them; a volume set there reaches core and is kept on the phone, so a fresh core (a new run)
+     * plays them at it again; and, as a moderator, Server mute and Remove from call (after its
+     * confirm) reach the server. The fake server only records the removal: the demo stays.
+     */
+    @Test
+    fun participantSheetKeepsAVolumeAndSendsModeratorActions() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+        val volumes = context.getSharedPreferences(PrefsParticipantVolumes.FILE, Context.MODE_PRIVATE)
+        volumes.edit().clear().commit()
+        // A moderator in Squad Up's community for this test only (put back below).
+        val couch = entityUuid("c-couch")
+        control(server, "act_as", """{"communityId":"$couch","roleIds":["role-moderator-c-couch"]}""")
+        try {
+            val scenario = joinSquadUp(server)
+            try {
+                val core = checkNotNull(SemaphoreHost.current()).host.core()
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().participants.any { it.identity == demo } }
+                val them = core.voice().participants.first { it.identity == demo }
+                // As VoiceStore names them: the LiveKit demo has no name, so its identity.
+                val name = (them.user.displayName?.takeIf { it.isNotBlank() } ?: them.user.username).ifBlank { demo }
+                val tile = hasContentDescription(name, substring = true) and hasClickAction()
+
+                DeviceUi.waitUntilAtLeastOneExists(compose, tile, DeviceSignIn.timeoutMs)
+                compose.onAllNodes(tile)[0].whenStill(compose).performTouchInput { longClick() }
+                DeviceUi.waitUntilAtLeastOneExists(compose, hasText(MUTE_FOR_ME), DeviceSignIn.timeoutMs)
+                // What a drag that ends at 150% does: heard at once, kept when it ends.
+                compose.onNode(hasContentDescription(USER_VOLUME)).performSemanticsAction(SemanticsActions.SetProgress) { it(150f) }
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                    core.voice().participants.firstOrNull { it.identity == demo }?.volumePercent == 150u
+                }
+                // Kept for this account: the server and our user id.
+                val me = (core.session() as uniffi.semaphore.SessionState.SignedIn).me.id
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                    volumes.all.any { (key, value) -> key.startsWith("user|") && key.endsWith("|$me|$demo") && value == 150 }
+                }
+
+                // The moderator's actions, once core has read our rights in the channel.
+                DeviceUi.waitUntilAtLeastOneExists(compose, hasText(serverMuteLabel(false)), DeviceSignIn.timeoutMs)
+                compose.onNode(hasText(serverMuteLabel(false))).whenStill(compose).performClick()
+                awaitRequested(server, "LivekitController_muteParticipant", 201)
+                compose.onAllNodes(tile)[0].whenStill(compose).performTouchInput { longClick() }
+                DeviceUi.waitUntilAtLeastOneExists(compose, hasText(REMOVE_FROM_CALL), DeviceSignIn.timeoutMs)
+                compose.onNode(hasText(REMOVE_FROM_CALL)).whenStill(compose).performClick()
+                DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Remove") and hasClickAction(), DeviceSignIn.timeoutMs)
+                compose.onNode(hasText("Remove") and hasClickAction()).whenStill(compose).performClick()
+                awaitRequested(server, "LivekitController_removeParticipant", 200)
+                // Done: the sheet closed.
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                    compose.onAllNodes(hasText(MUTE_FOR_ME)).fetchSemanticsNodes().isEmpty()
+                }
+            } finally {
+                // A sheet still open (a failure above) would take the Leave press on its scrim.
+                if (compose.onAllNodes(hasText(VIEW_PROFILE)).fetchSemanticsNodes().isNotEmpty()) shell("input keyevent 4")
+                leaveAndClose(scenario)
+            }
+        } finally {
+            control(server, "act_as", """{"communityId":"$couch","roleIds":["role-member-c-couch"]}""")
+        }
+
+        // A new core, as after a restart: the kept volume comes from the phone, before the join.
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        val again = joinSquadUp(server)
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().participants.any { it.identity == demo } }
+            assertEquals(150u, core.voice().participants.first { it.identity == demo }.volumePercent)
+        } finally {
+            leaveAndClose(again)
+            volumes.edit().clear().commit()
+        }
+    }
+
+    /**
+     * Call details in a real call (#1185): the call view's overflow opens Call options, then the
+     * sheet; the engine's WebRTC stats reach core (candidate types and a round trip, read from the
+     * room's peer connections), and Copy report puts core's report on the clipboard without a
+     * token in it.
+     */
+    @Test
+    fun callDetailsShowTheEnginesNumbersAndCopyTheReport() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+        val scenario = joinSquadUp(server)
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            // The call header (and its overflow) can come a frame or two after core says Connected.
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription(CallDetailsText.MORE), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription(CallDetailsText.MORE)).whenStill(compose).performClick()
+            val item = hasText(CallDetailsText.TITLE) and hasClickAction()
+            DeviceUi.waitUntilAtLeastOneExists(compose, item, DeviceSignIn.timeoutMs)
+            compose.onNode(item).whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(CallDetailsText.COPY), DeviceSignIn.timeoutMs)
+
+            // The sheet refreshes every second: the engine's numbers come from the room's stats.
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                val media = core.voiceDiagnostics().media
+                media != null && media.candidateTypes.isNotEmpty() && media.rttMs != null
+            }
+            val media = checkNotNull(core.voiceDiagnostics().media)
+            Log.i(TAG, "call details: $media")
+            assertTrue(
+                "only candidate types, never an address: ${media.candidateTypes}",
+                media.candidateTypes.all { it in setOf("host", "srflx", "prflx", "relay") },
+            )
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Round trip"), DeviceSignIn.timeoutMs)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(media.candidateTypes.first(), substring = true), DeviceSignIn.timeoutMs)
+
+            compose.onNode(hasText(CallDetailsText.COPY) and hasClickAction()).whenStill(compose).performClick()
+            var copied = ""
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    copied = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                }
+                copied.startsWith("Semaphore voice diagnostics")
+            }
+            Log.i(TAG, "copied report:\n$copied")
+            assertTrue(copied, copied.contains("Status: Connected"))
+            assertTrue(copied, copied.contains("Candidates: "))
+            assertTrue(copied, copied.contains("RTT: "))
+            for (secret in listOf("eyJ", "access_token", "Bearer", "token=")) {
+                assertFalse("$secret in the report: $copied", copied.contains(secret))
+            }
+            // Back closes the sheet, not the call.
+            shell("input keyevent 4")
+            DeviceUi.waitUntilDoesNotExist(compose, hasText(CallDetailsText.COPY), DeviceSignIn.timeoutMs)
+            assertEquals(VoiceStatus.CONNECTED, core.voice().status)
+        } finally {
+            if (DeviceUi.exists(compose, hasText(CallDetailsText.COPY))) shell("input keyevent 4")
+            leaveAndClose(scenario)
+        }
+    }
+
+    /** The fake server's id for a scenario entity (`entity_uuid`: a UUIDv5 in its namespace). */
+    private fun entityUuid(name: String): String {
+        val namespace = UUID.fromString("5e3a9b0e-0000-4000-8000-656e74697479")
+        val bytes = java.nio.ByteBuffer.allocate(16)
+            .putLong(namespace.mostSignificantBits)
+            .putLong(namespace.leastSignificantBits)
+            .array()
+        val hash = MessageDigest.getInstance("SHA-1").digest(bytes + name.toByteArray(Charsets.UTF_8))
+        hash[6] = ((hash[6].toInt() and 0x0f) or 0x50).toByte()
+        hash[8] = ((hash[8].toInt() and 0x3f) or 0x80).toByte()
+        val buffer = java.nio.ByteBuffer.wrap(hash, 0, 16)
+        return UUID(buffer.long, buffer.long).toString()
+    }
+
+    /** Waits, bounded, for the fake server to have answered [operation] with [status] (`requests`). */
+    private fun awaitRequested(server: String, operation: String, status: Int) {
+        val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+        var seen = ""
+        while (System.currentTimeMillis() < deadline) {
+            seen = control(server, "requests", "{}")
+            // One record per object; its keys come in any order.
+            val answered = Regex("""\{[^{}]*\}""").findAll(seen).any {
+                it.value.contains(""""operation":"$operation"""") && it.value.contains(""""status":$status""")
+            }
+            if (answered) return
+            Thread.sleep(250)
+        }
+        val livekit = Regex("""\{[^{}]*livekit[^{}]*\}""").findAll(seen).map { it.value }.toList().takeLast(8)
+        fail("the fake server never answered $operation with $status; its livekit requests: $livekit; engine errors: ${engineErrors()}")
+    }
+
+    /** The fake server's control API, over a plain socket; returns the response. */
+    private fun control(server: String, name: String, json: String): String {
+        val url = URI(server)
+        val body = json.toByteArray(Charsets.UTF_8)
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
+            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
+                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().apply {
+                write(head.toByteArray(Charsets.UTF_8))
+                write(body)
+                flush()
+            }
+            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            assertTrue("the fake server refused $name: ${response.take(300)}", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
+            return response
+        }
+    }
+
     @Test
     fun cameraPublishesWhenTurnedOn() {
         val server = requireArgument("server")
         assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        // The test's only skip: a device with no camera at all. The CI emulator has one, so a
+        // camera that does not reach LiveKit below is a failure, never a skip (#1303).
+        val cameras = context.getSystemService(CameraManager::class.java)?.cameraIdList.orEmpty()
+        assumeTrue("this device has no camera (CameraManager lists none)", cameras.isNotEmpty())
 
         val scenario = joinSquadUp(server)
         try {
@@ -246,13 +494,14 @@ class DeviceVoiceTest {
                 core.voice().participants.any { it.identity == demo }
             }
 
-            // The subscribe side, mandatory: the demo publishes video, and the tile on screen
-            // makes the engine subscribe it. No camera device is needed for this.
+            // The subscribe side, mandatory: the demo publishes video, and Watch on its tile makes
+            // the engine subscribe it. No camera device is needed for this.
             awaitDemoCameraOnServer()
             val session = checkNotNull(SemaphoreHost.current())
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 core.voice().participants.firstOrNull { it.identity == demo }?.camera != null
             }
+            watchDemoCamera()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 session.subscribedVideoTracks(demo) >= 1
             }
@@ -261,18 +510,18 @@ class DeviceVoiceTest {
                 session.subscribedVideoTracks(demo) >= 1,
             )
 
-            // The publish side: our camera, as the server sees it. The emulator may have no
-            // camera device, which is this assertion's only skip.
+            // The publish side: our camera, as the server sees it. Missing, the message says what
+            // the sending connection was doing: one left in have-local-offer never got the answer
+            // to an earlier offer, and the camera's offer waits behind it (#1303).
             DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
             compose.onNode(hasContentDescription("Turn on camera")).whenStill(compose).performClick()
             val camera = awaitPublishedCamera()
-            if (camera == null) {
-                assumeTrue(
-                    "no CAMERA track from $identity reached LiveKit in ${CAMERA_WAIT_MS / 1000}s: the emulator has " +
-                        "no camera device, or the publish failed. Engine errors: ${engineErrors()}",
-                    false,
-                )
-            }
+            assertNotNull(
+                "no CAMERA track from $identity reached LiveKit in ${CAMERA_WAIT_MS / 1000}s. " +
+                    "Peer connections: ${PeerConnectionLog.describe(PeerConnectionLog.read())}. " +
+                    "LiveKit lists: ${liveKit.describe(room)}. Engine errors: ${engineErrors()}",
+                camera,
+            )
             assertFalse("turning the camera on publishes it unmuted", camera!!.optBoolean("muted", true))
 
             // Off: the SDK mutes the publication, it does not unpublish it. The server must say so
@@ -466,6 +715,91 @@ class DeviceVoiceTest {
         }
     }
 
+    /**
+     * The soundboard (#1182) in a real call: the header's button opens the community's sounds, a
+     * press of Airhorn (1 s of a 440 Hz tone) goes into our mic, and LiveKit reports us speaking
+     * while it plays and not after, with the emulator's microphone silent. The same press plays it
+     * on our side through the call's playout: with the demo turned down to 0, the output mix is
+     * silent until the sound, as a Visualizer on it measures.
+     */
+    @Test
+    fun soundboardPlaysIntoTheCallAndHere() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        var failure: Throwable? = null
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            awaitPublishedMic()
+            awaitDemoMic()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
+            fun speaking() = core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
+            // Only our own sound on the playout: the demo's voice is turned down to nothing.
+            core.setParticipantVolume(demo, 0u)
+            val visualizer = android.media.audiofx.Visualizer(0).apply {
+                enabled = false
+                measurementMode = android.media.audiofx.Visualizer.MEASUREMENT_MODE_PEAK_RMS
+                enabled = true
+            }
+            try {
+                fun peakOver(ms: Long, until: () -> Boolean = { false }): Int {
+                    val measured = android.media.audiofx.Visualizer.MeasurementPeakRms()
+                    var peak = SILENT_MB
+                    val end = System.currentTimeMillis() + ms
+                    while (System.currentTimeMillis() < end && !until()) {
+                        visualizer.getMeasurementPeakRms(measured)
+                        peak = maxOf(peak, measured.mPeak)
+                        Thread.sleep(50)
+                    }
+                    return peak
+                }
+                // The join chime and the demo's voice (until its volume of 0 lands) still play out
+                // after joining: wait, bounded, for a quiet half second before the sound.
+                val quietBy = System.currentTimeMillis() + SOUND_WAIT_MS
+                var quiet = peakOver(500)
+                while (quiet > QUIET_MB && System.currentTimeMillis() < quietBy) quiet = peakOver(500)
+                assertFalse("silent mic, nothing playing: LiveKit hears no one from us", speaking())
+
+                compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
+                DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
+                compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
+
+                // The playout is measured over the whole sound: from the tap until LiveKit has heard
+                // us speak and then stop, and a moment after.
+                var heard = false
+                val playing = peakOver(SOUND_WAIT_MS) { speaking().also { if (it) heard = true }.not() && heard }
+                val tail = peakOver(500)
+                assertTrue("LiveKit reports us speaking while Airhorn plays. Engine errors: ${engineErrors()}", heard)
+                DeviceUi.waitUntil(compose, SOUND_WAIT_MS) { !speaking() }
+                assertFalse("and not once it has played out", speaking())
+                assertTrue("before the sound our playout is silent: $quiet mB", quiet <= QUIET_MB)
+                assertTrue("our own playout carries the sound: ${maxOf(playing, tail)} mB", maxOf(playing, tail) > HEARD_MB)
+            } finally {
+                visualizer.release()
+            }
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
+        } finally {
+            // The sheet covers the call controls: close it, then leave. A failure while leaving
+            // must not hide the one that ended the test.
+            try {
+                if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+                    DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                        compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
+                    }
+                }
+                leaveAndClose(scenario)
+            } catch (cleanup: Throwable) {
+                failure?.addSuppressed(cleanup) ?: throw cleanup
+            }
+        }
+    }
+
     /** Signs in, opens Couch Co-op, joins Squad Up's call and waits for the call screen. */
     private fun joinSquadUp(server: String): ActivityScenario<MainActivity> {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -481,6 +815,30 @@ class DeviceVoiceTest {
     }
 
     /** Leaves through the call screen, checks the service stopped, then closes the activity. */
+    /** The demo's tile while it offers Watch on its camera (TalkBack's action on the tile). */
+    private fun demoWatchable(): SemanticsMatcher = SemanticsMatcher("offers Watch on a camera") { node ->
+        node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { it.label.endsWith("'s camera") && it.label.startsWith("Watch ") }
+    }
+
+    /** The demo's person tile (its options), by the name its tile says first. */
+    private fun demoTile(name: String): SemanticsMatcher = SemanticsMatcher("the demo's tile") { node ->
+        node.config.getOrNull(SemanticsActions.OnClick)?.label == TILE_OPTIONS_ACTION &&
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == name || it.startsWith("$name, ") }
+    }
+
+    /**
+     * Presses Watch on the demo's camera tile, through the tile's accessibility action, and
+     * returns the name the tile shows.
+     */
+    private fun watchDemoCamera(): String {
+        DeviceUi.waitUntilAtLeastOneExists(compose, demoWatchable(), DeviceSignIn.timeoutMs)
+        val action = compose.onNode(demoWatchable()).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .first { it.label.startsWith("Watch ") }
+        compose.runOnUiThread { action.action() }
+        compose.waitForIdle()
+        return action.label.removePrefix("Watch ").removeSuffix("'s camera")
+    }
+
     private fun leaveAndClose(scenario: ActivityScenario<MainActivity>) {
         compose.onNode(hasContentDescription("Leave call")).whenStill(compose).performClick()
         DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { !CallService.running }
@@ -605,7 +963,7 @@ class DeviceVoiceTest {
  * whether their microphone is muted. An admin token is signed with the stack's key (HS256), as
  * `lk room participants list` does.
  */
-private class LiveKitAdmin(private val url: String, private val key: String, private val secret: String) {
+internal class LiveKitAdmin(private val url: String, private val key: String, private val secret: String) {
     private val http = url.replaceFirst("ws://", "http://").replaceFirst("wss://", "https://").trimEnd('/')
 
     fun participants(room: String): List<JSONObject> {

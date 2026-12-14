@@ -6,6 +6,16 @@
     <string name="channel_direct_messages">Direct messages</string>
     <string name="channel_mentions">Mentions and replies</string>
     <string name="channel_channel_messages">Channel messages</string>
+    <string name="notify_reply">Reply</string>
+    <string name="notify_reply_label">Message</string>
+    <string name="notify_mark_read">Mark as read</string>
+    <string name="notify_you">You</string>
+    <string name="notify_reply_not_sent">Not sent: %1$s</string>
+    <string name="notify_reply_sign_in">Sign in to send: %1$s</string>
+    <string name="channel_notice_title">Notification sounds were updated</string>
+    <string name="channel_notice_dnd">Turn \"Override Do Not Disturb\" back on for %1$s in Settings.</string>
+    <string name="channel_notice_lock_screen">Choose again what %1$s shows on the lock screen in Settings.</string>
+    <string name="notify_action_working">Sending…</string>
     <string name="channel_connection">Background connection</string>
     <string name="channel_connection_description">Keeps the chat connected while the app is in the background, so messages arrive</string>
     <string name="call_channel_name">Voice calls</string>

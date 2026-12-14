@@ -76,14 +76,19 @@ fn a_refusal_carries_the_servers_verdict() {
         })]),
         refusal("FORBIDDEN", "You can't send messages here", false, None)
     );
-    // A blocked 1:1 DM reads as the web's words for it (`describeSendFailure`), with its code
-    // kept for anything that branches on it.
+    // A blocked 1:1 DM reads as Discord's undelivered message: it doesn't say who blocked whom
+    // (#1259). Its code is kept for anything that branches on it.
     assert_eq!(
         read_ack(&[json!({
             "ok": false,
             "error": { "errorCode": "DM_BLOCKED", "message": "You cannot message this user", "retryable": false }
         })]),
-        refusal("DM_BLOCKED", "You can't send messages here", false, None)
+        refusal(
+            "DM_BLOCKED",
+            "Your message could not be delivered.",
+            false,
+            None
+        )
     );
     for code in ["VALIDATION_FAILED", "INTERNAL", "UNKNOWN"] {
         assert_eq!(
@@ -148,6 +153,33 @@ fn an_ack_with_an_empty_id_is_not_a_delivery() {
     );
 }
 // --- end bug:empty-id ---
+
+fn message_json(deleted_at: Option<&str>) -> Value {
+    json!({
+        "id": "parent",
+        "authorId": "ava",
+        "attachments": [],
+        "reactions": [],
+        "pinned": false,
+        "replyCount": 0,
+        "spans": [{ "type": "PLAINTEXT", "text": "hello there" }],
+        "sentAt": "2026-09-22T18:00:00.000Z",
+        "deletedAt": deleted_at,
+    })
+}
+
+#[test]
+fn a_removed_parent_quotes_no_spans() {
+    // The server's `toReplyToPreview` sends no spans for a removed message: its words are gone.
+    let live: MessageDto = serde_json::from_value(message_json(None)).unwrap();
+    assert_eq!(reply_to_preview(&live).spans.len(), 1);
+
+    let removed: MessageDto =
+        serde_json::from_value(message_json(Some("2026-09-22T18:05:00.000Z"))).unwrap();
+    let quote = reply_to_preview(&removed);
+    assert!(quote.spans.is_empty());
+    assert!(quote.deleted_at.is_some());
+}
 
 #[test]
 fn a_message_of_files_alone_still_sends_one_empty_span() {

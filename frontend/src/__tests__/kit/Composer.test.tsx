@@ -234,6 +234,26 @@ describe('Composer', () => {
     expect(screen.queryByText('file.png')).toBeNull();
   });
 
+  it("a notice's action is a button at its end; busy, it shows its spinner and ignores presses", async () => {
+    const onClick = vi.fn();
+    const { user, rerender } = renderWithKit(
+      <Live notice={{ text: "You can't send messages to a user you blocked.", icon: 'Lock', action: { label: 'Unblock', onClick } }} />,
+    );
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const button = screen.getByRole('button', { name: 'Unblock' });
+    await user.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    rerender(
+      <Live
+        notice={{ text: "You can't send messages to a user you blocked.", icon: 'Lock', action: { label: 'Unblock', onClick, busy: true } }}
+      />,
+    );
+    const busy = screen.getByRole('button', { name: /Unblock/ });
+    expect(busy).toHaveAttribute('aria-busy', 'true');
+    await user.click(busy);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the attachments tray and the emoji slot', () => {
     renderWithKit(<Live attachments={<span>file.png</span>} emoji={<button type="button">Emoji</button>} />);
     expect(screen.getByText('file.png')).toBeInTheDocument();
@@ -255,6 +275,8 @@ describe('Composer', () => {
     );
     expectNoAxeViolations(await runAxe(container));
     rerender(<Live notice={{ text: 'Read only' }} />);
+    expectNoAxeViolations(await runAxe(container));
+    rerender(<Live notice={{ text: 'Blocked', action: { label: 'Unblock', onClick: vi.fn(), busy: true } }} />);
     expectNoAxeViolations(await runAxe(container));
   });
 });

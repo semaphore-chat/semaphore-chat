@@ -83,6 +83,13 @@ pub trait CommunityAdminBackend: Send + Sync {
     ) -> BackendResult<wire::MembershipResponseDto> {
         Err(unsupported("adding a member"))
     }
+    /// This user leaves the community. 403 for its owner, 404 when not a member.
+    async fn membership_controller_leave_community(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<()> {
+        Err(unsupported("leaving a community"))
+    }
     async fn alias_groups_controller_get_community_alias_groups(
         &self,
         _community_id: String,
@@ -189,6 +196,14 @@ pub trait CommunityAdminBackend: Send + Sync {
     /// Every invite this user created, for every community.
     async fn invite_controller_get_invites(&self) -> BackendResult<Vec<wire::InviteResponseDto>> {
         Err(unsupported("listing invites"))
+    }
+    /// `GET /invite?communityId=`: the community's invites naming only communities this user may
+    /// invite to.
+    async fn invite_controller_get_community_invites(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<Vec<wire::InviteResponseDto>> {
+        Err(unsupported("listing a community's invites"))
     }
     async fn invite_controller_create_invite(
         &self,

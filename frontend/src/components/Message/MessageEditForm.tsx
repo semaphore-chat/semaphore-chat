@@ -20,6 +20,8 @@ export interface MessageEditFormProps {
   onSave: () => void;
   onCancel: () => void;
   onRemoveAttachment: (attachmentId: string) => void;
+  /** Why the last save failed (the server's words, e.g. a message over the length limit); shown under the field. */
+  error?: string | null;
 }
 
 export const MessageEditForm: React.FC<MessageEditFormProps> = ({
@@ -29,6 +31,7 @@ export const MessageEditForm: React.FC<MessageEditFormProps> = ({
   onSave,
   onCancel,
   onRemoveAttachment,
+  error = null,
 }) => {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // An input method owns every key while composing (Safari reports the confirming Enter with isComposing
@@ -57,6 +60,9 @@ export const MessageEditForm: React.FC<MessageEditFormProps> = ({
           multiline
           maxRows={4}
           onKeyDown={handleKeyDown}
+          error={error !== null}
+          helperText={error ?? undefined}
+          slotProps={{ formHelperText: error !== null ? { role: "alert" } : undefined }}
         />
         <IconButton
           size="small"

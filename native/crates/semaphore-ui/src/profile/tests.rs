@@ -203,6 +203,45 @@ fn the_modal_messages_opens_the_page_and_retries(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_members_card_shows_their_roles_and_member_since(cx: &mut TestAppContext) {
+    let modal = rig(cx, 1000., |_, cx| {
+        let mut modal = ProfileModal::new("u-ava", cx);
+        modal.set_view(ready(profile(false)), cx);
+        modal
+    });
+    // Outside a community: neither.
+    assert!(!modal.has(cx, "profile-roles"));
+    assert!(!modal.has(cx, "profile-member-since"));
+    modal.with(cx, |modal, _, cx| {
+        modal.update(cx, |modal, cx| {
+            modal.set_member(
+                Some(ProfileMember {
+                    roles: vec!["Admin".into(), "Mod".into()],
+                    joined_at_ms: Some(1_741_910_400_000),
+                }),
+                cx,
+            )
+        })
+    });
+    assert!(modal.has(cx, "profile-roles"));
+    assert!(modal.has(cx, "profile-member-since"));
+    // Only the default role: "Member since" without "Roles".
+    modal.with(cx, |modal, _, cx| {
+        modal.update(cx, |modal, cx| {
+            modal.set_member(
+                Some(ProfileMember {
+                    roles: Vec::new(),
+                    joined_at_ms: Some(1_741_910_400_000),
+                }),
+                cx,
+            )
+        })
+    });
+    assert!(!modal.has(cx, "profile-roles"));
+    assert!(modal.has(cx, "profile-member-since"));
+}
+
+#[gpui_kit::test]
 fn ones_own_profile_has_no_message_and_the_page_edits(cx: &mut TestAppContext) {
     let modal = rig(cx, 1000., |_, cx| {
         let mut modal = ProfileModal::new("u-ava", cx);

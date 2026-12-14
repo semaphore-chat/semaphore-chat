@@ -22,16 +22,16 @@ use super::rules::{
 use crate::kit::overlays::type_text;
 use crate::kit::{
     Alert, AttachmentKind, AttachmentTile, BannerKind, Composer as KitComposer, ComposerBanner,
-    ComposerCap, ComposerKey, ComposerMode as KitMode, ComposerNotice, Icon, IconButton,
-    IconButtonVariant, IconSize, PastedFile, Politeness, Severity, Suggestion, SuggestionList,
-    ToastRequest, Toasts, WidthRange, announce,
+    ComposerCap, ComposerCounter, ComposerKey, ComposerMode as KitMode, ComposerNotice, Icon,
+    IconButton, IconButtonVariant, IconSize, PastedFile, Politeness, Severity, Suggestion,
+    SuggestionList, ToastRequest, Toasts, WidthRange, announce,
 };
 use crate::theme::SemTheme;
 use gpui_kit::component::input::{InputEvent as FieldEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AttachmentView, Conversation, MentionCandidate, MentionKind, MessageDraft,
+    AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind, MessageDraft,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{SPACE_MD, SPACE_SM, TEXT_SMALL};
@@ -51,6 +51,9 @@ const ERROR_ALERT: &str = "composer-error-alert";
 /// What the thread's composer says when files are dragged over it, or dropped on it.
 const THREAD_NO_FILES: &str = "Files can't be attached to a thread reply";
 const SEND_FAILED: &str = "Failed to send message. Please try again.";
+/// A 1:1 DM with someone this user blocked (Discord's wording, as the web's).
+pub const BLOCKED_NOTICE: &str = "You can't send messages to a user you blocked.";
+const UNBLOCK_FAILED: &str = "Couldn't unblock. Try again.";
 
 pub struct ComposerConfig {
     pub conversation: Conversation,
@@ -84,6 +87,9 @@ pub struct Composer {
     source: Rc<dyn MentionSource>,
     drafts: Entity<DraftStore>,
     availability: Availability,
+    /// Unblock was pressed and core hasn't answered: the notice's button is busy.
+    /// The user id whose Unblock is on its way.
+    unblocking: Option<String>,
     max_file_bytes: u64,
 
     attachments: Vec<PendingAttachment>,
@@ -153,6 +159,7 @@ impl Composer {
             source: config.source,
             drafts: config.drafts,
             availability: Availability::default(),
+            unblocking: None,
             max_file_bytes: config.max_file_bytes.unwrap_or(MAX_FILE_BYTES),
             attachments: Vec::new(),
             reply: None,
@@ -238,7 +245,32 @@ impl Composer {
     }
 
     fn may_save_edit(&self, cx: &App) -> bool {
-        !self.value(cx).trim().is_empty() || !self.edit_attachments.is_empty()
+        (!self.value(cx).trim().is_empty() || !self.edit_attachments.is_empty())
+            && !self.draft_length(cx).over
+    }
+
+    /// The text as it would go, counted as the server counts it against its limit
+    /// (`semaphore_core::text::draft_length`): what the counter shows and what holds Send back.
+    pub fn draft_length(&self, cx: &App) -> DraftLength {
+        let text = self.value(cx).trim().to_owned();
+        let source = self.source.clone();
+        let find = |token: &str| {
+            source
+                .candidates(&token[1..])
+                .into_iter()
+                .find(|candidate| candidate.insert_text == token)
+        };
+        let mentions = if self.is_editing() {
+            edit_mentions(&text, &self.picked, &self.edit_emoji, find)
+        } else {
+            resolve_mentions(&text, &self.picked, find)
+        };
+        let draft = MessageDraft {
+            text,
+            mentions,
+            ..MessageDraft::default()
+        };
+        semaphore_core::text::draft_length(&draft, self.source.max_message_length())
     }
 
     fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -311,6 +343,7 @@ impl Composer {
         self.save_draft(cx);
         self.conversation = conversation;
         self.error = None;
+        self.unblocking = None;
         self.load_draft(window, cx);
         self.focus(window, cx);
         cx.notify();
@@ -348,12 +381,59 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let was_open = self.can_compose();
+        let same_user = matches!((&availability, &self.unblocking),
+            (Availability::Blocked { user_id }, Some(pending)) if user_id == pending);
+        if !same_user {
+            self.unblocking = None;
+        }
+        // A block landing ends a reply: the notice takes its place, and it shouldn't come back
+        // after an unblock.
+        if matches!(availability, Availability::Blocked { .. }) && self.reply.take().is_some() {
+            self.save_draft(cx);
+        }
         self.availability = availability;
         if self.can_compose() && !was_open {
             self.focus(window, cx);
         }
         self.refresh_menu(window, cx);
         self.start_ticker(window, cx);
+        cx.notify();
+    }
+
+    /// Core answered the Unblock: on success the owner's next availability opens the field; a
+    /// failure says so and lets Unblock be pressed again.
+    pub fn unblock_settled(
+        &mut self,
+        user_id: &str,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.unblocking.as_deref() != Some(user_id) {
+            return;
+        }
+        if result.is_err() {
+            self.unblocking = None;
+            self.show_error(UNBLOCK_FAILED.to_owned(), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether Unblock is on its way.
+    pub fn is_unblocking(&self) -> bool {
+        self.unblocking.is_some()
+    }
+
+    pub(super) fn unblock(&mut self, cx: &mut Context<Self>) {
+        let Availability::Blocked { user_id } = &self.availability else {
+            return;
+        };
+        if self.unblocking.is_some() {
+            return;
+        }
+        let user_id = user_id.clone();
+        self.unblocking = Some(user_id.clone());
+        cx.emit(ComposerEvent::Unblock { user_id });
         cx.notify();
     }
 
@@ -577,9 +657,9 @@ impl Composer {
             FieldEvent::Change => {
                 self.error = None;
                 self.field_changed(window, cx);
-                if !self.value(cx).is_empty() {
-                    cx.emit(ComposerEvent::Typing);
-                }
+                // Clearing the field is a change too: the owner tells its readers nobody is
+                // typing here any more.
+                cx.emit(ComposerEvent::Typing);
             }
             // The kit composer takes Enter before the field sees it.
             FieldEvent::PressEnter { .. } => {}
@@ -805,6 +885,7 @@ impl Composer {
             && self.in_flight.is_none()
             && self.slowmode_left(cx).is_none()
             && self.has_content(cx)
+            && !self.draft_length(cx).over
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -972,17 +1053,27 @@ impl Composer {
                 "You're banned from this community".to_owned(),
                 reason.clone(),
             ),
+            Availability::Blocked { .. } => (LoungeIcon::Lock, BLOCKED_NOTICE.to_owned(), None),
             Availability::Open { .. } => (LoungeIcon::Lock, String::new(), None),
         }
     }
 
-    fn notice(&self, cx: &App) -> ComposerNotice {
+    fn notice(&self, cx: &mut Context<Self>) -> ComposerNotice {
         let (icon, copy, reason) = self.notice_copy(cx);
         let text = match reason {
             Some(reason) => format!("{copy}. Reason: {reason}"),
             None => copy,
         };
-        ComposerNotice::new(text).icon(icon)
+        let notice = ComposerNotice::new(text).icon(icon);
+        if !matches!(self.availability, Availability::Blocked { .. }) {
+            return notice;
+        }
+        let this = cx.entity().downgrade();
+        notice
+            .action("Unblock", move |_, cx| {
+                this.update(cx, |this, cx| this.unblock(cx)).ok();
+            })
+            .busy(self.unblocking.is_some())
     }
 
     fn open_emoji(&mut self, cx: &mut Context<Self>) {
@@ -1237,14 +1328,20 @@ impl Render for Composer {
             return root.children(error).child(composer.notice(self.notice(cx)));
         }
         let editing = self.is_editing();
+        let length = self.draft_length(cx);
         let sendable = if editing {
             self.may_save_edit(cx)
         } else {
-            self.has_content(cx) && self.slowmode_left(cx).is_none()
+            self.has_content(cx) && self.slowmode_left(cx).is_none() && !length.over
         };
         let keys = this.clone();
         let submit = this.clone();
         let mut composer = composer
+            .counter(
+                length
+                    .show_counter
+                    .then(|| ComposerCounter::new(length.remaining)),
+            )
             .can_send(sendable)
             .sending(self.in_flight.is_some())
             .on_key(move |key, window, cx| {

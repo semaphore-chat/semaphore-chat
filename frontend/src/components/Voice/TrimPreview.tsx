@@ -75,11 +75,20 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
   // Only updated on initial load or when the user clicks "Refresh segments".
   const [maxDuration, setMaxDuration] = useState(0);
 
-  const { data: sessionInfo, isLoading: sessionLoading, refetch: refetchSessionInfo } = useQuery({
+  const {
+    data: sessionInfo,
+    dataUpdatedAt: sessionInfoUpdatedAt,
+    isLoading: sessionLoading,
+    refetch: refetchSessionInfo,
+  } = useQuery({
     ...livekitControllerGetSessionInfoOptions(),
     staleTime: 0, // Always refetch on mount
     refetchOnWindowFocus: false, // Don't refetch when user returns to tab (would shift timeline)
-    refetchInterval: false, // No polling — use WebSocket event + manual refresh
+    // The recorder's first chunk can land after the one-shot
+    // egressSegmentsReady event, so poll until the preview has a snapshot
+    // with some time in it; after that, the preview is driven by Refresh.
+    refetchInterval: (query) =>
+      query.state.data?.hasActiveSession && !isInitializedRef.current ? 5_000 : false,
   });
 
   // The preview is a snapshot of the buffer (one MP4 played by a plain
@@ -94,14 +103,33 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     }
   }, [refetchSessionInfo]));
 
+  // Whether the latest snapshot request has answered (with a snapshot or an error)
+  const snapshotSettledRef = useRef(false);
+
+  // Still warming up (the last snapshot had no time in it, or failed) and the
+  // buffer now has some: take a fresh snapshot. Checked on each session-info
+  // answer, so at most once per poll.
+  useEffect(() => {
+    if (
+      !isInitializedRef.current &&
+      snapshotSettledRef.current &&
+      sessionInfo?.totalDurationSeconds
+    ) {
+      setSnapshotRequest((n) => n + 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionInfoUpdatedAt]);
+
   // Take a snapshot on open and on "Refresh segments"
   useEffect(() => {
     let cancelled = false;
+    snapshotSettledRef.current = false;
     setIsLoading(true);
     setError(null);
     livekitControllerCreatePreviewSnapshot({ throwOnError: true })
       .then(({ data }) => {
         if (cancelled) return;
+        snapshotSettledRef.current = true;
         const newMax = data.durationSeconds;
         // A new snapshot replaces whatever the old one's player reported
         setError(null);
@@ -114,7 +142,8 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
           setStartTime(defaultStart);
           setEndTime(newMax);
           onRangeChange(defaultStart, newMax);
-          isInitializedRef.current = true;
+          // An empty buffer is still warming up: the next snapshot initializes
+          isInitializedRef.current = newMax > 0;
         } else {
           // A new snapshot covers a later stretch: keep the selection's length,
           // ending at the new end
@@ -127,6 +156,7 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        snapshotSettledRef.current = true;
         logger.error('Replay snapshot failed:', err);
         setError(replayErrorMessage(err, 'Could not load the video preview. Please try again.'));
         setIsLoading(false);

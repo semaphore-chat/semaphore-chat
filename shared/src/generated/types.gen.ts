@@ -56,7 +56,10 @@ export type CreateMessageSpanDto = {
     type: SpanType;
     text?: string | null;
     userId?: string | null;
-    specialKind?: string | null;
+    /**
+     * For SPECIAL_MENTION: the known @here / @channel kinds only.
+     */
+    specialKind?: 'here' | 'channel';
     communityId?: string | null;
     /**
      * For CHANNEL_MENTION (text is ignored and stored as null).
@@ -640,6 +643,11 @@ export type MemberAddedToCommunityPayloadDto = {
     userId: string;
 };
 
+export type MemberLeftCommunityPayloadDto = {
+    communityId: string;
+    userId: string;
+};
+
 export type FriendshipPayloadDto = {
     friendshipId: string;
     /**
@@ -650,6 +658,11 @@ export type FriendshipPayloadDto = {
      * The request's receiver.
      */
     userBId: string;
+};
+
+export type UserBlocksChangedPayloadDto = {
+    blockedUserId: string;
+    blocked: boolean;
 };
 
 export type CommunityUpdatedPayloadDto = {

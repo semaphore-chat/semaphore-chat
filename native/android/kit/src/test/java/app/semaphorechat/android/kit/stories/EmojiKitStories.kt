@@ -31,12 +31,18 @@ private fun PickerSheet(data: EmojiData, query: String = "") {
     }
 }
 
+private val STORY_RECENT = listOf("🔥", "custom:e1", "👍", "custom:elsewhere", "😂", "🎉", "custom:e2", "✅", "🍕")
+
 val EMOJI_KIT_STORIES: List<Story> = listOf(
     // The community's emoji first, then the categories as tabs; Smileys is a long category.
     Story("kit-emoji-picker") { PickerSheet(storyEmojiData()) },
     // A search: matching emoji by their names, headed by category and count, community's first.
     Story("kit-emoji-picker-search") { PickerSheet(storyEmojiData(), query = "face") },
     Story("kit-emoji-picker-search-custom") { PickerSheet(storyEmojiData(), query = "party") },
+    // "Recently used" on top: newest first, a community emoji among them; one from another
+    // community ("custom:elsewhere") is left out. A search hides the section.
+    Story("kit-emoji-picker-recent") { PickerSheet(storyEmojiData(recent = STORY_RECENT)) },
+    Story("kit-emoji-picker-recent-search") { PickerSheet(storyEmojiData(recent = STORY_RECENT), query = "face") },
     Story("kit-emoji-picker-no-results") { PickerSheet(storyEmojiData(), query = "qqqq") },
     // A community with no emoji of its own, and a DM (built-ins only), start at the categories.
     Story("kit-emoji-picker-built-in-only") { PickerSheet(storyEmojiData(custom = emptyList())) },

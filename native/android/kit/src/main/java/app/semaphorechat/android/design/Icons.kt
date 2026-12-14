@@ -140,6 +140,27 @@ object Icons {
             ),
         )
     }
+    val Camera: ImageVector by lazy {
+        strokeIcon(
+            name = "Camera",
+            paths = listOf(
+                "M 13.997 4 a 2 2 0 0 1 1.76 1.05 l 0.486 0.9 A 2 2 0 0 0 18.003 7 H 20 a 2 2 0 0 1 2 2 v 9 a 2 2 0 0 1 -2 2 H 4 a 2 2 0 0 1 -2 -2 V 9 a 2 2 0 0 1 2 -2 h 1.997 a 2 2 0 0 0 1.759 -1.048 l 0.489 -0.904 A 2 2 0 0 1 10.004 4 z",
+                "M9 13 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+            ),
+        )
+    }
+    val SwitchCamera: ImageVector by lazy {
+        strokeIcon(
+            name = "SwitchCamera",
+            paths = listOf(
+                "M 11 19 H 4 a 2 2 0 0 1 -2 -2 V 7 a 2 2 0 0 1 2 -2 h 5",
+                "M 13 5 h 7 a 2 2 0 0 1 2 2 v 10 a 2 2 0 0 1 -2 2 h -5",
+                "M9 12 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z",
+                "m 18 22 -3 -3 3 -3",
+                "m 6 2 3 3 -3 3",
+            ),
+        )
+    }
     val ScreenShare: ImageVector by lazy {
         strokeIcon(
             name = "ScreenShare",

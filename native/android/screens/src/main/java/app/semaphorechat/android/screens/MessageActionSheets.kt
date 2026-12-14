@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.LocalContentColor
@@ -42,7 +47,12 @@ import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.chat.EmojiData
 import app.semaphorechat.android.kit.chat.EmojiImage
+import app.semaphorechat.android.kit.chat.recentEmojiCells
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.IconButtonVariant
 
@@ -65,8 +75,20 @@ internal fun MessageActionsSheet(
     onMoreReactions: ((messageKey: Long) -> Unit)? = null,
     /** "Reply in thread"; null inside a thread, where nothing opens another. */
     onReplyInThread: ((ChatMessage) -> Unit)? = null,
+    /** The picker's data: the reader's recent emoji lead the quick reactions. */
+    emoji: EmojiData? = null,
 ) {
     val open = message != null && model != null
+    // The order is known at once from the recent list (built-in emoji only), on every opening;
+    // the spoken names and the community's custom emoji come from the catalogue, read off the main
+    // thread while the sheet slides in.
+    val recentTokens = remember(emoji, open) { emoji?.recent?.value.orEmpty() }
+    val quick by produceState(quickReactionsFromTokens(recentTokens), emoji, recentTokens) {
+        value = quickReactionsFromTokens(recentTokens)
+        if (emoji == null || recentTokens.isEmpty()) return@produceState
+        val cells = withContext(Dispatchers.Default) { runCatching { recentEmojiCells(recentTokens, emoji.search("")) }.getOrNull() }
+        if (cells != null) withContext(UiDispatcher) { value = quickReactions(cells) }
+    }
     // Back in the question goes back to the actions, not out of the sheet.
     val close = if (confirming) ({ onConfirmingChange(false) }) else onClose
     // When the question appeared: its Delete ignores a tap until the double-tap window has passed,
@@ -82,9 +104,19 @@ internal fun MessageActionsSheet(
         if (message == null || model == null) return@Sheet
         val id = message.id
         if (confirming) {
-            DeleteQuestion(message, confirmShownAt, onCancel = { onConfirmingChange(false) }) {
+            // A moderator's removal asks for a reason; kept across a rotation, fresh for each message.
+            var reason by rememberSaveable(id) { mutableStateOf("") }
+            DeleteQuestion(
+                message,
+                confirmShownAt,
+                reason = if (model.removal) reason else null,
+                onReason = { reason = it },
+                onCancel = { onConfirmingChange(false) },
+            ) {
                 onClose()
-                if (id != null) actions.onDelete(id)
+                if (id != null) {
+                    if (model.removal) actions.onRemove(id, reasonForSend(reason)) else actions.onDelete(id)
+                }
             }
             return@Sheet
         }
@@ -93,7 +125,7 @@ internal fun MessageActionsSheet(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
         ) {
             if (model.canReact && id != null) {
-                QuickReactions(message, QUICK_REACTIONS, onMoreReactions?.let { more -> { onClose(); more(message.key) } }) { emoji ->
+                QuickReactions(message, quick, onMoreReactions?.let { more -> { onClose(); more(message.key) } }) { emoji ->
                     onClose()
                     actions.onReact(id, emoji)
                 }
@@ -121,6 +153,13 @@ internal fun MessageActionsSheet(
                     ActionRow(MessageActionText.COPY, Icons.Copy) {
                         onClose()
                         actions.onCopy(message.copyText)
+                    }
+                }
+                val copyLink = actions.onCopyLink
+                if (model.canCopyLink && copyLink != null) {
+                    ActionRow(MessageActionText.COPY_LINK, Icons.Link) {
+                        onClose()
+                        copyLink(message)
                     }
                 }
                 when (model.pin) {
@@ -182,21 +221,52 @@ private fun QuickReactions(message: ChatMessage, reactions: List<QuickReaction>,
 
 /** The second step of Delete: the question, with Delete (danger) first and Cancel at the end edge. */
 @Composable
-private fun ColumnScope.DeleteQuestion(message: ChatMessage, confirmShownAt: Long, onCancel: () -> Unit, onConfirm: () -> Unit) {
+private fun ColumnScope.DeleteQuestion(
+    message: ChatMessage,
+    confirmShownAt: Long,
+    /** A moderator's removal: the reason so far (null: the reader's own message, no reason). */
+    reason: String?,
+    onReason: (String) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     Text(
         if (message.replyCount > 0) MessageActionText.confirmReplies(message.replyCount) else MessageActionText.CONFIRM_LINE,
         tone = TextTone.Secondary,
     )
+    if (reason != null) {
+        Text(MessageActionText.REMOVAL_LINE, tone = TextTone.Secondary)
+        ReasonField(reason, onReason)
+    }
+    val fits = reason == null || reasonError(reason) == null
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm, Alignment.End)) {
         Button(
             MessageActionText.CONFIRM_DELETE,
             onClick = {
                 // The tap that opened the question (a double tap on Delete) must not answer it.
-                if (SystemClock.uptimeMillis() - confirmShownAt >= ViewConfiguration.getDoubleTapTimeout()) onConfirm()
+                if (fits && SystemClock.uptimeMillis() - confirmShownAt >= ViewConfiguration.getDoubleTapTimeout()) onConfirm()
             },
             variant = ButtonVariant.Danger,
+            enabled = fits,
         )
         Button(MessageActionText.CANCEL, onClick = onCancel, variant = ButtonVariant.Soft)
+    }
+}
+
+/**
+ * Who has seen the reader's own newest message in a group DM (desktop's "Seen by" tooltip, the
+ * web's `SeenByTooltip`): each reader by name, earliest first, then "and N more". Read-only.
+ */
+@Composable
+internal fun SeenBySheet(seen: SeenByModel?, onClose: () -> Unit) {
+    Sheet(open = seen != null, onClose = onClose, title = seen?.let(ChatText::seenTitle) ?: "") {
+        if (seen == null) return@Sheet
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            seen.readers.forEach { person ->
+                ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true, picture = person.avatarFileId) })
+            }
+            if (seen.more > 0) Text(MessageActionText.more(seen.more), tone = TextTone.Secondary)
+        }
     }
 }
 
@@ -212,7 +282,7 @@ internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Un
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
         ) {
-            if (people.groups.isEmpty()) Text("No reactions.", tone = TextTone.Secondary)
+            if (people.groups.isEmpty()) Text(MessageActionText.NO_REACTIONS, tone = TextTone.Secondary)
             people.groups.forEach { group ->
                 Column {
                     if (group.customFileId != null) {
@@ -232,7 +302,7 @@ internal fun ReactionPeopleSheet(people: ReactionPeopleModel?, onClose: () -> Un
                         Text("${group.emoji} · ${group.count}", variant = TextVariant.Section, heading = true)
                     }
                     group.people.forEach { person ->
-                        ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true) })
+                        ListRow(person.name, leading = { Avatar(person.name, colour = personColour(person.id), size = AvatarSize.Sm, decorative = true, picture = person.avatarFileId) })
                     }
                     if (group.more > 0) Text(MessageActionText.more(group.more), tone = TextTone.Secondary)
                 }

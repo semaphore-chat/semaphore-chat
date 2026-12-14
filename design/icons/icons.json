@@ -11,6 +11,8 @@
     "HeadphoneOff": "headphone-off",
     "Video": "video",
     "VideoOff": "video-off",
+    "Camera": "camera",
+    "SwitchCamera": "switch-camera",
     "ScreenShare": "screen-share",
     "Phone": "phone",
     "PhoneOff": "phone-off",

@@ -391,6 +391,22 @@ def find_block(body):
     return start, end
 
 
+# A PR-description generator leaves this at the end (Claude Code); the section goes above it.
+ATTRIBUTION = re.compile(r"^ {0,3}🤖 Generated with ")
+
+
+def attribution_start(body):
+    """The offset of the trailing "🤖 Generated with …" line, or None when there is none."""
+    offset = 0
+    found = None
+    for raw in body.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if ATTRIBUTION.match(line):
+            found = offset
+        offset += len(raw) + 1
+    return found
+
+
 def splice(body, block):
     clean = block.rstrip()
     if not clean.startswith(START) or not clean.endswith(END):
@@ -400,6 +416,10 @@ def splice(body, block):
         return body[: found[0]] + clean + body[found[1] :]
     if not body.strip():
         return clean + "\n"
+    attribution = attribution_start(body)
+    if attribution is not None:
+        before = body[:attribution].rstrip("\n")
+        return (before + "\n\n" if before else "") + clean + "\n\n" + body[attribution:]
     separator = "" if body.endswith("\n\n") else ("\n" if body.endswith("\n") else "\n\n")
     return body + separator + clean + "\n"
 

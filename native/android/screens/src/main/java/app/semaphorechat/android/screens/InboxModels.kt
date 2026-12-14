@@ -28,6 +28,21 @@ object InboxText {
     const val GROUP_CHAT = "Group Chat"
     const val SOMEONE = "Someone"
     const val LIST_TAG = "inbox-list"
+    const val LOADING_MORE = "Loading older mentions"
+    const val MORE_FAILED = "Couldn't load older mentions"
+    /** A failure's line when the server gave no words of its own. */
+    const val TRY_LATER = "Something went wrong. Try again."
+    const val OPTIONS = "Mention options"
+    const val MARK_READ = "Mark as read"
+    const val DISMISS = "Dismiss"
+    const val MARK_READ_FAILED = "Couldn't mark it as read"
+    const val DISMISS_FAILED = "Couldn't dismiss it"
+    const val OPTIONS_TAG = "inbox-mention-options"
+
+    fun failedTitle(action: MentionAction) = when (action) {
+        MentionAction.MarkRead -> MARK_READ_FAILED
+        MentionAction.Dismiss -> DISMISS_FAILED
+    }
 
     fun emptyTitle(tab: InboxTab) = when (tab) {
         InboxTab.All -> "Nothing here yet"
@@ -46,7 +61,7 @@ object InboxText {
 }
 
 /** Someone in a conversation, for its avatar. */
-data class DmPerson(val id: String, val name: String)
+data class DmPerson(val id: String, val name: String, val avatarFileId: String? = null)
 
 /** A conversation as an inbox row (the web's `DmConversation`). */
 data class DmItem(
@@ -120,7 +135,32 @@ data class InboxModel(
     val mentions: Load<List<MentionItem>> = Load.Loading,
     /** "Mark all read" is on its way. */
     val markingAll: Boolean = false,
+    /** Core has older notifications to page in (the Mentions and All tabs read them near their end). */
+    val hasMore: Boolean = false,
+    /** A page of older notifications is on its way. */
+    val loadingMore: Boolean = false,
+    /** The last page failed: its words, until Try again. */
+    val moreFailed: String? = null,
+    /** A mention's options sheet, while open. */
+    val options: MentionOptions? = null,
 )
+
+/** What a mention's options sheet does. */
+enum class MentionAction { MarkRead, Dismiss }
+
+/**
+ * A mention's options sheet: Mark as read (while unread) and Dismiss. [busy] while one is on its
+ * way; [failed] and [error] (the server's words) when one was refused.
+ */
+data class MentionOptions(
+    val id: String,
+    val busy: MentionAction? = null,
+    val failed: MentionAction? = null,
+    val error: String? = null,
+)
+
+/** The tab reads older notifications at its end: Mentions and All (as desktop), not Messages. */
+fun InboxModel.pages(): Boolean = tab != InboxTab.Messages && (hasMore || loadingMore || moreFailed != null)
 
 /** The rows a tab shows, newest first (All merges both lists), as the web's `inboxRows`. */
 fun inboxRows(tab: InboxTab, dms: List<DmItem>, mentions: List<MentionItem>): List<InboxRowItem> {

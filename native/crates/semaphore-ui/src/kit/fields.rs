@@ -65,7 +65,7 @@ pub fn field_box_paint(
 }
 
 /// The label above a field, with "required" beside it when it is.
-fn label_row(label: SharedString, required: bool, p: &Palette) -> Div {
+pub(crate) fn label_row(label: SharedString, required: bool, p: &Palette) -> Div {
     div()
         .flex()
         .items_baseline()
@@ -78,16 +78,24 @@ fn label_row(label: SharedString, required: bool, p: &Palette) -> Div {
 }
 
 /// The helper, or the error in its place in danger with a warning icon.
-fn message(helper: Option<SharedString>, error: bool, p: &Palette) -> Option<Div> {
+pub(crate) fn message(
+    id: ElementId,
+    helper: Option<SharedString>,
+    error: bool,
+    p: &Palette,
+) -> Option<impl IntoElement> {
     let helper = helper.filter(|helper| !helper.is_empty())?;
     let tone = if error { p.danger } else { p.text_secondary };
     Some(
         div()
+            .id(id)
             .flex()
             .items_start()
             .gap(px(SPACE_XS))
             .min_w_0()
             .text_color(c(tone))
+            .aria_label(helper.clone())
+            .test_support()
             .when(error, |row| {
                 row.child(
                     div()
@@ -111,7 +119,7 @@ fn shell(
     id: ElementId,
     label: Option<Div>,
     field: impl IntoElement,
-    message: Option<Div>,
+    message: Option<impl IntoElement>,
     disabled: bool,
 ) -> Stateful<Div> {
     div()
@@ -305,6 +313,8 @@ impl RenderOnce for TextField {
             }
         };
         let multiline = matches!(&self.text, FieldText::Multiline(_));
+        let message_id =
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "message".into());
         let p = cx.sem().roles;
         let field = field_box(
             &p,
@@ -373,7 +383,7 @@ impl RenderOnce for TextField {
             ElementId::NamedChild(std::sync::Arc::new(self.id), "shell".into()),
             (!self.label_hidden).then(|| label_row(self.label, self.required, &p)),
             field,
-            message(self.helper, self.error, &p),
+            message(message_id, self.helper, self.error, &p),
             self.disabled,
         )
     }
@@ -447,6 +457,8 @@ impl RenderOnce for SelectField {
             .read(cx)
             .focus_handle(cx)
             .contains_focused(window, cx);
+        let message_id =
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "message".into());
         let p = cx.sem().roles;
         let field = field_box(
             &p,
@@ -475,7 +487,7 @@ impl RenderOnce for SelectField {
             ElementId::NamedChild(std::sync::Arc::new(self.id), "shell".into()),
             (!self.label_hidden).then(|| label_row(self.label, false, &p)),
             field,
-            message(self.helper, self.error, &p),
+            message(message_id, self.helper, self.error, &p),
             self.disabled,
         )
     }

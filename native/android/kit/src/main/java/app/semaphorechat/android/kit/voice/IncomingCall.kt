@@ -61,6 +61,8 @@ fun IncomingCallBanner(
     onDecline: () -> Unit,
     modifier: Modifier = Modifier,
     elsewhere: String? = null,
+    /** The caller's avatar file id ([Avatar]'s `picture`): a 1:1 call's; a group shows its initials. */
+    picture: String? = null,
 ) {
     val palette = Kit.palette
     Column(
@@ -73,7 +75,7 @@ fun IncomingCallBanner(
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
-            Avatar(name.ifBlank { "?" }, size = AvatarSize.Md, decorative = true)
+            Avatar(name.ifBlank { "?" }, size = AvatarSize.Md, decorative = true, picture = picture)
             Column(Modifier.weight(1f)) {
                 Text(IncomingCallText.calling(name), variant = TextVariant.BodyStrong, truncate = true)
                 Text(IncomingCallText.kind(isGroup), variant = TextVariant.Meta, tone = TextTone.Secondary)
@@ -112,6 +114,8 @@ fun IncomingCallScreen(
     onAnswer: () -> Unit,
     onDecline: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The caller's avatar file id, as [IncomingCallBanner]'s. */
+    picture: String? = null,
 ) {
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Lg)) {
         Column(
@@ -119,7 +123,7 @@ fun IncomingCallScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
         ) {
-            Avatar(name.ifBlank { "?" }, size = AvatarSize.Xl, decorative = true)
+            Avatar(name.ifBlank { "?" }, size = AvatarSize.Xl, decorative = true, picture = picture)
             Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(IncomingCallText.calling(name), variant = TextVariant.Title, heading = true)
             }

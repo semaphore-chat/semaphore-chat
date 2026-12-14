@@ -19,6 +19,8 @@ pub enum LoungeIcon {
     HeadphoneOff,
     Video,
     VideoOff,
+    Camera,
+    SwitchCamera,
     ScreenShare,
     Phone,
     PhoneOff,
@@ -118,7 +120,7 @@ pub enum LoungeIcon {
 
 impl LoungeIcon {
     /// Every icon, in `design/icons/icons.json` order.
-    pub const ALL: [LoungeIcon; 105] = [
+    pub const ALL: [LoungeIcon; 107] = [
         LoungeIcon::Inbox,
         LoungeIcon::Hash,
         LoungeIcon::Volume2,
@@ -129,6 +131,8 @@ impl LoungeIcon {
         LoungeIcon::HeadphoneOff,
         LoungeIcon::Video,
         LoungeIcon::VideoOff,
+        LoungeIcon::Camera,
+        LoungeIcon::SwitchCamera,
         LoungeIcon::ScreenShare,
         LoungeIcon::Phone,
         LoungeIcon::PhoneOff,
@@ -239,6 +243,8 @@ impl LoungeIcon {
             Self::HeadphoneOff => "HeadphoneOff",
             Self::Video => "Video",
             Self::VideoOff => "VideoOff",
+            Self::Camera => "Camera",
+            Self::SwitchCamera => "SwitchCamera",
             Self::ScreenShare => "ScreenShare",
             Self::Phone => "Phone",
             Self::PhoneOff => "PhoneOff",
@@ -350,6 +356,8 @@ impl LoungeIcon {
             Self::HeadphoneOff => "lucide/headphone-off.svg",
             Self::Video => "lucide/video.svg",
             Self::VideoOff => "lucide/video-off.svg",
+            Self::Camera => "lucide/camera.svg",
+            Self::SwitchCamera => "lucide/switch-camera.svg",
             Self::ScreenShare => "lucide/screen-share.svg",
             Self::Phone => "lucide/phone.svg",
             Self::PhoneOff => "lucide/phone-off.svg",
@@ -461,6 +469,8 @@ impl LoungeIcon {
             Self::HeadphoneOff => include_bytes!("../assets/lucide/headphone-off.svg"),
             Self::Video => include_bytes!("../assets/lucide/video.svg"),
             Self::VideoOff => include_bytes!("../assets/lucide/video-off.svg"),
+            Self::Camera => include_bytes!("../assets/lucide/camera.svg"),
+            Self::SwitchCamera => include_bytes!("../assets/lucide/switch-camera.svg"),
             Self::ScreenShare => include_bytes!("../assets/lucide/screen-share.svg"),
             Self::Phone => include_bytes!("../assets/lucide/phone.svg"),
             Self::PhoneOff => include_bytes!("../assets/lucide/phone-off.svg"),

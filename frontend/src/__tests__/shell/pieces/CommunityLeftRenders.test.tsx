@@ -47,7 +47,7 @@ const voice = vi.hoisted(() => ({ state: {} as Record<string, unknown>, actions:
 vi.mock('../../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({ state: voice.state, actions: voice.actions }),
 }));
-vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => null }));
+vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => null, useActiveChannelCall: () => null }));
 vi.mock('../../../data/voiceNotice', () => ({ useVoiceNotice: () => null }));
 vi.mock('../../../features/roles/useUserPermissions', () => ({ useCanPerformAction: () => false }));
 vi.mock('../../../data/communitySettings', async (importOriginal) => {

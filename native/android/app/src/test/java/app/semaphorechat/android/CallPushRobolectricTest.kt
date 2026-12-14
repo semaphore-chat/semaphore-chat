@@ -155,5 +155,8 @@ class CallPushRobolectricTest {
         assertEquals(IncomingCallNotification.ACTION_ANSWER, intent.action)
         assertEquals(ring, RingExtras.of(intent.extras))
         assertEquals(ring.copy(declineToken = null), RingExtras.of(RingExtras.put(Intent(), ring.copy(declineToken = null)).extras))
+        // The full-screen ring draws the caller's picture from the intent.
+        val pictured = ring.copy(isGroup = false, callerAvatarFileId = "f-priya")
+        assertEquals(pictured, RingExtras.of(RingExtras.put(Intent(), pictured).extras))
     }
 }

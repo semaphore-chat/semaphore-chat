@@ -11,6 +11,7 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.ConfirmDialog
+import app.semaphorechat.android.kit.ConfirmPhrase
 import app.semaphorechat.android.kit.ConfirmTone
 import app.semaphorechat.android.kit.Dialog
 import app.semaphorechat.android.kit.ListRow
@@ -39,6 +40,7 @@ private fun Confirm(
     error: String? = null,
     tone: ConfirmTone = ConfirmTone.Destructive,
     confirmLabel: String = "Leave group",
+    phrase: ConfirmPhrase? = null,
 ) {
     Under()
     ConfirmDialog(
@@ -51,12 +53,32 @@ private fun Confirm(
         busy = busy,
         error = error,
         tone = tone,
+        phrase = phrase,
     )
 }
+
+/** Delete a community: its name typed before the button works. */
+@Composable
+private fun Typed(typed: String, busy: Boolean = false, error: String? = null, name: String = "Lumen Studio") = Confirm(
+    title = "Delete $name?",
+    description = "This deletes it for everyone: its channels, messages, roles and files. It can't be undone.",
+    confirmLabel = "Delete community",
+    busy = busy,
+    error = error,
+    phrase = ConfirmPhrase(name, typed, {}, label = "Community name"),
+)
 
 val DIALOG_KIT_STORIES: List<Story> = listOf(
     Story("kit-dialog-confirm") { Confirm() },
     Story("kit-dialog-confirm-busy") { Confirm(busy = true) },
+    Story("kit-dialog-confirm-typed") { Typed("") },
+    Story("kit-dialog-confirm-typed-wrong") { Typed("lumen") },
+    Story("kit-dialog-confirm-typed-matched") { Typed("Lumen Studio") },
+    Story("kit-dialog-confirm-typed-busy") { Typed("Lumen Studio", busy = true) },
+    Story("kit-dialog-confirm-typed-failed") { Typed("Lumen Studio", error = "Couldn't delete the community. Try again.") },
+    Story("kit-dialog-confirm-typed-long") {
+        Typed("", name = "The Very Long Named Community Of People Who Like Naming Things At Great Length")
+    },
     Story("kit-dialog-confirm-failed") { Confirm(error = "Couldn't leave the group. Try again.") },
     Story("kit-dialog-confirm-neutral") {
         Confirm(title = "Mark everything read?", description = "Every mention in your inbox is marked read.", tone = ConfirmTone.Neutral, confirmLabel = "Mark all read")

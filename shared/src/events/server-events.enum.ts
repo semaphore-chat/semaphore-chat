@@ -78,6 +78,8 @@ export enum ServerEvents {
 
   // Community Membership
   MEMBER_ADDED_TO_COMMUNITY = 'memberAddedToCommunity',
+  /** The user left a community by their own choice (sent to the leaver's own sessions only). */
+  MEMBER_LEFT_COMMUNITY = 'memberLeftCommunity',
 
   // Friends
   /** Someone sent this user a friend request. */
@@ -90,6 +92,8 @@ export enum ServerEvents {
   FRIEND_REQUEST_CANCELLED = 'friendRequestCancelled',
   /** The other person ended the friendship. */
   FRIEND_REMOVED = 'friendRemoved',
+  /** This user blocked or unblocked someone (sent to the blocker's own sessions only): refetch the block list. */
+  USER_BLOCKS_CHANGED = 'userBlocksChanged',
 
   // Channel Lifecycle
   CHANNEL_CREATED = 'channelCreated',

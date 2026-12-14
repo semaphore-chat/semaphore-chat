@@ -22,6 +22,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -75,16 +77,79 @@ internal object DeviceUi {
     private val animations = WeakHashMap<View, IntArray>()
 
     fun waitUntilAtLeastOneExists(compose: ComposeTestRule, matcher: SemanticsMatcher, timeoutMs: Long) =
-        dumping(compose) { compose.waitUntilAtLeastOneExists(matcher, timeoutMs) }
+        waitUntil(compose, timeoutMs, "at least one node matching ${matcher.description}") {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    /**
+     * Taps a row of a scrolling list (Community settings' sections, say): scrolled into view
+     * first, since a row below the fold exists in the tree but a tap at its centre misses it.
+     * The list grows as features land, so no row is assumed to be on screen.
+     */
+    fun tapListRow(compose: ComposeTestRule, matcher: SemanticsMatcher, timeoutMs: Long) {
+        waitUntilAtLeastOneExists(compose, matcher, timeoutMs)
+        compose.onNode(matcher).performScrollTo()
+        compose.onNode(matcher).whenStill(compose).performClick()
+    }
 
     fun waitUntilExactlyOneExists(compose: ComposeTestRule, matcher: SemanticsMatcher, timeoutMs: Long) =
-        dumping(compose) { compose.waitUntilExactlyOneExists(matcher, timeoutMs) }
+        waitUntil(compose, timeoutMs, "exactly one node matching ${matcher.description}") {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1
+        }
 
     fun waitUntilDoesNotExist(compose: ComposeTestRule, matcher: SemanticsMatcher, timeoutMs: Long) =
-        dumping(compose) { compose.waitUntilDoesNotExist(matcher, timeoutMs) }
+        waitUntil(compose, timeoutMs, "no node matching ${matcher.description}") {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()
+        }
 
     fun waitUntil(compose: ComposeTestRule, timeoutMs: Long, condition: () -> Boolean) =
-        dumping(compose) { compose.waitUntil(timeoutMs, condition) }
+        waitUntil(compose, timeoutMs, "the condition", condition)
+
+    /** Whether any node matches now; false while no compose hierarchy is attached. */
+    fun exists(compose: ComposeTestRule, matcher: SemanticsMatcher): Boolean =
+        try {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        } catch (e: IllegalStateException) {
+            if (!isNoHierarchy(e)) throw e
+            false
+        }
+
+    /**
+     * Compose's node queries throw this while no activity has a compose hierarchy attached: the
+     * moment between one activity going and the next one's content arriving (the share test
+     * starts ShareActivity in a new task), or the last test's activity still detaching (#1265).
+     * That is "not yet", not a failure. Only this message: any other exception is a real one.
+     */
+    private fun isNoHierarchy(e: IllegalStateException) = e.message?.contains("No compose hierarchies found") == true
+
+    /**
+     * Polls [condition] until [timeoutMs]. A poll that finds no compose hierarchy counts as not
+     * yet; when the wait runs out with that as the last answer, it fails with that exception as
+     * the cause and says what was waited for.
+     */
+    private fun waitUntil(compose: ComposeTestRule, timeoutMs: Long, what: String, condition: () -> Boolean) {
+        var noHierarchy: IllegalStateException? = null
+        try {
+            compose.waitUntil(timeoutMs) {
+                try {
+                    condition().also { noHierarchy = null }
+                } catch (e: IllegalStateException) {
+                    if (!isNoHierarchy(e)) throw e
+                    noHierarchy = e
+                    false
+                }
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            val stuck = noHierarchy
+            if (stuck != null) {
+                throw timedOut(compose, "Waited ${timeoutMs / 1000}s for $what, and no compose hierarchy was attached (${stuck.message})", stuck)
+            }
+            throw timedOut(compose, timeout.message ?: "timed out waiting for $what", timeout)
+        } finally {
+            // Before the next thing is typed: an inset animation is counted from its start.
+            watchInsetAnimations(compose)
+        }
+    }
 
     /**
      * What a wait that gave up throws: [message], then what was on screen. A bare timeout names
@@ -98,17 +163,6 @@ internal object DeviceUi {
     fun screen(compose: ComposeTestRule): String =
         runCatching { compose.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE) }
             .getOrElse { "(no semantics tree: ${it.message})" }
-
-    private fun dumping(compose: ComposeTestRule, wait: () -> Unit) {
-        try {
-            wait()
-        } catch (timeout: ComposeTimeoutException) {
-            throw timedOut(compose, timeout.message ?: "timed out", timeout)
-        } finally {
-            // Before the next thing is typed: an inset animation is counted from its start.
-            watchInsetAnimations(compose)
-        }
-    }
 
     private data class Sample(
         val bounds: Rect,

@@ -9,6 +9,7 @@ package app.semaphorechat.android.screens
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /** Where the app is. The session decides the first entry; the rest are pushed by taps. */
 sealed interface Route {
@@ -16,6 +17,12 @@ sealed interface Route {
     data object Start : Route
     data object Connect : Route
     data object SignIn : Route
+    /** Create an account, over sign-in. */
+    data object Register : Route
+    /** Forgot password: send a reset link, or paste one. Over sign-in. */
+    data object ForgotPassword : Route
+    /** A new password for a pasted reset token, over forgot password. */
+    data object ResetPassword : Route
     /** A community's home, or, with no id, the no-communities state. */
     data class Community(val id: String?) : Route
     data class Channel(val communityId: String, val channelId: String) : Route
@@ -23,6 +30,8 @@ sealed interface Route {
     data class Voice(val communityId: String, val channelId: String) : Route
     /** The inbox: direct messages and mentions (the web's `/direct-messages`), a place like a community. */
     data object Inbox : Route
+    /** Friends: the list, requests and blocked people, over the inbox (Back returns there). */
+    data object Friends : Route
     /** A direct message or group conversation, over the inbox (Back returns there). */
     data class Dm(val id: String) : Route
     /**
@@ -35,10 +44,48 @@ sealed interface Route {
         val channelId: String? = null,
         val dmId: String? = null,
     ) : Route
+    /**
+     * Message search, over the channel [channelId] of the community [communityId] (which "All
+     * channels" searches) or over the DM [dmId]. Back returns to the conversation.
+     */
+    data class Search(
+        val communityId: String? = null,
+        val channelId: String? = null,
+        val dmId: String? = null,
+    ) : Route
     /** A DM's call, while you are in it (or joining it): full screen on a phone, as the web opens it. Back returns to the DM. */
     data class DmCall(val dmGroupId: String) : Route
     /** Settings: the list ([section] null), or a section pushed over it. Over wherever it was opened from. */
     data class Settings(val section: SettingsSection? = null) : Route
+    /** Settings > About > Third-party licences: the short list, then the bundled licences' full texts. */
+    data object Licences : Route
+    /**
+     * A community's settings: the list ([section] null), or a section pushed over it. Over the
+     * community's home.
+     */
+    data class CommunitySettings(val communityId: String, val section: CommunitySection? = null) : Route
+    /** A channel's page: Edit channel, its Members (private), its Webhooks (text) or its Permissions. */
+    data class ChannelSettings(val communityId: String, val channelId: String, val page: ChannelPage = ChannelPage.Edit) : Route
+    /** A mention group's editor over Settings > Mention groups: [groupId] null makes a new group. */
+    data class MentionGroupSettings(val communityId: String, val groupId: String?) : Route
+    /** The role editor over Settings > Roles: [roleId] null makes a new role. */
+    data class RoleSettings(val communityId: String, val roleId: String?) : Route
+    /** A role's Members over Settings > Roles or its editor (#1188): who holds it, add and remove. */
+    data class RoleMembers(val communityId: String, val roleId: String) : Route
+    /** A member's Manage roles (#1188), over their profile, the members sheet or Settings > Members. */
+    data class MemberRoles(val communityId: String, val userId: String) : Route
+    /**
+     * The instance admin (#1191): the section list ([section] null), a section's page, a user's
+     * page ([userId] with the Users section), a community's page ([communityId]), or a role's
+     * editor ([roleId], or a new role with [newRole]). Over Settings, so Back returns there.
+     */
+    data class InstanceAdmin(
+        val section: InstanceAdminSection? = null,
+        val userId: String? = null,
+        val communityId: String? = null,
+        val roleId: String? = null,
+        val newRole: Boolean = false,
+    ) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -65,35 +112,84 @@ class Navigator(
 
     val stack: StateFlow<List<Route>> = routes
 
+    private val changes = MutableStateFlow(0L)
+
+    /**
+     * One more after each change of the stack. For collectors that act on [stack]'s value as it is
+     * when they run: [stack] itself skips a value equal to the last one a collector got, so
+     * settings opened and closed again before it ran once (the stack back to the same list) would
+     * never reach it, and what it drops for a closed page would stay.
+     */
+    val revisions: StateFlow<Long> = changes
+
     val top: Route get() = routes.value.last()
 
     /** Back has somewhere to go inside the app. */
     val canPop: Boolean get() = routes.value.size > 1
 
-    /** The one place the stack changes: reports a thread left by any route. */
-    private fun setRoutes(next: List<Route>) {
-        val previous = routes.value.lastOrNull()
-        routes.value = next
-        val top = next.lastOrNull()
-        if (previous is Route.Thread && top != previous) onLeftThread?.invoke(previous)
+    /**
+     * The one place the stack changes, atomically: [next] gets the stack as it is when the change
+     * lands (it runs again if another thread changed it in between), so two changes at once never
+     * lose one. AppModel's collectors run on several threads at once: a kick's notice closing the
+     * community's settings and the list moving on from the community land together. Reports a
+     * thread left by any route, after the change.
+     */
+    private inline fun change(next: (List<Route>) -> List<Route>) {
+        while (true) {
+            val before = routes.value
+            val after = next(before)
+            if (routes.compareAndSet(before, after)) {
+                // After the stack, so a collector woken by this reads the stack with the change.
+                if (after != before) changes.update { it + 1 }
+                val previous = before.lastOrNull()
+                if (previous is Route.Thread && after.lastOrNull() != previous) onLeftThread?.invoke(previous)
+                return
+            }
+        }
     }
 
-    fun push(route: Route) {
-        val stack = routes.value
-        setRoutes(if (stack.last() == route) stack else stack + route)
-    }
+    fun push(route: Route) = change { stack -> if (stack.last() == route) stack else stack + route }
 
     /** One step back: `false`, and nothing changes, at the root. */
-    fun pop(): Boolean {
-        val stack = routes.value
-        if (stack.size <= 1) return false
-        setRoutes(stack.dropLast(1))
-        return true
+    fun pop(): Boolean = popIf { true }
+
+    /** One step back if the top is [what]'s: `false`, and nothing changes, at the root or otherwise. */
+    fun popIf(what: (Route) -> Boolean): Boolean {
+        var popped = false
+        change { stack ->
+            popped = stack.size > 1 && what(stack.last())
+            if (popped) stack.dropLast(1) else stack
+        }
+        return popped
+    }
+
+    /**
+     * A channel went away: its search and then its chat, when they are what's on top, leave the
+     * stack (Back's place is what was under them).
+     */
+    fun closeChannel(channelId: String) = change { stack ->
+        var next = stack
+        val search = next.last()
+        if (next.size > 1 && search is Route.Search && search.channelId == channelId) next = next.dropLast(1)
+        val chat = next.last()
+        if (next.size > 1 && chat is Route.Channel && chat.channelId == channelId) next = next.dropLast(1)
+        next
     }
 
     /** Replaces the stack: the session changed, or another community was picked. */
-    fun reset(route: Route) {
-        setRoutes(listOf(route))
+    fun reset(route: Route) = change { listOf(route) }
+
+    /**
+     * Replaces the stack with [route] if [now] holds for its top, in one step: nothing can push or
+     * close between the check and the reset. `true` if it did.
+     */
+    fun resetIf(route: Route, now: (top: Route) -> Boolean): Boolean {
+        var did = false
+        change { stack ->
+            did = now(stack.last())
+            if (did) listOf(route) else stack
+        }
+        return did
     }
 
     /**
@@ -110,20 +206,23 @@ class Navigator(
         reset(Route.Inbox)
     }
 
-    /** A conversation from the inbox (or a notification): over the inbox, so Back goes there. */
-    fun openDm(id: String) {
-        val stack = routes.value
-        val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox } else listOf(Route.Inbox)
-        setRoutes(if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id))
+    /** Friends, from the inbox's entry: over the inbox, so Back goes there. Opened again it changes nothing. */
+    fun openFriends() = change { stack -> if (stack.last() == Route.Friends) stack else listOf(Route.Inbox, Route.Friends) }
+
+    /**
+     * A conversation from the inbox, Friends (or a notification): over the inbox, and over Friends
+     * when it was opened from there, so Back goes there.
+     */
+    fun openDm(id: String) = change { stack ->
+        val base = if (stack.first() == Route.Inbox) stack.takeWhile { it == Route.Inbox || it == Route.Friends } else listOf(Route.Inbox)
+        if (stack.last() == Route.Dm(id)) stack else base + Route.Dm(id)
     }
 
     /**
      * A conversation was left or is gone: it leaves the stack, wherever it is in it, and Back's
      * place is what was under it (the inbox). A conversation not in the stack changes nothing.
      */
-    fun closeDm(id: String) {
-        setRoutes(routes.value.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) })
-    }
+    fun closeDm(id: String) = change { stack -> stack.filter { it != Route.Dm(id) }.ifEmpty { listOf(Route.Inbox) } }
 
     /**
      * Settings from the "All communities" sheet: the list, over wherever it was opened from (Back
@@ -134,17 +233,150 @@ class Navigator(
     /** A section over the settings list: Back returns to the list. */
     fun openSettingsSection(section: SettingsSection) = push(Route.Settings(section))
 
+    /** The instance admin's list, over Settings. */
+    fun openInstanceAdmin() = push(Route.InstanceAdmin())
+
+    /** A section of the instance admin, over its list. */
+    fun openInstanceAdminSection(section: InstanceAdminSection) = push(Route.InstanceAdmin(section))
+
+    /** One instance user's page, over the users list. */
+    fun openInstanceAdminUser(userId: String) = push(Route.InstanceAdmin(InstanceAdminSection.Users, userId))
+
+    /** One community's page, over the communities list. */
+    fun openInstanceAdminCommunity(communityId: String) =
+        push(Route.InstanceAdmin(InstanceAdminSection.Communities, communityId = communityId))
+
+    /** The community is gone: its page leaves the stack, wherever it is. */
+    fun closeInstanceAdminCommunity(communityId: String) = change { stack ->
+        val page = Route.InstanceAdmin(InstanceAdminSection.Communities, communityId = communityId)
+        if (page !in stack) stack else stack.filterNot { it == page }
+    }
+
+    /** An instance role's editor over the roles list ([roleId] null: a new role). */
+    fun openInstanceAdminRole(roleId: String?) =
+        push(Route.InstanceAdmin(InstanceAdminSection.Roles, roleId = roleId, newRole = roleId == null))
+
+    /** The role's editor leaves the stack, wherever it is: it was saved, deleted, or Back was pressed. */
+    fun closeInstanceAdminRole() = change { stack ->
+        stack.filterNot { it is Route.InstanceAdmin && it.section == InstanceAdminSection.Roles && (it.roleId != null || it.newRole) }
+    }
+
+    /**
+     * The instance admin left the user's reach (the owner role went, a role was taken): its pages
+     * leave the stack; with [section], only that section's pages. Back's place is Settings.
+     */
+    fun closeInstanceAdmin(section: InstanceAdminSection? = null) = change { stack ->
+        stack.filterNot { route ->
+            route is Route.InstanceAdmin && (section == null || route.section == section)
+        }
+    }
+
+    /** A community's settings list, over wherever it was opened from (the community's menu). */
+    fun openCommunitySettings(communityId: String) = push(Route.CommunitySettings(communityId))
+
+    /** A section over the community's settings list: Back returns to the list. */
+    fun openCommunitySection(communityId: String, section: CommunitySection) =
+        push(Route.CommunitySettings(communityId, section))
+
+    /**
+     * The user can't manage [communityId] any more, or it is gone: its settings leave the stack;
+     * with [section], only that section's page (it was closed to them), and the channel pages it
+     * opens: Channels takes Edit channel and Webhooks, Private channels takes Members.
+     */
+    fun closeCommunitySettings(communityId: String, section: CommunitySection? = null) = change { stack ->
+        stack.filterNot {
+            it is Route.CommunitySettings && it.communityId == communityId && (section == null || it.section == section) ||
+                it is Route.ChannelSettings && it.communityId == communityId && (section == null || it.page.section == section) ||
+                it is Route.MentionGroupSettings && it.communityId == communityId && (section == null || section == CommunitySection.MentionGroups) ||
+                it is Route.RoleSettings && it.communityId == communityId && (section == null || section == CommunitySection.Roles) ||
+                it is Route.RoleMembers && it.communityId == communityId && (section == null || section == CommunitySection.Roles) ||
+                it is Route.MemberRoles && it.communityId == communityId && section == null
+        }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** A role's Members over where it was opened from (its row sheet or its editor): Back returns there. */
+    fun openRoleMembers(communityId: String, roleId: String) = push(Route.RoleMembers(communityId, roleId))
+
+    /** The role is gone: its Members page leaves the stack, wherever it is (with nothing under it, the community's home). */
+    fun closeRoleMembers(communityId: String, roleId: String) = change { stack ->
+        val page = Route.RoleMembers(communityId, roleId)
+        if (page !in stack) stack else stack.filterNot { it == page }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** A member's Manage roles over where it was opened from: Back returns there. */
+    fun openMemberRoles(communityId: String, userId: String) = push(Route.MemberRoles(communityId, userId))
+
+    /**
+     * The user can't change roles here any more, or the member left ([userId] null: every
+     * member's): those Manage roles pages leave the stack (with nothing under them, the community's home).
+     */
+    fun closeMemberRoles(communityId: String, userId: String? = null) = change { stack ->
+        val closing = { route: Route -> route is Route.MemberRoles && route.communityId == communityId && (userId == null || route.userId == userId) }
+        if (stack.none(closing)) stack else stack.filterNot(closing).ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** The role editor over Settings > Roles ([roleId] null: Create role). Back returns to the list. */
+    fun openRoleSettings(communityId: String, roleId: String?) = push(Route.RoleSettings(communityId, roleId))
+
+    /**
+     * The role's editor leaves the stack, wherever it is (with nothing under it, the community's
+     * home): the role is gone, or (with [roleId] null) Create role made it.
+     */
+    fun closeRoleSettings(communityId: String, roleId: String?) = change { stack ->
+        val page = Route.RoleSettings(communityId, roleId)
+        if (page !in stack) stack else stack.filterNot { it == page }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
+    /** A channel's page over where it was opened from: Back returns there. */
+    fun openChannelSettings(communityId: String, channelId: String, page: ChannelPage = ChannelPage.Edit) =
+        push(Route.ChannelSettings(communityId, channelId, page))
+
+    /**
+     * The channel is gone, or the user can no longer open its [page] (null: any of them): those
+     * pages leave the stack, wherever they are (with nothing under them, the community's home).
+     */
+    fun closeChannelSettings(channelId: String, page: ChannelPage? = null) = change { stack ->
+        val closing = { route: Route -> route is Route.ChannelSettings && route.channelId == channelId && (page == null || route.page == page) }
+        val first = stack.firstOrNull(closing) as Route.ChannelSettings?
+        if (first == null) stack else stack.filterNot(closing).ifEmpty { listOf(Route.Community(first.communityId)) }
+    }
+
+    /** A mention group's editor over Settings > Mention groups ([groupId] null: a new group). Back returns to the list. */
+    fun openMentionGroupSettings(communityId: String, groupId: String?) = push(Route.MentionGroupSettings(communityId, groupId))
+
+    /**
+     * The group's editor leaves the stack, wherever it is (with nothing under it, the community's
+     * home): it was saved or deleted, the group is gone, or the user may no longer change it.
+     */
+    fun closeMentionGroupSettings(communityId: String, groupId: String?) = change { stack ->
+        val page = Route.MentionGroupSettings(communityId, groupId)
+        if (page !in stack) stack else stack.filterNot { it == page }.ifEmpty { listOf(Route.Community(communityId)) }
+    }
+
     /** The inbox, or a conversation over it, is on top: the dock's Inbox is the current place. */
     val inInbox: Boolean get() = routes.value.first() == Route.Inbox
 
     /** The community shown, if a community or one of its channels is on top. */
-    val community: String?
-        get() = when (val route = top) {
+    val community: String? get() = communityOf(top)
+
+    companion object {
+        /** The community [route] is a screen of, if any (see [community]). */
+        fun communityOf(route: Route): String? = when (route) {
             is Route.Community -> route.id
             is Route.Channel -> route.communityId
             is Route.Voice -> route.communityId
             // A thread in a channel is that community's screen; one in a DM is no community's.
             is Route.Thread -> route.communityId
+            // A channel's search is its community's; a DM's is none.
+            is Route.Search -> route.communityId
+            // Its settings too: a community that goes away takes them with it (AppModel.onCommunities).
+            is Route.CommunitySettings -> route.communityId
+            is Route.ChannelSettings -> route.communityId
+            is Route.MentionGroupSettings -> route.communityId
+            is Route.RoleSettings -> route.communityId
+            is Route.RoleMembers -> route.communityId
+            is Route.MemberRoles -> route.communityId
             else -> null
         }
+    }
 }

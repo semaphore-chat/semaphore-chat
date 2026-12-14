@@ -125,7 +125,9 @@ fn member_row(
         None => state.to_owned(),
     });
     if let Some(role) = &member.role {
-        row = row.trailing(Pill::new(role.clone()).size(PillSize::Sm));
+        row = row
+            .cap_trailing(true)
+            .trailing(Pill::new(role.clone()).size(PillSize::Sm));
     }
     if let Some(open) = on_profile {
         let id = member.id.clone();

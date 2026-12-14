@@ -885,3 +885,47 @@ fn a_failed_upload_says_why_in_place_of_the_size_and_offers_retry(cx: &mut TestA
     click(&rig, cx, id_of("t", "remove"));
     assert_eq!(logged(&log), ["retry", "remove"]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The counter near the message limit
+
+#[test]
+fn the_counter_says_what_is_left_or_over() {
+    assert_eq!(ComposerCounter::new(12).spoken(), "12 characters left");
+    assert_eq!(ComposerCounter::new(1).spoken(), "1 character left");
+    assert_eq!(ComposerCounter::new(0).spoken(), "0 characters left");
+    assert_eq!(
+        ComposerCounter::new(-1).spoken(),
+        "1 character over the limit"
+    );
+    assert_eq!(
+        ComposerCounter::new(-27).spoken(),
+        "27 characters over the limit"
+    );
+    assert!(!ComposerCounter::new(0).over());
+    assert!(ComposerCounter::new(-1).over());
+}
+
+#[gpui_kit::test]
+fn the_counter_shows_only_when_given_and_is_announced(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |state, log, _, _| composer(state, log, |c| c));
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find_by_label("12 characters left").is_none());
+    });
+
+    let (rig, log) = host(cx, |state, log, _, _| {
+        composer(state, log, |c| {
+            c.counter(Some(ComposerCounter::new(-3))).can_send(false)
+        })
+    });
+    rig.with(cx, |_, window, _| {
+        assert_eq!(
+            window.find_by_label("3 characters over the limit").role(),
+            Some(Role::Status)
+        );
+    });
+    focus_field(&rig, cx);
+    typed(&rig, cx, "too long");
+    press(&rig, cx, "enter");
+    assert!(logged(&log).is_empty(), "over the limit nothing is sent");
+}

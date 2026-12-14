@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -250,7 +251,14 @@ private val SLIDER_THUMB = Tokens.Icon.Md
  * A number in a range chosen by dragging (the web kit's `Slider`), for a volume where the feel
  * matters more than the exact number. The label shows above with the [formatValue] text at the
  * end (it is also what a screen reader reads); a tap or drag anywhere on the 48 dp track sets the
- * value, snapped to [step]. Accessibility's set-progress works too.
+ * value, snapped to [step]. Accessibility's set-progress works too. [onValueChangeFinished] runs
+ * once the finger lifts (and after each accessibility set-progress): the place to save a value
+ * that [onValueChange] only previews while dragging.
+ *
+ * [compact] draws only the track, at the height of its thumb unless its caller gives it a taller
+ * line: a slider that sits inside one line of a row without making it taller (a player's seek
+ * bar). Its label stays for accessibility. [interactive] false only draws it and offers the
+ * accessibility set-progress: a caller that owns its row's gesture handles the pointer itself.
  */
 @Composable
 fun Slider(
@@ -263,11 +271,15 @@ fun Slider(
     step: Float = 1f,
     formatValue: ((Float) -> String)? = null,
     labelHidden: Boolean = false,
+    compact: Boolean = false,
     enabled: Boolean = true,
+    interactive: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val shown = formatValue?.invoke(value) ?: value.toString()
     val current by rememberUpdatedState(onValueChange)
+    val finished by rememberUpdatedState(onValueChangeFinished)
     var width by remember { mutableIntStateOf(0) }
     val thumbPx = with(LocalDensity.current) { SLIDER_THUMB.toPx() }
     val fraction = if (max > min) ((value - min) / (max - min)).coerceIn(0f, 1f) else 0f
@@ -275,7 +287,7 @@ fun Slider(
         modifier.fillMaxWidth().alpha(if (enabled) 1f else Tokens.State.Disabled),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
-        if (!labelHidden) {
+        if (!labelHidden && !compact) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md), verticalAlignment = Alignment.Top) {
                 BasicText(
                     text = label,
@@ -292,7 +304,15 @@ fun Slider(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = Kit.density.hitArea)
+                .then(
+                    if (compact) {
+                        // A caller may give the slider a line's height: the thumb-sized minimum
+                        // grows to it, so the bar's pointer handling covers the whole line.
+                        Modifier.fillMaxHeight().heightIn(min = SLIDER_THUMB)
+                    } else {
+                        Modifier.heightIn(min = Kit.density.hitArea)
+                    },
+                )
                 .onSizeChanged { width = it.width }
                 .semantics(mergeDescendants = true) {
                     contentDescription = label
@@ -302,25 +322,35 @@ fun Slider(
                     setProgress { target ->
                         if (!enabled) return@setProgress false
                         current(sliderSnap(target, min, max, step))
+                        finished?.invoke()
                         true
                     }
                 }
-                .pointerInput(enabled, min, max, step, width) {
-                    if (!enabled) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        fun at(x: Float): Float {
-                            val travel = (width - thumbPx).coerceAtLeast(1f)
-                            val along = ((x - thumbPx / 2f) / travel).coerceIn(0f, 1f)
-                            return sliderSnap(min + along * (max - min), min, max, step)
+                .then(
+                    if (interactive) {
+                        Modifier.pointerInput(enabled, min, max, step, width) {
+                            if (!enabled) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                // The slider owns this gesture: an enclosing clickable must not fire.
+                                down.consume()
+                                fun at(x: Float): Float {
+                                    val travel = (width - thumbPx).coerceAtLeast(1f)
+                                    val along = ((x - thumbPx / 2f) / travel).coerceIn(0f, 1f)
+                                    return sliderSnap(min + along * (max - min), min, max, step)
+                                }
+                                current(at(down.position.x))
+                                drag(down.id) { change ->
+                                    current(at(change.position.x))
+                                    change.consume()
+                                }
+                                finished?.invoke()
+                            }
                         }
-                        current(at(down.position.x))
-                        drag(down.id) { change ->
-                            current(at(change.position.x))
-                            change.consume()
-                        }
-                    }
-                },
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.CenterStart,
         ) {
             val density = LocalDensity.current

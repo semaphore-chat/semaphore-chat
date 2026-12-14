@@ -4,8 +4,9 @@
 
 use super::{
     Align, Avatar, Badge, BadgeTone, Button, Dialog, DialogSize, Icon, IconButton, ListRow, Menu,
-    MenuEntry, MenuItem, MenuTone, Placement, Popover, PopoverPadding, PopoverPanel, RowSize,
-    SelectField, Surface, Table, TableColumn, TableRow, TextField, Tip, select_state, text_state,
+    MenuEntry, MenuItem, MenuTone, Pill, PillSize, Placement, Popover, PopoverPadding,
+    PopoverPanel, RowSize, SelectField, Surface, Table, TableColumn, TableRow, TextField, Tip,
+    select_state, text_state,
 };
 use crate::kit::overlays::type_text;
 use crate::stories::Story;
@@ -295,6 +296,34 @@ fn list_row_long_names(cx: &App) -> AnyElement {
                 .secondary(format!("{LONG} (secondary)"))
                 .leading(avatar("Long Name", 0xff8fb8))
                 .on_click(noop),
+        )
+        .into_any_element()
+}
+
+const LONG_ROLE: &str = "Community moderators and event organisers";
+const LONG_PERSON: &str = "Bartholomew Montgomery-Featherstonehaugh";
+
+fn list_row_capped_trailing(cx: &App) -> AnyElement {
+    let person = |id: &'static str, role: &'static str, capped: bool| {
+        ListRow::new(id, LONG_PERSON)
+            .size(RowSize::Lg)
+            .secondary("Playing Hades")
+            .leading(avatar(LONG_PERSON, 0xff8fb8))
+            .cap_trailing(capped)
+            .on_click(noop)
+            .trailing(Pill::new(role).size(PillSize::Sm))
+    };
+    island(LAYOUT_LEFT_COLUMN, cx)
+        .child(person("capped-long", LONG_ROLE, true))
+        .child(person("uncapped-long", LONG_ROLE, false))
+        .child(person("capped-plain", "Admin", true))
+        .child(
+            ListRow::new("capped-short", "aiko")
+                .size(RowSize::Lg)
+                .leading(avatar("aiko", 0xff8fb8))
+                .cap_trailing(true)
+                .on_click(noop)
+                .trailing(Pill::new("Community moderators").size(PillSize::Sm)),
         )
         .into_any_element()
 }
@@ -825,6 +854,11 @@ pub fn stories() -> Vec<Story> {
         static_story!("kit-list-row-channels", Mode::Dark, list_row_channels),
         static_story!("kit-list-row-people", Mode::Dark, list_row_people),
         static_story!("kit-list-row-long-names", Mode::Dark, list_row_long_names),
+        static_story!(
+            "kit-list-row-capped-trailing",
+            Mode::Dark,
+            list_row_capped_trailing
+        ),
         static_story!(
             "kit-list-row-selected-with-trailing",
             Mode::Dark,

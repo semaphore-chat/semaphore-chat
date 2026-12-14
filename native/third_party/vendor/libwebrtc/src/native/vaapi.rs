@@ -11,7 +11,7 @@
 
 use webrtc_sys::vaapi::ffi as sys_va;
 
-pub use sys_va::{VaapiGuess as Guess, VaapiProbe as Probe};
+pub use sys_va::{VaapiCandidate, VaapiGuess as Guess, VaapiProbe as Probe};
 
 /// Whether this build has the VA-API encoder at all.
 pub fn compiled_in() -> bool {
@@ -42,4 +42,17 @@ pub fn likely() -> Guess {
 /// `LIBVA_DRIVER_NAME` (`""` when unset), not cached. For tests.
 pub fn likely_in(sys_class_drm: &str, driver_dirs: &[String], driver_name: &str) -> Guess {
     sys_va::vaapi_likely_in(sys_class_drm, driver_dirs, driver_name)
+}
+
+/// Every render node a VA driver could serve here, from files alone: its
+/// `/dev/dri` path and the kernel driver behind it. Nothing is opened or
+/// loaded.
+pub fn candidates() -> Vec<VaapiCandidate> {
+    sys_va::vaapi_candidates().into_iter().collect()
+}
+
+/// The render node [`probe`] tries first; `""` keeps the `/dev/dri` order. A
+/// node that fails falls through to the others.
+pub fn set_preferred_device(device: &str) {
+    sys_va::vaapi_set_preferred_device(device.to_owned());
 }

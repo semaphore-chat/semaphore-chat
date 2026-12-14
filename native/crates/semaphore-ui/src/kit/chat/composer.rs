@@ -126,6 +126,14 @@ impl ComposerBanner {
 pub struct ComposerNotice {
     text: SharedString,
     icon: LoungeIcon,
+    action: Option<NoticeAction>,
+}
+
+/// A button at the end of a notice that lifts what it describes ("Unblock").
+struct NoticeAction {
+    label: SharedString,
+    on_press: Action,
+    busy: bool,
 }
 
 impl ComposerNotice {
@@ -134,12 +142,69 @@ impl ComposerNotice {
         Self {
             text: text.into(),
             icon: LoungeIcon::Info,
+            action: None,
         }
     }
 
     pub fn icon(mut self, icon: LoungeIcon) -> Self {
         self.icon = icon;
         self
+    }
+
+    /// A button at the end of the notice that lifts it ("Unblock"). It is in the tab order, and
+    /// its label is its accessible name.
+    pub fn action(
+        mut self,
+        label: impl Into<SharedString>,
+        on_press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some(NoticeAction {
+            label: label.into(),
+            on_press: Rc::new(on_press),
+            busy: false,
+        });
+        self
+    }
+
+    /// The action is on its way: its button shows a spinner and ignores presses, still focusable.
+    pub fn busy(mut self, busy: bool) -> Self {
+        if let Some(action) = &mut self.action {
+            action.busy = busy;
+        }
+        self
+    }
+}
+
+/// How many characters are left before the message limit, shown in the field by the emoji and
+/// Send (the web's composer counter, Discord's): only near the limit. `remaining` below zero is
+/// over it, drawn in danger with Send off; the screen passes `can_send(false)` then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComposerCounter {
+    pub remaining: i64,
+}
+
+impl ComposerCounter {
+    pub fn new(remaining: i64) -> Self {
+        Self { remaining }
+    }
+
+    pub fn over(&self) -> bool {
+        self.remaining < 0
+    }
+
+    /// What a screen reader says: "12 characters left", "3 characters over the limit".
+    pub fn spoken(&self) -> String {
+        let count = self.remaining.unsigned_abs();
+        let unit = if count == 1 {
+            "character"
+        } else {
+            "characters"
+        };
+        if self.over() {
+            format!("{count} {unit} over the limit")
+        } else {
+            format!("{count} {unit} left")
+        }
     }
 }
 
@@ -180,6 +245,7 @@ pub struct Composer {
     attachments: Vec<AnyElement>,
     suggestions: Option<AnyElement>,
     on: Option<Surface>,
+    counter: Option<ComposerCounter>,
 }
 
 impl Composer {
@@ -217,6 +283,7 @@ impl Composer {
             attachments: Vec::new(),
             suggestions: None,
             on: None,
+            counter: None,
         }
     }
 
@@ -236,6 +303,13 @@ impl Composer {
     /// Drawn inside a message row (editing in place): no outer padding.
     pub fn inline(mut self) -> Self {
         self.inline = true;
+        self
+    }
+
+    /// The characters left before the limit, shown near it (`None`: nothing shown). Over the
+    /// limit it is red; pair it with `can_send(false)`.
+    pub fn counter(mut self, counter: Option<ComposerCounter>) -> Self {
+        self.counter = counter;
         self
     }
 
@@ -528,7 +602,17 @@ impl RenderOnce for Composer {
                             .aria_label(notice.text)
                             .flex_1()
                             .min_w_0(),
-                    ),
+                    )
+                    .when_some(notice.action, |row, action| {
+                        let on_press = action.on_press;
+                        row.child(
+                            Button::new(child_id(&self.id, "notice-action"), action.label)
+                                .size(ControlSize::Sm)
+                                .on_surface(inside)
+                                .loading(action.busy)
+                                .on_click(move |_, window, cx| on_press(window, cx)),
+                        )
+                    }),
             );
         }
 
@@ -715,6 +799,27 @@ impl RenderOnce for Composer {
             })
             .children(attach)
             .child(field)
+            .children(self.counter.map(|counter| {
+                let spoken = counter.spoken();
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(CONTROL_MD))
+                    .px(px(SPACE_XS))
+                    .child(
+                        type_text(TEXT_META, counter.remaining.to_string())
+                            .id(child_id(&self.id, "counter"))
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(spoken)
+                            .text_color(if counter.over() {
+                                sem.role.danger
+                            } else {
+                                secondary
+                            }),
+                    )
+            }))
             .child(SurfaceScope::new(
                 inside,
                 div()

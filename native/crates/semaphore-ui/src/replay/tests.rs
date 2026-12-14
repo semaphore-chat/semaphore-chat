@@ -9,8 +9,9 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use semaphore_core::model::{
     Clip, ClipsView, ErrorView, LoadState, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
-    ReplaySnapshotResult, ReplayState, ReplayTrim,
+    ReplaySnapshotResult, ReplayState, ReplayTrim, ShareVideoFormat,
 };
+use std::time::Duration;
 
 fn session(seconds: u32) -> ReplaySessionView {
     ReplaySessionView {
@@ -61,23 +62,23 @@ fn presets_read_like_the_web() {
 fn the_status_follows_the_buffer_and_only_recording_can_capture() {
     let ready = session(42);
     assert_eq!(
-        buffer_status(&ReplayState::Off, &ready),
+        buffer_status(&ReplayState::Off, &ready, Duration::ZERO),
         BufferStatus::NotRecording
     );
     assert_eq!(
-        buffer_status(&ReplayState::Starting, &ready),
+        buffer_status(&ReplayState::Starting, &ready, Duration::ZERO),
         BufferStatus::Starting
     );
     assert_eq!(
-        buffer_status(&recording(), &session(0)),
+        buffer_status(&recording(), &session(0), Duration::ZERO),
         BufferStatus::WarmingUp
     );
     assert_eq!(
-        buffer_status(&recording(), &ready),
+        buffer_status(&recording(), &ready, Duration::ZERO),
         BufferStatus::Recording { seconds: Some(42) }
     );
     assert_eq!(
-        buffer_status(&recording(), &ReplaySessionView::default()),
+        buffer_status(&recording(), &ReplaySessionView::default(), Duration::ZERO),
         BufferStatus::Recording { seconds: None },
         "still loading"
     );
@@ -86,6 +87,7 @@ fn the_status_follows_the_buffer_and_only_recording_can_capture() {
             message: "boom".into(),
         },
         &ready,
+        Duration::ZERO,
     );
     assert!(failed.line().contains("boom"));
     assert!(!failed.can_capture());
@@ -95,6 +97,90 @@ fn the_status_follows_the_buffer_and_only_recording_can_capture() {
     assert_eq!(
         BufferStatus::Recording { seconds: Some(252) }.line(),
         "Recording. 4:12 buffered."
+    );
+}
+
+/// A share whose H.264 encoder failed shows a failed status, with the size and frame rate to
+/// lower, and Capture stays disabled whatever the server's buffer says.
+#[test]
+fn a_share_the_encoder_could_not_encode_cannot_be_captured() {
+    let ready = session(42);
+    let format = ShareVideoFormat {
+        width: 5120,
+        height: 1440,
+        fps: 60,
+    };
+    let status = buffer_status(
+        &ReplayState::Unsupported {
+            format: Some(format),
+        },
+        &ready,
+        Duration::ZERO,
+    );
+    assert_eq!(
+        status,
+        BufferStatus::CantRecord {
+            format: Some(format)
+        }
+    );
+    assert_eq!(
+        status.line(),
+        "Replay can't record this share: your video encoder couldn't handle 5120x1440 at 60 fps. \
+         Lower the screen share resolution or frame rate in Settings \u{2192} Voice & video, \
+         then share again."
+    );
+    assert!(!status.can_capture());
+    // No size from the engine: the same sentence without the numbers.
+    let unknown = buffer_status(
+        &ReplayState::Unsupported { format: None },
+        &ready,
+        Duration::ZERO,
+    );
+    assert_eq!(
+        unknown.line(),
+        "Replay can't record this share: your video encoder couldn't handle it. Lower the screen \
+         share resolution or frame rate in Settings \u{2192} Voice & video, then share again."
+    );
+    assert!(!unknown.can_capture());
+}
+
+#[test]
+fn the_buffer_line_counts_up_between_session_views() {
+    let status = buffer_status(&recording(), &session(42), Duration::from_secs(7));
+    assert_eq!(status, BufferStatus::Recording { seconds: Some(49) });
+    assert_eq!(status.line(), "Recording. 0:49 buffered.");
+}
+
+#[test]
+fn the_count_stops_forty_seconds_ahead_of_the_last_session_view() {
+    for elapsed in [40, 41, 400] {
+        assert_eq!(
+            buffer_status(&recording(), &session(42), Duration::from_secs(elapsed)),
+            BufferStatus::Recording { seconds: Some(82) },
+            "after {elapsed} s"
+        );
+    }
+}
+
+#[test]
+fn the_count_waits_for_a_recording_with_something_buffered() {
+    let elapsed = Duration::from_secs(30);
+    assert_eq!(
+        buffer_status(&ReplayState::Off, &session(42), elapsed),
+        BufferStatus::NotRecording
+    );
+    assert_eq!(
+        buffer_status(&ReplayState::Starting, &session(42), elapsed),
+        BufferStatus::Starting
+    );
+    assert_eq!(
+        buffer_status(&recording(), &session(0), elapsed),
+        BufferStatus::WarmingUp
+    );
+    assert_eq!(
+        buffer_status(&recording(), &ReplaySessionView::default(), elapsed),
+        BufferStatus::Recording { seconds: None },
+        "still loading"
     );
 }
 
@@ -357,6 +443,31 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_new_server_value_resets_the_count(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1000., CaptureReplayDialog::new);
+    let shown = |cx: &mut TestAppContext| rig.with(cx, |dialog, _, cx| dialog.read(cx).status(cx));
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(40), cx)
+        })
+    });
+    assert_eq!(shown(cx), BufferStatus::Recording { seconds: Some(40) });
+    cx.executor().advance_clock(Duration::from_secs(7));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), BufferStatus::Recording { seconds: Some(47) });
+    // A new value, lower than the line shows: it is the base from then on.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(42), cx)
+        })
+    });
+    assert_eq!(shown(cx), BufferStatus::Recording { seconds: Some(42) });
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), BufferStatus::Recording { seconds: Some(47) });
+}
+
+#[gpui_kit::test]
 fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
     rig.with(cx, |dialog, _, cx| {
@@ -393,7 +504,7 @@ fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn download_only_takes_the_preset_and_nothing_captures_without_a_buffer(cx: &mut TestAppContext) {
+fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
     rig.click(cx, "capture-go");
     assert!(rig.events().is_empty(), "not recording");
@@ -417,7 +528,12 @@ fn download_only_takes_the_preset_and_nothing_captures_without_a_buffer(cx: &mut
     assert_eq!(
         rig.events(),
         [CaptureEvent::DownloadOnly {
-            minutes: ReplayMinutes::Ten
+            minutes: ReplayMinutes::Ten,
+            // The session holds 90 s; a fresh trim takes its last 60.
+            trim: Some(ReplayTrim {
+                start_seconds: 30,
+                end_seconds: 90
+            })
         }]
     );
     rig.clear();

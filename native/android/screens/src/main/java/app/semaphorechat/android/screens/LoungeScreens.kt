@@ -19,6 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,6 +43,7 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.ConfirmDialog
 import app.semaphorechat.android.kit.Dock
 import app.semaphorechat.android.kit.DockDivider
 import app.semaphorechat.android.kit.DockItem
@@ -70,6 +75,7 @@ object LoungeText {
     const val CHANNELS = "Channels"
     const val VOICE = "Voice rooms"
     const val NO_COMMUNITIES = "You're not in any community yet. Create one, or join one with an invite link."
+    const val NO_COMMUNITIES_JOIN = "You're not in any community yet. Join one with an invite link."
     const val NO_CHANNELS = "No channels yet. They show here once someone creates one."
     const val NO_TEXT_CHANNELS = "No text channels yet."
     const val CHANNELS_FAILED = "Couldn't load channels"
@@ -77,7 +83,26 @@ object LoungeText {
     const val BACK = "Back to the community"
     const val FIND = "Find a community"
     const val NO_MATCH = "No community matches that."
+    const val NO_COMMUNITIES_TITLE = "No communities yet"
+    const val TRY_AGAIN = "Try again"
+    const val JOIN = "Join"
+    const val LEAVE = "Leave community"
+    const val LEAVE_BODY = "You'll lose access to its channels and messages. To come back, you'll need a new invite."
+    const val LEAVE_IN_CALL = "You'll also leave the voice call."
+    fun menuLabel(name: String) = "$name, community menu"
+    fun leaveTitle(name: String) = if (name.isBlank()) "Leave this community?" else "Leave ${name.trim()}?"
+    fun leaveBody(inCall: Boolean) = if (inCall) "$LEAVE_BODY $LEAVE_IN_CALL" else LEAVE_BODY
+    fun talking(names: String) = "Talking: $names"
 }
+
+/**
+ * Leaving the community on screen: the question's phase (shared with leaving a group DM) and
+ * whether this user is in a call there, which leaving ends.
+ */
+data class CommunityLeaveModel(val phase: LeavePhase = LeavePhase.Idle, val inCall: Boolean = false)
+
+/** Leave community's actions: the menu's row asks, then the question confirms or cancels. */
+class CommunityLeaveActions(val onAsk: () -> Unit, val onConfirm: () -> Unit, val onCancel: () -> Unit)
 
 private const val SKELETON_ROWS = 6
 private const val DOCK_SKELETONS = 3
@@ -123,29 +148,86 @@ fun LoungeScreen(
     onCloseAll: () -> Unit,
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
-    onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)? = null,
     inboxCount: Int = 0,
     onOpenInbox: () -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    onOpenMembers: (() -> Unit)? = null,
+    /** "Add a community": the dock's "+", the sheet's foot and the empty state. Null hides them. */
+    onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
+    /** The instance lets this account create communities: the empty state offers Create. */
+    canCreateCommunity: Boolean = false,
+    /** A long press on a channel row: the channel sheet. */
+    onChannelOptions: ((String) -> Unit)? = null,
+    leave: CommunityLeaveModel = CommunityLeaveModel(),
+    leaveActions: CommunityLeaveActions? = null,
+    menuOpenAtStart: Boolean = false,
+    /** The menu's rows above Leave community, by the user's rights here. */
+    menu: CommunityMenuModel = CommunityMenuModel(),
+    menuActions: CommunityMenuActions = CommunityMenuActions(),
 ) {
-    LoungeFrame(
-        communities = communities,
-        current = home?.community?.id,
-        inboxCurrent = false,
-        inboxCount = inboxCount,
-        allOpen = allOpen,
-        sheetQuery = sheetQuery,
-        onSheetQuery = onSheetQuery,
-        onOpenCommunity = onOpenCommunity,
-        onOpenInbox = onOpenInbox,
-        onOpenAll = onOpenAll,
-        onCloseAll = onCloseAll,
-        onOpenSettings = onOpenSettings,
-        onSignOut = onSignOut,
-    ) {
-        Pane(communities, home, onOpenChannel, onRetry, onOpenWeb, onJoinVoice)
+    var menuOpen by rememberSaveable(home?.community?.id) { mutableStateOf(menuOpenAtStart) }
+    Box(Modifier.fillMaxSize()) {
+        LoungeFrame(
+            communities = communities,
+            current = home?.community?.id,
+            inboxCurrent = false,
+            inboxCount = inboxCount,
+            allOpen = allOpen,
+            sheetQuery = sheetQuery,
+            onSheetQuery = onSheetQuery,
+            onOpenCommunity = onOpenCommunity,
+            onOpenInbox = onOpenInbox,
+            onOpenAll = onOpenAll,
+            onCloseAll = onCloseAll,
+            onOpenSettings = onOpenSettings,
+            onSignOut = onSignOut,
+            onAddCommunity = onAddCommunity,
+            onRetry = onRetry,
+        ) {
+            Pane(
+                communities, home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers,
+                onAddCommunity, canCreateCommunity, onChannelOptions,
+                onOpenMenu = if (home != null && leaveActions != null) ({ menuOpen = true }) else null,
+                menuOpen = menuOpen,
+                // CREATE_CHANNEL: a "+" on "Channels" (the web's section title).
+                onCreateChannel = menuActions.onCreateChannel?.takeIf { menu.createChannel },
+            )
+        }
+        // Over the frame: the community menu, then the question naming the community and what
+        // leaving ends.
+        if (home != null && leaveActions != null) {
+            Sheet(
+                open = menuOpen,
+                onClose = { menuOpen = false },
+                title = home.community.name,
+                modifier = Modifier.testTag(if (menu.known) CommunitySettingsTags.MENU_READY else CommunitySettingsTags.MENU),
+            ) {
+                CommunityMenuRows(menu, menuActions, close = { menuOpen = false })
+                Button(
+                    LoungeText.LEAVE,
+                    onClick = {
+                        menuOpen = false
+                        leaveActions.onAsk()
+                    },
+                    modifier = Modifier.testTag("community-leave"),
+                    variant = ButtonVariant.QuietDanger,
+                    startIcon = Icons.LogOut,
+                    fullWidth = true,
+                )
+            }
+            ConfirmDialog(
+                open = leave.phase.open,
+                title = LoungeText.leaveTitle(home.community.name),
+                description = LoungeText.leaveBody(leave.inCall),
+                confirmLabel = LoungeText.LEAVE,
+                onConfirm = leaveActions.onConfirm,
+                onCancel = leaveActions.onCancel,
+                busy = leave.phase is LeavePhase.Working,
+                error = (leave.phase as? LeavePhase.Failed)?.message,
+            )
+        }
     }
 }
 
@@ -168,6 +250,9 @@ internal fun LoungeFrame(
     onCloseAll: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
+    /** The list failed to load: the sheet's Try again reads it again. */
+    onRetry: () -> Unit,
     pane: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -176,7 +261,16 @@ internal fun LoungeFrame(
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         ) {
             Box(Modifier.weight(1f).fillMaxWidth()) { pane() }
-            CommunityDock(communities, current, inboxCurrent, inboxCount, onOpenCommunity, onOpenInbox, onOpenAll)
+            CommunityDock(
+                communities,
+                current,
+                inboxCurrent,
+                inboxCount,
+                onOpenCommunity,
+                onOpenInbox,
+                onOpenAll,
+                onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+            )
         }
         AllCommunitiesSheet(
             open = allOpen,
@@ -188,6 +282,8 @@ internal fun LoungeFrame(
             onClose = onCloseAll,
             onOpenSettings = onOpenSettings,
             onSignOut = onSignOut,
+            onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+            onRetry = onRetry,
         )
     }
 }
@@ -198,19 +294,25 @@ private fun Pane(
     home: CommunityHomeModel?,
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
-    onOpenWeb: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
+    onOpenMembers: (() -> Unit)?,
+    onAddCommunity: ((CommunityAddStart) -> Unit)?,
+    canCreateCommunity: Boolean,
+    onChannelOptions: ((String) -> Unit)?,
+    onOpenMenu: (() -> Unit)?,
+    menuOpen: Boolean,
+    onCreateChannel: (() -> Unit)? = null,
 ) {
     Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
         when {
-            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice)
+            home != null -> CommunityHome(home, onOpenChannel, onRetry, onJoinVoice, onOpenMembers, onChannelOptions, onOpenMenu, menuOpen, onCreateChannel)
             communities is Load.Failed -> Alert(
                 AlertSeverity.Danger,
                 title = LoungeText.COMMUNITIES_FAILED,
                 message = communities.message,
-                action = AlertAction("Try again", onRetry),
+                action = AlertAction(LoungeText.TRY_AGAIN, onRetry),
             )
-            communities is Load.Ready && communities.value.isEmpty() -> NoCommunities(onOpenWeb)
+            communities is Load.Ready && communities.value.isEmpty() -> NoCommunities(onAddCommunity, canCreateCommunity)
             else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 Skeleton(SkeletonShape.Rect(Tokens.Avatar.Lg + Tokens.Space.Lg * 2))
                 repeat(SKELETON_ROWS) { Skeleton(SkeletonShape.TextLines()) }
@@ -220,16 +322,36 @@ private fun Pane(
 }
 
 @Composable
-private fun NoCommunities(onOpenWeb: () -> Unit) {
+private fun NoCommunities(onAdd: ((CommunityAddStart) -> Unit)?, canCreate: Boolean) {
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("No communities yet", variant = TextVariant.Title, heading = true)
-        Text(LoungeText.NO_COMMUNITIES, tone = TextTone.Secondary)
-        Text("Creating and joining communities is on the web for now.", variant = TextVariant.Meta, tone = TextTone.Dim)
-        Button("Open on the web", onClick = onOpenWeb, startIcon = Icons.ExternalLink)
+        Text(LoungeText.NO_COMMUNITIES_TITLE, variant = TextVariant.Title, heading = true)
+        Text(if (canCreate) LoungeText.NO_COMMUNITIES else LoungeText.NO_COMMUNITIES_JOIN, tone = TextTone.Secondary)
+        if (onAdd != null) {
+            // Stacked: side by side, the two labels don't fit a phone's width.
+            Column(
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (canCreate) {
+                    Button(
+                        CommunityAddText.CREATE,
+                        onClick = { onAdd(CommunityAddStart.Create) },
+                        variant = ButtonVariant.Primary,
+                        startIcon = Icons.Plus,
+                    )
+                }
+                Button(
+                    CommunityAddText.JOIN,
+                    onClick = { onAdd(CommunityAddStart.Join) },
+                    variant = if (canCreate) ButtonVariant.Soft else ButtonVariant.Primary,
+                    startIcon = Icons.Link,
+                )
+            }
+        }
     }
 }
 
@@ -240,6 +362,11 @@ private fun CommunityHome(
     onOpenChannel: (String) -> Unit,
     onRetry: () -> Unit,
     onJoinVoice: ((communityId: String, channelId: String) -> Unit)?,
+    onOpenMembers: (() -> Unit)?,
+    onChannelOptions: ((String) -> Unit)?,
+    onOpenMenu: (() -> Unit)?,
+    menuOpen: Boolean,
+    onCreateChannel: (() -> Unit)?,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         item(key = "header") {
@@ -254,12 +381,36 @@ private fun CommunityHome(
                         size = AvatarSize.Lg,
                         shape = AvatarShape.Rounded,
                         decorative = true,
+                        picture = home.community.iconFileId,
                     )
-                    Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true)
+                    Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true, modifier = Modifier.weight(1f))
+                    // The way in to the members on a phone (layouts.md): "N online", or
+                    // "Members" while no count is known.
+                    if (onOpenMembers != null) {
+                        Button(
+                            home.online?.let(MembersText::around) ?: MembersText.OPEN,
+                            onClick = onOpenMembers,
+                            variant = ButtonVariant.Text,
+                            size = ButtonSize.Sm,
+                            startIcon = Icons.Users,
+                        )
+                    }
+                    // The community menu (the web's header chevron): Invite people, Community settings and Leave community.
+                    if (onOpenMenu != null) {
+                        IconButton(
+                            Icons.ChevronDown,
+                            LoungeText.menuLabel(home.community.name),
+                            onClick = onOpenMenu,
+                            modifier = Modifier.testTag("community-menu"),
+                            variant = IconButtonVariant.Soft,
+                            size = ButtonSize.Sm,
+                            selected = menuOpen,
+                        )
+                    }
                 }
             }
         }
-        sectionTitle(LoungeText.CHANNELS)
+        sectionTitle(LoungeText.CHANNELS, onCreate = onCreateChannel)
         when (val channels = home.channels) {
             Load.Loading -> items(SKELETON_ROWS) { Skeleton(SkeletonShape.TextLines(), Modifier.padding(Tokens.Space.Sm)) }
             is Load.Failed -> item(key = "failed") {
@@ -267,7 +418,7 @@ private fun CommunityHome(
                     AlertSeverity.Danger,
                     title = LoungeText.CHANNELS_FAILED,
                     message = channels.message,
-                    action = AlertAction("Try again", onRetry),
+                    action = AlertAction(LoungeText.TRY_AGAIN, onRetry),
                 )
             }
             is Load.Ready -> {
@@ -281,7 +432,7 @@ private fun CommunityHome(
                         )
                     }
                 }
-                items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel) }
+                items(text, key = { "c-${it.id}" }) { channel -> ChannelRow(channel, onOpenChannel, onChannelOptions) }
                 if (voice.isNotEmpty()) {
                     sectionTitle(LoungeText.VOICE)
                     items(voice, key = { "v-${it.id}" }) { room ->
@@ -293,16 +444,32 @@ private fun CommunityHome(
     }
 }
 
-private fun LazyListScope.sectionTitle(title: String) {
+private fun LazyListScope.sectionTitle(title: String, onCreate: (() -> Unit)? = null) {
     item(key = "section-$title") {
-        Box(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Sm, bottom = Tokens.Space.Xs).semantics { heading() }) {
-            Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+        if (onCreate == null) {
+            Box(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Sm, bottom = Tokens.Space.Xs).semantics { heading() }) {
+                Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+            }
+        } else {
+            // The "+" keeps the title's line: the row is the button's height, the title centred on it.
+            Row(Modifier.padding(start = Tokens.Space.Sm, top = Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).semantics { heading() }) {
+                    Text(title, variant = TextVariant.Section, tone = TextTone.Secondary)
+                }
+                IconButton(
+                    Icons.Plus,
+                    label = ChannelText.CREATE,
+                    onClick = onCreate,
+                    size = ButtonSize.Sm,
+                    modifier = Modifier.testTag(LoungeTags.CREATE_CHANNEL),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit) {
+private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit, onChannelOptions: ((String) -> Unit)?) {
     val icon = when (channel.icon) {
         ChannelIcon.Hash -> Icons.Hash
         ChannelIcon.Lock -> Icons.Lock
@@ -318,6 +485,8 @@ private fun ChannelRow(channel: TextChannelItem, onOpenChannel: (String) -> Unit
             },
             unread = channel.unread || channel.mentions > 0,
             onClick = { onOpenChannel(channel.id) },
+            onLongClick = onChannelOptions?.let { options -> { options(channel.id) } },
+            longClickLabel = ChannelMenuText.OPEN,
         )
 }
 
@@ -334,16 +503,16 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null) {
             Icon(Icons.Volume2, size = IconSize.Md)
             Box(Modifier.weight(1f)) { Text(room.name, variant = TextVariant.Name, truncate = true) }
             if (onJoin != null) {
-                Button("Join", onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
+                Button(LoungeText.JOIN, onClick = onJoin, variant = ButtonVariant.Soft, size = ButtonSize.Sm, startIcon = Icons.Mic)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            AvatarStack(room.people.map { StackPerson(it.id, it.name, it.speaking) })
+            AvatarStack(room.people.map { StackPerson(it.id, it.name, it.speaking, it.avatarFileId) })
             Text(peopleLine(room.people), variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
         val talking = room.people.filter { it.speaking }.map { it.name }
         if (talking.isNotEmpty()) {
-            Text("Talking: ${talkingLine(talking)}", variant = TextVariant.Meta, tone = TextTone.Accent, truncate = true)
+            Text(LoungeText.talking(talkingLine(talking)), variant = TextVariant.Meta, tone = TextTone.Accent, truncate = true)
         }
     }
 }
@@ -358,6 +527,8 @@ private fun CommunityDock(
     onOpenCommunity: (String) -> Unit,
     onOpenInbox: () -> Unit,
     onOpenAll: () -> Unit,
+    /** Discord's "+" after the last community: "Add a community". */
+    onAdd: (() -> Unit)? = null,
 ) {
     val shown = (communities as? Load.Ready)?.value.orEmpty()
     val hasItems = shown.isNotEmpty() || communities == Load.Loading
@@ -392,7 +563,19 @@ private fun CommunityDock(
                 mentions = community.mentions,
                 newMessages = community.unread,
                 onClick = { onOpenCommunity(community.id) },
+                picture = community.iconFileId,
             )
+        }
+        if (onAdd != null) {
+            Box(Modifier.padding(Tokens.Space.Xs)) {
+                IconButton(
+                    Icons.Plus,
+                    label = CommunityAddText.ADD,
+                    onClick = onAdd,
+                    variant = IconButtonVariant.Soft,
+                    modifier = Modifier.testTag(LoungeTags.ADD),
+                )
+            }
         }
     }
 }
@@ -409,11 +592,18 @@ private fun AllCommunitiesSheet(
     onClose: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
+    onAdd: (() -> Unit)? = null,
+    onRetry: () -> Unit,
 ) {
-    Sheet(open = open, onClose = onClose, title = LoungeText.ALL) {
+    Sheet(open = open, onClose = onClose, title = LoungeText.ALL, modifier = Modifier.testTag(LoungeTags.SHEET)) {
         val all = (communities as? Load.Ready)?.value
         when {
-            all == null && communities is Load.Failed -> Alert(AlertSeverity.Danger, communities.message)
+            all == null && communities is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                communities.message,
+                title = LoungeText.COMMUNITIES_FAILED,
+                action = AlertAction(LoungeText.TRY_AGAIN, onRetry),
+            )
             all == null -> repeat(DOCK_SKELETONS) { Skeleton(SkeletonShape.TextLines()) }
             all.isEmpty() -> Text(LoungeText.NO_COMMUNITIES, tone = TextTone.Secondary)
             else -> {
@@ -445,6 +635,7 @@ private fun AllCommunitiesSheet(
                                     colour = personColour(community.id),
                                     shape = AvatarShape.Rounded,
                                     decorative = true,
+                                    picture = community.iconFileId,
                                 )
                             },
                             trailing = if (community.mentions > 0) {
@@ -469,8 +660,19 @@ private fun AllCommunitiesSheet(
         }
         // The account's places at the foot (the web's phone sheet: Settings, then Sign out…), in
         // every state of the list: someone with no communities can still sign out.
-        if (onOpenSettings != null || onSignOut != null) {
+        if (onAdd != null || onOpenSettings != null || onSignOut != null) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                if (onAdd != null) {
+                    ListRow(
+                        CommunityAddText.ADD,
+                        leading = { Icon(Icons.Plus, size = IconSize.Md) },
+                        onClick = {
+                            onClose()
+                            onAdd()
+                        },
+                        modifier = Modifier.testTag(LoungeTags.SHEET_ADD),
+                    )
+                }
                 if (onOpenSettings != null) {
                     ListRow(
                         SettingsText.TITLE,
@@ -497,6 +699,12 @@ private fun AllCommunitiesSheet(
 
 /** Test tags of the sheet's foot rows. */
 object LoungeTags {
+    const val ADD = "dock-add"
+    const val SHEET_ADD = "sheet-add"
     const val SETTINGS = "sheet-settings"
     const val SIGN_OUT = "sheet-sign-out"
+    /** The "+" on the home's "Channels" title (CREATE_CHANNEL). */
+    const val CREATE_CHANNEL = "home-create-channel"
+    /** The "All communities" sheet, for tests that must tell its controls from the pane's. */
+    const val SHEET = "all-communities-sheet"
 }

@@ -161,6 +161,12 @@ impl CommunityAdminBackend for FakeBackend {
     ) -> BackendResult<wire::MembershipResponseDto> {
         self.w4.run("add_member", &[&body(&create)]).await
     }
+    async fn membership_controller_leave_community(
+        &self,
+        community_id: String,
+    ) -> BackendResult<()> {
+        self.unit("leave_community", &[&community_id]).await
+    }
     async fn alias_groups_controller_get_community_alias_groups(
         &self,
         community_id: String,
@@ -277,6 +283,12 @@ impl CommunityAdminBackend for FakeBackend {
     }
     async fn invite_controller_get_invites(&self) -> BackendResult<Vec<wire::InviteResponseDto>> {
         self.w4.run("invites", &[]).await
+    }
+    async fn invite_controller_get_community_invites(
+        &self,
+        community_id: String,
+    ) -> BackendResult<Vec<wire::InviteResponseDto>> {
+        self.w4.run("community_invites", &[&community_id]).await
     }
     async fn invite_controller_create_invite(
         &self,

@@ -13,7 +13,7 @@ use crate::messages::{ListData, ListOptions, ListStatus, MessageList, NoMedia};
 use crate::nav::Route;
 use core::prelude::v1::test;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
@@ -1318,4 +1318,86 @@ fn a_panel_opened_from_more_keeps_the_focus_its_owner_gave_it(cx: &mut TestAppCo
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Leave community
+
+#[gpui_kit::test]
+fn leave_community_is_asked_first_and_the_owners_refusal_stays_in_the_question(
+    cx: &mut TestAppContext,
+) {
+    let owner =
+        "The owner can't leave the community. Transfer ownership first, or delete the community.";
+    let (view, cx, _, _) = shell(cx, 1280., general());
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = asked.clone();
+    let refuse = Rc::new(std::cell::Cell::new(true));
+    let refusing = refuse.clone();
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.leave_community = Some(Rc::new(move |community_id, _, _| {
+                seen.borrow_mut().push(community_id);
+                Task::ready(if refusing.get() {
+                    Err(owner.to_owned())
+                } else {
+                    Ok(())
+                })
+            }));
+        })
+    });
+    draw(cx);
+    click(cx, "community-menu");
+    assert!(has(cx, "community-leave"));
+    click(cx, "community-leave");
+    assert!(
+        !has(cx, "community-menu-list"),
+        "the choice closes the menu"
+    );
+    assert!(has(cx, "confirm-run"), "Leave asks first");
+    assert!(asked.borrow().is_empty());
+    let title = cx.update(|window, _| window.try_find_by_label("Leave Couch Co-op?").is_some());
+    assert!(title, "the question names the community");
+
+    click(cx, "confirm-run");
+    assert_eq!(*asked.borrow(), ["c1"]);
+    let refusal = cx.update(|window, _| window.try_find_by_label(owner).is_some());
+    assert!(refusal, "the server's words show in the question");
+    assert!(has(cx, "confirm-run"), "still open, to try again or cancel");
+
+    refuse.set(false);
+    click(cx, "confirm-run");
+    assert_eq!(*asked.borrow(), ["c1", "c1"]);
+    assert!(!has(cx, "confirm-run"), "done: the question closes");
+}
+
+#[gpui_kit::test]
+fn the_leave_question_adds_the_call_when_in_one(cx: &mut TestAppContext) {
+    let call = super::leave_description(true);
+    for (source, in_call) in [
+        (Rc::new(InCall) as Rc<dyn ShellSource>, true),
+        (Rc::new(Couch) as Rc<dyn ShellSource>, false),
+    ] {
+        let (view, cx, _, _) = shell_on(cx, 1280., general(), source);
+        cx.update(|_, cx| {
+            view.update(cx, |shell, _| {
+                shell.leave_community = Some(Rc::new(|_, _, _| Task::ready(Ok(()))));
+            })
+        });
+        draw(cx);
+        click(cx, "community-menu");
+        click(cx, "community-leave");
+        // The question's panel carries its description (the dialog's `aria_description`).
+        let said = cx.update(|window, _| {
+            window
+                .elements()
+                .iter()
+                .any(|element| element.description() == Some(call.as_str()))
+        });
+        assert_eq!(said, in_call, "the call line only in a call here");
+    }
+    assert_eq!(super::leave_title("Couch Co-op"), "Leave Couch Co-op?");
+    assert_eq!(super::leave_title("  "), "Leave this community?");
+    assert_eq!(super::leave_description(false), super::LEAVE_DESCRIPTION);
+    assert!(super::leave_description(true).ends_with("You'll also leave the voice call."));
 }

@@ -63,7 +63,9 @@ android.testOptions.unitTests.all { test ->
     }
     // See kit/build.gradle.kts: the image's user has no home of its own.
     System.getenv("ANDROID_SDK_HOME")?.let { test.systemProperty("user.home", it) }
-    test.maxHeapSize = "2g"
+    // The story suite renders every story in four themes at two sizes; 2g ran out once the
+    // instance admin's pages joined it.
+    test.maxHeapSize = "3g"
     test.testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -72,7 +74,7 @@ android.testOptions.unitTests.all { test ->
 
 dependencies {
     api(project(":kit"))
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.compose.foundation:foundation")
     // BackHandler: the system Back closes the top overlay first (design/behaviour, rule 20).
     implementation("androidx.activity:activity-compose:1.9.3")

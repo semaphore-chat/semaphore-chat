@@ -65,7 +65,54 @@ async fn send(
 }
 
 #[tokio::test]
-async fn the_guard_lets_the_instance_owner_through_but_not_past_the_moderation_rank_rule() {
+async fn the_owner_never_moderates_themselves_and_others_keep_the_rank_rule() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    // The owner: everyone else, but not themselves (`assertMayModerate`).
+    let (_, profile) = get(&client, &base, "/api/users/profile").await;
+    let me = profile["id"].as_str().unwrap().to_owned();
+    let (status, body) = post(
+        &client,
+        &base,
+        &format!("/api/moderation/timeout/{couch}/{me}"),
+        json!({ "durationSeconds": 60 }),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        body["message"],
+        "Cannot timeout a user with equal or higher role"
+    );
+    // A non-owner admin against an equal admin: the strict rank rule.
+    server.act_as(
+        &couch,
+        Some(&id("u-aiko")),
+        &["role-community-admin-c-couch"],
+    );
+    server.act_as(
+        &couch,
+        Some(&id("u-priya")),
+        &["role-community-admin-c-couch"],
+    );
+    let aiko = bearer_for(&client, &base, "aiko", &id("u-aiko")).await;
+    let (status, body) = send(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        &format!("/api/moderation/timeout/{couch}/{}", id("u-priya")),
+        &aiko,
+        Some(json!({ "durationSeconds": 60 })),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        body["message"],
+        "Cannot timeout a user with equal or higher role"
+    );
+}
+
+#[tokio::test]
+async fn the_guard_lets_the_instance_owner_through_and_past_the_moderation_rank_rule() {
     let (_server, client, base) = showcase().await;
     let couch = id("c-couch");
     // `me` is the instance owner and only a Member here: RbacGuard lets them read roles...
@@ -73,7 +120,7 @@ async fn the_guard_lets_the_instance_owner_through_but_not_past_the_moderation_r
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["roles"].as_array().unwrap().len(), 4);
     assert_eq!(body["roles"][0]["id"], role("role-community-admin-c-couch"));
-    // ...but `canModerate` has no owner bypass (#679): a Member can't outrank a Member.
+    // ...and `assertMayModerate` lets the owner moderate past rank (#722): a Member times out a Member.
     let (status, body) = post(
         &client,
         &base,
@@ -81,11 +128,7 @@ async fn the_guard_lets_the_instance_owner_through_but_not_past_the_moderation_r
         json!({ "durationSeconds": 60 }),
     )
     .await;
-    assert_eq!(status, 403);
-    assert_eq!(
-        body["message"],
-        "Cannot timeout a user with equal or higher role"
-    );
+    assert!(status < 300, "{status} {body}");
 
     // A plain member lacks READ_ROLE: the guard's refusal.
     let aiko = bearer_for(&client, &base, "aiko", &id("u-aiko")).await;
@@ -481,15 +524,23 @@ async fn a_ban_removes_the_member_tells_them_first_and_is_logged() {
     )
     .await;
     assert_eq!(status, 404, "{body}");
-    // Above me.
-    let (status, body) = post(
+    // Above or level with a non-owner moderator: refused (the owner above skips the rank rule).
+    server.act_as(
+        &couch,
+        Some(&id("u-aiko")),
+        &[banner["id"].as_str().unwrap()],
+    );
+    let aiko = bearer_for(&client, &base, "aiko", &id("u-aiko")).await;
+    let (status, body) = send(
         &client,
+        reqwest::Method::POST,
         &base,
         &format!("/api/moderation/ban/{couch}/{}", id("u-samira")),
-        json!({}),
+        &aiko,
+        Some(json!({})),
     )
     .await;
-    assert_eq!(status, 403);
+    assert_eq!(status, 403, "{body}");
     assert_eq!(
         body["message"],
         "Cannot ban a user with equal or higher role"

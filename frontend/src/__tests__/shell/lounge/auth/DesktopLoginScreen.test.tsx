@@ -285,4 +285,78 @@ describe('DesktopLoginScreen', () => {
       .join('\n');
     expect(printed).not.toContain(password);
   });
+
+  describe('for the Android app', () => {
+    const android = `challenge=${challenge}&state=${state}&return=android`;
+    const intent = (query: string) =>
+      `intent://sign-in?${query}#Intent;scheme=app.semaphorechat.android;package=app.semaphorechat.android;end`;
+
+    it('names the Android app and the phone', () => {
+      renderScreen(android);
+
+      expect(screen.getByRole('heading', { name: 'Sign in to the Android app?' })).toBeInTheDocument();
+      expect(screen.getByText(/will be signed in as/i)).toHaveTextContent(
+        'The Semaphore Chat app on this phone will be signed in as Alice Liddell (@alice).',
+      );
+      expect(screen.getByText(/in the Android app yourself/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sign in to the Android app' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Return to the app' })).toBeNull();
+    });
+
+    it('asks for the password, hands the code to the app, then offers Return to the app', async () => {
+      const { user, redirect } = renderScreen(android);
+
+      await user.type(screen.getByLabelText('Password'), 'hunter2');
+      await user.click(screen.getByRole('button', { name: 'Sign in to the Android app' }));
+
+      await waitFor(() => expect(redirect).toHaveBeenCalledWith(intent(`code=${code}&state=${state}`)));
+      expect(authorizeBody).toEqual({
+        codeChallenge: challenge,
+        codeChallengeMethod: 'S256',
+        password: 'hunter2',
+      });
+      expect(screen.getByRole('heading', { name: 'Return to the app' })).toBeInTheDocument();
+      // The code is never written into the page.
+      expect(document.body.innerHTML).not.toContain(code);
+      await user.click(screen.getByRole('button', { name: 'Return to the app' }));
+      expect(redirect).toHaveBeenCalledTimes(2);
+      expect(redirect).toHaveBeenLastCalledWith(intent(`code=${code}&state=${state}`));
+    });
+
+    it('a refusal names the Android app', async () => {
+      server.use(
+        http.post(`${BASE_URL}/api/auth/desktop/authorize`, () =>
+          HttpResponse.json({ statusCode: 500, message: 'boom' }, { status: 500 }),
+        ),
+      );
+      const { user } = renderScreen(android);
+
+      await user.type(screen.getByLabelText('Password'), 'hunter2');
+      await user.click(screen.getByRole('button', { name: 'Sign in to the Android app' }));
+
+      expect(
+        await screen.findByText(
+          "Couldn't approve the sign-in. Try again, or start over from the Android app.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('cancel hands the refusal to the app and offers no way back', async () => {
+      const { user, redirect } = renderScreen(android);
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(redirect).toHaveBeenCalledWith(intent(`error=access_denied&state=${state}`));
+      expect(screen.getByRole('heading', { name: 'Sign-in cancelled' })).toBeInTheDocument();
+      expect(screen.getByText("The Android app wasn't signed in. You can go back to the app.")).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Return to the app' })).toBeNull();
+    });
+
+    it('a story starting at the hand-over has no code, so no button', () => {
+      renderScreen(android, { initialPhase: 'handing-over' });
+
+      expect(screen.getByRole('heading', { name: 'Return to the app' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Return to the app' })).toBeNull();
+    });
+  });
 });

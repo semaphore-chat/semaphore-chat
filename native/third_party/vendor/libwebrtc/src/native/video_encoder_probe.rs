@@ -21,6 +21,9 @@ pub struct EncoderProbe {
     /// Frame indices at which every layer is asked for a keyframe, as a PLI
     /// does. Frame 0 always asks.
     pub keyframe_requests: Vec<u32>,
+    /// The negotiated `profile-level-id` the encoder is given, e.g. "42e033"
+    /// for level 5.1. Empty keeps the factory's own (level 3.1).
+    pub profile_level_id: String,
 }
 
 /// libwebrtc's `kMaxSimulcastStreams`: `VideoCodec::simulcastStream` holds
@@ -49,7 +52,9 @@ pub fn validate(probe: &EncoderProbe) -> Result<(), String> {
 }
 
 /// Runs the probe. Fails if the configuration is invalid ([`validate`]), no
-/// encoder for the codec exists on this host, or the encoder fails.
+/// encoder for the codec exists on this host, or the encoder fails. On
+/// Windows the failure carries the encoder's last step and HRESULT when the
+/// Media Foundation backend set one.
 pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
     validate(probe)?;
     let config = sys_probe::EncoderProbeConfig {
@@ -59,6 +64,19 @@ pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
         layers: probe.layers.clone(),
         frames: probe.frames,
         keyframe_requests: probe.keyframe_requests.clone(),
+        profile_level_id: probe.profile_level_id.clone(),
     };
-    sys_probe::encode_probe(&config).map_err(|e| e.what().to_owned())
+    sys_probe::encode_probe(&config).map_err(|e| {
+        let message = e.what().to_owned();
+        #[cfg(target_os = "windows")]
+        let message = {
+            let last = super::mediafoundation::last_error();
+            if last.is_empty() {
+                message
+            } else {
+                format!("{message}: {last}")
+            }
+        };
+        message
+    })
 }

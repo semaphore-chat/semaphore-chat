@@ -98,6 +98,9 @@ pub enum Which {
 /// The web sends `typingStart` at most this often while keys keep coming.
 const TYPING_EVERY: Duration = Duration::from_secs(3);
 
+/// The web's `TYPING_IDLE_MS`: keys stopping this long sends "stopped typing".
+const TYPING_IDLE: Duration = Duration::from_secs(5);
+
 /// `Core::mention_candidates` for the community on screen, or `Core::dm_mention_candidates` for a
 /// DM or group DM. The composer asks with the query alone and keeps the candidates whose trigger
 /// matches, so for a community this asks for both kinds.
@@ -124,6 +127,10 @@ impl MentionSource for CoreMentions {
         );
         candidates
     }
+
+    fn max_message_length(&self) -> u32 {
+        self.core.max_message_length()
+    }
 }
 
 pub struct ConversationPane {
@@ -147,6 +154,11 @@ pub struct ConversationPane {
     rows: Vec<MessageRow>,
     replies: HashMap<i64, ReplyPreview>,
     last_typing: Option<Instant>,
+    /// Sends "stopped typing" once [`TYPING_IDLE`] passes with no keystroke; `None` when none is
+    /// counting.
+    typing_idle: Option<Task<()>>,
+    /// Where "typing" goes: core's socket, or a rig counting the signals.
+    typing_out: Rc<dyn Fn(Conversation, bool)>,
     marked_read: Option<String>,
     focused: bool,
     /// [`Self::hide`]: the shell isn't drawing the pane.
@@ -207,6 +219,14 @@ impl ConversationPane {
     ) -> Self {
         on_core_event(cx.entity().downgrade(), Self::on_core, cx);
         let panel_clock = time.now;
+        let typing_core = core.clone();
+        let typing_exec = exec.clone();
+        let typing_out: Rc<dyn Fn(Conversation, bool)> = Rc::new(move |conversation, started| {
+            let core = typing_core.clone();
+            typing_exec.fire(async move {
+                let _ = core.send_typing(conversation, started).await;
+            });
+        });
         Self {
             mentions: Rc::new(CoreMentions {
                 core: core.clone(),
@@ -229,6 +249,8 @@ impl ConversationPane {
             rows: Vec::new(),
             replies: HashMap::new(),
             last_typing: None,
+            typing_idle: None,
+            typing_out,
             marked_read: None,
             focused: window.is_window_active(),
             hidden: false,
@@ -274,6 +296,12 @@ impl ConversationPane {
         self.composer.as_ref()
     }
 
+    /// The instance's upload limit (`ServerInfo::max_file_bytes`), for the composers it builds;
+    /// `None` when the server sent none, so they keep the web's 10 MB (`MAX_FILE_BYTES`).
+    fn max_file_bytes(&self) -> Option<u64> {
+        self.core.server_info().and_then(|info| info.max_file_bytes)
+    }
+
     /// Keyboard focus to the composer, for a conversation the shell just landed on or re-selected.
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(composer) = &self.composer {
@@ -285,7 +313,40 @@ impl ConversationPane {
         self.focused = focused;
         if focused {
             self.mark_read(cx);
+        } else if let Some(conversation) = self.conversation.clone() {
+            // The window went to the background: no one can keep typing here.
+            self.stop_typing_for(conversation);
         }
+    }
+
+    /// A keystroke in the conversation's own composer: a start at most every [`TYPING_EVERY`], and
+    /// the idle countdown restarted whether or not this one sent a start.
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation.clone() else {
+            return;
+        };
+        let now = Instant::now();
+        if !self
+            .last_typing
+            .is_some_and(|last| now.duration_since(last) < TYPING_EVERY)
+        {
+            self.last_typing = Some(now);
+            (self.typing_out)(conversation.clone(), true);
+        }
+        self.typing_idle = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_IDLE).await;
+            this.update(cx, |this, _| this.stop_typing_for(conversation))
+                .ok();
+        }));
+    }
+
+    /// Sends "stopped typing" once, if a start is outstanding, and ends the idle countdown.
+    fn stop_typing_for(&mut self, conversation: Conversation) {
+        self.typing_idle = None;
+        if self.last_typing.take().is_none() {
+            return;
+        }
+        (self.typing_out)(conversation, false);
     }
 
     /// The shell isn't drawing the pane (a phone showing the left pane, or the community home in
@@ -296,6 +357,9 @@ impl ConversationPane {
             return;
         }
         self.hidden = true;
+        if let Some(conversation) = self.conversation.clone() {
+            self.stop_typing_for(conversation);
+        }
         self.core.close_main_conversation();
     }
 
@@ -325,6 +389,10 @@ impl ConversationPane {
         *self.media.community.borrow_mut() = community_id.clone();
         self.community_id = community_id;
         if changed {
+            // Leaving the conversation on screen: its readers stop seeing "typing" at once.
+            if let Some(left) = self.conversation.clone() {
+                self.stop_typing_for(left);
+            }
             self.open(conversation, window, cx);
         } else {
             if unhidden {
@@ -524,7 +592,7 @@ impl ConversationPane {
                     source: self.mentions.clone(),
                     drafts: self.drafts.clone(),
                     placeholder: self.placeholder(),
-                    max_file_bytes: None,
+                    max_file_bytes: self.max_file_bytes(),
                     mode: semaphore_ui::composer::ComposerMode::Send,
                 };
                 let composer = cx.new(|cx| {
@@ -612,6 +680,14 @@ impl ConversationPane {
     }
 
     fn availability(&self, cx: &App) -> Availability {
+        // A 1:1 DM with someone I blocked: the notice with Unblock (core reads the block list).
+        if let Some(Conversation::DirectMessage { id }) = &self.conversation
+            && let Some(partner) = self.core.dm_blocked_partner(id.clone())
+        {
+            return Availability::Blocked {
+                user_id: partner.id,
+            };
+        }
         let channel_name = self.channel.as_ref().map(|row| row.name.clone());
         let Some(permissions) = self
             .channel
@@ -634,6 +710,7 @@ impl ConversationPane {
 
     fn apply_availability(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let availability = self.availability(cx);
+        self.end_edit_if_blocked(&availability, window, cx);
         let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
         if let Some(composer) = &self.composer {
             composer.update(cx, |composer, cx| {
@@ -734,8 +811,9 @@ impl ConversationPane {
             CoreEvent::ViewChanged {
                 view: ViewKey::AliasGroups { .. },
             } => self.refresh_composer(cx),
+            // A DM's members, or my block list: suggestions, and whether the partner is blocked.
             CoreEvent::ViewChanged {
-                view: ViewKey::DirectMessages,
+                view: ViewKey::DirectMessages | ViewKey::Friends,
             } if self.mentions.dm_id.borrow().is_some() => self.refresh_composer(cx),
             _ => {}
         }
@@ -748,15 +826,33 @@ impl ConversationPane {
             return;
         };
         let availability = self.availability(cx);
+        let this = cx.entity().downgrade();
         cx.defer(move |cx| {
             window
                 .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.end_edit_if_blocked(&availability, window, cx)
+                    })
+                    .ok();
                     composer.update(cx, |composer, cx| {
                         composer.set_availability(availability, window, cx)
                     });
                 })
                 .ok();
         });
+    }
+
+    /// A block landing while a message is being edited in place closes the editor: nothing can
+    /// be sent to that DM any more.
+    fn end_edit_if_blocked(
+        &mut self,
+        availability: &Availability,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(availability, Availability::Blocked { .. }) && self.editing.is_some() {
+            self.finish_edit(window, cx);
+        }
     }
 
     /// Applies ops to the mirror. True if the reply quotes changed.
@@ -1073,8 +1169,195 @@ impl Render for ConversationPane {
 
 #[cfg(test)]
 mod tests {
+    use super::side::tests::{PaneRig, pane_rig};
     use super::*;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
     use std::prelude::rust_2024::test;
+
+    // ---- Typing signals: a start at most every 3 s, a stop after 5 s idle or at once on
+    // sending, clearing, leaving and the window going to the background. ----
+
+    type TypingLog = Rc<RefCell<Vec<(Conversation, bool)>>>;
+
+    fn channel(id: &str) -> Conversation {
+        Conversation::Channel { id: id.into() }
+    }
+
+    /// The pane in a window, with the typing it sends kept instead of going to core's socket.
+    fn typing_rig(cx: &mut TestAppContext) -> (PaneRig, TypingLog) {
+        let rig = pane_rig(cx, 900.);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        rig.pane.update(cx, |pane, _| {
+            let sent = sent.clone();
+            pane.typing_out = Rc::new(move |conversation, started| {
+                sent.borrow_mut().push((conversation, started));
+            });
+        });
+        (rig, sent)
+    }
+
+    /// Shows `conversation` as the shell does, and draws the composer's frame.
+    fn open(rig: &PaneRig, cx: &mut TestAppContext, conversation: Conversation) {
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.show(conversation, None, None, window, cx)
+            });
+            window.render_frame(cx);
+        })
+        .expect("window");
+        cx.run_until_parked();
+    }
+
+    fn with<R>(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> R {
+        let out = cx
+            .update_window(rig.window, |_, window, cx| {
+                window.render_frame(cx);
+                let out = f(window, cx);
+                window.render_frame(cx);
+                out
+            })
+            .expect("window");
+        cx.run_until_parked();
+        out
+    }
+
+    fn type_text(rig: &PaneRig, cx: &mut TestAppContext, text: &str) {
+        with(rig, cx, |window, cx| window.input(text, cx));
+    }
+
+    fn press(rig: &PaneRig, cx: &mut TestAppContext, key: &str) {
+        with(rig, cx, |window, cx| window.press(key, cx));
+    }
+
+    fn idle(cx: &mut TestAppContext, duration: Duration) {
+        cx.executor().advance_clock(duration);
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn stopped_typing_goes_out_after_five_seconds_without_a_keystroke(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        type_text(&rig, cx, "h");
+        assert_eq!(*sent.borrow(), [(here.clone(), true)]);
+
+        idle(cx, Duration::from_secs(4));
+        assert_eq!(
+            *sent.borrow(),
+            [(here.clone(), true)],
+            "still typing, just inside the idle time"
+        );
+
+        idle(cx, Duration::from_secs(1));
+        assert_eq!(
+            *sent.borrow(),
+            [(here.clone(), true), (here.clone(), false)],
+            "stopped at 5 s"
+        );
+
+        idle(cx, Duration::from_secs(30));
+        assert_eq!(sent.borrow().len(), 2, "the countdown ended with the stop");
+    }
+
+    #[gpui_kit::test]
+    fn a_keystroke_restarts_the_idle_countdown(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        type_text(&rig, cx, "h");
+
+        idle(cx, Duration::from_secs(4));
+        type_text(&rig, cx, "e");
+        idle(cx, Duration::from_secs(4));
+        assert!(
+            sent.borrow().iter().all(|(_, started)| *started),
+            "no stop while the keys keep coming"
+        );
+
+        idle(cx, Duration::from_secs(1));
+        assert_eq!(
+            sent.borrow().last(),
+            Some(&(here, false)),
+            "stopped 5 s after the last keystroke"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn sending_stops_typing_at_once(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        type_text(&rig, cx, "hello");
+        press(&rig, cx, "enter");
+        assert_eq!(
+            *sent.borrow(),
+            [(here.clone(), true), (here.clone(), false)]
+        );
+
+        idle(cx, Duration::from_secs(30));
+        assert_eq!(sent.borrow().len(), 2, "no second stop");
+    }
+
+    #[gpui_kit::test]
+    fn clearing_the_field_stops_typing_at_once(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        type_text(&rig, cx, "h");
+        press(&rig, cx, "backspace");
+        assert_eq!(
+            *sent.borrow(),
+            [(here.clone(), true), (here.clone(), false)]
+        );
+
+        idle(cx, Duration::from_secs(30));
+        assert_eq!(sent.borrow().len(), 2, "no second stop");
+    }
+
+    #[gpui_kit::test]
+    fn switching_conversation_stops_typing_at_once(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let first = channel("first");
+        open(&rig, cx, first.clone());
+        type_text(&rig, cx, "h");
+        open(&rig, cx, channel("second"));
+        assert_eq!(*sent.borrow(), [(first.clone(), true), (first, false)]);
+
+        idle(cx, Duration::from_secs(30));
+        assert_eq!(sent.borrow().len(), 2, "no second stop");
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_screen_stops_typing_at_once(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        type_text(&rig, cx, "h");
+        rig.pane.update(cx, |pane, cx| pane.hide(cx));
+        assert_eq!(*sent.borrow(), [(here.clone(), true), (here, false)]);
+
+        idle(cx, Duration::from_secs(30));
+        assert_eq!(sent.borrow().len(), 2, "no second stop");
+    }
+
+    #[gpui_kit::test]
+    fn the_window_going_to_the_background_stops_typing_at_once(cx: &mut TestAppContext) {
+        let (rig, sent) = typing_rig(cx);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        type_text(&rig, cx, "h");
+        rig.pane.update(cx, |pane, cx| pane.set_focused(false, cx));
+        assert_eq!(*sent.borrow(), [(here.clone(), true), (here, false)]);
+
+        idle(cx, Duration::from_secs(30));
+        assert_eq!(sent.borrow().len(), 2, "no second stop");
+    }
 
     fn permissions() -> ChannelPermissions {
         ChannelPermissions {

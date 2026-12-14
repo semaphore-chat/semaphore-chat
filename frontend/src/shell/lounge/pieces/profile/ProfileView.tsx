@@ -1,16 +1,20 @@
 /**
  * A person's profile as the new shell shows it (#848 C4, U2): the kit `ProfileCover` (banner and avatar), their name
- * and handle, their status and their "About me", then the caller's actions. The profile Sheet, the 1:1 conversation's
+ * and handle, their status and their "About me", in a community their "Member since" and roles, then the caller's
+ * actions. The profile Sheet, the 1:1 conversation's
  * right island and Settings > Profile's preview all draw this one view.
  */
 import type { JSX, ReactNode } from 'react';
-import { ProfileCover, Skeleton, Stack, Text, personColour, type Presence } from '../../../../kit';
+import { Pill, ProfileCover, Skeleton, Stack, Text, personColour, type Presence } from '../../../../kit';
 import type { PublicProfile } from '../../../../data/profile';
+import type { ProfileMembership } from '../../../../data/members';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 
 /** Long names, handles and words wrap instead of widening the view; the bio keeps its line breaks. */
 const WRAP = { overflowWrap: 'anywhere' } as const;
 const PARAGRAPHS = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } as const;
+/** A role's list item adds no box: the Pill is what the row lays out. */
+const ITEM = { display: 'contents' } as const;
 
 export type ProfileViewData = Pick<PublicProfile, 'id' | 'name' | 'username' | 'status' | 'bio'>;
 
@@ -21,11 +25,17 @@ export interface ProfileViewProps {
   presence?: Presence;
   /** The name's heading level: `h2` in a Sheet or an island, `h3` inside a settings section. */
   headingAs?: 'h2' | 'h3';
+  /**
+   * What the community it was opened in knows of them (Discord's profile): "Member since" and every role but the
+   * default one, highest first. None outside a community.
+   */
+  membership?: ProfileMembership;
   /** Buttons under the profile: Message, the friend button, Edit profile. */
   actions?: ReactNode;
 }
 
-export function ProfileView({ profile, avatarSrc, bannerSrc, presence, headingAs = 'h2', actions }: ProfileViewProps): JSX.Element {
+export function ProfileView({ profile, avatarSrc, bannerSrc, presence, headingAs = 'h2', membership, actions }: ProfileViewProps): JSX.Element {
+  const sectionAs = headingAs === 'h2' ? 'h3' : 'h4';
   return (
     <Stack gap="lg">
       <ProfileCover name={profile.name} colour={personColour(profile.id)} avatarSrc={avatarSrc} bannerSrc={bannerSrc} presence={presence} />
@@ -44,12 +54,36 @@ export function ProfileView({ profile, avatarSrc, bannerSrc, presence, headingAs
       )}
       {profile.bio !== null && (
         <Stack gap="xs">
-          <Text variant="section" as={headingAs === 'h2' ? 'h3' : 'h4'}>
+          <Text variant="section" as={sectionAs}>
             About me
           </Text>
           <Text as="p">
             <span style={PARAGRAPHS}>{profile.bio}</span>
           </Text>
+        </Stack>
+      )}
+      {membership !== undefined && membership.memberSince !== '' && (
+        <Stack gap="xs">
+          <Text variant="section" as={sectionAs}>
+            Member since
+          </Text>
+          <Text as="p">{membership.memberSince}</Text>
+        </Stack>
+      )}
+      {membership !== undefined && membership.roles.length > 0 && (
+        <Stack gap="xs">
+          <Text variant="section" as={sectionAs}>
+            Roles
+          </Text>
+          <div role="list" aria-label="Roles">
+            <Stack gap="xs" direction="row" wrap>
+              {membership.roles.map((role, index) => (
+                <span key={`${index}-${role}`} role="listitem" style={ITEM}>
+                  <Pill>{role}</Pill>
+                </span>
+              ))}
+            </Stack>
+          </div>
         </Stack>
       )}
       {actions}

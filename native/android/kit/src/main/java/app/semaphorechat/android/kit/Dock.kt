@@ -123,6 +123,8 @@ fun DockItem(
     current: Boolean = false,
     mentions: Int = 0,
     newMessages: Boolean = false,
+    /** The community's icon file id ([Avatar]'s `picture`). */
+    picture: String? = null,
 ) {
     val palette = Kit.palette
     val ring = Tokens.Border.Selected
@@ -148,7 +150,7 @@ fun DockItem(
             contentAlignment = Alignment.Center,
         ) {
             val pressed = pressedColour(interaction, Color.Transparent, Tokens.State.Pressed)
-            Avatar(name, colour = personColour(colourId), size = AvatarSize.Md, decorative = true)
+            Avatar(name, colour = personColour(colourId), size = AvatarSize.Md, decorative = true, picture = picture)
             if (pressed != Color.Transparent) {
                 Box(Modifier.size(Tokens.Avatar.Md).clip(CircleShape).background(palette.text.copy(alpha = Tokens.State.Pressed)))
             }

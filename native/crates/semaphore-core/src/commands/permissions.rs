@@ -2,19 +2,22 @@
 //!
 //! Worked out the way the server decides, so a UI never re-derives RBAC:
 //!
-//! - The instance owner skips RBAC (`RbacGuard`), except the rank rule of ban, kick and timeout,
-//!   which the server applies to them too today (`ModerationService::canModerate`, #679); those
-//!   show refused with `NotAllowed::Rank` until the server changes.
+//! - The instance owner skips RBAC (`RbacGuard`) and the rank rule of ban, kick and timeout too
+//!   (`ModerationService::assertMayModerate`, #722), but never moderates themselves.
 //! - Community actions are the union of the user's community roles (`roles/my/community`). The
 //!   channel-scoped resources of W5 (channel update and delete, webhooks, private members) check
 //!   actions a channel's overrides can't change (`CHANNEL_SCOPED_ACTIONS` leaves them out), so the
 //!   community roles decide them exactly.
 //! - Moderating a member needs a role strictly outranking theirs (lower position ranks higher; no
-//!   role ranks below everyone). The member's roles come from `roles/user/{id}/community/{id}`,
+//!   role ranks below everyone); the instance owner moderates past rank, but not themselves. The member's roles come from `roles/user/{id}/community/{id}`,
 //!   one read per member asked about. The server doesn't expose this (#663).
-//! - Creating an invite needs community CREATE_INVITE and instance CREATE_INSTANCE_INVITE;
-//!   deleting one, instance DELETE_INSTANCE_INVITE (the server checks nothing else). Those flags
-//!   also change with `ViewKey::InstancePermissions`.
+//! - Creating an invite, and listing the community's, needs community CREATE_INVITE or full
+//!   instance authority (the owner, or every Instance Admin action held;
+//!   `InviteService.firstCommunityNotInvitableTo`, #685). Deleting someone else's
+//!   needs community DELETE_INVITE or instance DELETE_INSTANCE_INVITE (`deleteInvite`); the
+//!   creator may always delete their own. `InviteRow::deletable` works that out per invite, with
+//!   DELETE_INVITE needed in every community it names. The instance flag also changes with
+//!   `ViewKey::InstancePermissions`.
 
 use std::collections::BTreeSet;
 
@@ -139,7 +142,18 @@ impl State {
         }
     }
 
-    fn w5b_instance_has(&mut self, action: RbacAction) -> bool {
+    /// `hasFullInstanceAuthority`: the owner, or every action of the default Instance Admin role
+    /// held. Asks for the instance roles when they aren't known (then false).
+    pub(crate) fn w5b_full_authority(&mut self) -> bool {
+        if self.is_instance_owner() {
+            return true;
+        }
+        self.ensure_query(shared::op(shared::INSTANCE_ROLES));
+        self.instance_authority()
+            .is_some_and(|authority| authority.full)
+    }
+
+    pub(crate) fn w5b_instance_has(&mut self, action: RbacAction) -> bool {
         if self.is_instance_owner() {
             return true;
         }
@@ -180,9 +194,9 @@ impl State {
             create_sound: has("CREATE_SOUNDBOARD_SOUND"),
             delete_sound: has("DELETE_SOUNDBOARD_SOUND"),
             manage_webhooks: has("MANAGE_WEBHOOKS"),
-            create_invite: has("CREATE_INVITE")
-                && self.w5b_instance_has(RbacAction::CreateInstanceInvite),
-            delete_invite: self.w5b_instance_has(RbacAction::DeleteInstanceInvite),
+            create_invite: has("CREATE_INVITE") || self.w5b_full_authority(),
+            delete_invite: has("DELETE_INVITE")
+                || self.w5b_instance_has(RbacAction::DeleteInstanceInvite),
             ban: has("BAN_USER"),
             unban: has("UNBAN_USER"),
             kick: has("KICK_USER"),
@@ -309,8 +323,9 @@ impl Core {
                     ..Default::default()
                 };
             }
-            // `canModerate`: a role, strictly better than theirs; the owner gets no way past it.
-            let outranks = me.best != i64::MAX && me.best < them.best;
+            // `assertMayModerate`: the instance owner moderates past rank (anyone but themselves,
+            // handled above); everyone else needs a role strictly better than the target's.
+            let outranks = me.owner || (me.best != i64::MAX && me.best < them.best);
             let (ban, kick, timeout) = (
                 me.has("BAN_USER"),
                 me.has("KICK_USER"),
