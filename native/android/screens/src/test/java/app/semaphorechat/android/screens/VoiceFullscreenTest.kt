@@ -14,7 +14,9 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import app.semaphorechat.android.kit.voice.FocusedShareText
+import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.WatchText
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +39,8 @@ class VoiceFullscreenTest {
     private val window = FakeWindow()
 
     private val me = VoiceParticipant("me", "Me", self = true)
-    private val bobSharing = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob")
+    private val bobSharing = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob", screenWatched = true)
+    private val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
     private val bob = VoiceParticipant("bob", "Bob")
 
     private fun call(people: List<VoiceParticipant>, status: CallStatus = CallStatus.Connected) =
@@ -55,6 +58,7 @@ class VoiceFullscreenTest {
                         none, none, none, none, none,
                         focusedShare = "bob",
                         fullscreenWindow = window,
+                        participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
                     )
                 }
             }
@@ -143,6 +147,20 @@ class VoiceFullscreenTest {
         rule.runOnUiThread { state(listOf(me, bob), CallStatus.Connected) }
         rule.waitForIdle()
         rule.onNodeWithContentDescription(VoiceCallText.EXIT_FULLSCREEN).assertDoesNotExist()
+        rule.onNodeWithContentDescription(VoiceCallText.AUDIO_OUTPUT).assertExists()
+        assertEquals("the window was restored", 1, window.exits)
+    }
+
+    @Test
+    fun stopWatchingInFullscreenLeavesItForTheGrid() {
+        show({ listOf(me, bobSharing) })
+        enterFullscreen()
+
+        rule.onNodeWithContentDescription(WatchText.STOP_WATCHING_STREAM).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(Triple("bob", StreamKind.Screen, false)), watches)
+        rule.onNodeWithContentDescription(VoiceCallText.EXIT_FULLSCREEN).assertDoesNotExist()
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).assertDoesNotExist()
         rule.onNodeWithContentDescription(VoiceCallText.AUDIO_OUTPUT).assertExists()
         assertEquals("the window was restored", 1, window.exits)
     }

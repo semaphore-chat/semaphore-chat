@@ -122,7 +122,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Speaking indicators | done | `kit/kit/voice/SpeakingAvatar.kt:37` | |
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
 | Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
-| Voice | Watch / Stop watching (opt-in streams) | missing | `app/voice/SubscriptionPolicy.kt` | #1125 |
+| Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
 | Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |

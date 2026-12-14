@@ -82,6 +82,16 @@ object SemaphoreHost {
             gateway.snapshot().participants.firstOrNull { it.identity == identity }?.audioTracks?.size ?: 0
 
         /**
+         * How many of [identity]'s video tracks the engine asks the server for (the SDK's
+         * `isDesired`). Stop watching sets it false and tells the server at once; the SDK keeps
+         * the track object on the publication until the server renegotiates, so
+         * [subscribedVideoTracks] can lag behind it.
+         */
+        fun desiredVideoTracks(identity: String): Int =
+            gateway.snapshot().participants.firstOrNull { it.identity == identity }
+                ?.publications?.count { it.video && it.desired } ?: 0
+
+        /**
          * How many of [identity]'s video tracks are subscribed (the device test asserts a tile on
          * screen made the engine subscribe the demo's camera).
          */
@@ -403,6 +413,7 @@ object SemaphoreHost {
             outputs = VoiceOutputs.of(gateway.audioOutputs),
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
+            watchLog = { android.util.Log.i("SemaphoreWatch", it) },
             mediaSettings = voiceSettings.settings,
             engineControls = engine,
             cameraAllowed = {

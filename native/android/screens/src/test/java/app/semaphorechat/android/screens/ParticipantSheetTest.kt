@@ -21,6 +21,7 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.WatchText
 import app.semaphorechat.android.kit.voice.description
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,6 +73,7 @@ class ParticipantSheetTest {
         },
         cancelRemove = { log += "cancel-remove" },
         confirmRemove = { log += "confirm-remove" },
+        watch = { id, kind, on -> log += "watch $id $kind $on" },
     )
 
     private fun show(focused: String? = null) {
@@ -100,6 +102,34 @@ class ParticipantSheetTest {
     }
 
     @Test
+    fun theSheetWatchesAndStopsWatchingSomeonesStreams() {
+        model = model.copy(participants = listOf(me, bob.copy(cameraTrack = "cam-bob", screenTrack = "screen-bob")), sheet = ParticipantSheetState("bob"))
+        show()
+        rule.onNodeWithText(WatchText.WATCH_CAMERA).performClick()
+        rule.onNodeWithText(WatchText.WATCH_STREAM).performClick()
+        assertEquals(listOf("watch bob Camera true", "watch bob Screen true"), log)
+
+        log.clear()
+        rule.runOnUiThread {
+            model = model.copy(
+                participants = listOf(me, bob.copy(cameraTrack = "cam-bob", screenTrack = "screen-bob", cameraWatched = true, screenWatched = true)),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText(WatchText.STOP_WATCHING_CAMERA).performClick()
+        rule.onNodeWithText(WatchText.STOP_WATCHING_STREAM).performClick()
+        assertEquals(listOf("watch bob Camera false", "watch bob Screen false"), log)
+    }
+
+    @Test
+    fun nothingToWatchOffersNoWatchRows() {
+        model = model.copy(sheet = ParticipantSheetState("bob"))
+        show()
+        rule.onNodeWithText(WatchText.WATCH_CAMERA).assertDoesNotExist()
+        rule.onNodeWithText(WatchText.WATCH_STREAM).assertDoesNotExist()
+    }
+
+    @Test
     fun aLongPressOnSomeonesTileOpensTheirOptionsToo() {
         show()
         rule.onNodeWithContentDescription(bob.description()).performTouchInput { longClick() }
@@ -113,7 +143,8 @@ class ParticipantSheetTest {
         show()
         rule.onNodeWithContentDescription("Bob's screen").performClick()
         rule.waitForIdle()
-        assertTrue("a tap opens no sheet", log.isEmpty())
+        assertEquals("a tap watches the share and opens no sheet", listOf("watch bob Screen true"), log)
+        log.clear()
         rule.onNodeWithContentDescription("Bob's screen").performTouchInput { longClick() }
         rule.waitForIdle()
         assertEquals(listOf("open bob"), log)
