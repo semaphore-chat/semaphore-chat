@@ -116,12 +116,20 @@ if [ "${1:-}" != --inner ]; then
   # Named per checkout, like the emulator's container, so a run in another checkout (which
   # starts and removes its own LiveKit) never removes this one's.
   export LK_STACK_NAME="native-android-lk-$checkout"
+  # At debug level the server logs each offer it receives and each answer it sends; the whole log
+  # is saved with the test results (CI uploads them), so a call that never negotiated says which
+  # side dropped its offer or answer (#1303).
+  export LK_LOG_LEVEL=debug
+  lk_log="$NATIVE_DIR/android/app/build/outputs/androidTest-results/livekit-server.log"
   voice_room="$(entity_uuid vc-squad)"
   remove_container() {
     if [ -n "$watcher_pid" ]; then kill "$watcher_pid" 2>/dev/null || true; fi
     rm -rf "$signal_dir"
     docker rm -f "$container" >/dev/null 2>&1 || true
-    if [ "$lk_up" = 1 ]; then bash "$LK_STACK" down >/dev/null 2>&1 || true; fi
+    if [ "$lk_up" = 1 ]; then
+      if [ -d "$(dirname "$lk_log")" ]; then bash "$LK_STACK" save "$lk_log" >/dev/null 2>&1 || true; fi
+      bash "$LK_STACK" down >/dev/null 2>&1 || true
+    fi
   }
   # Set before anything starts, so no signal can leave the container behind. A signal exits the
   # script, which runs the EXIT trap that removes the container. It
@@ -331,8 +339,11 @@ echo "=== microphone and camera permissions for DeviceVoiceTest"
 "$ADB" install -r -t "$APP/build/outputs/apk/debug/app-debug.apk" >/dev/null
 "$ADB" shell pm grant app.semaphorechat.android android.permission.RECORD_AUDIO
 "$ADB" shell pm grant app.semaphorechat.android android.permission.BLUETOOTH_CONNECT
-# The emulator may have no camera device: the camera test skips its publish assertion then.
+# The camera test skips only on a device whose CameraManager lists no camera (the CI emulator has one).
 "$ADB" shell pm grant app.semaphorechat.android android.permission.CAMERA
+# Room in the log buffer for the LiveKit SDK's debug lines: the per-test logcat and a test's own
+# read of the peer connections' states must not lose a call's start (#1303).
+"$ADB" logcat -G 16M || true
 
 # The demo participant joins now, not at the start: its tone is 30 minutes long (the run itself takes
 # about 7), and the build above can take a good part of that on a cold runner.
@@ -415,8 +426,8 @@ fi
 # check (pixels found, and where the screenshot went), and DeviceNotifyTest's report of whether a
 # mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed.
 echo "=== timings, avatar, Doze and teardown"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I 2>/dev/null \
-  | grep -E 'SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown' || true
+"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I SemaphorePublishLoop:I 2>/dev/null \
+  | grep -E "SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop" || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then

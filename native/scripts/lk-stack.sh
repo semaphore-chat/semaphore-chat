@@ -5,6 +5,7 @@
 #   native/scripts/lk-stack.sh down
 #   native/scripts/lk-stack.sh logs [<lines, default 200>]
 #                                            # the server's log tail, for a failed test's output
+#   native/scripts/lk-stack.sh save <file>   # the server's whole log, each line cut short, into <file>
 #   native/scripts/lk-stack.sh url           # ws:// address, reachable from containers and the host
 #   native/scripts/lk-stack.sh key           # the API key tokens are signed with
 #   native/scripts/lk-stack.sh secret        # its secret (the device test mints an admin token)
@@ -15,6 +16,8 @@
 #
 # LK_STACK_NAME names the containers (default native-spike-livekit); the Android device test sets
 # a per-checkout one so parallel checkouts do not remove each other's server.
+# LK_LOG_LEVEL sets the server's log level (default info). The Android device test runs it at
+# debug, so a call that never negotiates shows whether the server received and answered each offer.
 #
 # native/fixtures/media/call-tone.ogg is a generated 5-minute mono 48 kHz Opus tone (440 Hz sine,
 # ~6 kb/s, ~210 KB). To regenerate it, from the repository root:
@@ -38,6 +41,7 @@ CLI_IMAGE=livekit/livekit-cli@sha256:04eff828f8edd810b996c18456a6260ba0698a60f8e
 KEY=devkey
 SECRET=secret-that-is-at-least-32-characters-long
 ROOM=native-port-measure
+LOG_LEVEL="${LK_LOG_LEVEL:-info}"
 WORKERS=()
 
 ip_of() {
@@ -49,8 +53,8 @@ up() {
   "$ROOT/scripts/test-net.sh" >/dev/null
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --network semaphore-test \
-    -e LIVEKIT_CONFIG="$(printf 'port: 7880\nrtc:\n  tcp_port: 7881\n  port_range_start: %d\n  port_range_end: %d\n  use_external_ip: false\nvideo:\n  codec_regression_threshold: 1\nkeys:\n  %s: %s\n' \
-      "$PORT_START" "$((PORT_START + ports - 1))" "$KEY" "$SECRET")" \
+    -e LIVEKIT_CONFIG="$(printf 'port: 7880\nlogging:\n  level: %s\nrtc:\n  tcp_port: 7881\n  port_range_start: %d\n  port_range_end: %d\n  use_external_ip: false\nvideo:\n  codec_regression_threshold: 1\nkeys:\n  %s: %s\n' \
+      "$LOG_LEVEL" "$PORT_START" "$((PORT_START + ports - 1))" "$KEY" "$SECRET")" \
     "$SERVER_IMAGE" >/dev/null
   local address; address="$(ip_of)"
   for _ in $(seq 1 60); do
@@ -70,6 +74,12 @@ logs() {
   echo "--- LiveKit server log ($NAME), last $lines lines ---"
   docker logs --tail "$lines" "$NAME" 2>&1 | cut -c1-1500 || true
   echo "--- end of LiveKit server log ---"
+}
+
+# The whole log, for a run's artifacts: at debug level a call's offers and answers are in it.
+save() {
+  local file="${1:?file}"
+  docker logs "$NAME" 2>&1 | cut -c1-4000 >"$file" || true
 }
 
 # A participant that publishes audio, for a call's subscribe side: the CLI publishes a file as its
@@ -154,10 +164,11 @@ case "${1:-}" in
   up) shift; up "$@" ;;
   down) down ;;
   logs) shift; logs "$@" ;;
+  save) shift; save "$@" ;;
   url) echo "ws://$(ip_of):7880" ;;
   key) echo "$KEY" ;;
   secret) echo "$SECRET" ;;
   join-demo) shift; join-demo "$@" ;;
   measure) shift; measure "$@" ;;
-  *) sed -n '2,15p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,16p' "$0" >&2; exit 2 ;;
 esac

@@ -126,6 +126,11 @@ class CallSoundboardStoreTest {
         assertEquals("The call refused the soundboard.", store.model.value.sheet.error)
         assertNull(store.model.value.sheet.starting)
 
+        core.playFails = CoreException.Refused("FORBIDDEN", "The server said no.")
+        store.play("s1")
+        runCurrent()
+        assertEquals("a refusal's own words", "The server said no.", store.model.value.sheet.error)
+
         core.playFails = CoreException.Unavailable("the soundboard")
         store.play("s1")
         runCurrent()
