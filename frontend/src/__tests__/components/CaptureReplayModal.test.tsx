@@ -22,8 +22,8 @@ vi.mock('../../utils/tokenService', async (importOriginal) => ({
   getAccessToken: () => token.value,
 }));
 
-// The real trim preview needs hls.js; this one only reports a range, which is
-// all the download needs.
+// The real trim preview needs a snapshot and a video element; this one only
+// reports a range, which is all the download needs.
 vi.mock('../../components/Voice/TrimPreview', async () => {
   const React = await import('react');
   return {
@@ -144,7 +144,7 @@ describe('CaptureReplayModal', () => {
     });
 
     it('downloads the trim range when a custom trim is on', async () => {
-      mockApi('passthrough');
+      mockApi();
       let streamQuery = '';
       server.use(
         http.get(`${BASE_URL}/api/livekit/replay/stream`, ({ request }) => {
@@ -158,7 +158,6 @@ describe('CaptureReplayModal', () => {
       Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
       vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
       const { user, onClose } = renderModal();
-      await waitUntilModeKnown();
 
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
       expect(await screen.findByTestId('trim-preview')).toBeInTheDocument();

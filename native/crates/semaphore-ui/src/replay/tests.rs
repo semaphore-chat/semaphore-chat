@@ -524,12 +524,22 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
     rig.click(cx, "capture-target-download");
     rig.click(cx, "capture-trim");
     rig.clear();
+    rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().clone();
+        let generation = trim
+            .read(cx)
+            .pending_snapshot()
+            .expect("a snapshot asked for");
+        trim.update(cx, |trim, cx| {
+            trim.set_snapshot(generation, ready_snapshot("snap-1", 90), cx)
+        });
+    });
     rig.click(cx, "capture-go");
     assert_eq!(
         rig.events(),
         [CaptureEvent::DownloadOnly {
             minutes: ReplayMinutes::Ten,
-            // The session holds 90 s; a fresh trim takes its last 60.
+            // The snapshot holds 90 s; a fresh trim takes its last 60.
             trim: Some(ReplayTrim {
                 start_seconds: 30,
                 end_seconds: 90

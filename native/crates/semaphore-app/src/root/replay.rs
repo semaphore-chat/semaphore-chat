@@ -32,7 +32,8 @@ use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, VoiceRoom, replay_unsupported_line,
+    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, VoiceRoom,
+    replay_unsupported_line,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};

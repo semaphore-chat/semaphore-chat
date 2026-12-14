@@ -245,7 +245,9 @@ describe('LivekitReplayService', () => {
         await jest.advanceTimersByTimeAsync(30_000);
 
         expect(db.egressSession.findUnique).not.toHaveBeenCalled();
-        expect(unitRef.get(WebsocketService).sendToRoom).not.toHaveBeenCalledWith(
+        expect(
+          unitRef.get(WebsocketService).sendToRoom,
+        ).not.toHaveBeenCalledWith(
           'user:user-1',
           ServerEvents.EGRESS_SEGMENTS_READY,
           expect.anything(),
@@ -265,9 +267,9 @@ describe('LivekitReplayService', () => {
       });
       passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
 
-      await expect(service.streamReplay('user-1', { durationMinutes: 1 })).resolves.toBe(
-        '/work/clips/x.mp4',
-      );
+      await expect(
+        service.streamReplay('user-1', { durationMinutes: 1 }),
+      ).resolves.toBe('/work/clips/x.mp4');
       expect(passthrough.copyClipNow).toHaveBeenCalledWith(snapshot, {
         startSeconds: 240,
         endSeconds: 300,
@@ -279,9 +281,9 @@ describe('LivekitReplayService', () => {
         ...session,
         videoCodec: 'vp8',
       });
-      await expect(service.streamReplay('user-1', { durationMinutes: 1 })).rejects.toThrow(
-        UnprocessableEntityException,
-      );
+      await expect(
+        service.streamReplay('user-1', { durationMinutes: 1 }),
+      ).rejects.toThrow(UnprocessableEntityException);
       expect(passthrough.createSnapshot).not.toHaveBeenCalled();
     });
 
@@ -361,9 +363,9 @@ describe('LivekitReplayService', () => {
 
     it('has no active session answers 404', async () => {
       db.egressSession.findFirst.mockResolvedValue(null);
-      await expect(service.streamReplay('user-1', { durationMinutes: 1 })).rejects.toThrow(
-        /No active replay/,
-      );
+      await expect(
+        service.streamReplay('user-1', { durationMinutes: 1 }),
+      ).rejects.toThrow(/No active replay/);
     });
   });
 

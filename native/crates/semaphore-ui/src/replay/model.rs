@@ -3,8 +3,8 @@
 
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes,
-    ReplaySessionView, ReplayState, ReplayTrim, ShareVideoFormat, replay_unsupported_line,
+    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
+    ReplayTrim, ShareVideoFormat, replay_unsupported_line,
 };
 use std::time::Duration;
 
