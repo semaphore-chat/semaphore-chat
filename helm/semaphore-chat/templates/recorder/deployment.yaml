@@ -86,8 +86,6 @@ spec:
               value: {{ .Values.replayStorage.mountPath | quote }}
             - name: RECORDER_MAX_SESSIONS
               value: {{ .Values.recorder.maxSessions | quote }}
-            - name: RECORDER_H264
-              value: {{ .Values.recorder.h264 | quote }}
             - name: RECORDER_ID
               valueFrom:
                 fieldRef:

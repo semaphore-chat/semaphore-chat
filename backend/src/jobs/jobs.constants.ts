@@ -6,17 +6,9 @@
 export const MESSAGE_FANOUT_QUEUE = 'message-fanout';
 export const LINK_PREVIEWS_QUEUE = 'link-previews';
 export const TIMEOUT_EXPIRY_QUEUE = 'timeout-expiry';
-/** Passthrough replay: clip encodes, consumed only by the replay worker process. */
-export const REPLAY_CLIP_ENCODE_QUEUE = 'replay-clip-encode';
-
 /** Redis key prefix of every BullMQ queue (JobsModule) */
 export const JOBS_QUEUE_PREFIX = 'semaphore:jobs';
-/** Passthrough replay: parent of each encode, turns the encoded file into a clip (API). */
-export const REPLAY_CLIP_FINALIZE_QUEUE = 'replay-clip-finalize';
-/**
- * Passthrough replay, H.264 recordings: the clip stream-copied into an MP4
- * and made a clip in one job, consumed by the API (no worker, no encode).
- */
+/** Passthrough replay: a clip stream-copied into an MP4 and made a clip. */
 export const REPLAY_CLIP_QUEUE = 'replay-clip';
 
 /**

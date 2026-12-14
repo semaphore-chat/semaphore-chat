@@ -45,49 +45,39 @@ export interface TimeoutExpiryJobData {
 
 /**
  * What a passthrough clip is cut from: the snapshot's chunk list (see
- * livekit/replay-media.ts), written to disk by the worker.
+ * livekit/replay-media.ts), written to disk by the API.
  */
 export interface ReplayClipSource {
   /** ffconcat list of the chunks (absolute paths on the replay volume) */
   concat: string;
   durationSeconds: number;
   hasAudio: boolean;
-  /** Size the clip is encoded at (the largest picture of the chunks) */
+  /** The largest picture of the chunks */
   width: number;
   height: number;
 }
 
-/** Payload for the `replay-clip-encode` queue (replay worker). */
-export interface ReplayClipEncodeJobData {
+/** The copy of an H.264 clip, as the `replay-clip` job's payload. */
+export interface ReplayClipCopyInput {
   source: ReplayClipSource;
   startSeconds: number;
   endSeconds: number;
-  /** Absolute path the worker writes the MP4 to (on the replay volume) */
+  /** Absolute path the copy writes the MP4 to (on the replay volume) */
   outputPath: string;
 }
 
-/**
- * Payload for the `replay-clip` queue (API): an H.264 clip, copied from the
- * chunks (`copy`, as an encode job's data), then finalized like an encoded one.
- */
+/** Payload for the `replay-clip` queue (API): copy the chunks, then finalize. */
 export interface ReplayClipCopyJobData {
-  copy: ReplayClipEncodeJobData;
+  copy: ReplayClipCopyInput;
   finalize: ReplayClipFinalizeJobData;
 }
 
-/** Result of a `replay-clip-encode` job. */
-export interface ReplayClipEncodeResult {
+/** Result of a `replay-clip` job. */
+export interface ReplayClipCopyResult {
   outputPath: string;
-  /**
-   * The worker's configured encoder (absent from workers before it was
-   * added); with `fallback`, libx264 made the clip instead
-   */
-  encoder?: string;
-  /** True when the hardware encoder failed and libx264 made it */
-  fallback?: boolean;
 }
 
-/** Payload for the `replay-clip-finalize` queue (API), the encode's parent. */
+/** What a copy makes into a clip: its destination and duration fields. */
 export interface ReplayClipFinalizeJobData {
   userId: string;
   sessionId: string;

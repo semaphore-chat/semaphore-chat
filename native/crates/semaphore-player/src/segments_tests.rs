@@ -129,7 +129,7 @@ fn demuxed(units: Vec<Unit>) -> Demuxed {
 
 #[test]
 fn a_segment_starts_at_its_first_video_pts_with_audio_ahead_kept_before_it() {
-    // As ffmpeg's HLS muxer cuts (fixtures/ts): audio from 0.187 s before the keyframe.
+    // As ffmpeg's segment muxer cuts (fixtures/ts): audio from 0.187 s before the keyframe.
     let d = demuxed(vec![
         unit(A, Some(1_027_200), true),
         unit(V, Some(1_044_000), true),

@@ -49,9 +49,6 @@ impl ReplayBackend for FakeBackend {
     ) -> BackendResult<wire::SessionInfoResponseDto> {
         self.w4.run("session_info", &[]).await
     }
-    async fn livekit_controller_get_preview_playlist(&self) -> BackendResult<String> {
-        self.w4.run("playlist", &[]).await
-    }
     async fn livekit_controller_stream_replay(
         &self,
         duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
@@ -67,7 +64,7 @@ impl ReplayBackend for FakeBackend {
             (Some(start), Some(end)) => format!("{minutes} {start} {end}"),
             _ => minutes,
         };
-        // A bare array is MP4 bytes; an object says its `contentType` too (a VP8 share's WebM).
+        // A bare array is MP4 bytes; an object says its `contentType` too.
         let value: Value = self.w4.run("stream", &[&call]).await?;
         let (bytes, content_type) = match value {
             Value::Array(_) => (serde_json::from_value(value).unwrap(), None),

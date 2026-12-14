@@ -13,8 +13,8 @@ use crate::theme::SemTheme as _;
 use crate::voice::VideoFrames;
 use gpui_kit::*;
 use semaphore_core::model::{
-    Clip, ClipsView, ErrorView, LoadState, ReplayPreviewKind, ReplaySessionView, ReplaySnapshot,
-    ReplaySnapshotResult, ReplayState, ShareVideoFormat,
+    Clip, ClipsView, ErrorView, LoadState, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
+    ReplayState, ShareVideoFormat,
 };
 use semaphore_core::player::{PlaybackState, PlayerError, PlayerEvent};
 use std::time::Duration;
@@ -39,15 +39,6 @@ fn session(seconds: u32) -> ReplaySessionView {
         total_seconds: seconds,
         start_ms: Some(CAPTURED),
         end_ms: Some(CAPTURED + i64::from(seconds) * 1000),
-        preview: ReplayPreviewKind::Hls,
-    }
-}
-
-/// A passthrough recording's session: its preview is a snapshot.
-fn passthrough(seconds: u32) -> ReplaySessionView {
-    ReplaySessionView {
-        preview: ReplayPreviewKind::Snapshot,
-        ..session(seconds)
     }
 }
 
@@ -143,6 +134,8 @@ impl Capture {
         Self {
             trim_on: true,
             preview: Some(preview),
+            // The trim previews a snapshot: its player opens once the snapshot is in.
+            snapshot: snapshot(252),
             ..Self::new()
         }
     }
@@ -446,6 +439,7 @@ pub fn stories() -> Vec<Story> {
         // The trim.
         Story::new("replay-trim", |_, window, cx| {
             Capture {
+                snapshot: snapshot(252),
                 trim_on: true,
                 ..Capture::new()
             }
@@ -453,6 +447,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-trim-limits", |_, window, cx| {
             Capture {
+                snapshot: snapshot(252),
                 trim_on: true,
                 trim: Some((0, 252)),
                 ..Capture::new()
@@ -461,6 +456,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-trim-shortest", |_, window, cx| {
             Capture {
+                snapshot: snapshot(252),
                 trim_on: true,
                 trim: Some((251, 252)),
                 ..Capture::new()
@@ -469,6 +465,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-trim-long-buffer", |_, window, cx| {
             Capture {
+                snapshot: snapshot(1500),
                 session: session(1500),
                 trim_on: true,
                 trim: Some((640, 815)),
@@ -486,6 +483,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-trim-download", |_, window, cx| {
             Capture {
+                snapshot: snapshot(252),
                 trim_on: true,
                 target: CaptureTarget::Download,
                 ..Capture::new()
@@ -528,10 +526,10 @@ pub fn stories() -> Vec<Story> {
             })
             .story(window, cx)
         }),
-        // A passthrough recording: the trim previews a snapshot, and the clip is queued.
+        // The trim previews a snapshot, and the clip is queued.
         Story::new("replay-snapshot-preview", |_, window, cx| {
             Capture {
-                session: passthrough(95),
+                session: session(95),
                 snapshot: snapshot(95),
                 ..Capture::preview(Preview::at(60, PlaybackState::Playing))
             }
@@ -539,7 +537,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-snapshot-loading", |_, window, cx| {
             Capture {
-                session: passthrough(95),
+                session: session(95),
                 trim_on: true,
                 ..Capture::new()
             }
@@ -547,7 +545,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-snapshot-failed", |_, window, cx| {
             Capture {
-                session: passthrough(95),
+                session: session(95),
                 trim_on: true,
                 snapshot: Some(Err(
                     "A replay preview is already being made. Wait for it to \
@@ -560,7 +558,7 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-capture-processing", |_, window, cx| {
             Capture {
-                session: passthrough(95),
+                session: session(95),
                 processing: true,
                 ..Capture::new()
             }

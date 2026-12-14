@@ -1,9 +1,9 @@
 // Package session runs one recording: it joins the room as a hidden
-// subscriber, takes the sharer's video (top simulcast layer) and audio
+// subscriber, takes the sharer's H.264 video (top simulcast layer) and audio
 // (plain Opus), and feeds them through the mux into chunks, reporting each
-// chunk on the events stream. A VP8 share is written as received (WebM,
-// VP8 and Opus); an H.264 share as Matroska, its video as received and its
-// audio encoded to AAC live (package aac), so a clip of it is a pure copy.
+// chunk on the events stream. The chunks are Matroska, the video as received
+// and the audio encoded to AAC live (package aac), so a clip of them is a
+// pure copy.
 package session
 
 import (
@@ -40,8 +40,7 @@ var (
 	ErrLeaseLost   = errors.New("lease lost") // another recorder owns it now
 	ErrUnpublished = errors.New("unpublished")
 	ErrLeft        = errors.New("left")
-	// The share's codec can't be recorded (not VP8 or H.264, or its audio
-	// not Opus)
+	// The share's codec can't be recorded (not H.264, or its audio not Opus)
 	ErrUnsupportedCodec = errors.New("unsupported codec")
 	// The share's video codec changed mid-recording (e.g. the SFU fell back
 	// to the VP8 backup codec of an H.264 share): the recording ends rather
@@ -49,21 +48,10 @@ var (
 	ErrCodecChanged = errors.New("codec changed")
 )
 
-// videoCodecOf is the recording codec for a video track's MIME type.
-func videoCodecOf(mime string) mux.Codec {
-	if strings.EqualFold(mime, webrtc.MimeTypeH264) {
-		return mux.H264
-	}
-	return mux.VP8
-}
-
-// codecChange is ErrCodecChanged when a recording in codec `recorded` (""
-// before the first video track) gets video in `mime`, else nil.
-func codecChange(recorded mux.Codec, mime string) error {
-	if recorded == "" || videoCodecOf(mime) == recorded {
-		return nil
-	}
-	return fmt.Errorf("%w: %s to %s", ErrCodecChanged, recorded, mime)
+// isH264 reports whether a video track's MIME type is H.264, the only codec
+// replay records.
+func isH264(mime string) bool {
+	return strings.EqualFold(mime, webrtc.MimeTypeH264)
 }
 
 // IdentityPrefix starts every recorder participant's identity, so the
@@ -83,10 +71,7 @@ type Config struct {
 	FFmpeg string
 	// H.264: ask for a keyframe when none has come for this long (0: never)
 	KeyframeEvery time.Duration
-	// Record H.264 shares (off: they fail with ErrUnsupportedCodec, as
-	// before H.264 recording, until the backend reads H.264 chunks)
-	H264 bool
-	Log  *slog.Logger
+	Log           *slog.Logger
 }
 
 // Store is the part of control.Control a recording uses.
@@ -99,17 +84,8 @@ type Store interface {
 	Publish(ctx context.Context, e control.Event) error
 }
 
-// ChunkFile is a VP8 chunk's file name.
-func ChunkFile(seq int) string { return fmt.Sprintf("c-%06d.webm", seq) }
-
-// ChunkFileFor is a chunk's file name for its codec: WebM for VP8,
-// Matroska for H.264.
-func ChunkFileFor(seq int, codec mux.Codec) string {
-	if codec == mux.H264 {
-		return fmt.Sprintf("c-%06d.mkv", seq)
-	}
-	return ChunkFile(seq)
-}
+// ChunkFile is a chunk's file name (Matroska, H.264 + AAC).
+func ChunkFile(seq int) string { return fmt.Sprintf("c-%06d.mkv", seq) }
 
 // The most audio frames held while the video codec isn't known yet.
 const maxHeldAudio = 1000
@@ -201,8 +177,7 @@ func Run(ctx context.Context, cfg Config, store Store, spec control.Spec) (runEr
 		codec := tr.Codec()
 		supported := strings.EqualFold(codec.MimeType, webrtc.MimeTypeOpus)
 		if kind == mux.Video {
-			supported = strings.EqualFold(codec.MimeType, webrtc.MimeTypeVP8) ||
-				(cfg.H264 && strings.EqualFold(codec.MimeType, webrtc.MimeTypeH264))
+			supported = isH264(codec.MimeType)
 		}
 		if !supported {
 			send(endEvent{fmt.Errorf("%w: %s %s", ErrUnsupportedCodec, kind, codec.MimeType)})
@@ -365,26 +340,20 @@ loop:
 					stop = fmt.Errorf("unexpected %s clock rate %d", e.kind, e.clock)
 					break loop
 				}
-				if e.kind == mux.Video {
-					if err := codecChange(videoCodec, e.mime); err != nil {
-						stop = err
-						break loop
-					}
+				if e.kind == mux.Video && videoCodec != "" && !isH264(e.mime) {
+					stop = fmt.Errorf("%w: h264 to %s", ErrCodecChanged, e.mime)
+					break loop
 				}
 				subAt[e.kind] = e.at
 				if e.kind == mux.Video && videoCodec == "" {
-					videoCodec = videoCodecOf(e.mime)
-					if videoCodec == mux.H264 {
-						h264Seen = newH264Watch(e.at)
-						if spec.AudioTrackSid != "" {
-							encoder = aac.New(aac.Config{FFmpeg: cfg.FFmpeg, Log: log,
-								Emit: func(o aac.Output) { send(aacEvent{o}) }})
-						}
+					videoCodec = mux.H264
+					h264Seen = newH264Watch(e.at)
+					if spec.AudioTrackSid != "" {
+						encoder = aac.New(aac.Config{FFmpeg: cfg.FFmpeg, Log: log,
+							Emit: func(o aac.Output) { send(aacEvent{o}) }})
 					}
 					m.SetVideoCodec(videoCodec)
-					if videoCodec == mux.H264 {
-						m.SetTopSize(e.topW, e.topH)
-					}
+					m.SetTopSize(e.topW, e.topH)
 					for _, a := range heldAudio {
 						audio(a)
 					}
@@ -490,16 +459,15 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 		}
 	}()
 	var f *framer.Framer
-	switch {
-	case kind == mux.Video && strings.EqualFold(tr.Codec().MimeType, webrtc.MimeTypeH264):
+	if kind == mux.Video {
 		f = framer.NewH264(tr.Codec().ClockRate, time.Second)
-	case kind == mux.Video:
-		f = framer.NewVideo(tr.Codec().ClockRate, time.Second)
-	default:
+	} else {
 		f = framer.NewAudio(tr.Codec().ClockRate, 300*time.Millisecond)
 	}
 	watch := newCodecWatch(tr.PayloadType(), tr.Codec().MimeType)
-	isH264 := kind == mux.Video && strings.EqualFold(tr.Codec().MimeType, webrtc.MimeTypeH264)
+	// Every video track is H.264 (others never get here): an access unit with
+	// no Annex B start code is the VP8 backup sent under its payload type.
+	video := kind == mux.Video
 	for ctx.Err() == nil {
 		p, _, err := tr.ReadRTP()
 		if err != nil {
@@ -514,7 +482,7 @@ func read(ctx context.Context, tr *webrtc.TrackRemote, kind mux.Kind, send func(
 		}
 		now := time.Now()
 		for _, fr := range f.Push(p) {
-			if isH264 && len(fr.Data) > 0 && !bytes.Contains(fr.Data, []byte{0, 0, 1}) {
+			if video && len(fr.Data) > 0 && !bytes.Contains(fr.Data, []byte{0, 0, 1}) {
 				err := fmt.Errorf("%w: an access unit on the announced H.264 track has no H.264 start code (the sender is probably sending VP8)",
 					ErrCodecChanged)
 				log.Error("ending the recording", "err", err, "bytes", len(fr.Data))
@@ -547,7 +515,11 @@ func (w *codecWatch) check(pt uint8, mimeNow func() string) error {
 	}
 	mime := mimeNow()
 	w.pt = webrtc.PayloadType(pt)
-	return codecChange(videoCodecOf(w.mime), mime)
+	if !isH264(mime) {
+		return fmt.Errorf("%w: h264 to %s", ErrCodecChanged, mime)
+	}
+	w.mime = mime
+	return nil
 }
 
 // h264KeyframeWait is how long an H.264 track may go without a keyframe

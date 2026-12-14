@@ -39,7 +39,7 @@ function mockPassthrough(...snapshots: Array<{ snapshotId: string; durationSecon
   const requests: number[] = [];
   server.use(
     http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
-      HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 95, recording: 'passthrough' }),
+      HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 95 }),
     ),
     http.post(`${BASE_URL}/api/livekit/replay/preview/snapshot`, () => {
       requests.push(Date.now());
@@ -133,7 +133,7 @@ describe('TrimPreview (passthrough recording)', () => {
     let calls = 0;
     server.use(
       http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
-        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 95, recording: 'passthrough' }),
+        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 95 }),
       ),
       http.post(`${BASE_URL}/api/livekit/replay/preview/snapshot`, async () => {
         calls += 1;

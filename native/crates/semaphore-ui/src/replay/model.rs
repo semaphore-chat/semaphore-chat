@@ -3,8 +3,8 @@
 
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplayPreviewKind,
-    ReplaySessionView, ReplayState, ReplayTrim, ShareVideoFormat, replay_unsupported_line,
+    AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
+    ReplayTrim, ShareVideoFormat, replay_unsupported_line,
 };
 use std::time::Duration;
 
@@ -55,14 +55,8 @@ pub enum BufferStatus {
 /// How far the line counts past the last session view: the server sends one about every 30 s.
 pub const BUFFER_LEAD: u32 = 40;
 
-/// The longest buffer the client knows of: 10 minutes, the last preset (the server's
-/// `SNAPSHOT_MAX_SECONDS`). An HLS buffer's cleanup age isn't reported, so it has no cap here.
+/// The longest buffer: 10 minutes, the last preset (the server's `SNAPSHOT_MAX_SECONDS`).
 pub const BUFFER_CAP: u32 = 600;
-
-/// The buffer's maximum length when the client knows it (a passthrough buffer).
-pub fn buffer_cap(session: &ReplaySessionView) -> Option<u32> {
-    (session.preview == ReplayPreviewKind::Snapshot).then_some(BUFFER_CAP)
-}
 
 /// `elapsed` is the time since the session view's `total_seconds` arrived: the line counts up
 /// from it between server updates.
@@ -84,7 +78,7 @@ pub fn buffer_status(
                 let ahead = elapsed.as_secs().min(u64::from(BUFFER_LEAD)) as u32;
                 let counted = session.total_seconds.saturating_add(ahead);
                 BufferStatus::Recording {
-                    seconds: Some(buffer_cap(session).map_or(counted, |cap| counted.min(cap))),
+                    seconds: Some(counted.min(BUFFER_CAP)),
                 }
             }
             _ => BufferStatus::Recording { seconds: None },

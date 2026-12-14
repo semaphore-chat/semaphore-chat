@@ -120,9 +120,6 @@ function failuresKey(sessionId: string): string {
  * Also reconciles every minute (on one replica): `want` entries whose
  * session is over are removed, and active sessions whose share ended or that
  * the recorder no longer has are closed.
- *
- * Runs only with REPLAY_RECORDING=passthrough; composite recording never
- * touches the recorder's keys.
  */
 @Injectable()
 export class ReplayRecorderEventsService
@@ -144,7 +141,6 @@ export class ReplayRecorderEventsService
   ) {}
 
   onApplicationBootstrap(): void {
-    if (this.passthrough.recordingMode !== 'passthrough') return;
     // A blocking read needs its own connection
     this.reader = this.redis.duplicate();
     this.running = true;
@@ -354,17 +350,12 @@ export class ReplayRecorderEventsService
       select: {
         id: true,
         status: true,
-        recording: true,
         videoCodec: true,
         userId: true,
         channelId: true,
       },
     });
-    if (
-      !session ||
-      session.recording !== 'passthrough' ||
-      session.status !== 'active'
-    ) {
+    if (!session || session.status !== 'active') {
       // Over (its directory is gone) or not ours
       this.logger.debug(
         `Ignoring recorder ${event.type} for inactive session ${sessionId}`,
@@ -461,7 +452,6 @@ export class ReplayRecorderEventsService
   /** See the class comment. */
   @Cron('*/1 * * * *')
   async reconcile(): Promise<void> {
-    if (this.passthrough.recordingMode !== 'passthrough') return;
     if (this.reconcileInProgress) return;
     this.reconcileInProgress = true;
     try {
@@ -476,7 +466,7 @@ export class ReplayRecorderEventsService
       if (locked !== 'OK') return;
       const wanted = new Set(await this.passthrough.wantedSessions());
       const active = await this.databaseService.egressSession.findMany({
-        where: { recording: 'passthrough', status: 'active' },
+        where: { status: 'active' },
         select: { id: true, startedAt: true },
       });
       const activeIds = new Set(active.map((s) => s.id));

@@ -1,15 +1,15 @@
 /**
  * useReplayBuffer Hook
  *
- * Automatically manages LiveKit egress recording when screen sharing.
+ * Automatically manages the replay recorder session when screen sharing.
  * Uses LiveKit event listeners to detect when screen share starts/stops.
  *
  * When user publishes screen share track:
  * - Extracts track IDs (video + audio)
- * - Calls backend to start egress recording
+ * - Calls backend to start the replay recording
  *
  * When screen share track is unpublished:
- * - Calls backend to stop egress recording
+ * - Calls backend to stop the replay recording
  */
 
 import { useEffect, useState, useRef } from 'react';
@@ -210,7 +210,7 @@ export const useReplayBuffer = () => {
     showNotification,
   ]);
 
-  // Listen for WebSocket events when egress stops automatically (disconnect, track end, etc.)
+  // Listen for WebSocket events when the recording stops automatically (disconnect, track end, etc.)
   useServerEvent(ServerEvents.REPLAY_BUFFER_STOPPED, (data) => {
     logger.dev('[ReplayBuffer] Egress stopped by LiveKit:', data);
     showNotification('Replay ended', 'info');

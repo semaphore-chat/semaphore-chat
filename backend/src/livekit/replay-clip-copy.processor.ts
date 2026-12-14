@@ -2,19 +2,15 @@ import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { REPLAY_CLIP_QUEUE } from '@/jobs/jobs.constants';
-import {
-  ReplayClipCopyJobData,
-  ReplayClipEncodeResult,
-} from '@/jobs/jobs.types';
+import { ReplayClipCopyJobData, ReplayClipCopyResult } from '@/jobs/jobs.types';
 import { getErrorMessage } from '@/common/utils/error.utils';
 import { ReplayPassthroughService } from './replay-passthrough.service';
 import { ReplayClipOutcomeService } from './replay-clip-outcome.service';
 import { CaptureReplayResponseDto } from './dto/capture-replay.dto';
 
 /**
- * A passthrough clip of an H.264 recording (API process, no replay worker):
- * the chunks stream-copied into an MP4 (seconds, no encode), then finished
- * like an encoded clip (ReplayClipOutcomeService).
+ * A replay clip (API process): the chunks stream-copied into an MP4
+ * (seconds, no encode), then finished by ReplayClipOutcomeService.
  */
 @Processor(REPLAY_CLIP_QUEUE, { concurrency: 2 })
 export class ReplayClipCopyProcessor extends WorkerHost {
@@ -29,10 +25,10 @@ export class ReplayClipCopyProcessor extends WorkerHost {
 
   async process(
     job: Job<ReplayClipCopyJobData>,
-  ): Promise<CaptureReplayResponseDto | ReplayClipEncodeResult> {
+  ): Promise<CaptureReplayResponseDto | ReplayClipCopyResult> {
     const { copy, finalize } = job.data;
     try {
-      let made: ReplayClipEncodeResult | undefined;
+      let made: ReplayClipCopyResult | undefined;
       let failure: string | undefined;
       try {
         made = await this.passthrough.copyClip(copy, job.id!);

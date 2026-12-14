@@ -3,9 +3,26 @@ package webm
 import (
 	"encoding/binary"
 	"encoding/json"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+func ffprobe(t *testing.T, args ...string) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		if os.Getenv("REQUIRE_FFPROBE") == "1" {
+			t.Fatal("ffprobe not found")
+		}
+		t.Skip("ffprobe not found")
+	}
+	out, err := exec.Command("ffprobe", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffprobe: %v\n%s", err, out)
+	}
+	return out
+}
 
 func TestH264WriterOutputReadsBackWithFFprobe(t *testing.T) {
 	// libx264 baseline 1920x1080 parameter sets; the slices aren't decoded

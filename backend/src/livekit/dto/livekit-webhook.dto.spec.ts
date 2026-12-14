@@ -51,25 +51,6 @@ describe('LiveKitWebhookDto', () => {
     expect(dto.createdAt).toBe(1790979309);
   });
 
-  it('accepts an egress_ended event with protojson int64 strings', async () => {
-    const dto = await validate({
-      event: 'egress_ended',
-      egressInfo: {
-        egressId: 'EG_abc',
-        roomName: 'room',
-        status: 'EGRESS_COMPLETE',
-        startedAt: '1790979309123456789',
-        endedAt: '1790979369123456789',
-        updatedAt: '1790979369123456789',
-      },
-      id: 'EV_x',
-      createdAt: '1790979369',
-    });
-
-    expect(dto.egressInfo?.egressId).toBe('EG_abc');
-    expect(typeof dto.egressInfo?.endedAt).toBe('number');
-  });
-
   it('still accepts plain numbers', async () => {
     const dto = await validate({
       event: 'participant_left',

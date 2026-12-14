@@ -1,4 +1,4 @@
-//! The replay preview through the real decoders: the committed HLS fixtures (fixtures/ts, made by
+//! MPEG-TS segments through the real decoders: the committed fixtures (fixtures/ts, made by
 //! fixtures/gen.sh) served by a fake [`SegmentFetch`], decoded by [`Media::open_segments`] and
 //! played by [`DesktopPlayers`] into the virtual audio device. Three 10 s segments: red with a
 //! 440 Hz tone, green with 660 Hz, blue with 880 Hz; a keyframe every 2 s. Run with and without
@@ -164,7 +164,7 @@ fn colour_at(video: &[(Duration, Option<Colour>)], at: Duration) -> Option<Colou
 }
 
 #[test]
-fn the_streams_and_the_timeline_come_from_the_playlist_and_the_first_segment() {
+fn the_streams_and_the_timeline_come_from_the_durations_and_the_first_segment() {
     let media = open(Segments::fixtures(), Duration::ZERO).unwrap();
     assert_eq!(media.container(), "mpegts");
     assert_eq!(media.duration(), Some(30 * S));
@@ -433,7 +433,7 @@ fn a_real_egress_segment_plays_in_both_packet_forms() {
     }
 }
 
-/// Egress's own bytes, not a remux: one real egress v1.14.1 HLS segment, cut on a packet
+/// Egress's own bytes, not a remux: one real egress v1.14.1 segment, cut on a packet
 /// boundary with `head -c` and nothing else, to 1.5 s of H.264 High 1920x1080 at 30 fps and
 /// AAC-LC 44.1 kHz stereo. This is the file the backend's remux-failure fallback serves (its
 /// remux is the fixture above); its PMT names the audio AAC in ADTS (0x0F), as egress writes it.
@@ -649,7 +649,7 @@ impl VideoSink for Surface {
 }
 
 fn source() -> PlaybackSource {
-    PlaybackSource::replay_buffer("s1", Duration::ZERO)
+    PlaybackSource::replay_snapshot("s1", Duration::ZERO)
 }
 
 fn players(fetch: Arc<Segments>, start: Duration) -> (DesktopPlayers, Arc<Mutex<Vec<i16>>>) {
@@ -806,7 +806,7 @@ fn a_failed_fetch_is_a_network_error() {
 }
 
 /// Played through the engine, the 440 to 660 Hz change lands at 10 s, with the colour, as in the
-/// source. Segment 1's audio starts 0.187 s before its video (ffmpeg's HLS cut), carrying the
+/// source. Segment 1's audio starts 0.187 s before its video (ffmpeg's segment cut), carrying the
 /// last of the 440 Hz tone, and follows segment 0's (which ends at 9.792 s) with no gap to fill
 /// and no overlap to trim.
 #[cfg(feature = "aac")]

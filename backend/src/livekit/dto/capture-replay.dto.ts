@@ -124,9 +124,9 @@ export class CaptureReplayDto extends ReplayRangeDto {
   targetDirectMessageGroupId?: string;
 
   /**
-   * Passthrough recording only: the preview snapshot (replay/preview/snapshot)
-   * the range is cut from. startSeconds/endSeconds are then seconds into that
-   * snapshot. Without it the server takes a snapshot of the buffer itself.
+   * The preview snapshot (replay/preview/snapshot) the range is cut from.
+   * startSeconds/endSeconds are then seconds into that snapshot. Without it
+   * the server takes a snapshot of the buffer itself.
    */
   @ValidateIf((o: CaptureReplayDto) => isGiven(o.snapshotId))
   @IsUUID()
@@ -134,18 +134,8 @@ export class CaptureReplayDto extends ReplayRangeDto {
 }
 
 /**
- * How a replay buffer records: 'composite' transcodes to HLS while recording
- * (preview: replay/preview/playlist.m3u8); 'passthrough' records the share as
- * published and encodes only clips (preview: replay/preview/snapshot).
- */
-export enum ReplayRecording {
-  COMPOSITE = 'composite',
-  PASSTHROUGH = 'passthrough',
-}
-
-/**
- * A preview snapshot of a passthrough replay buffer: a WebM (VP8/Opus) of the
- * buffer as it was when asked, served by replay/preview/snapshot/{snapshotId}.
+ * A preview snapshot of the replay buffer: an MP4 of the buffer as it was
+ * when asked, served by replay/preview/snapshot/{snapshotId}.
  */
 export class ReplaySnapshotResponseDto {
   snapshotId: string;
@@ -158,7 +148,7 @@ export class ReplaySnapshotResponseDto {
   bufferStartTime: Date;
 }
 
-/** A clip encode queued by replay/capture-async; replayClipReady or replayClipFailed follows. */
+/** A clip queued by replay/capture-async; replayClipReady or replayClipFailed follows. */
 export class CaptureReplayJobResponseDto {
   jobId: string;
 }
@@ -241,11 +231,4 @@ export class SessionInfoResponseDto {
    * Most recent segment timestamp
    */
   bufferEndTime?: Date;
-
-  /**
-   * How the session records, which says which preview to use. Absent from
-   * servers that only record 'composite'.
-   */
-  @ApiPropertyOptional({ enum: ReplayRecording, enumName: 'ReplayRecording' })
-  recording?: ReplayRecording;
 }

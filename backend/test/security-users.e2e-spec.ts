@@ -2,12 +2,8 @@ import * as request from 'supertest';
 import { createHash, randomUUID } from 'crypto';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { promises as dnsPromises } from 'dns';
-import { promises as fs } from 'fs';
-import { tmpdir } from 'os';
-import * as path from 'path';
 import {
   AccessToken,
-  EgressClient,
   RoomServiceClient,
   TrackSource,
   TrackType,
@@ -24,11 +20,8 @@ import {
 import { DatabaseService } from '@/database/database.service';
 import { LivekitService } from '@/livekit/livekit.service';
 import { LivekitException } from '@/livekit/exceptions/livekit.exception';
-import { FfmpegService } from '@/livekit/ffmpeg.service';
-import { ReplaySegmentsService } from '@/livekit/replay-segments.service';
-import { EGRESS_CLIENT } from '@/livekit/providers/egress-client.provider';
+import { ReplayPassthroughService } from '@/livekit/replay-passthrough.service';
 import { ROOM_SERVICE_CLIENT } from '@/livekit/providers/room-service.provider';
-import { ThumbnailService } from '@/file/thumbnail.service';
 import { MessagesService } from '@/messages/messages.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
@@ -44,7 +37,6 @@ process.env.LIVEKIT_API_KEY ??= 'devkey';
 process.env.LIVEKIT_API_SECRET ??=
   'e2e-secret-that-is-at-least-32-characters-long';
 process.env.LIVEKIT_URL ??= 'ws://localhost:7880';
-process.env.REPLAY_CLIPS_PATH = path.join(tmpdir(), 'sec-users-clips');
 
 const PASSWORD = 'Password123!';
 
@@ -306,7 +298,6 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
   describe('replay recording', () => {
     const OWN_VIDEO = 'TR_own_video';
     const OWN_AUDIO = 'TR_own_audio';
-    let startEgress: jest.Mock;
 
     const start = (user: TestUser, body: Record<string, unknown>) =>
       http()
@@ -314,15 +305,14 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         .set('Authorization', bearer(user))
         .send(body);
 
+    const sessionsOf = (user: TestUser) =>
+      db.egressSession.count({ where: { userId: user.id } });
+
     beforeEach(() => {
-      const egressClient = app.get<EgressClient>(EGRESS_CLIENT);
-      startEgress = jest.fn(() =>
-        Promise.resolve({ egressId: `EG_${randomUUID()}` }),
-      );
+      // No replay recorder runs in e2e, so starting would otherwise be a 503
       jest
-        .spyOn(egressClient, 'startTrackCompositeEgress')
-        .mockImplementation(startEgress as never);
-      jest.spyOn(egressClient, 'stopEgress').mockResolvedValue({} as never);
+        .spyOn(app.get(ReplayPassthroughService), 'assertRecorderAvailable')
+        .mockResolvedValue(undefined);
       jest
         .spyOn(
           app.get<RoomServiceClient>(ROOM_SERVICE_CLIENT),
@@ -341,7 +331,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
       await addToCommunity(user);
       const otherRoom = randomUUID();
 
-      await start(user, {
+      const res = await start(user, {
         channelId: voiceChannelId,
         roomName: otherRoom,
         videoTrackId: OWN_VIDEO,
@@ -349,10 +339,11 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         participantIdentity: user.id,
       }).expect(201);
 
-      expect(startEgress).toHaveBeenCalledTimes(1);
-      expect((startEgress.mock.calls as unknown[][])[0][0]).toBe(
-        voiceChannelId,
-      );
+      const session = await db.egressSession.findUniqueOrThrow({
+        where: { id: (res.body as { sessionId: string }).sessionId },
+      });
+      expect(session.channelId).toBe(voiceChannelId);
+      expect(session.roomName).toBe(voiceChannelId);
     });
 
     it('keeps working for a client that still sends every field', async () => {
@@ -377,7 +368,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         videoTrackId: 'TR_someone_elses',
       }).expect(403);
 
-      expect(startEgress).not.toHaveBeenCalled();
+      expect(await sessionsOf(user)).toBe(0);
     });
 
     it("refuses someone else's audio next to one's own video", async () => {
@@ -391,7 +382,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         audioTrackId: 'TR_someone_elses',
       }).expect(403);
 
-      expect(startEgress).not.toHaveBeenCalled();
+      expect(await sessionsOf(user)).toBe(0);
     });
 
     it('enforces a CAPTURE_REPLAY deny on the channel', async () => {
@@ -422,7 +413,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         videoTrackId: OWN_VIDEO,
       }).expect(403);
 
-      expect(startEgress).not.toHaveBeenCalled();
+      expect(await sessionsOf(user)).toBe(0);
     });
 
     it('stops serving a recording once CAPTURE_REPLAY is denied', async () => {
@@ -1264,86 +1255,6 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
         .set('Authorization', bearer(owner))
         .send({ participantIdentity: user.id, mute: true })
         .expect(404);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Replay quota
-  // ---------------------------------------------------------------------------
-  describe('clip storage quota', () => {
-    const CLIP_BYTES = 2048;
-
-    async function userWithRecording(quotaBytes: number) {
-      const user = await newUser('clips');
-      await addToCommunity(user);
-      await db.user.update({
-        where: { id: user.id },
-        data: { storageQuotaBytes: BigInt(quotaBytes) },
-      });
-      await db.egressSession.create({
-        data: {
-          egressId: `EG_${randomUUID()}`,
-          userId: user.id,
-          roomName: voiceChannelId,
-          channelId: voiceChannelId,
-          segmentPath: randomUUID(),
-          status: 'active',
-          startedAt: new Date(),
-        },
-      });
-      return user;
-    }
-
-    const capture = (user: TestUser) =>
-      http()
-        .post('/api/livekit/replay/capture')
-        .set('Authorization', bearer(user))
-        .send({ durationMinutes: 1, destination: 'library' });
-
-    beforeEach(() => {
-      jest
-        .spyOn(app.get(ReplaySegmentsService), 'listCompleteSegments')
-        .mockResolvedValue([
-          { filename: 'x_00001.ts', sequence: 1, path: '/tmp/x_00001.ts' },
-        ]);
-      jest
-        .spyOn(FfmpegService.prototype, 'concatenateSegments')
-        .mockImplementation(async (_segments: string[], out: string) => {
-          await fs.writeFile(out, Buffer.alloc(CLIP_BYTES));
-        });
-      jest
-        .spyOn(FfmpegService.prototype, 'getVideoDuration')
-        .mockResolvedValue(10);
-      jest
-        .spyOn(ThumbnailService.prototype, 'generateVideoThumbnail')
-        .mockResolvedValue(null);
-    });
-
-    it('refuses a clip over the quota and keeps nothing', async () => {
-      const user = await userWithRecording(CLIP_BYTES - 1);
-
-      await capture(user).expect(413);
-
-      expect(await db.replayClip.count({ where: { userId: user.id } })).toBe(0);
-      expect(await db.file.count({ where: { uploadedById: user.id } })).toBe(0);
-    });
-
-    it('counts a clip against the quota, and gives it back on delete', async () => {
-      const user = await userWithRecording(CLIP_BYTES * 2);
-      const used = async () =>
-        Number(
-          (await db.user.findUniqueOrThrow({ where: { id: user.id } }))
-            .storageUsedBytes,
-        );
-
-      const res = await capture(user).expect(201);
-      expect(await used()).toBe(CLIP_BYTES);
-
-      await http()
-        .delete(`/api/livekit/clips/${(res.body as { clipId: string }).clipId}`)
-        .set('Authorization', bearer(user))
-        .expect(200);
-      expect(await used()).toBe(0);
     });
   });
 

@@ -4,8 +4,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
  * The content type LiveKit sends its webhooks with. It isn't
  * `application/json`, so Nest's default JSON parser leaves such a body
  * unparsed: the webhook DTO then fails validation (400) before
- * LivekitWebhookController runs, and no participant_joined/left or
- * egress_ended event is ever handled.
+ * LivekitWebhookController runs, and no participant_joined/left event is
+ * ever handled.
  */
 export const LIVEKIT_WEBHOOK_CONTENT_TYPE = 'application/webhook+json';
 

@@ -197,8 +197,8 @@ export class EnvironmentVariables {
   S3_FORCE_PATH_STYLE?: string;
 
   // Replay segment orphan sweep — filesystem-first cleanup pass that catches
-  // segment directories with no matching (or no longer active) egressSession
-  // DB row (wiped row, missed webhook, a failed one-time cleanup). See
+  // segment directories with no matching (or no longer active) session row
+  // (wiped row, missed recorder event, a failed one-time cleanup). See
   // ReplaySegmentsService.sweepOrphanedSegmentDirectories.
   @IsOptional()
   @IsString()
@@ -207,16 +207,6 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   REPLAY_ORPHAN_SWEEP_GRACE_HOURS?: string;
-
-  // Replay recording mode and clip encoder (livekit/replay-recording.config.ts,
-  // which also checks the numeric REPLAY_* settings when the services start)
-  @IsOptional()
-  @IsIn(['', 'composite', 'passthrough'])
-  REPLAY_RECORDING?: string;
-
-  @IsOptional()
-  @IsIn(['', 'libx264', 'h264_nvenc', 'h264_vaapi', 'h264_qsv'])
-  REPLAY_ENCODER?: string;
 
   // First-run setup (OnboardingService) ------------------------------------
   // REQUIRE_SETUP_TOKEN (default true): the setup token is printed in the

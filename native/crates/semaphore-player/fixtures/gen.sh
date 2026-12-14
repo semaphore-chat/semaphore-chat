@@ -74,10 +74,8 @@ ff -i h264-aac.mp4 -itsoffset 1 -i h264-aac.mp4 -map 0:v -map 1:a -c copy -short
   -movflags +faststart \
   h264-aac-audio-late.mp4
 
-# A passthrough replay's preview snapshot (the trim's WebM, `replay/preview/snapshot/{id}`): 60 s
-# of VP8 and mono Opus, red, green and blue for 10 s each with 440, 660 and 880 Hz, twice; a
-# keyframe every 2 s; the whole timeline 2.5 s late, as the backend's stream copy of egress
-# chunks leaves it. Copied to semaphore-fake-server/fixtures/replay/snapshot.webm, which serves it.
+# 60 s of VP8 and mono Opus, red, green and blue for 10 s each with 440, 660 and 880 Hz, twice;
+# a keyframe every 2 s; the whole timeline 2.5 s late. The player's tests play it.
 snapv='color=c=red:s=64x64:r=10:d=10[r];color=c=green:s=64x64:r=10:d=10[g];color=c=blue:s=64x64:r=10:d=10[b];[r][g][b]concat=n=3:v=1:a=0,loop=loop=1:size=300,format=yuv420p[v]'
 snapa='sine=frequency=440:sample_rate=48000:duration=10[a0];sine=frequency=660:sample_rate=48000:duration=10[a1];sine=frequency=880:sample_rate=48000:duration=10[a2];[a0][a1][a2]concat=n=3:v=0:a=1,aloop=loop=1:size=1440000[a]'
 snap="$(mktemp -d)"
@@ -85,9 +83,17 @@ ff -filter_complex "$snapv;$snapa" -map '[v]' -map '[a]' -c:v libvpx -b:v 8k -g 
   -c:a libopus -b:a 8k -ac 1 "$snap/base.webm"
 ff -i "$snap/base.webm" -c copy -output_ts_offset 2.5 vp8-opus-snapshot.webm
 rm -rf "$snap"
-cp vp8-opus-snapshot.webm ../../semaphore-fake-server/fixtures/replay/snapshot.webm
 
-# The replay preview (src/ts.rs, src/segments.rs): an HLS cut into three 10 s MPEG-TS segments,
+# The replay preview snapshot (`replay/preview/snapshot/{id}`): the same 60 s as MP4 (H.264 and
+# AAC), which the backend stream-copies from the recorder's chunks. Copied to
+# semaphore-fake-server/fixtures/replay/snapshot.mp4, which serves it.
+mp4snap="$(mktemp -d)"
+ff -filter_complex "$snapv;$snapa" -map '[v]' -map '[a]' $x264 -g 20 -keyint_min 20 \
+  -c:a aac -b:a 8k -ac 1 -movflags +faststart "$mp4snap/snapshot.mp4"
+cp "$mp4snap/snapshot.mp4" ../../semaphore-fake-server/fixtures/replay/snapshot.mp4
+rm -rf "$mp4snap"
+
+# The segment reader (src/ts.rs, src/segments.rs): three 10 s MPEG-TS segments,
 # as the backend serves the replay buffer (H.264 and stereo AAC, timestamps continuing across
 # segments). Segment 0 is red with a 440 Hz tone, 1 green with 660 Hz, 2 blue with 880 Hz; a
 # keyframe every 2 s. Then segment 1 as 192-byte M2TS packets (a form from other tools, such as
@@ -117,9 +123,7 @@ tsa='sine=frequency=440:sample_rate=48000:duration=10[a0];sine=frequency=660:sam
 gop='-g 20 -keyint_min 20 -sc_threshold 0'
 # shellcheck disable=SC2086
 ff -filter_complex "$tsv;$tsa" -map '[v]' -map '[a]' $x264 $gop -c:a aac -b:a 32k \
-  -f hls -hls_time 10 -hls_list_size 0 -hls_segment_type mpegts \
-  -hls_segment_filename 'ts/seg%d.ts' ts/playlist.m3u8
-rm ts/playlist.m3u8
+  -f segment -segment_time 10 -segment_format mpegts 'ts/seg%d.ts'
 ff -i ts/seg1.ts -map 0 -c copy -copyts -f mpegts -mpegts_m2ts_mode 1 ts/seg1-m2ts.ts
 # shellcheck disable=SC2086
 ff -filter_complex 'color=c=red:s=64x64:r=10:d=2,format=yuv420p[v];sine=frequency=440:sample_rate=48000:duration=2[a]' \

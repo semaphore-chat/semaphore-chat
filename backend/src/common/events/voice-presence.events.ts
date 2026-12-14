@@ -12,7 +12,7 @@
 export const VOICE_USER_LEFT = 'voice.user.left';
 
 /** Emitted when a user leaves a voice channel so other modules can clean up
- *  (e.g. LiveKit stops any active replay buffer egress for the user). */
+ *  (e.g. the LiveKit module stops the user's replay recording). */
 export interface VoiceUserLeftEvent {
   userId: string;
   channelId: string;

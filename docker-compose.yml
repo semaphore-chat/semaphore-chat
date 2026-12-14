@@ -32,7 +32,6 @@ services:
       - LIVEKIT_API_KEY=devkey
       - LIVEKIT_API_SECRET=secret-that-is-at-least-32-characters-long
       - REPLAY_SEGMENTS_PATH=/app/storage/replay-segments
-      - REPLAY_EGRESS_OUTPUT_PATH=/out
       - ADMIN_DEBUG_PANEL=true
     env_file:
       - ./backend/.env
@@ -42,7 +41,7 @@ services:
       - /app/node_modules
       - /app/backend/node_modules
       - /app/shared/node_modules
-      - egress-data:/app/storage/replay-segments
+      - replay-data:/app/storage/replay-segments
     working_dir: /app/backend
     depends_on:
       postgres:
@@ -53,33 +52,6 @@ services:
         condition: service_started
       db-migrate:
         condition: service_completed_successfully
-
-  # Encodes replay clips when the backend records with REPLAY_RECORDING=passthrough
-  # (set it in backend/.env). Not started by default:
-  #   docker compose --profile passthrough up -d replay-worker
-  # Production runs the same image as the backend with `node dist/src/worker.js`.
-  replay-worker:
-    profiles: [passthrough]
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    command: node -r ts-node/register/transpile-only -r tsconfig-paths/register src/worker.ts
-    environment:
-      - NODE_ENV=development
-    env_file:
-      - ./backend/.env
-    volumes:
-      - ./backend:/app/backend
-      - ./shared:/app/shared
-      - /app/node_modules
-      - /app/backend/node_modules
-      - /app/shared/node_modules
-      # The same path as the backend's REPLAY_SEGMENTS_PATH
-      - egress-data:/app/storage/replay-segments
-    working_dir: /app/backend
-    depends_on:
-      redis:
-        condition: service_healthy
 
   frontend:
     build:
@@ -314,43 +286,22 @@ services:
         condition: service_healthy
     restart: "no"
 
-  egress-init:
+  replay-init:
     image: busybox
     volumes:
-      - egress-data:/out
+      - replay-data:/out
     command: chown -R 1001:0 /out
     restart: "no"
 
-  livekit-egress:
-    image: livekit/egress:v1.14.1
-    cap_add:
-      - SYS_ADMIN
-    environment:
-      EGRESS_CONFIG_BODY: |
-        api_key: devkey
-        api_secret: secret-that-is-at-least-32-characters-long
-        ws_url: ws://livekit:7880
-        redis:
-          address: redis:6379
-    volumes:
-      - egress-data:/out
-    depends_on:
-      egress-init:
-        condition: service_completed_successfully
-      livekit:
-        condition: service_started
-      redis:
-        condition: service_healthy
-
-  # Replay recorder (recorder/, Go): records screen shares for passthrough
-  # replay into the same volume as egress. Opt-in:
+  # Replay recorder (recorder/, Go): records screen shares as H.264 chunks
+  # for replay. Opt-in:
   #   docker compose --profile passthrough up -d --build recorder
   recorder:
     build:
       context: ./recorder
       target: production
     profiles: ["passthrough"]
-    # The egress volume's owner (egress-init), so the backend can manage the files
+    # The replay volume's owner, so the backend can manage the files
     user: "1001:0"
     environment:
       LIVEKIT_URL: ws://livekit:7880
@@ -360,12 +311,10 @@ services:
       REDIS_PORT: "6379"
       RECORDER_OUTPUT_PATH: /out
       RECORDER_ID: recorder-dev
-      # Record H.264 shares too (the backend copies their clips, no encode)
-      RECORDER_H264: ${RECORDER_H264:-true}
     volumes:
-      - egress-data:/out
+      - replay-data:/out
     depends_on:
-      egress-init:
+      replay-init:
         condition: service_completed_successfully
       livekit:
         condition: service_started
@@ -375,5 +324,5 @@ services:
 volumes:
   pgdata:
   redisdata:
-  egress-data:
+  replay-data:
   s3data:

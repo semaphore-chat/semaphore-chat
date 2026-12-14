@@ -1,12 +1,10 @@
-//! The replay preview: the replay buffer's HLS segments (MPEG-TS, H.264 and AAC) played as one
-//! media. The app lists the segments (`Core::replay_preview`) and fetches each with the session's
-//! token (`Core::replay_segment`) behind [`SegmentFetch`]; this module demuxes them ([`crate::ts`])
+//! MPEG-TS segments (H.264 and AAC) played as one media. A host supplies the segments behind
+//! [`SegmentFetch`]; this module demuxes them ([`crate::ts`])
 //! and decodes with standalone FFmpeg decoders (`sp_decoder` in the shim).
 //!
-//! - **Timeline.** Segment `i` starts at the sum of the `#EXTINF` lengths before it, the model
-//!   the backend captures with (`floor(start / 10)` and an offset). Inside a segment, time is the
-//!   PTS less the segment's first video PTS (its opening keyframe), so the preview shows what a
-//!   capture of that range gets. Audio muxed ahead of the video keeps its place relative to it.
+//! - **Timeline.** Segment `i` starts at the sum of the lengths before it. Inside a segment,
+//!   time is the PTS less the segment's first video PTS (its opening keyframe). Audio muxed
+//!   ahead of the video keeps its place relative to it.
 //! - **Seek.** To the segment holding the target, then its last video keyframe at or before the
 //!   target; audio from that keyframe's time. Frames before the target still come out: the
 //!   engine drops them.
@@ -31,7 +29,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Fetches one segment of the replay buffer, by its index in the playlist. Called from the
+/// Fetches one segment, by its index in the list. Called from the
 /// player's decode thread and a prefetch thread, so it may block; give up when `cancel` is set.
 pub trait SegmentFetch: Send + Sync {
     fn fetch(&self, index: usize, cancel: &Cancel) -> Result<Vec<u8>, FetchError>;

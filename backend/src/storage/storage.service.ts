@@ -28,8 +28,8 @@ export { StorageType };
  *
  * Resolves the `IStorageProvider` (LOCAL or S3) appropriate for a given
  * `File` DB record, and additionally exposes a local-only filesystem
- * convenience surface used exclusively by the LiveKit replay/egress
- * pipeline and thumbnail generation.
+ * convenience surface used exclusively by the replay pipeline and thumbnail
+ * generation.
  *
  * Two distinct usage patterns:
  *
@@ -51,8 +51,8 @@ export { StorageType };
  *    deleteOldFiles, createReadStream, resolvePath, the *WithPrefix
  *    variants, and the segment-* helpers): these hard-delegate to
  *    `LocalStorageProvider` directly, independent of STORAGE_TYPE. They
- *    exist for the LiveKit replay/egress pipeline and ffmpeg thumbnail
- *    generation, which require a genuine local scratch filesystem
+ *    exist for the replay pipeline and ffmpeg thumbnail generation, which
+ *    require a genuine local scratch filesystem
  *    regardless of where `File` records themselves are stored — S3 has no
  *    directory concept, so these are intentionally NOT part of
  *    `IStorageProvider` and are not affected by the configured default
@@ -80,7 +80,7 @@ export class StorageService {
       (this.configService.get<string>('STORAGE_TYPE') as StorageType) ||
       StorageType.LOCAL;
 
-    // Load segments prefix for egress segment operations
+    // Load the segments prefix for replay segment operations
     this.segmentsPrefix =
       this.configService.get<string>('REPLAY_SEGMENTS_PATH') ||
       '/app/storage/replay-segments';

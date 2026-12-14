@@ -19,8 +19,8 @@
 //!   a stream with no decoder here (HEVC, Theora) or an AAC stream that is not AAC-LC (no `aac`
 //!   feature, HE-AAC, Main) is [`Error::UnsupportedCodec`] from [`Media::enable`], and the other
 //!   streams still play.
-//! - **The replay preview** ([`Media::open_segments`]): HLS segments of MPEG-TS fetched one at a
-//!   time, demuxed here ([`ts`]) and decoded by the same FFmpeg ([`segments`]).
+//! - **MPEG-TS segments** ([`Media::open_segments`]): segments fetched one at a time, demuxed
+//!   here ([`ts`]) and decoded by the same FFmpeg ([`segments`]).
 //! - **Short sounds** decode whole with [`decode_audio`] (the soundboard's MP3, AAC and Vorbis):
 //!   mono 48 kHz, length-capped.
 //! - **Desktop only.** `build.rs` refuses a target or a libwebrtc without this FFmpeg.
@@ -272,9 +272,8 @@ impl Media {
         Self::open(Cursor::new(bytes))
     }
 
-    /// The replay buffer's HLS: segments of MPEG-TS, `durations` long each (the playlist's
-    /// `#EXTINF`), fetched through `fetch`. Opens at `start`: that segment is fetched (and its
-    /// streams read) first. See [`segments`].
+    /// MPEG-TS segments, `durations` long each (in order), fetched through `fetch`. Opens at
+    /// `start`: that segment is fetched (and its streams read) first. See [`segments`].
     pub fn open_segments(
         fetch: Arc<dyn SegmentFetch>,
         durations: Vec<Duration>,

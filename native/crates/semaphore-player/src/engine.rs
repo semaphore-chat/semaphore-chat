@@ -86,9 +86,9 @@ pub type Opener = Arc<
 pub enum Opened {
     /// A file's bytes, demuxed by FFmpeg.
     Bytes(Box<dyn Source>),
-    /// The replay buffer's HLS: one MPEG-TS segment per entry of `durations` (the playlist's
-    /// `#EXTINF` lengths, in order), fetched through `fetch` by index, opened at `start` on that
-    /// timeline (the first segment fetched is the one holding it). See [`crate::segments`].
+    /// MPEG-TS segments: one per entry of `durations` (in order), fetched through `fetch` by
+    /// index, opened at `start` on that timeline (the first segment fetched is the one holding
+    /// it). See [`crate::segments`].
     Segments {
         fetch: Arc<dyn SegmentFetch>,
         durations: Vec<Duration>,

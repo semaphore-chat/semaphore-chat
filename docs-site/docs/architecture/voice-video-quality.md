@@ -98,7 +98,8 @@ bandwidth for that, or ask people to share at 1080p.
 ### Codec
 
 Screen shares use **H.264 with simulcast**, with **VP8 as the backup codec**,
-on the web, in the Electron app and on Android. Cameras stay on VP8.
+on the web, in the Electron app, on Android and in the native desktop app.
+Cameras stay on VP8.
 
 - **Why H.264.** A replay clip of an H.264 share is the recorded packets
   copied into an MP4, with no encode on the server, and H.264 plays everywhere a
@@ -108,7 +109,9 @@ on the web, in the Electron app and on Android. Cameras stay on VP8.
   there is one, otherwise OpenH264 (built into Chrome, Edge and Electron;
   Firefox downloads it as a plugin). A browser that can't encode H.264 (for
   example Firefox before its plugin is in) shares in VP8 as before. Android uses
-  the device's MediaCodec encoder.
+  the device's MediaCodec encoder. The native desktop app uses the platform's
+  GPU encoder where it has one (VideoToolbox on macOS, VA-API on x86 Linux,
+  NVENC on NVIDIA) and Cisco's OpenH264 otherwise.
 - **Viewers that can't decode H.264** (older clients) get VP8: when such a
   viewer subscribes, the SFU asks the sharer for a VP8 copy (one layer), and
   the sharer encodes it only while someone needs it. Whether everyone else
@@ -127,8 +130,9 @@ on the web, in the Electron app and on Android. Cameras stay on VP8.
 
 VP9 and AV1 compress screen content better. However, livekit-client 2.22.3
 publishes a VP9 or AV1 screen share as a single spatial layer (`L1T3`) unless
-it can use rid-based "SVC simulcast", which Safari can't use, and a replay of
-them would need an encode. They are not used for screen shares.
+it can use rid-based "SVC simulcast", which Safari can't use, and the replay
+recorder records H.264 only, so a share in either codec could not be
+replayed. They are not used for screen shares.
 
 ## Voice
 

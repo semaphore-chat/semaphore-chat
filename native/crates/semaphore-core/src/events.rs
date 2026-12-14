@@ -847,7 +847,7 @@ impl State {
             ServerEvent::ReplayBufferFailed(event) => {
                 self.w4_replay_ended(&event.session_id, Some(event.error));
             }
-            // A passthrough clip queued by `queue_replay_capture` was made, or wasn't.
+            // A clip queued by `queue_replay_capture` was made, or wasn't.
             ServerEvent::ReplayClipReady(event) => {
                 let whole = |n: f64| {
                     if n.is_finite() {

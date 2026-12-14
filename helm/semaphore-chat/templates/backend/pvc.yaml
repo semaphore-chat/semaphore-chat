@@ -45,7 +45,7 @@ metadata:
     {{- include "semaphore-chat.backend.labels" . | nindent 4 }}
 spec:
   accessModes:
-    - ReadWriteMany  # Multiple backend pods and LiveKit egress can mount simultaneously
+    - ReadWriteMany  # Multiple backend pods and the replay recorder can mount simultaneously
   {{- if hasKey .Values.replayStorage "storageClassName" }}
   storageClassName: {{ .Values.replayStorage.storageClassName | quote }}
   {{- end }}

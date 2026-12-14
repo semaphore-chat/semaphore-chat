@@ -352,7 +352,7 @@ screen) and a diff review against its brief; a lane that fails once is redone by
 
 **Later platform lanes** (outside these waves): voice isolation (no libwebrtc counterpart).
 Packaging, auto-update and installers are the packaging lane's; the app version shown (`crate::version`,
-the About dialog) and the replay trim preview (the player reading HLS / MPEG-TS) have since landed.
+the About dialog) and the replay trim preview (the player reading an MP4 snapshot) have since landed.
 
 ## 2. Build units
 
@@ -709,7 +709,7 @@ Checked against `backend/` on this branch (same as `main` v0.7.0 for these files
 | Sessions list "current" marker | `getCurrentTokenId` reads the refresh cookie only on `main` | Native's own session isn't marked current, so "sign out other sessions" could include it | `security/release` falls back to the access token's `sid` |
 | Push notifications | `push-notifications` is Web Push only (VAPID key, subscription `endpoint`) | No push when the app isn't running; desktop native must rely on the live socket. Mobile later needs FCM/APNs/UnifiedPush backend work | not planned anywhere found |
 | Inline video/audio | Web `<video src>` relies on the httpOnly `access_token` cookie; Electron fetches `/file/:id/signed-url` | Native can use the signed URL or bearer fetches: available, but the player must do its own auth | n/a (available) |
-| Replay preview (HLS) | `livekit/replay/preview/playlist.m3u8` and segment URLs sit behind `JwtAuthGuard` (header or cookie) | A native HLS player must add `Authorization` to segment fetches | n/a (available) |
+| Replay preview (snapshot) | `livekit/replay/preview/snapshot/:id` sits behind `JwtAuthGuard` (header or cookie) | Native reads it as a ranged MP4 with the session's `Authorization` | n/a (available) |
 | Password reset link | `mailer.service.ts` builds `${publicAppUrl}/reset-password?token=...`, a web URL | The email always opens the web app; `semaphore://` has no reset route | web flow is acceptable unless native should handle it (decide) |
 | Third-party media | Link-preview images and GIF media (`gifs` returns Giphy URLs) are loaded by the browser straight from third parties | Native must fetch them directly (exposes the viewer's IP) or the backend needs a proxy | decided: direct fetch behind the off-by-default "Load images from other sites" switch (W6/W7 defaults); #716 closed as not planned |
 | Browser sign-in | `auth/desktop/authorize` + `auth/desktop/token` (PKCE, loopback) exist and are in the native pin | Usable: the redeem takes the client-type headers (W0-contract pin). Authorize now also needs the account's `password` | `main` |

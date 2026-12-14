@@ -614,10 +614,6 @@ pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle
                     source.id(),
                     None,
                 ),
-                PlaybackSource::ReplayBuffer { .. } => {
-                    log::warn!("player: {} isn't a file", source.id());
-                    return Err(PlayerError::Unsupported);
-                }
             };
             RangeSource::open(
                 Arc::new(fetch),

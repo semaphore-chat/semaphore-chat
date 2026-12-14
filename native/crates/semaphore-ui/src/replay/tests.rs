@@ -8,8 +8,8 @@ use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use semaphore_core::model::{
-    Clip, ClipsView, ErrorView, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
-    ReplayTrim, ShareVideoFormat,
+    Clip, ClipsView, ErrorView, LoadState, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
+    ReplaySnapshotResult, ReplayState, ReplayTrim, ShareVideoFormat,
 };
 use std::time::Duration;
 
@@ -20,6 +20,17 @@ fn session(seconds: u32) -> ReplaySessionView {
         total_seconds: seconds,
         ..ReplaySessionView::default()
     }
+}
+
+/// A ready preview snapshot, as the dialog's owner hands it back.
+fn ready_snapshot(id: &str, seconds: u32) -> Result<ReplaySnapshotResult, String> {
+    Ok(ReplaySnapshotResult::Ready {
+        snapshot: ReplaySnapshot {
+            snapshot_id: id.into(),
+            duration_seconds: seconds,
+            start_ms: 0,
+        },
+    })
 }
 
 fn recording() -> ReplayState {
@@ -404,8 +415,16 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
     );
     rig.clear();
     rig.click(cx, "capture-trim");
+    rig.clear();
     rig.with(cx, |dialog, _, cx| {
         let trim = dialog.read(cx).trim().clone();
+        let generation = trim
+            .read(cx)
+            .pending_snapshot()
+            .expect("a snapshot asked for");
+        trim.update(cx, |trim, cx| {
+            trim.set_snapshot(generation, ready_snapshot("snap-1", 252), cx)
+        });
         trim.update(cx, |trim, cx| trim.set_handle(model::Handle::Start, 10, cx));
     });
     rig.click(cx, "capture-go");
@@ -418,7 +437,7 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
                 end_seconds: 252
             }),
             destination: ClipDestination::Library,
-            snapshot_id: None,
+            snapshot_id: Some("snap-1".into()),
         })]
     );
 }
@@ -504,12 +523,23 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
     rig.click(cx, "capture-preset-10");
     rig.click(cx, "capture-target-download");
     rig.click(cx, "capture-trim");
+    rig.clear();
+    rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().clone();
+        let generation = trim
+            .read(cx)
+            .pending_snapshot()
+            .expect("a snapshot asked for");
+        trim.update(cx, |trim, cx| {
+            trim.set_snapshot(generation, ready_snapshot("snap-1", 90), cx)
+        });
+    });
     rig.click(cx, "capture-go");
     assert_eq!(
         rig.events(),
         [CaptureEvent::DownloadOnly {
             minutes: ReplayMinutes::Ten,
-            // The session holds 90 s; a fresh trim takes its last 60.
+            // The snapshot holds 90 s; a fresh trim takes its last 60.
             trim: Some(ReplayTrim {
                 start_seconds: 30,
                 end_seconds: 90
@@ -519,34 +549,6 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
     rig.clear();
     rig.click(cx, "capture-cancel");
     assert_eq!(rig.events(), [CaptureEvent::Close]);
-}
-
-#[gpui_kit::test]
-fn the_trim_freezes_its_length_until_refresh(cx: &mut TestAppContext) {
-    let rig = rig(cx, 1000., |_, cx| TrimTimeline::new(cx));
-    rig.with(cx, |trim, _, cx| {
-        trim.update(cx, |trim, cx| trim.set_session(session(100), cx))
-    });
-    assert_eq!(
-        rig.events(),
-        [TrimEvent::Changed(ReplayTrim {
-            start_seconds: 40,
-            end_seconds: 100
-        })]
-    );
-    rig.clear();
-    rig.with(cx, |trim, _, cx| {
-        trim.update(cx, |trim, cx| trim.set_session(session(130), cx))
-    });
-    assert!(rig.events().is_empty(), "a grown buffer waits for Refresh");
-    rig.click(cx, "trim-refresh");
-    assert_eq!(
-        rig.events(),
-        [TrimEvent::Changed(ReplayTrim {
-            start_seconds: 40,
-            end_seconds: 130
-        })]
-    );
 }
 
 #[gpui_kit::test]
@@ -790,6 +792,8 @@ mod preview {
                 trim.set_session(session(100), cx);
                 trim.set_session_id(Some("s".into()), cx);
                 trim.set_shown(true, cx);
+                let generation = trim.pending_snapshot().expect("a snapshot requested");
+                trim.set_snapshot(generation, snapshot("s", 100), cx);
             })
         });
         // The engine says Paused once it has opened without a play; the fake leaves that to us.
@@ -830,7 +834,7 @@ mod preview {
         assert!(rig.has(cx, "trim-playhead"));
         assert_eq!(
             fake.calls(),
-            [Call::Open("replay:s".into())],
+            [Call::Open("replay-snapshot:s".into()), Call::Seek(40 * S)],
             "opened, paused"
         );
         assert_eq!(position(&rig, cx), 40 * S);
@@ -848,7 +852,7 @@ mod preview {
         let rig = timeline(cx, Some(&fake));
         rig.click(cx, "trim-loop");
         rig.click(cx, "trim-play-selection");
-        assert_eq!(fake.calls()[1..], [Call::Seek(40 * S), Call::Play]);
+        assert_eq!(fake.calls()[2..], [Call::Seek(40 * S), Call::Play]);
         fake.clear();
         rig.with(cx, |_, _, _| {
             fake.handle()
@@ -869,7 +873,7 @@ mod preview {
         let fake = opened_at_start();
         let rig = timeline(cx, Some(&fake));
         rig.click(cx, "trim-play");
-        assert_eq!(fake.calls()[1..], [Call::Play]);
+        assert_eq!(fake.calls()[2..], [Call::Play]);
         fake.clear();
         rig.with(cx, |_, _, _| {
             fake.handle().emit(PlayerEvent::Position(70 * S))
@@ -922,25 +926,35 @@ mod preview {
     }
 
     #[gpui_kit::test]
-    fn refresh_reopens_at_the_playhead_and_a_failure_retries(cx: &mut TestAppContext) {
+    fn refresh_takes_a_new_snapshot_and_a_failure_retries(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = timeline(cx, Some(&fake));
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| trim.set_session(session(130), cx))
-        });
         rig.with(cx, |_, _, _| {
             fake.handle().emit(PlayerEvent::Position(70 * S))
         });
         fake.clear();
         rig.clear();
         rig.click(cx, "trim-refresh");
-        assert_eq!(fake.calls(), [Call::Open("replay:s".into())]);
+        assert_eq!(asks(&rig.events()), 1, "a new snapshot is asked for");
+        rig.clear();
+        fake.clear();
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-2", 130), cx))
+        });
         assert_eq!(
             rig.events(),
             [TrimEvent::Changed(ReplayTrim {
-                start_seconds: 40,
+                start_seconds: 70,
                 end_seconds: 130
             })]
+        );
+        assert_eq!(
+            fake.calls(),
+            [
+                Call::Open("replay-snapshot:snap-2".into()),
+                Call::Seek(70 * S)
+            ],
+            "the selection's length kept, ending at the new end"
         );
         assert_eq!(fake.alive(), 1, "the old player went");
 
@@ -948,19 +962,28 @@ mod preview {
             semaphore_core::player::PlayerError::Network,
         ));
         rig.click(cx, "trim-refresh");
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-3", 130), cx))
+        });
         assert!(rig.has(cx, "trim-preview-error"));
-        fake.set_script(Script::video().at(40 * S, PlaybackState::Playing));
+        fake.set_script(Script::video().at(70 * S, PlaybackState::Playing));
         fake.clear();
+        rig.clear();
         rig.click(cx, "trim-preview-retry");
-        assert_eq!(fake.calls(), [Call::Open("replay:s".into())]);
+        assert_eq!(asks(&rig.events()), 1);
+        rig.clear();
+        fake.clear();
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-4", 130), cx))
+        });
+        assert_eq!(
+            fake.calls(),
+            [
+                Call::Open("replay-snapshot:snap-4".into()),
+                Call::Seek(70 * S)
+            ]
+        );
         assert!(!rig.has(cx, "trim-preview-error"));
-    }
-
-    fn passthrough(seconds: u32) -> ReplaySessionView {
-        ReplaySessionView {
-            preview: semaphore_core::model::ReplayPreviewKind::Snapshot,
-            ..session(seconds)
-        }
     }
 
     fn snapshot(
@@ -1000,7 +1023,7 @@ mod preview {
             .count()
     }
 
-    /// A shown timeline over a passthrough buffer, which has asked for its first snapshot.
+    /// A shown timeline over a buffer, which has asked for its first snapshot.
     fn snapshot_timeline(cx: &mut TestAppContext, fake: &FakeOpener) -> TrimRig {
         let rig = rig(cx, 1000., |_, cx| TrimTimeline::new(cx));
         let opener = fake.clone();
@@ -1008,7 +1031,7 @@ mod preview {
             let players = Players::new(std::rc::Rc::new(opener), VideoFrames::for_window(window));
             trim.update(cx, |trim, cx| {
                 trim.set_players(Some(players), cx);
-                trim.set_session(passthrough(100), cx);
+                trim.set_session(session(100), cx);
                 trim.set_session_id(Some("s".into()), cx);
                 trim.set_shown(true, cx);
             })
@@ -1017,9 +1040,7 @@ mod preview {
     }
 
     #[gpui_kit::test]
-    fn a_passthrough_buffer_previews_a_snapshot_and_refresh_takes_a_new_one(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_buffer_previews_a_snapshot_and_refresh_takes_a_new_one(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = snapshot_timeline(cx, &fake);
         assert_eq!(asks(&rig.events()), 1, "once");
@@ -1055,10 +1076,9 @@ mod preview {
         // The session growing changes nothing: only a new snapshot does.
         rig.clear();
         rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| trim.set_session(passthrough(130), cx))
+            trim.update(cx, |trim, cx| trim.set_session(session(130), cx))
         });
         assert!(rig.events().is_empty());
-        assert!(!rig.with(cx, |trim, _, cx| trim.read(cx).has_more()));
 
         // Refresh: a new snapshot, the selection's length kept, ending at its end.
         rig.click(cx, "trim-refresh");
@@ -1128,7 +1148,7 @@ mod preview {
         let rig = rig(cx, 1000., CaptureReplayDialog::new);
         rig.with(cx, |dialog, _, cx| {
             dialog.update(cx, |dialog, cx| {
-                dialog.set_state(recording(), passthrough(100), cx)
+                dialog.set_state(recording(), session(100), cx)
             })
         });
         rig.click(cx, "capture-trim");
@@ -1309,7 +1329,7 @@ mod preview {
         let rig = rig(cx, 1000., CaptureReplayDialog::new);
         rig.with(cx, |dialog, _, cx| {
             dialog.update(cx, |dialog, cx| {
-                dialog.set_state(recording(), passthrough(100), cx)
+                dialog.set_state(recording(), session(100), cx)
             })
         });
         rig.click(cx, "capture-trim");

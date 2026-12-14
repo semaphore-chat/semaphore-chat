@@ -1,4 +1,4 @@
-//! An MPEG-TS demuxer for the replay preview's HLS segments (ISO/IEC 13818-1), by hand: the
+//! An MPEG-TS demuxer (ISO/IEC 13818-1), by hand: the
 //! FFmpeg inside libwebrtc has no MPEG-TS demuxer (docs/player.md). A whole segment is in memory,
 //! so [`demux`] parses it at once into access units in file order.
 //!

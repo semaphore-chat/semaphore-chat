@@ -4,7 +4,7 @@ import {
   isConnectivityError,
 } from './replay-recorder-events.service';
 
-function setup(mode = 'passthrough') {
+function setup() {
   const redis = {
     del: jest.fn().mockResolvedValue(1),
     incr: jest.fn().mockResolvedValue(1),
@@ -17,7 +17,6 @@ function setup(mode = 'passthrough') {
       findUnique: jest.fn().mockResolvedValue({
         id: 'session-1',
         status: 'active',
-        recording: 'passthrough',
         videoCodec: 'vp8',
         userId: 'user-1',
         channelId: 'channel-1',
@@ -28,7 +27,6 @@ function setup(mode = 'passthrough') {
     replayChunk: { upsert: jest.fn().mockResolvedValue({}) },
   };
   const passthrough = {
-    recordingMode: mode,
     unwant: jest.fn().mockResolvedValue(undefined),
     wantedSessions: jest.fn().mockResolvedValue([]),
     shareEnded: jest.fn().mockResolvedValue(false),
@@ -135,7 +133,6 @@ describe('ReplayRecorderEventsService', () => {
       db.egressSession.findUnique.mockResolvedValue({
         id: 'session-1',
         status: 'active',
-        recording: 'passthrough',
         videoCodec: null,
       });
       await service.handleEvent(
@@ -190,20 +187,13 @@ describe('ReplayRecorderEventsService', () => {
       expect(db.replayChunk.upsert).not.toHaveBeenCalled();
     });
 
-    it('ignores events of sessions that are over or not passthrough', async () => {
+    it('ignores events of sessions that are over', async () => {
       const { service, db } = setup();
       db.egressSession.findUnique.mockResolvedValueOnce(null);
       await service.handleEvent(chunkEvent());
       db.egressSession.findUnique.mockResolvedValueOnce({
         id: 'session-1',
         status: 'stopped_by_user',
-        recording: 'passthrough',
-      });
-      await service.handleEvent(chunkEvent());
-      db.egressSession.findUnique.mockResolvedValueOnce({
-        id: 'session-1',
-        status: 'active',
-        recording: 'composite',
       });
       await service.handleEvent(chunkEvent());
       expect(db.replayChunk.upsert).not.toHaveBeenCalled();
@@ -467,17 +457,6 @@ describe('ReplayRecorderEventsService', () => {
         });
       await (service as any).pendingPass();
       expect(reads).toEqual(['0', '2-0']);
-    });
-  });
-
-  describe('composite recording', () => {
-    it('neither reads the stream nor reconciles', async () => {
-      const { service, redis, db } = setup('composite');
-      service.onApplicationBootstrap();
-      expect(redis.duplicate).not.toHaveBeenCalled();
-      await service.reconcile();
-      expect(redis.set).not.toHaveBeenCalled();
-      expect(db.egressSession.findMany).not.toHaveBeenCalled();
     });
   });
 

@@ -18,11 +18,6 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/livekit/replay/start", post(start))
         .route("/api/livekit/replay/stop", post(stop))
         .route("/api/livekit/replay/session-info", get(session_info))
-        .route("/api/livekit/replay/preview/playlist.m3u8", get(playlist))
-        .route(
-            "/api/livekit/replay/preview/segment/{segmentFile}",
-            get(segment),
-        )
         .route(
             "/api/livekit/replay/preview/snapshot",
             post(create_snapshot),
@@ -48,12 +43,6 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("POST", "/api/livekit/replay/start") => "LivekitController_startReplayBuffer",
         ("POST", "/api/livekit/replay/stop") => "LivekitController_stopReplayBuffer",
         ("GET", "/api/livekit/replay/session-info") => "LivekitController_getSessionInfo",
-        ("GET", "/api/livekit/replay/preview/playlist.m3u8") => {
-            "LivekitController_getPreviewPlaylist"
-        }
-        ("GET", "/api/livekit/replay/preview/segment/{segmentFile}") => {
-            "LivekitController_getPreviewSegment"
-        }
         ("POST", "/api/livekit/replay/preview/snapshot") => {
             "LivekitController_createPreviewSnapshot"
         }
@@ -113,47 +102,13 @@ async fn session_info(State(inner): State<Arc<Inner>>) -> Response {
     json_response(StatusCode::OK, calls::session_info(&inner))
 }
 
-async fn playlist(State(inner): State<Arc<Inner>>) -> Response {
-    match calls::playlist(&inner) {
-        Ok(text) => (
-            [
-                (
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("application/vnd.apple.mpegurl"),
-                ),
-                (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
-            ],
-            text,
-        )
-            .into_response(),
-        Err(refusal) => refused(&inner, refusal),
-    }
-}
-
-async fn segment(State(inner): State<Arc<Inner>>, Path(file): Path<String>) -> Response {
-    match calls::segment(&inner, &file) {
-        Ok(bytes) => (
-            [
-                (header::CONTENT_TYPE, HeaderValue::from_static("video/mp2t")),
-                (
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("max-age=86400"),
-                ),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(refusal) => refused(&inner, refusal),
-    }
-}
-
 async fn create_snapshot(State(inner): State<Arc<Inner>>) -> Response {
     let result = calls::create_snapshot(&inner);
     answer(&inner, StatusCode::CREATED, result)
 }
 
 /// `GET replay/preview/snapshot/{snapshotId}`: `ParseUUIDPipe` (400), the caller's snapshot
-/// (404), then the WebM as Express's `sendFile` serves it, `Range` included.
+/// (404), then the MP4 as Express's `sendFile` serves it, `Range` included.
 async fn snapshot(
     State(inner): State<Arc<Inner>>,
     Path(snapshot_id): Path<String>,
@@ -171,7 +126,7 @@ async fn snapshot(
         .and_then(|value| value.to_str().ok());
     let mut response = super::files::ranged(bytes, range);
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/webm"));
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=3600"),

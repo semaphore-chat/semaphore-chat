@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { promises as fs } from 'fs';
 import { ServerEvents } from '@semaphore-chat/shared';
 import {
-  ReplayClipEncodeResult,
+  ReplayClipCopyResult,
   ReplayClipFinalizeJobData,
 } from '@/jobs/jobs.types';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -13,11 +13,9 @@ import { ReplayPassthroughService } from './replay-passthrough.service';
 import { CaptureReplayResponseDto } from './dto/capture-replay.dto';
 
 /**
- * The end of every passthrough clip, however its MP4 was made (encoded by
- * the replay worker, ReplayClipFinalizeProcessor; or copied in the API,
- * ReplayClipCopyProcessor): turn the file into a clip (as the composite
- * capture does) and tell the user; a 'download' just hands the file's path
- * back to the waiting request.
+ * The end of every passthrough clip (ReplayClipCopyProcessor): turn the
+ * copied MP4 into a clip and tell the user; a 'download' just hands the
+ * file's path back to the waiting request.
  *
  * A clip whose waiting request gave up (replay/capture or replay/stream
  * timed out and told the client it failed) is discarded, not posted. The
@@ -41,11 +39,11 @@ export class ReplayClipOutcomeService {
   async finish(params: {
     jobId: string;
     data: ReplayClipFinalizeJobData;
-    made: ReplayClipEncodeResult | undefined;
+    made: ReplayClipCopyResult | undefined;
     failure?: string;
     /** What the user is told when making it failed */
     failedMessage: string;
-  }): Promise<CaptureReplayResponseDto | ReplayClipEncodeResult> {
+  }): Promise<CaptureReplayResponseDto | ReplayClipCopyResult> {
     const { jobId, data, made } = params;
     if (!(await this.passthrough.claimClipOutcome(jobId))) {
       if (made) await fs.rm(made.outputPath, { force: true });
