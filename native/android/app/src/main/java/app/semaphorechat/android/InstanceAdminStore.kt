@@ -414,6 +414,13 @@ internal fun roleRow(row: CoreInstanceRoleRow): InstanceRoleRow = InstanceRoleRo
     deletable = row.deletable,
 )
 
+/** A role's users read: nothing yet while core still loads an empty list, not an empty role. */
+internal fun roleUsersLoad(state: LoadState, users: List<RoleUserRow>): Load<List<RoleUserRow>> = when (state) {
+    is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+    LoadState.Loading -> if (users.isEmpty()) Load.Loading else Load.Ready(users)
+    else -> Load.Ready(users)
+}
+
 /** Core's storage row as the screens name it. */
 internal fun storageRow(row: CoreStorageRow): StorageRowModel = StorageRowModel(
     userId = row.userId,
@@ -615,16 +622,11 @@ class CoreInstanceAdmin(
 
     override fun roleUsers(roleId: String): Load<List<RoleUserRow>> {
         val view: InstanceRoleUsersView = core.instanceRoleUsers(roleId)
-        val state = view.state
-        return when (state) {
-            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
-            else -> Load.Ready(
-                view.users.map { user ->
-                    val name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username
-                    RoleUserRow(user.id, name, user.avatarFileId)
-                },
-            )
+        val users = view.users.map { user ->
+            val name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username
+            RoleUserRow(user.id, name, user.avatarFileId)
         }
+        return roleUsersLoad(view.state, users)
     }
 
     override fun storage(minPercent: Int): StorageRead {
@@ -1241,21 +1243,27 @@ class InstanceAdminStore(
             }
             synchronized(lock) {
                 busyCommunities -= id
-                state.value = state.value.copy(deletingCommunity = false)
+                val stillHere = state.value.openCommunityId == id
                 if (failure == null) {
-                    state.value = state.value.copy(
-                        openCommunityId = null,
-                        deletedCommunityId = id,
-                        community = Load.Loading,
-                        confirmDeleteCommunity = null,
-                        deletePhrase = "",
-                        communityError = null,
-                    )
-                } else if (state.value.openCommunityId == id) {
+                    // The page the delete started on may be gone: only touch the open page if it is this one.
+                    state.value = if (stillHere) {
+                        state.value.copy(
+                            openCommunityId = null,
+                            deletedCommunityId = id,
+                            community = Load.Loading,
+                            confirmDeleteCommunity = null,
+                            deletePhrase = "",
+                            communityError = null,
+                        )
+                    } else {
+                        state.value.copy(deletedCommunityId = id)
+                    }
+                } else if (stillHere) {
                     val message = failureText(failure, InstanceAdminText.DELETE_COMMUNITY_FAILED)
                     communityErrors[id] = message
                     state.value = state.value.copy(communityError = message)
                 }
+                state.value = state.value.copy(deletingCommunity = state.value.openCommunityId?.let { it in busyCommunities } == true)
             }
             if (failure == null) readCommunities() else readCommunity()
         }
@@ -1265,7 +1273,10 @@ class InstanceAdminStore(
 
     private fun readRoles() {
         val rights = state.value.rights ?: return
-        if (!rights.rolesRead) return
+        if (!rights.rolesRead) {
+            settlePendingRole()
+            return
+        }
         val read = backend.instanceRoles()
         synchronized(lock) {
             val rows = when (val fresh = read.rows) {
@@ -1280,16 +1291,35 @@ class InstanceAdminStore(
                 roles = state.value.roles.copy(rows = rows, grantable = read.grantable, groups = read.groups),
             )
         }
-        val pending = pendingRole
-        if (pending != null) {
+        settlePendingRole()
+    }
+
+    /**
+     * A role page that opened before the list answered gets its answer once, here: the editor if the
+     * list holds the role, otherwise nothing (the page leaves: the role is gone, or the list failed
+     * and says so). It never asks again, so a missing role cannot loop.
+     */
+    private fun settlePendingRole() {
+        synchronized(lock) {
+            val pending = pendingRole ?: return
+            // Core has not answered yet: the next read settles it.
+            if (state.value.roles.rows is Load.Loading) return
             pendingRole = null
-            openRole(pending.first, pending.second)
+            val role = (state.value.roles.rows as? Load.Ready)?.value?.firstOrNull { it.id == pending.first }
+            val editor = role?.let { editorFor(it) }
+            state.value = state.value.copy(
+                roles = state.value.roles.copy(editor = editor, editorLoading = false, confirmDelete = null),
+            )
         }
     }
 
     /** The role's page opened ([roleId] null with [isNew]: Create role). */
     fun openRole(roleId: String?, isNew: Boolean) {
         if (!isNew && roleId == null) return
+        // A rotation reopens the page that is already open: its draft stays.
+        state.value.roles.editor?.let { open ->
+            if (!state.value.roles.editorLoading && open.roleId == roleId && (open.roleId != null || (isNew && open.isNew))) return
+        }
         synchronized(lock) { state.value = state.value.copy(section = InstanceAdminSection.Roles) }
         val current = state.value.roles
         val role = if (isNew) null else (current.rows as? Load.Ready)?.value?.firstOrNull { it.id == roleId }
@@ -1324,6 +1354,7 @@ class InstanceAdminStore(
             InstanceRoleEditor(
                 roleId = role.id,
                 isDefault = role.isDefault,
+                editable = role.editable,
                 name = role.name,
                 originalName = role.name,
                 actions = role.actions.toSet(),
@@ -1344,7 +1375,7 @@ class InstanceAdminStore(
 
     fun setRoleName(text: String): Unit = synchronized(lock) {
         val editor = state.value.roles.editor ?: return
-        if (editor.busy || editor.isDefault) return
+        if (editor.busy || editor.isDefault || !editor.editable) return
         state.value = state.value.copy(
             roles = state.value.roles.copy(editor = editor.copy(name = text.take(ROLE_NAME_MAX + 20), touched = true, error = null)),
         )
@@ -1352,7 +1383,7 @@ class InstanceAdminStore(
 
     fun toggleRoleAction(action: String, on: Boolean): Unit = synchronized(lock) {
         val editor = state.value.roles.editor ?: return
-        if (editor.busy || action !in editor.grantable) return
+        if (editor.busy || !editor.editable || action !in editor.grantable) return
         val actions = if (on) editor.actions + action else editor.actions - action
         state.value = state.value.copy(
             roles = state.value.roles.copy(editor = editor.copy(actions = actions, touched = true, error = null)),
@@ -1361,14 +1392,14 @@ class InstanceAdminStore(
 
     fun toggleRoleGroup(label: String): Unit = synchronized(lock) {
         val editor = state.value.roles.editor ?: return
-        if (editor.busy) return
+        if (editor.busy || !editor.editable) return
         val group = editor.groups.firstOrNull { it.label == label } ?: return
         state.value = state.value.copy(roles = state.value.roles.copy(editor = editor.toggleGroup(group)))
     }
 
     fun saveRole() {
         val editor = state.value.roles.editor ?: return
-        if (state.value.rights?.rolesWrite != true) return
+        if (state.value.rights?.rolesWrite != true || !editor.editable) return
         val key = editor.roleId ?: NEW_ROLE_KEY
         if (key in busyRoles) return
         if (editor.problem() != null || !editor.isDirty()) return
@@ -1391,10 +1422,10 @@ class InstanceAdminStore(
                 state.value = state.value.copy(
                     roles = state.value.roles.copy(
                         editor = when {
+                            // Only the editor this save came from: another role's page may be open by now.
+                            current == null || (current.roleId ?: NEW_ROLE_KEY) != key -> current
                             failure == null -> null
-                            current != null && (current.roleId ?: NEW_ROLE_KEY) == key ->
-                                current.copy(busy = false, error = failureText(failure, InstanceAdminText.ROLE_SAVE_FAILED))
-                            else -> current
+                            else -> current.copy(busy = false, error = failureText(failure, InstanceAdminText.ROLE_SAVE_FAILED))
                         },
                     ),
                 )
@@ -1428,6 +1459,7 @@ class InstanceAdminStore(
         synchronized(lock) {
             busyRoles += id
             roleDeleteErrors.remove(id)
+            markRoleRow(id, busy = true, error = null)
         }
         scope.launch {
             val failure = try {
@@ -1439,13 +1471,32 @@ class InstanceAdminStore(
             synchronized(lock) {
                 busyRoles -= id
                 if (failure == null) {
-                    state.value = state.value.copy(roles = state.value.roles.copy(confirmDelete = null))
+                    val page = state.value.roles
+                    // The page of the deleted role leaves with it.
+                    state.value = state.value.copy(
+                        roles = page.copy(
+                            confirmDelete = null,
+                            editor = if (page.editor?.roleId == id) null else page.editor,
+                        ),
+                    )
+                    markRoleRow(id, busy = false, error = null)
                 } else {
-                    roleDeleteErrors[id] = failureText(failure, InstanceAdminText.ROLE_DELETE_FAILED)
+                    val message = failureText(failure, InstanceAdminText.ROLE_DELETE_FAILED)
+                    roleDeleteErrors[id] = message
+                    markRoleRow(id, busy = false, error = message)
                 }
             }
             readRoles()
         }
+    }
+
+    /** A role row's busy and refusal now, without waiting for the list's next read. Call under the lock. */
+    private fun markRoleRow(id: String, busy: Boolean, error: String?) {
+        val page = state.value.roles
+        val rows = page.rows as? Load.Ready ?: return
+        state.value = state.value.copy(
+            roles = page.copy(rows = Load.Ready(rows.value.map { if (it.id == id) it.copy(busy = busy, error = error) else it })),
+        )
     }
 
     /** Who holds [roleId]: the dialog over the roles list. */

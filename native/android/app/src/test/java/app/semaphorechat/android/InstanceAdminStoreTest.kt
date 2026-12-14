@@ -49,6 +49,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.AdminUserQuery
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.LoadState
 import uniffi.semaphore.ViewKey
 
 /** The instance admin store over a fake core: rights, each page, every action and its failure. */
@@ -993,6 +994,170 @@ class InstanceAdminStoreTest {
         advanceUntilIdle()
         assertEquals(listOf("r1"), core.deletedRoles)
         assertNull(store.model.value.roles.confirmDelete)
+    }
+
+    private fun rolesRead(vararg rows: InstanceRoleRow) =
+        InstanceRolesRead(Load.Ready(rows.toList()), setOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS", "READ_USER"), groups)
+
+    @Test
+    fun aRoleMissingFromTheListLeavesItsPageWithoutLooping() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("gone", isNew = false)
+        advanceUntilIdle()
+        assertNull(store.model.value.roles.editor)
+        assertTrue(!store.model.value.roles.editorLoading)
+    }
+
+    @Test
+    fun aRoleWhoseListFailedLeavesItsPageAndTheListSaysWhy() = runTest {
+        val core = FakeBackend().apply {
+            instanceRoles = InstanceRolesRead(Load.Failed("The server didn't answer."), emptySet(), groups)
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        advanceUntilIdle()
+        assertNull(store.model.value.roles.editor)
+        assertTrue(!store.model.value.roles.editorLoading)
+        assertEquals(Load.Failed("The server didn't answer."), store.model.value.roles.rows)
+    }
+
+    @Test
+    fun aRolePageOpenedBeforeTheListOpensOnceItAnswers() = runTest {
+        val core = FakeBackend().apply { instanceRoles = InstanceRolesRead(Load.Loading, emptySet(), groups) }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        assertTrue(store.model.value.roles.editorLoading)
+        core.instanceRoles = rolesRead(role)
+        store.refresh(setOf(ViewKey.InstanceRoles), requested = false)
+        advanceUntilIdle()
+        assertEquals("r1", store.model.value.roles.editor?.roleId)
+        assertTrue(!store.model.value.roles.editorLoading)
+    }
+
+    @Test
+    fun aDeletedRoleTakesItsOpenPageWithIt() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.askDeleteRole("r1")
+        store.confirmDeleteRole()
+        advanceUntilIdle()
+        assertEquals(listOf("r1"), core.deletedRoles)
+        assertNull(store.model.value.roles.editor)
+    }
+
+    @Test
+    fun aSaveFinishingOverAnotherRolesPageLeavesThatPageOpen() = runTest {
+        val core = FakeBackend().apply {
+            actionGate = CompletableDeferred()
+            instanceRoles = rolesRead(role, role.copy(id = "r2", name = "Other"))
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.setRoleName("Support team")
+        store.saveRole()
+        runCurrent()
+        store.openRole("r2", isNew = false)
+        core.actionGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("r1"), core.updatedRoles.map { it.first })
+        assertEquals("r2", store.model.value.roles.editor?.roleId)
+    }
+
+    @Test
+    fun aRoleWithPermissionsTheUserLacksCannotBeEdited() = runTest {
+        val core = FakeBackend().apply { instanceRoles = rolesRead(role.copy(editable = false)) }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        assertTrue(!store.model.value.roles.editor!!.editable)
+        store.setRoleName("Renamed")
+        store.toggleRoleAction("READ_INSTANCE_SETTINGS", true)
+        store.toggleRoleGroup("Users")
+        store.saveRole()
+        advanceUntilIdle()
+        val editor = store.model.value.roles.editor!!
+        assertEquals("Support", editor.name)
+        assertEquals(setOf("READ_USER"), editor.actions)
+        assertTrue(core.updatedRoles.isEmpty())
+    }
+
+    @Test
+    fun aCommunityDeleteFinishingOverAnotherPageLeavesThatPageOpen() = runTest {
+        val core = FakeBackend().apply { actionGate = CompletableDeferred() }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.openCommunity("c1")
+        store.askDeleteCommunity("c1")
+        store.setDeletePhrase("Lumen")
+        store.confirmDeleteCommunity()
+        runCurrent()
+        store.closeCommunity()
+        store.openCommunity("c2")
+        core.actionGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("c1"), core.forceDeletes)
+        assertEquals("c1", store.model.value.deletedCommunityId)
+        assertEquals("c2", store.model.value.openCommunityId)
+        assertTrue(store.model.value.community is Load.Ready)
+        assertTrue(!store.model.value.deletingCommunity)
+    }
+
+    @Test
+    fun aRoleDeleteOnItsWayMarksItsRowBusy() = runTest {
+        val core = FakeBackend().apply { actionGate = CompletableDeferred() }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.askDeleteRole("r1")
+        store.confirmDeleteRole()
+        runCurrent()
+        assertTrue((store.model.value.roles.rows as Load.Ready).value.single().busy)
+        core.actionGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(!(store.model.value.roles.rows as Load.Ready).value.single().busy)
+    }
+
+    @Test
+    fun aRoleUsersListStillLoadingIsLoadingNotEmpty() {
+        assertEquals(Load.Loading, roleUsersLoad(LoadState.Loading, emptyList()))
+        assertEquals(Load.Ready(emptyList<RoleUserRow>()), roleUsersLoad(LoadState.Ready, emptyList()))
+        val ada = RoleUserRow("u1", "Ada")
+        assertEquals(Load.Ready(listOf(ada)), roleUsersLoad(LoadState.Loading, listOf(ada)))
+    }
+
+    @Test
+    fun aRotationKeepsTheRoleDraftButBackAndResetDropIt() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.toggleRoleAction("READ_INSTANCE_SETTINGS", true)
+        val draft = store.model.value.roles.editor!!.actions
+        assertEquals(setOf("READ_USER", "READ_INSTANCE_SETTINGS"), draft)
+        // The host reopens the same page after a rotation.
+        store.openRole("r1", isNew = false)
+        assertEquals(draft, store.model.value.roles.editor!!.actions)
+        // Back drops it.
+        store.closeRole()
+        store.openRole("r1", isNew = false)
+        assertEquals(setOf("READ_USER"), store.model.value.roles.editor!!.actions)
+        store.toggleRoleAction("READ_INSTANCE_SETTINGS", true)
+        store.reset()
+        assertNull(store.model.value.roles.editor)
     }
 
     @Test

@@ -733,6 +733,52 @@ class InstanceAdminScreensTest {
     }
 
     @Test
+    fun aRoleWithPermissionsTheUserLacksIsReadOnlyWithWhy() {
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support.copy(editable = false))),
+                    groups = groups,
+                    editor = InstanceRoleEditor(
+                        roleId = "r1",
+                        editable = false,
+                        name = "Support",
+                        originalName = "Support",
+                        actions = setOf("READ_USER"),
+                        originalActions = setOf("READ_USER"),
+                        groups = groups,
+                        grantable = groups.flatMap { it.actions }.toSet(),
+                        touched = true,
+                    ),
+                ),
+                all,
+                RoleActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.ROLE_NOT_EDITABLE).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(InstanceAdminTags.roleGroup("Users")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun theRolePageTurnsDeleteOffWhileItsDeleteIsOnItsWay() {
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support.copy(busy = true))),
+                    groups = groups,
+                    editor = InstanceRoleEditor(roleId = "r1", name = "Support", originalName = "Support", groups = groups),
+                ),
+                all,
+                RoleActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_DELETE).performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
     fun aStorageRowShowsItsUseAndOpensItsChoices() {
         val quotas = mutableListOf<String>()
         val recalculated = mutableListOf<String>()

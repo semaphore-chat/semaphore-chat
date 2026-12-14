@@ -169,6 +169,7 @@ object InstanceAdminText {
     const val ROLE_UNGRANTABLE_NOTE = "Permissions you don't have are off: you can only grant what you hold."
     const val ROLE_DEFAULT_NOTE =
         "You are editing a default role. You can change its permissions but not its name."
+    const val ROLE_NOT_EDITABLE = "It has permissions you don't have"
     const val ROLE_NAME_LOCKED = "A default role keeps its name."
     const val ROLE_DEFAULT_TAG = "Default"
     const val ROLE_CUSTOM_TAG = "Custom"
@@ -587,6 +588,8 @@ data class RoleUserRow(val id: String, val name: String, val avatarFileId: Strin
 data class InstanceRoleEditor(
     val roleId: String? = null,
     val isDefault: Boolean = false,
+    /** False when the role holds permissions the user doesn't: it is read-only (core's `editable`). */
+    val editable: Boolean = true,
     val name: String = "",
     val originalName: String? = null,
     val actions: Set<String> = emptySet(),

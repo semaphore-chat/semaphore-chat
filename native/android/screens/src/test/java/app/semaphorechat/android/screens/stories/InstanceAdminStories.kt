@@ -635,6 +635,10 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
             ALL.copy(rolesWrite = false),
         )
     },
+    Story("instance-admin-role-not-editable") {
+        val page = editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2")
+        role(page.copy(rows = Load.Ready(listOf(SUPPORT.copy(editable = false), ROLE)), editor = page.editor!!.copy(editable = false)))
+    },
     Story("instance-admin-role-delete") {
         role(
             editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2").copy(confirmDelete = "r2", rows = Load.Ready(listOf(SUPPORT, ROLE))),

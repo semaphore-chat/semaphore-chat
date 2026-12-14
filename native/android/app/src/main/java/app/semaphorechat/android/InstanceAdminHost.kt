@@ -75,7 +75,11 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
         if (editorRoute) store.openRole(route.roleId, route.newRole) else store.closeRole()
     }
     DisposableEffect(route.roleId, route.newRole) {
-        onDispose { if (editorRoute) store.closeRole() }
+        onDispose {
+            // A rotation disposes the page while its route stays on the stack: the draft stays with it.
+            // Back (or any other pop) took the route away: the draft goes.
+            if (editorRoute && route !in model.navigator.stack.value) store.closeRole()
+        }
     }
     // The user this page deleted: their page goes, Back's place is the users list.
     LaunchedEffect(state.deletedUserId, route.userId) {

@@ -1084,8 +1084,9 @@ class RoleActions(
 
 @Composable
 private fun RoleEditorBody(editor: InstanceRoleEditor, page: InstanceRolesPage, rights: InstanceRights, actions: RoleActions) {
-    val edit = rights.rolesWrite && !editor.busy
+    val edit = rights.rolesWrite && editor.editable && !editor.busy
     Column(Modifier.testTag(InstanceAdminTags.ROLE_EDITOR), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
+        if (!editor.editable) Alert(AlertSeverity.Info, InstanceAdminText.ROLE_NOT_EDITABLE)
         if (editor.isDefault) Alert(AlertSeverity.Info, InstanceAdminText.ROLE_DEFAULT_NOTE)
         editor.error?.let { Alert(AlertSeverity.Danger, it) }
         TextField(
@@ -1164,7 +1165,7 @@ private fun RoleEditorBody(editor: InstanceRoleEditor, page: InstanceRolesPage, 
                     InstanceAdminText.ROLE_DELETE,
                     secondary = reason,
                     leading = { Icon(Icons.Trash2, size = IconSize.Md, colour = Kit.palette.danger) },
-                    enabled = reason == null && !editor.busy,
+                    enabled = reason == null && !editor.busy && role?.busy != true,
                     onClick = { actions.onAskDelete(editor.roleId) },
                     modifier = Modifier.testTag(InstanceAdminTags.ROLE_DELETE),
                 )
