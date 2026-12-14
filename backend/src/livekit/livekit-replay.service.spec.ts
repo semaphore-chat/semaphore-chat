@@ -429,7 +429,11 @@ describe('LivekitReplayService', () => {
     jest
       .spyOn(service as any, 'finalizeClip')
       .mockResolvedValue({ clipId: 'clip-1' });
-    const destination = '/app/uploads/replays/user-1';
+    // The service's clips folder points at a temporary one: CI runs on the
+    // runner host, where /app (the image's default) can't be created.
+    const clipsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-clips-'));
+    (service as unknown as { clipsPath: string }).clipsPath = clipsRoot;
+    const destination = path.join(clipsRoot, 'user-1');
     await fs.mkdir(destination, { recursive: true });
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-finalize-'));
     const source = path.join(dir, 'out.mp4');
@@ -439,7 +443,7 @@ describe('LivekitReplayService', () => {
       service.finalizePassthroughClip(data, source),
     ).resolves.toMatchObject({ clip: { clipId: 'clip-1' } });
     await fs.rm(dir, { recursive: true, force: true });
-    await fs.rm(destination, { recursive: true, force: true });
+    await fs.rm(clipsRoot, { recursive: true, force: true });
   });
 
   it('does not save a download as a clip', async () => {
