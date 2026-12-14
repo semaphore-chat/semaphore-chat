@@ -25,6 +25,15 @@ class FakeRoomGateway : RoomGateway {
     val mic = mutableListOf<Boolean>()
     /** Every [setCameraEnabled] call, in order. */
     val cameras = mutableListOf<Boolean>()
+    /** Every [switchCamera] call, in order. */
+    val cameraSwitches = mutableListOf<CameraFacing>()
+    /** Whether [switchCamera] succeeds, as the SDK does when a camera track exists to switch. */
+    var switchCameraSucceeds = true
+    /** What [micState] answers: the processor's level and gate, or null with no frames. */
+    var micStateNow: MicState? = null
+    /** The push-to-talk gate's state, as the engine pushed it down. */
+    var pushToTalkHeld = false
+        private set
 
     /** Every [applySettings] call, in order. */
     val settings = mutableListOf<MediaSettings>()
@@ -341,6 +350,15 @@ class FakeRoomGateway : RoomGateway {
         )
     }
 
+    override fun setPushToTalk(held: Boolean) {
+        pushToTalkHeld = held
+    }
+
+    override suspend fun switchCamera(facing: CameraFacing): Boolean {
+        cameraSwitches += facing
+        return switchCameraSucceeds
+    }
+
     override suspend fun setCameraEnabled(on: Boolean) {
         cameras += on
         val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
@@ -411,6 +429,8 @@ class FakeRoomGateway : RoomGateway {
         mic += on
         calls += if (on) "mic on" else "mic off"
     }
+
+    override fun micState(): MicState? = micStateNow
 
     override fun snapshot() = RoomGateway.Snapshot(
         localIdentity = localIdentity,

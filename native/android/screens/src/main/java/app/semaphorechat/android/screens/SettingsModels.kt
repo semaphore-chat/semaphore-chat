@@ -433,6 +433,12 @@ class AppearanceActions(
 
 // ----- voice & video -------------------------------------------------------------------------------
 
+/** How the mic decides when to send (the engine's `InputMode`, with the section's words). */
+enum class InputModeChoice(val label: String, val description: String) {
+    VoiceActivity("Voice activity", "Your mic opens by itself when you speak."),
+    PushToTalk("Push to talk", "Your mic opens only while you hold the talk button in a call."),
+}
+
 /** The mic's encoding, with desktop's labels and descriptions (`settings/voice.rs`). */
 enum class MicQualityChoice(val label: String, val description: String) {
     Standard("Standard (48 kbps)", "Clear speech with the least bandwidth."),
@@ -456,6 +462,8 @@ data class VoiceSettingsModel(
     val dataSaver: Boolean = false,
     /** Others' soundboard sounds play in calls. */
     val soundboardSounds: Boolean = true,
+    /** Voice activity sends on its own; push to talk sends only while the call bar's button is held. */
+    val inputMode: InputModeChoice = InputModeChoice.VoiceActivity,
     val level: Float? = null,
     /** Whether the mic's gate is sending now (its own state: hysteresis and hangover included). */
     val sending: Boolean = false,
@@ -506,6 +514,7 @@ class VoiceSettingsActions(
     val onMicQuality: (MicQualityChoice) -> Unit = {},
     val onDataSaver: (Boolean) -> Unit = {},
     val onSoundboardSounds: (Boolean) -> Unit = {},
+    val onInputMode: (InputModeChoice) -> Unit = {},
     val onCallSounds: (Boolean) -> Unit = {},
     val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },
 )
@@ -520,6 +529,9 @@ object VoiceSettingsText {
     const val ECHO_OFF_WARNING = "With echo cancellation off, others may hear themselves when you're on speaker."
     const val AUTO_GAIN = "Automatic gain control"
     const val AUTO_GAIN_DESCRIPTION = "Keeps your voice at a steady volume."
+    const val INPUT_MODE = "Input mode"
+    const val PUSH_TO_TALK_HINT =
+        "In a call, hold the talk button on the call bar to speak. A muted mic stays muted."
     const val SENSITIVITY = "Input sensitivity"
     const val THRESHOLD = "Threshold"
     const val SENSITIVITY_DESCRIPTION = "Your mic sends only while your voice is louder than this. At 0 it always sends."

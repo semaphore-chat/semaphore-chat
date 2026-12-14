@@ -80,6 +80,22 @@ object DeviceSignIn {
         waitFor(compose, "the target screen after signing in", target)
     }
 
+    /** Connect to [server] and stop on the sign-in form, past the plain-http step if there is one. */
+    fun toForm(compose: ComposeTestRule, server: String) {
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasSetTextAction(), timeoutMs)
+        compose.onNode(hasSetTextAction()).performTextInput(server)
+        val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
+        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
+        val warning = hasText(ConnectText.CONTINUE) and hasClickAction()
+        val form = hasText(SignInText.USERNAME)
+        waitFor(compose, "the plain-http Continue step or the sign-in form", warning or form)
+        if (DeviceUi.exists(compose, warning) && !DeviceUi.exists(compose, form)) {
+            compose.onNode(warning).whenStill(compose).performClick()
+            waitFor(compose, "the sign-in form after Continue", form)
+        }
+    }
+
     /**
      * Waits for [matcher], and when it never shows says what was on screen instead: a bare
      * timeout names the condition only, which cannot tell a slow screen from a wrong one.

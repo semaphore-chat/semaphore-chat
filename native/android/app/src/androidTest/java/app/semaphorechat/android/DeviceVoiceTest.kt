@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import android.hardware.camera2.CameraManager
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -75,14 +76,15 @@ import uniffi.semaphore.VoiceStatus
  * The server's own view is read over LiveKit's Twirp API with an admin token signed with the stack's
  * key, so "published" and "muted" are what LiveKit sees, not what the app believes.
  *
- * The demo participant publishes the CLI's demo video as its camera too: a tile on screen must
- * make the engine subscribe it (a mandatory assertion). Turning our camera on must publish a
+ * The demo participant publishes the CLI's demo video as its camera too: nothing subscribes it
+ * until Watch is pressed on its tile, then the engine must (a mandatory assertion). Turning our camera on must publish a
  * CAMERA track the server lists.
  *
- * Publishing needs an audio (or camera) capture device. When the emulator has none, the track
- * never reaches the server within [MIC_WAIT_MS] (or [CAMERA_WAIT_MS]) and that assertion is
- * skipped (an assumption that fails, with the reason), which `android-device-test.sh` counts as a
- * failed run: a run that proved nothing about publishing must not look green.
+ * Publishing the mic needs an audio capture device. When the emulator has none, the track never
+ * reaches the server within [MIC_WAIT_MS] and that assertion is skipped (an assumption that
+ * fails, with the reason), which `android-device-test.sh` counts as a failed run: a run that
+ * proved nothing about publishing must not look green. The camera test skips only on a device
+ * whose CameraManager lists no camera; a camera that does not reach the server fails it (#1303).
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -479,6 +481,11 @@ class DeviceVoiceTest {
         val server = requireArgument("server")
         assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
 
+        // The test's only skip: a device with no camera at all. The CI emulator has one, so a
+        // camera that does not reach LiveKit below is a failure, never a skip (#1303).
+        val cameras = context.getSystemService(CameraManager::class.java)?.cameraIdList.orEmpty()
+        assumeTrue("this device has no camera (CameraManager lists none)", cameras.isNotEmpty())
+
         val scenario = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
@@ -503,18 +510,18 @@ class DeviceVoiceTest {
                 session.subscribedVideoTracks(demo) >= 1,
             )
 
-            // The publish side: our camera, as the server sees it. The emulator may have no
-            // camera device, which is this assertion's only skip.
+            // The publish side: our camera, as the server sees it. Missing, the message says what
+            // the sending connection was doing: one left in have-local-offer never got the answer
+            // to an earlier offer, and the camera's offer waits behind it (#1303).
             DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
             compose.onNode(hasContentDescription("Turn on camera")).whenStill(compose).performClick()
             val camera = awaitPublishedCamera()
-            if (camera == null) {
-                assumeTrue(
-                    "no CAMERA track from $identity reached LiveKit in ${CAMERA_WAIT_MS / 1000}s: the emulator has " +
-                        "no camera device, or the publish failed. Engine errors: ${engineErrors()}",
-                    false,
-                )
-            }
+            assertNotNull(
+                "no CAMERA track from $identity reached LiveKit in ${CAMERA_WAIT_MS / 1000}s. " +
+                    "Peer connections: ${PeerConnectionLog.describe(PeerConnectionLog.read())}. " +
+                    "LiveKit lists: ${liveKit.describe(room)}. Engine errors: ${engineErrors()}",
+                camera,
+            )
             assertFalse("turning the camera on publishes it unmuted", camera!!.optBoolean("muted", true))
 
             // Off: the SDK mutes the publication, it does not unpublish it. The server must say so
@@ -956,7 +963,7 @@ class DeviceVoiceTest {
  * whether their microphone is muted. An admin token is signed with the stack's key (HS256), as
  * `lk room participants list` does.
  */
-private class LiveKitAdmin(private val url: String, private val key: String, private val secret: String) {
+internal class LiveKitAdmin(private val url: String, private val key: String, private val secret: String) {
     private val http = url.replaceFirst("ws://", "http://").replaceFirst("wss://", "https://").trimEnd('/')
 
     fun participants(room: String): List<JSONObject> {

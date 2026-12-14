@@ -16,6 +16,7 @@ import app.semaphorechat.android.screens.CallSoundboardSheet
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.ParticipantActions
+import app.semaphorechat.android.screens.pushToTalkButtonEnabled
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.GifTab
 import android.app.Activity
@@ -290,6 +291,22 @@ private fun openInTab(context: Context, url: String) {
     } catch (_: ActivityNotFoundException) {
         // No browser on the device: nothing to open it in.
     }
+}
+
+/**
+ * Sign in with browser's page in a Custom Tab, pinned to the browser that serves Custom Tabs (the
+ * default one when it does), so the server's sign-in page and its `intent:` hand-back run in that
+ * browser and not in whatever else claims the URL. With no Custom Tabs browser, a plain `VIEW`.
+ * Whether it opened: any failure to start it (no browser at all, a refused start) is false.
+ */
+private fun openSignInTab(context: Context, url: String): Boolean = try {
+    val tab = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build()
+    androidx.browser.customtabs.CustomTabsClient.getPackageName(context, null)?.let(tab.intent::setPackage)
+    if (context.findActivity() == null) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    tab.launchUrl(context, Uri.parse(url))
+    true
+} catch (_: Exception) {
+    false
 }
 
 @Composable
@@ -575,6 +592,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             Route.SignIn -> {
                 val state by model.signIn.collectOnMain()
+                val browser by model.auth.browser.collectOnMain()
                 state?.let {
                     SignInScreen(
                         it,
@@ -584,6 +602,25 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                         onChangeServer = model::changeServer,
                         onForgot = model::openForgot,
                         onRegister = model::openRegister,
+                        browser = browser,
+                        onBrowser = {
+                            model.auth.startBrowserSignIn { page ->
+                                // Core answers on a worker: the tab starts on the main thread, from
+                                // the activity showing now. The page carries the attempt's state:
+                                // opened, never logged.
+                                ui.launch(UiDispatcher) {
+                                    val opener = SemaphoreHost.browserOpenerForTest
+                                    val opened = if (opener != null) {
+                                        opener(page)
+                                        true
+                                    } else {
+                                        openSignInTab(context.findActivity() ?: context, page)
+                                    }
+                                    if (!opened) model.auth.browserTabFailed()
+                                }
+                            }
+                        },
+                        onCancelBrowser = model.auth::cancelBrowserSignIn,
                     )
                 }
             }
@@ -747,6 +784,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
             is Route.Settings -> SettingsHost(model, route, updates, openWeb)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
+            is Route.InstanceAdmin -> InstanceAdminHost(model, route, openWeb)
             is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
             is Route.RoleSettings -> RoleSettingsHost(model, route)
@@ -808,6 +846,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onShare = onShare,
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
+                    onPushToTalk = voice::setPushToTalkHeld,
+                    onFlipCamera = voice::switchCamera,
                     fullscreenWindow = fullscreenWindow,
                 )
             }
@@ -897,6 +937,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     participants = participantActions,
                     onMore = { callMenuOpen = true },
                     onSoundboard = onSoundboard,
+                    onPushToTalk = voice::setPushToTalkHeld,
+                    onFlipCamera = voice::switchCamera,
                     fullscreenWindow = fullscreenWindow,
                 )
             }
@@ -918,6 +960,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     busy = current.status.busy(),
                     onOpen = model::openCurrentCall,
                     quality = current.selfQuality(),
+                    onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
+                    pushToTalkHeld = current.pushToTalkHeld,
+                    pushToTalkEnabled = pushToTalkButtonEnabled(current),
+                    micAllowed = current.micAllowed,
+                    serverMuted = current.serverMuted,
+                    cameraOn = current.cameraOn,
+                    onFlipCamera = voice::switchCamera,
                 )
             }
             // A newer release from the signed feed: a non-blocking row, on every screen but the

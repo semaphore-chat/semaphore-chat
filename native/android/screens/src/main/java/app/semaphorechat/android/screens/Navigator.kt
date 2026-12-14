@@ -74,6 +74,11 @@ sealed interface Route {
     data class RoleMembers(val communityId: String, val roleId: String) : Route
     /** A member's Manage roles (#1188), over their profile, the members sheet or Settings > Members. */
     data class MemberRoles(val communityId: String, val userId: String) : Route
+    /**
+     * The instance admin (#1191): the section list ([section] null), a section's page, or a user's
+     * page ([userId] with the Users section). Over Settings, so Back returns there.
+     */
+    data class InstanceAdmin(val section: InstanceAdminSection? = null, val userId: String? = null) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -220,6 +225,25 @@ class Navigator(
 
     /** A section over the settings list: Back returns to the list. */
     fun openSettingsSection(section: SettingsSection) = push(Route.Settings(section))
+
+    /** The instance admin's list, over Settings. */
+    fun openInstanceAdmin() = push(Route.InstanceAdmin())
+
+    /** A section of the instance admin, over its list. */
+    fun openInstanceAdminSection(section: InstanceAdminSection) = push(Route.InstanceAdmin(section))
+
+    /** One instance user's page, over the users list. */
+    fun openInstanceAdminUser(userId: String) = push(Route.InstanceAdmin(InstanceAdminSection.Users, userId))
+
+    /**
+     * The instance admin left the user's reach (the owner role went, a role was taken): its pages
+     * leave the stack; with [section], only that section's pages. Back's place is Settings.
+     */
+    fun closeInstanceAdmin(section: InstanceAdminSection? = null) = change { stack ->
+        stack.filterNot { route ->
+            route is Route.InstanceAdmin && (section == null || route.section == section)
+        }
+    }
 
     /** A community's settings list, over wherever it was opened from (the community's menu). */
     fun openCommunitySettings(communityId: String) = push(Route.CommunitySettings(communityId))

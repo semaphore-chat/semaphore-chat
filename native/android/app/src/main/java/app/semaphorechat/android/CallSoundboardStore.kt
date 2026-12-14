@@ -174,7 +174,7 @@ class CallSoundboardStore(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: CoreException) {
-                (failed as? CoreException.Failed)?.failureMessage?.takeIf { it.isNotBlank() } ?: CallSoundboardText.FAILED
+                failureText(failed, CallSoundboardText.FAILED)
             } catch (failed: Exception) {
                 CallSoundboardText.FAILED
             }

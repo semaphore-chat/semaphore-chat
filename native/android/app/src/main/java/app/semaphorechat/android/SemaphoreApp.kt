@@ -2,6 +2,8 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import io.livekit.android.LiveKit
+import io.livekit.android.util.LoggingLevel
 
 /**
  * The process's [Application]: it runs before any activity, service or receiver, so TLS is ready
@@ -17,5 +19,9 @@ class SemaphoreApp : Application() {
         // libsemaphore_mobile.so. It doesn't check that the Kotlin half
         // (org.rustls.platformverifier) is present: a stripped one shows up at the first handshake.
         NativeLib.init(this)
+        // The LiveKit SDK logs nothing by default, so a failed negotiation (an answer it refused
+        // or dropped, an offer it could not send) left no trace in the device tests' logcat
+        // (#1303). Debug builds, which the device tests run, log it under the SDK's own tags.
+        if (BuildConfig.DEBUG) LiveKit.loggingLevel = LoggingLevel.DEBUG
     }
 }

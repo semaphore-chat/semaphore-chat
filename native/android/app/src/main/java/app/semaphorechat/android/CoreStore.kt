@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import uniffi.semaphore.Appearance
+import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
@@ -128,6 +129,7 @@ class CoreStore(
     private val sessionState = MutableStateFlow(core.session())
     private val connectionState = MutableStateFlow(core.connection())
     private val appearanceState = MutableStateFlow(core.appearance().appearance)
+    private val browserSignInState = MutableStateFlow(core.browserSignIn())
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
     private val memberStates = ConcurrentHashMap<String, MutableStateFlow<MembersModel>>()
@@ -189,6 +191,8 @@ class CoreStore(
     val session: StateFlow<SessionState> = sessionState
     val connection: StateFlow<ConnectionState> = connectionState
     val appearance: StateFlow<Appearance> = appearanceState
+    /** Sign in with browser's attempt (#1170), read again when core says it changed. */
+    val browserSignIn: StateFlow<BrowserSignInView> = browserSignInState
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
     val notices: SharedFlow<CoreNotice> = noticeFlow
 
@@ -219,6 +223,9 @@ class CoreStore(
 
     /** "Add a community": create one, or join with an invite. */
     val communityAdd = CommunityAddStore(CoreCommunityAdd(core), scope, onCollector = ::onCollector)
+
+    /** The instance admin (#1191): rights always, and the page it has open. */
+    val instanceAdmin = InstanceAdminStore(CoreInstanceAdmin(core), scope)
 
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
@@ -803,6 +810,8 @@ class CoreStore(
         // moderation only when it says those views changed.
         val requested = burst.any { it is Input.Refresh || it is Input.Retry }
         val views = events.mapNotNull { (it as? CoreEvent.ViewChanged)?.view }.toSet()
+        // Core holds one attempt: the read is always its newest state.
+        if (requested || ViewKey.BrowserSignIn in views) browserSignInState.value = core.browserSignIn()
         // The edges, the typing line and the connection line, which change without a list change.
         synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.
@@ -836,6 +845,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(mentionGroupStores) { mentionGroupStores.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
+        instanceAdmin.refresh(views, requested)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any

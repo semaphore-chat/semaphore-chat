@@ -74,7 +74,7 @@ class LiveKitMediaEngine(
     private val decoding: CoroutineContext = Dispatchers.Default,
     /** Milliseconds on a monotonic clock, for the bitrates. */
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-) : MediaEngineHost {
+) : MediaEngineHost, VoiceEngineControls {
     /**
      * Where the engine's state lives: [scope]'s dispatcher cut down to one task at a time. The
      * engine confines itself rather than trusting whoever built the scope to have done it.
@@ -103,6 +103,12 @@ class LiveKitMediaEngine(
 
     /** The camera as the user set it, for this call: a rejoin publishes it again. */
     private var cameraOn = false
+
+    /** Which camera captures, for this call: a flip keeps it across off/on and a rejoin. */
+    private var cameraFacing = CameraFacing.Front
+
+    /** The push-to-talk button is held; the gate opens only while it is. */
+    private var pttHeld = false
 
     /**
      * Our screen share is published. Unlike the camera, a rejoin does not bring it back: the
@@ -191,6 +197,9 @@ class LiveKitMediaEngine(
         lastReport = null
         statsTotals = null
         cameraOn = false
+        cameraFacing = CameraFacing.Front
+        pttHeld = false
+        gateway.setPushToTalk(false)
         endShare()
         endSound()
         videoDemands = emptyList()
@@ -230,6 +239,9 @@ class LiveKitMediaEngine(
         lastReport = null
         statsTotals = null
         cameraOn = false
+        cameraFacing = CameraFacing.Front
+        pttHeld = false
+        gateway.setPushToTalk(false)
         endShare()
         endSound()
         clips.clear()
@@ -286,6 +298,8 @@ class LiveKitMediaEngine(
     override fun setMuted(muted: Boolean) {
         launchEngine("the mic could not be set to $muted") {
             this@LiveKitMediaEngine.muted = muted
+            // Muted stays muted: holding the talk button does not unmute it, so its gate closes too.
+            if (muted) applyPushToTalk(false)
             // A muted mic captures nothing, so the sound could not go on: it stops, not pauses.
             if (muted) endSound()
             syncMic()
@@ -301,6 +315,30 @@ class LiveKitMediaEngine(
             applyAudio()
             publish()
         }
+    }
+
+    /** The talk button went down or up (or the bar left the screen): the gate follows it at once. */
+    override fun setPushToTalkHeld(held: Boolean) {
+        launchEngine("the push-to-talk button could not be set") { applyPushToTalk(held) }
+    }
+
+    /** Captures from the other camera for the rest of the call (see [cameraFacing]). */
+    override fun switchCamera() {
+        launchEngine("the camera could not be switched") {
+            val next = cameraFacing.other()
+            // Only a switch the room made is the call's camera: no track, or a failed switch,
+            // leaves the next flip where it was.
+            if (gateway.switchCamera(next)) cameraFacing = next
+        }
+    }
+
+    private fun applyPushToTalk(held: Boolean) {
+        // Muted stays muted: a held button under a mute opens nothing.
+        val open = held && !muted
+        if (pttHeld == open) return
+        pttHeld = open
+        gateway.setPushToTalk(open)
+        publish()
     }
 
     /** The tiles on screen: a watched picture flows while shown and pauses when not (see [applySubscriptions]). */
@@ -334,6 +372,8 @@ class LiveKitMediaEngine(
             throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
         }
         cameraOn = on
+        // The camera's track may have been replaced (another size): the call keeps its camera.
+        if (on && cameraFacing != CameraFacing.Front) runCatching { gateway.switchCamera(cameraFacing) }
         publish()
     }
 
@@ -471,6 +511,8 @@ class LiveKitMediaEngine(
     fun setMediaSettings(settings: MediaSettings) {
         launchEngine("the voice settings could not be applied") {
             this@LiveKitMediaEngine.settings = settings.clamped()
+            // Back on voice activity, the talk button has nothing to hold open.
+            if (this@LiveKitMediaEngine.settings.inputMode != InputMode.PushToTalk) applyPushToTalk(false)
             if (gateway.applySettings(this@LiveKitMediaEngine.settings)) syncMic()
             applyAudio()
             applySubscriptions()
@@ -676,7 +718,11 @@ class LiveKitMediaEngine(
         syncMic()
         applyAudio()
         applySubscriptions()
-        if (cameraOn) gateway.setCameraEnabled(true)
+        if (cameraOn) {
+            gateway.setCameraEnabled(true)
+            // A rejoin makes a new track, on the front camera: put the call's camera back.
+            if (cameraFacing != CameraFacing.Front) gateway.switchCamera(cameraFacing)
+        }
     }
 
     /**
@@ -705,11 +751,19 @@ class LiveKitMediaEngine(
         val snapshot = gateway.snapshot()
         // Our share as the room has it: its sid changes when the SDK republishes it after a reconnect.
         val screen = snapshot.localScreen?.takeIf { screenOn }
+        // Under push to talk our ring follows the mic's own level, as desktop's does, rather than
+        // the server's active speaker (which lags): held and above the threshold.
+        val selfSpeaking = if (settings.inputMode == InputMode.PushToTalk) {
+            val level = gateway.micState()?.level
+            pttHeld && level != null && level > settings.sensitivity
+        } else {
+            snapshot.localSpeaking
+        }
         val self = MediaParticipant(
             identity = snapshot.localIdentity,
             isSelf = true,
             name = snapshot.localName,
-            speaking = snapshot.localSpeaking,
+            speaking = selfSpeaking,
             muted = muted || deafened,
             deafened = deafened,
             camera = snapshot.localCamera?.cameraView(),

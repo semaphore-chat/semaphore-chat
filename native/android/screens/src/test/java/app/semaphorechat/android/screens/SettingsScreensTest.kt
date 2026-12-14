@@ -281,6 +281,29 @@ class SettingsScreensTest {
     }
 
     @Test
+    fun theInputModeIsChosen() {
+        var chosen: InputModeChoice? = null
+        themed { VoiceSettingsScreen(VoiceSettingsModel(), VoiceSettingsActions(onInputMode = { chosen = it }), onBack = {}) }
+        rule.onNodeWithText(InputModeChoice.VoiceActivity.label).assertExists()
+        rule.onNodeWithText(InputModeChoice.PushToTalk.label).performScrollTo().performClick()
+        assertEquals(InputModeChoice.PushToTalk, chosen)
+    }
+
+    @Test
+    fun pushToTalkExplainsTheButtonAndHidesTheThreshold() {
+        themed {
+            VoiceSettingsScreen(
+                VoiceSettingsModel(inputMode = InputModeChoice.PushToTalk),
+                VoiceSettingsActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(VoiceSettingsText.PUSH_TO_TALK_HINT).performScrollTo().assertExists()
+        rule.onAllNodesWithText(VoiceSettingsText.THRESHOLD).assertCountEquals(0)
+        rule.onNodeWithText(VoiceSettingsText.SENSITIVITY_DESCRIPTION).assertDoesNotExist()
+    }
+
+    @Test
     fun noEchoWarningWhileItIsOn() {
         themed { VoiceSettingsScreen(VoiceSettingsModel(), VoiceSettingsActions(), onBack = {}) }
         rule.onAllNodesWithText(VoiceSettingsText.ECHO_OFF_WARNING).assertCountEquals(0)

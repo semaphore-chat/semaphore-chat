@@ -23,6 +23,9 @@ import app.semaphorechat.android.screens.callErrorLine
 import app.semaphorechat.android.screens.shareButtonEnabled
 import app.semaphorechat.android.screens.shareButtonLabel
 import app.semaphorechat.android.screens.shareButtonState
+import app.semaphorechat.android.voice.InputMode
+import app.semaphorechat.android.voice.MediaSettings
+import app.semaphorechat.android.voice.VoiceEngineControls
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -307,6 +310,8 @@ class VoiceStoreTest {
         clock: () -> Long = { testScheduler.currentTime },
         server: String? = SERVER,
         inForeground: () -> Boolean = { true },
+        settings: kotlinx.coroutines.flow.MutableStateFlow<MediaSettings>? = null,
+        engineControls: VoiceEngineControls = VoiceEngineControls.None,
     ): VoiceStore = VoiceStore(
         core = core,
         events = events,
@@ -317,7 +322,23 @@ class VoiceStoreTest {
         inForeground = inForeground,
         cameraAllowed = cameraAllowed,
         clockMs = clock,
+        mediaSettings = settings,
+        engineControls = engineControls,
     ).also { it.server = server }
+
+    /** The engine's own controls, recorded: the push-to-talk gate and the camera flip. */
+    private class FakeEngineControls : VoiceEngineControls {
+        val holds = mutableListOf<Boolean>()
+        var flips = 0
+
+        override fun setPushToTalkHeld(held: Boolean) {
+            holds += held
+        }
+
+        override fun switchCamera() {
+            flips++
+        }
+    }
 
     /** Opens the sheet for Squad Up and presses Join voice (mic granted), as the app does. */
     private fun TestScope.joinSquad(voice: VoiceStore, muted: Boolean = false, micAllowed: Boolean = true) {
@@ -330,6 +351,98 @@ class VoiceStoreTest {
     private val allGranted = VoicePermissionState(micGranted = true, bluetoothGranted = true, permanentlyDenied = false)
     private val firstTime = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = false)
     private val neverAsk = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = true)
+
+    // ----- push to talk and the camera flip ---------------------------------------------------
+
+    @Test
+    fun theTalkButtonHoldsTheGateUntilReleased() = runTest {
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall()), settings = settings, engineControls = engine)
+        runCurrent()
+
+        assertEquals("push to talk is on", true, voice.call.value?.pushToTalk)
+        voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(listOf(true), engine.holds)
+        assertEquals(true, voice.call.value?.pushToTalkHeld)
+
+        voice.setPushToTalkHeld(false)
+        runCurrent()
+        assertEquals(listOf(true, false), engine.holds)
+        assertEquals(false, voice.call.value?.pushToTalkHeld)
+    }
+
+    @Test
+    fun leavingPushToTalkReleasesTheTalkButton() = runTest {
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall()), settings = settings, engineControls = engine)
+        runCurrent()
+        voice.setPushToTalkHeld(true)
+        runCurrent()
+
+        settings.value = settings.value.copy(inputMode = InputMode.VoiceActivity)
+        runCurrent()
+
+        assertEquals("the gate closes with the mode", listOf(true, false), engine.holds)
+        assertEquals(false, voice.call.value?.pushToTalk)
+        assertEquals(false, voice.call.value?.pushToTalkHeld)
+    }
+
+    @Test
+    fun aMutedMicCannotHoldTheTalkButton() = runTest {
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall().copy(muted = true)), settings = settings, engineControls = engine)
+        runCurrent()
+        voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals("a muted mic stays muted", emptyList<Boolean>(), engine.holds)
+        assertEquals(false, voice.call.value?.pushToTalkHeld)
+
+        // A moderator's mute ends a hold already down.
+        val live = FakeEngineControls()
+        val otherCore = FakeVoiceCore(view = samCall())
+        val other = voice(otherCore, settings = settings, engineControls = live)
+        runCurrent()
+        other.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(listOf(true), live.holds)
+
+        otherCore.view = samCall().copy(serverMuted = true)
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals("a moderator's mute closes the gate", listOf(true, false), live.holds)
+        assertEquals(false, other.call.value?.pushToTalkHeld)
+    }
+
+    @Test
+    fun goingToTheBackgroundReleasesTheTalkButton() = runTest {
+        val settings = kotlinx.coroutines.flow.MutableStateFlow(MediaSettings(inputMode = InputMode.PushToTalk))
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall()), settings = settings, engineControls = engine)
+        runCurrent()
+        voice.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(listOf(true), engine.holds)
+
+        voice.backgrounded()
+        runCurrent()
+
+        assertEquals("the mic must not stay open behind the app", listOf(true, false), engine.holds)
+        assertEquals(false, voice.call.value?.pushToTalkHeld)
+    }
+
+    @Test
+    fun theFlipGoesToTheEngine() = runTest {
+        val engine = FakeEngineControls()
+        val voice = voice(FakeVoiceCore(view = samCall()), engineControls = engine)
+        runCurrent()
+        voice.switchCamera()
+        runCurrent()
+        assertEquals(1, engine.flips)
+    }
 
     // ----- someone's options in the call (ParticipantSheet) ----------------------------------
 
@@ -1064,7 +1177,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore()
         val platform = FakePlatform()
         var foreground = true
-        val voice = voice(core, platform) { foreground }
+        val voice = voice(core, platform, inForeground = { foreground })
         joinSquad(voice)
         val options = VoiceJoinOptions(muted = false, deafened = false)
         core.view = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), false, "dropped", options))
@@ -1090,7 +1203,7 @@ class VoiceStoreTest {
         val core = FakeVoiceCore()
         val platform = FakePlatform()
         var foreground = true
-        val voice = voice(core, platform) { foreground }
+        val voice = voice(core, platform, inForeground = { foreground })
         joinSquad(voice)
         val options = VoiceJoinOptions(muted = false, deafened = false)
         val endedView = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), false, "dropped", options))

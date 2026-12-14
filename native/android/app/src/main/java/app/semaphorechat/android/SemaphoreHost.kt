@@ -41,6 +41,12 @@ import uniffi.semaphore_mobile.start
  * it. Built on first use and kept for the life of the process, so an activity recreated on
  * rotation finds the same ones.
  */
+/**
+ * Where the sign-in page hands sign in with browser's code back (core's `APP_CALLBACK`): a scheme
+ * of the app's own, which only BrowserSignInActivity answers.
+ */
+const val BROWSER_SIGN_IN_LINK = "app.semaphorechat.android://sign-in"
+
 object SemaphoreHost {
     private val lock = Mutex()
 
@@ -140,6 +146,9 @@ object SemaphoreHost {
     /** A `semaphore://` link opened before the core had started: handed on once it has. */
     private var pendingAppLink: String? = null
 
+    /** A sign-in code came back before a session was up: its attempt is gone (#1170). */
+    private var pendingBrowserSignInExpired = false
+
     /** A ring's notification tapped before the core had started: handled once it has. */
     private var pendingCall: CallTap? = null
 
@@ -161,6 +170,33 @@ object SemaphoreHost {
         } ?: return
         started.model.openAppLink(link)
     }
+
+    /**
+     * The browser came back from sign in with browser (BrowserSignInActivity's link): core checks
+     * it against the attempt it waits on. With no session running the attempt died with the
+     * process, so the link is dropped. Never logged: it holds the sign-in code and `state`.
+     */
+    fun finishBrowserSignIn(link: String) {
+        if (!isBrowserSignInLink(link)) return
+        val running = synchronized(lifecycle) {
+            // No session: the attempt died with the process. Only that is kept, never the link,
+            // and sign-in says so once the session is up.
+            if (session == null && isBrowserSignInCode(link)) pendingBrowserSignInExpired = true
+            session
+        }
+        running?.model?.auth?.finishBrowserSignIn(link)
+    }
+
+    /** The sign-in receiver's scheme and host (core checks the rest). */
+    internal fun isBrowserSignInLink(link: String): Boolean =
+        link.startsWith("$BROWSER_SIGN_IN_LINK?", ignoreCase = true)
+
+    /**
+     * Opens sign in with browser's page; a device test swaps it to catch the page instead of
+     * opening a browser (the emulator image has none).
+     */
+    @Volatile
+    var browserOpenerForTest: ((String) -> Unit)? = null
 
     /** A `semaphore://` address, the only kind another app may hand us. */
     internal fun isDeepLink(link: String): Boolean = link.startsWith("semaphore://", ignoreCase = true)
@@ -378,6 +414,8 @@ object SemaphoreHost {
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
             watchLog = { android.util.Log.i("SemaphoreWatch", it) },
+            mediaSettings = voiceSettings.settings,
+            engineControls = engine,
             cameraAllowed = {
                 app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             },
@@ -447,6 +485,8 @@ object SemaphoreHost {
                 notifications.sessionEnded()
                 // A share waiting for its conversation, every shared copy and camera capture, was this account's.
                 ShareStore.get(app).dropAll()
+                // The instance admin pages, their forms and the settings base were this account's.
+                store.instanceAdmin.reset()
             },
             onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
@@ -463,8 +503,11 @@ object SemaphoreHost {
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         var appLink: String? = null
+        var browserSignInExpired = false
         val suspend = synchronized(lifecycle) {
             session = startedSession
+            browserSignInExpired = pendingBrowserSignInExpired
+            pendingBrowserSignInExpired = false
             tapped = pendingTap
             pendingTap = null
             appLink = pendingAppLink
@@ -477,6 +520,7 @@ object SemaphoreHost {
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
         appLink?.let(model::openAppLink)
+        if (browserSignInExpired) model.auth.browserSignInExpired()
         // The foreground as it is now: the activity may have come and gone during the start.
         incoming.setForeground(inForeground)
         return startedSession
