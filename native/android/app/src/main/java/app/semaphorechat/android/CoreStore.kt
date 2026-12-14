@@ -224,6 +224,9 @@ class CoreStore(
     /** "Add a community": create one, or join with an invite. */
     val communityAdd = CommunityAddStore(CoreCommunityAdd(core), scope, onCollector = ::onCollector)
 
+    /** The instance admin (#1191): rights always, and the page it has open. */
+    val instanceAdmin = InstanceAdminStore(CoreInstanceAdmin(core), scope)
+
     /** Core's events and the callers' requests: one coroutine reads and writes. */
     private sealed interface Input {
         data class Event(val event: CoreEvent) : Input
@@ -842,6 +845,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(mentionGroupStores) { mentionGroupStores.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(searches) { searches.values.toList() }.forEach { it.refresh(views, requested) }
         communityAdd.refresh(views, requested, signedIn = session is SessionState.SignedIn)
+        instanceAdmin.refresh(views, requested)
         communityState.value = readCommunities()
         // The inbox re-reads only what the burst changed: its counts on a session or the rail, each
         // list on its own key; a refresh (or a retry) re-reads all three. A Typing change, or any

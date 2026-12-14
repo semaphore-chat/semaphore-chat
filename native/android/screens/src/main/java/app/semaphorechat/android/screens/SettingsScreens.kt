@@ -89,6 +89,7 @@ object SettingsTags {
     const val ABOUT_SOURCE = "settings-about-source"
     const val ABOUT_LICENCES = "settings-about-licences"
     const val LICENCES_TEXT = "settings-licences-text"
+    const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
 
 /**
@@ -177,6 +178,9 @@ fun SettingsListScreen(
     onOpen: (SettingsSection) -> Unit,
     onSignOut: () -> Unit,
     version: String? = null,
+    /** The user holds any instance admin action: Settings offers the instance admin (#1191). */
+    instanceAdmin: Boolean = false,
+    onInstanceAdmin: () -> Unit = {},
 ) {
     SettingsFrame(SettingsText.TITLE, onBack) {
         if (account != null) {
@@ -201,6 +205,16 @@ fun SettingsListScreen(
                     modifier = Modifier.testTag("settings-row-${section.name}"),
                 )
             }
+        }
+        if (instanceAdmin) {
+            ListRow(
+                InstanceAdminText.ADMIN_ENTRY,
+                size = app.semaphorechat.android.kit.ListRowSize.Lg,
+                leading = { Icon(Icons.ShieldUser, size = IconSize.Md) },
+                chevron = true,
+                onClick = onInstanceAdmin,
+                modifier = Modifier.testTag(SettingsTags.INSTANCE_ADMIN_ROW),
+            )
         }
         ListRow(
             SettingsText.SIGN_OUT_ROW,

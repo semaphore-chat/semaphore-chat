@@ -149,6 +149,9 @@ private fun Tab(tab: TabItem, selected: Boolean, segmented: Boolean, compact: Bo
     ) {
         Box(
             modifier = Modifier
+                // A full-width segment fills its share, as the web's flexed tab does; without it
+                // the selected pill shrinks around a short label inside the wide tray.
+                .then(if (segmented && compact) Modifier.fillMaxWidth() else Modifier)
                 .height(if (segmented) Kit.density.controlSm else Kit.density.controlMd)
                 .focusRing(interaction, shape)
                 .clip(shape)

@@ -207,13 +207,13 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
-| Instance admin | Dashboard and attention items | missing (FFI `admin_w6.rs` unused) | — | #1191 |
-| Instance admin | Users (incl. password reset) | missing | — | #1191 |
+| Instance admin | Dashboard and attention items | done: Settings > Instance admin's Dashboard, shown only with READ_INSTANCE_STATS: the attention items core ranks (an action opens the page it names; a page this build hasn't got, or the user may not open, says why), the six totals (tiles open Users and Invites), and the server's and storage's figures. Every page and action is core's (`InstanceAdminCaps`, `AdminDashboardView`) | `screens/InstanceAdminScreens.kt` (`InstanceDashboardScreen`), `app/InstanceAdminStore.kt`, `app/InstanceAdminHost.kt` | #1191 |
+| Instance admin | Users (incl. password reset) | done: Settings > Instance admin > Users (READ_USER): a name/username/email search (300 ms), All/Active/Banned and All/Owner/User filters, a page at a time with Load more, and a user's page with ban/unban, reset password, delete, set/remove owner and instance roles. Each action is off with core's reason (`AdminUserActions`); ban, delete and owner ask first, Reset Password checks 8–128, roles are given and taken one at a time and a failure stays on its row | `screens/InstanceAdminScreens.kt` (`InstanceUsersScreen`, `InstanceUserScreen`), `app/InstanceAdminStore.kt` | #1191 |
 | Instance admin | Communities | missing | — | #1191 |
-| Instance admin | Instance invites | missing | — | #1191 |
+| Instance admin | Instance invites | done: Settings > Instance admin > Instance invites (READ_INSTANCE_INVITE): the list with its status, uses, expiry, creator and auto-join communities; Copy link marks the row Copied; Delete asks first and a refusal stays in the question; Create Invite (CREATE_INSTANCE_INVITE) picks max uses, expiry and the communities new users join (Default alone when it exists, else all) | `screens/InstanceAdminScreens.kt` (`InstanceInvitesScreen`), `app/InstanceAdminStore.kt` | #1191 |
 | Instance admin | Instance roles | missing | — | #1191 |
 | Instance admin | Storage and quotas | missing | — | #1191 |
-| Instance admin | Instance settings | missing | — | #1191 |
+| Instance admin | Instance settings | done: Settings > Instance admin > Instance settings (READ_INSTANCE_SETTINGS): name, description, registration mode (with its hint), default quota in whole GB and max file size in MB, validated as the server does; Save (UPDATE_INSTANCE_SETTINGS) sends only what changed and waits on core's op, a refusal stays on the form | `screens/InstanceAdminScreens.kt` (`InstanceSettingsScreen`), `app/InstanceAdminStore.kt` | #1191 |
 | Instance admin | Debug page | n/a: not built on desktop either (owner decision) | — | |
 
 ### Platform
@@ -244,9 +244,9 @@ Rows are the features above; a row with an issue that is a bug counts as partial
 | Notifications | 7 | 1 | 2 | 0 | 1 |
 | Profile and settings | 5 | 0 | 0 | 0 | 2 |
 | Community settings, moderation | 15 | 1 | 0 | 0 | 0 |
-| Instance admin | 0 | 0 | 7 | 0 | 1 |
+| Instance admin | 4 | 0 | 3 | 0 | 1 |
 | Platform | 6 | 0 | 1 | 0 | 1 |
-| **Total** | **113** | **5** | **17** | **5** | **8** |
+| **Total** | **117** | **5** | **13** | **5** | **8** |
 
 ## 2. Polish problems found in the code
 
