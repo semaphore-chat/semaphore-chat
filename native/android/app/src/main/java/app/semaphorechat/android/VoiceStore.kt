@@ -738,6 +738,15 @@ class VoiceStore(
     /** The demands last handed to core, so a recomposition with the same tiles is not an FFI call. */
     private var lastDemands: List<VideoDemand> = emptyList()
 
+    /**
+     * Whether core must be handed [lastDemands] again: every (re)join's engine starts with none,
+     * and the screen does not ask again for tiles it already showed.
+     */
+    private var demandsStale = false
+
+    /** The status of the last read: a move into CONNECTING starts a (re)join, whose engine starts empty. */
+    private var lastStatus: VoiceStatus? = null
+
     /** Settings > Voice & video's input mode, and whether the talk button is down now. */
     private var pushToTalkMode = mediaSettings?.value?.inputMode == InputMode.PushToTalk
     private var pushToTalkHeld = false
@@ -998,13 +1007,22 @@ class VoiceStore(
 
     /**
      * Watch ([on]) or Stop watching someone's camera or screen share, by their user id: core then
-     * receives it (and a screen's audio), or stops. Someone no longer in the call is ignored.
+     * receives it (and a screen's audio), or stops. Someone no longer in the call is ignored, and
+     * so is a Watch of a stream they have not published: a watch is for a stream that is there,
+     * not one that may start later (that would download it without its own Watch).
      */
     fun setWatching(personId: String, kind: StreamKind, on: Boolean) {
         work.launch {
-            val identity = core.view().participants.firstOrNull { it.user.id == personId && !it.isSelf }?.identity
+            val person = core.view().participants.firstOrNull { it.user.id == personId && !it.isSelf }
                 ?: return@launch
-            watches.set(identity, if (kind == StreamKind.Camera) WatchKind.CAMERA else WatchKind.SCREEN, on)
+            if (on) {
+                val published = when (kind) {
+                    StreamKind.Camera -> person.camera != null
+                    StreamKind.Screen -> person.screenShare != null
+                }
+                if (!published) return@launch
+            }
+            watches.set(person.identity, if (kind == StreamKind.Camera) WatchKind.CAMERA else WatchKind.SCREEN, on)
             refresh()
         }
     }
@@ -1425,6 +1443,7 @@ class VoiceStore(
             pendingMic = false
             pendingCamera = false
             lastDemands = emptyList()
+            demandsStale = false
             currentRoom = null
             dmJoin = null
             roomState.value = null
@@ -1469,6 +1488,10 @@ class VoiceStore(
      */
     private suspend fun refresh() {
         val view = core.view()
+        // A call moving into CONNECTING is joining (again): the engine starts with no watches and
+        // no demands, so the CONNECTED view hands both over again.
+        if (view.status == VoiceStatus.CONNECTING && lastStatus != VoiceStatus.CONNECTING) demandsStale = true
+        lastStatus = view.status
         val communityId = (currentRoom as? VoiceRoomRef)?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }
         val output = outputs.selectedId()?.let { id ->
@@ -1486,6 +1509,10 @@ class VoiceStore(
         val moderation = channelId?.let { runCatching { core.moderation(it) }.getOrNull() } ?: CallModeration()
         watches.onView(view)
         watches.toSend()?.let { runCatching { core.setWatchedStreams(it) } }
+        if (view.status == VoiceStatus.CONNECTED && demandsStale) {
+            demandsStale = false
+            runCatching { core.setVideoDemands(lastDemands) }
+        }
         val model = voiceCallModel(
             view,
             callRoomName,
@@ -1524,6 +1551,7 @@ class VoiceStore(
             notifiedMuted = null
             notifiedCamera = null
             lastDemands = emptyList()
+            demandsStale = false
         } else {
             inCall = true
             dismissed = null

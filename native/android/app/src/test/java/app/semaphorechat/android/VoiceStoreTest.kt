@@ -1367,6 +1367,58 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun watchingAStreamThatIsNotPublishedDoesNothingSoItsLaterPublishStaysUnwatched() = runTest {
+        val core = FakeVoiceCore(view = samStreaming(camera = false, screen = false))
+        val voice = voice(core)
+        runCurrent()
+
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        voice.setWatching("u-sam", StreamKind.Camera, true)
+        runCurrent()
+        assertTrue("nothing is published: no watch sent", core.watched.isEmpty())
+        assertFalse(voice.sam().screenWatched || voice.sam().cameraWatched)
+
+        // Sam starts publishing: the watch never existed, so the stream does not start downloading.
+        voiceChanged(core, samStreaming())
+        assertTrue(core.watched.isEmpty())
+        assertFalse(voice.sam().cameraWatched || voice.sam().screenWatched)
+
+        // Once it is published, Watch works as usual.
+        voice.setWatching("u-sam", StreamKind.Camera, true)
+        runCurrent()
+        assertEquals(listOf(listOf(WatchedStream("lk-sam", WatchKind.CAMERA))), core.watched)
+        assertTrue(voice.sam().cameraWatched)
+    }
+
+    @Test
+    fun aSameRoomRejoinSendsTheWatchesAndTheDemandsAgain() = runTest {
+        val core = FakeVoiceCore(view = samStreaming())
+        val voice = voice(core)
+        runCurrent()
+        voice.setWatching("u-sam", StreamKind.Screen, true)
+        runCurrent()
+        voice.setVideoDemands(listOf(VideoTileRequest("s-sam", 1080, 600)))
+        runCurrent()
+        assertEquals(1, core.watched.size)
+        assertEquals(1, core.demands.size)
+
+        // The call joins the same room again: core's engine starts empty, and its CONNECTING view
+        // says so. The watches survive it, and both are handed over at the CONNECTED view.
+        voiceChanged(core, samStreaming().copy(status = VoiceStatus.CONNECTING))
+        assertEquals("nothing is sent to a connecting engine", 1, core.watched.size)
+        voiceChanged(core, samStreaming())
+
+        assertEquals(
+            "the same watch is sent again",
+            listOf(listOf(WatchedStream("lk-sam", WatchKind.SCREEN)), listOf(WatchedStream("lk-sam", WatchKind.SCREEN))),
+            core.watched,
+        )
+        assertEquals("the demands are handed over again", 2, core.demands.size)
+        assertEquals(listOf("s-sam"), core.demands.last().map { it.trackSid })
+        assertTrue(voice.sam().screenWatched)
+    }
+
+    @Test
     fun watchingSomeoneNotInTheCallOrYourselfDoesNothing() = runTest {
         val core = FakeVoiceCore(view = samStreaming())
         val voice = voice(core)

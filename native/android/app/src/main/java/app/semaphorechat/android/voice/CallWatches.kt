@@ -19,6 +19,11 @@ import uniffi.semaphore.WatchedStream
  * being watched, so the same person sharing again starts at Watch; a rejoin breaks that chain,
  * since a full rejoin lists nobody for a moment and its watches must survive it.
  *
+ * A watch is of a stream that is there: a Watch of one the last connected view did not publish is
+ * ignored, so starting to publish never downloads without its own Watch. A join (the same room
+ * included) is a fresh engine with no watches, so the CONNECTED view after a CONNECTING one sends
+ * the whole set again.
+ *
  * Not thread-safe: the [app.semaphorechat.android.VoiceStore] touches it on its own dispatcher only.
  */
 class CallWatches(
@@ -34,19 +39,29 @@ class CallWatches(
     /** What core last got, so an unchanged set is not sent again. */
     private var sent: Set<WatchedStream> = emptySet()
 
+    /** The last view's status: a move into CONNECTING starts a (re)join, whose engine starts empty. */
+    private var status: VoiceStatus? = null
+
     val streams: Set<WatchedStream> get() = watched
 
     fun watching(identity: String, kind: WatchKind): Boolean = WatchedStream(identity, kind) in watched
 
-    /** Watch ([on]) or Stop watching. */
+    /** Watch ([on]) or Stop watching. A Watch of a stream the last connected view did not publish is ignored. */
     fun set(identity: String, kind: WatchKind, on: Boolean) {
         val stream = WatchedStream(identity, kind)
+        if (on && published?.contains(stream) == false) {
+            log("ignored watch $stream: not published")
+            return
+        }
         val changed = if (on) watched.add(stream) else watched.remove(stream)
         if (changed) log("${if (on) "watch" else "stop watching"} $stream: now $watched")
     }
 
     /** Core's latest view: forgets the watches of a call that ended or changed room, and of streams that went away. */
     fun onView(view: VoiceView) {
+        // A (re)join's engine starts with nothing: the CONNECTED view after it sends the set again.
+        if (view.status == VoiceStatus.CONNECTING && status != VoiceStatus.CONNECTING) sent = emptySet()
+        status = view.status
         val current = view.room.takeIf { view.status != VoiceStatus.DISCONNECTED }
         if (current == null || current != room) {
             if (watched.isNotEmpty()) log("cleared $watched: room $room -> $current, status ${view.status}")
@@ -70,8 +85,9 @@ class CallWatches(
         }
     }
 
-    /** The set for core if it changed since core last got it, else null. */
+    /** The set for core if it changed since core last got it, else null (and nothing while a join connects). */
     fun toSend(): List<WatchedStream>? {
+        if (status == VoiceStatus.CONNECTING) return null
         if (watched == sent) return null
         sent = watched.toSet()
         log("sent $sent")
