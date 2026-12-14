@@ -75,10 +75,17 @@ sealed interface Route {
     /** A member's Manage roles (#1188), over their profile, the members sheet or Settings > Members. */
     data class MemberRoles(val communityId: String, val userId: String) : Route
     /**
-     * The instance admin (#1191): the section list ([section] null), a section's page, or a user's
-     * page ([userId] with the Users section). Over Settings, so Back returns there.
+     * The instance admin (#1191): the section list ([section] null), a section's page, a user's
+     * page ([userId] with the Users section), a community's page ([communityId]), or a role's
+     * editor ([roleId], or a new role with [newRole]). Over Settings, so Back returns there.
      */
-    data class InstanceAdmin(val section: InstanceAdminSection? = null, val userId: String? = null) : Route
+    data class InstanceAdmin(
+        val section: InstanceAdminSection? = null,
+        val userId: String? = null,
+        val communityId: String? = null,
+        val roleId: String? = null,
+        val newRole: Boolean = false,
+    ) : Route
     /** Settings > Notifications > Set up push notifications. */
     data object PushSetup : Route
     /** Settings > Notifications > Troubleshoot notifications. */
@@ -234,6 +241,25 @@ class Navigator(
 
     /** One instance user's page, over the users list. */
     fun openInstanceAdminUser(userId: String) = push(Route.InstanceAdmin(InstanceAdminSection.Users, userId))
+
+    /** One community's page, over the communities list. */
+    fun openInstanceAdminCommunity(communityId: String) =
+        push(Route.InstanceAdmin(InstanceAdminSection.Communities, communityId = communityId))
+
+    /** The community is gone: its page leaves the stack, wherever it is. */
+    fun closeInstanceAdminCommunity(communityId: String) = change { stack ->
+        val page = Route.InstanceAdmin(InstanceAdminSection.Communities, communityId = communityId)
+        if (page !in stack) stack else stack.filterNot { it == page }
+    }
+
+    /** An instance role's editor over the roles list ([roleId] null: a new role). */
+    fun openInstanceAdminRole(roleId: String?) =
+        push(Route.InstanceAdmin(InstanceAdminSection.Roles, roleId = roleId, newRole = roleId == null))
+
+    /** The role's editor leaves the stack, wherever it is: it was saved, deleted, or Back was pressed. */
+    fun closeInstanceAdminRole() = change { stack ->
+        stack.filterNot { it is Route.InstanceAdmin && it.section == InstanceAdminSection.Roles && (it.roleId != null || it.newRole) }
+    }
 
     /**
      * The instance admin left the user's reach (the owner role went, a role was taken): its pages

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import app.semaphorechat.android.kit.CONFIRM_PHRASE_TAG
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
@@ -56,6 +59,11 @@ class InstanceAdminScreensTest {
         invitesRead = true,
         invitesCreate = true,
         invitesDelete = true,
+        storage = true,
+        communitiesRead = true,
+        communitiesDelete = true,
+        rolesRead = true,
+        rolesWrite = true,
     )
 
     private fun show(content: @Composable () -> Unit) = rule.setContent {
@@ -73,6 +81,30 @@ class InstanceAdminScreensTest {
         joined = "Joined Jan 1, 2026",
     )
 
+    private val community = InstanceCommunityRow(
+        id = "c1",
+        name = "Lumen Studio",
+        description = "Photographers and writers",
+        avatarFileId = null,
+        memberCount = 12,
+        channelCount = 4,
+        created = "Nov 3, 2025",
+    )
+
+    private val groups = listOf(
+        PermissionGroup("Instance", listOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS")),
+        PermissionGroup("Users", listOf("READ_USER")),
+    )
+
+    private val support = InstanceRoleRow(
+        id = "r1",
+        name = "Support",
+        actions = listOf("READ_USER", "READ_INSTANCE_SETTINGS"),
+        isDefault = false,
+        editable = true,
+        deletable = true,
+    )
+
     @Test
     fun theListShowsEverySectionAndLocksWhatTheRightsDoNotOpen() {
         val opened = mutableListOf<InstanceAdminSection>()
@@ -87,7 +119,11 @@ class InstanceAdminScreensTest {
         rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Dashboard)).assertIsNotEnabled()
         rule.onNodeWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_READ_STATS)).assertExists()
         rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Settings)).assertIsNotEnabled()
-        rule.onNodeWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_READ_SETTINGS)).assertExists()
+        rule.onAllNodesWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_READ_SETTINGS))[0].assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Communities)).assertIsNotEnabled()
+        rule.onNodeWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_READ_COMMUNITIES)).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Roles)).assertIsNotEnabled()
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Storage)).assertIsNotEnabled()
         rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Dashboard)).performClick()
         assertEquals(listOf<InstanceAdminSection>(), opened)
         rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Invites)).performClick()
@@ -97,10 +133,11 @@ class InstanceAdminScreensTest {
     @Test
     fun theDashboardShowsWhatNeedsAttentionAndOpensItsPage() {
         val opened = mutableListOf<InstanceAdminSection>()
+        var storageFilter: Int? = null
         val dashboard = DashboardModel(
             tiles = listOf(StatTile(StatKind.Users, InstanceAdminText.TILE_USERS, "1,204", InstanceAdminSection.Users)),
             attention = listOf(
-                AttentionRow(AttentionLevel.Warning, "Disk almost full", "5% left", "View storage", AttentionTarget.Page(null), enabled = false),
+                AttentionRow(AttentionLevel.Warning, "Disk almost full", "5% left", "View storage", AttentionTarget.Page(InstanceAdminSection.Storage, 90), enabled = true),
                 AttentionRow(AttentionLevel.Error, "LiveKit is down", null, "Open settings", AttentionTarget.Page(InstanceAdminSection.Settings), enabled = true),
             ),
             storage = DashboardStorage(
@@ -111,14 +148,21 @@ class InstanceAdminScreensTest {
                 kinds = listOf(InfoLine("Profile pictures", "1 GB · 20 files")),
             ),
         )
-        show { InstanceDashboardScreen(Load.Ready(dashboard), all, DashboardActions(onOpen = { opened += it }), onBack = {}) }
+        show {
+            InstanceDashboardScreen(
+                Load.Ready(dashboard),
+                all,
+                DashboardActions(onOpen = { opened += it }, onOpenStorage = { storageFilter = it }),
+                onBack = {},
+            )
+        }
         rule.onNodeWithText("Disk almost full").assertExists()
-        // A page this build hasn't got offers no action, and no caption where it would be.
-        rule.onNodeWithText("View storage").assertDoesNotExist()
         rule.onNodeWithText("LiveKit is down").assertExists()
         rule.onNodeWithText("Open settings").performClick()
+        rule.onNodeWithText("View storage").performClick()
         rule.onNodeWithText("1,204").performClick()
         assertEquals(listOf(InstanceAdminSection.Settings, InstanceAdminSection.Users), opened)
+        assertEquals(90, storageFilter)
         rule.onNodeWithTag(InstanceAdminTags.STORAGE).assertExists()
     }
 
@@ -402,6 +446,473 @@ class InstanceAdminScreensTest {
         rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).assertIsEnabled()
         rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).performScrollTo().performClick()
         assertEquals(1, saved)
+    }
+
+    @Test
+    fun communitiesAreOneDenseRowEachAndPage() {
+        val opened = mutableListOf<String>()
+        var more = 0
+        show {
+            InstanceCommunitiesScreen(
+                InstanceCommunitiesPage(rows = Load.Ready(listOf(community)), more = true),
+                CommunitiesActions(onOpen = { opened += it }, onMore = { more++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.communityMeta(12, 4)).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.community("c1")).performClick()
+        rule.onNodeWithTag(InstanceAdminTags.COMMUNITIES_MORE).performClick()
+        assertEquals(listOf("c1"), opened)
+        assertEquals(1, more)
+    }
+
+    @Test
+    fun theCommunitiesListSaysWhenItIsEmptyOrFailed() {
+        show { InstanceCommunitiesScreen(InstanceCommunitiesPage(rows = Load.Ready(emptyList())), CommunitiesActions(), onBack = {}) }
+        rule.onNodeWithText(InstanceAdminText.NO_COMMUNITIES_FOUND).assertExists()
+    }
+
+    @Test
+    fun theCommunitiesListFailureOffersARetry() {
+        var retries = 0
+        show {
+            InstanceCommunitiesScreen(
+                InstanceCommunitiesPage(rows = Load.Failed("Offline")),
+                CommunitiesActions(onRetry = { retries++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("Offline").assertExists()
+        rule.onNodeWithText(InstanceAdminText.TRY_AGAIN).performClick()
+        assertEquals(1, retries)
+    }
+
+    @Test
+    fun aFailedCommunitiesNextPageSaysWhy() {
+        var more = 0
+        show {
+            InstanceCommunitiesScreen(
+                InstanceCommunitiesPage(rows = Load.Ready(listOf(community)), more = true, moreError = "Service unavailable"),
+                CommunitiesActions(onMore = { more++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("Service unavailable").assertExists()
+        rule.onNodeWithText(InstanceAdminText.TRY_AGAIN).performClick()
+        assertEquals(1, more)
+    }
+
+    @Test
+    fun aCommunityPageShowsItsCountsAndAsksBeforeDeleting() {
+        val asked = mutableListOf<String>()
+        show {
+            InstanceCommunityScreen(
+                Load.Ready(InstanceCommunityDetail(community, 40)),
+                all,
+                confirm = false,
+                deleting = false,
+                error = null,
+                phrase = "",
+                actions = CommunityActions(onAskDelete = { asked += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("12").assertExists()
+        rule.onNodeWithText("40").assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.COMMUNITY_DELETE).performClick()
+        assertEquals(listOf("c1"), asked)
+    }
+
+    @Test
+    fun aCommunityPageWithoutTheDeleteRightSaysWhichOneItNeeds() {
+        show {
+            InstanceCommunityScreen(
+                Load.Ready(InstanceCommunityDetail(community, 40)),
+                all.copy(communitiesDelete = false),
+                confirm = false,
+                deleting = false,
+                error = null,
+                phrase = "",
+                actions = CommunityActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.COMMUNITY_DELETE).assertIsNotEnabled()
+        rule.onAllNodesWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_DELETE_COMMUNITIES))[0].assertExists()
+    }
+
+    @Test
+    fun theCommunityDeleteWaitsForTheTypedName() {
+        var typed by mutableStateOf("")
+        var confirms = 0
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    InstanceCommunityScreen(
+                        Load.Ready(InstanceCommunityDetail(community, 40)),
+                        all,
+                        confirm = true,
+                        deleting = false,
+                        error = null,
+                        phrase = typed,
+                        actions = CommunityActions(onPhrase = { typed = it }, onConfirm = { confirms++ }),
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.onAllNodesWithText(InstanceAdminText.DELETE_COMMUNITY)
+            .filterToOne(hasClickAction() and !hasTestTag(InstanceAdminTags.COMMUNITY_DELETE))
+            .assertIsNotEnabled()
+        rule.onNode(field(CONFIRM_PHRASE_TAG), useUnmergedTree = true).performTextInput("Lumen Studio")
+        rule.onAllNodesWithText(InstanceAdminText.DELETE_COMMUNITY)
+            .filterToOne(hasClickAction() and !hasTestTag(InstanceAdminTags.COMMUNITY_DELETE))
+            .performClick()
+        assertEquals(1, confirms)
+    }
+
+    @Test
+    fun theRolesListOpensARoleAndLeavesItsActionsToItsPage() {
+        val opened = mutableListOf<String>()
+        show {
+            InstanceRolesScreen(
+                InstanceRolesPage(rows = Load.Ready(listOf(support)), grantable = emptySet(), groups = groups),
+                all,
+                RolesActions(onEdit = { opened += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(permissionPreview(support.actions)).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.roleRow("r1")).performClick()
+        assertEquals(listOf("r1"), opened)
+        // One compact row: the role's users and its delete live on the role's page.
+        rule.onAllNodesWithTag(InstanceAdminTags.roleUsers("r1")).assertCountEquals(0)
+        rule.onAllNodesWithTag(InstanceAdminTags.roleDelete("r1")).assertCountEquals(0)
+    }
+
+    @Test
+    fun theRolesListLocksOnlyItsWritesWithoutTheRight() {
+        val opened = mutableListOf<String>()
+        show {
+            InstanceRolesScreen(
+                InstanceRolesPage(rows = Load.Ready(listOf(support))),
+                all.copy(rolesWrite = false),
+                RolesActions(onEdit = { opened += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_NEW).assertIsNotEnabled()
+        // The role page stays readable: its switches are off, not the row.
+        rule.onNodeWithTag(InstanceAdminTags.roleRow("r1")).performClick()
+        assertEquals(listOf("r1"), opened)
+    }
+
+    @Test
+    fun theRolePageListsItsMembersAndItsDelete() {
+        val users = mutableListOf<String>()
+        val deletes = mutableListOf<String>()
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support)),
+                    groups = groups,
+                    editor = InstanceRoleEditor(roleId = "r1", name = "Support", originalName = "Support", groups = groups),
+                ),
+                all,
+                RoleActions(onUsers = { users += it }, onAskDelete = { deletes += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.MEMBERS).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.roleUsers("r1")).performScrollTo().performClick()
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_DELETE).performScrollTo().performClick()
+        assertEquals(listOf("r1"), users)
+        assertEquals(listOf("r1"), deletes)
+    }
+
+    @Test
+    fun theRolePageTurnsDeleteOffWithWhy() {
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support.copy(deletable = false))),
+                    groups = groups,
+                    editor = InstanceRoleEditor(roleId = "r1", name = "Support", originalName = "Support", groups = groups),
+                ),
+                all,
+                RoleActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_DELETE).assertIsNotEnabled()
+        rule.onNodeWithText(InstanceAdminText.ROLE_DELETE_UNGATED).assertExists()
+    }
+
+    @Test
+    fun theRolesListSaysWhenItIsEmptyOrFailed() {
+        show { InstanceRolesScreen(InstanceRolesPage(rows = Load.Ready(emptyList())), all, RolesActions(), onBack = {}) }
+        rule.onNodeWithText(InstanceAdminText.ROLE_NO_ROLES).assertExists()
+    }
+
+    @Test
+    fun aRolesUsersDialogListsWhoHoldsIt() {
+        show {
+            InstanceRolesScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support)),
+                    usersRoleId = "r1",
+                    users = Load.Ready(listOf(RoleUserRow("u2", "Kai Chen"))),
+                ),
+                all,
+                RolesActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.roleUsersTitle("Support")).assertExists()
+        rule.onNodeWithText("Kai Chen").assertExists()
+    }
+
+    @Test
+    fun theRoleEditorNamesTogglesGroupAndSaves() {
+        val names = mutableListOf<String>()
+        val toggles = mutableListOf<Pair<String, Boolean>>()
+        val groupToggles = mutableListOf<String>()
+        var saves = 0
+        var editor by mutableStateOf(
+            InstanceRoleEditor(groups = groups, grantable = groups.flatMap { it.actions }.toSet(), touched = true),
+        )
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    InstanceRoleEditorScreen(
+                        InstanceRolesPage(rows = Load.Ready(listOf(support)), groups = groups, editor = editor),
+                        all,
+                        RoleActions(
+                            onName = { names += it; editor = editor.copy(name = it) },
+                            onAction = { action, on -> toggles += action to on; editor = editor.copy(actions = if (on) editor.actions + action else editor.actions - action) },
+                            onGroup = { groupToggles += it },
+                            onSave = { saves++ },
+                        ),
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onNode(field(InstanceAdminTags.ROLE_NAME), useUnmergedTree = true).performTextInput("Support")
+        rule.onNodeWithTag(InstanceAdminTags.roleAction("READ_USER"), useUnmergedTree = true).performClick()
+        rule.onNodeWithTag(InstanceAdminTags.roleGroup("Users")).performClick()
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsEnabled().performClick()
+        assertEquals(listOf("Support"), names)
+        assertEquals(listOf("READ_USER" to true), toggles)
+        assertEquals(listOf("Users"), groupToggles)
+        assertEquals(1, saves)
+    }
+
+    @Test
+    fun theRoleEditorIsReadOnlyWithoutTheWriteRight() {
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support)),
+                    groups = groups,
+                    editor = InstanceRoleEditor(
+                        roleId = "r1",
+                        name = "Support",
+                        originalName = "Support",
+                        groups = groups,
+                    ),
+                ),
+                all.copy(rolesWrite = false),
+                RoleActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onAllNodesWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS))[0].assertExists()
+    }
+
+    @Test
+    fun aRoleWithPermissionsTheUserLacksIsReadOnlyWithWhy() {
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support.copy(editable = false))),
+                    groups = groups,
+                    editor = InstanceRoleEditor(
+                        roleId = "r1",
+                        editable = false,
+                        name = "Support",
+                        originalName = "Support",
+                        actions = setOf("READ_USER"),
+                        originalActions = setOf("READ_USER"),
+                        groups = groups,
+                        grantable = groups.flatMap { it.actions }.toSet(),
+                        touched = true,
+                    ),
+                ),
+                all,
+                RoleActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.ROLE_NOT_EDITABLE).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(InstanceAdminTags.roleGroup("Users")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun theRolePageTurnsDeleteOffWhileItsDeleteIsOnItsWay() {
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support.copy(busy = true))),
+                    groups = groups,
+                    editor = InstanceRoleEditor(roleId = "r1", name = "Support", originalName = "Support", groups = groups),
+                ),
+                all,
+                RoleActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.ROLE_DELETE).performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun aStorageRowShowsItsUseAndOpensItsChoices() {
+        val quotas = mutableListOf<String>()
+        val recalculated = mutableListOf<String>()
+        val rows = listOf(
+            StorageRowModel("u1", "ada", 5L * 1024 * 1024 * 1024, 10L * 1024 * 1024 * 1024, 50.0, 3),
+        )
+        var page by mutableStateOf(InstanceStoragePage(rows = Load.Ready(rows), total = 1))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    InstanceStorageScreen(
+                        page,
+                        all,
+                        StorageActions(
+                            onActions = { page = page.copy(actionsFor = it) },
+                            onCloseActions = { page = page.copy(actionsFor = null) },
+                            onQuota = { quotas += it },
+                            onRecalculate = { recalculated += it },
+                        ),
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        val line = "${InstanceAdminText.storageUsage("5 GB", "10 GB")} · ${InstanceAdminText.storagePercent(50.0)}"
+        rule.onNodeWithText(line).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.storageRow("u1")).performClick()
+        rule.onNodeWithTag(InstanceAdminTags.storageMenu("u1")).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.action("quota")).performClick()
+        rule.onNodeWithTag(InstanceAdminTags.storageRow("u1")).performClick()
+        rule.onNodeWithTag(InstanceAdminTags.action("recalculate")).performClick()
+        assertEquals(listOf("u1"), quotas)
+        assertEquals(listOf("u1"), recalculated)
+        // Each choice closes the sheet again.
+        rule.onAllNodesWithTag(InstanceAdminTags.storageMenu("u1")).assertCountEquals(0)
+    }
+
+    @Test
+    fun aBusyStorageRowKeepsBothChoicesOff() {
+        show {
+            InstanceStorageScreen(
+                InstanceStoragePage(
+                    rows = Load.Ready(listOf(StorageRowModel("u1", "ada", 1, 10, 50.0, 1, busy = true))),
+                    total = 1,
+                    actionsFor = "u1",
+                ),
+                all,
+                StorageActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.action("quota")).assertIsNotEnabled()
+        rule.onNodeWithTag(InstanceAdminTags.action("recalculate")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun theStorageFilterAsksForItsPercent() {
+        val filters = mutableListOf<StorageFilter>()
+        show {
+            InstanceStorageScreen(
+                InstanceStoragePage(rows = Load.Ready(emptyList())),
+                all,
+                StorageActions(onFilter = { filters += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.STORAGE_OVER_90, useUnmergedTree = true).performClick()
+        assertEquals(listOf(StorageFilter.Over90), filters)
+    }
+
+    @Test
+    fun theStorageQuotaDialogChecksTheNumber() {
+        var typed by mutableStateOf("10")
+        var saves = 0
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    InstanceStorageScreen(
+                        InstanceStoragePage(
+                            rows = Load.Ready(listOf(StorageRowModel("u1", "ada", 1, 10, 50.0, 1))),
+                            total = 1,
+                            quotaFor = "u1",
+                            quotaText = typed,
+                        ),
+                        all,
+                        StorageActions(onQuotaText = { typed = it }, onQuotaSave = { saves++ }),
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText(InstanceAdminText.storageQuotaFor("ada")).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.STORAGE_QUOTA_SAVE).assertIsEnabled()
+        rule.onNode(field(InstanceAdminTags.STORAGE_QUOTA_FIELD), useUnmergedTree = true).performTextInput("x")
+        rule.onNodeWithTag(InstanceAdminTags.STORAGE_QUOTA_SAVE).assertIsNotEnabled()
+    }
+
+    @Test
+    fun theStoragePageWithoutTheRightSaysWhichOneItNeeds() {
+        show {
+            InstanceStorageScreen(
+                InstanceStoragePage(rows = Load.Ready(emptyList())),
+                all.copy(storage = false),
+                StorageActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_STORAGE)).assertExists()
+    }
+
+    @Test
+    fun aUsersQuotaActionOpensItsDialogAndChecksTheNumber() {
+        var asked: UserPanel? = null
+        var typed by mutableStateOf("10")
+        var confirmed = 0
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    InstanceUserScreen(
+                        UserPageModel(user = Load.Ready(ada.copy(storageQuotaBytes = 10L * 1024 * 1024 * 1024)), panel = UserPanel.Quota, quota = typed),
+                        all,
+                        UserActions(onAsk = { asked = it }, onQuota = { typed = it }, onConfirm = { confirmed++ }),
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag(InstanceAdminTags.action("quota")).assertExists()
+        rule.onNodeWithText(InstanceAdminText.storageQuotaFor("Ada Lovelace")).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.STORAGE_QUOTA_SAVE).assertIsEnabled()
+        rule.onNode(field(InstanceAdminTags.STORAGE_QUOTA_FIELD), useUnmergedTree = true).performTextInput("x")
+        rule.onNodeWithTag(InstanceAdminTags.STORAGE_QUOTA_SAVE).assertIsNotEnabled()
+        assertNull(asked)
+        assertEquals(0, confirmed)
     }
 
     @Test

@@ -36,16 +36,26 @@ data class InstanceRights(
     val invitesCreate: Boolean = false,
     /** DELETE_INSTANCE_INVITE. */
     val invitesDelete: Boolean = false,
+    /** MANAGE_USER_STORAGE: Storage and a user's quota. */
+    val storage: Boolean = false,
+    /** READ_ALL_COMMUNITIES: Communities. */
+    val communitiesRead: Boolean = false,
+    /** DELETE_COMMUNITY: a community's Force delete. */
+    val communitiesDelete: Boolean = false,
+    /** READ_INSTANCE_SETTINGS: the instance roles list. */
+    val rolesRead: Boolean = false,
+    /** UPDATE_INSTANCE_SETTINGS: create, edit and delete instance roles. */
+    val rolesWrite: Boolean = false,
 )
 
-/**
- * The admin sections, in the web's order (`AdminLayout.tsx`). #1191 part 1 ships the four urgent
- * ones; Communities, Roles and Storage join this list when their pages land.
- */
+/** The admin sections, in the web's order (`AdminLayout.tsx`). */
 enum class InstanceAdminSection(val title: String) {
     Dashboard(InstanceAdminText.DASHBOARD),
     Users(InstanceAdminText.USERS),
+    Communities(InstanceAdminText.COMMUNITIES),
     Invites(InstanceAdminText.INVITES),
+    Roles(InstanceAdminText.ROLES),
+    Storage(InstanceAdminText.STORAGE),
     Settings(InstanceAdminText.SETTINGS),
 }
 
@@ -56,7 +66,10 @@ fun InstanceRights.sections(): List<InstanceAdminSection> =
 operator fun InstanceRights.contains(section: InstanceAdminSection): Boolean = when (section) {
     InstanceAdminSection.Dashboard -> dashboard
     InstanceAdminSection.Users -> usersRead
+    InstanceAdminSection.Communities -> communitiesRead
     InstanceAdminSection.Invites -> invitesRead
+    InstanceAdminSection.Roles -> rolesRead
+    InstanceAdminSection.Storage -> storage
     InstanceAdminSection.Settings -> settingsRead
 }
 
@@ -64,7 +77,10 @@ operator fun InstanceRights.contains(section: InstanceAdminSection): Boolean = w
 fun sectionPermission(section: InstanceAdminSection): String = when (section) {
     InstanceAdminSection.Dashboard -> InstanceAdminText.PERM_READ_STATS
     InstanceAdminSection.Users -> InstanceAdminText.PERM_READ_USERS
+    InstanceAdminSection.Communities -> InstanceAdminText.PERM_READ_COMMUNITIES
     InstanceAdminSection.Invites -> InstanceAdminText.PERM_READ_INVITES
+    InstanceAdminSection.Roles -> InstanceAdminText.PERM_READ_SETTINGS
+    InstanceAdminSection.Storage -> InstanceAdminText.PERM_STORAGE
     InstanceAdminSection.Settings -> InstanceAdminText.PERM_READ_SETTINGS
 }
 
@@ -111,6 +127,89 @@ object InstanceAdminText {
     const val TILE_MESSAGES = "Messages"
     const val TILE_INVITES = "Active invites"
     const val TILE_BANNED = "Banned users"
+
+    // Communities.
+    const val COMMUNITIES = "Communities"
+    const val SEARCH_COMMUNITIES = "Search communities"
+    const val SEARCH_COMMUNITIES_PLACEHOLDER = "Search communities…"
+    const val LOADING_COMMUNITIES = "Loading communities"
+    const val COMMUNITIES_FAILED = "Failed to load communities"
+    const val NO_COMMUNITIES_FOUND = "No communities found"
+    const val NO_COMMUNITIES_MATCH = "No communities match your search"
+    const val LOAD_MORE_COMMUNITIES_FAILED = "Couldn't load more communities."
+    const val COMMUNITY = "Community"
+    const val COMMUNITY_GONE = "This community is no longer there"
+    const val COMMUNITY_DETAILS = "Details"
+    const val COMMUNITY_ACTIONS = "Actions"
+    const val MEMBERS = "Members"
+    const val CHANNELS = "Channels"
+    const val MESSAGES = "Messages"
+    const val CREATED = "Created"
+    const val DELETE_COMMUNITY = "Delete community"
+    const val DELETE_COMMUNITY_TITLE = "Delete community?"
+    const val DELETE_COMMUNITY_BODY =
+        "This deletes the community for everyone: its channels, messages, members and files. This can't be undone."
+    const val COMMUNITY_NAME_FIELD = "Community name"
+    const val DELETE_COMMUNITY_FAILED = "Couldn't delete the community. Try again."
+
+    // Instance roles.
+    const val ROLES = "Roles"
+    const val ROLES_FAILED = "Failed to load instance roles"
+    const val NEW_ROLE = "New role"
+    const val CREATE_ROLE = "Create role"
+    const val SAVE_CHANGES = "Save changes"
+    const val ROLE_NAME = "Role name"
+    const val ROLE_NAME_EMPTY = "Role name must not be empty"
+    const val ROLE_NAME_LONG = "Role name must not exceed 50 characters"
+    const val ROLE_NO_PERMISSIONS = "Role must have at least one permission"
+    const val ROLE_PERMISSIONS = "Permissions"
+    const val ROLE_SELECTED = "Selected"
+    const val ROLE_NO_MATCH = "No permission matches that search."
+    const val ROLE_CANT_GRANT = "You don't have this permission."
+    const val ROLE_UNGRANTABLE_NOTE = "Permissions you don't have are off: you can only grant what you hold."
+    const val ROLE_DEFAULT_NOTE =
+        "You are editing a default role. You can change its permissions but not its name."
+    const val ROLE_NOT_EDITABLE = "It has permissions you don't have"
+    const val ROLE_NAME_LOCKED = "A default role keeps its name."
+    const val ROLE_DEFAULT_TAG = "Default"
+    const val ROLE_CUSTOM_TAG = "Custom"
+    const val ROLE_NO_PERMISSIONS_TAG = "No permissions"
+    const val ROLE_EDIT = "Edit role"
+    const val ROLE_DELETE = "Delete role"
+    const val ROLE_DELETE_DEFAULT = "The Instance Admin role can't be deleted"
+    const val ROLE_DELETE_UNGATED = "It has permissions you don't have"
+    const val ROLE_DELETE_FAILED = "Couldn't delete the role. Try again."
+    const val ROLE_SAVE_FAILED = "Couldn't save the role. Try again."
+    const val ROLE_LOADING = "Loading instance roles"
+    const val ROLE_NO_ROLES = "No instance roles found"
+    const val ROLE_NO_ROLES_HINT = "Create a role to delegate admin permissions to users."
+    const val ROLE_USERS = "Users"
+    const val LOADING_ROLE_USERS = "Loading users"
+    const val ROLE_USERS_FAILED = "Failed to load this role's users"
+    const val ROLE_NO_USERS = "No users have this role yet."
+    const val ROLE_ALL = "All"
+    const val ROLE_NONE = "None"
+
+    // Storage.
+    const val STORAGE = "Storage"
+    const val STORAGE_FAILED = "Failed to load user storage data"
+    const val LOADING_STORAGE_ROWS = "Loading storage"
+    const val STORAGE_NO_USERS = "No users found"
+    const val STORAGE_NO_MATCH = "No users found with this usage"
+    const val LOAD_MORE_STORAGE_FAILED = "Couldn't load more users."
+    const val STORAGE_USAGE = "Usage"
+    const val STORAGE_EVERYONE = "Everyone"
+    const val STORAGE_OVER_75 = "Over 75%"
+    const val STORAGE_OVER_90 = "Over 90%"
+    const val STORAGE_QUOTA = "Quota"
+    const val STORAGE_RECALCULATE = "Recalculate"
+    const val STORAGE_QUOTA_FIELD = "Quota (GB)"
+    const val STORAGE_QUOTA_HELP = "The most this user's files may take, in GB. 0 sets no quota."
+    const val STORAGE_QUOTA_INVALID = "Enter a whole number of GB"
+    const val STORAGE_QUOTA_SAVE = "Save"
+    const val STORAGE_QUOTA_FAILED = "Couldn't save the quota. Try again."
+    const val STORAGE_RECALCULATE_FAILED = "Couldn't recalculate the storage. Try again."
+    const val STORAGE_SET_QUOTA = "Set storage quota"
 
     // Users.
     const val USERS = "Users"
@@ -193,13 +292,27 @@ object InstanceAdminText {
     const val COMMUNITIES_LABEL = "Communities:"
     const val PERM_READ_STATS = "Read instance stats"
     const val PERM_READ_USERS = "Read users"
+    const val PERM_READ_COMMUNITIES = "Read all communities"
+    const val PERM_DELETE_COMMUNITIES = "Delete communities"
     const val PERM_READ_INVITES = "Read instance invites"
     const val PERM_READ_SETTINGS = "Read instance settings"
     const val PERM_UPDATE_SETTINGS = "Update instance settings"
     const val PERM_UPDATE_USERS = "Update users"
     const val PERM_CREATE_INVITES = "Create instance invites"
+    const val PERM_STORAGE = "Manage user storage"
     fun inviteCount(count: Int) = "Invites ($count)"
     fun userCount(count: Int) = "Users ($count)"
+    fun communityCount(count: Int) = "Communities ($count)"
+    fun roleCount(count: Int) = "Roles ($count)"
+    fun grouped(count: Long): String {
+        val digits = count.toString()
+        val out = StringBuilder(digits.length + digits.length / 3)
+        digits.forEachIndexed { index, digit ->
+            if (index > 0 && (digits.length - index) % 3 == 0) out.append(',')
+            out.append(digit)
+        }
+        return out.toString()
+    }
     fun inviteTitle(code: String) = "Invite $code"
     fun joinPermission(label: String) = "You need the “$label” permission"
     fun joined(date: String) = "Joined $date"
@@ -222,6 +335,28 @@ object InstanceAdminText {
     fun kindLine(size: String, files: String) = "$size · $files files"
     fun rolesTitle(name: String) = "Instance roles for $name"
     fun lastTryFailed(message: String) = "Last try failed: $message"
+    fun memberCount(count: Long) = if (count == 1L) "1 member" else "${grouped(count)} members"
+    fun channelCount(count: Long) = if (count == 1L) "1 channel" else "${grouped(count)} channels"
+    fun communityMeta(members: Long, channels: Long) = "${memberCount(members)} · ${channelCount(channels)}"
+    fun deleteCommunityBody(name: String) =
+        "This permanently deletes “$name” for everyone: its channels, messages, members and files. This can't be undone."
+    fun permissionCount(count: Int) = if (count == 1) "1 permission" else "$count permissions"
+    fun roleSelected(count: Int) = "$ROLE_SELECTED: ${permissionCount(count)}"
+    fun roleGroupCount(on: Int, total: Int) = "$on/$total"
+    fun roleDeleteTitle(name: String?) = if (name == null) "Delete role?" else "Delete the role “$name”?"
+    fun roleDeleteBody(name: String?) = if (name == null) {
+        "This takes the role from everyone who has it. This can't be undone."
+    } else {
+        "This takes “$name” from everyone who has it. This can't be undone."
+    }
+    fun roleUsersTitle(name: String) = "Users with $name"
+    fun roleUsersCount(count: Int) = "Assigned users ($count)"
+    fun roleNameLength(name: String) = "${name.trim().length} of 50"
+    fun storageUsers(count: Long) = if (count == 1L) "1 user" else "$count users"
+    fun storageShowing(percent: Int) = "Showing users ≥$percent%"
+    fun storageUsage(used: String, quota: String) = "$used of $quota"
+    fun storagePercent(percent: Double) = String.format(java.util.Locale.US, "%.1f%%", percent)
+    fun storageQuotaFor(name: String) = "Storage quota for $name"
 }
 
 /** What a stats tile counts and, for a page this build has, where it opens. */
@@ -245,10 +380,9 @@ data class DashboardStorage(
 
 enum class AttentionLevel { Error, Warning }
 
-/** Where an attention item's action goes; a page this build has is [Page] with its section. */
+/** Where an attention item's action goes: an admin page (Storage with its usage filter), or a URL. */
 sealed interface AttentionTarget {
-    /** A section of this build, or null for Communities, Roles and Storage (part 2). */
-    data class Page(val section: InstanceAdminSection?) : AttentionTarget
+    data class Page(val section: InstanceAdminSection, val storageMinPercent: Int? = null) : AttentionTarget
     data class Url(val url: String) : AttentionTarget
     data object Retry : AttentionTarget
 }
@@ -305,6 +439,7 @@ data class UserActionsModel(
     val resetPassword: String? = null,
     val setOwner: String? = null,
     val roles: String? = null,
+    val setQuota: String? = null,
 )
 
 data class InstanceUserRow(
@@ -316,6 +451,8 @@ data class InstanceUserRow(
     val banned: Boolean,
     /** "1.2 GB of 50 GB". */
     val storage: String,
+    /** The quota in bytes, for the quota dialog to start from. */
+    val storageQuotaBytes: Long = 0,
     /** "Joined Nov 3, 2025". */
     val joined: String,
     val actions: UserActionsModel = UserActionsModel(),
@@ -331,7 +468,7 @@ data class InstanceUsersPage(
 )
 
 /** What a user's page has open, if anything. */
-enum class UserPanel { Ban, Delete, Owner, ResetPassword }
+enum class UserPanel { Ban, Delete, Owner, ResetPassword, Quota }
 
 data class InstanceRoleItem(
     val id: String,
@@ -353,13 +490,15 @@ data class UserPageModel(
     val roles: Load<InstanceRolesModel> = Load.Loading,
     val panel: UserPanel? = null,
     val password: String = "",
+    /** The quota dialog's GiB, as typed. */
+    val quota: String = "",
     val busy: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
 ) {
     /** The typed password is a secret, and a data class would print it in logs and test failures. */
     override fun toString(): String =
-        "UserPageModel(user=$user, roles=$roles, panel=$panel, password=${if (password.isEmpty()) "\"\"" else "\"***\""}, busy=$busy, error=$error, notice=$notice)"
+        "UserPageModel(user=$user, roles=$roles, panel=$panel, password=${if (password.isEmpty()) "\"\"" else "\"***\""}, quota=$quota, busy=$busy, error=$error, notice=$notice)"
 }
 
 /** The password's rule, as `ResetPasswordDto` counts it; an empty field isn't wrong yet. */
@@ -368,6 +507,219 @@ fun passwordError(typed: String): String? = when {
     typed.length < 8 -> InstanceAdminText.PASSWORD_SHORT
     typed.length > 128 -> InstanceAdminText.PASSWORD_LONG
     else -> null
+}
+
+// ----- communities ---------------------------------------------------------------------------
+
+data class InstanceCommunityRow(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val avatarFileId: String?,
+    val memberCount: Long,
+    val channelCount: Long,
+    val created: String,
+) {
+    /** The list row's one secondary line: "12 members · 4 channels". */
+    val meta: String get() = InstanceAdminText.communityMeta(memberCount, channelCount)
+}
+
+data class InstanceCommunityDetail(val community: InstanceCommunityRow, val messageCount: Long)
+
+data class InstanceCommunitiesPage(
+    val search: String = "",
+    val rows: Load<List<InstanceCommunityRow>> = Load.Loading,
+    val more: Boolean = false,
+    val loadingMore: Boolean = false,
+    val moreError: String? = null,
+)
+
+/** As kit's `confirmsPhrase`, for the store: the name as shown, spaces around it ignored. */
+fun confirmsCommunityName(typed: String, name: String): Boolean {
+    val wanted = name.trim()
+    return wanted.isNotEmpty() && typed.trim() == wanted
+}
+
+// ----- instance roles ------------------------------------------------------------------------
+
+/** One group of the role editor, as core's `instance_action_groups()` returns it. */
+data class PermissionGroup(val label: String, val actions: List<String>)
+
+/** A new instance role, or an edit of one: the name and the whole action list. */
+data class RoleDraftValues(val name: String, val actions: List<String>)
+
+/** `CreateRoleDto.name`'s bound, counted as core counts it. */
+const val ROLE_NAME_MAX = 50
+
+data class InstanceRoleRow(
+    val id: String,
+    val name: String,
+    val actions: List<String>,
+    val isDefault: Boolean,
+    val editable: Boolean,
+    val deletable: Boolean,
+    /** A delete on its way. */
+    val busy: Boolean = false,
+    /** A refused delete. */
+    val error: String? = null,
+) {
+    /** The list row's one secondary line: the first permissions, then how many more. */
+    val preview: String get() = permissionPreview(actions)
+}
+
+fun permissionPreview(actions: List<String>, shown: Int = 3): String {
+    if (actions.isEmpty()) return InstanceAdminText.ROLE_NO_PERMISSIONS_TAG
+    val labels = actions.take(shown).map { RoleText.actionLabel(it) }
+    val rest = actions.size - labels.size
+    return (labels + if (rest > 0) listOf("+$rest more") else emptyList()).joinToString(", ")
+}
+
+fun roleNameError(typed: String): String? {
+    val name = typed.trim()
+    return when {
+        name.isEmpty() -> InstanceAdminText.ROLE_NAME_EMPTY
+        name.length > ROLE_NAME_MAX -> InstanceAdminText.ROLE_NAME_LONG
+        else -> null
+    }
+}
+
+data class RoleUserRow(val id: String, val name: String, val avatarFileId: String? = null)
+
+data class InstanceRoleEditor(
+    val roleId: String? = null,
+    val isDefault: Boolean = false,
+    /** False when the role holds permissions the user doesn't: it is read-only (core's `editable`). */
+    val editable: Boolean = true,
+    val name: String = "",
+    val originalName: String? = null,
+    val actions: Set<String> = emptySet(),
+    val originalActions: Set<String> = emptySet(),
+    val groups: List<PermissionGroup> = emptyList(),
+    val grantable: Set<String> = emptySet(),
+    val touched: Boolean = false,
+    val busy: Boolean = false,
+    val error: String? = null,
+) {
+    val isNew: Boolean get() = originalName == null
+
+    /** The name's message, once it was typed in (or Save pressed). */
+    val nameError: String? get() = if (touched && !isDefault) roleNameError(name) else null
+
+    /** Why Save is off, in core's words; a default role keeps its name. */
+    fun problem(): String? = when {
+        !isDefault && roleNameError(name) != null -> roleNameError(name)
+        actions.isEmpty() -> InstanceAdminText.ROLE_NO_PERMISSIONS
+        else -> null
+    }
+
+    fun isDirty(): Boolean {
+        if (isNew) return true
+        return (originalName?.trim() != name.trim()) || actions != originalActions
+    }
+
+    fun canSave(): Boolean = !busy && problem() == null && isDirty()
+
+    /** What a save sends: the trimmed name, the groups' order, unknown actions kept last. */
+    fun draft(): RoleDraftValues {
+        val order = groups.flatMap { it.actions }
+        val known = order.filter { it in actions }
+        val unknown = actions.filter { it !in order }.sorted()
+        return RoleDraftValues(if (isDefault) originalName.orEmpty() else name.trim(), known + unknown)
+    }
+
+    fun toggle(action: String): InstanceRoleEditor {
+        if (action !in grantable) return this
+        val next = if (action in actions) actions - action else actions + action
+        return copy(actions = next, touched = true)
+    }
+
+    fun groupOn(group: PermissionGroup): Int = group.actions.count { it in actions }
+
+    fun groupAllOn(group: PermissionGroup): Boolean {
+        val mine = group.actions.filter { it in grantable }
+        return mine.isNotEmpty() && mine.all { it in actions }
+    }
+
+    fun toggleGroup(group: PermissionGroup): InstanceRoleEditor {
+        val mine = group.actions.filter { it in grantable }
+        if (mine.isEmpty()) return this
+        val next = if (mine.all { it in actions }) actions - mine.toSet() else actions + mine
+        return copy(actions = next, touched = true)
+    }
+}
+
+data class InstanceRolesPage(
+    val rows: Load<List<InstanceRoleRow>> = Load.Loading,
+    val grantable: Set<String> = emptySet(),
+    val groups: List<PermissionGroup> = emptyList(),
+    /** The role being made or edited, when its page is open. */
+    val editor: InstanceRoleEditor? = null,
+    /** The role's page opened before the list answered. */
+    val editorLoading: Boolean = false,
+    /** The role whose delete confirm is open. */
+    val confirmDelete: String? = null,
+    /** The role whose users dialog is open. */
+    val usersRoleId: String? = null,
+    val users: Load<List<RoleUserRow>> = Load.Loading,
+)
+
+// ----- storage --------------------------------------------------------------------------------
+
+enum class StorageFilter(val label: String, val minPercent: Int) {
+    Everyone(InstanceAdminText.STORAGE_EVERYONE, 0),
+    Over75(InstanceAdminText.STORAGE_OVER_75, 75),
+    Over90(InstanceAdminText.STORAGE_OVER_90, 90),
+}
+
+data class StorageRowModel(
+    val userId: String,
+    val username: String,
+    val usedBytes: Long,
+    val quotaBytes: Long,
+    val percent: Double,
+    val fileCount: Long,
+    /** Its recalculate is on its way. */
+    val busy: Boolean = false,
+    /** The last change on it was refused. */
+    val error: String? = null,
+) {
+    /** The used-of-quota line; the percentage and the file count are the row's other two labels. */
+    val usage: String get() = InstanceAdminText.storageUsage(fileSizeText(usedBytes), fileSizeText(quotaBytes))
+    val percentText: String get() = InstanceAdminText.storagePercent(percent)
+}
+
+data class InstanceStoragePage(
+    val filter: StorageFilter = StorageFilter.Everyone,
+    val rows: Load<List<StorageRowModel>> = Load.Loading,
+    val total: Long = 0,
+    val more: Boolean = false,
+    val loadingMore: Boolean = false,
+    val moreError: String? = null,
+    /** The user whose choices sheet (quota or recalculate) is open. */
+    val actionsFor: String? = null,
+    /** The user whose quota dialog is open. */
+    val quotaFor: String? = null,
+    val quotaText: String = "",
+    val quotaBusy: Boolean = false,
+    val quotaError: String? = null,
+)
+
+/** The quota field's error: empty says nothing yet, anything but a whole number says why. */
+fun storageQuotaError(typed: String): String? {
+    val text = typed.trim()
+    if (text.isEmpty()) return null
+    if (!text.all { it in '0'..'9' }) return InstanceAdminText.STORAGE_QUOTA_INVALID
+    val gb = text.toLongOrNull() ?: return InstanceAdminText.STORAGE_QUOTA_INVALID
+    return if (gb > Long.MAX_VALUE / InstanceSettingsLimits.GIB) InstanceAdminText.STORAGE_QUOTA_INVALID else null
+}
+
+/** The quota in bytes, or null when it isn't a whole number of GB. */
+fun storageQuotaBytes(typed: String): Long? {
+    if (storageQuotaError(typed) != null) return null
+    val text = typed.trim()
+    if (text.isEmpty()) return null
+    val gb = text.toLongOrNull() ?: return null
+    return gb * InstanceSettingsLimits.GIB
 }
 
 // ----- invites --------------------------------------------------------------------------------

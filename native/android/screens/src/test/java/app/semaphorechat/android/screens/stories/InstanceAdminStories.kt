@@ -14,17 +14,29 @@ import app.semaphorechat.android.screens.InfoLine
 import app.semaphorechat.android.screens.InstanceAdminListScreen
 import app.semaphorechat.android.screens.InstanceAdminSection
 import app.semaphorechat.android.screens.InstanceAdminText
+import app.semaphorechat.android.screens.InstanceCommunitiesPage
+import app.semaphorechat.android.screens.InstanceCommunitiesScreen
+import app.semaphorechat.android.screens.InstanceCommunityDetail
+import app.semaphorechat.android.screens.InstanceCommunityRow
+import app.semaphorechat.android.screens.InstanceCommunityScreen
 import app.semaphorechat.android.screens.InstanceDashboardScreen
 import app.semaphorechat.android.screens.InstanceInviteRow
 import app.semaphorechat.android.screens.InstanceInviteStatus
 import app.semaphorechat.android.screens.InstanceInvitesPage
 import app.semaphorechat.android.screens.InstanceInvitesScreen
+import app.semaphorechat.android.screens.InstanceRoleEditor
+import app.semaphorechat.android.screens.InstanceRoleEditorScreen
 import app.semaphorechat.android.screens.InstanceRoleItem
+import app.semaphorechat.android.screens.InstanceRoleRow
 import app.semaphorechat.android.screens.InstanceRolesModel
+import app.semaphorechat.android.screens.InstanceRolesPage
+import app.semaphorechat.android.screens.InstanceRolesScreen
 import app.semaphorechat.android.screens.InstanceRights
 import app.semaphorechat.android.screens.InstanceSettingsForm
 import app.semaphorechat.android.screens.InstanceSettingsScreen
 import app.semaphorechat.android.screens.InstanceSettingsText
+import app.semaphorechat.android.screens.InstanceStoragePage
+import app.semaphorechat.android.screens.InstanceStorageScreen
 import app.semaphorechat.android.screens.InstanceUserRow
 import app.semaphorechat.android.screens.InstanceUsersPage
 import app.semaphorechat.android.screens.InstanceUsersScreen
@@ -33,7 +45,13 @@ import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
 import app.semaphorechat.android.screens.InvitesActions
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.PermissionGroup
 import app.semaphorechat.android.screens.RegistrationChoice
+import app.semaphorechat.android.screens.RoleUserRow
+import app.semaphorechat.android.screens.RolesActions
+import app.semaphorechat.android.screens.StorageActions
+import app.semaphorechat.android.screens.StorageFilter
+import app.semaphorechat.android.screens.StorageRowModel
 import app.semaphorechat.android.screens.SettingsActions
 import app.semaphorechat.android.screens.SettingsField
 import app.semaphorechat.android.screens.StatKind
@@ -60,6 +78,11 @@ private val ALL = InstanceRights(
     invitesRead = true,
     invitesCreate = true,
     invitesDelete = true,
+    storage = true,
+    communitiesRead = true,
+    communitiesDelete = true,
+    rolesRead = true,
+    rolesWrite = true,
 )
 
 private fun user(
@@ -147,8 +170,8 @@ private val ATTENTION = listOf(
         "Server disk is 90% full",
         "Clean up storage or move the instance to a larger disk.",
         "View storage",
-        AttentionTarget.Page(null),
-        enabled = false,
+        AttentionTarget.Page(InstanceAdminSection.Storage, 90),
+        enabled = true,
     ),
     AttentionRow(
         AttentionLevel.Warning,
@@ -201,6 +224,99 @@ private val SETTINGS = InstanceSettingsForm(
     canWrite = true,
     baseName = "Lumen Chat",
     baseDescription = "A small instance for photographers and writers.",
+)
+
+private val COMMUNITY = InstanceCommunityRow(
+    id = "c1",
+    name = "Lumen Studio",
+    description = "Photographers and writers",
+    avatarFileId = null,
+    memberCount = 128,
+    channelCount = 12,
+    created = "Nov 3, 2025",
+)
+
+private val COMMUNITIES = listOf(
+    COMMUNITY,
+    InstanceCommunityRow("c2", "A Community With A Name That Goes On And On", null, null, 1, 1, "Jan 1, 2024"),
+    InstanceCommunityRow("c3", "Design Guild", "Weekly critiques", null, 12_402, 240, "Feb 9, 2023"),
+)
+
+private val GROUPS = listOf(
+    PermissionGroup("Instance", listOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS", "READ_INSTANCE_STATS", "MANAGE_USER_STORAGE")),
+    PermissionGroup("Users", listOf("READ_USER", "UPDATE_USER", "BAN_USER", "DELETE_USER")),
+    PermissionGroup("Invites", listOf("READ_INSTANCE_INVITE", "CREATE_INSTANCE_INVITE", "DELETE_INSTANCE_INVITE", "UPDATE_INSTANCE_INVITE")),
+)
+
+private val ALL_ACTIONS = GROUPS.flatMap { it.actions }.toSet()
+
+private val ROLE = InstanceRoleRow(
+    id = "r1",
+    name = "Instance Admin",
+    actions = listOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS", "READ_INSTANCE_STATS", "MANAGE_USER_STORAGE", "READ_USER"),
+    isDefault = true,
+    editable = true,
+    deletable = false,
+)
+
+private val SUPPORT = InstanceRoleRow(
+    id = "r2",
+    name = "Support",
+    actions = listOf("READ_USER", "READ_INSTANCE_INVITE"),
+    isDefault = false,
+    editable = true,
+    deletable = true,
+)
+
+private val ROLES = listOf(ROLE, SUPPORT, ROLE.copy(id = "r3", name = "A Role With A Very Long Name That Runs On", actions = emptyList(), isDefault = false))
+
+private val STORAGE_ROWS = listOf(
+    StorageRowModel("u1", "ada", 5L * 1024 * 1024 * 1024, 10L * 1024 * 1024 * 1024, 50.0, 3),
+    StorageRowModel("u2", "someone_with_a_very_long_username_that_never_ends", 9_500L * 1024 * 1024, 10L * 1024 * 1024 * 1024, 95.0, 1_204),
+    StorageRowModel("u3", "kai", 2L * 1024 * 1024 * 1024, 10L * 1024 * 1024 * 1024, 20.0, 12, error = "Couldn't recalculate the storage. Try again."),
+)
+
+@Composable
+private fun communityPage(page: InstanceCommunitiesPage) =
+    InstanceCommunitiesScreen(page, app.semaphorechat.android.screens.CommunitiesActions(), onBack = {})
+
+@Composable
+private fun community(detail: Load<InstanceCommunityDetail>, rights: InstanceRights = ALL, confirm: Boolean = false, deleting: Boolean = false, error: String? = null, phrase: String = "") =
+    InstanceCommunityScreen(detail, rights, confirm, deleting, error, phrase, app.semaphorechat.android.screens.CommunityActions(), onBack = {})
+
+@Composable
+private fun roles(page: InstanceRolesPage, rights: InstanceRights = ALL) =
+    InstanceRolesScreen(page, rights, RolesActions(), onBack = {})
+
+@Composable
+private fun role(page: InstanceRolesPage, rights: InstanceRights = ALL) =
+    InstanceRoleEditorScreen(page, rights, app.semaphorechat.android.screens.RoleActions(), onBack = {})
+
+@Composable
+private fun storage(page: InstanceStoragePage, rights: InstanceRights = ALL) =
+    InstanceStorageScreen(page, rights, StorageActions(), onBack = {})
+
+private fun editor(
+    name: String = "",
+    actions: Set<String> = emptySet(),
+    isDefault: Boolean = false,
+    roleId: String? = null,
+    groups: List<PermissionGroup> = GROUPS,
+) = InstanceRolesPage(
+    rows = Load.Ready(ROLES),
+    grantable = ALL_ACTIONS,
+    groups = groups,
+    editor = InstanceRoleEditor(
+        roleId = roleId,
+        isDefault = isDefault,
+        name = name,
+        originalName = roleId?.let { name } ?: if (isDefault) name else null,
+        actions = actions,
+        originalActions = actions,
+        groups = groups,
+        grantable = ALL_ACTIONS,
+        touched = true,
+    ),
 )
 
 val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
@@ -409,4 +525,169 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     Story("instance-admin-settings-closed") {
         InstanceSettingsScreen(Load.Ready(SETTINGS.copy(registration = RegistrationChoice.Closed, name = "Lumen Chat With A Very Long Instance Name That Runs On")), ALL, SettingsActions(), onBack = {})
     },
+    // Communities.
+    Story("instance-admin-communities") { communityPage(InstanceCommunitiesPage(rows = Load.Ready(COMMUNITIES), more = true)) },
+    Story("instance-admin-communities-loading") { communityPage(InstanceCommunitiesPage()) },
+    Story("instance-admin-communities-empty") { communityPage(InstanceCommunitiesPage(rows = Load.Ready(emptyList()))) },
+    Story("instance-admin-communities-search-empty") {
+        communityPage(InstanceCommunitiesPage(search = "nowhere", rows = Load.Ready(emptyList())))
+    },
+    Story("instance-admin-communities-failed") { communityPage(InstanceCommunitiesPage(rows = Load.Failed("The server didn't answer."))) },
+    Story("instance-admin-communities-more") {
+        communityPage(InstanceCommunitiesPage(rows = Load.Ready(COMMUNITIES), more = true, loadingMore = true))
+    },
+    Story("instance-admin-communities-more-failed") {
+        communityPage(
+            InstanceCommunitiesPage(
+                rows = Load.Ready(COMMUNITIES),
+                more = true,
+                moreError = InstanceAdminText.LOAD_MORE_COMMUNITIES_FAILED,
+            ),
+        )
+    },
+    Story("instance-admin-communities-long") {
+        communityPage(InstanceCommunitiesPage(rows = Load.Ready(List(14) { i -> communityWith(i) })))
+    },
+    // One community.
+    Story("instance-admin-community") {
+        community(Load.Ready(InstanceCommunityDetail(COMMUNITY, 12_402)))
+    },
+    Story("instance-admin-community-long") {
+        community(Load.Ready(InstanceCommunityDetail(COMMUNITY.copy(name = "A Community With A Name That Goes On And On And On", description = "A description that keeps going for a couple of lines on a narrow phone so it wraps."), 1_204_902)))
+    },
+    Story("instance-admin-community-loading") { community(Load.Loading) },
+    Story("instance-admin-community-failed") { community(Load.Failed("The server didn't answer.")) },
+    Story("instance-admin-community-no-right") {
+        community(Load.Ready(InstanceCommunityDetail(COMMUNITY, 100)), ALL.copy(communitiesDelete = false))
+    },
+    Story("instance-admin-community-delete") {
+        community(Load.Ready(InstanceCommunityDetail(COMMUNITY, 100)), confirm = true, phrase = COMMUNITY.name)
+    },
+    Story("instance-admin-community-deleting") {
+        community(Load.Ready(InstanceCommunityDetail(COMMUNITY, 100)), confirm = true, deleting = true, phrase = COMMUNITY.name)
+    },
+    Story("instance-admin-community-delete-failed") {
+        community(
+            Load.Ready(InstanceCommunityDetail(COMMUNITY, 100)),
+            confirm = true,
+            phrase = COMMUNITY.name,
+            error = InstanceAdminText.DELETE_COMMUNITY_FAILED,
+        )
+    },
+    // Instance roles.
+    Story("instance-admin-roles") { roles(InstanceRolesPage(rows = Load.Ready(ROLES), grantable = ALL_ACTIONS, groups = GROUPS)) },
+    Story("instance-admin-roles-loading") { roles(InstanceRolesPage()) },
+    Story("instance-admin-roles-empty") { roles(InstanceRolesPage(rows = Load.Ready(emptyList()))) },
+    Story("instance-admin-roles-failed") { roles(InstanceRolesPage(rows = Load.Failed("The server didn't answer."))) },
+    Story("instance-admin-roles-read-only") {
+        roles(InstanceRolesPage(rows = Load.Ready(ROLES)), ALL.copy(rolesWrite = false))
+    },
+    Story("instance-admin-roles-long") {
+        roles(InstanceRolesPage(rows = Load.Ready(List(12) { i -> SUPPORT.copy(id = "r$i", name = "Role number $i with a long name", actions = SUPPORT.actions) })))
+    },
+    Story("instance-admin-roles-delete") {
+        roles(InstanceRolesPage(rows = Load.Ready(ROLES), confirmDelete = "r2"))
+    },
+    Story("instance-admin-roles-delete-failed") {
+        roles(InstanceRolesPage(rows = Load.Ready(listOf(SUPPORT.copy(error = InstanceAdminText.ROLE_DELETE_FAILED, busy = true))), confirmDelete = "r2"))
+    },
+    Story("instance-admin-roles-users") {
+        roles(
+            InstanceRolesPage(
+                rows = Load.Ready(ROLES),
+                usersRoleId = "r2",
+                users = Load.Ready(listOf(RoleUserRow("u1", "Ada Lovelace"), RoleUserRow("u2", "Someone With A Very Long Display Name That Keeps Going"))),
+            ),
+        )
+    },
+    Story("instance-admin-roles-users-empty") {
+        roles(InstanceRolesPage(rows = Load.Ready(ROLES), usersRoleId = "r2", users = Load.Ready(emptyList())))
+    },
+    // The role editor.
+    Story("instance-admin-role") {
+        role(editor(name = "Support", actions = setOf("READ_USER", "READ_INSTANCE_INVITE"), roleId = "r2"))
+    },
+    Story("instance-admin-role-new") { role(editor()) },
+    Story("instance-admin-role-default") {
+        role(editor(name = "Instance Admin", actions = ALL_ACTIONS, isDefault = true, roleId = "r1"))
+    },
+    Story("instance-admin-role-ungrantable") {
+        val page = editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2")
+        role(page.copy(grantable = setOf("READ_USER"), editor = page.editor!!.copy(grantable = setOf("READ_USER"))))
+    },
+    Story("instance-admin-role-invalid") {
+        role(editor(name = "", actions = emptySet()))
+    },
+    Story("instance-admin-role-saving") {
+        val page = editor(name = "Support team", actions = setOf("READ_USER"), roleId = "r2")
+        role(page.copy(editor = page.editor!!.copy(busy = true)))
+    },
+    Story("instance-admin-role-failed") {
+        val page = editor(name = "Support team", actions = setOf("READ_USER"), roleId = "r2")
+        role(page.copy(editor = page.editor!!.copy(error = InstanceAdminText.ROLE_SAVE_FAILED)))
+    },
+    Story("instance-admin-role-actions") {
+        role(editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2", groups = listOf(GROUPS[1])))
+    },
+    Story("instance-admin-role-read-only") {
+        role(
+            editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2", groups = listOf(GROUPS[1])),
+            ALL.copy(rolesWrite = false),
+        )
+    },
+    Story("instance-admin-role-not-editable") {
+        val page = editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2")
+        role(page.copy(rows = Load.Ready(listOf(SUPPORT.copy(editable = false), ROLE)), editor = page.editor!!.copy(editable = false)))
+    },
+    Story("instance-admin-role-delete") {
+        role(
+            editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2").copy(confirmDelete = "r2", rows = Load.Ready(listOf(SUPPORT, ROLE))),
+        )
+    },
+    // Storage.
+    Story("instance-admin-storage") {
+        storage(InstanceStoragePage(rows = Load.Ready(STORAGE_ROWS), total = 3, more = true))
+    },
+    Story("instance-admin-storage-loading") { storage(InstanceStoragePage()) },
+    Story("instance-admin-storage-empty") { storage(InstanceStoragePage(rows = Load.Ready(emptyList()))) },
+    Story("instance-admin-storage-filtered") {
+        storage(InstanceStoragePage(filter = StorageFilter.Over90, rows = Load.Ready(STORAGE_ROWS.take(2)), total = 2))
+    },
+    Story("instance-admin-storage-failed") { storage(InstanceStoragePage(rows = Load.Failed("The server didn't answer."))) },
+    Story("instance-admin-storage-no-right") { storage(InstanceStoragePage(rows = Load.Ready(STORAGE_ROWS)), ALL.copy(storage = false)) },
+    Story("instance-admin-storage-long") {
+        storage(InstanceStoragePage(rows = Load.Ready(List(14) { i -> STORAGE_ROWS[0].copy(userId = "u$i", username = "user$i", percent = 90.0) }), total = 14))
+    },
+    Story("instance-admin-storage-quota") {
+        storage(InstanceStoragePage(rows = Load.Ready(STORAGE_ROWS), quotaFor = "u1", quotaText = "10"))
+    },
+    Story("instance-admin-storage-quota-invalid") {
+        storage(InstanceStoragePage(rows = Load.Ready(STORAGE_ROWS), quotaFor = "u1", quotaText = "x"))
+    },
+    Story("instance-admin-storage-quota-failed") {
+        storage(
+            InstanceStoragePage(
+                rows = Load.Ready(STORAGE_ROWS),
+                quotaFor = "u1",
+                quotaText = "10",
+                quotaError = InstanceAdminText.STORAGE_QUOTA_FAILED,
+            ),
+        )
+    },
+    Story("instance-admin-storage-recalc-busy") {
+        storage(InstanceStoragePage(rows = Load.Ready(listOf(STORAGE_ROWS[0].copy(busy = true))), total = 1))
+    },
+    Story("instance-admin-storage-menu") {
+        storage(InstanceStoragePage(rows = Load.Ready(STORAGE_ROWS), total = 3, actionsFor = "u2"))
+    },
+)
+
+private fun communityWith(index: Int) = InstanceCommunityRow(
+    id = "c$index",
+    name = "Community $index with a long name",
+    description = null,
+    avatarFileId = null,
+    memberCount = index.toLong(),
+    channelCount = index.toLong() * 2,
+    created = "Jan $index, 2026",
 )
