@@ -35,6 +35,11 @@ interface TrimPreviewProps {
   onSnapshotChange?: (snapshotId: string | null) => void;
 }
 
+/** The backend's 400 while the buffer has no footage yet (replay-passthrough.service warmingUp) */
+const WARMING_UP_MESSAGE = 'still warming up';
+/** Automatic warm-up re-snapshots, one per 5 s poll: 2 minutes */
+const MAX_WARMUP_SNAPSHOTS = 24;
+
 export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnapshotChange }) => {
   const { isMobile } = useResponsive();
 
@@ -88,7 +93,9 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     // egressSegmentsReady event, so poll until the preview has a snapshot
     // with some time in it; after that, the preview is driven by Refresh.
     refetchInterval: (query) =>
-      query.state.data?.hasActiveSession && !isInitializedRef.current ? 5_000 : false,
+      query.state.data?.hasActiveSession && !isInitializedRef.current && !autoStoppedRef.current
+        ? 5_000
+        : false,
   });
 
   // The preview is a snapshot of the buffer (one MP4 played by a plain
@@ -105,6 +112,11 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
 
   // Whether the latest snapshot request has answered (with a snapshot or an error)
   const snapshotSettledRef = useRef(false);
+  // Automatic re-snapshots only cover a warming buffer: stop on any other
+  // failure (manual Retry resumes) and after MAX_WARMUP_SNAPSHOTS tries.
+  const autoStoppedRef = useRef(false);
+  const autoCountRef = useRef(0);
+  const autoRequestRef = useRef(false);
 
   // Still warming up (the last snapshot had no time in it, or failed) and the
   // buffer now has some: take a fresh snapshot. Checked on each session-info
@@ -113,8 +125,15 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
     if (
       !isInitializedRef.current &&
       snapshotSettledRef.current &&
+      !autoStoppedRef.current &&
       sessionInfo?.totalDurationSeconds
     ) {
+      if (autoCountRef.current >= MAX_WARMUP_SNAPSHOTS) {
+        autoStoppedRef.current = true;
+        return;
+      }
+      autoCountRef.current += 1;
+      autoRequestRef.current = true;
       setSnapshotRequest((n) => n + 1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -124,8 +143,17 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
   useEffect(() => {
     let cancelled = false;
     snapshotSettledRef.current = false;
-    setIsLoading(true);
-    setError(null);
+    const isAuto = autoRequestRef.current;
+    autoRequestRef.current = false;
+    if (!isAuto) {
+      // Opened or asked by the user: automatic warm-up retries start afresh
+      const wasStopped = autoStoppedRef.current;
+      autoStoppedRef.current = false;
+      autoCountRef.current = 0;
+      if (wasStopped && snapshotRequest > 0) refetchSessionInfo();
+      setIsLoading(true);
+      setError(null);
+    }
     livekitControllerCreatePreviewSnapshot({ throwOnError: true })
       .then(({ data }) => {
         if (cancelled) return;
@@ -158,7 +186,10 @@ export const TrimPreview: React.FC<TrimPreviewProps> = ({ onRangeChange, onSnaps
         if (cancelled) return;
         snapshotSettledRef.current = true;
         logger.error('Replay snapshot failed:', err);
-        setError(replayErrorMessage(err, 'Could not load the video preview. Please try again.'));
+        const message = replayErrorMessage(err, 'Could not load the video preview. Please try again.');
+        // Only the backend's "still warming up" 400 is worth retrying by itself
+        if (!message.includes(WARMING_UP_MESSAGE)) autoStoppedRef.current = true;
+        setError(message);
         setIsLoading(false);
       });
     return () => {

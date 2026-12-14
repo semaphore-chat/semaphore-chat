@@ -101,6 +101,74 @@ describe('TrimPreview', () => {
     }
   });
 
+  it('does not re-snapshot by itself after a failure that is not the warm-up', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let made = 0;
+      server.use(
+        http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
+          HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 120 }),
+        ),
+        http.post(`${BASE_URL}/api/livekit/replay/preview/snapshot`, () => {
+          made += 1;
+          return HttpResponse.json({ statusCode: 503, message: 'Replay is busy' }, { status: 503 });
+        }),
+      );
+      renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
+      await waitFor(() => expect(made).toBe(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(made).toBe(1);
+      expect(screen.queryByText(/Getting your replay ready/)).not.toBeInTheDocument();
+      expect(screen.getByText(/Replay is busy/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-snapshots after the warming-up 400 and initializes on a good snapshot', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let made = 0;
+      server.use(
+        http.get(`${BASE_URL}/api/livekit/replay/session-info`, () =>
+          HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 120 }),
+        ),
+        http.post(`${BASE_URL}/api/livekit/replay/preview/snapshot`, () => {
+          made += 1;
+          if (made === 1) {
+            return HttpResponse.json(
+              {
+                statusCode: 400,
+                message:
+                  'Your replay is still warming up. Keep sharing your screen for a few seconds, then try again.',
+              },
+              { status: 400 },
+            );
+          }
+          return HttpResponse.json({
+            snapshotId: `snap-${made}`,
+            durationSeconds: 120,
+            bufferStartTime: new Date(0).toISOString(),
+          });
+        }),
+      );
+      renderWithProviders(<TrimPreview onRangeChange={vi.fn()} />);
+      await waitFor(() => expect(made).toBe(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      const video = await screen.findByLabelText('Replay buffer preview');
+      await waitFor(() =>
+        expect(video.getAttribute('src')).toContain('/livekit/replay/preview/snapshot/snap-2'),
+      );
+      expect(made).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('"Refresh segments" takes a fresh snapshot and grows the buffer', async () => {
     const snapshots = mockSnapshots(120, 150);
     const onRangeChange = vi.fn();
