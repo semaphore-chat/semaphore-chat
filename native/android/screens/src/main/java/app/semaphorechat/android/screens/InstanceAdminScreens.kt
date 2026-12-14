@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,12 +28,14 @@ import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Avatar
+import app.semaphorechat.android.kit.AvatarShape
 import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.ConfirmDialog
+import app.semaphorechat.android.kit.ConfirmPhrase
 import app.semaphorechat.android.kit.ConfirmTone
 import app.semaphorechat.android.kit.Dialog
 import app.semaphorechat.android.kit.Icon
@@ -44,6 +49,7 @@ import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.SelectField
 import app.semaphorechat.android.kit.SelectOption
+import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
 import app.semaphorechat.android.kit.Spinner
@@ -69,6 +75,22 @@ object InstanceAdminTags {
     const val USERS_SEARCH = "instance-admin-users-search"
     const val USERS_MORE = "instance-admin-users-more"
     const val USER = "instance-admin-user"
+    const val COMMUNITIES = "instance-admin-communities"
+    const val COMMUNITIES_SEARCH = "instance-admin-communities-search"
+    const val COMMUNITIES_MORE = "instance-admin-communities-more"
+    const val COMMUNITY = "instance-admin-community"
+    const val COMMUNITY_DELETE = "instance-admin-community-delete"
+    const val ROLES = "instance-admin-roles"
+    const val ROLE_NEW = "instance-admin-role-new"
+    const val ROLE_EDITOR = "instance-admin-role-editor"
+    const val ROLE_NAME = "instance-admin-role-name"
+    const val ROLE_SAVE = "instance-admin-role-save"
+    const val ROLE_DELETE = "instance-admin-role-delete"
+    const val ROLE_USERS = "instance-admin-role-users"
+    const val STORAGE_LIST = "instance-admin-storage-list"
+    const val STORAGE_MORE = "instance-admin-storage-more"
+    const val STORAGE_QUOTA_FIELD = "instance-admin-storage-quota-field"
+    const val STORAGE_QUOTA_SAVE = "instance-admin-storage-quota-save"
     const val INVITES = "instance-admin-invites"
     const val INVITES_CREATE = "instance-admin-invites-create"
     const val INVITES_DELETE = "instance-admin-invites-delete"
@@ -86,6 +108,15 @@ object InstanceAdminTags {
     fun deleteInvite(code: String) = "instance-admin-delete-$code"
     fun role(id: String) = "instance-admin-role-$id"
     fun action(action: String) = "instance-admin-action-$action"
+    fun community(id: String) = "instance-admin-community-$id"
+    fun roleRow(id: String) = "instance-admin-role-row-$id"
+    fun roleDelete(id: String) = "instance-admin-role-delete-$id"
+    fun roleUsers(id: String) = "instance-admin-role-users-$id"
+    fun roleAction(action: String) = "instance-admin-role-action-$action"
+    fun roleGroup(label: String) = "instance-admin-role-group-$label"
+    fun storageRow(id: String) = "instance-admin-storage-$id"
+    fun storageMenu(id: String) = "instance-admin-storage-menu-$id"
+    fun userQuota(id: String) = "instance-admin-user-quota-$id"
 }
 
 /**
@@ -124,7 +155,10 @@ fun InstanceAdminListScreen(
 private fun InstanceAdminSection.icon() = when (this) {
     InstanceAdminSection.Dashboard -> Icons.LayoutDashboard
     InstanceAdminSection.Users -> Icons.Users
+    InstanceAdminSection.Communities -> Icons.LayoutGrid
     InstanceAdminSection.Invites -> Icons.Link
+    InstanceAdminSection.Roles -> Icons.Shield
+    InstanceAdminSection.Storage -> Icons.HardDrive
     InstanceAdminSection.Settings -> Icons.Settings
 }
 
@@ -165,6 +199,8 @@ fun InstanceDashboardScreen(
 /** What the dashboard's attention rows and tiles do. */
 class DashboardActions(
     val onOpen: (InstanceAdminSection) -> Unit = {},
+    /** Storage's attention item, with the usage filter it asks for. */
+    val onOpenStorage: (Int) -> Unit = {},
     val onOpenUrl: (String) -> Unit = {},
     val onRetry: () -> Unit = {},
 )
@@ -205,7 +241,13 @@ private fun AttentionItem(row: AttentionRow, actions: DashboardActions) {
     val action = if (row.enabled) {
         AlertAction(row.action) {
             when (val target = row.target) {
-                is AttentionTarget.Page -> target.section?.let(actions.onOpen)
+                is AttentionTarget.Page -> {
+                    if (target.section == InstanceAdminSection.Storage && target.storageMinPercent != null) {
+                        actions.onOpenStorage(target.storageMinPercent)
+                    } else {
+                        actions.onOpen(target.section)
+                    }
+                }
                 is AttentionTarget.Url -> actions.onOpenUrl(target.url)
                 AttentionTarget.Retry -> actions.onRetry()
             }
@@ -460,7 +502,8 @@ fun InstanceUserScreen(
             error = page.error,
             tone = ConfirmTone.Neutral,
         )
-        ResetPasswordDialog(open = page.panel == UserPanel.ResetPassword, page = page, username = user.username, actions = actions)
+        ResetPasswordDialog(open = page.panel == UserPanel.ResetPassword, page = page, userName = user.username, actions = actions)
+        QuotaDialog(open = page.panel == UserPanel.Quota, page = page, name = user.userName(), actions = actions)
     }
 }
 
@@ -472,6 +515,7 @@ class UserActions(
     val onCancel: () -> Unit = {},
     val onConfirm: () -> Unit = {},
     val onPassword: (String) -> Unit = {},
+    val onQuota: (String) -> Unit = {},
     val onToggleRole: (String, Boolean) -> Unit = { _, _ -> },
     val onRetry: () -> Unit = {},
 )
@@ -516,6 +560,7 @@ private fun UserActionRows(row: InstanceUserRow, page: UserPageModel, actions: U
                 UserPanel.Owner,
             )
             UserActionRow(InstanceAdminText.RESET_PASSWORD, Icons.RotateCcwKey, row.actions.resetPassword, busy, InstanceAdminTags.action("password"), actions, UserPanel.ResetPassword)
+            UserActionRow(InstanceAdminText.STORAGE_SET_QUOTA, Icons.HardDrive, row.actions.setQuota, busy, InstanceAdminTags.action("quota"), actions, UserPanel.Quota)
             if (row.banned) {
                 UserActionRow(
                     InstanceAdminText.UNBAN_USER,
@@ -607,12 +652,47 @@ private fun RoleGroup(title: String, roles: List<InstanceRoleItem>, editable: Bo
 }
 
 @Composable
-private fun ResetPasswordDialog(open: Boolean, page: UserPageModel, username: String, actions: UserActions) {
+private fun QuotaDialog(open: Boolean, page: UserPageModel, name: String, actions: UserActions) {
+    val problem = storageQuotaError(page.quota)
+    val ready = page.quota.trim().isNotEmpty() && problem == null
+    Dialog(
+        open = open,
+        onClose = { if (!page.busy) actions.onCancel() },
+        title = InstanceAdminText.storageQuotaFor(name),
+        content = {
+            page.error?.let { Alert(AlertSeverity.Danger, it) }
+            Text(InstanceAdminText.STORAGE_QUOTA_HELP, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            TextField(
+                page.quota,
+                actions.onQuota,
+                label = InstanceAdminText.STORAGE_QUOTA_FIELD,
+                error = problem,
+                enabled = !page.busy,
+                type = TextFieldType.Number,
+                modifier = Modifier.testTag(InstanceAdminTags.STORAGE_QUOTA_FIELD),
+            )
+        },
+    ) {
+        Button(InstanceAdminText.CANCEL, onClick = { if (!page.busy) actions.onCancel() }, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !page.busy)
+        Button(
+            InstanceAdminText.STORAGE_QUOTA_SAVE,
+            onClick = actions.onConfirm,
+            variant = ButtonVariant.Primary,
+            fullWidth = true,
+            loading = page.busy,
+            enabled = ready,
+            modifier = Modifier.testTag(InstanceAdminTags.STORAGE_QUOTA_SAVE),
+        )
+    }
+}
+
+@Composable
+private fun ResetPasswordDialog(open: Boolean, page: UserPageModel, userName: String, actions: UserActions) {
     val problem = passwordError(page.password)
     Dialog(
         open = open,
         onClose = { if (!page.busy) actions.onCancel() },
-        title = InstanceAdminText.resetPasswordTitle(username),
+        title = InstanceAdminText.resetPasswordTitle(userName),
         description = InstanceAdminText.THEIR_SESSIONS_END,
         content = {
             page.error?.let { Alert(AlertSeverity.Danger, it) }
@@ -635,6 +715,632 @@ private fun ResetPasswordDialog(open: Boolean, page: UserPageModel, username: St
             fullWidth = true,
             loading = page.busy,
             enabled = problem == null && page.password.isNotEmpty(),
+        )
+    }
+}
+
+// ----- communities ------------------------------------------------------------------------------
+
+/**
+ * Settings > Instance admin > Communities: the search, then a row per community a page at a time,
+ * with Load more while the server has more. A row opens the community's page.
+ */
+@Composable
+fun InstanceCommunitiesScreen(page: InstanceCommunitiesPage, actions: CommunitiesActions, onBack: () -> Unit) {
+    SettingsFrame(InstanceAdminSection.Communities.title, onBack) {
+        TextField(
+            page.search,
+            actions.onSearch,
+            label = InstanceAdminText.SEARCH_COMMUNITIES,
+            placeholder = InstanceAdminText.SEARCH_COMMUNITIES_PLACEHOLDER,
+            startIcon = Icons.Search,
+            modifier = Modifier.testTag(InstanceAdminTags.COMMUNITIES_SEARCH),
+        )
+        when (val rows = page.rows) {
+            Load.Loading -> SectionSkeleton(InstanceAdminText.LOADING_COMMUNITIES, 5)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                rows.message,
+                title = InstanceAdminText.COMMUNITIES_FAILED,
+                action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> Column(
+                Modifier.testTag(InstanceAdminTags.COMMUNITIES),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            ) {
+                SettingsGroup(InstanceAdminText.communityCount(rows.value.size)) {
+                    if (rows.value.isEmpty()) {
+                        Card {
+                            Text(
+                                if (page.search.isBlank()) InstanceAdminText.NO_COMMUNITIES_FOUND else InstanceAdminText.NO_COMMUNITIES_MATCH,
+                                variant = TextVariant.Name,
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                            rows.value.forEach { row -> CommunityListRow(row, onOpen = { actions.onOpen(row.id) }) }
+                        }
+                    }
+                }
+                page.moreError?.let { Alert(AlertSeverity.Danger, it, action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onMore)) }
+                if (page.more) {
+                    Button(
+                        InstanceAdminText.LOAD_MORE,
+                        onClick = actions.onMore,
+                        loading = page.loadingMore,
+                        fullWidth = true,
+                        modifier = Modifier.testTag(InstanceAdminTags.COMMUNITIES_MORE),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** What the communities list does. */
+class CommunitiesActions(
+    val onSearch: (String) -> Unit = {},
+    val onMore: () -> Unit = {},
+    val onOpen: (String) -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+@Composable
+private fun CommunityListRow(row: InstanceCommunityRow, onOpen: () -> Unit) {
+    ListRow(
+        row.name,
+        secondary = row.meta,
+        size = ListRowSize.Lg,
+        leading = {
+            Avatar(
+                row.name,
+                colour = personColour(row.id),
+                size = AvatarSize.Md,
+                shape = AvatarShape.Rounded,
+                decorative = true,
+                picture = row.avatarFileId,
+            )
+        },
+        chevron = true,
+        onClick = onOpen,
+        modifier = Modifier.testTag(InstanceAdminTags.community(row.id)),
+    )
+}
+
+/**
+ * One community's page: who it is, its counts, and Force delete (typed, and only with
+ * DELETE_COMMUNITY).
+ */
+@Composable
+fun InstanceCommunityScreen(
+    community: Load<InstanceCommunityDetail>,
+    rights: InstanceRights,
+    confirm: Boolean,
+    deleting: Boolean,
+    error: String?,
+    phrase: String,
+    actions: CommunityActions,
+    onBack: () -> Unit,
+) {
+    val ready = (community as? Load.Ready)?.value
+    SettingsFrame(ready?.community?.name ?: InstanceAdminText.COMMUNITY, onBack) {
+        when (community) {
+            Load.Loading -> SectionSkeleton(InstanceAdminText.LOADING_COMMUNITIES, 3)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                community.message,
+                action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> CommunityBody(community.value, rights, deleting, actions)
+        }
+    }
+    val row = ready?.community
+    if (row != null) {
+        ConfirmDialog(
+            open = confirm,
+            title = InstanceAdminText.DELETE_COMMUNITY_TITLE,
+            description = InstanceAdminText.deleteCommunityBody(row.name),
+            confirmLabel = InstanceAdminText.DELETE_COMMUNITY,
+            onConfirm = actions.onConfirm,
+            onCancel = actions.onCancel,
+            busy = deleting,
+            error = error,
+            tone = ConfirmTone.Destructive,
+            phrase = ConfirmPhrase(row.name, phrase, actions.onPhrase, InstanceAdminText.COMMUNITY_NAME_FIELD),
+        )
+    }
+}
+
+/** What a community's page does. */
+class CommunityActions(
+    val onAskDelete: (String) -> Unit = {},
+    val onPhrase: (String) -> Unit = {},
+    val onConfirm: () -> Unit = {},
+    val onCancel: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+@Composable
+private fun CommunityBody(detail: InstanceCommunityDetail, rights: InstanceRights, deleting: Boolean, actions: CommunityActions) {
+    val row = detail.community
+    Card(Modifier.testTag(InstanceAdminTags.COMMUNITY)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+            Avatar(
+                row.name,
+                colour = personColour(row.id),
+                size = AvatarSize.Lg,
+                shape = AvatarShape.Rounded,
+                decorative = true,
+                picture = row.avatarFileId,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                Text(row.name, variant = TextVariant.Name, truncate = true)
+                row.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                }
+            }
+        }
+    }
+    SettingsGroup(InstanceAdminText.COMMUNITY_DETAILS) {
+        Card {
+            InfoRow(InfoLine(InstanceAdminText.MEMBERS, InstanceAdminText.grouped(row.memberCount)))
+            InfoRow(InfoLine(InstanceAdminText.CHANNELS, InstanceAdminText.grouped(row.channelCount)))
+            InfoRow(InfoLine(InstanceAdminText.MESSAGES, InstanceAdminText.grouped(detail.messageCount)))
+            InfoRow(InfoLine(InstanceAdminText.CREATED, row.created))
+        }
+    }
+    SettingsGroup(InstanceAdminText.COMMUNITY_ACTIONS) {
+        ListRow(
+            InstanceAdminText.DELETE_COMMUNITY,
+            secondary = if (rights.communitiesDelete) null else InstanceAdminText.joinPermission(InstanceAdminText.PERM_DELETE_COMMUNITIES),
+            leading = { Icon(Icons.Trash2, size = IconSize.Md, colour = Kit.palette.danger) },
+            enabled = rights.communitiesDelete && !deleting,
+            onClick = { actions.onAskDelete(row.id) },
+            modifier = Modifier.testTag(InstanceAdminTags.COMMUNITY_DELETE),
+        )
+    }
+    if (!rights.communitiesDelete) {
+        Text(InstanceAdminText.joinPermission(InstanceAdminText.PERM_DELETE_COMMUNITIES), variant = TextVariant.Meta, tone = TextTone.Secondary)
+    }
+}
+
+// ----- instance roles ---------------------------------------------------------------------------
+
+/** Settings > Instance admin > Roles: New role, then the instance roles and their users. */
+@Composable
+fun InstanceRolesScreen(page: InstanceRolesPage, rights: InstanceRights, actions: RolesActions, onBack: () -> Unit) {
+    SettingsFrame(InstanceAdminSection.Roles.title, onBack) {
+        Button(
+            InstanceAdminText.NEW_ROLE,
+            onClick = actions.onCreate,
+            variant = ButtonVariant.Primary,
+            startIcon = Icons.UserPlus,
+            fullWidth = true,
+            enabled = rights.rolesWrite,
+            modifier = Modifier.testTag(InstanceAdminTags.ROLE_NEW),
+        )
+        if (!rights.rolesWrite) {
+            Text(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS), variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+        when (val rows = page.rows) {
+            Load.Loading -> SectionSkeleton(InstanceAdminText.ROLE_LOADING, 4)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                rows.message,
+                title = InstanceAdminText.ROLES_FAILED,
+                action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> SettingsGroup(InstanceAdminText.roleCount(rows.value.size)) {
+                if (rows.value.isEmpty()) {
+                    Card {
+                        Text(InstanceAdminText.ROLE_NO_ROLES, variant = TextVariant.Name)
+                        Text(InstanceAdminText.ROLE_NO_ROLES_HINT, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                    }
+                } else {
+                    Column(Modifier.testTag(InstanceAdminTags.ROLES), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                        rows.value.forEach { role ->
+                            RoleListRow(role, actions)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val target = page.confirmDelete?.let { id -> (page.rows as? Load.Ready)?.value?.firstOrNull { it.id == id } }
+    ConfirmDialog(
+        open = page.confirmDelete != null,
+        title = InstanceAdminText.roleDeleteTitle(target?.name),
+        description = InstanceAdminText.roleDeleteBody(target?.name),
+        confirmLabel = InstanceAdminText.ROLE_DELETE,
+        onConfirm = actions.onConfirmDelete,
+        onCancel = actions.onCancelDelete,
+        busy = target?.busy == true,
+        error = target?.error,
+    )
+    RoleUsersDialog(page, actions.onCloseUsers, actions.onRetry)
+}
+
+/** What the roles list does. */
+class RolesActions(
+    val onCreate: () -> Unit = {},
+    val onEdit: (String) -> Unit = {},
+    val onAskDelete: (String) -> Unit = {},
+    val onConfirmDelete: () -> Unit = {},
+    val onCancelDelete: () -> Unit = {},
+    val onCloseUsers: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+@Composable
+private fun RoleListRow(role: InstanceRoleRow, actions: RolesActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        ListRow(
+            role.name,
+            secondary = if (role.isDefault) "${InstanceAdminText.ROLE_DEFAULT_TAG} · ${role.preview}" else role.preview,
+            leading = { Icon(Icons.Shield, size = IconSize.Md) },
+            size = ListRowSize.Lg,
+            chevron = true,
+            onClick = { actions.onEdit(role.id) },
+            modifier = Modifier.testTag(InstanceAdminTags.roleRow(role.id)),
+        )
+        role.error?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger) }
+    }
+}
+
+@Composable
+private fun RoleUsersDialog(page: InstanceRolesPage, onClose: () -> Unit, onRetry: () -> Unit) {
+    val roleId = page.usersRoleId
+    val name = roleId?.let { id -> (page.rows as? Load.Ready)?.value?.firstOrNull { it.id == id }?.name } ?: InstanceAdminText.ROLES
+    Dialog(
+        open = roleId != null,
+        onClose = onClose,
+        title = InstanceAdminText.roleUsersTitle(name),
+        content = {
+            when (val users = page.users) {
+                Load.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    Spinner()
+                    Text(InstanceAdminText.LOADING_ROLE_USERS, tone = TextTone.Secondary)
+                }
+                is Load.Failed -> Alert(
+                    AlertSeverity.Danger,
+                    users.message,
+                    title = InstanceAdminText.ROLE_USERS_FAILED,
+                    action = AlertAction(InstanceAdminText.TRY_AGAIN, onRetry),
+                )
+                is Load.Ready -> {
+                    if (users.value.isEmpty()) {
+                        Text(InstanceAdminText.ROLE_NO_USERS, tone = TextTone.Secondary)
+                    } else {
+                        Text(InstanceAdminText.roleUsersCount(users.value.size), variant = TextVariant.Meta, tone = TextTone.Secondary)
+                        Column(
+                            Modifier
+                                .heightIn(max = Tokens.Layout.DialogMd)
+                                .verticalScroll(rememberScrollState())
+                                .testTag(InstanceAdminTags.ROLE_USERS),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                        ) {
+                            users.value.forEach { user ->
+                                ListRow(
+                                    user.name,
+                                    leading = {
+                                        Avatar(
+                                            user.name,
+                                            colour = personColour(user.id),
+                                            size = AvatarSize.Sm,
+                                            decorative = true,
+                                            picture = user.avatarFileId,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        Button(InstanceAdminText.CLOSE, onClick = onClose, variant = ButtonVariant.Ghost, fullWidth = true)
+    }
+}
+
+/** The role's editor: its name, the permission groups, Save, and Delete for a role that exists. */
+@Composable
+fun InstanceRoleEditorScreen(page: InstanceRolesPage, rights: InstanceRights, actions: RoleActions, onBack: () -> Unit) {
+    val editor = page.editor
+    SettingsFrame(editor?.let { if (it.isNew) InstanceAdminText.NEW_ROLE else it.name } ?: InstanceAdminText.NEW_ROLE, onBack) {
+        when {
+            page.editorLoading -> SectionSkeleton(InstanceAdminText.ROLE_LOADING, 4)
+            editor == null -> SectionSkeleton(InstanceAdminText.ROLE_LOADING, 4)
+            else -> RoleEditorBody(editor, page, rights, actions)
+        }
+    }
+    val target = editor?.roleId?.let { id -> (page.rows as? Load.Ready)?.value?.firstOrNull { it.id == id } }
+    ConfirmDialog(
+        open = page.confirmDelete != null,
+        title = InstanceAdminText.roleDeleteTitle(target?.name),
+        description = InstanceAdminText.roleDeleteBody(target?.name),
+        confirmLabel = InstanceAdminText.ROLE_DELETE,
+        onConfirm = actions.onConfirmDelete,
+        onCancel = actions.onCancelDelete,
+        busy = target?.busy == true,
+        error = target?.error,
+    )
+    RoleUsersDialog(page, actions.onCloseUsers, actions.onRetry)
+}
+
+/** What the role editor does. */
+class RoleActions(
+    val onName: (String) -> Unit = {},
+    val onAction: (String, Boolean) -> Unit = { _, _ -> },
+    val onGroup: (String) -> Unit = {},
+    val onSave: () -> Unit = {},
+    val onUsers: (String) -> Unit = {},
+    val onCloseUsers: () -> Unit = {},
+    val onAskDelete: (String) -> Unit = {},
+    val onConfirmDelete: () -> Unit = {},
+    val onCancelDelete: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+@Composable
+private fun RoleEditorBody(editor: InstanceRoleEditor, page: InstanceRolesPage, rights: InstanceRights, actions: RoleActions) {
+    val edit = rights.rolesWrite && !editor.busy
+    Column(Modifier.testTag(InstanceAdminTags.ROLE_EDITOR), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg)) {
+        if (editor.isDefault) Alert(AlertSeverity.Info, InstanceAdminText.ROLE_DEFAULT_NOTE)
+        editor.error?.let { Alert(AlertSeverity.Danger, it) }
+        TextField(
+            editor.name,
+            actions.onName,
+            label = InstanceAdminText.ROLE_NAME,
+            required = true,
+            helper = if (editor.isDefault) InstanceAdminText.ROLE_NAME_LOCKED else editor.nameError ?: InstanceAdminText.roleNameLength(editor.name),
+            error = editor.nameError,
+            enabled = edit && !editor.isDefault,
+            modifier = Modifier.testTag(InstanceAdminTags.ROLE_NAME),
+        )
+        Text(InstanceAdminText.ROLE_PERMISSIONS, variant = TextVariant.Name, heading = true)
+        if (editor.groups.any { group -> group.actions.any { it !in editor.grantable } }) {
+            Text(InstanceAdminText.ROLE_UNGRANTABLE_NOTE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+        editor.groups.forEach { group ->
+            SettingsGroup(group.label) {
+                val mine = group.actions.filter { it in editor.grantable }
+                val allOn = mine.isNotEmpty() && mine.all { it in editor.actions }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                    Text(InstanceAdminText.roleGroupCount(editor.groupOn(group), group.actions.size), variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.weight(1f))
+                    Button(
+                        if (allOn) InstanceAdminText.ROLE_NONE else InstanceAdminText.ROLE_ALL,
+                        onClick = { actions.onGroup(group.label) },
+                        variant = ButtonVariant.Text,
+                        size = ButtonSize.Sm,
+                        enabled = edit && mine.isNotEmpty(),
+                        modifier = Modifier.testTag(InstanceAdminTags.roleGroup(group.label)),
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                    group.actions.forEach { action ->
+                        val grantable = action in editor.grantable
+                        Switch(
+                            action in editor.actions,
+                            { actions.onAction(action, it) },
+                            label = RoleText.actionLabel(action),
+                            description = if (!grantable) InstanceAdminText.ROLE_CANT_GRANT else null,
+                            enabled = edit && grantable,
+                            modifier = Modifier.testTag(InstanceAdminTags.roleAction(action)),
+                        )
+                    }
+                }
+            }
+        }
+        editor.problem()?.takeIf { editor.touched }?.let { Alert(AlertSeverity.Warning, it) }
+        Text(InstanceAdminText.roleSelected(editor.actions.size), variant = TextVariant.Meta, tone = TextTone.Secondary)
+        Button(
+            if (editor.isNew) InstanceAdminText.CREATE_ROLE else InstanceAdminText.SAVE_CHANGES,
+            onClick = actions.onSave,
+            variant = ButtonVariant.Primary,
+            fullWidth = true,
+            loading = editor.busy,
+            enabled = edit && editor.canSave(),
+            modifier = Modifier.testTag(InstanceAdminTags.ROLE_SAVE),
+        )
+        if (!rights.rolesWrite) {
+            Text(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS), variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+        if (editor.roleId != null) {
+            val role = (page.rows as? Load.Ready)?.value?.firstOrNull { it.id == editor.roleId }
+            val reason = when {
+                !rights.rolesWrite -> InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS)
+                role == null || !role.deletable -> if (role?.isDefault == true) InstanceAdminText.ROLE_DELETE_DEFAULT else InstanceAdminText.ROLE_DELETE_UNGATED
+                else -> null
+            }
+            SettingsGroup(InstanceAdminText.COMMUNITY_ACTIONS) {
+                ListRow(
+                    InstanceAdminText.MEMBERS,
+                    leading = { Icon(Icons.Users, size = IconSize.Md) },
+                    onClick = { actions.onUsers(editor.roleId) },
+                    modifier = Modifier.testTag(InstanceAdminTags.roleUsers(editor.roleId)),
+                )
+                ListRow(
+                    InstanceAdminText.ROLE_DELETE,
+                    secondary = reason,
+                    leading = { Icon(Icons.Trash2, size = IconSize.Md, colour = Kit.palette.danger) },
+                    enabled = reason == null && !editor.busy,
+                    onClick = { actions.onAskDelete(editor.roleId) },
+                    modifier = Modifier.testTag(InstanceAdminTags.ROLE_DELETE),
+                )
+            }
+        }
+    }
+}
+
+// ----- storage ----------------------------------------------------------------------------------
+
+/** Settings > Instance admin > Storage: the usage filter and one row per user, with quota and recalculate. */
+@Composable
+fun InstanceStorageScreen(page: InstanceStoragePage, rights: InstanceRights, actions: StorageActions, onBack: () -> Unit) {
+    SettingsFrame(InstanceAdminSection.Storage.title, onBack) {
+        if (!rights.storage) {
+            Alert(AlertSeverity.Info, InstanceAdminText.joinPermission(InstanceAdminText.PERM_STORAGE))
+            return@SettingsFrame
+        }
+        Tabs(
+            tabs = StorageFilter.entries.map { TabItem(it.name, it.label) },
+            value = page.filter.name,
+            onChange = { actions.onFilter(StorageFilter.valueOf(it)) },
+            label = InstanceAdminText.STORAGE_USAGE,
+            variant = TabsVariant.Segmented,
+            fullWidth = true,
+        )
+        if (page.filter.minPercent > 0) {
+            Text(InstanceAdminText.storageShowing(page.filter.minPercent), variant = TextVariant.Meta, tone = TextTone.Secondary)
+        }
+        when (val rows = page.rows) {
+            Load.Loading -> SectionSkeleton(InstanceAdminText.LOADING_STORAGE_ROWS, 6)
+            is Load.Failed -> Alert(
+                AlertSeverity.Danger,
+                rows.message,
+                title = InstanceAdminText.STORAGE_FAILED,
+                action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onRetry),
+            )
+            is Load.Ready -> Column(
+                Modifier.testTag(InstanceAdminTags.STORAGE_LIST),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            ) {
+                SettingsGroup(InstanceAdminText.storageUsers(page.total)) {
+                    if (rows.value.isEmpty()) {
+                        Card {
+                            Text(
+                                if (page.filter.minPercent > 0) InstanceAdminText.STORAGE_NO_MATCH else InstanceAdminText.STORAGE_NO_USERS,
+                                variant = TextVariant.Name,
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                            rows.value.forEach { row -> StorageUserRow(row, actions) }
+                        }
+                    }
+                }
+                page.moreError?.let { Alert(AlertSeverity.Danger, it, action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onMore)) }
+                if (page.more) {
+                    Button(
+                        InstanceAdminText.LOAD_MORE,
+                        onClick = actions.onMore,
+                        loading = page.loadingMore,
+                        fullWidth = true,
+                        modifier = Modifier.testTag(InstanceAdminTags.STORAGE_MORE),
+                    )
+                }
+            }
+        }
+    }
+    if (rights.storage) {
+        StorageActionsSheet(page, actions)
+        StorageQuotaDialog(page, actions)
+    }
+}
+
+/** What the storage page does. */
+class StorageActions(
+    val onFilter: (StorageFilter) -> Unit = {},
+    val onMore: () -> Unit = {},
+    val onActions: (String) -> Unit = {},
+    val onCloseActions: () -> Unit = {},
+    val onQuota: (String) -> Unit = {},
+    val onQuotaText: (String) -> Unit = {},
+    val onQuotaSave: () -> Unit = {},
+    val onQuotaCancel: () -> Unit = {},
+    val onRecalculate: (String) -> Unit = {},
+    val onRetry: () -> Unit = {},
+)
+
+@Composable
+private fun StorageUserRow(row: StorageRowModel, actions: StorageActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+        ListRow(
+            row.username,
+            secondary = "${row.usage} · ${row.percentText}",
+            leading = {
+                Avatar(row.username, colour = personColour(row.userId), size = AvatarSize.Md, decorative = true)
+            },
+            size = ListRowSize.Lg,
+            busy = row.busy,
+            chevron = true,
+            onClick = { actions.onActions(row.userId) },
+            modifier = Modifier.testTag(InstanceAdminTags.storageRow(row.userId)),
+        )
+        row.error?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger) }
+    }
+}
+
+/** The user's two choices, as a sheet over the list: set the quota, or recount their files. */
+@Composable
+private fun StorageActionsSheet(page: InstanceStoragePage, actions: StorageActions) {
+    val userId = page.actionsFor ?: return
+    val row = (page.rows as? Load.Ready)?.value?.firstOrNull { it.userId == userId } ?: return
+    Sheet(
+        open = true,
+        onClose = actions.onCloseActions,
+        title = row.username,
+        modifier = Modifier.testTag(InstanceAdminTags.storageMenu(userId)),
+    ) {
+        ListRow(
+            InstanceAdminText.STORAGE_SET_QUOTA,
+            leading = { Icon(Icons.HardDrive, size = IconSize.Md) },
+            enabled = !row.busy,
+            onClick = {
+                actions.onCloseActions()
+                actions.onQuota(userId)
+            },
+            modifier = Modifier.testTag(InstanceAdminTags.action("quota")),
+        )
+        ListRow(
+            InstanceAdminText.STORAGE_RECALCULATE,
+            leading = { Icon(Icons.RefreshCw, size = IconSize.Md) },
+            busy = row.busy,
+            enabled = !row.busy,
+            onClick = {
+                actions.onCloseActions()
+                actions.onRecalculate(userId)
+            },
+            modifier = Modifier.testTag(InstanceAdminTags.action("recalculate")),
+        )
+    }
+}
+
+@Composable
+private fun StorageQuotaDialog(page: InstanceStoragePage, actions: StorageActions) {
+    val userId = page.quotaFor
+    val row = userId?.let { id -> (page.rows as? Load.Ready)?.value?.firstOrNull { it.userId == id } }
+    val name = row?.username ?: InstanceAdminText.USER
+    val problem = storageQuotaError(page.quotaText)
+    val ready = page.quotaText.trim().isNotEmpty() && problem == null
+    Dialog(
+        open = userId != null,
+        onClose = { if (!page.quotaBusy) actions.onQuotaCancel() },
+        title = InstanceAdminText.storageQuotaFor(name),
+        content = {
+            page.quotaError?.let { Alert(AlertSeverity.Danger, it) }
+            Text(InstanceAdminText.STORAGE_QUOTA_HELP, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            TextField(
+                page.quotaText,
+                actions.onQuotaText,
+                label = InstanceAdminText.STORAGE_QUOTA_FIELD,
+                error = problem,
+                enabled = !page.quotaBusy,
+                type = TextFieldType.Number,
+                modifier = Modifier.testTag(InstanceAdminTags.STORAGE_QUOTA_FIELD),
+            )
+        },
+    ) {
+        Button(InstanceAdminText.CANCEL, onClick = { if (!page.quotaBusy) actions.onQuotaCancel() }, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !page.quotaBusy)
+        Button(
+            InstanceAdminText.STORAGE_QUOTA_SAVE,
+            onClick = actions.onQuotaSave,
+            variant = ButtonVariant.Primary,
+            fullWidth = true,
+            loading = page.quotaBusy,
+            enabled = ready,
+            modifier = Modifier.testTag(InstanceAdminTags.STORAGE_QUOTA_SAVE),
         )
     }
 }

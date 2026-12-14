@@ -15,16 +15,29 @@ import app.semaphorechat.android.screens.DashboardStorage
 import app.semaphorechat.android.screens.InfoLine
 import app.semaphorechat.android.screens.InstanceAdminSection
 import app.semaphorechat.android.screens.InstanceAdminText
+import app.semaphorechat.android.screens.InstanceCommunitiesPage
+import app.semaphorechat.android.screens.InstanceCommunityDetail
+import app.semaphorechat.android.screens.InstanceCommunityRow
 import app.semaphorechat.android.screens.InstanceInviteRow
 import app.semaphorechat.android.screens.InstanceInviteStatus
 import app.semaphorechat.android.screens.InstanceInvitesPage
+import app.semaphorechat.android.screens.InstanceRoleEditor
 import app.semaphorechat.android.screens.InstanceRoleItem
+import app.semaphorechat.android.screens.InstanceRoleRow
 import app.semaphorechat.android.screens.InstanceRolesModel
+import app.semaphorechat.android.screens.InstanceRolesPage
 import app.semaphorechat.android.screens.InstanceRights
 import app.semaphorechat.android.screens.InstanceSettingsForm
 import app.semaphorechat.android.screens.InstanceSettingsLimits
 import app.semaphorechat.android.screens.InstanceSettingsText
+import app.semaphorechat.android.screens.InstanceStoragePage
 import app.semaphorechat.android.screens.InstanceUserRow
+import app.semaphorechat.android.screens.PermissionGroup
+import app.semaphorechat.android.screens.RoleDraftValues
+import app.semaphorechat.android.screens.ROLE_NAME_MAX
+import app.semaphorechat.android.screens.RoleUserRow
+import app.semaphorechat.android.screens.StorageFilter
+import app.semaphorechat.android.screens.StorageRowModel
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
@@ -37,7 +50,12 @@ import app.semaphorechat.android.screens.UsageLine
 import app.semaphorechat.android.screens.UserActionsModel
 import app.semaphorechat.android.screens.UserPageModel
 import app.semaphorechat.android.screens.UserPanel
+import app.semaphorechat.android.screens.confirmsCommunityName
 import app.semaphorechat.android.screens.contains
+import app.semaphorechat.android.screens.permissionPreview
+import app.semaphorechat.android.screens.roleNameError
+import app.semaphorechat.android.screens.storageQuotaBytes
+import app.semaphorechat.android.screens.storageQuotaError
 import app.semaphorechat.android.screens.UsersQuery
 import app.semaphorechat.android.screens.UsersRoleFilter
 import app.semaphorechat.android.screens.UsersStatusFilter
@@ -57,6 +75,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AdminCommunitiesView
+import uniffi.semaphore.AdminCommunityRow as CoreCommunityRow
+import uniffi.semaphore.AdminCommunityView
 import uniffi.semaphore.AdminDashboardView
 import uniffi.semaphore.AdminInvitesView
 import uniffi.semaphore.AdminNotAllowed
@@ -64,6 +85,7 @@ import uniffi.semaphore.AdminPage
 import uniffi.semaphore.AdminUserQuery
 import uniffi.semaphore.AdminUserRolesView
 import uniffi.semaphore.AdminUserRow
+import uniffi.semaphore.AdminStorageView
 import uniffi.semaphore.AdminUsersView
 import uniffi.semaphore.AttentionId
 import uniffi.semaphore.AttentionSeverity
@@ -71,14 +93,20 @@ import uniffi.semaphore.AttentionTarget as CoreAttentionTarget
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.InstanceAdminCaps
 import uniffi.semaphore.InstanceInviteDraft
+import uniffi.semaphore.InstanceRoleDraft
+import uniffi.semaphore.InstanceRoleRow as CoreInstanceRoleRow
+import uniffi.semaphore.InstanceRoleUsersView
+import uniffi.semaphore.InstanceRolesView
 import uniffi.semaphore.InstanceInviteRow as CoreInstanceInviteRow
 import uniffi.semaphore.InstancePermissionsView
 import uniffi.semaphore.InstanceSettingsPatch
 import uniffi.semaphore.InstanceSettingsView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.RegistrationMode
+import uniffi.semaphore.StorageRow as CoreStorageRow
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.instanceActionGroups
 
 /** The settings' saved values, as core reports them. */
 data class SettingsValues(
@@ -91,6 +119,19 @@ data class SettingsValues(
 
 /** The users' first page: what core answered and whether more waits. */
 data class UsersRead(val rows: Load<List<InstanceUserRow>>, val more: Boolean)
+
+/** The communities' first page: what core answered and whether more waits. */
+data class CommunitiesRead(val rows: Load<List<InstanceCommunityRow>>, val more: Boolean)
+
+/** The instance roles: the list, the actions I may grant, and the editor's groups. */
+data class InstanceRolesRead(
+    val rows: Load<List<InstanceRoleRow>>,
+    val grantable: Set<String>,
+    val groups: List<PermissionGroup>,
+)
+
+/** The storage page's first answer: the rows, the count and whether more waits. */
+data class StorageRead(val rows: Load<List<StorageRowModel>>, val total: Long, val more: Boolean)
 
 /** A new instance invite, in the screens' terms. */
 data class InviteDraftValues(val communityIds: List<String>, val maxUses: Int?, val validUntilMs: Long?)
@@ -125,6 +166,19 @@ interface InstanceAdminBackend {
     suspend fun deleteInvite(code: String)
     fun inviteLink(code: String): String?
     fun communities(): List<InviteCommunityChoice>
+    fun adminCommunities(search: String): CommunitiesRead
+    suspend fun loadMoreCommunities(search: String)
+    fun community(communityId: String): Load<InstanceCommunityDetail>
+    suspend fun forceDeleteCommunity(communityId: String)
+    fun instanceRoles(): InstanceRolesRead
+    suspend fun createInstanceRole(draft: RoleDraftValues)
+    suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues)
+    suspend fun deleteInstanceRole(roleId: String)
+    fun roleUsers(roleId: String): Load<List<RoleUserRow>>
+    fun storage(minPercent: Int): StorageRead
+    suspend fun loadMoreStorage(minPercent: Int)
+    suspend fun setUserQuota(userId: String, quotaBytes: Long)
+    suspend fun recalculateStorage(userId: String)
     fun settings(): Load<SettingsValues>
     suspend fun updateSettings(patch: SettingsPatchValues)
     fun now(): Long = System.currentTimeMillis()
@@ -147,18 +201,25 @@ fun instanceRights(view: InstancePermissionsView): InstanceRights? =
                 invitesRead = caps.invitesRead,
                 invitesCreate = caps.invitesCreate,
                 invitesDelete = caps.invitesDelete,
+                storage = caps.storage,
+                communitiesRead = caps.communitiesRead,
+                communitiesDelete = caps.communitiesDelete,
+                rolesRead = caps.rolesRead,
+                rolesWrite = caps.rolesWrite,
             )
         }
     } else {
         null
     }
 
-private fun AdminPage.section(): InstanceAdminSection? = when (this) {
+private fun AdminPage.section(): InstanceAdminSection = when (this) {
     AdminPage.DASHBOARD -> InstanceAdminSection.Dashboard
     AdminPage.USERS -> InstanceAdminSection.Users
+    AdminPage.COMMUNITIES -> InstanceAdminSection.Communities
     AdminPage.INVITES -> InstanceAdminSection.Invites
+    AdminPage.ROLES -> InstanceAdminSection.Roles
+    AdminPage.STORAGE -> InstanceAdminSection.Storage
     AdminPage.SETTINGS -> InstanceAdminSection.Settings
-    AdminPage.COMMUNITIES, AdminPage.ROLES, AdminPage.STORAGE -> null
 }
 
 private fun AttentionSeverity.level(): AttentionLevel =
@@ -200,8 +261,8 @@ internal fun dashboardModel(
     val tiles = stats?.let {
         listOf(
             StatTile(StatKind.Users, InstanceAdminText.TILE_USERS, countLabel(it.totalUsers.toLong()), InstanceAdminSection.Users.takeIf { rights.usersRead }),
-            StatTile(StatKind.Communities, InstanceAdminText.TILE_COMMUNITIES, countLabel(it.totalCommunities.toLong()), null),
-            StatTile(StatKind.Channels, InstanceAdminText.TILE_CHANNELS, countLabel(it.totalChannels.toLong()), null),
+            StatTile(StatKind.Communities, InstanceAdminText.TILE_COMMUNITIES, countLabel(it.totalCommunities.toLong()), InstanceAdminSection.Communities.takeIf { rights.communitiesRead }),
+            StatTile(StatKind.Channels, InstanceAdminText.TILE_CHANNELS, countLabel(it.totalChannels.toLong()), InstanceAdminSection.Communities.takeIf { rights.communitiesRead }),
             StatTile(StatKind.Messages, InstanceAdminText.TILE_MESSAGES, countLabel(it.totalMessages.toLong()), null),
             StatTile(StatKind.Invites, InstanceAdminText.TILE_INVITES, countLabel(it.activeInvites.toLong()), InstanceAdminSection.Invites.takeIf { rights.invitesRead }),
             StatTile(StatKind.Banned, InstanceAdminText.TILE_BANNED, countLabel(it.bannedUsers.toLong()), InstanceAdminSection.Users.takeIf { rights.usersRead }),
@@ -211,7 +272,7 @@ internal fun dashboardModel(
     val diskLevel = view.attention.firstOrNull { it.id == AttentionId.DISK }?.severity?.level()
     val attention = view.attention.map { item ->
         val target = when (val coreTarget = item.target) {
-            is CoreAttentionTarget.Page -> AttentionTarget.Page(coreTarget.page.section())
+            is CoreAttentionTarget.Page -> AttentionTarget.Page(coreTarget.page.section(), coreTarget.storageMinPercent?.toInt())
             is CoreAttentionTarget.Url -> AttentionTarget.Url(coreTarget.url)
             CoreAttentionTarget.Retry -> AttentionTarget.Retry
         }
@@ -319,6 +380,7 @@ internal fun userRow(row: AdminUserRow, form: ChatFormat): InstanceUserRow = Ins
     isOwner = row.isOwner,
     banned = row.banned,
     storage = "${fileSizeText(row.storageUsedBytes.toLong())} of ${fileSizeText(row.storageQuotaBytes.toLong())}",
+    storageQuotaBytes = row.storageQuotaBytes.toLong(),
     joined = InstanceAdminText.joined(form.date(row.createdAtMs)),
     actions = UserActionsModel(
         ban = notAllowed(row.actions.ban),
@@ -327,7 +389,39 @@ internal fun userRow(row: AdminUserRow, form: ChatFormat): InstanceUserRow = Ins
         resetPassword = notAllowed(row.actions.resetPassword),
         setOwner = notAllowed(row.actions.setOwner),
         roles = notAllowed(row.actions.editRoles),
+        setQuota = notAllowed(row.actions.setQuota),
     ),
+)
+
+/** Core's community row as the screens name it. */
+internal fun communityRow(row: CoreCommunityRow, form: ChatFormat): InstanceCommunityRow = InstanceCommunityRow(
+    id = row.id,
+    name = row.name,
+    description = row.description,
+    avatarFileId = row.avatarFileId,
+    memberCount = row.memberCount.toLong(),
+    channelCount = row.channelCount.toLong(),
+    created = form.date(row.createdAtMs),
+)
+
+/** Core's instance role as the screens name it. */
+internal fun roleRow(row: CoreInstanceRoleRow): InstanceRoleRow = InstanceRoleRow(
+    id = row.id,
+    name = row.name,
+    actions = row.actions,
+    isDefault = row.isDefault,
+    editable = row.editable,
+    deletable = row.deletable,
+)
+
+/** Core's storage row as the screens name it. */
+internal fun storageRow(row: CoreStorageRow): StorageRowModel = StorageRowModel(
+    userId = row.userId,
+    username = row.username,
+    usedBytes = row.usedBytes.toLong(),
+    quotaBytes = row.quotaBytes.toLong(),
+    percent = row.percentUsed,
+    fileCount = row.fileCount.toLong(),
 )
 
 private fun statusOf(row: CoreInstanceInviteRow, now: Long): InstanceInviteStatus {
@@ -470,6 +564,89 @@ class CoreInstanceAdmin(
     override fun communities(): List<InviteCommunityChoice> =
         core.communities().map { InviteCommunityChoice(it.id, it.name) }
 
+    override fun adminCommunities(search: String): CommunitiesRead {
+        val view: AdminCommunitiesView = core.adminCommunities(search)
+        val mapped = view.rows.map { communityRow(it, format()) }
+        val state = view.state
+        val rows = when (state) {
+            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            LoadState.Ready -> Load.Ready(mapped)
+            LoadState.Loading -> if (view.rows.isEmpty()) Load.Loading else Load.Ready(mapped)
+        }
+        return CommunitiesRead(rows, view.more)
+    }
+
+    override suspend fun loadMoreCommunities(search: String) = core.loadMoreAdminCommunities(search)
+
+    override fun community(communityId: String): Load<InstanceCommunityDetail> {
+        val view: AdminCommunityView = core.adminCommunity(communityId)
+        val state = view.state
+        val community = view.community
+        return when {
+            state is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            community != null -> Load.Ready(InstanceCommunityDetail(communityRow(community, format()), view.messageCount.toLong()))
+            state == LoadState.Loading -> Load.Loading
+            else -> Load.Failed(InstanceAdminText.COMMUNITY_GONE)
+        }
+    }
+
+    override suspend fun forceDeleteCommunity(communityId: String) = core.forceDeleteCommunity(communityId)
+
+    override fun instanceRoles(): InstanceRolesRead {
+        val view: InstanceRolesView = core.instanceRoles()
+        val mapped = view.roles.map(::roleRow)
+        val state = view.state
+        val rows = when (state) {
+            is LoadState.Failed -> if (view.roles.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            LoadState.Ready -> Load.Ready(mapped)
+            LoadState.Loading -> if (view.roles.isEmpty()) Load.Loading else Load.Ready(mapped)
+        }
+        return InstanceRolesRead(rows, view.grantable.toSet(), permissionGroups)
+    }
+
+    override suspend fun createInstanceRole(draft: RoleDraftValues) {
+        core.createInstanceRole(InstanceRoleDraft(draft.name, draft.actions))
+    }
+
+    override suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues) =
+        core.updateInstanceRole(roleId, InstanceRoleDraft(draft.name, draft.actions))
+
+    override suspend fun deleteInstanceRole(roleId: String) = core.deleteInstanceRole(roleId)
+
+    override fun roleUsers(roleId: String): Load<List<RoleUserRow>> {
+        val view: InstanceRoleUsersView = core.instanceRoleUsers(roleId)
+        val state = view.state
+        return when (state) {
+            is LoadState.Failed -> Load.Failed(errorText(state.error.code, state.error.message))
+            else -> Load.Ready(
+                view.users.map { user ->
+                    val name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username
+                    RoleUserRow(user.id, name, user.avatarFileId)
+                },
+            )
+        }
+    }
+
+    override fun storage(minPercent: Int): StorageRead {
+        val view: AdminStorageView = core.adminStorage(minPercent.toUInt())
+        val mapped = view.rows.map(::storageRow)
+        val state = view.state
+        val rows = when (state) {
+            is LoadState.Failed -> if (view.rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(mapped)
+            LoadState.Ready -> Load.Ready(mapped)
+            LoadState.Loading -> if (view.rows.isEmpty()) Load.Loading else Load.Ready(mapped)
+        }
+        return StorageRead(rows, view.total.toLong(), view.more)
+    }
+
+    override suspend fun loadMoreStorage(minPercent: Int) = core.loadMoreStorage(minPercent.toUInt())
+    override suspend fun setUserQuota(userId: String, quotaBytes: Long) =
+        core.setUserQuota(userId, quotaBytes.toULong())
+    override suspend fun recalculateStorage(userId: String) = core.recalculateStorage(userId)
+
+    private val permissionGroups: List<PermissionGroup>
+        get() = instanceActionGroups().map { PermissionGroup(it.label, it.actions) }
+
     override fun settings(): Load<SettingsValues> {
         val view: InstanceSettingsView = core.instanceSettings()
         val state = view.state
@@ -517,6 +694,20 @@ data class InstanceAdminState(
     val user: UserPageModel = UserPageModel(),
     val invites: InstanceInvitesPage = InstanceInvitesPage(),
     val settings: Load<InstanceSettingsForm> = Load.Loading,
+    val communities: InstanceCommunitiesPage = InstanceCommunitiesPage(),
+    /** The community's page open, if any. */
+    val openCommunityId: String? = null,
+    val community: Load<InstanceCommunityDetail> = Load.Loading,
+    /** A community this page deleted: the host closes its page. */
+    val deletedCommunityId: String? = null,
+    /** The community whose typed delete confirm is open. */
+    val confirmDeleteCommunity: String? = null,
+    val deletePhrase: String = "",
+    /** A force delete on its way, and the last one's refusal. */
+    val deletingCommunity: Boolean = false,
+    val communityError: String? = null,
+    val roles: InstanceRolesPage = InstanceRolesPage(),
+    val storage: InstanceStoragePage = InstanceStoragePage(),
 )
 
 /**
@@ -533,8 +724,20 @@ class InstanceAdminStore(
     val model: StateFlow<InstanceAdminState> = state
     private var base: SettingsValues? = null
     private var searchJob: Job? = null
+    private var communitySearchJob: Job? = null
     /** One user's action running, kept across their page closing and reopening (a rotation). */
     private val busyUsers = mutableSetOf<String>()
+    /** Community deletes on their way, keyed by community id, across a rotation. */
+    private val busyCommunities = mutableSetOf<String>()
+    private val communityErrors = mutableMapOf<String, String>()
+    /** Role changes on their way, keyed by role id (or [NEW_ROLE_KEY]). */
+    private val busyRoles = mutableSetOf<String>()
+    private val roleDeleteErrors = mutableMapOf<String, String>()
+    /** Recalculations on their way, keyed by user id. */
+    private val recalculating = mutableSetOf<String>()
+    private val storageErrors = mutableMapOf<String, String>()
+    /** A role's page opened before the list answered. */
+    private var pendingRole: Pair<String, Boolean>? = null
 
     fun read() {
         val rights = backend.rights()
@@ -595,7 +798,14 @@ class InstanceAdminStore(
             InstanceAdminSection.Users -> {
                 if (all || views.any { it is ViewKey.AdminUsers && it.query == coreQuery(current.users.query) }) readUsers()
             }
+            InstanceAdminSection.Communities -> {
+                if (all || views.any { it is ViewKey.AdminCommunities && it.search == current.communities.search }) readCommunities()
+            }
             InstanceAdminSection.Invites -> if (all || ViewKey.AdminInvites in views) readInvites()
+            InstanceAdminSection.Roles -> if (all || ViewKey.InstanceRoles in views) readRoles()
+            InstanceAdminSection.Storage -> {
+                if (all || views.any { it is ViewKey.AdminStorage && it.minPercent.toInt() == current.storage.filter.minPercent }) readStorage()
+            }
             InstanceAdminSection.Settings -> if (all || ViewKey.InstanceSettings in views) readSettings()
             null -> Unit
         }
@@ -603,6 +813,10 @@ class InstanceAdminStore(
         if (open != null && (all || views.any { (it is ViewKey.AdminUser && it.userId == open) || (it is ViewKey.AdminUserRoles && it.userId == open) })) {
             readUser()
         }
+        val community = current.openCommunityId
+        if (community != null && (all || views.any { it is ViewKey.AdminCommunity && it.communityId == community })) readCommunity()
+        val roleUsers = current.roles.usersRoleId
+        if (roleUsers != null && (all || views.any { it is ViewKey.InstanceRoleUsers && it.roleId == roleUsers })) readRoleUsers()
     }
 
     /** Core retries what failed; the read after it asks again. */
@@ -612,11 +826,16 @@ class InstanceAdminStore(
         when (state.value.section) {
             InstanceAdminSection.Dashboard -> readDashboard()
             InstanceAdminSection.Users -> readUsers()
+            InstanceAdminSection.Communities -> readCommunities()
             InstanceAdminSection.Invites -> readInvites()
+            InstanceAdminSection.Roles -> readRoles()
+            InstanceAdminSection.Storage -> readStorage()
             InstanceAdminSection.Settings -> readSettings()
             null -> Unit
         }
         if (state.value.openUserId != null) readUser()
+        if (state.value.openCommunityId != null) readCommunity()
+        if (state.value.roles.usersRoleId != null) readRoleUsers()
     }
 
     // ----- dashboard -----------------------------------------------------------------------------
@@ -714,19 +933,37 @@ class InstanceAdminStore(
     }
 
     fun askPanel(panel: UserPanel): Unit = synchronized(lock) {
-        state.value = state.value.copy(user = state.value.user.copy(panel = panel, error = null, password = if (panel == UserPanel.ResetPassword) "" else state.value.user.password))
+        val page = state.value.user
+        val quota = if (panel == UserPanel.Quota) {
+            ((page.user as? Load.Ready)?.value?.storageQuotaBytes ?: 0L) / InstanceSettingsLimits.GIB
+        } else {
+            0L
+        }
+        state.value = state.value.copy(
+            user = page.copy(
+                panel = panel,
+                error = null,
+                password = if (panel == UserPanel.ResetPassword) "" else page.password,
+                quota = if (panel == UserPanel.Quota) quota.toString() else page.quota,
+            ),
+        )
     }
 
     fun cancelPanel(): Unit = synchronized(lock) {
         if (state.value.user.busy) return
-        state.value = state.value.copy(user = state.value.user.copy(panel = null, error = null, password = "", notice = null))
+        state.value = state.value.copy(user = state.value.user.copy(panel = null, error = null, password = "", quota = "", notice = null))
     }
 
     fun setPassword(text: String): Unit = synchronized(lock) {
         state.value = state.value.copy(user = state.value.user.copy(password = text, error = null))
     }
 
-    /** The open dialog's confirm: ban, delete, owner or a new password. */
+    fun setUserQuotaText(text: String): Unit = synchronized(lock) {
+        if (state.value.user.busy) return
+        state.value = state.value.copy(user = state.value.user.copy(quota = text, error = null))
+    }
+
+    /** The open dialog's confirm: ban, delete, owner, a new password or a storage quota. */
     fun confirm() {
         val panel = state.value.user.panel ?: return
         val id = state.value.openUserId ?: return
@@ -753,6 +990,11 @@ class InstanceAdminStore(
                 if (app.semaphorechat.android.screens.passwordError(password) != null || password.isEmpty()) return
                 suspend { backend.resetUserPassword(id, password) }
             }
+            UserPanel.Quota -> {
+                if (app.semaphorechat.android.screens.storageQuotaError(page.quota) != null) return
+                val bytes = app.semaphorechat.android.screens.storageQuotaBytes(page.quota) ?: return
+                suspend { backend.setUserQuota(id, bytes) }
+            }
         }
         send(action, panel, id)
     }
@@ -763,6 +1005,7 @@ class InstanceAdminStore(
         UserPanel.Delete -> delete
         UserPanel.Owner -> setOwner
         UserPanel.ResetPassword -> resetPassword
+        UserPanel.Quota -> setQuota
     }
 
     private fun Load<InstanceUserRow>.readyRow(): InstanceUserRow? = (this as? Load.Ready)?.value
@@ -868,6 +1111,532 @@ class InstanceAdminStore(
         held = if (isHeld) held.map { if (it.id == roleId) it.copy(busy = busy, error = error) else it } else held,
         available = if (isHeld) available else available.map { if (it.id == roleId) it.copy(busy = busy, error = error) else it },
     )
+
+    // ----- communities ---------------------------------------------------------------------------
+
+    fun setCommunitySearch(text: String): Unit = synchronized(lock) {
+        state.value = state.value.copy(communities = state.value.communities.copy(search = text))
+        communitySearchJob?.cancel()
+        communitySearchJob = scope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            readCommunities()
+        }
+    }
+
+    private fun readCommunities() {
+        val rights = state.value.rights ?: return
+        if (!rights.communitiesRead) return
+        if (state.value.section != InstanceAdminSection.Communities) return
+        val search = state.value.communities.search
+        val read = backend.adminCommunities(search)
+        synchronized(lock) {
+            if (state.value.communities.search != search) return
+            state.value = state.value.copy(
+                communities = state.value.communities.copy(rows = read.rows, more = read.more, loadingMore = false),
+            )
+        }
+    }
+
+    fun loadMoreCommunities() {
+        val current = state.value.communities
+        if (!current.more || current.loadingMore) return
+        synchronized(lock) { state.value = state.value.copy(communities = current.copy(loadingMore = true, moreError = null)) }
+        scope.launch {
+            val failure = try {
+                backend.loadMoreCommunities(current.search)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                state.value = state.value.copy(
+                    communities = state.value.communities.copy(
+                        moreError = failure?.let { failureText(it, InstanceAdminText.LOAD_MORE_COMMUNITIES_FAILED) },
+                    ),
+                )
+            }
+            readCommunities()
+        }
+    }
+
+    /** A community's page opened: read it. Its own state survives a rotation. */
+    fun openCommunity(communityId: String) {
+        synchronized(lock) {
+            if (state.value.openCommunityId == communityId) return
+            state.value = state.value.copy(
+                section = InstanceAdminSection.Communities,
+                openCommunityId = communityId,
+                deletedCommunityId = null,
+                community = Load.Loading,
+                confirmDeleteCommunity = null,
+                deletePhrase = "",
+                deletingCommunity = communityId in busyCommunities,
+                communityError = communityErrors[communityId],
+            )
+        }
+        readCommunity()
+    }
+
+    fun closeCommunity() {
+        synchronized(lock) {
+            state.value = state.value.copy(
+                openCommunityId = null,
+                community = Load.Loading,
+                confirmDeleteCommunity = null,
+                deletePhrase = "",
+            )
+        }
+    }
+
+    private fun readCommunity() {
+        val id = state.value.openCommunityId ?: return
+        val read = backend.community(id)
+        synchronized(lock) {
+            if (state.value.openCommunityId != id) return
+            state.value = state.value.copy(community = read)
+        }
+    }
+
+    /** The detail page's Delete community row: ask, with the typed confirmation. */
+    fun askDeleteCommunity(communityId: String) {
+        val community = (state.value.community as? Load.Ready)?.value?.community ?: return
+        if (community.id != communityId) return
+        if (state.value.rights?.communitiesDelete != true) return
+        if (communityId in busyCommunities) return
+        synchronized(lock) {
+            communityErrors.remove(communityId)
+            state.value = state.value.copy(confirmDeleteCommunity = communityId, deletePhrase = "", communityError = null)
+        }
+    }
+
+    fun setDeletePhrase(text: String): Unit = synchronized(lock) {
+        state.value = state.value.copy(deletePhrase = text.take(200))
+    }
+
+    fun cancelDeleteCommunity(): Unit = synchronized(lock) {
+        val id = state.value.confirmDeleteCommunity ?: return
+        if (id in busyCommunities) return
+        state.value = state.value.copy(confirmDeleteCommunity = null, deletePhrase = "")
+    }
+
+    /** The typed confirm: acts on the community the dialog showed, and only if it is still there. */
+    fun confirmDeleteCommunity() {
+        val id = state.value.confirmDeleteCommunity ?: return
+        if (id in busyCommunities) return
+        if (state.value.rights?.communitiesDelete != true) return
+        val community = (state.value.community as? Load.Ready)?.value?.community
+        if (community == null || community.id != id) return
+        if (!confirmsCommunityName(state.value.deletePhrase, community.name)) return
+        synchronized(lock) {
+            busyCommunities += id
+            communityErrors.remove(id)
+            state.value = state.value.copy(deletingCommunity = true, communityError = null)
+        }
+        scope.launch {
+            val failure = try {
+                backend.forceDeleteCommunity(id)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                busyCommunities -= id
+                state.value = state.value.copy(deletingCommunity = false)
+                if (failure == null) {
+                    state.value = state.value.copy(
+                        openCommunityId = null,
+                        deletedCommunityId = id,
+                        community = Load.Loading,
+                        confirmDeleteCommunity = null,
+                        deletePhrase = "",
+                        communityError = null,
+                    )
+                } else if (state.value.openCommunityId == id) {
+                    val message = failureText(failure, InstanceAdminText.DELETE_COMMUNITY_FAILED)
+                    communityErrors[id] = message
+                    state.value = state.value.copy(communityError = message)
+                }
+            }
+            if (failure == null) readCommunities() else readCommunity()
+        }
+    }
+
+    // ----- instance roles ------------------------------------------------------------------------
+
+    private fun readRoles() {
+        val rights = state.value.rights ?: return
+        if (!rights.rolesRead) return
+        val read = backend.instanceRoles()
+        synchronized(lock) {
+            val rows = when (val fresh = read.rows) {
+                is Load.Ready -> Load.Ready(
+                    fresh.value.map { row ->
+                        row.copy(busy = row.id in busyRoles, error = roleDeleteErrors[row.id])
+                    },
+                )
+                else -> fresh
+            }
+            state.value = state.value.copy(
+                roles = state.value.roles.copy(rows = rows, grantable = read.grantable, groups = read.groups),
+            )
+        }
+        val pending = pendingRole
+        if (pending != null) {
+            pendingRole = null
+            openRole(pending.first, pending.second)
+        }
+    }
+
+    /** The role's page opened ([roleId] null with [isNew]: Create role). */
+    fun openRole(roleId: String?, isNew: Boolean) {
+        if (!isNew && roleId == null) return
+        synchronized(lock) { state.value = state.value.copy(section = InstanceAdminSection.Roles) }
+        val current = state.value.roles
+        val role = if (isNew) null else (current.rows as? Load.Ready)?.value?.firstOrNull { it.id == roleId }
+        if (!isNew && role == null) {
+            pendingRole = roleId!! to false
+            synchronized(lock) { state.value = state.value.copy(roles = current.copy(editor = null, editorLoading = true)) }
+            readRoles()
+            return
+        }
+        val editor = editorFor(role)
+        synchronized(lock) {
+            state.value = state.value.copy(
+                roles = state.value.roles.copy(
+                    editor = editor,
+                    editorLoading = false,
+                    confirmDelete = null,
+                ),
+            )
+        }
+    }
+
+    private fun editorFor(role: InstanceRoleRow?): InstanceRoleEditor {
+        val page = state.value.roles
+        val key = role?.id ?: NEW_ROLE_KEY
+        return if (role == null) {
+            InstanceRoleEditor(
+                groups = page.groups,
+                grantable = page.grantable,
+                busy = key in busyRoles,
+            )
+        } else {
+            InstanceRoleEditor(
+                roleId = role.id,
+                isDefault = role.isDefault,
+                name = role.name,
+                originalName = role.name,
+                actions = role.actions.toSet(),
+                originalActions = role.actions.toSet(),
+                groups = page.groups,
+                grantable = page.grantable,
+                busy = key in busyRoles,
+            )
+        }
+    }
+
+    fun closeRole() {
+        pendingRole = null
+        synchronized(lock) {
+            state.value = state.value.copy(roles = state.value.roles.copy(editor = null, editorLoading = false))
+        }
+    }
+
+    fun setRoleName(text: String): Unit = synchronized(lock) {
+        val editor = state.value.roles.editor ?: return
+        if (editor.busy || editor.isDefault) return
+        state.value = state.value.copy(
+            roles = state.value.roles.copy(editor = editor.copy(name = text.take(ROLE_NAME_MAX + 20), touched = true, error = null)),
+        )
+    }
+
+    fun toggleRoleAction(action: String, on: Boolean): Unit = synchronized(lock) {
+        val editor = state.value.roles.editor ?: return
+        if (editor.busy || action !in editor.grantable) return
+        val actions = if (on) editor.actions + action else editor.actions - action
+        state.value = state.value.copy(
+            roles = state.value.roles.copy(editor = editor.copy(actions = actions, touched = true, error = null)),
+        )
+    }
+
+    fun toggleRoleGroup(label: String): Unit = synchronized(lock) {
+        val editor = state.value.roles.editor ?: return
+        if (editor.busy) return
+        val group = editor.groups.firstOrNull { it.label == label } ?: return
+        state.value = state.value.copy(roles = state.value.roles.copy(editor = editor.toggleGroup(group)))
+    }
+
+    fun saveRole() {
+        val editor = state.value.roles.editor ?: return
+        if (state.value.rights?.rolesWrite != true) return
+        val key = editor.roleId ?: NEW_ROLE_KEY
+        if (key in busyRoles) return
+        if (editor.problem() != null || !editor.isDirty()) return
+        val draft = editor.draft()
+        val roleId = editor.roleId
+        synchronized(lock) {
+            busyRoles += key
+            state.value = state.value.copy(roles = state.value.roles.copy(editor = editor.copy(busy = true, error = null)))
+        }
+        scope.launch {
+            val failure = try {
+                if (roleId == null) backend.createInstanceRole(draft) else backend.updateInstanceRole(roleId, draft)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                busyRoles -= key
+                val current = state.value.roles.editor
+                state.value = state.value.copy(
+                    roles = state.value.roles.copy(
+                        editor = when {
+                            failure == null -> null
+                            current != null && (current.roleId ?: NEW_ROLE_KEY) == key ->
+                                current.copy(busy = false, error = failureText(failure, InstanceAdminText.ROLE_SAVE_FAILED))
+                            else -> current
+                        },
+                    ),
+                )
+            }
+            readRoles()
+        }
+    }
+
+    fun askDeleteRole(roleId: String) {
+        val role = (state.value.roles.rows as? Load.Ready)?.value?.firstOrNull { it.id == roleId } ?: return
+        if (state.value.rights?.rolesWrite != true) return
+        if (!role.deletable || roleId in busyRoles) return
+        synchronized(lock) {
+            roleDeleteErrors.remove(roleId)
+            state.value = state.value.copy(roles = state.value.roles.copy(confirmDelete = roleId))
+        }
+    }
+
+    fun cancelDeleteRole(): Unit = synchronized(lock) {
+        val id = state.value.roles.confirmDelete ?: return
+        if (id in busyRoles) return
+        state.value = state.value.copy(roles = state.value.roles.copy(confirmDelete = null))
+    }
+
+    fun confirmDeleteRole() {
+        val id = state.value.roles.confirmDelete ?: return
+        if (id in busyRoles) return
+        if (state.value.rights?.rolesWrite != true) return
+        val role = (state.value.roles.rows as? Load.Ready)?.value?.firstOrNull { it.id == id } ?: return
+        if (!role.deletable) return
+        synchronized(lock) {
+            busyRoles += id
+            roleDeleteErrors.remove(id)
+        }
+        scope.launch {
+            val failure = try {
+                backend.deleteInstanceRole(id)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                busyRoles -= id
+                if (failure == null) {
+                    state.value = state.value.copy(roles = state.value.roles.copy(confirmDelete = null))
+                } else {
+                    roleDeleteErrors[id] = failureText(failure, InstanceAdminText.ROLE_DELETE_FAILED)
+                }
+            }
+            readRoles()
+        }
+    }
+
+    /** Who holds [roleId]: the dialog over the roles list. */
+    fun openRoleUsers(roleId: String) {
+        synchronized(lock) {
+            state.value = state.value.copy(roles = state.value.roles.copy(usersRoleId = roleId, users = Load.Loading))
+        }
+        readRoleUsers()
+    }
+
+    fun closeRoleUsers(): Unit = synchronized(lock) {
+        state.value = state.value.copy(roles = state.value.roles.copy(usersRoleId = null))
+    }
+
+    private fun readRoleUsers() {
+        val id = state.value.roles.usersRoleId ?: return
+        if (state.value.rights?.rolesRead != true) return
+        val read = backend.roleUsers(id)
+        synchronized(lock) {
+            if (state.value.roles.usersRoleId != id) return
+            state.value = state.value.copy(roles = state.value.roles.copy(users = read))
+        }
+    }
+
+    // ----- storage -------------------------------------------------------------------------------
+
+    /** The dashboard's storage item: the page, with the usage filter it asked for. */
+    fun openStorage(minPercent: Int) {
+        val filter = StorageFilter.entries.firstOrNull { it.minPercent == minPercent } ?: StorageFilter.Everyone
+        synchronized(lock) {
+            state.value = state.value.copy(section = InstanceAdminSection.Storage, storage = state.value.storage.copy(filter = filter))
+        }
+        readStorage()
+    }
+
+    fun setStorageFilter(filter: StorageFilter) {
+        synchronized(lock) {
+            if (state.value.storage.filter == filter) return
+            state.value = state.value.copy(storage = state.value.storage.copy(filter = filter))
+        }
+        readStorage()
+    }
+
+    private fun readStorage() {
+        val rights = state.value.rights ?: return
+        if (!rights.storage) return
+        if (state.value.section != InstanceAdminSection.Storage) return
+        val filter = state.value.storage.filter
+        val read = backend.storage(filter.minPercent)
+        synchronized(lock) {
+            if (state.value.storage.filter != filter) return
+            val rows = when (val fresh = read.rows) {
+                is Load.Ready -> Load.Ready(
+                    fresh.value.map { row ->
+                        row.copy(busy = row.userId in recalculating, error = storageErrors[row.userId])
+                    },
+                )
+                else -> fresh
+            }
+            state.value = state.value.copy(
+                storage = state.value.storage.copy(rows = rows, total = read.total, more = read.more, loadingMore = false),
+            )
+        }
+    }
+
+    fun loadMoreStorage() {
+        val current = state.value.storage
+        if (!current.more || current.loadingMore) return
+        synchronized(lock) { state.value = state.value.copy(storage = current.copy(loadingMore = true, moreError = null)) }
+        scope.launch {
+            val failure = try {
+                backend.loadMoreStorage(current.filter.minPercent)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                state.value = state.value.copy(
+                    storage = state.value.storage.copy(
+                        moreError = failure?.let { failureText(it, InstanceAdminText.LOAD_MORE_STORAGE_FAILED) },
+                    ),
+                )
+            }
+            readStorage()
+        }
+    }
+
+    /** The user's choices sheet: their quota, or a recount of their files. */
+    fun openStorageActions(userId: String) {
+        val row = (state.value.storage.rows as? Load.Ready)?.value?.firstOrNull { it.userId == userId } ?: return
+        if (state.value.rights?.storage != true) return
+        synchronized(lock) {
+            state.value = state.value.copy(storage = state.value.storage.copy(actionsFor = row.userId))
+        }
+    }
+
+    fun closeStorageActions(): Unit = synchronized(lock) {
+        state.value = state.value.copy(storage = state.value.storage.copy(actionsFor = null))
+    }
+
+    fun askQuota(userId: String) {
+        val row = (state.value.storage.rows as? Load.Ready)?.value?.firstOrNull { it.userId == userId } ?: return
+        if (state.value.rights?.storage != true) return
+        if (state.value.storage.quotaBusy) return
+        synchronized(lock) {
+            storageErrors.remove(userId)
+            state.value = state.value.copy(
+                storage = state.value.storage.copy(
+                    quotaFor = userId,
+                    quotaText = (row.quotaBytes / InstanceSettingsLimits.GIB).toString(),
+                    quotaError = null,
+                ),
+            )
+        }
+    }
+
+    fun setQuotaText(text: String): Unit = synchronized(lock) {
+        val page = state.value.storage
+        if (page.quotaBusy) return
+        state.value = state.value.copy(storage = page.copy(quotaText = text, quotaError = null))
+    }
+
+    fun cancelQuota(): Unit = synchronized(lock) {
+        if (state.value.storage.quotaBusy) return
+        state.value = state.value.copy(storage = state.value.storage.copy(quotaFor = null, quotaText = "", quotaError = null))
+    }
+
+    fun saveQuota() {
+        val page = state.value.storage
+        val userId = page.quotaFor ?: return
+        if (page.quotaBusy) return
+        if (state.value.rights?.storage != true) return
+        if (storageQuotaError(page.quotaText) != null) return
+        val bytes = storageQuotaBytes(page.quotaText) ?: return
+        synchronized(lock) {
+            state.value = state.value.copy(storage = state.value.storage.copy(quotaBusy = true, quotaError = null))
+        }
+        scope.launch {
+            val failure = try {
+                backend.setUserQuota(userId, bytes)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                if (failure == null) {
+                    state.value = state.value.copy(storage = state.value.storage.copy(quotaFor = null, quotaText = "", quotaBusy = false, quotaError = null))
+                } else {
+                    storageErrors[userId] = failureText(failure, InstanceAdminText.STORAGE_QUOTA_FAILED)
+                    state.value = state.value.copy(
+                        storage = state.value.storage.copy(quotaBusy = false, quotaError = failureText(failure, InstanceAdminText.STORAGE_QUOTA_FAILED)),
+                    )
+                }
+            }
+            if (failure == null) {
+                readStorage()
+                if (state.value.openUserId != null) readUser()
+                readUsers()
+            }
+        }
+    }
+
+    fun recalculate(userId: String) {
+        if (state.value.rights?.storage != true) return
+        if (userId in recalculating) return
+        synchronized(lock) {
+            recalculating += userId
+            storageErrors.remove(userId)
+            val rows = state.value.storage.rows
+            if (rows is Load.Ready) {
+                state.value = state.value.copy(
+                    storage = state.value.storage.copy(
+                        rows = Load.Ready(rows.value.map { row -> if (row.userId == userId) row.copy(busy = true, error = null) else row }),
+                    ),
+                )
+            }
+        }
+        scope.launch {
+            val failure = try {
+                backend.recalculateStorage(userId)
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                recalculating -= userId
+                if (failure != null) storageErrors[userId] = failureText(failure, InstanceAdminText.STORAGE_RECALCULATE_FAILED)
+            }
+            readStorage()
+        }
+    }
 
     // ----- invites -------------------------------------------------------------------------------
 
@@ -1123,12 +1892,22 @@ class InstanceAdminStore(
     fun reset(): Unit = synchronized(lock) {
         searchJob?.cancel()
         searchJob = null
+        communitySearchJob?.cancel()
+        communitySearchJob = null
         busyUsers.clear()
+        busyCommunities.clear()
+        communityErrors.clear()
+        busyRoles.clear()
+        roleDeleteErrors.clear()
+        recalculating.clear()
+        storageErrors.clear()
+        pendingRole = null
         base = null
         state.value = InstanceAdminState()
     }
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L
+        const val NEW_ROLE_KEY = "new"
     }
 }

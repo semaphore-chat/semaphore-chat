@@ -14,20 +14,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.CommunitiesActions
+import app.semaphorechat.android.screens.CommunityActions
 import app.semaphorechat.android.screens.DashboardActions
 import app.semaphorechat.android.screens.InstanceAdminListScreen
 import app.semaphorechat.android.screens.InstanceAdminSection
 import app.semaphorechat.android.screens.InstanceAdminText
+import app.semaphorechat.android.screens.InstanceCommunitiesScreen
+import app.semaphorechat.android.screens.InstanceCommunityScreen
 import app.semaphorechat.android.screens.InstanceDashboardScreen
 import app.semaphorechat.android.screens.InstanceInvitesScreen
 import app.semaphorechat.android.screens.InstanceRights
+import app.semaphorechat.android.screens.InstanceRoleEditorScreen
+import app.semaphorechat.android.screens.InstanceRolesScreen
 import app.semaphorechat.android.screens.InstanceSettingsScreen
+import app.semaphorechat.android.screens.InstanceStorageScreen
 import app.semaphorechat.android.screens.InstanceUserScreen
 import app.semaphorechat.android.screens.InstanceUsersScreen
 import app.semaphorechat.android.screens.InviteExpiryChoice
 import app.semaphorechat.android.screens.InvitesActions
+import app.semaphorechat.android.screens.RoleActions
+import app.semaphorechat.android.screens.RolesActions
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsActions
+import app.semaphorechat.android.screens.StorageActions
+import app.semaphorechat.android.screens.StorageFilter
 import app.semaphorechat.android.screens.UserActions
 import app.semaphorechat.android.screens.UserPanel
 import app.semaphorechat.android.screens.UsersActions
@@ -54,10 +65,35 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
     DisposableEffect(route.userId) {
         onDispose { if (route.userId != null) store.closeUser() }
     }
+    LaunchedEffect(route.communityId) { route.communityId?.let(store::openCommunity) }
+    DisposableEffect(route.communityId) {
+        onDispose { if (route.communityId != null) store.closeCommunity() }
+    }
+    val editorRoute = route.section == InstanceAdminSection.Roles && (route.roleId != null || route.newRole)
+    LaunchedEffect(route.section, route.roleId, route.newRole) {
+        if (route.section != InstanceAdminSection.Roles) return@LaunchedEffect
+        if (editorRoute) store.openRole(route.roleId, route.newRole) else store.closeRole()
+    }
+    DisposableEffect(route.roleId, route.newRole) {
+        onDispose { if (editorRoute) store.closeRole() }
+    }
     // The user this page deleted: their page goes, Back's place is the users list.
     LaunchedEffect(state.deletedUserId, route.userId) {
         if (route.userId != null && state.deletedUserId == route.userId) {
             model.navigator.popIf { it is Route.InstanceAdmin && it.userId == route.userId }
+        }
+    }
+    // The community this page deleted: its page goes, Back's place is the communities list.
+    LaunchedEffect(state.deletedCommunityId, route.communityId) {
+        val communityId = route.communityId
+        if (communityId != null && state.deletedCommunityId == communityId) {
+            model.navigator.closeInstanceAdminCommunity(communityId)
+        }
+    }
+    // A saved role closes its editor, and the list is Back's place.
+    LaunchedEffect(editorRoute, state.roles.editor, state.roles.editorLoading) {
+        if (editorRoute && !state.roles.editorLoading && state.roles.editor == null) {
+            model.navigator.closeInstanceAdminRole()
         }
     }
     // A right went (the owner role, an instance role): a page it no longer opens leaves the stack.
@@ -80,7 +116,45 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
                     onCancel = store::cancelPanel,
                     onConfirm = store::confirm,
                     onPassword = store::setPassword,
+                    onQuota = store::setUserQuotaText,
                     onToggleRole = store::toggleRole,
+                    onRetry = store::retry,
+                )
+            },
+            onBack = model::back,
+        )
+        route.communityId != null -> InstanceCommunityScreen(
+            community = state.community,
+            rights = safeRights,
+            confirm = state.confirmDeleteCommunity == route.communityId,
+            deleting = state.deletingCommunity,
+            error = state.communityError,
+            phrase = state.deletePhrase,
+            actions = remember(store) {
+                CommunityActions(
+                    onAskDelete = { id -> store.askDeleteCommunity(id) },
+                    onPhrase = store::setDeletePhrase,
+                    onConfirm = store::confirmDeleteCommunity,
+                    onCancel = store::cancelDeleteCommunity,
+                    onRetry = store::retry,
+                )
+            },
+            onBack = model::back,
+        )
+        editorRoute -> InstanceRoleEditorScreen(
+            page = state.roles,
+            rights = safeRights,
+            actions = remember(store) {
+                RoleActions(
+                    onName = store::setRoleName,
+                    onAction = store::toggleRoleAction,
+                    onGroup = store::toggleRoleGroup,
+                    onSave = store::saveRole,
+                    onUsers = store::openRoleUsers,
+                    onCloseUsers = store::closeRoleUsers,
+                    onAskDelete = store::askDeleteRole,
+                    onConfirmDelete = store::confirmDeleteRole,
+                    onCancelDelete = store::cancelDeleteRole,
                     onRetry = store::retry,
                 )
             },
@@ -97,6 +171,10 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
             actions = remember(store) {
                 DashboardActions(
                     onOpen = { model.navigator.openInstanceAdminSection(it) },
+                    onOpenStorage = { percent ->
+                        store.openStorage(percent)
+                        model.navigator.openInstanceAdminSection(InstanceAdminSection.Storage)
+                    },
                     onOpenUrl = openWeb,
                     onRetry = store::retry,
                 )
@@ -112,6 +190,53 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
                     onRole = store::setRole,
                     onOpen = { model.navigator.openInstanceAdminUser(it) },
                     onMore = store::loadMore,
+                    onRetry = store::retry,
+                )
+            },
+            onBack = model::back,
+        )
+        route.section == InstanceAdminSection.Communities -> InstanceCommunitiesScreen(
+            page = state.communities,
+            actions = remember(store) {
+                CommunitiesActions(
+                    onSearch = store::setCommunitySearch,
+                    onMore = store::loadMoreCommunities,
+                    onOpen = { model.navigator.openInstanceAdminCommunity(it) },
+                    onRetry = store::retry,
+                )
+            },
+            onBack = model::back,
+        )
+        route.section == InstanceAdminSection.Roles -> InstanceRolesScreen(
+            page = state.roles,
+            rights = safeRights,
+            actions = remember(store) {
+                RolesActions(
+                    onCreate = { model.navigator.openInstanceAdminRole(null) },
+                    onEdit = { model.navigator.openInstanceAdminRole(it) },
+                    onAskDelete = store::askDeleteRole,
+                    onConfirmDelete = store::confirmDeleteRole,
+                    onCancelDelete = store::cancelDeleteRole,
+                    onCloseUsers = store::closeRoleUsers,
+                    onRetry = store::retry,
+                )
+            },
+            onBack = model::back,
+        )
+        route.section == InstanceAdminSection.Storage -> InstanceStorageScreen(
+            page = state.storage,
+            rights = safeRights,
+            actions = remember(store) {
+                StorageActions(
+                    onFilter = store::setStorageFilter,
+                    onMore = store::loadMoreStorage,
+                    onActions = store::openStorageActions,
+                    onCloseActions = store::closeStorageActions,
+                    onQuota = store::askQuota,
+                    onQuotaText = store::setQuotaText,
+                    onQuotaSave = store::saveQuota,
+                    onQuotaCancel = store::cancelQuota,
+                    onRecalculate = store::recalculate,
                     onRetry = store::retry,
                 )
             },

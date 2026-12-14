@@ -63,7 +63,9 @@ android.testOptions.unitTests.all { test ->
     }
     // See kit/build.gradle.kts: the image's user has no home of its own.
     System.getenv("ANDROID_SDK_HOME")?.let { test.systemProperty("user.home", it) }
-    test.maxHeapSize = "2g"
+    // The story suite renders every story in four themes at two sizes; 2g ran out once the
+    // instance admin's pages joined it.
+    test.maxHeapSize = "3g"
     test.testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

@@ -157,7 +157,7 @@ fun Button(
 }
 
 /** The web kit's `IconButtonVariant`: the button variants an icon button takes. */
-enum class IconButtonVariant { Ghost, Soft, Primary, Danger }
+enum class IconButtonVariant { Ghost, Soft, Primary, Danger, QuietDanger }
 
 /**
  * A round button with one icon (the web kit's `IconButton`). [label] is required: it is the
@@ -194,6 +194,7 @@ fun IconButton(
             IconButtonVariant.Soft -> ButtonVariant.Soft
             IconButtonVariant.Primary -> ButtonVariant.Primary
             IconButtonVariant.Danger -> ButtonVariant.Danger
+            IconButtonVariant.QuietDanger -> ButtonVariant.QuietDanger
         },
         on,
     )

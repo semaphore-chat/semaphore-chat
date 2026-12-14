@@ -9,20 +9,29 @@ import app.semaphorechat.android.screens.DashboardModel
 import app.semaphorechat.android.screens.InfoLine
 import app.semaphorechat.android.screens.InstanceAdminSection
 import app.semaphorechat.android.screens.InstanceAdminText
+import app.semaphorechat.android.screens.InstanceCommunitiesPage
+import app.semaphorechat.android.screens.InstanceCommunityDetail
+import app.semaphorechat.android.screens.InstanceCommunityRow
 import app.semaphorechat.android.screens.InstanceInviteRow
 import app.semaphorechat.android.screens.InstanceInviteStatus
 import app.semaphorechat.android.screens.InstanceInvitesPage
 import app.semaphorechat.android.screens.InstanceRoleItem
+import app.semaphorechat.android.screens.InstanceRoleRow
 import app.semaphorechat.android.screens.InstanceRolesModel
 import app.semaphorechat.android.screens.InstanceRights
+import app.semaphorechat.android.screens.InstanceStoragePage
 import app.semaphorechat.android.screens.InstanceSettingsForm
 import app.semaphorechat.android.screens.InstanceUserRow
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.PermissionGroup
 import app.semaphorechat.android.screens.RegistrationChoice
+import app.semaphorechat.android.screens.RoleDraftValues
+import app.semaphorechat.android.screens.RoleUserRow
 import app.semaphorechat.android.screens.SettingsField
+import app.semaphorechat.android.screens.StorageFilter
 import app.semaphorechat.android.screens.UserActions
 import app.semaphorechat.android.screens.UserActionsModel
 import app.semaphorechat.android.screens.UserPanel
@@ -59,6 +68,11 @@ class InstanceAdminStoreTest {
         invitesRead = true,
         invitesCreate = true,
         invitesDelete = true,
+        storage = true,
+        communitiesRead = true,
+        communitiesDelete = true,
+        rolesRead = true,
+        rolesWrite = true,
     )
 
     private val row = InstanceUserRow(
@@ -70,6 +84,30 @@ class InstanceAdminStoreTest {
         banned = false,
         storage = "1 GB of 10 GB",
         joined = "Joined Jan 1, 2026",
+    )
+
+    private val community = InstanceCommunityRow(
+        id = "c1",
+        name = "Lumen",
+        description = "A studio",
+        avatarFileId = null,
+        memberCount = 12,
+        channelCount = 4,
+        created = "Jan 1, 2026",
+    )
+
+    private val groups = listOf(
+        PermissionGroup("Instance", listOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS")),
+        PermissionGroup("Users", listOf("READ_USER")),
+    )
+
+    private val role = InstanceRoleRow(
+        id = "r1",
+        name = "Support",
+        actions = listOf("READ_USER"),
+        isDefault = false,
+        editable = true,
+        deletable = true,
     )
 
     private inner class FakeBackend : InstanceAdminBackend {
@@ -101,6 +139,45 @@ class InstanceAdminStoreTest {
         var deleteFails = false
         var patches = mutableListOf<SettingsPatchValues>()
         var saveFails = false
+        var communityReads = 0
+        var communitySearches = mutableListOf<String>()
+        var communities: CommunitiesRead = CommunitiesRead(Load.Ready(listOf(community)), more = false)
+        var moreCommunitiesReads = 0
+        var communityDetailReads = 0
+        var communityDetail: Load<InstanceCommunityDetail> = Load.Ready(InstanceCommunityDetail(community, 40))
+        val forceDeletes = mutableListOf<String>()
+        var forceDeleteFails = false
+        var rolesReads = 0
+        var instanceRoles: InstanceRolesRead = InstanceRolesRead(Load.Ready(listOf(role)), setOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS", "READ_USER"), groups)
+        val createdRoles = mutableListOf<RoleDraftValues>()
+        val updatedRoles = mutableListOf<Pair<String, RoleDraftValues>>()
+        val deletedRoles = mutableListOf<String>()
+        var roleWriteFails = false
+        var roleUsersReads = 0
+        var roleUsers: Load<List<RoleUserRow>> = Load.Ready(listOf(RoleUserRow("u1", "Ada Lovelace")))
+        var storageReads = 0
+        val storagePercents = mutableListOf<Int>()
+        var storage: StorageRead = StorageRead(
+            Load.Ready(
+                listOf(
+                    app.semaphorechat.android.screens.StorageRowModel(
+                        userId = "u1",
+                        username = "ada",
+                        usedBytes = 5L * 1024 * 1024 * 1024,
+                        quotaBytes = 10L * 1024 * 1024 * 1024,
+                        percent = 50.0,
+                        fileCount = 3,
+                    ),
+                ),
+            ),
+            total = 1,
+            more = false,
+        )
+        var moreStorageReads = 0
+        val quotas = mutableListOf<Pair<String, Long>>()
+        var quotaFails = false
+        val recalculated = mutableListOf<String>()
+        var recalcFails = false
 
         private suspend fun action(gate: Boolean = true) {
             if (gate) actionGate?.await()
@@ -183,6 +260,79 @@ class InstanceAdminStoreTest {
         override fun inviteLink(code: String) = "https://chat.example/#/join/$code"
 
         override fun communities() = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+
+        override fun adminCommunities(search: String): CommunitiesRead {
+            communityReads++
+            communitySearches += search
+            return communities
+        }
+
+        override suspend fun loadMoreCommunities(search: String) {
+            moreCommunitiesReads++
+            action(gate = false)
+        }
+
+        override fun community(communityId: String): Load<InstanceCommunityDetail> {
+            communityDetailReads++
+            return communityDetail
+        }
+
+        override suspend fun forceDeleteCommunity(communityId: String) {
+            action()
+            if (forceDeleteFails) throw CoreException.Refused("FORBIDDEN", "That community is not yours")
+            forceDeletes += communityId
+        }
+
+        override fun instanceRoles(): InstanceRolesRead {
+            rolesReads++
+            return instanceRoles
+        }
+
+        override suspend fun createInstanceRole(draft: RoleDraftValues) {
+            action()
+            if (roleWriteFails) throw CoreException.Failed("Service Unavailable (503)")
+            createdRoles += draft
+        }
+
+        override suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues) {
+            action()
+            if (roleWriteFails) throw CoreException.Failed("Service Unavailable (503)")
+            updatedRoles += roleId to draft
+        }
+
+        override suspend fun deleteInstanceRole(roleId: String) {
+            action()
+            if (roleWriteFails) throw CoreException.Failed("Service Unavailable (503)")
+            deletedRoles += roleId
+        }
+
+        override fun roleUsers(roleId: String): Load<List<RoleUserRow>> {
+            roleUsersReads++
+            return roleUsers
+        }
+
+        override fun storage(minPercent: Int): StorageRead {
+            storageReads++
+            storagePercents += minPercent
+            return storage
+        }
+
+        override suspend fun loadMoreStorage(minPercent: Int) {
+            moreStorageReads++
+            action(gate = false)
+        }
+
+        override suspend fun setUserQuota(userId: String, quotaBytes: Long) {
+            action()
+            if (quotaFails) throw CoreException.Refused("FORBIDDEN", "Quota is too small")
+            quotas += userId to quotaBytes
+        }
+
+        override suspend fun recalculateStorage(userId: String) {
+            action()
+            if (recalcFails) throw CoreException.Failed("Service Unavailable (503)")
+            recalculated += userId
+        }
 
         override fun settings() = settings
         override suspend fun updateSettings(patch: SettingsPatchValues) {
@@ -670,6 +820,291 @@ class InstanceAdminStoreTest {
         assertTrue(core.bans.isEmpty())
         assertTrue(core.assigned.isEmpty())
         assertEquals(UserPanel.Ban, store.model.value.user.panel)
+    }
+
+    @Test
+    fun communitiesSearchPageAndLoadMore() = runTest {
+        val core = FakeBackend().apply {
+            communities = CommunitiesRead(Load.Ready(listOf(community)), more = true)
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Communities)
+        assertEquals(Load.Ready(listOf(community)), store.model.value.communities.rows)
+        assertTrue(store.model.value.communities.more)
+        store.setCommunitySearch("lum")
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals("lum", core.communitySearches.last())
+        store.loadMoreCommunities()
+        advanceUntilIdle()
+        assertEquals(1, core.moreCommunitiesReads)
+    }
+
+    @Test
+    fun aFailedCommunitiesPageShowsWhyAndTheNextPageCanBeAskedAgain() = runTest {
+        val core = FakeBackend().apply {
+            communities = CommunitiesRead(Load.Failed("Offline"), more = true)
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Communities)
+        assertEquals(Load.Failed("Offline"), store.model.value.communities.rows)
+        core.communities = CommunitiesRead(Load.Ready(listOf(community)), more = true)
+        core.actionFails = true
+        store.loadMoreCommunities()
+        advanceUntilIdle()
+        assertTrue(store.model.value.communities.moreError!!.contains("Missing permissions"))
+        core.actionFails = false
+        store.loadMoreCommunities()
+        advanceUntilIdle()
+        assertNull(store.model.value.communities.moreError)
+        assertEquals(2, core.moreCommunitiesReads)
+    }
+
+    @Test
+    fun communitiesAreReadOnlyWithTheirRight() = runTest {
+        val core = FakeBackend().apply { rights = all.copy(communitiesRead = false) }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Communities)
+        assertEquals(0, core.communityReads)
+    }
+
+    @Test
+    fun aCommunityPageReadsItAndForceDeleteNeedsTheTypedName() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.openCommunity("c1")
+        assertEquals(Load.Ready(InstanceCommunityDetail(community, 40)), store.model.value.community)
+        store.askDeleteCommunity("c1")
+        store.setDeletePhrase("Wrong")
+        store.confirmDeleteCommunity()
+        advanceUntilIdle()
+        assertTrue(core.forceDeletes.isEmpty())
+        assertEquals("c1", store.model.value.confirmDeleteCommunity)
+        store.setDeletePhrase("  Lumen ")
+        store.confirmDeleteCommunity()
+        advanceUntilIdle()
+        assertEquals(listOf("c1"), core.forceDeletes)
+        assertNull(store.model.value.openCommunityId)
+        assertEquals("c1", store.model.value.deletedCommunityId)
+    }
+
+    @Test
+    fun aRefusedForceDeleteStaysInTheConfirm() = runTest {
+        val core = FakeBackend().apply { forceDeleteFails = true }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.openCommunity("c1")
+        store.askDeleteCommunity("c1")
+        store.setDeletePhrase("Lumen")
+        store.confirmDeleteCommunity()
+        advanceUntilIdle()
+        assertEquals("c1", store.model.value.confirmDeleteCommunity)
+        assertTrue(store.model.value.communityError!!.contains("not yours"))
+        assertTrue(!store.model.value.deletingCommunity)
+    }
+
+    @Test
+    fun aForceDeleteOnItsWayKeepsItsCommunityPageBusyAcrossAReopen() = runTest {
+        val core = FakeBackend().apply { actionGate = CompletableDeferred() }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.openCommunity("c1")
+        store.askDeleteCommunity("c1")
+        store.setDeletePhrase("Lumen")
+        store.confirmDeleteCommunity()
+        runCurrent()
+        assertTrue(store.model.value.deletingCommunity)
+        store.closeCommunity()
+        store.openCommunity("c1")
+        assertTrue(store.model.value.deletingCommunity)
+        core.actionGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(!store.model.value.deletingCommunity)
+    }
+
+    @Test
+    fun aRoleIsCreatedFromItsGroupedPermissions() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole(null, isNew = true)
+        store.setRoleName(" Moderator ")
+        store.toggleRoleAction("READ_USER", true)
+        store.toggleRoleGroup("Instance")
+        store.saveRole()
+        advanceUntilIdle()
+        assertEquals(
+            listOf(RoleDraftValues("Moderator", listOf("READ_INSTANCE_SETTINGS", "UPDATE_INSTANCE_SETTINGS", "READ_USER"))),
+            core.createdRoles,
+        )
+        assertNull(store.model.value.roles.editor)
+    }
+
+    @Test
+    fun aRefusedRoleSaveStaysOpenWithWhy() = runTest {
+        val core = FakeBackend().apply { roleWriteFails = true }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.setRoleName("Support team")
+        store.saveRole()
+        advanceUntilIdle()
+        val editor = store.model.value.roles.editor!!
+        assertTrue(editor.error!!.contains("Service Unavailable"))
+        assertTrue(!editor.busy)
+        assertTrue(core.updatedRoles.isEmpty())
+    }
+
+    @Test
+    fun roleEditsOnlyGrantWhatTheUserHolds() = runTest {
+        val core = FakeBackend().apply {
+            instanceRoles = InstanceRolesRead(Load.Ready(listOf(role)), setOf("READ_USER"), groups)
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.toggleRoleAction("READ_INSTANCE_SETTINGS", true)
+        assertEquals(setOf("READ_USER"), store.model.value.roles.editor!!.actions)
+        store.toggleRoleAction("READ_USER", false)
+        assertTrue(store.model.value.roles.editor!!.actions.isEmpty())
+    }
+
+    @Test
+    fun aRoleDeleteAsksThenReportsARefusal() = runTest {
+        val core = FakeBackend().apply { roleWriteFails = true }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.askDeleteRole("r1")
+        store.confirmDeleteRole()
+        advanceUntilIdle()
+        assertEquals("r1", store.model.value.roles.confirmDelete)
+        val row = (store.model.value.roles.rows as Load.Ready).value.single()
+        assertTrue(row.error!!.contains("Service Unavailable"))
+        core.roleWriteFails = false
+        store.confirmDeleteRole()
+        advanceUntilIdle()
+        assertEquals(listOf("r1"), core.deletedRoles)
+        assertNull(store.model.value.roles.confirmDelete)
+    }
+
+    @Test
+    fun aRolesUsersAreReadIntoItsDialog() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRoleUsers("r1")
+        assertEquals("r1", store.model.value.roles.usersRoleId)
+        assertEquals(Load.Ready(listOf(RoleUserRow("u1", "Ada Lovelace"))), store.model.value.roles.users)
+        store.closeRoleUsers()
+        assertNull(store.model.value.roles.usersRoleId)
+    }
+
+    @Test
+    fun storageFollowsItsFilterAndPages() = runTest {
+        val core = FakeBackend().apply { storage = storage.copy(more = true) }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Storage)
+        assertEquals(listOf(0), core.storagePercents)
+        store.setStorageFilter(StorageFilter.Over90)
+        assertEquals(StorageFilter.Over90, store.model.value.storage.filter)
+        assertEquals(90, core.storagePercents.last())
+        core.actionFails = true
+        store.loadMoreStorage()
+        advanceUntilIdle()
+        assertTrue(store.model.value.storage.moreError!!.contains("Missing permissions"))
+    }
+
+    @Test
+    fun storageIsReadOnlyWithItsRight() = runTest {
+        val core = FakeBackend().apply { rights = all.copy(storage = false) }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Storage)
+        assertEquals(0, core.storageReads)
+    }
+
+    @Test
+    fun aUsersQuotaIsSetAndARefusalStaysInTheDialog() = runTest {
+        val core = FakeBackend().apply { quotaFails = true }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Storage)
+        store.askQuota("u1")
+        assertEquals("10", store.model.value.storage.quotaText)
+        store.setQuotaText("x")
+        store.saveQuota()
+        advanceUntilIdle()
+        assertTrue(core.quotas.isEmpty())
+        store.setQuotaText("20")
+        store.saveQuota()
+        advanceUntilIdle()
+        assertTrue(store.model.value.storage.quotaError != null)
+        assertEquals("u1", store.model.value.storage.quotaFor)
+        core.quotaFails = false
+        store.saveQuota()
+        advanceUntilIdle()
+        assertEquals(listOf("u1" to 20L * 1024 * 1024 * 1024), core.quotas)
+        assertNull(store.model.value.storage.quotaFor)
+    }
+
+    @Test
+    fun recalculationSpinsOnItsRowAndAFailureStaysThere() = runTest {
+        val core = FakeBackend().apply { actionGate = CompletableDeferred() }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Storage)
+        store.recalculate("u1")
+        runCurrent()
+        assertTrue((store.model.value.storage.rows as Load.Ready).value.single().busy)
+        core.recalcFails = true
+        core.actionGate!!.complete(Unit)
+        advanceUntilIdle()
+        val row = (store.model.value.storage.rows as Load.Ready).value.single()
+        assertTrue(!row.busy)
+        assertTrue(row.error!!.contains("Service Unavailable"))
+    }
+
+    @Test
+    fun theUserPageSetsAStorageQuota() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.Quota)
+        assertEquals("0", store.model.value.user.quota)
+        store.setUserQuotaText("25")
+        store.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf("u1" to 25L * 1024 * 1024 * 1024), core.quotas)
+        assertNull(store.model.value.user.panel)
+    }
+
+    @Test
+    fun theDashboardCarriesTheStorageFilterAndTheNewSections() = runTest {
+        val attention = AttentionRow(
+            AttentionLevel.Warning,
+            "Almost full",
+            null,
+            "View storage",
+            AttentionTarget.Page(InstanceAdminSection.Storage, 90),
+            enabled = true,
+        )
+        val core = FakeBackend().apply { dashboards = Load.Ready(DashboardModel(attention = listOf(attention))) }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Dashboard)
+        assertEquals(attention, (store.model.value.dashboard as Load.Ready).value.attention.single())
+        store.openStorage(90)
+        assertEquals(StorageFilter.Over90, store.model.value.storage.filter)
     }
 
     @Test
