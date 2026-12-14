@@ -560,6 +560,26 @@ Incoming video is not capped by data saver: adaptive stream already asks for the
 tile's size needs. `DeviceVoiceTest.processingSwitchesReachTheMicLive` turns noise suppression
 and auto gain off in a call and checks LiveKit lists the same `MICROPHONE` track without them.
 
+### Watch / Stop watching (opt-in streams)
+
+Streams are opt-in, as on Discord, the web and the desktop (#1125): joining receives every mic and
+the soundboard, and someone's camera, screen share and share audio download nothing until Watch.
+A camera tile shows the avatar and a Watch button (an action on the tile for TalkBack); a share
+tile says Watch stream, and a tap of it watches it and opens it large. Stop watching is in the
+person's options sheet (Watch camera / Stop watching camera, Watch stream / Stop watching stream),
+beside the large share's Fullscreen button and in the fullscreen overlay.
+
+`VoiceStore` holds the watched set (`app/voice/CallWatches.kt`, by LiveKit identity and kind, the
+desktop's rules: a new room or the end of the call forgets it, a stream that goes away between two
+connected views stops being watched, a rejoin keeps it, and an activity recreation keeps it). The
+store hands it to core's `set_watched_streams`, which reaches `LiveKitMediaEngine.setWatchedStreams`.
+The engine asks core's `track_reception` (`app/voice/SubscriptionPolicy.kt`) what each track gets:
+Receive subscribes, Drop unsubscribes, and Pause (a watched picture no tile shows) keeps it
+subscribed while the SDK's adaptive stream pauses it at the server, since the tile's renderer
+detached. The call view demands only watched tiles, because core receives whatever a tile
+demands. `DeviceVoiceTest.joinsRealRoomPublishesAndSubscribes` checks the demo's camera stays
+unsubscribed until Watch, is subscribed after it, and is unsubscribed by Stop watching.
+
 ### Someone's options in a call
 
 A tap of a person's tile, or a long press of any tile (a share too; a tap of a share still shows

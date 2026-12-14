@@ -15,8 +15,12 @@ import androidx.compose.ui.test.performClick
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
+import app.semaphorechat.android.kit.voice.StreamKind
+import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.WatchText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +41,9 @@ class VoiceFocusTest {
     private val none: () -> Unit = {}
 
     private val me = VoiceParticipant("me", "Me", self = true)
-    private val bobSharing = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob")
+    private val bobSharing = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob", screenWatched = true)
+    private val bobUnwatched = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob")
+    private val bobCamera = VoiceParticipant("bob", "Bob", cameraTrack = "cam-bob")
     private val bob = VoiceParticipant("bob", "Bob")
 
     @Test
@@ -98,6 +104,95 @@ class VoiceFocusTest {
         rule.runOnUiThread { shown = false }
         rule.waitForIdle()
         assertEquals("leaving the view demands nothing", emptyList<Any>(), sent.last())
+    }
+
+    @Test
+    fun anUnwatchedShareDemandsNothingAndAPressWatchesItAndOpensItLarge() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        val sent = mutableListOf<List<VideoTileRequest>>()
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(
+                        VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobUnwatched)),
+                        none, none, none, none, none,
+                        onVideoTiles = { sent += it },
+                        participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("nothing is demanded before Watch", sent.all { it.isEmpty() })
+        assertEquals(WatchText.watchScreen("Bob"), shareAction())
+
+        rule.onNodeWithContentDescription("Bob's screen").performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf(Triple("bob", StreamKind.Screen, true)), watches)
+        assertEquals("the share opens large", "Back to all tiles", shareAction())
+    }
+
+    @Test
+    fun stopWatchingTheLargeShareGoesBackToTheGrid() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        var model by mutableStateOf(VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobSharing)))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(
+                        model,
+                        none, none, none, none, none,
+                        focusedShare = "bob",
+                        participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithContentDescription(WatchText.STOP_WATCHING_STREAM).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(Triple("bob", StreamKind.Screen, false)), watches)
+        // The store's next model has the share unwatched: the grid offers Watch again.
+        rule.runOnUiThread { model = model.copy(participants = listOf(me, bobUnwatched)) }
+        rule.waitForIdle()
+        assertEquals(WatchText.watchScreen("Bob"), shareAction())
+    }
+
+    @Test
+    fun anUnwatchedCameraIsAnAvatarWithWatch() {
+        val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
+        val sent = mutableListOf<List<VideoTileRequest>>()
+        var model by mutableStateOf(VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobCamera)))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(
+                        model,
+                        none, none, none, none, none,
+                        onVideoTiles = { sent += it },
+                        participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("an unwatched camera is not demanded", sent.all { it.isEmpty() })
+
+        // TalkBack reaches Watch as an action on the tile.
+        val tile = rule.onNodeWithContentDescription("Bob").fetchSemanticsNode()
+        val action = tile.config[SemanticsActions.CustomActions].single()
+        assertEquals(WatchText.watchCamera("Bob"), action.label)
+        rule.runOnUiThread { action.action() }
+        rule.waitForIdle()
+        assertEquals(listOf(Triple("bob", StreamKind.Camera, true)), watches)
+
+        rule.runOnUiThread { model = model.copy(participants = listOf(me, bobCamera.copy(cameraWatched = true))) }
+        rule.waitForIdle()
+        assertEquals("a watched camera is demanded", "cam-bob", sent.last().single().trackSid)
+        assertFalse(
+            "a watched camera offers no Watch",
+            rule.onNodeWithContentDescription("Bob").fetchSemanticsNode().config.contains(SemanticsActions.CustomActions),
+        )
     }
 
     /** The action Bob's share tile offers: "View large" in the grid, "Back to all tiles" focused. */

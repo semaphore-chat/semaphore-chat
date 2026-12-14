@@ -34,6 +34,8 @@ import app.semaphorechat.android.screens.REMOVE_FROM_CALL
 import app.semaphorechat.android.screens.USER_VOLUME
 import app.semaphorechat.android.screens.VIEW_PROFILE
 import app.semaphorechat.android.screens.serverMuteLabel
+import app.semaphorechat.android.kit.voice.TILE_OPTIONS_ACTION
+import app.semaphorechat.android.kit.voice.WatchText
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -74,8 +76,8 @@ import uniffi.semaphore.VoiceStatus
  * The server's own view is read over LiveKit's Twirp API with an admin token signed with the stack's
  * key, so "published" and "muted" are what LiveKit sees, not what the app believes.
  *
- * The demo participant publishes the CLI's demo video as its camera too: a tile on screen must
- * make the engine subscribe it (a mandatory assertion). Turning our camera on must publish a
+ * The demo participant publishes the CLI's demo video as its camera too: nothing subscribes it
+ * until Watch is pressed on its tile, then the engine must (a mandatory assertion). Turning our camera on must publish a
  * CAMERA track the server lists.
  *
  * Publishing the mic needs an audio capture device. When the emulator has none, the track never
@@ -241,10 +243,20 @@ class DeviceVoiceTest {
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
             assertTrue("a subscribed remote audio track for $demo", session.subscribedAudioTracks(demo) >= 1)
 
-            // The demo's camera tile is on screen, so it is watched: it gets subscribed, then stays
-            // subscribed (streams are opt-in, and only a tile that leaves the screen unsubscribes).
-            // The camera comes after the mic: its subscribe waits for core's report, the tile and
-            // its demand, then the server's next offer, so the mic being here says nothing yet.
+            // Streams are opt-in (#1125): the demo's camera tile is on screen, yet nothing of it
+            // downloads before Watch.
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                core.voice().participants.firstOrNull { it.identity == demo }?.camera != null
+            }
+            val unwatched = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
+            while (System.currentTimeMillis() < unwatched) {
+                assertEquals("an unwatched camera is not subscribed", 0, session.subscribedVideoTracks(demo))
+                Thread.sleep(250)
+            }
+
+            // Watch: it gets subscribed, then stays subscribed while its tile is on screen. The
+            // subscribe waits for the watch, the tile's demand, then the server's next offer.
+            val demoName = watchDemoCamera()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedVideoTracks(demo) >= 1 }
             val stable = System.currentTimeMillis() + SUBSCRIBED_STABLE_MS
             while (System.currentTimeMillis() < stable) {
@@ -254,6 +266,18 @@ class DeviceVoiceTest {
                 )
                 Thread.sleep(250)
             }
+
+            // Stop watching, from the demo's options: the camera is unsubscribed again. The sheet
+            // is closed after, or it would cover the Leave button the teardown presses.
+            compose.onAllNodes(demoTile(demoName))[0].whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(WatchText.STOP_WATCHING_CAMERA), DeviceSignIn.timeoutMs)
+            compose.onNode(hasText(WatchText.STOP_WATCHING_CAMERA)).whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(WatchText.WATCH_CAMERA), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { compose.onAllNodes(hasText(WatchText.WATCH_CAMERA)).fetchSemanticsNodes().isEmpty() }
+            // The engine asks the server to stop sending it (the SDK keeps the track object until the
+            // server renegotiates, so the subscribed count can lag).
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.desiredVideoTracks(demo) == 0 }
 
             // The publish side: our microphone, unmuted, as the server sees it.
             val mic = awaitPublishedMic()
@@ -470,13 +494,14 @@ class DeviceVoiceTest {
                 core.voice().participants.any { it.identity == demo }
             }
 
-            // The subscribe side, mandatory: the demo publishes video, and the tile on screen
-            // makes the engine subscribe it.
+            // The subscribe side, mandatory: the demo publishes video, and Watch on its tile makes
+            // the engine subscribe it. No camera device is needed for this.
             awaitDemoCameraOnServer()
             val session = checkNotNull(SemaphoreHost.current())
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 core.voice().participants.firstOrNull { it.identity == demo }?.camera != null
             }
+            watchDemoCamera()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
                 session.subscribedVideoTracks(demo) >= 1
             }
@@ -790,6 +815,30 @@ class DeviceVoiceTest {
     }
 
     /** Leaves through the call screen, checks the service stopped, then closes the activity. */
+    /** The demo's tile while it offers Watch on its camera (TalkBack's action on the tile). */
+    private fun demoWatchable(): SemanticsMatcher = SemanticsMatcher("offers Watch on a camera") { node ->
+        node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { it.label.endsWith("'s camera") && it.label.startsWith("Watch ") }
+    }
+
+    /** The demo's person tile (its options), by the name its tile says first. */
+    private fun demoTile(name: String): SemanticsMatcher = SemanticsMatcher("the demo's tile") { node ->
+        node.config.getOrNull(SemanticsActions.OnClick)?.label == TILE_OPTIONS_ACTION &&
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == name || it.startsWith("$name, ") }
+    }
+
+    /**
+     * Presses Watch on the demo's camera tile, through the tile's accessibility action, and
+     * returns the name the tile shows.
+     */
+    private fun watchDemoCamera(): String {
+        DeviceUi.waitUntilAtLeastOneExists(compose, demoWatchable(), DeviceSignIn.timeoutMs)
+        val action = compose.onNode(demoWatchable()).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .first { it.label.startsWith("Watch ") }
+        compose.runOnUiThread { action.action() }
+        compose.waitForIdle()
+        return action.label.removePrefix("Watch ").removeSuffix("'s camera")
+    }
+
     private fun leaveAndClose(scenario: ActivityScenario<MainActivity>) {
         compose.onNode(hasContentDescription("Leave call")).whenStill(compose).performClick()
         DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { !CallService.running }

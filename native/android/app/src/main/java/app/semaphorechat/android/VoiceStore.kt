@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import android.content.Context
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
+import app.semaphorechat.android.kit.voice.StreamKind
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
@@ -29,6 +30,7 @@ import app.semaphorechat.android.screens.removeError
 import app.semaphorechat.android.screens.serverMuteError
 import app.semaphorechat.android.voice.AudioOutput
 import app.semaphorechat.android.voice.AudioOutputs
+import app.semaphorechat.android.voice.CallWatches
 import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.VoiceEngineControls
@@ -69,6 +71,8 @@ import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.ConnectionQuality
 import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
+import uniffi.semaphore.WatchKind
+import uniffi.semaphore.WatchedStream
 import uniffi.semaphore.JoinFailure
 import uniffi.semaphore.JoinFailureClass
 import uniffi.semaphore.VoiceDiagnosticsView
@@ -103,6 +107,9 @@ interface VoiceCore {
 
     /** Subscribes the tiles on screen and pauses the rest. */
     fun setVideoDemands(demands: List<VideoDemand>)
+
+    /** The streams the user watches (Watch / Stop watching): only those cameras and screens are received. */
+    fun setWatchedStreams(watched: List<WatchedStream>) = Unit
 
     suspend fun setCamera(on: Boolean)
 
@@ -164,6 +171,8 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override suspend fun setDeafened(deafened: Boolean) = core.setDeafened(deafened)
 
     override fun setVideoDemands(demands: List<VideoDemand>) = core.setVideoDemands(demands)
+
+    override fun setWatchedStreams(watched: List<WatchedStream>) = core.setWatchedStreams(watched)
 
     override suspend fun setCamera(on: Boolean) = core.setCamera(on)
 
@@ -446,10 +455,14 @@ fun voiceCallModel(
     videoSurface: (trackSid: String) -> VideoSurface? = { null },
     /** A DM call's other person (or group), for "Calling …" while nobody else is in it. */
     waitingFor: String? = null,
+    /** The streams we watch: someone else's camera or share is drawn (and downloaded) only then. */
+    watched: Set<WatchedStream> = emptySet(),
 ): VoiceCallModel? {
     if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
     val participants = view.participants
         .map { participant ->
+            val cameraWatched = WatchedStream(participant.identity, WatchKind.CAMERA) in watched
+            val screenWatched = WatchedStream(participant.identity, WatchKind.SCREEN) in watched
             VoiceParticipant(
                 id = participant.user.id,
                 // Someone only the media engine knows may come with no name: their identity, then.
@@ -460,10 +473,16 @@ fun voiceCallModel(
                 deafened = participant.deafened,
                 serverMuted = participant.serverMuted,
                 cameraTrack = participant.camera?.trackSid,
-                video = participant.camera?.let { videoSurface(it.trackSid) },
+                video = participant.camera
+                    ?.takeIf { participant.isSelf || cameraWatched }
+                    ?.let { videoSurface(it.trackSid) },
                 screenTrack = participant.screenShare?.trackSid,
                 // Our own share is never drawn: a preview of the screen would only mirror itself.
-                screenVideo = participant.screenShare?.takeIf { !participant.isSelf }?.let { videoSurface(it.trackSid) },
+                screenVideo = participant.screenShare
+                    ?.takeIf { !participant.isSelf && screenWatched }
+                    ?.let { videoSurface(it.trackSid) },
+                cameraWatched = cameraWatched,
+                screenWatched = screenWatched,
                 picture = participant.user.avatarFileId,
                 volumePercent = participant.volumePercent.toInt(),
                 streamVolumePercent = participant.screenShareVolumePercent.toInt(),
@@ -626,6 +645,8 @@ class VoiceStore(
     private val clockMs: () -> Long = System::currentTimeMillis,
     /** Whether the app is visible: a foreground service may be started only then. */
     private val inForeground: () -> Boolean = { true },
+    /** Where changes to the watched streams are logged (`SemaphoreWatch` in the app). */
+    private val watchLog: (String) -> Unit = {},
     /** Settings > Voice & video, for the input mode the call bar draws and holds. */
     private val mediaSettings: StateFlow<MediaSettings>? = null,
     /** The engine's own controls (the push-to-talk gate, the camera flip); [VoiceEngineControls.None] in a test. */
@@ -708,8 +729,23 @@ class VoiceStore(
     /** What the last read said the camera was, for the service's foreground type. */
     private var notifiedCamera: Boolean? = null
 
+    /**
+     * The streams the user watches. Held here, for the process, not in the call screen: an
+     * activity recreation (the fullscreen share's landscape switch) keeps every watch.
+     */
+    private val watches = CallWatches(watchLog)
+
     /** The demands last handed to core, so a recomposition with the same tiles is not an FFI call. */
     private var lastDemands: List<VideoDemand> = emptyList()
+
+    /**
+     * Whether core must be handed [lastDemands] again: every (re)join's engine starts with none,
+     * and the screen does not ask again for tiles it already showed.
+     */
+    private var demandsStale = false
+
+    /** The status of the last read: a move into CONNECTING starts a (re)join, whose engine starts empty. */
+    private var lastStatus: VoiceStatus? = null
 
     /** Settings > Voice & video's input mode, and whether the talk button is down now. */
     private var pushToTalkMode = mediaSettings?.value?.inputMode == InputMode.PushToTalk
@@ -966,6 +1002,28 @@ class VoiceStore(
             if (demands == lastDemands) return@launch
             lastDemands = demands
             runCatching { core.setVideoDemands(demands) }
+        }
+    }
+
+    /**
+     * Watch ([on]) or Stop watching someone's camera or screen share, by their user id: core then
+     * receives it (and a screen's audio), or stops. Someone no longer in the call is ignored, and
+     * so is a Watch of a stream they have not published: a watch is for a stream that is there,
+     * not one that may start later (that would download it without its own Watch).
+     */
+    fun setWatching(personId: String, kind: StreamKind, on: Boolean) {
+        work.launch {
+            val person = core.view().participants.firstOrNull { it.user.id == personId && !it.isSelf }
+                ?: return@launch
+            if (on) {
+                val published = when (kind) {
+                    StreamKind.Camera -> person.camera != null
+                    StreamKind.Screen -> person.screenShare != null
+                }
+                if (!published) return@launch
+            }
+            watches.set(person.identity, if (kind == StreamKind.Camera) WatchKind.CAMERA else WatchKind.SCREEN, on)
+            refresh()
         }
     }
 
@@ -1385,6 +1443,7 @@ class VoiceStore(
             pendingMic = false
             pendingCamera = false
             lastDemands = emptyList()
+            demandsStale = false
             currentRoom = null
             dmJoin = null
             roomState.value = null
@@ -1429,6 +1488,10 @@ class VoiceStore(
      */
     private suspend fun refresh() {
         val view = core.view()
+        // A call moving into CONNECTING is joining (again): the engine starts with no watches and
+        // no demands, so the CONNECTED view hands both over again.
+        if (view.status == VoiceStatus.CONNECTING && lastStatus != VoiceStatus.CONNECTING) demandsStale = true
+        lastStatus = view.status
         val communityId = (currentRoom as? VoiceRoomRef)?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }
         val output = outputs.selectedId()?.let { id ->
@@ -1444,6 +1507,12 @@ class VoiceStore(
         val channelId = (view.room as? VoiceRoom.Channel)?.channelId
         callChannelId = channelId
         val moderation = channelId?.let { runCatching { core.moderation(it) }.getOrNull() } ?: CallModeration()
+        watches.onView(view)
+        watches.toSend()?.let { runCatching { core.setWatchedStreams(it) } }
+        if (view.status == VoiceStatus.CONNECTED && demandsStale) {
+            demandsStale = false
+            runCatching { core.setVideoDemands(lastDemands) }
+        }
         val model = voiceCallModel(
             view,
             callRoomName,
@@ -1452,6 +1521,7 @@ class VoiceStore(
             cameraAllowed = cameraAllowed(),
             videoSurface = videoSurface,
             waitingFor = callRoomName,
+            watched = watches.streams,
         )
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
@@ -1481,6 +1551,7 @@ class VoiceStore(
             notifiedMuted = null
             notifiedCamera = null
             lastDemands = emptyList()
+            demandsStale = false
         } else {
             inCall = true
             dismissed = null
