@@ -82,6 +82,7 @@ fun SettingsHost(
     val section = route.section
     if (section == null) {
         val session by model.store.session.collectOnMain()
+        val adminState by model.store.instanceAdmin.model.collectOnMain()
         val me = (session as? SessionState.SignedIn)?.me
         SettingsListScreen(
             account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId) },
@@ -89,6 +90,8 @@ fun SettingsHost(
             onOpen = model::openSettingsSection,
             onSignOut = model.signOut::ask,
             version = BuildConfig.VERSION_NAME,
+            instanceAdmin = adminState.rights?.showAdmin == true,
+            onInstanceAdmin = { model.navigator.openInstanceAdmin() },
         )
         return
     }

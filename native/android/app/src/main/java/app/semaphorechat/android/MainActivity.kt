@@ -783,6 +783,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             Route.Friends -> FriendsHost(model, onAddFriend = { addingFriend = true }, onOpenProfile = openProfile)
             is Route.Settings -> SettingsHost(model, route, updates, openWeb)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
+            is Route.InstanceAdmin -> InstanceAdminHost(model, route, openWeb)
             is Route.ChannelSettings -> ChannelSettingsHost(model, route)
             is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
             is Route.RoleSettings -> RoleSettingsHost(model, route)

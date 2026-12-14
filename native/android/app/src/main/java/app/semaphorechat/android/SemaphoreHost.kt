@@ -474,6 +474,8 @@ object SemaphoreHost {
                 notifications.sessionEnded()
                 // A share waiting for its conversation, every shared copy and camera capture, was this account's.
                 ShareStore.get(app).dropAll()
+                // The instance admin pages, their forms and the settings base were this account's.
+                store.instanceAdmin.reset()
             },
             onRestoredSignedOut = notifications::sessionEnded,
             voice = voice,
