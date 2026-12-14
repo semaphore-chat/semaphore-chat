@@ -533,6 +533,8 @@ class InstanceAdminStore(
     val model: StateFlow<InstanceAdminState> = state
     private var base: SettingsValues? = null
     private var searchJob: Job? = null
+    /** One user's action running, kept across their page closing and reopening (a rotation). */
+    private val busyUsers = mutableSetOf<String>()
 
     fun read() {
         val rights = backend.rights()
@@ -561,7 +563,15 @@ class InstanceAdminStore(
     /** The user page opened: read the user and their roles. */
     fun openUser(userId: String) {
         synchronized(lock) {
-            state.value = state.value.copy(section = InstanceAdminSection.Users, openUserId = userId, deletedUserId = null, user = UserPageModel())
+            // An action this user's page sent before a rotation still holds its controls: it is
+            // keyed by the user, not the page model the close and reopen reset.
+            val busy = userId in busyUsers
+            state.value = state.value.copy(
+                section = InstanceAdminSection.Users,
+                openUserId = userId,
+                deletedUserId = null,
+                user = UserPageModel(busy = busy),
+            )
         }
         readUser()
     }
@@ -655,12 +665,18 @@ class InstanceAdminStore(
     fun loadMore() {
         val current = state.value.users
         if (!current.more || current.loadingMore) return
-        synchronized(lock) { state.value = state.value.copy(users = current.copy(loadingMore = true)) }
+        synchronized(lock) { state.value = state.value.copy(users = current.copy(loadingMore = true, moreError = null)) }
         scope.launch {
-            try {
+            val failure = try {
                 backend.loadMoreUsers(current.query)
-            } catch (failure: CoreException) {
-                // The list's own error line says what the server said; a failed page keeps Load more.
+                null
+            } catch (error: CoreException) {
+                error
+            }
+            synchronized(lock) {
+                state.value = state.value.copy(
+                    users = state.value.users.copy(moreError = failure?.let { failureText(it, InstanceAdminText.LOAD_MORE_FAILED) }),
+                )
             }
             readUsers()
         }
@@ -716,13 +732,20 @@ class InstanceAdminStore(
         val id = state.value.openUserId ?: return
         val page = state.value.user
         if (page.busy) return
+        val row = page.user.readyRow()
+        // Someone else banned them while this dialog was open: the Ban panel only ever bans, so
+        // there is nothing to send; it closes and the row's refresh shows Unban.
+        if (panel == UserPanel.Ban && row?.banned == true) {
+            synchronized(lock) { state.value = state.value.copy(user = state.value.user.copy(panel = null, error = null)) }
+            return
+        }
+        // Core says the action isn't offered (the rights went while the dialog was open): send nothing.
+        if (row != null && row.actions.reason(panel) != null) return
         val action: suspend () -> Unit = when (panel) {
-            UserPanel.Ban -> suspend {
-                if (page.user.readyRow()?.banned == true) backend.unbanUser(id) else backend.banUser(id)
-            }
+            UserPanel.Ban -> suspend { backend.banUser(id) }
             UserPanel.Delete -> suspend { backend.deleteUser(id) }
             UserPanel.Owner -> {
-                val owner = page.user.readyRow()?.isOwner != true
+                val owner = row?.isOwner != true
                 suspend { backend.setUserOwner(id, owner) }
             }
             UserPanel.ResetPassword -> {
@@ -734,10 +757,21 @@ class InstanceAdminStore(
         send(action, panel, id)
     }
 
+    /** Core's reason the row's [panel] action is off, if it gave one. */
+    private fun UserActionsModel.reason(panel: UserPanel): String? = when (panel) {
+        UserPanel.Ban -> ban
+        UserPanel.Delete -> delete
+        UserPanel.Owner -> setOwner
+        UserPanel.ResetPassword -> resetPassword
+    }
+
     private fun Load<InstanceUserRow>.readyRow(): InstanceUserRow? = (this as? Load.Ready)?.value
 
     private fun send(action: suspend () -> Unit, panel: UserPanel, id: String) {
-        synchronized(lock) { state.value = state.value.copy(user = state.value.user.copy(busy = true, error = null, notice = null)) }
+        synchronized(lock) {
+            busyUsers += id
+            state.value = state.value.copy(user = state.value.user.copy(busy = true, error = null, notice = null))
+        }
         scope.launch {
             val failure = try {
                 action()
@@ -747,6 +781,7 @@ class InstanceAdminStore(
             }
             val deleted = panel == UserPanel.Delete && failure == null
             synchronized(lock) {
+                busyUsers -= id
                 if (state.value.openUserId != id) return@launch
                 val current = state.value.user
                 state.value = if (deleted) {
@@ -758,6 +793,8 @@ class InstanceAdminStore(
                             panel = if (failure == null) null else panel,
                             error = failure?.let { failureText(it, InstanceAdminText.LOAD_FAILED) },
                             notice = if (panel == UserPanel.ResetPassword && failure == null) InstanceAdminText.PASSWORD_RESET else null,
+                            // The typed password was sent: nothing keeps holding it.
+                            password = if (panel == UserPanel.ResetPassword && failure == null) "" else current.password,
                         ),
                     )
                 }
@@ -774,7 +811,10 @@ class InstanceAdminStore(
         val id = state.value.openUserId ?: return
         val row = state.value.user.user.readyRow() ?: return
         if (row.actions.unban != null || state.value.user.busy) return
-        synchronized(lock) { state.value = state.value.copy(user = state.value.user.copy(busy = true, error = null)) }
+        synchronized(lock) {
+            busyUsers += id
+            state.value = state.value.copy(user = state.value.user.copy(busy = true, error = null))
+        }
         scope.launch {
             val failure = try {
                 backend.unbanUser(id)
@@ -783,6 +823,7 @@ class InstanceAdminStore(
                 error
             }
             synchronized(lock) {
+                busyUsers -= id
                 if (state.value.openUserId != id) return@launch
                 state.value = state.value.copy(user = state.value.user.copy(busy = false, error = failure?.let { failureText(it, InstanceAdminText.LOAD_FAILED) }))
             }
@@ -797,6 +838,8 @@ class InstanceAdminStore(
     fun toggleRole(roleId: String, held: Boolean) {
         val id = state.value.openUserId ?: return
         synchronized(lock) {
+            // Core says roles aren't offered (the right went while the page stayed): send nothing.
+            if (state.value.user.user.readyRow()?.actions?.roles != null) return
             val roles = (state.value.user.roles as? Load.Ready)?.value ?: return
             if ((if (held) roles.held else roles.available).any { it.id == roleId && it.busy }) return
             state.value = state.value.copy(user = state.value.user.copy(roles = Load.Ready(roles.withBusy(roleId, held, true, null))))
@@ -1075,6 +1118,15 @@ class InstanceAdminStore(
             baseQuotaGb = values.quotaGb,
             baseMaxFileMb = values.maxFileMb,
         ).checked()
+
+    /** The session ended, or another account or server came: back to the state before any read. */
+    fun reset(): Unit = synchronized(lock) {
+        searchJob?.cancel()
+        searchJob = null
+        busyUsers.clear()
+        base = null
+        state.value = InstanceAdminState()
+    }
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L

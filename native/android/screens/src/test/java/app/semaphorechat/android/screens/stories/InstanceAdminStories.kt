@@ -205,8 +205,13 @@ private val SETTINGS = InstanceSettingsForm(
 
 val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     // The section list.
-    Story("instance-admin-list") { InstanceAdminListScreen(InstanceAdminSection.entries, onOpen = {}, onBack = {}) },
-    Story("instance-admin-list-some") { InstanceAdminListScreen(listOf(InstanceAdminSection.Users, InstanceAdminSection.Invites), onOpen = {}, onBack = {}) },
+    Story("instance-admin-list") { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}) },
+    Story("instance-admin-list-some") {
+        InstanceAdminListScreen(InstanceRights(showAdmin = true, usersRead = true, invitesRead = true), onOpen = {}, onBack = {})
+    },
+    Story("instance-admin-list-locked") {
+        InstanceAdminListScreen(InstanceRights(showAdmin = true), onOpen = {}, onBack = {})
+    },
     Story("instance-admin-list-loading") { InstanceAdminListScreen(null, onOpen = {}, onBack = {}) },
     // Dashboard.
     Story("instance-admin-dashboard") { dashboard(DashboardModel(tiles = TILES, attention = ATTENTION, storage = STORAGE)) },

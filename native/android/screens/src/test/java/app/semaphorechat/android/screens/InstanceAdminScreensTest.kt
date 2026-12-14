@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -73,16 +74,22 @@ class InstanceAdminScreensTest {
     )
 
     @Test
-    fun theListOpensOnlyTheSectionsItIsGiven() {
+    fun theListShowsEverySectionAndLocksWhatTheRightsDoNotOpen() {
         val opened = mutableListOf<InstanceAdminSection>()
         show {
             InstanceAdminListScreen(
-                listOf(InstanceAdminSection.Dashboard, InstanceAdminSection.Invites),
+                InstanceRights(showAdmin = true, usersRead = true, invitesRead = true),
                 onOpen = { opened += it },
                 onBack = {},
             )
         }
-        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Users)).assertDoesNotExist()
+        // All four part-1 sections are listed; the locked ones are off and say what they need.
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Dashboard)).assertIsNotEnabled()
+        rule.onNodeWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_READ_STATS)).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Settings)).assertIsNotEnabled()
+        rule.onNodeWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_READ_SETTINGS)).assertExists()
+        rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Dashboard)).performClick()
+        assertEquals(listOf<InstanceAdminSection>(), opened)
         rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Invites)).performClick()
         assertEquals(listOf(InstanceAdminSection.Invites), opened)
     }
@@ -161,6 +168,21 @@ class InstanceAdminScreensTest {
     }
 
     @Test
+    fun aFailedNextPageSaysWhyAndCanBeAskedAgain() {
+        var more = 0
+        show {
+            InstanceUsersScreen(
+                InstanceUsersPage(rows = Load.Ready(listOf(ada)), more = true, moreError = "Service unavailable"),
+                UsersActions(onMore = { more++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("Service unavailable").assertExists()
+        rule.onNodeWithText(InstanceAdminText.TRY_AGAIN).performClick()
+        assertEquals(1, more)
+    }
+
+    @Test
     fun aUsersActionsAreOffWithCoresReason() {
         val reasons = UserActionsModel(
             ban = InstanceAdminText.TARGET_OWNER,
@@ -181,6 +203,26 @@ class InstanceAdminScreensTest {
         rule.onNodeWithTag(InstanceAdminTags.action("owner")).assertIsNotEnabled()
         rule.onNodeWithTag(InstanceAdminTags.action("delete")).assertIsNotEnabled()
         rule.onNodeWithTag(InstanceAdminTags.action("password")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun unbanSendsWithNoDialog() {
+        var asked: UserPanel? = null
+        var unbans = 0
+        var confirms = 0
+        show {
+            InstanceUserScreen(
+                UserPageModel(user = Load.Ready(ada.copy(banned = true))),
+                all,
+                UserActions(onAsk = { asked = it }, onUnban = { unbans++ }, onConfirm = { confirms++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithTag(InstanceAdminTags.action("unban")).performClick()
+        assertEquals(1, unbans)
+        assertNull(asked)
+        assertEquals(0, confirms)
+        rule.onNodeWithText(InstanceAdminText.BAN_USER).assertDoesNotExist()
     }
 
     @Test
@@ -360,6 +402,13 @@ class InstanceAdminScreensTest {
         rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).assertIsEnabled()
         rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).performScrollTo().performClick()
         assertEquals(1, saved)
+    }
+
+    @Test
+    fun aUserPageNeverPrintsItsPassword() {
+        val printed = UserPageModel(password = "a-long-password").toString()
+        assertTrue(printed.contains("***"))
+        assertTrue(!printed.contains("a-long-password"))
     }
 
     /** The editable text inside a kit TextField tagged [tag]. */

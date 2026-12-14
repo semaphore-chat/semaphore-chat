@@ -23,6 +23,7 @@ import app.semaphorechat.android.screens.InviteExpiryChoice
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.RegistrationChoice
 import app.semaphorechat.android.screens.SettingsField
+import app.semaphorechat.android.screens.UserActions
 import app.semaphorechat.android.screens.UserActionsModel
 import app.semaphorechat.android.screens.UserPanel
 import app.semaphorechat.android.screens.UsersQuery
@@ -296,10 +297,29 @@ class InstanceAdminStoreTest {
         val core = FakeBackend().apply { user = Load.Ready(banned) }
         val store = InstanceAdminStore(core, this)
         store.openUser("u1")
-        store.unban()
+        // The Unban row is wired straight to the store's unban: no dialog, no confirm.
+        val actions = UserActions(onUnban = store::unban)
+        actions.onUnban()
         advanceUntilIdle()
         assertEquals(listOf("u1"), core.unbans)
+        assertTrue(core.bans.isEmpty())
         assertTrue(store.model.value.user.error == null)
+    }
+
+    @Test
+    fun confirmingBanOnARowThatBecameBannedSendsNothing() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.Ban)
+        // Another admin banned them while this dialog was open.
+        core.user = Load.Ready(row.copy(banned = true))
+        store.retry()
+        store.confirm()
+        advanceUntilIdle()
+        assertTrue(core.bans.isEmpty())
+        assertTrue(core.unbans.isEmpty())
+        assertNull(store.model.value.user.panel)
     }
 
     @Test
@@ -353,6 +373,8 @@ class InstanceAdminStoreTest {
         advanceUntilIdle()
         assertEquals(listOf("u1" to "a-long-password"), core.passwords)
         assertEquals(InstanceAdminText.PASSWORD_RESET, store.model.value.user.notice)
+        // The sent password isn't kept in the page's state.
+        assertEquals("", store.model.value.user.password)
     }
 
     @Test
@@ -587,6 +609,13 @@ class InstanceAdminStoreTest {
         assertTrue(!store.model.value.users.loadingMore)
         assertEquals(Load.Ready(listOf(row)), store.model.value.users.rows)
         assertTrue(store.model.value.users.more)
+        assertTrue(store.model.value.users.moreError!!.contains("Missing permissions"))
+        core.actionFails = false
+        store.loadMore()
+        assertNull(store.model.value.users.moreError)
+        advanceUntilIdle()
+        assertEquals(2, core.moreReads)
+        assertNull(store.model.value.users.moreError)
     }
 
     @Test
@@ -602,5 +631,64 @@ class InstanceAdminStoreTest {
         advanceUntilIdle()
         assertNull(store.model.value.openUserId)
         assertTrue(store.model.value.user.error == null)
+    }
+
+    @Test
+    fun anActionRunningWhenTheSameUserPageReopensKeepsItBusy() = runTest {
+        val core = FakeBackend().apply { actionGate = CompletableDeferred() }
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.Ban)
+        store.confirm()
+        runCurrent()
+        assertTrue(store.model.value.user.busy)
+        // A rotation: the page closes and opens again while the request is still on its way.
+        store.closeUser()
+        store.openUser("u1")
+        assertTrue(store.model.value.user.busy)
+        core.actionGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(!store.model.value.user.busy)
+        assertEquals(1, core.bans.size)
+    }
+
+    @Test
+    fun aRowWhoseActionCoreRefusesSendsNothing() = runTest {
+        val blocked = row.copy(
+            actions = UserActionsModel(ban = InstanceAdminText.TARGET_OWNER, roles = InstanceAdminText.RANK),
+        )
+        val core = FakeBackend().apply {
+            user = Load.Ready(blocked)
+            roles = Load.Ready(InstanceRolesModel(available = listOf(InstanceRoleItem("r1", "Admin", held = false))))
+        }
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.Ban)
+        store.confirm()
+        store.toggleRole("r1", held = false)
+        advanceUntilIdle()
+        assertTrue(core.bans.isEmpty())
+        assertTrue(core.assigned.isEmpty())
+        assertEquals(UserPanel.Ban, store.model.value.user.panel)
+    }
+
+    @Test
+    fun resettingForgetsTheRightsThePagesAndTheDraft() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Settings)
+        store.changeField(SettingsField.Name, "Lumen Lab")
+        store.openUser("u1")
+        store.askPanel(UserPanel.Ban)
+        store.setSearch("ada")
+        store.reset()
+        assertEquals(InstanceAdminState(), store.model.value)
+        // The next session reads the server's values again, not the last account's draft or base.
+        store.read()
+        store.open(InstanceAdminSection.Settings)
+        val form = (store.model.value.settings as Load.Ready).value
+        assertEquals("Lumen", form.name)
+        assertTrue(!form.dirty)
     }
 }

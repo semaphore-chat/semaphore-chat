@@ -53,6 +53,7 @@ import app.semaphorechat.android.kit.TabsVariant
 import app.semaphorechat.android.kit.TabItem
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
+import app.semaphorechat.android.kit.TextFieldType
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.personColour
@@ -87,25 +88,31 @@ object InstanceAdminTags {
     fun action(action: String) = "instance-admin-action-$action"
 }
 
-/** The admin area's list: a row per section this user may open. */
+/**
+ * The admin area's list: every section part 1 ships, a locked one off with the permission it needs
+ * (desktop lists every page and disables what the rights don't open).
+ */
 @Composable
 fun InstanceAdminListScreen(
-    sections: List<InstanceAdminSection>?,
+    rights: InstanceRights?,
     onOpen: (InstanceAdminSection) -> Unit,
     onBack: () -> Unit,
 ) {
     SettingsFrame(InstanceAdminText.TITLE, onBack) {
-        if (sections == null) {
+        if (rights == null) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) { repeat(4) { Skeleton(SkeletonShape.TextLines(1)) } }
             return@SettingsFrame
         }
         Column(Modifier.testTag(InstanceAdminTags.LIST), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
-            sections.forEach { section ->
+            InstanceAdminSection.entries.forEach { section ->
+                val locked = sectionLockedReason(section, rights)
                 ListRow(
                     section.title,
+                    secondary = locked,
                     size = ListRowSize.Lg,
                     leading = { Icon(section.icon(), size = IconSize.Md) },
-                    chevron = true,
+                    chevron = locked == null,
+                    enabled = locked == null,
                     onClick = { onOpen(section) },
                     modifier = Modifier.testTag(InstanceAdminTags.section(section)),
                 )
@@ -343,6 +350,7 @@ fun InstanceUsersScreen(
                         }
                     }
                 }
+                page.moreError?.let { Alert(AlertSeverity.Danger, it, action = AlertAction(InstanceAdminText.TRY_AGAIN, actions.onMore)) }
                 if (page.more) {
                     Button(
                         InstanceAdminText.LOAD_MORE,
@@ -459,6 +467,8 @@ fun InstanceUserScreen(
 /** What one user's page does. */
 class UserActions(
     val onAsk: (UserPanel) -> Unit = {},
+    /** Unban asks nothing (desktop's menu): it sends the change and the page reads it again. */
+    val onUnban: () -> Unit = {},
     val onCancel: () -> Unit = {},
     val onConfirm: () -> Unit = {},
     val onPassword: (String) -> Unit = {},
@@ -507,7 +517,17 @@ private fun UserActionRows(row: InstanceUserRow, page: UserPageModel, actions: U
             )
             UserActionRow(InstanceAdminText.RESET_PASSWORD, Icons.RotateCcwKey, row.actions.resetPassword, busy, InstanceAdminTags.action("password"), actions, UserPanel.ResetPassword)
             if (row.banned) {
-                UserActionRow(InstanceAdminText.UNBAN_USER, Icons.Ban, row.actions.unban, busy, InstanceAdminTags.action("unban"), actions, UserPanel.Ban, danger = true)
+                UserActionRow(
+                    InstanceAdminText.UNBAN_USER,
+                    Icons.Ban,
+                    row.actions.unban,
+                    busy,
+                    InstanceAdminTags.action("unban"),
+                    actions,
+                    UserPanel.Ban,
+                    danger = true,
+                    onClick = actions.onUnban,
+                )
             } else {
                 UserActionRow(InstanceAdminText.BAN, Icons.Ban, row.actions.ban, busy, InstanceAdminTags.action("ban"), actions, UserPanel.Ban, danger = true)
             }
@@ -526,6 +546,8 @@ private fun UserActionRow(
     actions: UserActions,
     panel: UserPanel,
     danger: Boolean = false,
+    /** Sends at once instead of asking (Unban); the dialog panels leave it null. */
+    onClick: (() -> Unit)? = null,
 ) {
     ListRow(
         label,
@@ -537,7 +559,7 @@ private fun UserActionRow(
         chevron = reason == null,
         enabled = reason == null && !busy,
         busy = busy,
-        onClick = { actions.onAsk(panel) },
+        onClick = onClick ?: { actions.onAsk(panel) },
     )
 }
 
@@ -600,6 +622,7 @@ private fun ResetPasswordDialog(open: Boolean, page: UserPageModel, username: St
                 label = InstanceAdminText.NEW_PASSWORD,
                 error = problem,
                 enabled = !page.busy,
+                type = TextFieldType.Password,
                 modifier = Modifier.testTag(InstanceAdminTags.RESET_PASSWORD),
             )
         },

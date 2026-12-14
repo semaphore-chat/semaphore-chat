@@ -76,6 +76,7 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
             actions = remember(store) {
                 UserActions(
                     onAsk = store::askPanel,
+                    onUnban = store::unban,
                     onCancel = store::cancelPanel,
                     onConfirm = store::confirm,
                     onPassword = store::setPassword,
@@ -86,7 +87,7 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
             onBack = model::back,
         )
         route.section == null -> InstanceAdminListScreen(
-            sections = sections,
+            rights = rights,
             onOpen = { model.navigator.openInstanceAdminSection(it) },
             onBack = model::back,
         )

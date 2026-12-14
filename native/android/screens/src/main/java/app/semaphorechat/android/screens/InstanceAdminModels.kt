@@ -68,6 +68,10 @@ fun sectionPermission(section: InstanceAdminSection): String = when (section) {
     InstanceAdminSection.Settings -> InstanceAdminText.PERM_READ_SETTINGS
 }
 
+/** A section the rights don't open says what it needs, as desktop's `needs` note; null when it opens. */
+fun sectionLockedReason(section: InstanceAdminSection, rights: InstanceRights): String? =
+    if (rights.contains(section)) null else InstanceAdminText.joinPermission(sectionPermission(section))
+
 /** The words the instance admin screens share with their tests. */
 object InstanceAdminText {
     const val TITLE = "Instance admin"
@@ -122,6 +126,7 @@ object InstanceAdminText {
     const val LOADING_USERS = "Loading users"
     const val NO_USERS = "No users match these filters"
     const val LOAD_MORE = "Load more"
+    const val LOAD_MORE_FAILED = "Couldn't load more users."
     const val OWNER_TAG = "Owner"
     const val BANNED_TAG = "Banned"
     const val ACTIONS = "Actions"
@@ -321,6 +326,8 @@ data class InstanceUsersPage(
     val rows: Load<List<InstanceUserRow>> = Load.Loading,
     val more: Boolean = false,
     val loadingMore: Boolean = false,
+    /** Load more failed: the server's words, until the next try. */
+    val moreError: String? = null,
 )
 
 /** What a user's page has open, if anything. */
@@ -349,7 +356,11 @@ data class UserPageModel(
     val busy: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
-)
+) {
+    /** The typed password is a secret, and a data class would print it in logs and test failures. */
+    override fun toString(): String =
+        "UserPageModel(user=$user, roles=$roles, panel=$panel, password=${if (password.isEmpty()) "\"\"" else "\"***\""}, busy=$busy, error=$error, notice=$notice)"
+}
 
 /** The password's rule, as `ResetPasswordDto` counts it; an empty field isn't wrong yet. */
 fun passwordError(typed: String): String? = when {
