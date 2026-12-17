@@ -38,18 +38,20 @@ class ConnectionService : Service() {
         when (intent?.action) {
             ACTION_DISCONNECT, ACTION_STOP -> {
                 AppLog.i(TAG, if (intent.action == ACTION_DISCONNECT) "disconnect asked" else "stop asked")
+                AppLog.d(TAG, "connection service stop reason=${if (intent.action == ACTION_DISCONNECT) "disconnect" else "stop"}")
                 stop()
                 return START_NOT_STICKY
             }
         }
         val host = intent?.getStringExtra(EXTRA_HOST).orEmpty()
         AndroidNotifier.createChannels(this)
+        val foregroundType = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         try {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
                 connectionNotification(this, host),
-                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+                foregroundType,
             )
         } catch (failed: RuntimeException) {
             // POST_NOTIFICATIONS revoked between the check and now, or a start the system no longer
@@ -63,11 +65,15 @@ class ConnectionService : Service() {
         running = true
         SemaphoreHost.keepConnected(true)
         AppLog.i(TAG, "running")
+        AppLog.d(TAG, "connection service started")
+        AppLog.d(TAG, "connection foreground type set type=$foregroundType")
+        AppLog.d(TAG, "notification posted channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
         return START_NOT_STICKY
     }
 
     private fun stop() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
         // Stopped as of now: the system's `onDestroy` follows, and `stop` must not send a second
         // command meanwhile.
         running = false
@@ -80,6 +86,7 @@ class ConnectionService : Service() {
         starting = false
         SemaphoreHost.keepConnected(false)
         AppLog.i(TAG, "stopped")
+        AppLog.d(TAG, "connection service stopped")
         super.onDestroy()
     }
 

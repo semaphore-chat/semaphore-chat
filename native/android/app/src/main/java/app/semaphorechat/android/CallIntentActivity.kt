@@ -16,9 +16,12 @@ import android.os.Bundle
  * exported, so only this app's own PendingIntents reach it. It passes the tap to [SemaphoreHost],
  * opens [MainActivity] with nothing in the intent, and closes.
  */
+private const val TAG = "SemaphoreRing"
+
 class CallIntentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.d(TAG, "activity created action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         val answer = intent?.action == IncomingCallNotification.ACTION_ANSWER
         val show = intent?.action == IncomingCallNotification.ACTION_SHOW
         val ring = if (answer || show) RingExtras.of(intent?.extras) else null
@@ -33,5 +36,20 @@ class CallIntentActivity : Activity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         )
         finish()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLog.d(TAG, "activity started action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLog.d(TAG, "activity stopped action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        AppLog.d(TAG, "activity destroyed action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
     }
 }

@@ -59,6 +59,8 @@ interface LastCommunity {
     fun set(server: String, communityId: String)
 }
 
+private const val TAG = "SemaphoreModel"
+
 /** The notice a refused or ended session leaves on the sign-in screen. */
 const val SESSION_ENDED = "Your session ended. Sign in again."
 
@@ -674,6 +676,7 @@ class AppModel(
         if (tap.answer) {
             // Core holds the ring until the join runs: stop its ringtone now, without declining.
             runCatching { core.stopRingFor(tap.ring.dmGroupId) }
+            runCatching { AppLog.d(TAG, "call answered dm=${tap.ring.dmGroupId}") }
             answerState.value = AnswerRequest(tap.ring.dmGroupId, tap.ring.name)
         }
     }
@@ -685,6 +688,7 @@ class AppModel(
 
     /** The in-app ring's Decline: core stops the ring and tells the server. */
     fun declineRing() {
+        runCatching { AppLog.d(TAG, "call rejected dm=${ringing.value?.dmGroupId ?: "none"}") }
         scope.launch { runCatching { core.declineIncomingCall() } }
     }
 

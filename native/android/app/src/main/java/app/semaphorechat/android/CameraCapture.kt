@@ -115,6 +115,7 @@ fun rememberCamera(conversation: String, readLimit: () -> Long, onCaptured: (Sha
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val rationale = context.findActivity()?.shouldShowRequestPermissionRationale(VOICE_CAMERA) == true
+        AppLog.d(TAG, "permission $VOICE_CAMERA granted=$granted")
         CameraPermissionPrefs.update(context) { cameraDenialOnAnswer(it, granted, rationale) }
         val kind = askingFor
         askingFor = null

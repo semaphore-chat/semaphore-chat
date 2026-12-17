@@ -335,6 +335,7 @@ class PushRegistrar(
             }
             distributors.save(distributor)
             log("using distributor $distributor")
+            runCatching { AppLog.d(TAG, "push distributor selected package=$distributor") }
         }
         try {
             distributors.register(vapid, MESSAGE_FOR_DISTRIBUTOR)
@@ -379,6 +380,7 @@ class PushRegistrar(
             log("unregister failed: ${failed.javaClass.simpleName}")
         }
         store.clear()
+        runCatching { AppLog.d(TAG, "push endpoint unregistered reason=sign_out") }
     }
 
     /**
@@ -394,6 +396,7 @@ class PushRegistrar(
         }
         store.clear()
         log("session ended: push cleared")
+        runCatching { AppLog.d(TAG, "push endpoint unregistered reason=session_ended") }
     }
 
     /**
@@ -410,6 +413,7 @@ class PushRegistrar(
         }
         clearAccepted()
         log("retired the accepted endpoint")
+        runCatching { AppLog.d(TAG, "push endpoint changed reason=retired") }
         if (core != null && server != null) flushStale(core, server, keep = null)
     }
 
@@ -443,6 +447,7 @@ class PushRegistrar(
     suspend fun unregistered() = lock.withLock {
         store.clear()
         log("distributor unregistered")
+        runCatching { AppLog.d(TAG, "push endpoint unregistered distributor=${runCatching { distributors.saved() }.getOrNull() ?: "none"}") }
     }
 
     /** The distributor refused: keep nothing that would claim push still works. */
@@ -454,6 +459,7 @@ class PushRegistrar(
             log("removing the distributor failed: ${failed.javaClass.simpleName}")
         }
         log("registration failed: $reason")
+        runCatching { AppLog.d(TAG, "push endpoint unregistered reason=${reason.lowercase()}") }
     }
 
     /**
@@ -504,6 +510,7 @@ class PushRegistrar(
         store.endpointPubKey = pending.pubKey
         store.endpointAuth = pending.auth
         log("subscribed at ${endpointHost(pending.url)}")
+        runCatching { AppLog.d(TAG, "push endpoint registered distributor=${runCatching { distributors.saved() }.getOrNull() ?: "none"}") }
         onAccepted()
         flushStale(core, server, keep = pending.url)
         // The old endpoint is another topic on the same server; one on another server cannot be
@@ -521,6 +528,8 @@ class PushRegistrar(
     }
 
     companion object {
+        private const val TAG = "SemaphorePush"
+
         /** Shown by the distributor's UI to identify this registration. */
         const val MESSAGE_FOR_DISTRIBUTOR = "Semaphore Chat"
 
@@ -569,6 +578,8 @@ object PushController {
     /** The distributor's endpoint: kept for the next start when there is no session yet. */
     fun onEndpoint(context: Context, endpoint: PushEndpointKeys) {
         PrefsPushStore(context).pending = endpoint
+        val distributor = runCatching { UnifiedPushDistributor(context).saved() }.getOrNull()
+        AppLog.d(TAG, "push endpoint changed distributor=${distributor ?: "none"}")
         val session = SemaphoreHost.current() ?: return
         val state = session.host.core().session()
         if (state !is SessionState.SignedIn) return
@@ -631,6 +642,7 @@ object PushController {
             refresh(context)
             return
         }
+        AppLog.d(TAG, "push endpoint changed distributor=$packageName")
         retireThen(context) {
             if (runCatching { distributors.saved() }.getOrNull() != null) {
                 runCatching { distributors.unregister() }
@@ -733,28 +745,42 @@ class SemaphorePushService : PushService() {
         // No signed-in session owns this registration: the server may still post here until its
         // own bookkeeping catches up, but nothing is shown for it.
         if (PrefsPushStore(this).owner == null) {
+            AppLog.d(TAG, "push received kind=other")
             AppLog.i(TAG, "dropped a push: no session owner")
             return
         }
         if (!message.decrypted) {
             // The distributor's bytes are not a payload this build can read; never guess.
+            AppLog.d(TAG, "push received kind=other")
+            AppLog.d(TAG, "push decrypt failed kind=undecrypted")
             AppLog.i(TAG, "dropped an undecrypted push")
             return
         }
         when (val payload = parsePush(message.content)) {
-            null -> AppLog.i(TAG, "dropped a push payload this build does not understand")
+            null -> {
+                AppLog.d(TAG, "push received kind=other")
+                AppLog.i(TAG, "dropped a push payload this build does not understand")
+            }
             is PushPayload.Message -> {
                 // The payload has no settings: honour the user's sound-off from the last run that
                 // saw core's notification settings. Silence is the same plan AndroidNotifier posts.
                 val notification = payload.notification
+                AppLog.d(TAG, "push received kind=message id=${notification.id} tag=${notification.tag}")
                 val shown = if (PrefsPushStore(this).playSound) notification else notification.copy(sound = null)
                 notifier.show(shown)
             }
-            is PushPayload.CallRing -> ring(payload.ring)
-            is PushPayload.CallCancel -> cancel(payload.cancel)
+            is PushPayload.CallRing -> {
+                AppLog.d(TAG, "push received kind=ring dm=${payload.ring.dmGroupId}")
+                ring(payload.ring)
+            }
+            is PushPayload.CallCancel -> {
+                AppLog.d(TAG, "push received kind=decline dm=${payload.cancel.dmGroupId}")
+                cancel(payload.cancel)
+            }
             // The troubleshooter's test (`POST /api/push/test`): shown on the mention channel,
             // and its arrival recorded for the screen waiting on it.
             is PushPayload.Test -> {
+                AppLog.d(TAG, "push received kind=other")
                 TestNotification.post(this, payload.title, payload.body)
                 PushTestProbe.arrived()
                 AppLog.i(TAG, "a test push arrived")

@@ -198,7 +198,9 @@ class LiveKitRoomGateway(
     override suspend fun switchCamera(facing: CameraFacing): Boolean {
         val local = runCatching { liveRoom().localParticipant }.getOrNull() ?: return false
         val track = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return false
-        return runCatching { track.switchCamera(position = facing.toCameraPosition()) }.isSuccess
+        val switched = runCatching { track.switchCamera(position = facing.toCameraPosition()) }.isSuccess
+        if (switched) AppLog.d(TAG, "camera flipped facing=${if (facing == CameraFacing.Front) "front" else "back"}")
+        return switched
     }
 
     private fun CameraFacing.toCameraPosition(): CameraPosition = when (this) {
@@ -228,6 +230,7 @@ class LiveKitRoomGateway(
             }
         }
         local.setCameraEnabled(on)
+        AppLog.d(TAG, if (on) "camera opened" else "camera closed")
     }
 
     private fun metered(): Boolean =
@@ -278,7 +281,10 @@ class LiveKitRoomGateway(
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                     val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                     val before = last.getAndSet(metered)
-                    if (before != null && before != metered) send(RoomGateway.Event.MeteredChanged(metered))
+                    if (before != null && before != metered) {
+                        AppLog.d(TAG, "network metered=$metered")
+                        send(RoomGateway.Event.MeteredChanged(metered))
+                    }
                 }
             }
             networkCallback = callback

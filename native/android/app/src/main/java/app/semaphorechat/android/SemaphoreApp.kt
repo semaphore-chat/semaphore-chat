@@ -10,6 +10,8 @@ import io.livekit.android.util.LoggingLevel
  * whichever component starts the process (a push, a share target, a deep link), not only
  * [MainActivity].
  */
+private const val TAG = "SemaphoreApp"
+
 class SemaphoreApp : Application() {
     override fun onCreate() {
         super.onCreate()
@@ -19,6 +21,7 @@ class SemaphoreApp : Application() {
         // libsemaphore_mobile.so. It doesn't check that the Kotlin half
         // (org.rustls.platformverifier) is present: a stripped one shows up at the first handshake.
         NativeLib.init(this)
+        AppLog.d(TAG, "process start")
         // The LiveKit SDK logs nothing by default, so a failed negotiation (an answer it refused
         // or dropped, an offer it could not send) left no trace in the device tests' logcat
         // (#1303). Debug builds, which the device tests run, log it under the SDK's own tags.

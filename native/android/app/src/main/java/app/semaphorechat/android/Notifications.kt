@@ -386,6 +386,7 @@ class AndroidNotifier(
             manager.notify(plan.tag, 0, built)
             manager.notify(SUMMARY_TAG, 0, summary())
             AppLog.i(TAG, "posted ${notification.id} (${plan.kind})")
+            AppLog.d(TAG, "notification posted channel=${plan.channel} id=${notification.id} tag=${plan.tag}")
         } catch (refused: SecurityException) {
             // The permission was revoked between the check and the post.
             AppLog.w(TAG, "not posting ${notification.id} (${plan.kind}): ${refused.javaClass.simpleName}")
@@ -498,21 +499,26 @@ class AndroidNotifier(
     }
 
     override fun withdraw(tag: String): Unit = synchronized(LOCK) {
+        val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
         manager.cancel(tag, 0)
         // The summary goes with the last of its group.
         val left = manager.activeNotifications.count { it.tag != null && it.tag != SUMMARY_TAG && it.notification.group == GROUP && it.tag != tag }
         if (left == 0) manager.cancel(SUMMARY_TAG, 0)
         AppLog.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
+        AppLog.d(TAG, "notification cancelled channel=${active?.notification?.channelId ?: "unknown"} id=${active?.id ?: 0} tag=$tag")
     }
 
     override fun clearAll(): Unit = synchronized(LOCK) {
-        manager.activeNotifications
-            .filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
-            .forEach { manager.cancel(it.tag, it.id) }
+        val active = manager.activeNotifications.filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
+        active.forEach {
+            AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
+            manager.cancel(it.tag, it.id)
+        }
         // The session's conversations leave Android's shortcut and people lists with it.
         runCatching { ConversationShortcuts.removeAll(context) }
             .onFailure { AppLog.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
         AppLog.i(TAG, "cleared the session's notifications")
+        AppLog.d(TAG, "notifications cleared count=${active.size}")
     }
 
     private fun summary() = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
