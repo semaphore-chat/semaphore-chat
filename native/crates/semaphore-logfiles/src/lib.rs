@@ -201,7 +201,10 @@ fn debug_until_at(logs_dir: &Path, now: SystemTime) -> Option<SystemTime> {
     let text = std::fs::read_to_string(&path).ok()?;
     let expiry_secs: u64 = text.trim().parse().ok()?;
     let expiry = UNIX_EPOCH.checked_add(Duration::from_secs(expiry_secs))?;
-    if unix_seconds(now) >= expiry_secs {
+    // Past, or further ahead than one debug period can reach (a clock that was wrong when it was
+    // turned on): off, and the file goes.
+    let now_secs = unix_seconds(now);
+    if now_secs >= expiry_secs || expiry_secs > now_secs.saturating_add(DEBUG_DURATION.as_secs()) {
         let _ = std::fs::remove_file(&path);
         return None;
     }
@@ -295,15 +298,22 @@ impl Logger {
     }
 
     fn refresh_effective(&self) {
-        let active = self.debug_until.load(Ordering::Acquire) != 0;
-        let effective = if active {
-            self.base.max(LevelFilter::Debug)
-        } else {
-            self.base
-        };
-        self.level.store(filter_rank(effective), Ordering::Release);
-        if self.is_process() {
-            log::set_max_level(effective.max(LevelFilter::Info));
+        // Another thread can change the expiry between the read and the stores (debug turned on
+        // again in the second it expired): go round until the level matches what was read.
+        loop {
+            let expiry = self.debug_until.load(Ordering::Acquire);
+            let effective = if expiry != 0 {
+                self.base.max(LevelFilter::Debug)
+            } else {
+                self.base
+            };
+            self.level.store(filter_rank(effective), Ordering::Release);
+            if self.is_process() {
+                log::set_max_level(effective.max(LevelFilter::Info));
+            }
+            if self.debug_until.load(Ordering::Acquire) == expiry {
+                return;
+            }
         }
     }
 
@@ -721,6 +731,11 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 pub fn export_zip(logs_dir: &Path, dest: &Path, about: &str) -> io::Result<()> {
     let mut files = log_entries(logs_dir)?;
     files.sort();
+    export_listed(logs_dir, &files, dest, about)
+}
+
+/// [`export_zip`] for names already listed: a name gone by the time it is read is skipped.
+fn export_listed(logs_dir: &Path, files: &[String], dest: &Path, about: &str) -> io::Result<()> {
     let Some(file_name) = dest.file_name() else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -737,8 +752,14 @@ pub fn export_zip(logs_dir: &Path, dest: &Path, about: &str) -> io::Result<()> {
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         zip.start_file("about.txt", options)?;
         zip.write_all(about.as_bytes())?;
-        for name in &files {
-            let bytes = std::fs::read(logs_dir.join(name))?;
+        for name in files {
+            // A rotation can rename or remove a file between the listing and this read: skip it
+            // rather than lose the whole export.
+            let bytes = match std::fs::read(logs_dir.join(name)) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
             zip.start_file(name, options)?;
             zip.write_all(&bytes)?;
         }
@@ -1429,6 +1450,22 @@ mod tests {
     }
 
     #[test]
+    fn an_expiry_beyond_one_debug_period_reads_as_off() {
+        let dir = TempDir::new();
+        let file = dir.0.join(DEBUG_FILE);
+        let now = UNIX_EPOCH + Duration::from_secs(1000);
+        let furthest = 1000 + DEBUG_DURATION.as_secs();
+        fs::write(&file, furthest.to_string()).unwrap();
+        assert_eq!(
+            debug_until_at(&dir.0, now),
+            Some(UNIX_EPOCH + Duration::from_secs(furthest))
+        );
+        fs::write(&file, (furthest + 1).to_string()).unwrap();
+        assert_eq!(debug_until_at(&dir.0, now), None, "a clock that was ahead");
+        assert!(!file.exists(), "the file goes");
+    }
+
+    #[test]
     fn garbage_in_the_debug_file_reads_as_off() {
         let dir = TempDir::new();
         let file = dir.0.join(DEBUG_FILE);
@@ -1733,6 +1770,20 @@ mod tests {
             .filter(|name| name.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn a_file_rotated_away_during_an_export_is_skipped() {
+        let dir = TempDir::new();
+        let out = TempDir::new();
+        fs::write(dir.0.join("semaphore.log"), "kept\n").unwrap();
+        let listed = vec!["semaphore.4.log".to_owned(), "semaphore.log".to_owned()];
+        let dest = out.0.join("logs.zip");
+        export_listed(&dir.0, &listed, &dest, "about").unwrap();
+        let entries = zip_entries(&dest);
+        let names: Vec<&str> = entries.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names, ["about.txt", "semaphore.log"]);
+        assert_eq!(entries[1].1, b"kept\n");
     }
 
     #[test]
