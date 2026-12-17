@@ -89,6 +89,12 @@ pub trait Echo: Send + Sync {
     /// it. The line itself already carries the level; this is for consoles such as logcat that
     /// choose a priority per record.
     fn line(&self, level: Level, line: Arguments<'_>);
+
+    /// Whether records from `target` go to the console. A target whose lines the console already
+    /// has (Kotlin's own lines, written to logcat before they reach the files) says no.
+    fn echoes(&self, _target: &str) -> bool {
+        true
+    }
 }
 
 /// The installed process logger, so a runtime debug toggle reaches its level at once.
@@ -442,10 +448,12 @@ impl Log for Logger {
         // address would otherwise hide it. Every target: libwebrtc's own lines (target
         // `libwebrtc…`) print ICE candidates.
         let message = one_line(&redact_addresses(&redacted));
-        self.echo.line(
-            record.level(),
-            format_args!("{} {}: {}", record.level(), record.target(), message),
-        );
+        if self.echo.echoes(record.target()) {
+            self.echo.line(
+                record.level(),
+                format_args!("{} {}: {}", record.level(), record.target(), message),
+            );
+        }
         let Some(files) = self.files.get() else {
             return;
         };
@@ -923,6 +931,46 @@ mod tests {
         fn line(&self, _: Level, line: Arguments<'_>) {
             self.0.lock().unwrap().push(line.to_string());
         }
+    }
+
+    /// A console that already has `semaphore_android::` lines, as logcat does.
+    #[derive(Default)]
+    struct SelectiveEcho(Mutex<Vec<String>>);
+
+    impl Echo for SelectiveEcho {
+        fn line(&self, _: Level, line: Arguments<'_>) {
+            self.0.lock().unwrap().push(line.to_string());
+        }
+
+        fn echoes(&self, target: &str) -> bool {
+            !target.starts_with("semaphore_android::")
+        }
+    }
+
+    #[test]
+    fn a_target_the_console_refuses_still_reaches_the_file() {
+        let dir = TempDir::new();
+        let console: Arc<SelectiveEcho> = Arc::default();
+        let echo: Arc<dyn Echo> = console.clone();
+        let logger = Logger::new(echo, dir.0.clone(), LevelFilter::Info, false, None);
+        logger.attach_with_sizes(&dir.0, tiny(3, 1000));
+        log_line(
+            &logger,
+            Level::Info,
+            "semaphore_android::Push",
+            "from kotlin",
+        );
+        log_line(&logger, Level::Info, "semaphore_mobile", "from rust");
+        assert_eq!(
+            *console.0.lock().unwrap(),
+            ["INFO semaphore_mobile: from rust"]
+        );
+        let text = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
+        assert!(
+            text.contains("semaphore_android::Push: from kotlin"),
+            "{text}"
+        );
+        assert!(text.contains("semaphore_mobile: from rust"), "{text}");
     }
 
     #[cfg(unix)]

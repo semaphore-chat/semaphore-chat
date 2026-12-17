@@ -223,6 +223,11 @@ impl Echo for LogcatEcho {
             );
         }
     }
+
+    /// Kotlin's lines are already in logcat under their own tags (`AppLog`): files only.
+    fn echoes(&self, target: &str) -> bool {
+        !target.starts_with(ANDROID_TARGET_PREFIX)
+    }
 }
 
 #[cfg(test)]

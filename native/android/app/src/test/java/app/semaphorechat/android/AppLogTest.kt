@@ -16,13 +16,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 
 /** [AppLog]'s seam: with no native library installed it only writes to logcat, and a sink hears
- * the same lines once NativeLib has one. */
-@RunWith(RobolectricTestRunner::class)
+ * the same lines once NativeLib has one. On [NativeSharingTestRunner] like every Robolectric test
+ * here: it sorts first, and the sandbox it makes is the one the later tests at SDK 34 reuse. */
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AppLogTest {
     @Before
