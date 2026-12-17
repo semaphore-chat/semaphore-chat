@@ -112,6 +112,7 @@ open class CallService : Service() {
         when (intent?.action) {
             ACTION_LEAVE -> {
                 AppLog.i(TAG, "leave asked")
+                AppLog.d(TAG, "call service stop reason=leave")
                 // The service stays foreground until core has left, at most [LEAVE_TIMEOUT_MS]:
                 // leaving may take a moment, and the process must outlive the call for it.
                 scope.launch {
@@ -159,6 +160,7 @@ open class CallService : Service() {
             }
             ACTION_STOP -> {
                 AppLog.i(TAG, "stop asked")
+                AppLog.d(TAG, "call service stop reason=stop")
                 stop()
                 return START_NOT_STICKY
             }
@@ -171,6 +173,7 @@ open class CallService : Service() {
         AndroidNotifier.createChannels(this)
         if (!enterForeground()) {
             starting = false
+            AppLog.d(TAG, "call service stop reason=foreground_refused")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -178,6 +181,7 @@ open class CallService : Service() {
         running = true
         SemaphoreHost.inCall(true)
         AppLog.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
+        AppLog.d(TAG, "call service started mic=$micAllowed camera=$cameraOn")
         return START_NOT_STICKY
     }
 
@@ -256,6 +260,8 @@ open class CallService : Service() {
     /** `ServiceCompat.startForeground`, overridable so a test can refuse the first (mic) call. */
     internal open fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
         ServiceCompat.startForeground(this, id, notification, type)
+        AppLog.d(TAG, "call foreground type set type=$type")
+        AppLog.d(TAG, "notification posted channel=${NotifyChannels.CALLS} id=$id")
     }
 
     private fun notification() = CallNotification.build(this, room, micAllowed, muted, cameraOn)
@@ -268,6 +274,7 @@ open class CallService : Service() {
 
     private fun stop() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CALLS} id=$NOTIFICATION_ID")
         running = false
         starting = false
         stopSelf()
@@ -279,6 +286,7 @@ open class CallService : Service() {
         scope.cancel()
         SemaphoreHost.inCall(false)
         AppLog.i(TAG, "stopped")
+        AppLog.d(TAG, "call service stopped")
         super.onDestroy()
     }
 

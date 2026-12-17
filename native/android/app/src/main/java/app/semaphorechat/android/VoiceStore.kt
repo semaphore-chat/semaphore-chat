@@ -85,6 +85,8 @@ import app.semaphorechat.android.screens.JoinFailureNotice
 import app.semaphorechat.android.screens.serverHostShown
 import kotlinx.coroutines.CancellationException
 
+private const val TAG = "SemaphoreVoice"
+
 /**
  * The voice commands the store makes: core in the app, a fake in `VoiceStoreTest`. A tiny surface,
  * so the join, leave and retry rules are a JVM test without the FFI or a room.
@@ -819,6 +821,7 @@ class VoiceStore(
                 call.status != CallStatus.Connecting && call.micAllowed && !micOff(call)
             if (wanted == pushToTalkHeld) return@launch
             pushToTalkHeld = wanted
+            runCatching { AppLog.d(TAG, "push to talk ${if (wanted) "pressed" else "released"}") }
             engineControls.setPushToTalkHeld(wanted)
             callState.value = callState.value?.copy(pushToTalkHeld = wanted)
         }
@@ -832,6 +835,7 @@ class VoiceStore(
     private fun releasePushToTalk() {
         if (!pushToTalkHeld) return
         pushToTalkHeld = false
+        runCatching { AppLog.d(TAG, "push to talk released") }
         engineControls.setPushToTalkHeld(false)
         callState.value = callState.value?.copy(pushToTalkHeld = false)
     }
@@ -1088,6 +1092,7 @@ class VoiceStore(
             return
         }
         currentRoom = room
+        runCatching { AppLog.d(TAG, "call connection created ${callRoomFields(room)}") }
         prejoinState.value = null
         prejoinRoom = null
         notifiedMuted = null
@@ -1292,6 +1297,7 @@ class VoiceStore(
                 return@launch
             }
             currentRoom = ended.room
+            runCatching { AppLog.d(TAG, "call connection created ${callRoomFields(ended.room)}") }
             notifiedMuted = null
             refresh()
             if (callState.value == null) {
@@ -1539,7 +1545,10 @@ class VoiceStore(
         if (detailsLoop != null) publishDetails()
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
-            if (inCall) stopService()
+            if (inCall) {
+                stopService()
+                runCatching { AppLog.d(TAG, "call connection disconnected ${currentRoom?.let(::callRoomFields) ?: "room=none"}") }
+            }
             inCall = false
             val ended = view.ended?.let { ended ->
                 EndedCall(voiceEndedModel(ended, callRoomName), voiceRoomRef(ended.room, communityId), ended.options)
@@ -1573,4 +1582,9 @@ class VoiceStore(
             }
         }
     }
+}
+
+private fun callRoomFields(room: CallRoomRef): String = when (room) {
+    is VoiceRoomRef -> "channel=${room.channelId} community=${room.communityId ?: "none"}"
+    is DmCallRef -> "dm=${room.dmGroupId}"
 }

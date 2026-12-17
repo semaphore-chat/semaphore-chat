@@ -47,6 +47,8 @@ import uniffi.semaphore_mobile.start
  */
 const val BROWSER_SIGN_IN_LINK = "app.semaphorechat.android://sign-in"
 
+private const val TAG = "SemaphoreHost"
+
 object SemaphoreHost {
     private val lock = Mutex()
 
@@ -238,6 +240,7 @@ object SemaphoreHost {
 
     /** The app came to the foreground (`onStart`): resumes the core if it was suspended. */
     fun foregrounded() {
+        AppLog.d(TAG, "app foreground")
         val resume = synchronized(lifecycle) {
             if (state.foregrounded() == HostLifecycle.Action.Resume) session else null
         }
@@ -258,6 +261,7 @@ object SemaphoreHost {
      * before the process becomes one the OS may end at once.
      */
     fun backgroundedNow() {
+        AppLog.d(TAG, "app background")
         var suspend = false
         val started = synchronized(lifecycle) {
             suspend = state.backgrounded() == HostLifecycle.Action.Suspend
@@ -545,11 +549,13 @@ object SemaphoreHost {
     private fun watchNetwork(connectivity: ConnectivityManager, core: SemaphoreCore, onAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                AppLog.d(TAG, "network available")
                 core.networkChanged(NetworkState.AVAILABLE)
                 onAvailable()
             }
 
             override fun onLost(network: Network) {
+                AppLog.d(TAG, "network lost")
                 core.networkChanged(NetworkState.UNAVAILABLE)
             }
         }
@@ -560,7 +566,14 @@ object SemaphoreHost {
     /** [NetworkWatch] over the system's default-network callback: all the platform the model needs. */
     private fun connectivityWatch(connectivity: ConnectivityManager) = NetworkWatch { onAvailable ->
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = onAvailable()
+            override fun onAvailable(network: Network) {
+                AppLog.d(TAG, "network available")
+                onAvailable()
+            }
+
+            override fun onLost(network: Network) {
+                AppLog.d(TAG, "network lost")
+            }
         }
         connectivity.registerDefaultNetworkCallback(callback)
         AutoCloseable { runCatching { connectivity.unregisterNetworkCallback(callback) } }

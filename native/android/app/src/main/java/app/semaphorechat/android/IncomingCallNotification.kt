@@ -198,13 +198,16 @@ object IncomingCallNotification {
         // Before the post: the full-screen ring can open the moment it is posted, and it closes
         // itself when its ring is not in [ActiveRings].
         ActiveRings.shown(ring.dmGroupId)
+        val channel = if (inCall) NotifyChannels.CALL_WAITING else NotifyChannels.INCOMING_CALLS
         try {
             manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall))
             AppLog.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
+            AppLog.d(TAG, "incoming call notification shown dm=${ring.dmGroupId} channel=$channel id=0")
         } catch (refused: IllegalArgumentException) {
             AppLog.w(TAG, "call style refused (${refused.javaClass.simpleName}); ringing as a plain notification")
             val plain = runCatching { manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
             if (plain.isFailure) ActiveRings.gone(ring.dmGroupId)
+            else AppLog.d(TAG, "incoming call notification shown dm=${ring.dmGroupId} channel=$channel id=0 style=plain")
         } catch (refused: SecurityException) {
             AppLog.w(TAG, "not ringing: ${refused.javaClass.simpleName}")
             ActiveRings.gone(ring.dmGroupId)
@@ -212,7 +215,10 @@ object IncomingCallNotification {
     }
 
     fun withdraw(context: Context, dmGroupId: String) {
-        context.getSystemService(NotificationManager::class.java)?.cancel(tag(dmGroupId), 0)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = manager?.activeNotifications?.firstOrNull { it.tag == tag(dmGroupId) && it.id == 0 }?.notification?.channelId ?: "unknown"
+        manager?.cancel(tag(dmGroupId), 0)
+        AppLog.d(TAG, "incoming call notification cancelled dm=$dmGroupId channel=$channel id=0")
         ActiveRings.gone(dmGroupId)
         LastPushedRing.clear(dmGroupId)
     }
@@ -248,6 +254,7 @@ object IncomingCallNotification {
             .setContentIntent(tap)
             .build()
         runCatching { manager.notify(missedTag(dmGroupId), 0, missed) }
+            .onSuccess { AppLog.d(TAG, "notification posted channel=${NotifyChannels.DIRECT_MESSAGES} id=0 dm=$dmGroupId") }
     }
 }
 
@@ -262,6 +269,7 @@ class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_DECLINE) return
         val dm = intent.getStringExtra(EXTRA_DM) ?: return
+        AppLog.d(TAG, "notification action invoked kind=decline dm=$dm")
         val token = intent.getStringExtra(EXTRA_TOKEN) ?: RingTokens.get(dm)
         IncomingCallNotification.withdraw(context, dm)
         // Null only where a test calls onReceive directly, with no broadcast behind it.

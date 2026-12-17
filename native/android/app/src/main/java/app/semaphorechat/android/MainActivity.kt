@@ -148,6 +148,8 @@ import app.semaphorechat.android.kit.chat.MediaItem
 import app.semaphorechat.android.kit.chat.LocalViewerPictures
 import androidx.compose.foundation.layout.fillMaxSize
 
+private const val TAG = "SemaphoreMain"
+
 /**
  * The app's one activity. The screens come from the `screens` module, fed by [AppModel] over the
  * networked core; which one shows is the navigator's top, and the session decides that.
@@ -160,6 +162,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.d(TAG, "activity created action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         // TLS is initialised by SemaphoreApp.onCreate, before any component of this process starts.
         setContent { AppRoot() }
         // A recreated activity (a rotation) has the tap's intent again: it was opened already.
@@ -193,6 +196,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        AppLog.d(TAG, "activity started action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         SemaphoreHost.foregrounded()
         // Back from Android's "install unknown apps" page: carry on with the update that waited.
         runCatching { UpdateHost.get(this).onPermissionResult(this) }
@@ -210,9 +214,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AppLog.d(TAG, "activity stopped action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         // A rotation stops and starts the activity at once: not a trip to the background.
         if (isChangingConfigurations) return
         SemaphoreHost.backgroundedNow()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        AppLog.d(TAG, "activity destroyed action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
     }
 }
 
@@ -436,6 +446,11 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         // device rather than the map.
         val mic = context.voiceMicGranted() || granted[VOICE_RECORD_AUDIO] == true
         val rationale = context.findActivity()?.shouldShowRequestPermissionRationale(VOICE_RECORD_AUDIO) == true
+        AppLog.d(TAG, "permission $VOICE_RECORD_AUDIO granted=$mic")
+        if (Build.VERSION.SDK_INT >= 31) {
+            val bluetooth = context.checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            AppLog.d(TAG, "permission $VOICE_BLUETOOTH_CONNECT granted=$bluetooth")
+        }
         VoicePermissionPrefs.update(context) { micDenialOnAnswer(it, mic, rationale) }
         voice.permissionResult(mic)
     }
@@ -449,6 +464,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // The camera is asked for when its button is pressed, not at the join: the mic's pattern.
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val rationale = context.findActivity()?.shouldShowRequestPermissionRationale(VOICE_CAMERA) == true
+        AppLog.d(TAG, "permission $VOICE_CAMERA granted=$granted")
         CameraPermissionPrefs.update(context) { cameraDenialOnAnswer(it, granted, rationale) }
         voice.cameraPermissionResult(granted)
     }
@@ -1274,6 +1290,7 @@ private fun SignedInNotifications(model: AppModel) {
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) PushController.refresh(context)
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        AppLog.d(TAG, "permission ${NotificationPermission.PERMISSION} granted=$granted")
         if (granted) refresh()
     }
     LaunchedEffect(signedIn) {

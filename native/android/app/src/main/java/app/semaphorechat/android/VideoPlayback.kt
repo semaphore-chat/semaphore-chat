@@ -18,6 +18,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
+private const val TAG = "SemaphorePlayback"
+
 /** Pieces of a video kept in memory while it plays: the moov box at the end and the part playing. */
 const val VIDEO_CHUNKS = 8
 
@@ -248,7 +250,10 @@ class AndroidPlaybackAudio(
         val focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attributes)
             .setOnAudioFocusChangeListener({ change ->
-                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) onInterrupt()
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    AppLog.d(TAG, "audio focus lost reason=interrupted")
+                    onInterrupt()
+                }
             }, main)
             .build()
         request = focus
@@ -264,10 +269,13 @@ class AndroidPlaybackAudio(
             android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        return audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val granted = audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        AppLog.d(TAG, if (granted) "audio focus gained" else "audio focus denied")
+        return granted
     }
 
     override fun abandon() {
+        if (request != null) AppLog.d(TAG, "audio focus lost reason=abandoned")
         request?.let { audio?.abandonAudioFocusRequest(it) }
         request = null
         noisy?.let { runCatching { context.unregisterReceiver(it) } }
