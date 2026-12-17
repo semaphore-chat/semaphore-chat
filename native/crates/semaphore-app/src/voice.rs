@@ -369,6 +369,12 @@ impl VoiceController for AppVoice {
 
 /// A chosen device, in the voice event log: `system-default` when the system picks.
 fn log_device(which: &str, id: Option<&str>) {
+    log::debug!(
+        "voice device changed which={} device={} default={}",
+        which,
+        device_label(id),
+        id.is_none()
+    );
     log::info!(
         target: "voice",
         "device-changed which={} device={}",

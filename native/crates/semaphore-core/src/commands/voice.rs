@@ -114,6 +114,7 @@ impl State {
         }
         self.view_changed(ViewKey::Voice);
         if let Some(room) = &room {
+            log::debug!("voice call ended target={}", room_kind(room));
             log::warn!(
                 target: "voice",
                 "call-ended target={} from={} message=\"{}\"",
@@ -323,6 +324,12 @@ impl Core {
         log::info!(
             target: "voice",
             "join target={} muted={} deafened={}",
+            room_kind(&room),
+            muted,
+            deafened
+        );
+        log::debug!(
+            "voice join target={} muted={} deafened={}",
             room_kind(&room),
             muted,
             deafened
@@ -571,6 +578,7 @@ impl Core {
             (channel_id, room)
         });
         if let Some(room) = &room {
+            log::debug!("voice leave target={}", room_kind(room));
             log::info!(target: "voice", "leave target={}", room_kind(room));
         }
         if let Some(media) = &services.media {
@@ -612,6 +620,7 @@ impl Core {
             }
             state.view_changed(ViewKey::Voice);
         });
+        log::debug!("voice mute muted={muted}");
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_muted(muted);
         }
@@ -627,6 +636,7 @@ impl Core {
             state.view_changed(ViewKey::Voice);
             state.voice.room.clone()
         });
+        log::debug!("voice deafen deafened={deafened}");
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_deafened(deafened);
         }
@@ -672,6 +682,7 @@ impl Core {
             Some((state.call, state.camera_ask))
         });
         let (call, ask) = ask.ok_or_else(|| unavailable("the camera outside a call"))?;
+        log::debug!("voice camera on={on}");
         let result = media.set_camera(on).await;
         self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
@@ -716,6 +727,7 @@ impl Core {
             Some((state.call, state.screen_ask))
         });
         let (call, ask) = ask.ok_or_else(|| unavailable("a screen share outside a call"))?;
+        log::debug!("voice screen share start");
         let result = media.start_screen_share(request).await;
         self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
@@ -769,6 +781,7 @@ impl Core {
 
     /// Stops the screen share and its audio. Does nothing when there's none.
     pub async fn stop_screen_share(&self) -> Result<(), CoreError> {
+        log::debug!("voice screen share stop");
         self.write(|state, _| {
             state.screen_ask += 1;
             if state.voice.local.screen == LocalShare::On {

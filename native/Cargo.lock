@@ -8256,6 +8256,7 @@ name = "semaphore-api"
 version = "0.0.0"
 dependencies = [
  "futures-util",
+ "log",
  "progenitor-client",
  "reqwest 0.13.5",
  "rustls",
@@ -8519,6 +8520,7 @@ name = "semaphore-update"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "log",
  "semver",
  "serde_json",
  "sha2 0.10.9",

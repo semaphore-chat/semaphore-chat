@@ -35,6 +35,7 @@ impl Client {
             form = form.text("resourceId", resource_id.to_owned());
         }
 
+        let started = std::time::Instant::now();
         let response = self
             .client()
             .post(format!("{}/api/file-upload", self.baseurl()))
@@ -42,6 +43,15 @@ impl Client {
             .multipart(form)
             .send()
             .await;
+        let status = response
+            .as_ref()
+            .map_or(0, |response| response.status().as_u16());
+        crate::log_request(
+            "POST",
+            "/api/file-upload",
+            status,
+            started.elapsed().as_millis(),
+        );
 
         let response = match response {
             Ok(response) if response.status().is_success() => response,
@@ -95,14 +105,24 @@ impl Client {
         if let Some(resource_id) = resource_id {
             form = form.text("resourceId", resource_id.to_owned());
         }
+        let started = std::time::Instant::now();
         let response = self
             .client()
             .post(format!("{}/api/file-upload", self.baseurl()))
             .header("api-version", Self::api_version())
             .multipart(form)
             .send()
-            .await
-            .map_err(Error::CommunicationError)?;
+            .await;
+        let status = response
+            .as_ref()
+            .map_or(0, |response| response.status().as_u16());
+        crate::log_request(
+            "POST",
+            "/api/file-upload",
+            status,
+            started.elapsed().as_millis(),
+        );
+        let response = response.map_err(Error::CommunicationError)?;
         if response.status().is_success() {
             progenitor_client::ResponseValue::from_response(response).await
         } else {

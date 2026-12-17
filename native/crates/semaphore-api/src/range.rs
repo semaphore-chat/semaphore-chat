@@ -37,7 +37,15 @@ impl Client {
         end: u64,
     ) -> Result<ResponseValue<FileRange>, Error<()>> {
         let url = format!("{}/api/file/{}", self.baseurl(), encode_path(id));
-        self.get_range(url, start, end).await
+        let started = std::time::Instant::now();
+        let result = self.get_range(url, start, end).await;
+        crate::log_request(
+            "GET",
+            "/api/file/:id",
+            response_status(&result),
+            started.elapsed().as_millis(),
+        );
+        result
     }
 
     /// Bytes `start..=end` of a passthrough replay's preview snapshot (WebM for a VP8 share, MP4
@@ -54,7 +62,15 @@ impl Client {
             self.baseurl(),
             encode_path(snapshot_id)
         );
-        self.get_range(url, start, end).await
+        let started = std::time::Instant::now();
+        let result = self.get_range(url, start, end).await;
+        crate::log_request(
+            "GET",
+            "/api/livekit/replay/preview/snapshot/:id",
+            response_status(&result),
+            started.elapsed().as_millis(),
+        );
+        result
     }
 
     #[allow(clippy::result_large_err)]
@@ -111,6 +127,13 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+}
+
+fn response_status<T>(result: &Result<ResponseValue<T>, Error<()>>) -> u16 {
+    result.as_ref().map_or_else(
+        |error| error.status().map_or(0, |status| status.as_u16()),
+        |response| response.status().as_u16(),
+    )
 }
 
 #[cfg(test)]

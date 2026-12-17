@@ -966,6 +966,7 @@ impl State {
     pub fn apply_realtime(&mut self, event: RealtimeEvent, now: u64) {
         match event {
             RealtimeEvent::Connected { .. } => {
+                log::debug!("socket connected");
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
@@ -997,6 +998,7 @@ impl State {
             RealtimeEvent::Event { name, payload } => self.apply_event(&name, payload, now),
             // The socket survived, so no event was lost and nothing goes stale.
             RealtimeEvent::Resumed => {
+                log::debug!("socket resumed");
                 self.set_connection(ConnectionState::Connected);
                 self.had_connection = true;
                 self.release_parked_sends();

@@ -948,6 +948,10 @@ impl LiveKitEngine {
 
     /// The camera to use from the next `set_camera(true)`; `None` for the first one.
     pub fn select_camera(&self, device: Option<String>) {
+        log::debug!(
+            "video device changed kind=camera default={}",
+            device.is_none()
+        );
         lock(&self.inner.wanted).camera_device = device;
     }
 
@@ -1055,12 +1059,20 @@ impl LiveKitEngine {
 
     /// `None` follows the system default. Switches a live call over.
     pub fn select_input(&self, device: Option<String>) {
+        log::debug!(
+            "audio device changed kind=input default={}",
+            device.is_none()
+        );
         lock(&self.inner.wanted).input_device = device;
         self.inner.input_lost.store(true, Ordering::Relaxed);
         self.inner.reopen_lost_streams();
     }
 
     pub fn select_output(&self, device: Option<String>) {
+        log::debug!(
+            "audio device changed kind=output default={}",
+            device.is_none()
+        );
         lock(&self.inner.wanted).output_device = device;
         self.inner.output_lost.store(true, Ordering::Relaxed);
         self.inner.reopen_lost_streams();
@@ -1570,6 +1582,7 @@ impl Inner {
         self.clone().leave_call(replaced).await;
         // Only now does a report say this call: `set_status` writes the number with the status, so
         // no report pairs `call` with what the replaced call left behind.
+        log::debug!("voice room connecting call={call}");
         self.set_status(call, VoiceStatus::Connecting, None);
         // libwebrtc reads its encoder list when a peer connection is made: this is what this
         // connection can offer H.264 with, whatever loads later.
@@ -1578,11 +1591,13 @@ impl Inner {
         let (room, events) = match Room::connect(&url, &token, room_options()).await {
             Ok(connected) => connected,
             Err(error) => {
+                log::debug!("voice room connect failed call={call}");
                 self.set_status(call, VoiceStatus::Disconnected, Some(error.to_string()));
                 return Err(failed(error));
             }
         };
         let room = Arc::new(room);
+        log::debug!("voice room connected call={call}");
         // The peer connection factory was made inside Room::connect: whatever
         // its encoder factory recorded belongs in the voice log before it is
         // lost to another share's traffic.
@@ -1642,6 +1657,7 @@ impl Inner {
         let Some(session) = self.session.lock().await.take() else {
             return;
         };
+        log::debug!("voice room disconnect call={call} reason=left");
         let _ = session.leave.send(true);
         session.device_task.abort();
         session.ring_task.abort();
@@ -1796,12 +1812,14 @@ impl Inner {
                 snapshot.rejoins += 1;
                 snapshot.rejoin_attempt = None;
             });
+            log::debug!("voice rejoined call={call}");
             self.set_status(call, VoiceStatus::Connected, None);
         }
     }
 
     /// The call is over and no one here asked for that.
     fn end_call(&self, call: u64, reason: String) {
+        log::debug!("voice room disconnect call={call} reason=ended");
         if let Some(share) = lock(&self.system_audio).take() {
             share.pump.abort();
         }
@@ -1832,6 +1850,7 @@ impl Inner {
                 return Err(RejoinEnd::Left);
             }
             self.update_snapshot(|snapshot| snapshot.rejoin_attempt = Some(failures + 1));
+            log::debug!("voice rejoin attempt={}", failures + 1);
             // Offline: an attempt could only fail, so wait for the network without spending one.
             if !*network.borrow_and_update() {
                 log::info!("rejoin: waiting for the network");
@@ -1915,6 +1934,10 @@ impl Inner {
         self.publish_snapshot();
         // Since when the SDK has been reconnecting, for `RejoinPolicy::stuck_after`.
         let mut reconnecting_since: Option<tokio::time::Instant> = None;
+        // The last quality logged per participant: the server resends every participant's
+        // quality whenever one changes, and only a change is worth a line.
+        let mut last_quality: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         let stuck_after = self.rejoin_policy.stuck_after;
         loop {
             let stuck = async {
@@ -1936,13 +1959,70 @@ impl Inner {
                 return RoomEnd::Lost;
             };
             match event {
-                RoomEvent::TrackPublished { .. } => self.apply_reception(false),
+                RoomEvent::LocalTrackPublished {
+                    publication,
+                    participant,
+                    ..
+                } => {
+                    log::debug!(
+                        "track published local=true kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
+                }
+                RoomEvent::LocalTrackUnpublished {
+                    publication,
+                    participant,
+                } => {
+                    log::debug!(
+                        "track unpublished local=true kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
+                }
+                RoomEvent::LocalTrackRepublished {
+                    publication,
+                    participant,
+                    ..
+                } => {
+                    log::debug!(
+                        "track republished local=true kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
+                }
+                RoomEvent::TrackPublished {
+                    publication,
+                    participant,
+                } => {
+                    log::debug!(
+                        "track published kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
+                    self.apply_reception(false);
+                }
                 RoomEvent::TrackSubscribed {
                     track,
                     publication,
                     participant,
                 } => match track {
                     RemoteTrack::Audio(track) => {
+                        log::debug!(
+                            "track subscribed kind={:?} source={:?} sid={} participant={}",
+                            publication.kind(),
+                            publication.source(),
+                            publication.sid(),
+                            participant.identity()
+                        );
                         self.start_audio_track(
                             track,
                             publication.sid().to_string(),
@@ -1953,6 +2033,13 @@ impl Inner {
                         self.apply_reception(false);
                     }
                     RemoteTrack::Video(track) => {
+                        log::debug!(
+                            "track subscribed kind={:?} source={:?} sid={} participant={}",
+                            publication.kind(),
+                            publication.source(),
+                            publication.sid(),
+                            participant.identity()
+                        );
                         let sid = publication.sid().to_string();
                         let counters = Arc::new(TrackCounters::default());
                         let sink = self
@@ -1978,10 +2065,31 @@ impl Inner {
                         self.apply_reception(false);
                     }
                 },
-                RoomEvent::TrackUnsubscribed { publication, .. } => {
+                RoomEvent::TrackUnsubscribed {
+                    publication,
+                    participant,
+                    ..
+                } => {
+                    log::debug!(
+                        "track unsubscribed kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
                     self.stop_track(&publication.sid().to_string());
                 }
-                RoomEvent::TrackUnpublished { publication, .. } => {
+                RoomEvent::TrackUnpublished {
+                    publication,
+                    participant,
+                } => {
+                    log::debug!(
+                        "track unpublished kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
                     self.stop_track(&publication.sid().to_string());
                 }
                 // The snapshot below reads each participant's `is_speaking()`. Not the event's
@@ -1990,21 +2098,64 @@ impl Inner {
                 // whenever someone else starts or stops.
                 RoomEvent::ActiveSpeakersChanged { .. } => {}
                 RoomEvent::TrackMuted {
-                    participant: Participant::Local(_),
+                    participant,
                     publication,
+                } => {
+                    log::debug!(
+                        "track muted kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
+                    if publication.source() == TrackSource::Microphone
+                        && matches!(&participant, Participant::Local(_))
+                    {
+                        self.on_local_mic_mute(publication.is_muted());
+                    }
                 }
-                | RoomEvent::TrackUnmuted {
-                    participant: Participant::Local(_),
+                RoomEvent::TrackUnmuted {
+                    participant,
                     publication,
-                } if publication.source() == TrackSource::Microphone => {
-                    self.on_local_mic_mute(publication.is_muted());
+                } => {
+                    log::debug!(
+                        "track unmuted kind={:?} source={:?} sid={} participant={}",
+                        publication.kind(),
+                        publication.source(),
+                        publication.sid(),
+                        participant.identity()
+                    );
+                    if publication.source() == TrackSource::Microphone
+                        && matches!(&participant, Participant::Local(_))
+                    {
+                        self.on_local_mic_mute(publication.is_muted());
+                    }
                 }
-                RoomEvent::TokenRefreshed { token: fresh } => *token = fresh,
+                RoomEvent::ConnectionStateChanged(state) => {
+                    log::debug!("livekit connection state={state:?}");
+                }
+                RoomEvent::ConnectionQualityChanged {
+                    quality,
+                    participant,
+                } => {
+                    let identity = participant.identity().to_string();
+                    let quality = format!("{quality:?}");
+                    if last_quality.get(&identity) != Some(&quality) {
+                        log::debug!("livekit quality participant={identity} quality={quality}");
+                        last_quality.insert(identity, quality);
+                    }
+                }
+                RoomEvent::TokenRefreshed { token: fresh } => {
+                    log::debug!("livekit token refreshed");
+                    *token = fresh;
+                }
                 RoomEvent::Reconnecting => {
+                    log::debug!("livekit reconnecting");
                     reconnecting_since.get_or_insert_with(tokio::time::Instant::now);
                     self.set_status(call, VoiceStatus::Reconnecting, None);
                 }
                 RoomEvent::Reconnected => {
+                    log::debug!("livekit reconnected");
                     reconnecting_since = None;
                     self.set_status(call, VoiceStatus::Connected, None);
                     // The SDK's full reconnect doesn't tell the new server session about tracks we
@@ -2013,6 +2164,7 @@ impl Inner {
                     self.apply_reception(true);
                 }
                 RoomEvent::Disconnected { reason } => {
+                    log::debug!("livekit room disconnected reason={reason:?}");
                     log::info!("room disconnected: {reason:?}");
                     return if server_meant_it(reason) {
                         RoomEnd::Ended(format!("{reason:?}"))
@@ -2299,6 +2451,7 @@ impl Inner {
     fn open_input(&self, mic_tx: mpsc::Sender<Vec<i16>>) {
         *lock(&self.mic_tx) = Some(mic_tx.clone());
         let device = lock(&self.wanted).input_device.clone();
+        log::debug!("audio device pick kind=input default={}", device.is_none());
         let gate = self.mic_gate.clone();
         let apm = lock(&self.apm).clone();
         let render_latency = self.render_latency.clone();
@@ -2348,6 +2501,7 @@ impl Inner {
 
     fn open_output(&self) {
         let device = lock(&self.wanted).output_device.clone();
+        log::debug!("audio device pick kind=output default={}", device.is_none());
         let mixer = self.mixer.clone();
         let render_latency = self.render_latency.clone();
         let lost = self.output_lost.clone();
@@ -2445,6 +2599,7 @@ impl Inner {
                         self.output_lost.store(true, Ordering::Relaxed);
                     }
                     if default_changed {
+                        log::debug!("audio default device changed");
                         // A stream on "the default" must move when the default does.
                         if wanted.input_device.is_none() {
                             self.input_lost.store(true, Ordering::Relaxed);
@@ -3054,6 +3209,7 @@ impl Inner {
             return Err("this call doesn't let you send video".into());
         }
         let device = lock(&self.wanted).camera_device.clone();
+        log::debug!("video device pick kind=camera default={}", device.is_none());
         let source = self.video_sources.camera(device.as_deref())?;
         let video = self
             .clone()
@@ -3234,6 +3390,7 @@ impl Inner {
         request: ScreenShareRequest,
     ) -> Result<ScreenShareStarted, StartError> {
         let _one_at_a_time = self.local_ops.lock().await;
+        log::debug!("screen share start");
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
         self.stop_video(TrackSource::Screenshare).await;
@@ -3410,6 +3567,10 @@ impl Inner {
         }
         self.start_encoder_diagnostics_pump();
         self.publish_snapshot();
+        log::debug!(
+            "screen share started audio={} codec={codec:?}",
+            audio.is_some()
+        );
         Ok(ScreenShareStarted {
             audio,
             codec,
@@ -3419,6 +3580,7 @@ impl Inner {
 
     async fn stop_screen_share(self: Arc<Self>) {
         let _one_at_a_time = self.local_ops.lock().await;
+        log::debug!("screen share stop");
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
         *lock(&self.screen_codec_mismatch) = None;
