@@ -509,11 +509,6 @@ impl Actor {
                 });
                 if !resuming {
                     let delay = self.next_backoff();
-                    log::info!(
-                        "socket reconnecting attempt={} delay_ms={}",
-                        self.attempts,
-                        delay.as_millis()
-                    );
                     self.wait(delay).await;
                 }
             }
@@ -524,11 +519,6 @@ impl Actor {
                 });
                 if !resuming {
                     let delay = self.next_backoff();
-                    log::info!(
-                        "socket reconnecting attempt={} delay_ms={}",
-                        self.attempts,
-                        delay.as_millis()
-                    );
                     self.wait(delay).await;
                 }
             }
@@ -706,10 +696,16 @@ impl Actor {
                     .get("reason")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                log::debug!(
-                    "socket session terminated reason={}",
-                    self.session_end_reason.as_deref().unwrap_or("unknown")
-                );
+                // The server's own words never reach the log: a known reason, or `other`.
+                let reason = match self.session_end_reason.as_deref() {
+                    Some(
+                        known @ ("TOKEN_EXPIRED" | "LOGGED_OUT" | "SESSION_REVOKED"
+                        | "PASSWORD_CHANGED" | "ACCOUNT_BANNED" | "ACCOUNT_DELETED"),
+                    ) => known,
+                    Some(_) => "other",
+                    None => "unknown",
+                };
+                log::debug!("socket session terminated reason={reason}");
             }
             _ => {}
         }

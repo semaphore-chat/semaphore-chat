@@ -75,14 +75,10 @@ impl Core {
                         now,
                         state.retry_seed,
                     );
-                    log::debug!(
-                        "query fetch failed op={} attempt={} retry_in_ms={}",
-                        key.op(),
-                        state.failed_queries.attempts(&key),
-                        retry_at.saturating_sub(now)
-                    );
+                    // The operation only: a key's later segments can hold typed search text.
                     log::warn!(
-                        "fetching {key:?} failed (try {}, again in {} ms): {error}",
+                        "fetching {} failed (try {}, again in {} ms): {error}",
+                        key.op(),
                         state.failed_queries.attempts(&key),
                         retry_at.saturating_sub(now)
                     );

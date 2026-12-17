@@ -1934,6 +1934,10 @@ impl Inner {
         self.publish_snapshot();
         // Since when the SDK has been reconnecting, for `RejoinPolicy::stuck_after`.
         let mut reconnecting_since: Option<tokio::time::Instant> = None;
+        // The last quality logged per participant: the server resends every participant's
+        // quality whenever one changes, and only a change is worth a line.
+        let mut last_quality: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         let stuck_after = self.rejoin_policy.stuck_after;
         loop {
             let stuck = async {
@@ -2134,10 +2138,12 @@ impl Inner {
                     quality,
                     participant,
                 } => {
-                    log::debug!(
-                        "livekit quality participant={} quality={quality:?}",
-                        participant.identity()
-                    );
+                    let identity = participant.identity().to_string();
+                    let quality = format!("{quality:?}");
+                    if last_quality.get(&identity) != Some(&quality) {
+                        log::debug!("livekit quality participant={identity} quality={quality}");
+                        last_quality.insert(identity, quality);
+                    }
                 }
                 RoomEvent::TokenRefreshed { token: fresh } => {
                     log::debug!("livekit token refreshed");
