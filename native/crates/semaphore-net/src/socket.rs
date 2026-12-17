@@ -325,20 +325,25 @@ impl Actor {
                     };
                     self.handle_idle_command(command).await;
                 }
-                Want::Connected => match self.open().await {
-                    Ok(ws) => self.after_connection(ws).await,
-                    Err(ConnectFailure::Auth) => {
-                        self.emit_event(SocketEvent::ConnectError {
-                            message: "AUTH_FAILED".into(),
-                        });
-                        self.recover_session().await;
+                Want::Connected => {
+                    log::debug!("socket connecting");
+                    match self.open().await {
+                        Ok(ws) => self.after_connection(ws).await,
+                        Err(ConnectFailure::Auth) => {
+                            log::debug!("socket connect failed reason=auth");
+                            self.emit_event(SocketEvent::ConnectError {
+                                message: "AUTH_FAILED".into(),
+                            });
+                            self.recover_session().await;
+                        }
+                        Err(ConnectFailure::Other(message)) => {
+                            log::debug!("socket connect failed");
+                            self.emit_event(SocketEvent::ConnectError { message });
+                            let delay = self.next_backoff();
+                            self.wait(delay).await;
+                        }
                     }
-                    Err(ConnectFailure::Other(message)) => {
-                        self.emit_event(SocketEvent::ConnectError { message });
-                        let delay = self.next_backoff();
-                        self.wait(delay).await;
-                    }
-                },
+                }
             }
         }
     }
@@ -359,11 +364,18 @@ impl Actor {
                 }
             }
             Command::Connect => {
+                log::debug!("socket connect requested");
                 self.want = Want::Connected;
                 self.attempts = 0;
             }
-            Command::Disconnect => self.want = Want::Stopped,
-            Command::Suspend => self.want = Want::Suspended,
+            Command::Disconnect => {
+                log::debug!("socket disconnect requested");
+                self.want = Want::Stopped;
+            }
+            Command::Suspend => {
+                log::debug!("socket suspended");
+                self.want = Want::Suspended;
+            }
             Command::Resume { refresh } => self.resume(refresh).await,
             Command::RestartTransport | Command::TokenRefreshed(_) => {}
             #[cfg(test)]
@@ -374,6 +386,7 @@ impl Actor {
     }
 
     async fn resume(&mut self, refresh: bool) {
+        log::debug!("socket resume refresh={refresh}");
         if refresh {
             // A refused refresh surfaces as AUTH_FAILED on the connect that follows.
             let _ = self.tokens.refresh().await;
@@ -408,6 +421,11 @@ impl Actor {
     fn next_backoff(&mut self) -> Duration {
         let delay = backoff_delay(&self.config, self.attempts, jitter_unit());
         self.attempts += 1;
+        log::debug!(
+            "socket reconnect attempt={} delay_ms={}",
+            self.attempts,
+            delay.as_millis()
+        );
         delay
     }
 
@@ -472,6 +490,7 @@ impl Actor {
     ) {
         self.attempts = 0;
         self.session_end_reason = None;
+        log::debug!("socket connected");
         self.emit_event(SocketEvent::Connected { sid });
         let ended = self
             .drive(ws, Duration::from_millis(interval + ping_timeout))
@@ -484,29 +503,43 @@ impl Actor {
         let resuming = self.resume_probe.take().is_some();
         match ended {
             Ended::Transport(reason) => {
+                log::debug!("socket disconnected reason={reason}");
                 self.emit_event(SocketEvent::Disconnected {
                     reason: reason.into(),
                 });
                 if !resuming {
                     let delay = self.next_backoff();
+                    log::info!(
+                        "socket reconnecting attempt={} delay_ms={}",
+                        self.attempts,
+                        delay.as_millis()
+                    );
                     self.wait(delay).await;
                 }
             }
             Ended::Restart => {
+                log::debug!("socket disconnected reason=transport close restart=true");
                 self.emit_event(SocketEvent::Disconnected {
                     reason: "transport close".into(),
                 });
                 if !resuming {
                     let delay = self.next_backoff();
+                    log::info!(
+                        "socket reconnecting attempt={} delay_ms={}",
+                        self.attempts,
+                        delay.as_millis()
+                    );
                     self.wait(delay).await;
                 }
             }
             Ended::ClientLeft => {
+                log::debug!("socket disconnected reason=io client disconnect");
                 self.emit_event(SocketEvent::Disconnected {
                     reason: "io client disconnect".into(),
                 });
             }
             Ended::Server => {
+                log::debug!("socket disconnected reason=io server disconnect");
                 self.emit_event(SocketEvent::Disconnected {
                     reason: "io server disconnect".into(),
                 });
@@ -528,15 +561,21 @@ impl Actor {
     /// the server refuses. After the retries it reconnects anyway: if the server is out of reach
     /// the connect fails and backs off, and once it answers, AUTH_FAILED brings us back here.
     async fn recover_session(&mut self) {
-        for delay in SESSION_REFRESH_DELAYS
+        for (attempt, delay) in SESSION_REFRESH_DELAYS
             .iter()
             .copied()
             .map(Some)
             .chain([None])
+            .enumerate()
         {
+            log::debug!("socket session refresh attempt={}", attempt + 1);
             match self.tokens.refresh().await {
-                Refresh::Refreshed(_) => return,
+                Refresh::Refreshed(_) => {
+                    log::debug!("socket session refresh ok");
+                    return;
+                }
                 Refresh::Rejected => {
+                    log::debug!("socket session refresh rejected");
                     let reason = self.session_end_reason.take();
                     self.emit_event(SocketEvent::AuthLost { reason });
                     self.want = Want::Stopped;
@@ -656,6 +695,10 @@ impl Actor {
                 if self.refresh_at.is_none() && !self.refreshing.load(Ordering::SeqCst) =>
             {
                 let jitter = self.config.token_refresh_jitter.as_secs_f64() * jitter_unit();
+                log::debug!(
+                    "socket token expiring refresh_in_ms={}",
+                    Duration::from_secs_f64(jitter).as_millis()
+                );
                 self.refresh_at = Some(Instant::now() + Duration::from_secs_f64(jitter));
             }
             SESSION_TERMINATED => {
@@ -663,6 +706,10 @@ impl Actor {
                     .get("reason")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
+                log::debug!(
+                    "socket session terminated reason={}",
+                    self.session_end_reason.as_deref().unwrap_or("unknown")
+                );
             }
             _ => {}
         }
@@ -678,8 +725,14 @@ impl Actor {
         let commands = self.commands.clone();
         let refreshing = self.refreshing.clone();
         tokio::spawn(async move {
+            log::debug!("socket token refresh started");
             let refreshed = tokens.refresh().await;
             refreshing.store(false, Ordering::SeqCst);
+            match &refreshed {
+                Refresh::Refreshed(_) => log::debug!("socket token refresh ok"),
+                Refresh::Rejected => log::debug!("socket token refresh rejected"),
+                Refresh::Unavailable => log::debug!("socket token refresh unavailable"),
+            }
             // A failure is left to the expiry: the server ends the session and
             // `recover_session` refreshes again, as SocketProvider does.
             if let Refresh::Refreshed(token) = refreshed
@@ -727,6 +780,7 @@ impl Actor {
             }
             Command::RestartTransport => Some(Ended::Restart),
             Command::Suspend => {
+                log::debug!("socket suspended");
                 let _ = send_text(ws, DISCONNECT.to_owned()).await;
                 let _ = ws.close(None).await;
                 self.want = Want::Suspended;

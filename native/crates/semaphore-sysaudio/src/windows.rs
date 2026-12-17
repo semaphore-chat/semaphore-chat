@@ -96,7 +96,10 @@ impl ProcessLoopbackCapture {
         match ready_rx.recv_timeout(Duration::from_millis(
             u64::from(ACTIVATE_TIMEOUT_MS) + 1_000,
         )) {
-            Ok(Ok(())) => Ok(Capturing::new(running)),
+            Ok(Ok(())) => {
+                log::debug!("system audio capture started");
+                Ok(Capturing::new(running))
+            }
             Ok(Err(error)) => Err(error),
             Err(_) => Err("process loopback did not start within 6 s".into()),
         }
@@ -131,6 +134,7 @@ struct Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
+        log::debug!("system audio capture stop");
         let _ = unsafe { SetEvent(HANDLE(self.stop.raw() as *mut _)) };
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

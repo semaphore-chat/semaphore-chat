@@ -11,6 +11,7 @@ use crate::retry::RetryClass;
 
 impl Core {
     pub(crate) async fn fetch_query(&self, key: QueryKey) {
+        log::debug!("query fetch start op={}", key.op());
         let epoch = self.read(|state| state.session_epoch);
         let probe = self.probing();
         let result = probe.fetch_value(&key).await;
@@ -49,6 +50,7 @@ impl Core {
                     let search = matches!(value, CacheValue::MemberSearch(_));
                     state.cache.set(key.clone(), value, now);
                     state.failed_queries.remove(&key);
+                    log::debug!("query fetch ok op={}", key.op());
                     if search {
                         // One per typed mention query: keep the recent ones, not the session's.
                         state
@@ -72,6 +74,12 @@ impl Core {
                         class,
                         now,
                         state.retry_seed,
+                    );
+                    log::debug!(
+                        "query fetch failed op={} attempt={} retry_in_ms={}",
+                        key.op(),
+                        state.failed_queries.attempts(&key),
+                        retry_at.saturating_sub(now)
                     );
                     log::warn!(
                         "fetching {key:?} failed (try {}, again in {} ms): {error}",

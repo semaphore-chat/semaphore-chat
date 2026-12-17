@@ -1064,3 +1064,33 @@ the same package.
 - **LGPL relinking.** The FFmpeg part of libwebrtc is LGPL-2.1-or-later, and the packages ship
   its use: the H.264 and AAC decoders, and the player's demuxers. A public release should add the
   written offer or relinkable object files (see the licence section).
+
+## Debug logging: what the lines cover
+
+With "Debug logging" on (24 h) or `SEMAPHORE_LOG=debug`, the native client adds short
+`log::debug!` lines through the module logger (default target; `semaphore.log`). They cover state
+changes and lifecycle events only — never one line per message, frame, audio packet or render.
+The existing `target: "voice"` info lines in `voice.log` are unchanged.
+
+- **Connection and lifecycle:** socket connecting/connected/disconnected with the reason,
+  reconnect attempts and backoff delay, token/session refresh attempts and outcomes (failures
+  also at info), socket errors and resume/suspend, resync start and result counts, query retry
+  decisions (attempt, delay, reason), app focus and suspend/resume, and network changes.
+- **REST:** one line per completed request with method, the operation id (generated calls) or a
+  fixed path with ids only (hand-written ones), status code and duration in ms; never a path
+  value a user typed or a query string. The query retry policy logs its decision in `retry.rs`.
+- **Voice and media:** room connect/disconnect and rejoin attempts, LiveKit connection state and
+  connection-quality changes, track published/unpublished/subscribed/unsubscribed/muted with
+  kind/source, sid and participant id,
+  audio/video device selection and changes (kind, default flag; ids hashed where the voice log
+  already hashes them), screen share start/stop, and system-audio capture start/stop.
+- **App and platform:** window shown/hidden, tray actions, received `semaphore://` link kind
+  only, notification shown/clicked ids, and update check start/result.
+- **Store and cache:** query fetch start/ok/fail and invalidation with the query key's first
+  segment (operation name) and counts; cache misses and retry-due refetches per fetch.
+
+Privacy rule: log identifiers only (channel, community, user, message, track/participant ids).
+Never log message text, usernames or display names, emails, avatars or filenames, server URLs or
+hostnames, IP addresses, invite codes, tokens, passwords, cookies, headers, request/response
+bodies, query strings or device serials. Every line still goes through `semaphore_core::redact`
+and address redaction, but the debug lines must be clean on their own.

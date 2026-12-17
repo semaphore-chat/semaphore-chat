@@ -411,10 +411,27 @@ impl Inner {
                 (_, None) => Err(failure("not signed in")),
             }
         };
+        log::debug!("token refresh attempt");
         let result = match timeout(self.timeouts.refresh_total, exchange).await {
             Ok(result) => result,
             Err(_) => Err(timed_out("the token refresh took too long")),
         };
+        match &result {
+            Ok(_) => log::debug!("token refresh ok"),
+            Err(error) if is_rejection(error) => {
+                log::info!(
+                    "token refresh failed: session rejected status={}",
+                    error.status
+                );
+            }
+            Err(error) => {
+                log::info!(
+                    "token refresh failed: status={} retryable={}",
+                    error.status,
+                    error.retryable
+                );
+            }
+        }
         let authed = match (&result, &url) {
             (Ok(response), Some(url)) => {
                 self.build(url, Some(&Token(response.access_token.clone())))

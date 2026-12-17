@@ -137,6 +137,9 @@ impl Tracker {
     fn invoked(&mut self, id: u32, action: &str) -> Option<DesktopEvent> {
         let tag = self.by_id.get(&id)?.clone();
         let activation_token = self.tokens.remove(&id);
+        if action == DEFAULT_ACTION {
+            log::debug!("notification clicked id={id}");
+        }
         (action == DEFAULT_ACTION).then_some(DesktopEvent::NotificationClicked {
             tag,
             activation_token,
@@ -237,7 +240,10 @@ async fn run(commands: async_channel::Receiver<Command>, sink: DesktopEventSink)
                 };
                 let body = if markup { escape_markup(&body) } else { body };
                 match notify(&connection, tracker.replaces(&tag), &title, &body).await {
-                    Ok(id) => tracker.shown(tag, id),
+                    Ok(id) => {
+                        log::debug!("notification shown id={id}");
+                        tracker.shown(tag, id);
+                    }
                     Err(error) => log::warn!("notifications: not shown: {error}"),
                 }
             }

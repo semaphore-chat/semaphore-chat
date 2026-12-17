@@ -264,6 +264,7 @@ pub fn close_or_hide(
     if hides_on_close(setting, available, window.can_hide_window())
         && window.set_window_visible(false)
     {
+        log::debug!("window hidden reason=close-to-tray");
         hidden.set(true);
         app.update(cx, |root, cx| root.check_idle(cx)).ok();
         return false;
@@ -316,6 +317,7 @@ pub fn attach(services: DesktopServices, app: &Entity<AppRoot>, window: &mut Win
 /// Shows the window if it's hidden, and brings it to the front.
 fn show(window: &mut Window, hidden: &Cell<bool>, token: Option<&str>) {
     if hidden.get() && window.set_window_visible(true) {
+        log::debug!("window shown");
         hidden.set(false);
     }
     match token {
@@ -336,12 +338,14 @@ fn handle(event: DesktopEvent, cx: &mut App) {
     );
     match event {
         DesktopEvent::ToggleWindow => {
+            log::debug!("tray action toggle-window");
             // As Electron: a visible window hides (when it can come back), a hidden one shows.
             let _ = window.update(cx, |_, window, cx| {
                 let can_hide =
                     tray.as_ref().is_some_and(|tray| tray.available()) && window.can_hide_window();
                 if !hidden.get() && can_hide {
                     if window.set_window_visible(false) {
+                        log::debug!("window hidden reason=tray");
                         hidden.set(true);
                         let _ = app.update(cx, |root, cx| root.window_hidden(cx));
                     }
@@ -351,14 +355,19 @@ fn handle(event: DesktopEvent, cx: &mut App) {
             });
         }
         DesktopEvent::SetCloseToTray(on) => {
+            log::debug!("tray action set-close-to-tray on={on}");
             let _ = app.update(cx, |root, cx| root.set_close_to_tray(on, cx));
         }
         DesktopEvent::CheckForUpdates => {
+            log::debug!("tray action check-for-updates");
             // The settings button's command, from the tray. It no-ops when the button would be
             // disabled (no updater, or one already working).
             let _ = app.update(cx, |root, cx| root.check_for_updates(cx));
         }
-        DesktopEvent::Quit => cx.quit(),
+        DesktopEvent::Quit => {
+            log::debug!("tray action quit");
+            cx.quit();
+        }
         DesktopEvent::Opened {
             urls,
             activation_token,
@@ -382,6 +391,7 @@ fn handle(event: DesktopEvent, cx: &mut App) {
             tag,
             activation_token,
         } => {
+            log::debug!("notification clicked tag={tag}");
             let _ = window.update(cx, |_, window, cx| {
                 show(window, &hidden, activation_token.as_deref());
                 app.update(cx, |root, cx| root.open_notification(&tag, window, cx))

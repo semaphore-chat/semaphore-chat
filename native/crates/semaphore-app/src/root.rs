@@ -413,6 +413,7 @@ impl AppRoot {
     /// A `semaphore://` link the OS handed over, already parsed: routed now, or kept until
     /// sign-in.
     pub fn open_link(&mut self, link: semaphore_ui::nav::DeepLink, cx: &mut Context<Self>) {
+        log::debug!("deep link received kind={}", link.kind());
         self.route_link(link, cx);
     }
 

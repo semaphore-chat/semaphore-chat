@@ -275,6 +275,7 @@ impl State {
 
     pub fn set_connection(&mut self, connection: ConnectionState) {
         if self.connection != connection {
+            log::debug!("connection state={connection:?}");
             self.connection = connection;
             self.outbox
                 .push(CoreEvent::ConnectionChanged { state: connection });
@@ -315,6 +316,7 @@ impl State {
         let fresh = self.cache.get(&key).is_some_and(|entry| !entry.stale);
         let waiting = self.failed_queries.waiting(&key, self.w4_platform.now_ms);
         if !fresh && !self.fetching.contains_key(&key) && !waiting {
+            log::debug!("cache miss op={}", key.op());
             self.fetching.insert(key.clone(), false);
             self.push_effect(Effect::FetchQuery(key));
         }
@@ -631,6 +633,7 @@ impl Core {
             }
             for key in state.failed_queries.due_shown(now) {
                 if !state.fetching.contains_key(&key) {
+                    log::debug!("query retry due op={}", key.op());
                     state.fetching.insert(key.clone(), false);
                     state.push_effect(Effect::FetchQuery(key));
                 }
@@ -811,6 +814,9 @@ impl Core {
     /// it doesn't: coming back to the window reads the one on screen (`w2_auto_read`).
     pub fn set_focused(&self, focused: bool) {
         self.write(|state, _| {
+            if state.focused != focused {
+                log::debug!("app focus active={focused}");
+            }
             state.focused = focused;
             if focused && let Some(conversation) = state.main_conversation.clone() {
                 state.w2_auto_read(&conversation);
@@ -830,6 +836,7 @@ impl Core {
 
     /// The OS is about to suspend us. Safe to call twice.
     pub fn suspend(&self) {
+        log::debug!("app lifecycle suspend");
         self.write(|state, _| state.set_connection(ConnectionState::Suspended));
         if let Some(services) = self.services() {
             services.realtime.suspend();
@@ -864,6 +871,11 @@ impl Core {
                 stale_queries: Vec::new(),
             }
         });
+        log::debug!(
+            "app lifecycle resume reconnect_socket={} refresh_token={}",
+            plan.reconnect_socket,
+            plan.refresh_token
+        );
         self.tell_transport(&plan);
         // A call that dropped while asleep tries again now, not after what's left of its backoff.
         self.tell_media();
@@ -906,6 +918,11 @@ impl Core {
                 }
             }
         });
+        log::debug!(
+            "network changed available={} reconnect_socket={} restart={restart} nudge={nudge}",
+            matches!(network, NetworkState::Available),
+            plan.reconnect_socket
+        );
         self.tell_transport(&plan);
         if let Some(services) = self.services() {
             if restart {

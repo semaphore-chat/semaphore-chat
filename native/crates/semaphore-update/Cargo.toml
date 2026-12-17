@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 # The manifest is JSON, versions are semver, and every URL it names is checked.
+log.workspace = true
 serde_json.workspace = true
 semver = "1"
 url = "2"

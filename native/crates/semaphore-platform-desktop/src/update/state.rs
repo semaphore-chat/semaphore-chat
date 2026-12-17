@@ -345,13 +345,31 @@ impl Updater {
         if lock(&self.inner.ready).is_none() {
             self.set_state(UpdateState::Checking);
         }
+        log::debug!("update check started");
         let fetched = tokio::time::timeout(MANIFEST_DEADLINE, self.fetch_manifest())
             .await
             .unwrap_or_else(|_| Err(FetchError::Network("it didn't answer in time".into())));
-        match fetched {
+        let state = match fetched {
             Ok(manifest) => self.apply(manifest),
             Err(error) => self.fail(UpdateState::from(error)),
+        };
+        match &state {
+            UpdateState::UpToDate => log::debug!("update check result=up_to_date"),
+            UpdateState::Available { version, .. } => {
+                log::debug!("update check result=available version={version}");
+            }
+            UpdateState::Ready { version, .. } => {
+                log::debug!("update check result=ready version={version}");
+            }
+            UpdateState::Failed { retryable, .. } => {
+                log::debug!("update check result=failed retryable={retryable}");
+            }
+            UpdateState::Idle => log::debug!("update check result=idle"),
+            UpdateState::Checking | UpdateState::Downloading { .. } => {
+                log::debug!("update check result=unchanged");
+            }
         }
+        state
     }
 
     /// The manifest, and then (when required) its signature from the same place, verified

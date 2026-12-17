@@ -134,8 +134,18 @@ impl FailedQueries {
         seed: u64,
     ) -> u64 {
         let attempts = self.0.get(&key).map_or(0, |failure| failure.attempts) + 1;
-        let retry_at_ms =
-            now.saturating_add(delay_ms(attempts, class, jitter(seed, &key, attempts)));
+        let delay = delay_ms(attempts, class, jitter(seed, &key, attempts));
+        let retry_at_ms = now.saturating_add(delay);
+        let why = match class {
+            RetryClass::Permanent => "permanent",
+            RetryClass::Transient { .. } => "transient",
+        };
+        log::debug!(
+            "query retry op={} attempt={} delay_ms={} reason={why}",
+            key.op(),
+            attempts,
+            delay
+        );
         self.0.insert(
             key,
             Failure {
