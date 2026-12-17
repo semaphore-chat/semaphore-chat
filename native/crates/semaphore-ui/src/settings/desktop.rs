@@ -201,27 +201,6 @@ impl Render for DesktopAppSettings {
                     .flex()
                     .flex_col()
                     .gap(spacing(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(spacing(1.5))
-                            .child(
-                                Button::new("desktop-open-logs", "Open log folder")
-                                    .soft()
-                                    .size(ButtonSize::Sm)
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(DesktopAppEvent::OpenLogFolder)
-                                    })),
-                            )
-                            .child(
-                                text(
-                                    Variant::Caption,
-                                    "Logs and crash reports live in the app's data folder.",
-                                )
-                                .text_color(sem.role.text_secondary),
-                            ),
-                    )
                     .child(switch_row(
                         Switch::new("desktop-debug-logging", "Debug logging", debug_logging)
                             .label_hidden()
@@ -237,17 +216,39 @@ impl Render for DesktopAppSettings {
                         cx,
                     ))
                     .child(
-                        div().flex().child(
-                            Button::new("desktop-export-logs", "Export logs")
-                                .soft()
-                                .size(ButtonSize::Sm)
-                                .start_icon(LoungeIcon::Download)
-                                .on_click(move |_, _, cx| {
-                                    export_view
-                                        .update(cx, |_, cx| cx.emit(DesktopAppEvent::ExportLogs))
-                                        .ok();
-                                }),
-                        ),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(spacing(1.5))
+                            .child(
+                                Button::new("desktop-open-logs", "Open log folder")
+                                    .soft()
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(DesktopAppEvent::OpenLogFolder)
+                                    })),
+                            )
+                            .child(
+                                Button::new("desktop-export-logs", "Export logs")
+                                    .soft()
+                                    .size(ButtonSize::Sm)
+                                    .start_icon(LoungeIcon::Download)
+                                    .on_click(move |_, _, cx| {
+                                        export_view
+                                            .update(cx, |_, cx| {
+                                                cx.emit(DesktopAppEvent::ExportLogs)
+                                            })
+                                            .ok();
+                                    }),
+                            ),
+                    )
+                    .child(
+                        text(
+                            Variant::Caption,
+                            "Logs and crash reports live in the app's data folder.",
+                        )
+                        .text_color(sem.role.text_secondary),
                     )
                     .children(logs_note.map(|(severity, note)| {
                         let color = match severity {

@@ -1012,6 +1012,32 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new("settings-desktop-logs-exported", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    debug_logging: true,
+                    logs_note: Some((
+                        Severity::Success,
+                        "Exported logs to /home/sam/Downloads/semaphore-logs-20261216-153000.zip"
+                            .into(),
+                    )),
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-desktop-logs-export-failed", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    logs_note: Some((
+                        Severity::Danger,
+                        "Couldn't export the logs: Permission denied (os error 13)".into(),
+                    )),
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
+        }),
         Story::new("settings-desktop-unknown", |_, _, cx| {
             let state = DesktopAppState {
                 server_name: None,
