@@ -1277,6 +1277,8 @@ fn desktop_state(links: LinkHandler, open_links: bool) -> DesktopAppState {
         links_blocked: None,
         update_enabled: true,
         log_folder: true,
+        debug_logging: false,
+        logs_note: None,
         ..DesktopAppState::default()
     }
 }
@@ -1308,6 +1310,8 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
     rig.click(cx, "desktop-change-server");
     rig.click(cx, "desktop-check-updates");
     rig.click(cx, "desktop-open-logs");
+    rig.click(cx, "desktop-debug-logging");
+    rig.click(cx, "desktop-export-logs");
     assert_eq!(
         rig.events(),
         [
@@ -1316,8 +1320,21 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
             DesktopAppEvent::ChangeServer,
             DesktopAppEvent::CheckForUpdates,
             DesktopAppEvent::OpenLogFolder,
+            DesktopAppEvent::SetDebugLogging(true),
+            DesktopAppEvent::ExportLogs,
         ]
     );
+}
+
+#[gpui_kit::test]
+fn the_debug_switch_reflects_the_state_and_toggles_off(cx: &mut TestAppContext) {
+    let state = DesktopAppState {
+        debug_logging: true,
+        ..desktop_state(LinkHandler::NotRegistered, false)
+    };
+    let rig = desktop_with(cx, state);
+    rig.click(cx, "desktop-debug-logging");
+    assert_eq!(rig.events(), [DesktopAppEvent::SetDebugLogging(false)]);
 }
 
 #[gpui_kit::test]

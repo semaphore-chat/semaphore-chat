@@ -43,6 +43,7 @@ use semaphore_ui::settings::{
     SettingsShellEvent, SettingsTab, ShareQuality, VoiceLimits, VoiceSettingsEvent,
     VoiceVideoSettings, VoiceVideoState,
 };
+use std::path::PathBuf;
 
 /// How often the mic test's meter is fed while a test runs.
 const MIC_TEST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -136,6 +137,8 @@ pub(super) struct Account {
     camera_test: Option<(semaphore_media_livekit::CameraTest, Task<()>)>,
     /// The appearance settings couldn't be read this session, and that was logged.
     appearance_read_failed: bool,
+    /// The outcome of the last "Export logs", shown under the button.
+    logs_note: Option<(Severity, String)>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -1206,6 +1209,8 @@ impl AppRoot {
             .and_then(|services| services.backend.server_url())
             .unwrap_or_default();
         let (update, update_enabled, update_note) = self.desktop_update_row();
+        let log_dir = crate::logging::logs_dir(&self.config.data_dir);
+        let debug_logging = crate::logging::debug_until(&log_dir).is_some();
         let state = DesktopAppState {
             close_to_tray: settings.close_to_tray,
             // What the user chose, or what this build does when they never chose.
@@ -1225,6 +1230,8 @@ impl AppRoot {
             update_enabled,
             update_note,
             log_folder: true,
+            debug_logging,
+            logs_note: self.account.logs_note.clone(),
         };
         tab.update(cx, |tab, cx| tab.set_state(state, cx));
     }
@@ -1294,6 +1301,124 @@ impl AppRoot {
         .detach();
     }
 
+    /// "Debug logging": on for 24 hours, or off at once. The logger's level follows immediately;
+    /// the switch reads the logs folder's `debug-until` file.
+    fn set_debug_logging(&mut self, on: bool, cx: &mut Context<Self>) {
+        let dir = crate::logging::logs_dir(&self.config.data_dir);
+        match crate::logging::set_debug(&dir, on) {
+            Ok(_) => log::info!(
+                "debug logging {}",
+                if on { "on for 24 hours" } else { "off" }
+            ),
+            Err(error) => log::warn!(
+                "turning debug logging {}: {error}",
+                if on { "on" } else { "off" }
+            ),
+        }
+        self.refresh_desktop_tab(cx);
+    }
+
+    /// The folder "Export logs" starts in: the user's Downloads, or their home folder when there
+    /// is no Downloads folder.
+    fn downloads_dir() -> PathBuf {
+        let Some(user) = directories::UserDirs::new() else {
+            return std::env::temp_dir();
+        };
+        match user.download_dir() {
+            Some(downloads) if downloads.is_dir() => downloads.to_path_buf(),
+            _ => user.home_dir().to_path_buf(),
+        }
+    }
+
+    /// What the export's `about.txt` says: the version, OS, level and debug mode.
+    fn logs_about(&self) -> String {
+        let debug =
+            crate::logging::debug_until(&crate::logging::logs_dir(&self.config.data_dir)).is_some();
+        format!(
+            "Semaphore Chat {}\nOS: {} {}\nLog level: {}\nDebug logging: {}\n",
+            crate::version(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            crate::logging::current_level(),
+            if debug { "on" } else { "off" },
+        )
+    }
+
+    /// "Export logs": asks where to save with the system's save dialog, starting in Downloads,
+    /// then writes the zip off the UI thread. If the platform has no dialog, it writes into
+    /// Downloads and opens that folder. The outcome is logged and shown under the button.
+    fn export_logs(&mut self, cx: &mut Context<Self>) {
+        let logs = crate::logging::logs_dir(&self.config.data_dir);
+        let downloads = Self::downloads_dir();
+        let name = crate::logging::export_file_name(std::time::SystemTime::now());
+        let about = self.logs_about();
+        let prompt = cx.prompt_for_new_path(&downloads, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let prompt = match prompt.await {
+                Ok(Ok(Some(path))) => Ok(path),
+                Ok(Ok(None)) => return,
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let (path, open_folder) = match prompt {
+                Ok(path) => (path, None),
+                Err(error) => {
+                    log::warn!(
+                        "the save dialog for the logs couldn't open: {error}; writing to {}",
+                        downloads.display()
+                    );
+                    if let Err(error) = std::fs::create_dir_all(&downloads) {
+                        let message = format!("Couldn't create {}: {error}", downloads.display());
+                        log::warn!("exporting logs: {message}");
+                        this.update(cx, |this, cx| {
+                            this.account.logs_note = Some((Severity::Danger, message));
+                            this.refresh_desktop_tab(cx);
+                        })
+                        .ok();
+                        return;
+                    }
+                    (downloads.join(&name), Some(downloads.clone()))
+                }
+            };
+            let target = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::logging::export_zip(&logs, &target, &about) })
+                .await;
+            let (note, open) = match result {
+                Ok(()) => {
+                    log::info!("exported logs to {}", path.display());
+                    (
+                        (
+                            Severity::Success,
+                            format!("Exported logs to {}", path.display()),
+                        ),
+                        open_folder,
+                    )
+                }
+                Err(error) => {
+                    log::warn!("exporting logs to {}: {error}", path.display());
+                    (
+                        (
+                            Severity::Danger,
+                            format!("Couldn't export the logs: {error}"),
+                        ),
+                        None,
+                    )
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.account.logs_note = Some(note);
+                this.refresh_desktop_tab(cx);
+            })
+            .ok();
+            if let Some(folder) = open {
+                cx.update(|cx| crate::open_path(&folder, cx));
+            }
+        })
+        .detach();
+    }
+
     fn on_desktop_settings(
         &mut self,
         _: &Entity<DesktopAppSettings>,
@@ -1311,6 +1436,8 @@ impl AppRoot {
                 let _ = std::fs::create_dir_all(&dir);
                 crate::open_path(&dir, cx);
             }
+            DesktopAppEvent::SetDebugLogging(on) => self.set_debug_logging(on, cx),
+            DesktopAppEvent::ExportLogs => self.export_logs(cx),
             // Another server: sign out here, then the server step.
             DesktopAppEvent::ChangeServer => {
                 self.server = None;

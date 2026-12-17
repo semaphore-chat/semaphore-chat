@@ -1,53 +1,26 @@
-//! The app's logs: stderr as before, plus rotating files under `<data dir>/logs`.
+//! The desktop app's logs: stderr as before, plus rotating files under `<data dir>/logs`.
 //!
-//! - `SEMAPHORE_LOG` picks the level (error, warn, info, debug, trace), as it always has. A
-//!   packaged build (`SEMAPHORE_PACKAGED=1`) defaults to info; a development build to warn.
-//! - `semaphore.log` and `voice.log` are size-capped and rotated by hand: five app files of 2 MiB
-//!   and three voice files of 512 KiB. `.1` is the previous file, `.2` the one before it.
-//! - A directory that can't be written (read-only, a full disk, no permission) turns the files off
-//!   and says so on stderr once: start-up carries on, because a log is a diagnostic, not a feature.
-//! - Every line is one line, with a UTC timestamp, and goes through [`semaphore_core::redact`]:
-//!   tokens, passwords, invite codes and URL query strings never reach the file. Message text is
-//!   never logged anywhere to begin with.
-//! - Every line, on stderr and in both files, is also passed through
-//!   [`semaphore_core::redact::redact_addresses`]:
-//!   network addresses are redacted from every target before the line is written.
-//! - The logs folder is private to the user (0700) and its files 0600, on Unix.
-//! - Files start only once this process is the app ([`attach_files`] after the single-instance
-//!   lock): a launch that hands a link to the running app logs to stderr only.
-//! - With `SEMAPHORE_LOG=debug` or `trace`, the files keep dependencies' lines at info and above;
-//!   `SEMAPHORE_LOG_DEPENDENCIES=1` keeps all of them. stderr always gets everything enabled.
-//! - Voice events (`target: "voice"`) are the native counterpart of Electron's `voiceLog.ts`;
-//!   they go to `voice.log` and to stderr, and not to `semaphore.log`.
+//! The logger itself is [`semaphore_logfiles`]: the rotating files, redaction, private
+//! permissions, debug mode, retention and export are shared with the mobile clients. This module
+//! adds the desktop's stderr echo, the build's default level (`SEMAPHORE_PACKAGED=1` defaults to
+//! info, a checkout to warn) and the single-instance attachment point.
 
-use log::{LevelFilter, Log, Metadata, Record};
-use semaphore_core::redact::redact_addresses;
-use std::fs::{File, OpenOptions};
+use log::LevelFilter;
+use semaphore_logfiles::{Echo, Logger};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
-/// The folder under the data directory that holds the logs and crash reports.
-pub const LOGS_DIR: &str = "logs";
-/// The app log's stem: `semaphore.log`, `semaphore.1.log`, ...
-pub const APP_LOG: &str = "semaphore";
-/// The voice event log's stem: `voice.log`, `voice.1.log`, ...
-pub const VOICE_LOG: &str = "voice";
-/// How many app log files are kept, the current one included.
-pub const APP_FILES: usize = 5;
-/// The app log's size cap, per file.
-pub const APP_MAX_BYTES: u64 = 2 * 1024 * 1024;
-/// How many voice log files are kept, the current one included.
-pub const VOICE_FILES: usize = 3;
-/// The voice log's size cap, per file. Voice events are rare; this holds days of them.
-pub const VOICE_MAX_BYTES: u64 = 512 * 1024;
-/// The `log` target that puts a line in the voice log.
-pub const VOICE_TARGET: &str = "voice";
+pub use semaphore_logfiles::{
+    APP_FILES, APP_LOG, APP_MAX_BYTES, CRASH_PREFIX, CRASH_SUFFIX, DEBUG_DURATION, DEBUG_FILE,
+    LOG_DEPENDENCIES_VAR, LOGS_DIR, MAX_AGE, VOICE_FILES, VOICE_LOG, VOICE_MAX_BYTES, VOICE_TARGET,
+    create_private_dir, debug_until, export_file_name, export_zip, private_file_options, set_debug,
+};
 
 /// Where the logs go for a given data directory.
 pub fn logs_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(LOGS_DIR)
+    semaphore_logfiles::logs_dir(data_dir)
 }
 
 /// The level a build with no `SEMAPHORE_LOG` uses: info in a package, warn from a checkout.
@@ -61,43 +34,55 @@ pub fn default_level() -> LevelFilter {
 
 /// The level `SEMAPHORE_LOG` asked for, or the default when it is unset or unreadable.
 pub fn level_from_env() -> LevelFilter {
-    level_for(std::env::var("SEMAPHORE_LOG").ok().as_deref())
+    semaphore_logfiles::level_from_env(default_level())
 }
 
-fn level_for(asked: Option<&str>) -> LevelFilter {
-    asked
-        .and_then(|level| level.parse().ok())
-        .unwrap_or_else(default_level)
+/// The level `SEMAPHORE_LOG` asked for, or the default when it is unset or unreadable.
+pub fn level_for(asked: Option<&str>) -> LevelFilter {
+    semaphore_logfiles::level_for(asked, default_level())
 }
 
-/// The variable that keeps every dependency's debug and trace lines in the files too.
-pub const LOG_DEPENDENCIES_VAR: &str = "SEMAPHORE_LOG_DEPENDENCIES";
-
-/// The installed sink, so the files can be attached once this process knows it is the app.
-static SINK: OnceLock<Sink> = OnceLock::new();
+/// The installed logger, so the files can be attached once this process knows it is the app.
+static SINK: OnceLock<Logger> = OnceLock::new();
 
 /// Installs the logger, writing to stderr only. `SEMAPHORE_LOG` stays as it was: stderr gets the
 /// same lines in the same format. The files join with [`attach_files`], once this process holds
 /// the single-instance lock: a second launch that only hands its link over must not write into,
 /// or rotate, the running app's files.
-pub fn init() -> LevelFilter {
+///
+/// `debug_until` comes from [`debug_until`] at start, so debug mode survives a restart inside its
+/// 24 hours. Returns the level now in effect.
+pub fn init(logs_dir: &Path, debug_until: Option<SystemTime>) -> LevelFilter {
     let level = level_from_env();
     let dependencies = std::env::var(LOG_DEPENDENCIES_VAR).is_ok_and(|value| value == "1");
-    let sink = SINK.get_or_init(|| Sink::stderr_only(level, dependencies));
-    if log::set_logger(sink).is_ok() {
-        // Info must pass the macro gate even at the warn default or with
-        // SEMAPHORE_LOG=off: `Sink::enabled` keeps only the voice target's
-        // info lines then, and everything else still follows `level`.
-        log::set_max_level(level.max(LevelFilter::Info));
+    let sink = SINK.get_or_init(|| {
+        Logger::new(
+            Arc::new(StderrEcho),
+            logs_dir.to_path_buf(),
+            level,
+            dependencies,
+            debug_until,
+        )
+    });
+    if semaphore_logfiles::install(sink) {
+        sink.effective_level()
+    } else {
+        level
     }
-    level
 }
 
 /// Starts writing the files under `<data_dir>/logs`, when the directory allows it. Once only.
 pub fn attach_files(data_dir: &Path) {
     if let Some(sink) = SINK.get() {
-        sink.attach(&logs_dir(data_dir), DEFAULT_SIZES);
+        sink.attach(&logs_dir(data_dir));
     }
+}
+
+/// The level the logger is filtering at now, debug mode included.
+pub fn current_level() -> LevelFilter {
+    SINK.get()
+        .map(Logger::effective_level)
+        .unwrap_or_else(level_from_env)
 }
 
 /// One line on stderr. Never panics: `eprintln!` does on a closed stderr (EPIPE), and a logger
@@ -108,421 +93,20 @@ pub fn stderr_line(line: std::fmt::Arguments<'_>) {
     let _ = stderr.write_all(b"\n");
 }
 
-/// The stderr and file sink.
-struct Sink {
-    level: LevelFilter,
-    /// `SEMAPHORE_LOG_DEPENDENCIES=1`: dependencies' debug and trace lines go to the files too.
-    /// Otherwise the files keep them at info and above, whatever `SEMAPHORE_LOG` says: a debug
-    /// run would fill the capped files with HTTP and TLS internals in minutes.
-    dependencies: bool,
-    files: OnceLock<Files>,
-}
+/// Desktop console output: one line on stderr in the logger's format.
+struct StderrEcho;
 
-struct Files {
-    app: Mutex<RotatingFile>,
-    voice: Mutex<RotatingFile>,
-}
-
-/// One file family: the current file and its older copies.
-struct RotatingFile {
-    dir: PathBuf,
-    stem: &'static str,
-    keep: usize,
-    cap: u64,
-    file: Option<File>,
-    len: u64,
-}
-
-/// What each family keeps, for the real app and for tests with small files.
-#[derive(Clone, Copy)]
-struct Sizes {
-    app: (usize, u64),
-    voice: (usize, u64),
-}
-
-const DEFAULT_SIZES: Sizes = Sizes {
-    app: (APP_FILES, APP_MAX_BYTES),
-    voice: (VOICE_FILES, VOICE_MAX_BYTES),
-};
-
-impl Sink {
-    fn stderr_only(level: LevelFilter, dependencies: bool) -> Self {
-        Self {
-            level,
-            dependencies,
-            files: OnceLock::new(),
-        }
+impl Echo for StderrEcho {
+    fn line(&self, line: std::fmt::Arguments<'_>) {
+        stderr_line(line);
     }
-
-    #[cfg(test)]
-    fn with_sizes(dir: &Path, level: LevelFilter, sizes: Sizes) -> Self {
-        let sink = Self::stderr_only(level, false);
-        sink.attach(dir, sizes);
-        sink
-    }
-
-    fn attach(&self, dir: &Path, sizes: Sizes) {
-        self.files.get_or_init(|| Files {
-            app: Mutex::new(RotatingFile::open(dir, APP_LOG, sizes.app.0, sizes.app.1)),
-            voice: Mutex::new(RotatingFile::open(
-                dir,
-                VOICE_LOG,
-                sizes.voice.0,
-                sizes.voice.1,
-            )),
-        });
-    }
-
-    #[cfg(test)]
-    fn writing_files(&self) -> (bool, bool) {
-        match self.files.get() {
-            Some(files) => (
-                files.app.lock().unwrap().file.is_some(),
-                files.voice.lock().unwrap().file.is_some(),
-            ),
-            None => (false, false),
-        }
-    }
-
-    /// Whether a line goes to the files: ours at any enabled level, a dependency's at info and
-    /// above unless asked.
-    fn to_file(&self, record: &Record) -> bool {
-        let target = record.target();
-        let ours =
-            target == VOICE_TARGET || target.starts_with("semaphore") || target.starts_with("rig_");
-        ours || self.dependencies || record.level() <= log::Level::Info
-    }
-}
-
-impl Log for Sink {
-    fn enabled(&self, metadata: &Metadata) -> bool {
-        // Voice events are always written, at info and above, whatever
-        // SEMAPHORE_LOG says: a packaged build's defaults must not hide the
-        // one log that explains a call.
-        metadata.level() <= self.level
-            || (metadata.target() == VOICE_TARGET && metadata.level() <= log::Level::Info)
-    }
-
-    fn log(&self, record: &Record) {
-        if !self.enabled(record.metadata()) {
-            return;
-        }
-        // stderr keeps the format it had before there were files.
-        let redacted = semaphore_core::redact::redact(&record.args().to_string());
-        // Addresses are redacted before the line breaks are escaped: a literal `n` before an
-        // address would otherwise hide it. Every target: libwebrtc's own lines (target
-        // `libwebrtc…`) print ICE candidates.
-        let message = one_line(&redact_addresses(&redacted));
-        stderr_line(format_args!(
-            "{} {}: {}",
-            record.level(),
-            record.target(),
-            message
-        ));
-        let Some(files) = self.files.get() else {
-            return;
-        };
-        if !self.to_file(record) {
-            return;
-        }
-        let line = format!(
-            "{} {:<5} {}: {}",
-            timestamp(SystemTime::now()),
-            record.level(),
-            record.target(),
-            message
-        );
-        let file = if record.target() == VOICE_TARGET {
-            &files.voice
-        } else {
-            &files.app
-        };
-        file.lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .write_line(&line);
-    }
-
-    fn flush(&self) {}
-}
-
-/// Creates the logs folder (and its parents) private to this user: logs and crash reports say
-/// which servers and channels were used. An existing folder is made private too.
-pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        let mode = std::fs::metadata(dir)?.permissions().mode() & 0o777;
-        if mode != 0o700 {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(dir)
-}
-
-/// Options for a file only this user may read (0600 on Unix), created if missing.
-pub(crate) fn private_file_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options
-}
-
-/// A file from an older build may still be world-readable: made private.
-fn make_private(file: &File) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if file
-            .metadata()
-            .is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0)
-        {
-            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = file;
-}
-
-/// A message or panic text as one log line: embedded newlines are escaped.
-fn one_line(text: &str) -> String {
-    if !text.contains(['\n', '\r']) {
-        return text.to_owned();
-    }
-    text.replace('\r', "").replace('\n', "\\n")
-}
-
-impl RotatingFile {
-    /// Opens (or rotates) the current file. A failure is reported on stderr and leaves the family
-    /// off: the app runs without file logging.
-    fn open(dir: &Path, stem: &'static str, keep: usize, cap: u64) -> Self {
-        let mut file = Self {
-            dir: dir.to_path_buf(),
-            stem,
-            keep: keep.max(1),
-            cap: cap.max(1),
-            file: None,
-            len: 0,
-        };
-        if let Err(error) = create_private_dir(dir) {
-            stderr_line(format_args!(
-                "semaphore-app: not writing the {stem} log: {error}; logging to stderr only"
-            ));
-            return file;
-        }
-        let opened = private_file_options()
-            .create(true)
-            .append(true)
-            .open(file.current());
-        match opened {
-            Ok(handle) => {
-                make_private(&handle);
-                file.len = handle.metadata().map(|meta| meta.len()).unwrap_or(0);
-                file.file = Some(handle);
-                if file.len >= file.cap {
-                    file.rotate();
-                }
-                file
-            }
-            Err(error) => {
-                stderr_line(format_args!(
-                    "semaphore-app: not writing the {} log at {}: {error}; logging to stderr only",
-                    file.stem,
-                    file.current().display()
-                ));
-                file
-            }
-        }
-    }
-
-    fn current(&self) -> PathBuf {
-        self.dir.join(format!("{}.log", self.stem))
-    }
-
-    fn archive(&self, index: usize) -> PathBuf {
-        self.dir.join(format!("{}.{index}.log", self.stem))
-    }
-
-    /// Writes one line, rotating first when it wouldn't fit. A write error (a full disk) turns the
-    /// family off and says so once; nothing panics.
-    fn write_line(&mut self, line: &str) {
-        if self.file.is_none() {
-            return;
-        }
-        let bytes = line.len() as u64 + 1;
-        if self.len > 0 && self.len + bytes > self.cap {
-            self.rotate();
-        }
-        let Some(handle) = &mut self.file else {
-            return;
-        };
-        if let Err(error) = handle
-            .write_all(line.as_bytes())
-            .and_then(|()| handle.write_all(b"\n"))
-        {
-            stderr_line(format_args!(
-                "semaphore-app: writing the {} log failed: {error}; logging to stderr only",
-                self.stem
-            ));
-            self.file = None;
-            return;
-        }
-        self.len += bytes;
-    }
-
-    /// `semaphore.log` becomes `semaphore.1.log`, the older copies shift down, the oldest goes.
-    ///
-    /// If the current file can't be renamed (another process has it open on Windows, say), it is
-    /// kept and appended to: never truncated, which would lose its lines. The size count starts
-    /// over, so the next try comes after another file's worth rather than on every line.
-    fn rotate(&mut self) {
-        self.file = None;
-        let mut truncate = true;
-        if self.keep > 1 {
-            let _ = std::fs::remove_file(self.archive(self.keep - 1));
-            for index in (1..self.keep - 1).rev() {
-                let from = self.archive(index);
-                if from.exists() {
-                    let _ = std::fs::rename(from, self.archive(index + 1));
-                }
-            }
-            if let Err(error) = std::fs::rename(self.current(), self.archive(1))
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                stderr_line(format_args!(
-                    "semaphore-app: rotating the {} log failed: {error}; appending to it",
-                    self.stem
-                ));
-                truncate = false;
-            }
-        }
-        let mut options = private_file_options();
-        options.create(true);
-        if truncate {
-            options.write(true).truncate(true);
-        } else {
-            options.append(true);
-        }
-        match options.open(self.current()) {
-            Ok(handle) => {
-                make_private(&handle);
-                self.file = Some(handle);
-                self.len = 0;
-            }
-            Err(error) => {
-                stderr_line(format_args!(
-                    "semaphore-app: rotating the {} log failed: {error}; logging to stderr only",
-                    self.stem
-                ));
-            }
-        }
-    }
-}
-
-/// A UTC timestamp, `2026-11-13T12:34:56.789Z`, without a date crate.
-fn timestamp(time: SystemTime) -> String {
-    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let secs = since.as_secs();
-    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
-    let rest = secs % 86_400;
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        rest / 3_600,
-        (rest % 3_600) / 60,
-        rest % 60,
-        since.subsec_millis()
-    )
-}
-
-/// Days since 1970-01-01 to a civil date (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use log::{Level, Record};
-    use std::fs;
+    use log::{Level, Log as _, Record};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "semaphore-log-test-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[cfg(unix)]
-    fn chmod(path: &Path, mode: u32) {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-    }
-
-    /// Writes one record through the sink, as the installed logger would.
-    fn log_line(sink: &Sink, level: Level, target: &str, message: &str) {
-        let text = message.to_owned();
-        sink.log(
-            &Record::builder()
-                .args(format_args!("{text}"))
-                .level(level)
-                .target(target)
-                .build(),
-        );
-    }
-
-    fn lines(dir: &Path, stem: &str) -> Vec<String> {
-        let mut all = Vec::new();
-        for index in (1..8).rev() {
-            let path = dir.join(format!("{stem}.{index}.log"));
-            if let Ok(text) = fs::read_to_string(path) {
-                all.extend(text.lines().map(str::to_owned));
-            }
-        }
-        let text = fs::read_to_string(dir.join(format!("{stem}.log"))).unwrap_or_default();
-        all.extend(text.lines().map(str::to_owned));
-        all
-    }
-
-    #[test]
-    fn timestamps_are_utc_and_exact() {
-        assert_eq!(timestamp(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
-        // 2024-02-29T12:34:56.789Z (a leap day).
-        let leap = UNIX_EPOCH + std::time::Duration::from_millis(1_709_210_096_789);
-        assert_eq!(timestamp(leap), "2024-02-29T12:34:56.789Z");
-    }
 
     #[test]
     fn the_level_comes_from_the_variable_and_falls_back() {
@@ -533,387 +117,15 @@ mod tests {
         assert_eq!(level_for(None), default_level());
     }
 
-    #[test]
-    fn a_line_goes_to_stderr_and_the_current_file() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 200));
-        log_line(&sink, Level::Info, "semaphore_app", "hello from the test");
-        assert!(sink.writing_files().0);
-        let text = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert_eq!(text.lines().count(), 1);
-        assert!(
-            text.contains("INFO  semaphore_app: hello from the test"),
-            "{text}"
+    fn log_line(logger: &Logger, level: Level, target: &str, message: &str) {
+        let text = message.to_owned();
+        logger.log(
+            &Record::builder()
+                .args(format_args!("{text}"))
+                .level(level)
+                .target(target)
+                .build(),
         );
-        assert!(text.starts_with("20"), "{text}");
-        assert!(text.contains("Z INFO  semaphore_app: hello"), "{text}");
-    }
-
-    #[test]
-    fn rotation_happens_at_the_boundary_and_keeps_a_fixed_number() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 120));
-        // Each line is longer than a third of the cap, so every second or third line rotates.
-        for index in 0..12 {
-            log_line(
-                &sink,
-                Level::Info,
-                "semaphore_app",
-                &format!("line-{index:02}-{}", "x".repeat(30)),
-            );
-        }
-        assert!(dir.0.join("semaphore.log").exists());
-        assert!(dir.0.join("semaphore.1.log").exists());
-        assert!(dir.0.join("semaphore.2.log").exists());
-        assert!(!dir.0.join("semaphore.3.log").exists(), "only three kept");
-        // The newest file holds the last line, and no file is over its cap.
-        let newest = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert!(newest.contains("line-11-"), "{newest}");
-        for index in 0..3 {
-            let path = if index == 0 {
-                dir.0.join("semaphore.log")
-            } else {
-                dir.0.join(format!("semaphore.{index}.log"))
-            };
-            let len = fs::metadata(path).unwrap().len();
-            assert!(len <= 120, "a file grew to {len} bytes");
-        }
-    }
-
-    #[test]
-    fn a_line_that_exactly_fills_the_cap_stays_in_that_file() {
-        let dir = TempDir::new();
-        // Nine characters plus the newline is ten bytes: two fill a 20-byte cap exactly, and the
-        // third write rotates before it lands.
-        let mut file = RotatingFile::open(&dir.0, APP_LOG, 3, 20);
-        file.write_line("012345678");
-        file.write_line("abcdefghi");
-        assert_eq!(file.len, 20, "the second line fit exactly");
-        file.write_line("klmnopqrs");
-        let current = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        let previous = fs::read_to_string(dir.0.join("semaphore.1.log")).unwrap();
-        assert_eq!(current, "klmnopqrs\n");
-        assert_eq!(previous, "012345678\nabcdefghi\n");
-    }
-
-    #[test]
-    fn concurrent_writers_never_split_a_line() {
-        let dir = TempDir::new();
-        let sink = Arc::new(Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 160)));
-        let mut threads = Vec::new();
-        for thread in 0..4 {
-            let sink = sink.clone();
-            threads.push(std::thread::spawn(move || {
-                for line in 0..40 {
-                    log_line(
-                        &sink,
-                        Level::Info,
-                        "semaphore_app",
-                        &format!("thread-{thread}: line-{line:02}"),
-                    );
-                }
-            }));
-        }
-        for thread in threads {
-            thread.join().unwrap();
-        }
-        let all = lines(&dir.0, "semaphore");
-        assert!(!all.is_empty());
-        for line in &all {
-            assert!(line.starts_with("20"), "not a logged line: {line:?}");
-            assert!(
-                line.contains(" INFO  semaphore_app: thread-"),
-                "a line was split: {line:?}"
-            );
-            let payload = line
-                .split_once("semaphore_app: ")
-                .expect("the target and its message")
-                .1;
-            let (thread, number) = payload.split_once(": line-").expect("intact payload");
-            assert!(thread.starts_with("thread-"), "{line:?}");
-            assert_eq!(number.len(), 2, "{line:?}");
-        }
-        // Rotation may drop old lines, but nothing is written twice.
-        let mut seen = std::collections::BTreeSet::new();
-        for line in &all {
-            assert!(seen.insert(line.clone()), "duplicated {line:?}");
-        }
-    }
-
-    #[test]
-    fn a_read_only_directory_leaves_start_up_alone() {
-        let dir = TempDir::new();
-        let logs = dir.0.join(LOGS_DIR);
-        fs::create_dir_all(&logs).unwrap();
-        #[cfg(unix)]
-        chmod(&logs, 0o555);
-        let sink = Sink::with_sizes(&logs, LevelFilter::Trace, tiny(3, 200));
-        log_line(&sink, Level::Info, "semaphore_app", "still alive");
-        let wrote = fs::metadata(logs.join("semaphore.log")).is_ok();
-        #[cfg(unix)]
-        chmod(&logs, 0o755);
-        if wrote {
-            // Running as root (or on a filesystem that ignores the mode): the fallback test
-            // below still covers the failure path.
-            return;
-        }
-        assert_eq!(sink.writing_files(), (false, false));
-    }
-
-    #[test]
-    fn an_unwritable_directory_falls_back_to_stderr() {
-        let dir = TempDir::new();
-        // `logs` is a file, so the directory can't be created: deterministic, unlike a mode.
-        fs::write(dir.0.join(LOGS_DIR), b"not a directory").unwrap();
-        let sink = Sink::with_sizes(&dir.0.join(LOGS_DIR), LevelFilter::Trace, tiny(3, 200));
-        log_line(&sink, Level::Error, "semaphore_app", "write me anyway");
-        assert_eq!(sink.writing_files(), (false, false));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_full_disk_turns_the_file_off_without_panicking() {
-        let dir = TempDir::new();
-        let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
-        let mut file = RotatingFile {
-            dir: dir.0.clone(),
-            stem: APP_LOG,
-            keep: 3,
-            cap: 200,
-            file: Some(full),
-            len: 0,
-        };
-        file.write_line("no room");
-        assert!(file.file.is_none(), "a failed write disables the family");
-        file.write_line("still no panic");
-    }
-
-    #[test]
-    fn voice_info_reaches_voice_log_at_the_warn_default() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Warn, tiny(3, 800));
-        log_line(&sink, Level::Info, "semaphore_app", "app info stays out");
-        log_line(
-            &sink,
-            Level::Info,
-            VOICE_TARGET,
-            "encoder backend Media Foundation: listed",
-        );
-        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap_or_default();
-        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
-        assert!(!app.contains("app info stays out"), "{app}");
-        assert!(
-            voice.contains("INFO  voice: encoder backend Media Foundation: listed"),
-            "{voice}"
-        );
-        // The macro gate must let it through too, not just this sink.
-        assert_eq!(LevelFilter::Warn.max(LevelFilter::Info), LevelFilter::Info);
-        assert_eq!(LevelFilter::Off.max(LevelFilter::Info), LevelFilter::Info);
-        assert_eq!(
-            LevelFilter::Debug.max(LevelFilter::Info),
-            LevelFilter::Debug
-        );
-    }
-
-    #[test]
-    fn voice_events_take_their_own_file() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 400));
-        log_line(&sink, Level::Info, "semaphore_app", "an app line");
-        log_line(&sink, Level::Info, VOICE_TARGET, "join target=channel");
-        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
-        assert!(app.contains("an app line"));
-        assert!(!app.contains("join target"), "{app}");
-        assert!(voice.contains("voice: join target=channel"), "{voice}");
-        assert!(!voice.contains("an app line"));
-    }
-
-    #[test]
-    fn seeded_secrets_never_reach_a_file() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(5, 4096));
-        let secrets = [
-            "at-secret-9f3c",
-            "rt-secret-77aa",
-            "pw-hunter2",
-            "invite-code-abc123",
-        ];
-        let lines = [
-            (
-                "semaphore_net::http",
-                "GET https://chat.example.org/api/x?access_token=at-secret-9f3c&refresh_token=rt-secret-77aa failed",
-            ),
-            (
-                "semaphore_net::http",
-                "login refused LoginRequest { password: \"pw-hunter2\" }",
-            ),
-            (
-                "semaphore_app::links",
-                "opened semaphore://join/invite-code-abc123",
-            ),
-            (
-                VOICE_TARGET,
-                "join-failed target=channel error_class=media_unreachable message=\"wss://lk.example.org/rtc?access_token=at-secret-9f3c\"",
-            ),
-            (
-                "semaphore_net::http",
-                "Authorization: Bearer at-secret-9f3c (expired)",
-            ),
-        ];
-        for (target, line) in lines {
-            log_line(&sink, Level::Warn, target, line);
-        }
-        let mut written = String::new();
-        for entry in fs::read_dir(&dir.0).unwrap() {
-            let entry = entry.unwrap();
-            if entry.path().extension().is_some_and(|ext| ext == "log") {
-                written.push_str(&fs::read_to_string(entry.path()).unwrap());
-            }
-        }
-        assert!(written.contains("<redacted>"), "nothing was redacted");
-        for secret in secrets {
-            assert!(
-                !written.contains(secret),
-                "{secret} was written:\n{written}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_address_after_a_newline_is_redacted() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
-        log_line(
-            &sink,
-            Level::Error,
-            "semaphore_app",
-            "error:\n1.2.3.4 refused",
-        );
-        log_line(&sink, Level::Error, "semaphore_app", "lines\nfe80::1 down");
-        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert!(app.contains("error:\\n<addr> refused"), "{app}");
-        assert!(app.contains("lines\\n<addr> down"), "{app}");
-        assert!(!app.contains("1.2.3.4"), "{app}");
-        assert!(!app.contains("fe80"), "{app}");
-    }
-
-    #[test]
-    fn voice_lines_lose_their_network_addresses() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
-        log_line(
-            &sink,
-            Level::Warn,
-            VOICE_TARGET,
-            "libwebrtc: Candidate has an unknown component: \
-             Cand[1:udp:16843009:1.2.3.x:5000:typ srflx raddr 0.0.0.0 rport 0]",
-        );
-        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
-        assert!(voice.contains("<addr>:<port>"), "{voice}");
-        assert!(voice.contains("typ srflx"), "{voice}");
-        assert!(!voice.contains("1.2.3.x"), "{voice}");
-        assert!(!voice.contains("0.0.0.0"), "{voice}");
-        assert!(!voice.contains(":5000"), "{voice}");
-    }
-
-    #[test]
-    fn libwebrtc_lines_lose_their_network_addresses_too() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
-        log_line(
-            &sink,
-            Level::Warn,
-            "libwebrtc",
-            "Candidate has an unknown component: \
-             Cand[1:udp:16843009:203.0.113.x:5000:typ srflx raddr [2001:db8::1]:9 rport 0]",
-        );
-        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert!(app.contains("typ srflx"), "{app}");
-        assert!(!app.contains("203.0.113"), "{app}");
-        assert!(!app.contains("2001:db8"), "{app}");
-        assert!(!app.contains(":5000"), "{app}");
-    }
-
-    #[test]
-    fn a_failed_rename_keeps_the_current_file_and_appends() {
-        let dir = TempDir::new();
-        // `semaphore.1.log` is a directory with something in it: renaming the current file onto
-        // it fails, as a file another process holds open does on Windows.
-        fs::create_dir_all(dir.0.join("semaphore.1.log/held")).unwrap();
-        let mut file = RotatingFile::open(&dir.0, APP_LOG, 2, 20);
-        file.write_line("012345678");
-        file.write_line("abcdefghi");
-        file.write_line("klmnopqrs");
-        let current = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert_eq!(
-            current, "012345678\nabcdefghi\nklmnopqrs\n",
-            "nothing was lost"
-        );
-        assert!(file.file.is_some(), "still writing");
-    }
-
-    #[test]
-    fn files_wait_until_attached() {
-        let dir = TempDir::new();
-        let sink = Sink::stderr_only(LevelFilter::Trace, false);
-        log_line(&sink, Level::Info, "semaphore_app", "before the lock");
-        assert!(!dir.0.join("semaphore.log").exists(), "stderr only");
-        sink.attach(&dir.0, tiny(3, 400));
-        log_line(&sink, Level::Info, "semaphore_app", "after the lock");
-        let text = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert!(!text.contains("before the lock"), "{text}");
-        assert!(text.contains("after the lock"), "{text}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_logs_folder_and_files_are_private() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = TempDir::new();
-        let logs = dir.0.join("data/logs");
-        // A file left world-readable by an older build is made private too.
-        fs::create_dir_all(&logs).unwrap();
-        chmod(&logs, 0o755);
-        fs::write(logs.join("voice.log"), "old\n").unwrap();
-        chmod(&logs.join("voice.log"), 0o644);
-        let sink = Sink::with_sizes(&logs, LevelFilter::Trace, tiny(3, 400));
-        log_line(&sink, Level::Info, "semaphore_app", "a line");
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&logs), 0o700);
-        assert_eq!(mode(&logs.join("semaphore.log")), 0o600);
-        assert_eq!(mode(&logs.join("voice.log")), 0o600);
-        // A fresh folder is created private, with rotated files private too.
-        let fresh = dir.0.join("fresh/logs");
-        let mut file = RotatingFile::open(&fresh, APP_LOG, 3, 20);
-        file.write_line("012345678");
-        file.write_line("abcdefghi");
-        file.write_line("klmnopqrs");
-        assert_eq!(mode(&fresh), 0o700);
-        assert_eq!(mode(&fresh.join("semaphore.log")), 0o600);
-        assert_eq!(mode(&fresh.join("semaphore.1.log")), 0o600);
-    }
-
-    #[test]
-    fn dependency_debug_lines_stay_out_of_the_files_unless_asked() {
-        let dir = TempDir::new();
-        let sink = Sink::with_sizes(&dir.0, LevelFilter::Trace, tiny(3, 4096));
-        log_line(&sink, Level::Debug, "hyper::client", "dependency debug");
-        log_line(&sink, Level::Info, "hyper::client", "dependency info");
-        log_line(&sink, Level::Debug, "semaphore_net::http", "our debug");
-        log_line(&sink, Level::Trace, VOICE_TARGET, "voice trace");
-        let app = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
-        assert!(!app.contains("dependency debug"), "{app}");
-        assert!(app.contains("dependency info"), "{app}");
-        assert!(app.contains("our debug"), "{app}");
-        let voice = fs::read_to_string(dir.0.join("voice.log")).unwrap();
-        assert!(voice.contains("voice trace"), "{voice}");
-        let all = TempDir::new();
-        let sink = Sink::stderr_only(LevelFilter::Trace, true);
-        sink.attach(&all.0, tiny(3, 4096));
-        log_line(&sink, Level::Debug, "hyper::client", "dependency debug");
-        let app = fs::read_to_string(all.0.join("semaphore.log")).unwrap();
-        assert!(app.contains("dependency debug"), "{app}");
     }
 
     /// `eprintln!` panics when stderr is a closed pipe; the sink must not. Run in a child whose
@@ -923,9 +135,13 @@ mod tests {
     fn a_closed_stderr_never_panics_the_logger() {
         const CHILD: &str = "SEMAPHORE_LOG_TEST_CLOSED_STDERR";
         if std::env::var_os(CHILD).is_some() {
-            let sink = Sink::stderr_only(LevelFilter::Trace, false);
-            log_line(&sink, Level::Error, "semaphore_app", "into a closed pipe");
-            log_line(&sink, Level::Warn, "semaphore_app", "and again");
+            let logs = std::env::temp_dir().join(format!(
+                "semaphore-closed-stderr-test-{}",
+                std::process::id()
+            ));
+            let logger = Logger::new(Arc::new(StderrEcho), logs, LevelFilter::Trace, false, None);
+            log_line(&logger, Level::Error, "semaphore_app", "into a closed pipe");
+            log_line(&logger, Level::Warn, "semaphore_app", "and again");
             return;
         }
         let (reader, writer) = std::io::pipe().unwrap();
@@ -943,12 +159,5 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "the child panicked: {status}");
-    }
-
-    fn tiny(keep: usize, cap: u64) -> Sizes {
-        Sizes {
-            app: (keep, cap),
-            voice: (keep, cap),
-        }
     }
 }

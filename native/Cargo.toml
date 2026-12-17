@@ -15,6 +15,7 @@ publish = false
 semaphore-api = { path = "crates/semaphore-api" }
 semaphore-core = { path = "crates/semaphore-core" }
 semaphore-design = { path = "crates/semaphore-design" }
+semaphore-logfiles = { path = "crates/semaphore-logfiles" }
 semaphore-media-livekit = { path = "crates/semaphore-media-livekit" }
 semaphore-net = { path = "crates/semaphore-net" }
 semaphore-platform-desktop = { path = "crates/semaphore-platform-desktop" }

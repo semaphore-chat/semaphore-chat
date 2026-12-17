@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// How many crash reports stay in the folder, the newest first.
 pub const KEPT: usize = 10;
 /// Every report's name starts with this, so a folder listing finds them.
-pub const PREFIX: &str = "crash-";
+pub const PREFIX: &str = semaphore_logfiles::CRASH_PREFIX;
 
 /// Installs the hook for the life of the process. A report goes in `dir`, which is also tidied to
 /// the newest [`KEPT`] reports.
@@ -101,7 +101,8 @@ fn write_report(dir: &Path, panic: &PanicHookInfo<'_>) {
         std::env::consts::OS,
         std::env::consts::ARCH,
         thread,
-        semaphore_core::redact::redact(&message).replace('\n', "\\n"),
+        semaphore_core::redact::redact_addresses(&semaphore_core::redact::redact(&message))
+            .replace('\n', "\\n"),
         location,
         std::backtrace::Backtrace::force_capture(),
     );
@@ -232,7 +233,7 @@ mod tests {
         install(&dir.0);
         let thread = std::thread::Builder::new()
             .name("crash-test-thread".into())
-            .spawn(|| panic!("the crash report test panicked: token=at-secret-9f3c"))
+            .spawn(|| panic!("the crash report test panicked: token=at-secret-9f3c connecting to 203.0.113.7:443"))
             .unwrap();
         assert!(thread.join().is_err(), "the panic still unwinds");
         std::panic::set_hook(previous);
@@ -255,6 +256,10 @@ mod tests {
         assert!(
             report.contains("panic: the crash report test panicked"),
             "{report}"
+        );
+        assert!(
+            !report.contains("203.0.113.7"),
+            "addresses are redacted: {report}"
         );
         assert!(
             !report.contains("at-secret-9f3c"),

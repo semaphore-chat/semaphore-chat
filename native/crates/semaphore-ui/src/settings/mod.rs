@@ -608,8 +608,12 @@ pub struct DesktopAppState {
     pub update_enabled: bool,
     /// Why updates aren't offered, when they aren't.
     pub update_note: Option<String>,
-    /// Whether the app has a log folder, which shows "Open log folder" in About.
+    /// Whether the app has a log folder, which shows the log controls in About.
     pub log_folder: bool,
+    /// Whether debug logging is on now (from the logs folder's `debug-until` file).
+    pub debug_logging: bool,
+    /// The outcome of the last "Export logs", shown under the button.
+    pub logs_note: Option<(Severity, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -623,6 +627,10 @@ pub enum DesktopAppEvent {
     CheckForUpdates,
     /// "Open log folder": the owner opens the logs directory through its open seam.
     OpenLogFolder,
+    /// "Debug logging": record at debug level for 24 hours, or stop at once.
+    SetDebugLogging(bool),
+    /// "Export logs": the owner asks where and writes the logs zip.
+    ExportLogs,
 }
 
 pub struct DesktopAppSettings {
