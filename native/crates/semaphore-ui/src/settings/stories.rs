@@ -341,6 +341,8 @@ pub(crate) fn sample_desktop(links: LinkHandler) -> DesktopAppState {
         update_enabled: true,
         update_note: None,
         log_folder: true,
+        debug_logging: false,
+        logs_note: None,
     }
 }
 
@@ -991,6 +993,24 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("settings-desktop-log-folder", |_, _, cx| {
             desktop_story(sample_desktop(LinkHandler::Registered), cx)
+        }),
+        Story::new("settings-desktop-debug-off", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    debug_logging: false,
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-desktop-debug-on", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    debug_logging: true,
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
         }),
         Story::new("settings-desktop-unknown", |_, _, cx| {
             let state = DesktopAppState {

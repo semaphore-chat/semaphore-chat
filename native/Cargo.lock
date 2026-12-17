@@ -8292,6 +8292,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "bzip2-rs",
+ "directories",
  "embed-resource",
  "futures-util",
  "gpui-kit",
@@ -8301,6 +8302,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls",
  "semaphore-core",
+ "semaphore-logfiles",
  "semaphore-media-livekit",
  "semaphore-net",
  "semaphore-platform-desktop",
@@ -8376,6 +8378,15 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uniffi",
+]
+
+[[package]]
+name = "semaphore-logfiles"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "semaphore-core",
+ "zip",
 ]
 
 [[package]]

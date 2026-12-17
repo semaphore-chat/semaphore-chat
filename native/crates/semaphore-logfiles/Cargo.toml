@@ -1,0 +1,13 @@
+[package]
+name = "semaphore-logfiles"
+description = "Rotating redacted log files, crash-report retention, debug mode and log export, shared by the clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+semaphore-core.workspace = true
+# Deflate writing only: pure-Rust zlib-rs, no C, bzip2, zstd or AES. Already in Cargo.lock.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

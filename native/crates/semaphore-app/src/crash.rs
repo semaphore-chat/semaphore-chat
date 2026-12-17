@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// How many crash reports stay in the folder, the newest first.
 pub const KEPT: usize = 10;
 /// Every report's name starts with this, so a folder listing finds them.
-pub const PREFIX: &str = "crash-";
+pub const PREFIX: &str = semaphore_logfiles::CRASH_PREFIX;
 
 /// Installs the hook for the life of the process. A report goes in `dir`, which is also tidied to
 /// the newest [`KEPT`] reports.

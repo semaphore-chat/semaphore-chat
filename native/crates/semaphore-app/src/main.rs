@@ -153,8 +153,9 @@ fn main() -> ExitCode {
     // `SEMAPHORE_LOG` as before, to stderr; the size-capped files under the data directory join
     // once this process is the app (below), so a launch that only forwards a link never writes
     // into or rotates the running app's files.
-    let level = semaphore_app::logging::init();
     let log_dir = semaphore_app::logging::logs_dir(&data_dir);
+    let debug_until = semaphore_app::logging::debug_until(&log_dir);
+    let level = semaphore_app::logging::init(&log_dir, debug_until);
     semaphore_app::crash::install(&log_dir);
 
     // One app per user: a second launch hands its links to the first and exits, before it opens

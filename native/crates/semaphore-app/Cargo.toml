@@ -24,6 +24,8 @@ async-channel = "2"
 # Cisco's OpenH264 arrives as a .bz2 (src/openh264.rs): a pure-Rust decoder, no C library.
 bzip2-rs = "0.1"
 futures-util.workspace = true
+# The user's Downloads folder, for "Export logs".
+directories.workspace = true
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true
@@ -34,6 +36,7 @@ semver = "1"
 gpui-kit.workspace = true
 log.workspace = true
 semaphore-core.workspace = true
+semaphore-logfiles.workspace = true
 semaphore-media-livekit.workspace = true
 semaphore-net.workspace = true
 semaphore-platform-desktop.workspace = true

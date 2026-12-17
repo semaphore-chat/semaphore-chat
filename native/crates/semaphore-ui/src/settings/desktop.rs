@@ -182,6 +182,10 @@ impl Render for DesktopAppSettings {
                     .child(text(Variant::Caption, note).text_color(sem.role.text_secondary))
             }));
         let logs = state.log_folder;
+        let debug_logging = state.debug_logging;
+        let logs_note = state.logs_note.clone();
+        let debug_view = view.clone();
+        let export_view = view.clone();
         let about = section("About", cx)
             .child(info_row("App Version:", state.app_version.clone(), cx))
             .child(info_row(
@@ -195,23 +199,70 @@ impl Render for DesktopAppSettings {
             .children(logs.then(|| {
                 div()
                     .flex()
-                    .items_center()
-                    .gap(spacing(1.5))
+                    .flex_col()
+                    .gap(spacing(2.))
                     .child(
-                        Button::new("desktop-open-logs", "Open log folder")
-                            .soft()
-                            .size(ButtonSize::Sm)
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::OpenLogFolder)),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(spacing(1.5))
+                            .child(
+                                Button::new("desktop-open-logs", "Open log folder")
+                                    .soft()
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(DesktopAppEvent::OpenLogFolder)
+                                    })),
+                            )
+                            .child(
+                                text(
+                                    Variant::Caption,
+                                    "Logs and crash reports live in the app's data folder.",
+                                )
+                                .text_color(sem.role.text_secondary),
                             ),
                     )
+                    .child(switch_row(
+                        Switch::new("desktop-debug-logging", "Debug logging", debug_logging)
+                            .label_hidden()
+                            .on_change(move |on, _, cx| {
+                                debug_view
+                                    .update(cx, |_, cx| {
+                                        cx.emit(DesktopAppEvent::SetDebugLogging(on))
+                                    })
+                                    .ok();
+                            }),
+                        "Debug logging",
+                        Some("Records more detail for 24 hours. Logs stay on this device.".into()),
+                        cx,
+                    ))
                     .child(
-                        text(
-                            Variant::Caption,
-                            "Logs and crash reports live in the app's data folder.",
-                        )
-                        .text_color(sem.role.text_secondary),
+                        div().flex().child(
+                            Button::new("desktop-export-logs", "Export logs")
+                                .soft()
+                                .size(ButtonSize::Sm)
+                                .start_icon(LoungeIcon::Download)
+                                .on_click(move |_, _, cx| {
+                                    export_view
+                                        .update(cx, |_, cx| cx.emit(DesktopAppEvent::ExportLogs))
+                                        .ok();
+                                }),
+                        ),
                     )
+                    .children(logs_note.map(|(severity, note)| {
+                        let color = match severity {
+                            Severity::Danger => sem.role.danger,
+                            Severity::Warning => sem.role.warning,
+                            Severity::Success => sem.role.positive,
+                            Severity::Info => sem.role.text_secondary,
+                        };
+                        div()
+                            .id("desktop-logs-note")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(SharedString::from(note.clone()))
+                            .child(text(Variant::Caption, note).text_color(color))
+                    }))
             }));
         tab_page(
             "desktop-settings",

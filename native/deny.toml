@@ -32,6 +32,7 @@ exceptions = [
     { crate = "semaphore-core", allow = ["AGPL-3.0-only"] },
     { crate = "semaphore-design", allow = ["AGPL-3.0-only"] },
     { crate = "semaphore-fake-server", allow = ["AGPL-3.0-only"] },
+    { crate = "semaphore-logfiles", allow = ["AGPL-3.0-only"] },
     { crate = "semaphore-ffi", allow = ["AGPL-3.0-only"] },
     { crate = "semaphore-mobile", allow = ["AGPL-3.0-only"] },
     { crate = "semaphore-wire", allow = ["AGPL-3.0-only"] },
