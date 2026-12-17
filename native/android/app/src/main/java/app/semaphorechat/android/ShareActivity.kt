@@ -15,7 +15,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import androidx.annotation.VisibleForTesting
 
 /**
@@ -33,15 +32,15 @@ class ShareActivity : Activity() {
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             val request = readShare(intent, packageName, ::providerOwner)?.let { keepReadable(it, ::canRead) }
             if (request == null) {
-                Log.w(TAG, "share refused: nothing usable")
+                AppLog.w(TAG, "share refused: nothing usable")
             } else {
                 try {
                     startActivity(forward(this, request))
                 } catch (_: SecurityException) {
                     // A grant the system still won't pass on: the share is dropped, the app stays up.
-                    Log.w(TAG, "share refused: no grant to pass on")
+                    AppLog.w(TAG, "share refused: no grant to pass on")
                 } catch (_: ActivityNotFoundException) {
-                    Log.w(TAG, "share refused: no app screen")
+                    AppLog.w(TAG, "share refused: no app screen")
                 }
             }
         }

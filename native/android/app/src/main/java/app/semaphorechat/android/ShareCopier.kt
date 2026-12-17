@@ -7,7 +7,6 @@
 
 package app.semaphorechat.android
 
-import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -76,7 +75,7 @@ class ShareCopier(
     private val readers: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Hears each failure's kind (logged; a name or an address never is). */
-    private val logFailure: (ShareFailure) -> Unit = { Log.w(TAG, "share file not taken: $it") },
+    private val logFailure: (ShareFailure) -> Unit = { AppLog.w(TAG, "share file not taken: $it") },
 ) {
     /** Copies [sources]; [progress] hears how many are done. Cancelling deletes what was copied. */
     suspend fun copy(sources: List<ShareSource>, progress: (Int) -> Unit = {}): ShareCopyResult {

@@ -15,7 +15,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -112,7 +111,7 @@ open class CallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_LEAVE -> {
-                Log.i(TAG, "leave asked")
+                AppLog.i(TAG, "leave asked")
                 // The service stays foreground until core has left, at most [LEAVE_TIMEOUT_MS]:
                 // leaving may take a moment, and the process must outlive the call for it.
                 scope.launch {
@@ -159,7 +158,7 @@ open class CallService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
-                Log.i(TAG, "stop asked")
+                AppLog.i(TAG, "stop asked")
                 stop()
                 return START_NOT_STICKY
             }
@@ -178,7 +177,7 @@ open class CallService : Service() {
         starting = false
         running = true
         SemaphoreHost.inCall(true)
-        Log.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
+        AppLog.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
         return START_NOT_STICKY
     }
 
@@ -208,17 +207,17 @@ open class CallService : Service() {
 
     private fun enterListenOnly(failed: RuntimeException): Boolean {
         if (!micAllowed) {
-            Log.w(TAG, "not starting: ${failed.javaClass.simpleName}")
+            AppLog.w(TAG, "not starting: ${failed.javaClass.simpleName}")
             return false
         }
         micAllowed = false
         downgraded.value = true
-        Log.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
+            AppLog.w(TAG, "mic foreground type refused (${failed.javaClass.simpleName}); listen-only")
         return try {
             startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(false, false))
             true
         } catch (failedAgain: RuntimeException) {
-            Log.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
+            AppLog.w(TAG, "not starting: ${failedAgain.javaClass.simpleName}")
             false
         }
     }
@@ -230,7 +229,7 @@ open class CallService : Service() {
      */
     private fun dropCamera(failed: RuntimeException) {
         cameraOn = false
-        Log.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName}); turning the camera off")
+            AppLog.w(TAG, "camera foreground type refused (${failed.javaClass.simpleName}); turning the camera off")
         scope.launch { controls.setCamera(false) }
     }
 
@@ -249,7 +248,7 @@ open class CallService : Service() {
                     startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false))
                 }
             } else {
-                Log.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
+                AppLog.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
             }
         }
     }
@@ -279,7 +278,7 @@ open class CallService : Service() {
         starting = false
         scope.cancel()
         SemaphoreHost.inCall(false)
-        Log.i(TAG, "stopped")
+        AppLog.i(TAG, "stopped")
         super.onDestroy()
     }
 
@@ -379,7 +378,7 @@ open class CallService : Service() {
                 return true
             } catch (refused: IllegalStateException) {
                 starting = false
-                Log.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+                AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
                 return false
             }
         }
@@ -406,7 +405,7 @@ open class CallService : Service() {
                     },
                 )
             } catch (refused: IllegalStateException) {
-                Log.w(TAG, "$what update not sent: ${refused.javaClass.simpleName}")
+                AppLog.w(TAG, "$what update not sent: ${refused.javaClass.simpleName}")
             }
         }
 
@@ -422,7 +421,7 @@ open class CallService : Service() {
                     context.startService(intent)
                     return
                 } catch (refused: IllegalStateException) {
-                    Log.w(TAG, "stop not sent as a command: ${refused.javaClass.simpleName}")
+                    AppLog.w(TAG, "stop not sent as a command: ${refused.javaClass.simpleName}")
                 }
             }
             context.stopService(intent)

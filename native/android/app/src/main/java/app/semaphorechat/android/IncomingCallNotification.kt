@@ -15,7 +15,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -187,12 +186,12 @@ object IncomingCallNotification {
     fun show(context: Context, ring: Ring, remainingMs: Long, inCall: Boolean) {
         // A ring that is over never posts: the notification would loop with no timeout.
         if (remainingMs <= 0) {
-            Log.i(TAG, "not ringing: the ring is over")
+            AppLog.i(TAG, "not ringing: the ring is over")
             return
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) {
-            Log.i(TAG, "not ringing: notifications are off")
+            AppLog.i(TAG, "not ringing: notifications are off")
             return
         }
         val fullScreen = NotificationManagerCompat.from(context).canUseFullScreenIntent()
@@ -201,13 +200,13 @@ object IncomingCallNotification {
         ActiveRings.shown(ring.dmGroupId)
         try {
             manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall))
-            Log.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
+            AppLog.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
         } catch (refused: IllegalArgumentException) {
-            Log.w(TAG, "call style refused (${refused.javaClass.simpleName}); ringing as a plain notification")
+            AppLog.w(TAG, "call style refused (${refused.javaClass.simpleName}); ringing as a plain notification")
             val plain = runCatching { manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
             if (plain.isFailure) ActiveRings.gone(ring.dmGroupId)
         } catch (refused: SecurityException) {
-            Log.w(TAG, "not ringing: ${refused.javaClass.simpleName}")
+            AppLog.w(TAG, "not ringing: ${refused.javaClass.simpleName}")
             ActiveRings.gone(ring.dmGroupId)
         }
     }
@@ -272,7 +271,7 @@ class CallActionReceiver : BroadcastReceiver() {
                 decline(context.applicationContext, dm, token)
             } catch (failed: Exception) {
                 // The ring is down already; a failure here must not take the process with it.
-                Log.w(TAG, "the decline failed: ${failed.javaClass.simpleName}")
+                AppLog.w(TAG, "the decline failed: ${failed.javaClass.simpleName}")
             } finally {
                 pending?.finish()
             }
@@ -287,21 +286,21 @@ class CallActionReceiver : BroadcastReceiver() {
         if (core != null && core.session() is SessionState.SignedIn && core.incomingCall()?.dmGroupId == dm) {
             core.declineIncomingCall()
             RingTokens.put(dm, null)
-            Log.i(TAG, "declined through core")
+            AppLog.i(TAG, "declined through core")
             return
         }
         val server = PrefsPushStore(context).owner?.server
         if (token == null || server == null) {
-            Log.i(TAG, "declined here only: no session and no decline token")
+            AppLog.i(TAG, "declined here only: no session and no decline token")
             return
         }
         val result = withTimeoutOrNull(DECLINE_TIMEOUT_MS) {
             runCatching { declinePushedCall(server, token, SemaphoreHost.userAgent(context)) }
         }
         when {
-            result == null -> Log.w(TAG, "the decline timed out")
-            result.isFailure -> Log.w(TAG, "the decline failed: ${result.exceptionOrNull()?.javaClass?.simpleName}")
-            else -> Log.i(TAG, "declined with the push token")
+            result == null -> AppLog.w(TAG, "the decline timed out")
+            result.isFailure -> AppLog.w(TAG, "the decline failed: ${result.exceptionOrNull()?.javaClass?.simpleName}")
+            else -> AppLog.i(TAG, "declined with the push token")
         }
         RingTokens.put(dm, null)
     }

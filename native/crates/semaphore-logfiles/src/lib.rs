@@ -85,8 +85,10 @@ pub fn level_from_env(default: LevelFilter) -> LevelFilter {
 
 /// Where console lines go: stderr on desktop, logcat on Android.
 pub trait Echo: Send + Sync {
-    /// Writes one line without a trailing newline, formatted as `format_args!` gives it.
-    fn line(&self, line: Arguments<'_>);
+    /// Writes one line at `level` without a trailing newline, formatted as `format_args!` gives
+    /// it. The line itself already carries the level; this is for consoles such as logcat that
+    /// choose a priority per record.
+    fn line(&self, level: Level, line: Arguments<'_>);
 }
 
 /// The installed process logger, so a runtime debug toggle reaches its level at once.
@@ -440,12 +442,10 @@ impl Log for Logger {
         // address would otherwise hide it. Every target: libwebrtc's own lines (target
         // `libwebrtc…`) print ICE candidates.
         let message = one_line(&redact_addresses(&redacted));
-        self.echo.line(format_args!(
-            "{} {}: {}",
+        self.echo.line(
             record.level(),
-            record.target(),
-            message
-        ));
+            format_args!("{} {}: {}", record.level(), record.target(), message),
+        );
         let Some(files) = self.files.get() else {
             return;
         };
@@ -551,9 +551,12 @@ impl RotatingFile {
             len: 0,
         };
         if let Err(error) = create_private_dir(dir) {
-            echo.line(format_args!(
-                "semaphore-app: not writing the {stem} log: {error}; logging to stderr only"
-            ));
+            echo.line(
+                Level::Warn,
+                format_args!(
+                    "semaphore-app: not writing the {stem} log: {error}; logging to stderr only"
+                ),
+            );
             return file;
         }
         let opened = private_file_options()
@@ -571,11 +574,14 @@ impl RotatingFile {
                 file
             }
             Err(error) => {
-                echo.line(format_args!(
-                    "semaphore-app: not writing the {} log at {}: {error}; logging to stderr only",
-                    file.stem,
-                    file.current().display()
-                ));
+                echo.line(
+                    Level::Warn,
+                    format_args!(
+                        "semaphore-app: not writing the {} log at {}: {error}; logging to stderr only",
+                        file.stem,
+                        file.current().display()
+                    ),
+                );
                 file
             }
         }
@@ -606,10 +612,13 @@ impl RotatingFile {
             .write_all(line.as_bytes())
             .and_then(|()| handle.write_all(b"\n"))
         {
-            echo.line(format_args!(
-                "semaphore-app: writing the {} log failed: {error}; logging to stderr only",
-                self.stem
-            ));
+            echo.line(
+                Level::Error,
+                format_args!(
+                    "semaphore-app: writing the {} log failed: {error}; logging to stderr only",
+                    self.stem
+                ),
+            );
             self.file = None;
             return;
         }
@@ -635,10 +644,13 @@ impl RotatingFile {
             if let Err(error) = std::fs::rename(self.current(), self.archive(1))
                 && error.kind() != std::io::ErrorKind::NotFound
             {
-                echo.line(format_args!(
-                    "semaphore-app: rotating the {} log failed: {error}; appending to it",
-                    self.stem
-                ));
+                echo.line(
+                    Level::Warn,
+                    format_args!(
+                        "semaphore-app: rotating the {} log failed: {error}; appending to it",
+                        self.stem
+                    ),
+                );
                 truncate = false;
             }
         }
@@ -656,10 +668,13 @@ impl RotatingFile {
                 self.len = 0;
             }
             Err(error) => {
-                echo.line(format_args!(
-                    "semaphore-app: rotating the {} log failed: {error}; logging to stderr only",
-                    self.stem
-                ));
+                echo.line(
+                    Level::Error,
+                    format_args!(
+                        "semaphore-app: rotating the {} log failed: {error}; logging to stderr only",
+                        self.stem
+                    ),
+                );
             }
         }
         prune_archives(&self.dir, self.stem, SystemTime::now());
@@ -894,7 +909,7 @@ mod tests {
     struct NoopEcho;
 
     impl Echo for NoopEcho {
-        fn line(&self, _: Arguments<'_>) {}
+        fn line(&self, _: Level, _: Arguments<'_>) {}
     }
 
     fn noop() -> Arc<dyn Echo> {
@@ -905,7 +920,7 @@ mod tests {
     struct CaptureEcho(Mutex<Vec<String>>);
 
     impl Echo for CaptureEcho {
-        fn line(&self, line: Arguments<'_>) {
+        fn line(&self, _: Level, line: Arguments<'_>) {
             self.0.lock().unwrap().push(line.to_string());
         }
     }

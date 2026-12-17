@@ -10,7 +10,6 @@ package app.semaphorechat.android
 import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
 import java.net.URI
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -690,7 +689,7 @@ object PushController {
         distributors = UnifiedPushDistributor(context),
         userAgent = SemaphoreHost.userAgent(context),
         onAccepted = { ConnectionService.stop(context) },
-        log = { Log.i(TAG, it) },
+        log = { AppLog.i(TAG, it) },
     )
 
     private fun notificationsAllowed(context: Context): Boolean =
@@ -724,7 +723,7 @@ class SemaphorePushService : PushService() {
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet
         if (keys == null) {
-            Log.i(TAG, "an endpoint without Web Push keys: nothing to subscribe")
+            AppLog.i(TAG, "an endpoint without Web Push keys: nothing to subscribe")
             return
         }
         PushController.onEndpoint(this, PushEndpointKeys(endpoint.url, keys.pubKey, keys.auth))
@@ -734,16 +733,16 @@ class SemaphorePushService : PushService() {
         // No signed-in session owns this registration: the server may still post here until its
         // own bookkeeping catches up, but nothing is shown for it.
         if (PrefsPushStore(this).owner == null) {
-            Log.i(TAG, "dropped a push: no session owner")
+            AppLog.i(TAG, "dropped a push: no session owner")
             return
         }
         if (!message.decrypted) {
             // The distributor's bytes are not a payload this build can read; never guess.
-            Log.i(TAG, "dropped an undecrypted push")
+            AppLog.i(TAG, "dropped an undecrypted push")
             return
         }
         when (val payload = parsePush(message.content)) {
-            null -> Log.i(TAG, "dropped a push payload this build does not understand")
+            null -> AppLog.i(TAG, "dropped a push payload this build does not understand")
             is PushPayload.Message -> {
                 // The payload has no settings: honour the user's sound-off from the last run that
                 // saw core's notification settings. Silence is the same plan AndroidNotifier posts.
@@ -758,7 +757,7 @@ class SemaphorePushService : PushService() {
             is PushPayload.Test -> {
                 TestNotification.post(this, payload.title, payload.body)
                 PushTestProbe.arrived()
-                Log.i(TAG, "a test push arrived")
+                AppLog.i(TAG, "a test push arrived")
             }
         }
     }
@@ -774,13 +773,13 @@ class SemaphorePushService : PushService() {
         val core = SemaphoreHost.current()?.host?.core()
         if (core != null && core.session() is SessionState.SignedIn) {
             core.pushIncomingCall(ring)
-            Log.i(TAG, "handed a call ring to core")
+            AppLog.i(TAG, "handed a call ring to core")
             return
         }
         val shown = Ring.of(ring)
         val remaining = ringRemainingMs(shown.expiresAtMs, System.currentTimeMillis())
         if (remaining <= 0) {
-            Log.i(TAG, "dropped a call ring that is over")
+            AppLog.i(TAG, "dropped a call ring that is over")
             return
         }
         LastPushedRing.put(shown)

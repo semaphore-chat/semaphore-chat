@@ -8,7 +8,6 @@
 package app.semaphorechat.android
 
 import android.security.keystore.KeyGenParameterSpec
-import android.util.Log
 import android.security.keystore.KeyProperties
 import android.system.Os
 import android.system.OsConstants
@@ -98,7 +97,7 @@ class KeystoreSecretStore(private val dir: File) : SecretStore {
             work(key())
         } catch (error: Exception) {
             if (error !is InvalidKeyException && error !is UnrecoverableKeyException) throw error
-            Log.e(TAG, "the Keystore key stopped working; its secrets are lost, making a new one", error)
+            AppLog.e(TAG, "the Keystore key stopped working; its secrets are lost, making a new one", error)
             resetKey()
             work(key())
         }

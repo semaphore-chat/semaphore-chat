@@ -16,7 +16,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
 import android.provider.Settings
-import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
@@ -125,7 +124,7 @@ object MessageChannels {
         try {
             manager.notify(NOTICE_TAG_PREFIX + id, 0, built)
         } catch (refused: SecurityException) {
-            Log.w(TAG, "no channel notice: ${refused.javaClass.simpleName}")
+            AppLog.w(TAG, "no channel notice: ${refused.javaClass.simpleName}")
         }
     }
 

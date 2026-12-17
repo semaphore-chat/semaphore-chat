@@ -7,7 +7,6 @@ import android.content.SharedPreferences
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.SystemClock
-import android.util.Log
 import app.semaphorechat.android.screens.CallSoundRow
 import app.semaphorechat.android.screens.CallSoundsModel
 import kotlinx.coroutines.CoroutineScope
@@ -133,7 +132,7 @@ class CallCues(
     private inline fun guarded(what: String, block: () -> Unit) {
         runCatching(block).onFailure { failure ->
             // The log itself must not throw out of here either (the JVM tests' stubbed Log does).
-            runCatching { Log.w(TAG, "$what: ${failure.javaClass.simpleName}: ${failure.message}") }
+            runCatching { AppLog.w(TAG, "$what: ${failure.javaClass.simpleName}: ${failure.message}") }
         }
     }
 
@@ -202,7 +201,7 @@ class SoundPoolCuePlayer(
         pool?.let { return it }
         val created = runCatching {
             SoundPool.Builder().setMaxStreams(1).setAudioAttributes(CUE_ATTRIBUTES).build()
-        }.onFailure { Log.w(TAG, "no sound pool: ${it.javaClass.simpleName}") }.getOrNull() ?: return null
+        }.onFailure { AppLog.w(TAG, "no sound pool: ${it.javaClass.simpleName}") }.getOrNull() ?: return null
         created.setOnLoadCompleteListener { loadedPool, id, status ->
             synchronized(lock) {
                 // A pool released meanwhile: its loads are nothing to us.
@@ -217,7 +216,7 @@ class SoundPoolCuePlayer(
         pool = created
         CUE_FILES.forEach { res ->
             runCatching { ids[res] = created.load(app, res, 1) }
-                .onFailure { Log.w(TAG, "cue $res not loaded: ${it.javaClass.simpleName}") }
+                .onFailure { AppLog.w(TAG, "cue $res not loaded: ${it.javaClass.simpleName}") }
         }
         return created
     }

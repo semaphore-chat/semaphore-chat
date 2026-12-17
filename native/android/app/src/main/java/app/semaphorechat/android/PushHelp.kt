@@ -18,7 +18,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import app.semaphorechat.android.screens.DistributorOption
 import app.semaphorechat.android.screens.PushHelpText
@@ -79,7 +78,7 @@ object TestNotification {
             manager.notify(TAG, 0, built)
             true
         } catch (refused: SecurityException) {
-            Log.w("SemaphorePush", "not posting the test: ${refused.javaClass.simpleName}")
+            AppLog.w("SemaphorePush", "not posting the test: ${refused.javaClass.simpleName}")
             false
         }
     }
@@ -209,7 +208,7 @@ object PushIntents {
         try {
             context.startActivity(flagged)
         } catch (missing: ActivityNotFoundException) {
-            Log.i("SemaphorePush", "no screen for ${intent.action}: the app's details instead")
+            AppLog.i("SemaphorePush", "no screen for ${intent.action}: the app's details instead")
             runCatching { context.startActivity(appDetails(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }

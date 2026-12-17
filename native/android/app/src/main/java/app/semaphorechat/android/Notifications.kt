@@ -20,7 +20,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
@@ -345,7 +344,7 @@ class AndroidNotifier(
         val plan = NotificationPlan.of(notification)
         if (!manager.areNotificationsEnabled()) {
             // Nothing can be shown, so there is nothing to stay connected for either.
-            Log.i(TAG, "not posting ${notification.id} (${plan.kind}): notifications are off")
+            AppLog.i(TAG, "not posting ${notification.id} (${plan.kind}): notifications are off")
             ConnectionService.stop(context)
             return
         }
@@ -353,7 +352,7 @@ class AndroidNotifier(
         // The conversation's shortcut first: a notification naming a shortcut that isn't there
         // is shown as a plain one.
         val shortcut = runCatching { ConversationShortcuts.push(context, plan, sender, tapIntent(plan.tag, plan.extras)) }
-            .onFailure { Log.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
+            .onFailure { AppLog.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
             .getOrDefault(false)
         val message = NotificationCompat.MessagingStyle.Message(plan.text, System.currentTimeMillis(), sender)
         // Which message it is, so Mark as read can keep the ones newer than the one it marked.
@@ -386,10 +385,10 @@ class AndroidNotifier(
         try {
             manager.notify(plan.tag, 0, built)
             manager.notify(SUMMARY_TAG, 0, summary())
-            Log.i(TAG, "posted ${notification.id} (${plan.kind})")
+            AppLog.i(TAG, "posted ${notification.id} (${plan.kind})")
         } catch (refused: SecurityException) {
             // The permission was revoked between the check and the post.
-            Log.w(TAG, "not posting ${notification.id} (${plan.kind}): ${refused.javaClass.simpleName}")
+            AppLog.w(TAG, "not posting ${notification.id} (${plan.kind}): ${refused.javaClass.simpleName}")
         }
     }
 
@@ -437,7 +436,7 @@ class AndroidNotifier(
         try {
             manager.notify(tag, 0, builder.setSilent(true).setOnlyAlertOnce(true).build())
         } catch (refused: SecurityException) {
-            Log.w(TAG, "not updating a ${tag.substringBefore(':')} notification: ${refused.javaClass.simpleName}")
+            AppLog.w(TAG, "not updating a ${tag.substringBefore(':')} notification: ${refused.javaClass.simpleName}")
         }
     }
 
@@ -495,7 +494,7 @@ class AndroidNotifier(
             .setGroupConversation(style.isGroupConversation)
         newer.forEach { kept.addMessage(it) }
         repost(tag, NotificationCompat.Builder(context, active.notification).setStyle(kept))
-        Log.i(TAG, "kept ${newer.size} newer in a ${tag.substringBefore(':')} notification")
+        AppLog.i(TAG, "kept ${newer.size} newer in a ${tag.substringBefore(':')} notification")
     }
 
     override fun withdraw(tag: String): Unit = synchronized(LOCK) {
@@ -503,7 +502,7 @@ class AndroidNotifier(
         // The summary goes with the last of its group.
         val left = manager.activeNotifications.count { it.tag != null && it.tag != SUMMARY_TAG && it.notification.group == GROUP && it.tag != tag }
         if (left == 0) manager.cancel(SUMMARY_TAG, 0)
-        Log.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
+        AppLog.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
     }
 
     override fun clearAll(): Unit = synchronized(LOCK) {
@@ -512,8 +511,8 @@ class AndroidNotifier(
             .forEach { manager.cancel(it.tag, it.id) }
         // The session's conversations leave Android's shortcut and people lists with it.
         runCatching { ConversationShortcuts.removeAll(context) }
-            .onFailure { Log.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
-        Log.i(TAG, "cleared the session's notifications")
+            .onFailure { AppLog.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
+        AppLog.i(TAG, "cleared the session's notifications")
     }
 
     private fun summary() = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)

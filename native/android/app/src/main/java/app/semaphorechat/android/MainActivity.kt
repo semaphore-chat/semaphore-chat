@@ -499,7 +499,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     LaunchedEffect(answer) {
         val request = answer ?: return@LaunchedEffect
-        android.util.Log.i("SemaphoreRing", "answering")
+        AppLog.i("SemaphoreRing", "answering")
         model.answerHandled()
         onDmCall(request.dmGroupId, request.name, false)
     }

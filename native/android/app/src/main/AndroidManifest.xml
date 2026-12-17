@@ -228,9 +228,10 @@
             </intent-filter>
         </service>
 
-        <!-- Serves only cache/open and cache/capture (res/xml/file_paths.xml): an opened
-             attachment read-only to the app it is opened in (FileOpener grants each URI per
-             Intent), and a photo or video's file, writable, to the camera app taking it. -->
+        <!-- Serves only cache/open, cache/capture and cache/logs-export (res/xml/file_paths.xml):
+             an opened attachment or a log export read-only to the app it is shared with (FileOpener
+             and LogsExport grant each URI per Intent), and a photo or video's file, writable, to
+             the camera app taking it. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
