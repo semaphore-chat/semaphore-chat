@@ -363,10 +363,7 @@ impl Logger {
     /// Whether a line goes to the files: ours at any enabled level, a dependency's at info and
     /// above unless asked.
     fn to_file(&self, record: &Record) -> bool {
-        let target = record.target();
-        let ours =
-            target == VOICE_TARGET || target.starts_with("semaphore") || target.starts_with("rig_");
-        ours || self.dependencies || record.level() <= Level::Info
+        is_ours(record.target()) || self.dependencies || record.level() <= Level::Info
     }
 
     fn enabled_at(&self, metadata: &Metadata, now: SystemTime) -> bool {
@@ -385,8 +382,13 @@ impl Logger {
         if level <= self.base {
             return true;
         }
-        // Debug mode raises the level to debug, never to trace.
+        // Debug mode raises the level to debug, never to trace, and only for our own targets:
+        // dependencies' debug lines would flood the console (stderr, logcat) for 24 hours.
+        // `SEMAPHORE_LOG_DEPENDENCIES=1` lets them through.
         if level > Level::Debug {
+            return false;
+        }
+        if !self.dependencies && !is_ours(metadata.target()) {
             return false;
         }
         if self.effective_level() < LevelFilter::Debug {
@@ -410,6 +412,11 @@ impl Logger {
         }
         false
     }
+}
+
+/// Our own targets: the app's crates, the voice log and the rigs.
+fn is_ours(target: &str) -> bool {
+    target == VOICE_TARGET || target.starts_with("semaphore") || target.starts_with("rig_")
 }
 
 impl Log for Logger {
@@ -1511,8 +1518,12 @@ mod tests {
         );
         let console = console.0.lock().unwrap().join("\n");
         assert!(
-            console.contains("DEBUG hyper::client: dependency debug during"),
+            console.contains("DEBUG semaphore_app: debug during"),
             "{console}"
+        );
+        assert!(
+            !console.contains("dependency debug during"),
+            "debug mode keeps dependencies' debug lines off the console too: {console}"
         );
 
         logger.set_debug(false).unwrap();
@@ -1523,6 +1534,23 @@ mod tests {
         assert!(!file.contains("debug after"), "{file}");
         assert!(!file.contains("info after"), "{file}");
         assert!(!dir.0.join(DEBUG_FILE).exists());
+    }
+
+    #[test]
+    fn debug_mode_with_dependencies_lets_their_debug_lines_through() {
+        let dir = TempDir::new();
+        let until = SystemTime::now() + Duration::from_secs(3600);
+        let logger = Logger::new(noop(), dir.0.clone(), LevelFilter::Info, true, Some(until));
+        let dependency = Metadata::builder()
+            .level(Level::Debug)
+            .target("hyper::proto")
+            .build();
+        assert!(logger.enabled_at(&dependency, SystemTime::now()));
+        let base_debug = Logger::new(noop(), dir.0.clone(), LevelFilter::Debug, false, None);
+        assert!(
+            base_debug.enabled_at(&dependency, SystemTime::now()),
+            "SEMAPHORE_LOG=debug keeps every target, as before"
+        );
     }
 
     #[test]
@@ -1547,7 +1575,15 @@ mod tests {
             .build();
         let just_before = UNIX_EPOCH + Duration::from_secs(expiry_secs - 1);
         let at_expiry = UNIX_EPOCH + Duration::from_secs(expiry_secs);
+        let dependency = Metadata::builder()
+            .level(Level::Debug)
+            .target("hyper::proto")
+            .build();
         assert!(logger.enabled_at(&debug, just_before));
+        assert!(
+            !logger.enabled_at(&dependency, just_before),
+            "debug mode leaves dependencies at info"
+        );
         assert!(!logger.enabled_at(&trace, just_before), "trace stays off");
         assert!(!logger.enabled_at(&debug, at_expiry));
         assert_eq!(logger.effective_level(), LevelFilter::Warn);
