@@ -5,14 +5,17 @@
      private key (sealed with an Android Keystore key, which does not transfer): on another
      device it could not be decrypted and would only point at a subscription that device cannot
      receive. The app's own push file names the endpoint and the server it belongs to and is
-     excluded for the same reason. -->
+     excluded for the same reason. The logs folder (logs and crash reports, which name the servers
+     and channels used) stays on the device it was written on. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="unifiedpush.connector.xml" />
         <exclude domain="sharedpref" path="push.xml" />
+        <exclude domain="file" path="logs/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="unifiedpush.connector.xml" />
         <exclude domain="sharedpref" path="push.xml" />
+        <exclude domain="file" path="logs/" />
     </device-transfer>
 </data-extraction-rules>
