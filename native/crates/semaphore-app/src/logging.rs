@@ -5,7 +5,7 @@
 //! adds the desktop's stderr echo, the build's default level (`SEMAPHORE_PACKAGED=1` defaults to
 //! info, a checkout to warn) and the single-instance attachment point.
 
-use log::LevelFilter;
+use log::{Level, LevelFilter};
 use semaphore_logfiles::{Echo, Logger};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -97,7 +97,7 @@ pub fn stderr_line(line: std::fmt::Arguments<'_>) {
 struct StderrEcho;
 
 impl Echo for StderrEcho {
-    fn line(&self, line: std::fmt::Arguments<'_>) {
+    fn line(&self, _: Level, line: std::fmt::Arguments<'_>) {
         stderr_line(line);
     }
 }

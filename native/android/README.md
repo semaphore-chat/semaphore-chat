@@ -117,9 +117,14 @@ stacks, and the core's requests go through rustls and reqwest in Rust.
   visible; `onStart` resumes it and re-reads the core's views. Both are recorded before the core
   exists, so a core that finishes starting in the background starts suspended. A default-network
   callback maps onto `network_changed`.
-- `NativeLib.init` sends the library's log records and panics to logcat (tag `semaphore`). A secret
-  store that fails is logged there at error level once, and `MobileHost.secretStoreFailure()`
-  says so: the session then won't survive a restart.
+- `NativeLib.init` installs the shared Rust logger over `<filesDir>/logs`: rotating, redacted
+  `semaphore.log`/`voice.log` files plus logcat (tag `semaphore`) for the library's records and
+  panics. Kotlin's `AppLog` mirrors `android.util.Log` to logcat and forwards to that logger under
+  `semaphore_android::<Tag>`. Settings > About has the 24-hour "Debug logging" switch and "Export
+  logs", which writes one zip under `cache/logs-export` and shares it read-only through the
+  FileProvider; logs never leave the device unless the person shares them. A secret store that
+  fails is logged at error level once, and `MobileHost.secretStoreFailure()` says so: the session
+  then won't survive a restart.
 - `KeystoreSecretStore` keeps secrets as AES-256-GCM files under `noBackupFilesDir`, sealed with
   a non-exportable Android Keystore key; `save` is durable when it returns (temp file, fsync,
   rename, fsync of the directory), because a rotated refresh token lost to a crash ends the

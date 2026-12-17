@@ -10,7 +10,6 @@ package app.semaphorechat.android
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
 
 /**
  * Where the call notification's Answer and tap (and the full-screen ring's Answer) land. It is not
@@ -26,7 +25,7 @@ class CallIntentActivity : Activity() {
         if (ring != null) {
             // Answered: the ring stops now, before the join (core stops its own as it joins).
             if (answer) IncomingCallNotification.withdraw(this, ring.dmGroupId)
-            Log.i("SemaphoreRing", if (answer) "answer tapped" else "ring tapped")
+            AppLog.i("SemaphoreRing", if (answer) "answer tapped" else "ring tapped")
             SemaphoreHost.callTapped(CallTap(ring, answer))
         }
         startActivity(

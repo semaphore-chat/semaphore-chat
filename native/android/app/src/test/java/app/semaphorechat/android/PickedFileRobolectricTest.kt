@@ -18,7 +18,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -27,7 +26,7 @@ import org.robolectric.annotation.Config
  * [pickedFile]'s read limit against Android's own ContentResolver (Robolectric's shadow): a
  * content URI is read no further than the limit its picker gave it.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class PickedFileRobolectricTest {
     private val resolver = RuntimeEnvironment.getApplication().contentResolver

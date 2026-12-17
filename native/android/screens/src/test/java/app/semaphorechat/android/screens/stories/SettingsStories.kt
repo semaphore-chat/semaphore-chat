@@ -8,7 +8,10 @@ import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.kit.stories.storyImage
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.AboutActions
+import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
+import app.semaphorechat.android.screens.AboutText
 import app.semaphorechat.android.screens.CallSoundRow
 import app.semaphorechat.android.screens.CallSoundsSettings
 import app.semaphorechat.android.screens.SettingsFrame
@@ -108,6 +111,9 @@ private fun Sessions(model: SessionsModel) = SessionsScreen(model, SessionsActio
 
 @Composable
 private fun Updates(model: UpdateSettingsModel) = UpdatesScreen(model, UpdateSettingsActions(), none)
+
+@Composable
+private fun About(model: AboutModel) = AboutScreen(model, AboutActions(), none, none, none)
 
 private val UPDATE = UpdateInfo(
     version = "0.13.0",
@@ -347,8 +353,10 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("update-banner-failed") { UpdateBanner(UpdateState.Failed(UPDATE, "The download didn't finish. Check your connection and try again."), {}, {}, {}) },
     Story("settings-updates-long-version") { Updates(UpdateSettingsModel(state = UpdateState.Available(UPDATE.copy(version = "2099.999.999")))) },
 
-    Story("settings-about") { AboutScreen("0.13.0", none, none, none) },
-    Story("settings-about-long-version") { AboutScreen("2099.999.999", none, none, none) },
+    Story("settings-about") { About(AboutModel("0.13.0")) },
+    Story("settings-about-debug-on") { About(AboutModel("0.13.0", debugLogging = true)) },
+    Story("settings-about-long-version") { About(AboutModel("2099.999.999")) },
+    Story("settings-about-export-failed") { About(AboutModel("0.13.0", error = AboutText.EXPORT_FAILED)) },
     Story("settings-licences") {
         LicencesScreen(
             """

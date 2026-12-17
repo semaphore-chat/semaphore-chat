@@ -2,7 +2,7 @@
 
 package app.semaphorechat.android.voice
 
-import android.util.Log
+import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.screens.CallSoundboardText
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -67,7 +67,7 @@ class LiveKitMediaEngine(
     private val gateway: RoomGateway,
     private val core: MediaEngineCore,
     scope: CoroutineScope,
-    private val log: VoiceLog = VoiceLog { message, error -> Log.e(TAG, message, error) },
+    private val log: VoiceLog = VoiceLog { message, error -> AppLog.e(TAG, message, error) },
     /** Turns a soundboard file into samples; the platform's codecs, or a test's fake. */
     private val decoder: SoundboardDecoder = PlatformSoundboardDecoder(),
     /** Where [decoder] runs: never the engine's own one-at-a-time dispatcher. */

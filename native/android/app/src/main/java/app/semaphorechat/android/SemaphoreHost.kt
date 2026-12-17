@@ -413,7 +413,7 @@ object SemaphoreHost {
             outputs = VoiceOutputs.of(gateway.audioOutputs),
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
-            watchLog = { android.util.Log.i("SemaphoreWatch", it) },
+            watchLog = { AppLog.i("SemaphoreWatch", it) },
             mediaSettings = voiceSettings.settings,
             engineControls = engine,
             cameraAllowed = {

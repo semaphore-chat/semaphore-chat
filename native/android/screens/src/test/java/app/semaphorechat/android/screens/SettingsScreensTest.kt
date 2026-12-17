@@ -5,6 +5,8 @@ package app.semaphorechat.android.screens
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -203,13 +205,73 @@ class SettingsScreensTest {
     fun aboutShowsTheVersionLicenceSourceAndLibraries() {
         var source = 0
         var licences = 0
-        themed { AboutScreen("1.2.3", onOpenSource = { source++ }, onOpenLicences = { licences++ }, onBack = {}) }
+        themed {
+            AboutScreen(
+                AboutModel("1.2.3"),
+                AboutActions(),
+                onOpenSource = { source++ },
+                onOpenLicences = { licences++ },
+                onBack = {},
+            )
+        }
         rule.onNodeWithText("Version 1.2.3").assertExists()
         rule.onNodeWithText(AboutText.LICENCE).assertExists()
         rule.onNodeWithText(AboutText.SOURCE).performScrollTo().performClick()
         assertEquals(1, source)
         rule.onNodeWithText(AboutText.THIRD_PARTY).performScrollTo().performClick()
         assertEquals(1, licences)
+    }
+
+    @Test
+    fun aboutDebugLoggingOffTurnsItOn() {
+        var requested: Boolean? = null
+        themed {
+            AboutScreen(
+                AboutModel("1.2.3", debugLogging = false),
+                AboutActions(onDebugLogging = { requested = it }),
+                {},
+                {},
+                {},
+            )
+        }
+        rule.onNodeWithText(AboutText.DEBUG_LOGGING).performScrollTo().assertExists()
+        rule.onNodeWithText(AboutText.DEBUG_LOGGING_DESCRIPTION).performScrollTo().assertExists()
+        rule.onNodeWithTag(SettingsTags.ABOUT_DEBUG_LOGGING).performScrollTo().assertIsOff().performClick()
+        assertEquals(true, requested)
+    }
+
+    @Test
+    fun aboutDebugLoggingOnShowsCheckedAndExports() {
+        var exported = 0
+        themed {
+            AboutScreen(
+                AboutModel("1.2.3", debugLogging = true),
+                AboutActions(onExportLogs = { exported++ }),
+                {},
+                {},
+                {},
+            )
+        }
+        rule.onNodeWithTag(SettingsTags.ABOUT_DEBUG_LOGGING).performScrollTo().assertIsOn()
+        rule.onNodeWithTag(SettingsTags.ABOUT_EXPORT_LOGS).performScrollTo().performClick()
+        assertEquals(1, exported)
+    }
+
+    @Test
+    fun aboutShowsAndDismissesALoggingError() {
+        var dismissed = 0
+        themed {
+            AboutScreen(
+                AboutModel("1.2.3", error = AboutText.EXPORT_FAILED),
+                AboutActions(onDismissError = { dismissed++ }),
+                {},
+                {},
+                {},
+            )
+        }
+        rule.onNodeWithText(AboutText.EXPORT_FAILED).performScrollTo().assertExists()
+        rule.onNodeWithContentDescription("Dismiss").performScrollTo().performClick()
+        assertEquals(1, dismissed)
     }
 
     @Test

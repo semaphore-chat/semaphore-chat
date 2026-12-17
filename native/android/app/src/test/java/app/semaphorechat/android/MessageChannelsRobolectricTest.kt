@@ -23,7 +23,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -40,7 +39,7 @@ import java.io.File
  * ringer rule: a message's sound only ever comes from its channel, with a notification usage, so
  * Android plays it in Normal ringer mode only and never on vibrate, silent or Do Not Disturb.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class MessageChannelsRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()

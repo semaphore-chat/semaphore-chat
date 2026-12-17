@@ -12,7 +12,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -91,7 +90,7 @@ fun rememberCamera(conversation: String, readLimit: () -> Long, onCaptured: (Sha
         val saved = parsePending(pending) ?: return
         pending = null
         landCapture(saved, success, conversation)?.let(onCaptured)
-            ?: Log.i(TAG, "capture not attached: ${if (saved.conversation != conversation) "another conversation" else if (success) "empty" else "cancelled"}")
+            ?: AppLog.i(TAG, "capture not attached: ${if (saved.conversation != conversation) "another conversation" else if (success) "empty" else "cancelled"}")
     }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { finish(it) }
     val video = rememberLauncherForActivityResult(CaptureVideoCapped(readLimit)) { finish(it) }

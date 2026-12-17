@@ -28,6 +28,7 @@
 
 uniffi::setup_scaffolding!("semaphore_mobile");
 
+mod logging;
 mod update;
 
 /// Linked into this library so its exports (the whole core surface) are in the same `.so`.
@@ -681,13 +682,16 @@ impl CoreSecretStore for Secrets {
 mod android {
     use jni::EnvUnowned;
     use jni::errors::ThrowRuntimeExAndDefault;
-    use jni::objects::JObject;
+    use jni::objects::{JObject, JString};
+    use std::path::Path;
+    use std::sync::Arc;
 
-    /// `NativeLib.nativeInit(applicationContext)`: sends this library's `log` records to logcat
-    /// (tag `semaphore`) with a panic hook that logs there too, then gives
-    /// rustls-platform-verifier the JVM and the application `Context` it needs to read the system
-    /// trust store. `NativeLib.init` calls it once, before anything builds a TLS client; calling
-    /// it again does nothing more.
+    /// `NativeLib.nativeInit(applicationContext, logsDir)`: installs this library's logger over
+    /// `logsDir` (rotating files there, logcat tag `semaphore` as its console, and a panic hook
+    /// that logs there too), then gives rustls-platform-verifier the JVM and the application
+    /// `Context` it needs to read the system trust store. `NativeLib.init` passes
+    /// `<filesDir>/logs` and calls it once, before anything builds a TLS client; calling it again
+    /// does nothing more.
     ///
     /// A JNI failure throws a `RuntimeException` into Kotlin rather than aborting.
     #[unsafe(no_mangle)]
@@ -695,21 +699,21 @@ mod android {
         mut unowned_env: EnvUnowned<'caller>,
         _this: JObject<'caller>,
         context: JObject<'caller>,
+        logs_dir: JString<'caller>,
     ) {
-        install_logging();
         unowned_env
-            .with_env(|env| semaphore_net::init_android(env, context))
+            .with_env(|env| {
+                let logs_dir = logs_dir.try_to_string(env)?;
+                install_logging(Path::new(&logs_dir));
+                semaphore_net::init_android(env, context)
+            })
             .resolve::<ThrowRuntimeExAndDefault>();
     }
 
-    fn install_logging() {
+    fn install_logging(logs_dir: &Path) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            android_logger::init_once(
-                android_logger::Config::default()
-                    .with_max_level(log::LevelFilter::Info)
-                    .with_tag("semaphore"),
-            );
+            crate::logging::init(logs_dir, Arc::new(crate::logging::LogcatEcho));
             // Logcat has no stderr: without this a panic (a listener that threw, a bug) leaves
             // no trace. The default hook still runs after.
             let previous = std::panic::take_hook();

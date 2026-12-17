@@ -11,9 +11,9 @@ import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.util.Log
 import android.util.DisplayMetrics
 import android.view.Display
+import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.kit.voice.VideoSurface
 import io.livekit.android.AudioOptions
 import io.livekit.android.ConnectOptions
@@ -254,10 +254,10 @@ class LiveKitRoomGateway(
         if (track.options == options) return false
         val failure = track.applyOptions(options).exceptionOrNull() ?: return false
         if (!republishFor(failure)) {
-            Log.w(TAG, "the mic's processing did not apply live; it applies at the next join", failure)
+            AppLog.w(TAG, "the mic's processing did not apply live; it applies at the next join", failure)
             return false
         }
-        Log.w(TAG, "the mic's processing did not apply live; unpublishing it to publish it again", failure)
+        AppLog.w(TAG, "the mic's processing did not apply live; unpublishing it to publish it again", failure)
         local.unpublishTrack(track)
         return true
     }
@@ -283,7 +283,7 @@ class LiveKitRoomGateway(
             }
             networkCallback = callback
             connectivity.registerDefaultNetworkCallback(callback)
-        }.onFailure { Log.w(TAG, "network changes are not watched; data saver applies when the camera turns on", it) }
+        }.onFailure { AppLog.w(TAG, "network changes are not watched; data saver applies when the camera turns on", it) }
     }
 
     override fun cameraUnavailable(): String? {

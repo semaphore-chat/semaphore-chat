@@ -890,7 +890,7 @@ class VoiceStore(
         val decision = voiceJoinDecision(JoinMode.Full, permissions, muted = false)
         work.launch {
             if (joining) {
-                runCatching { android.util.Log.i("SemaphoreVoice", "a DM call join is already on its way") }
+                runCatching { AppLog.i("SemaphoreVoice", "a DM call join is already on its way") }
                 return@launch
             }
             prejoinState.value = null

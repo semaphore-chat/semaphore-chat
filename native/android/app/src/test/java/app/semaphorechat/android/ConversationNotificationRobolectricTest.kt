@@ -25,7 +25,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -41,7 +40,7 @@ import uniffi.semaphore.UserView
  * conversation's shortcut, the Reply and Mark as read actions and their intents, and what a reply
  * does to the notification afterwards.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ConversationNotificationRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()

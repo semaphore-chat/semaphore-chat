@@ -15,7 +15,6 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -295,7 +294,7 @@ class Ringer(context: Context) {
                     if (Build.VERSION.SDK_INT >= 28) isLooping = true
                     play()
                 }
-            }.onFailure { Log.w(TAG, "no ringtone: ${it.javaClass.simpleName}") }.getOrNull()
+            }.onFailure { AppLog.w(TAG, "no ringtone: ${it.javaClass.simpleName}") }.getOrNull()
         }
         if (mode != AudioManager.RINGER_MODE_SILENT && vibrator != null) {
             runCatching {

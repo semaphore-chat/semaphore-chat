@@ -85,8 +85,16 @@ pub fn level_from_env(default: LevelFilter) -> LevelFilter {
 
 /// Where console lines go: stderr on desktop, logcat on Android.
 pub trait Echo: Send + Sync {
-    /// Writes one line without a trailing newline, formatted as `format_args!` gives it.
-    fn line(&self, line: Arguments<'_>);
+    /// Writes one line at `level` without a trailing newline, formatted as `format_args!` gives
+    /// it. The line itself already carries the level; this is for consoles such as logcat that
+    /// choose a priority per record.
+    fn line(&self, level: Level, line: Arguments<'_>);
+
+    /// Whether records from `target` go to the console. A target whose lines the console already
+    /// has (Kotlin's own lines, written to logcat before they reach the files) says no.
+    fn echoes(&self, _target: &str) -> bool {
+        true
+    }
 }
 
 /// The installed process logger, so a runtime debug toggle reaches its level at once.
@@ -440,12 +448,12 @@ impl Log for Logger {
         // address would otherwise hide it. Every target: libwebrtc's own lines (target
         // `libwebrtc…`) print ICE candidates.
         let message = one_line(&redact_addresses(&redacted));
-        self.echo.line(format_args!(
-            "{} {}: {}",
-            record.level(),
-            record.target(),
-            message
-        ));
+        if self.echo.echoes(record.target()) {
+            self.echo.line(
+                record.level(),
+                format_args!("{} {}: {}", record.level(), record.target(), message),
+            );
+        }
         let Some(files) = self.files.get() else {
             return;
         };
@@ -551,9 +559,12 @@ impl RotatingFile {
             len: 0,
         };
         if let Err(error) = create_private_dir(dir) {
-            echo.line(format_args!(
-                "semaphore-app: not writing the {stem} log: {error}; logging to stderr only"
-            ));
+            echo.line(
+                Level::Warn,
+                format_args!(
+                    "semaphore-app: not writing the {stem} log: {error}; logging to stderr only"
+                ),
+            );
             return file;
         }
         let opened = private_file_options()
@@ -571,11 +582,14 @@ impl RotatingFile {
                 file
             }
             Err(error) => {
-                echo.line(format_args!(
-                    "semaphore-app: not writing the {} log at {}: {error}; logging to stderr only",
-                    file.stem,
-                    file.current().display()
-                ));
+                echo.line(
+                    Level::Warn,
+                    format_args!(
+                        "semaphore-app: not writing the {} log at {}: {error}; logging to stderr only",
+                        file.stem,
+                        file.current().display()
+                    ),
+                );
                 file
             }
         }
@@ -606,10 +620,13 @@ impl RotatingFile {
             .write_all(line.as_bytes())
             .and_then(|()| handle.write_all(b"\n"))
         {
-            echo.line(format_args!(
-                "semaphore-app: writing the {} log failed: {error}; logging to stderr only",
-                self.stem
-            ));
+            echo.line(
+                Level::Error,
+                format_args!(
+                    "semaphore-app: writing the {} log failed: {error}; logging to stderr only",
+                    self.stem
+                ),
+            );
             self.file = None;
             return;
         }
@@ -635,10 +652,13 @@ impl RotatingFile {
             if let Err(error) = std::fs::rename(self.current(), self.archive(1))
                 && error.kind() != std::io::ErrorKind::NotFound
             {
-                echo.line(format_args!(
-                    "semaphore-app: rotating the {} log failed: {error}; appending to it",
-                    self.stem
-                ));
+                echo.line(
+                    Level::Warn,
+                    format_args!(
+                        "semaphore-app: rotating the {} log failed: {error}; appending to it",
+                        self.stem
+                    ),
+                );
                 truncate = false;
             }
         }
@@ -656,10 +676,13 @@ impl RotatingFile {
                 self.len = 0;
             }
             Err(error) => {
-                echo.line(format_args!(
-                    "semaphore-app: rotating the {} log failed: {error}; logging to stderr only",
-                    self.stem
-                ));
+                echo.line(
+                    Level::Error,
+                    format_args!(
+                        "semaphore-app: rotating the {} log failed: {error}; logging to stderr only",
+                        self.stem
+                    ),
+                );
             }
         }
         prune_archives(&self.dir, self.stem, SystemTime::now());
@@ -894,7 +917,7 @@ mod tests {
     struct NoopEcho;
 
     impl Echo for NoopEcho {
-        fn line(&self, _: Arguments<'_>) {}
+        fn line(&self, _: Level, _: Arguments<'_>) {}
     }
 
     fn noop() -> Arc<dyn Echo> {
@@ -905,9 +928,49 @@ mod tests {
     struct CaptureEcho(Mutex<Vec<String>>);
 
     impl Echo for CaptureEcho {
-        fn line(&self, line: Arguments<'_>) {
+        fn line(&self, _: Level, line: Arguments<'_>) {
             self.0.lock().unwrap().push(line.to_string());
         }
+    }
+
+    /// A console that already has `semaphore_android::` lines, as logcat does.
+    #[derive(Default)]
+    struct SelectiveEcho(Mutex<Vec<String>>);
+
+    impl Echo for SelectiveEcho {
+        fn line(&self, _: Level, line: Arguments<'_>) {
+            self.0.lock().unwrap().push(line.to_string());
+        }
+
+        fn echoes(&self, target: &str) -> bool {
+            !target.starts_with("semaphore_android::")
+        }
+    }
+
+    #[test]
+    fn a_target_the_console_refuses_still_reaches_the_file() {
+        let dir = TempDir::new();
+        let console: Arc<SelectiveEcho> = Arc::default();
+        let echo: Arc<dyn Echo> = console.clone();
+        let logger = Logger::new(echo, dir.0.clone(), LevelFilter::Info, false, None);
+        logger.attach_with_sizes(&dir.0, tiny(3, 1000));
+        log_line(
+            &logger,
+            Level::Info,
+            "semaphore_android::Push",
+            "from kotlin",
+        );
+        log_line(&logger, Level::Info, "semaphore_mobile", "from rust");
+        assert_eq!(
+            *console.0.lock().unwrap(),
+            ["INFO semaphore_mobile: from rust"]
+        );
+        let text = fs::read_to_string(dir.0.join("semaphore.log")).unwrap();
+        assert!(
+            text.contains("semaphore_android::Push: from kotlin"),
+            "{text}"
+        );
+        assert!(text.contains("semaphore_mobile: from rust"), "{text}");
     }
 
     #[cfg(unix)]

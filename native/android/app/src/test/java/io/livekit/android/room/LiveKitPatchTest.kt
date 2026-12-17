@@ -7,6 +7,7 @@ package io.livekit.android.room
 
 import android.app.Application
 import android.javax.sdp.SdpFactory
+import app.semaphorechat.android.NativeSharingTestRunner
 import io.livekit.android.room.util.MediaConstraintKeys
 import io.livekit.android.webrtc.peerconnection.RTCThreadToken
 import java.lang.reflect.Proxy
@@ -26,7 +27,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
  * `./gradlew :app:testDebugUnitTest -Psemaphore.livekitPatch=off --tests '*LiveKitPatchTest'`
  * runs them on the unpatched SDK, where every one fails.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LiveKitPatchTest {
     private class RecordingListener : PeerConnectionTransport.Listener {
