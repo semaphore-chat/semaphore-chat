@@ -951,3 +951,240 @@ fn story_pictures_are_animated_and_sized() {
     assert_eq!((size.width.0, size.height.0), (480, 270));
     let _: Arc<RenderImage> = image;
 }
+
+// ---- A webhook's post: its picture, its tag, no profile; a failed or running upload's Remove. ----
+
+const HOOK_PICTURE: &str = "https://bots.example.com/deploy.png";
+
+fn hook_row(seq: i64, picture: Option<&str>) -> MessageRow {
+    // No author: core sends an empty one and the webhook beside it.
+    let mut row = fixture::message(
+        seq,
+        semaphore_core::model::UserView::default(),
+        NOW_MS,
+        fixture::Body::default().text("shipped"),
+    );
+    row.webhook = Some(semaphore_core::model::WebhookView {
+        id: "wh-1".into(),
+        name: "Deploy bot".into(),
+        avatar_url: picture.map(str::to_owned),
+    });
+    row
+}
+
+fn child(seq: i64, name: &'static str) -> ElementId {
+    ElementId::NamedChild(
+        Arc::new(ElementId::from(("message", seq as u64))),
+        name.into(),
+    )
+}
+
+#[test]
+fn a_webhook_picture_is_only_asked_for_when_allowed() {
+    let (media, _, links) = CountingMedia::new();
+    let hook = hook_row(1, Some(HOOK_PICTURE)).webhook.unwrap();
+    assert!(third_party::webhook_avatar(false, &media, &hook).is_none());
+    assert_eq!(links.get(), 0, "off: no request to that site");
+    assert!(third_party::webhook_avatar(true, &media, &hook).is_some());
+    assert_eq!(links.get(), 1);
+    let bare = hook_row(1, None).webhook.unwrap();
+    assert!(third_party::webhook_avatar(true, &media, &bare).is_none());
+    assert_eq!(links.get(), 1, "no picture, nothing to ask");
+}
+
+#[gpui_kit::test]
+fn the_list_does_not_request_a_webhook_picture_while_remote_pictures_are_off(
+    cx: &mut TestAppContext,
+) {
+    let (media, _, links) = CountingMedia::new();
+    let (_, _cx, _) = open(
+        cx,
+        vec![hook_row(1, Some(HOOK_PICTURE))],
+        Rc::new(media),
+        false,
+    );
+    assert_eq!(links.get(), 0);
+}
+
+#[gpui_kit::test]
+fn the_list_requests_a_webhook_picture_once_remote_pictures_are_on(cx: &mut TestAppContext) {
+    let (media, _, links) = CountingMedia::new();
+    let (_, _cx, _) = open(
+        cx,
+        vec![hook_row(1, Some(HOOK_PICTURE))],
+        Rc::new(media),
+        true,
+    );
+    assert!(links.get() > 0);
+}
+
+#[gpui_kit::test]
+fn a_webhook_post_has_the_app_tag_and_opens_no_profile(cx: &mut TestAppContext) {
+    let mut person = fixture::message(
+        2,
+        fixture::user("u-ava", "ava", Some("Ava Chen")),
+        NOW_MS,
+        fixture::Body::default().text("hi"),
+    );
+    person.revision = 1;
+    let (_, cx, events) = open(
+        cx,
+        vec![hook_row(1, None), person],
+        Rc::new(StoryMedia::new()),
+        false,
+    );
+    let found = |cx: &mut VisualTestContext, id: ElementId| {
+        cx.update(move |window, _| window.try_find(id).is_some())
+    };
+    assert!(found(cx, child(1, "tag")), "APP tag on the webhook's row");
+    assert!(!found(cx, child(2, "tag")), "no tag on a person's");
+    // Nothing to press for a profile on the webhook; a person's name is.
+    assert!(!found(cx, child(1, "name")) && !found(cx, child(1, "avatar")));
+    assert!(found(cx, child(2, "name")));
+    let id = child(2, "name");
+    cx.update(move |window, cx| window.click(id, cx));
+    draw(cx);
+    let profiles: Vec<String> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            MessageListEvent::OpenProfile { user_id } => Some(user_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        profiles,
+        ["u-ava"],
+        "only the person's press opened a profile"
+    );
+}
+
+fn uploading_row() -> MessageRow {
+    use semaphore_core::model::UploadView;
+    let mut row = fixture::message(
+        1,
+        fixture::me(),
+        NOW_MS,
+        fixture::Body::default().text("the files"),
+    );
+    row.client_nonce = Some("nonce-1".into());
+    row.pending_attachments = 2;
+    let failed = |id| UploadView {
+        id,
+        name: format!("f{id}.zip"),
+        size_bytes: 100,
+        sent_bytes: 0,
+        failed: Some(ErrorView {
+            code: "X".into(),
+            message: "no".into(),
+            retryable: false,
+            retry_after_ms: None,
+        }),
+    };
+    row.uploads = vec![
+        UploadView {
+            id: 1,
+            name: "f1.zip".into(),
+            size_bytes: 100,
+            sent_bytes: 40,
+            failed: None,
+        },
+        failed(2),
+    ];
+    row
+}
+
+#[gpui_kit::test]
+fn remove_is_on_every_upload_tile_and_retry_only_on_a_failed_one(cx: &mut TestAppContext) {
+    let (_, cx, events) = open(cx, vec![uploading_row()], Rc::new(StoryMedia::new()), false);
+    let count = |cx: &mut VisualTestContext, label: &'static str| {
+        cx.update(move |window, _| window.find_all_by_label(label).len())
+    };
+    assert_eq!(
+        count(cx, "Remove f1.zip"),
+        1,
+        "a running upload can be cancelled"
+    );
+    assert_eq!(count(cx, "Remove f2.zip"), 1);
+    assert_eq!(
+        count(cx, "Retry uploading f1.zip"),
+        0,
+        "retry stays failed-only"
+    );
+    assert_eq!(count(cx, "Retry uploading f2.zip"), 1);
+    let at = cx.update(|window, _| {
+        window.find_all_by_label("Remove f1.zip")[0]
+            .bounds()
+            .center()
+    });
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert!(matches!(
+        events.borrow().as_slice(),
+        [MessageListEvent::RemoveUpload { client_nonce, upload_id: 1 }] if client_nonce == "nonce-1"
+    ));
+}
+
+/// A reaction chip of a custom emoji says its name, once the source knows it.
+struct NamedEmoji(StoryMedia);
+
+impl MediaSource for NamedEmoji {
+    fn attachment(&self, attachment: &AttachmentView) -> MediaRef {
+        self.0.attachment(attachment)
+    }
+    fn emoji(&self, emoji_id: &str) -> MediaRef {
+        self.0.emoji(emoji_id)
+    }
+    fn avatar(&self, file_id: &str) -> MediaRef {
+        self.0.avatar(file_id)
+    }
+    fn emoji_name(&self, emoji_id: &str) -> Option<String> {
+        (emoji_id == "party").then(|| "partyparrot".to_owned())
+    }
+}
+
+#[gpui_kit::test]
+fn a_custom_reaction_chip_is_labelled_with_the_emoji_name(cx: &mut TestAppContext) {
+    let react = |seq| {
+        let mut row = fixture::message(
+            seq,
+            fixture::me(),
+            NOW_MS,
+            fixture::Body::default().text("x"),
+        );
+        row.reactions = vec![
+            semaphore_core::model::ReactionView {
+                emoji: "custom:party".into(),
+                count: 2,
+                me: false,
+                user_ids: Vec::new(),
+                custom_emoji_id: None,
+            },
+            semaphore_core::model::ReactionView {
+                emoji: "custom:gone".into(),
+                count: 1,
+                me: false,
+                user_ids: Vec::new(),
+                custom_emoji_id: None,
+            },
+        ];
+        row
+    };
+    let (_, cx, _) = open(
+        cx,
+        vec![react(1)],
+        Rc::new(NamedEmoji(StoryMedia::new())),
+        false,
+    );
+    let count = |cx: &mut VisualTestContext, label: &'static str| {
+        cx.update(move |window, _| window.find_all_by_label(label).len())
+    };
+    assert_eq!(count(cx, "partyparrot reaction, 2"), 1);
+    assert_eq!(
+        count(cx, "Custom emoji reaction, 1"),
+        1,
+        "an emoji the source doesn't know keeps the old label"
+    );
+}

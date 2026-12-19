@@ -36,6 +36,11 @@ pub trait MediaSource: 'static {
     fn attachment(&self, attachment: &AttachmentView) -> MediaRef;
     fn emoji(&self, emoji_id: &str) -> MediaRef;
     fn avatar(&self, file_id: &str) -> MediaRef;
+    /// A custom emoji's name (without colons), for a reaction chip's label and tooltip; `None`
+    /// when unknown.
+    fn emoji_name(&self, _emoji_id: &str) -> Option<String> {
+        None
+    }
     /// A link preview's image: a third-party URL. Nothing unless the app allows it, because
     /// loading one tells that site the viewer's address.
     fn link_image(&self, _url: &str) -> MediaRef {

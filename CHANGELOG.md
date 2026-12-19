@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **Middle-click paste on Linux in the native desktop app.** Middle-click in any text field pastes the text you last selected, at the pointer, and selecting text in a field with the mouse makes it available to other apps. A password field never shares its text.
+- **Cancel an upload in the native desktop app.** Remove is on every file being sent, not only a failed one: the upload stops and the next file starts.
 
 ### Changed
 
@@ -32,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **A failed edit in the native desktop app keeps what you typed.** The editor closed as soon as you pressed Save and, if the server refused, the new text was gone. It now stays open and busy until the server answers: on success it closes, on a refusal it keeps the text, mentions and removed files and shows the reason above the field, and Save tries again.
 - **The thread box in the native desktop app is closed when you may not reply.** It let you type in a channel where you have no permission, are timed out or blocked a DM, and only the server refused the reply. It now shows the same notice as the channel's own box, and keeps what you had typed.
-- **Webhook posts in the native desktop app show the webhook's name, not "[Deleted User]".** In the list, a reply banner, search results and pins.
+- **Webhook posts in the native desktop app show the webhook's name, not "[Deleted User]".** In the list, a reply banner, search results and pins. They also carry an "APP" tag, show the webhook's picture only when pictures from other sites are allowed, open no profile when pressed, and group only with the same webhook under the same name. A custom emoji reaction names the emoji.
 - **The native desktop app no longer shows "0 online" while the member list is loading or has failed.**
 - **#channel mentions work in the native desktop app.** They were blank; they now show the channel's name and open it. A channel you can't see shows as "#private-channel" (#915).
 - **Custom emoji are sent as emoji from the native apps.** A custom emoji picked or typed as `:name:` went out as plain text.
