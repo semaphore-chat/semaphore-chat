@@ -24,11 +24,11 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use semaphore_core::model::{LocalShare, ParticipantView, VoiceStatus};
+use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     BORDER_HAIRLINE, ICON_MD, RADIUS_CARD, RADIUS_FULL, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
     TEXT_META, TEXT_TITLE,
 };
-use semaphore_design::LoungeIcon;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1298,8 +1298,14 @@ impl VoiceStage {
             row = row.child(self.hidden_pill(StreamKind::Screen, cx));
         }
         if layouts {
+            // One group, so a wrapping bar moves all four buttons together, never one alone.
+            let mut group = div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(SPACE_XS));
             let stage = entity.clone();
-            row = row.child(
+            group = group.child(
                 IconButton::new(
                     "voice-filter-sharing",
                     LoungeIcon::Users,
@@ -1332,7 +1338,7 @@ impl VoiceStage {
                 ),
             ] {
                 let stage = entity.clone();
-                row = row.child(
+                group = group.child(
                     IconButton::new(id, icon, label)
                         .small()
                         .selected(self.view.mode == mode)
@@ -1343,6 +1349,7 @@ impl VoiceStage {
                         }),
                 );
             }
+            row = row.child(group);
         }
         Some(row)
     }
