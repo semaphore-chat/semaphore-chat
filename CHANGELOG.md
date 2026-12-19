@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Middle-click paste on Linux in the native desktop app.** Middle-click in any text field pastes the text you last selected, at the pointer, and selecting text in a field with the mouse makes it available to other apps. A password field never shares its text.
+- **Middle-click paste on Linux in the native desktop app.** Middle-click in any text field pastes the text you last selected, at the pointer, and selecting text in a field or in the message list with the mouse makes it available to other apps. A password field never shares its text.
+- **Quick reactions in the right-click menu of a message (native desktop app).** The menu opens with a row of the eight quick reactions; one you already used is marked and pressing it takes your reaction away.
+- **Deleting your own message that has thread replies asks first (native desktop app).** A dialog says how many replies go with it, with Cancel and "Delete all".
 
 ### Changed
 

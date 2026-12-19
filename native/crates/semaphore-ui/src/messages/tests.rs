@@ -3126,3 +3126,46 @@ fn a_webhook_post_is_announced_under_the_webhooks_name(cx: &mut TestAppContext) 
         .expect("an announcement");
     assert_eq!(said.text, "Deploy bot: shipped");
 }
+
+#[gpui_kit::test]
+fn a_drag_across_a_custom_emoji_still_selects(cx: &mut TestAppContext) {
+    // The emoji has a tooltip box over it; it must not take the press or the drag.
+    let row = fixture::message(
+        1,
+        fixture::me(),
+        NOW_MS - 60_000,
+        Body::default()
+            .text("before ")
+            .emoji("e-1", "wave")
+            .text(" after"),
+    );
+    let (view, cx) = open_list(cx, vec![row], Rc::new(NoMedia));
+    let from = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 1, byte: 0 }))
+        .expect("painted");
+    let on_emoji = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 1, byte: 7 }))
+        .expect("painted")
+        + point(px(6.), px(0.));
+    let to = from + point(px(400.), px(0.));
+
+    // Across it.
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let text = selected(&view, cx);
+    assert!(
+        text.contains("before") && text.contains(":wave:") && text.contains("after"),
+        "{text:?}"
+    );
+
+    // Starting on it.
+    cx.simulate_mouse_down(on_emoji, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert!(selected(&view, cx).contains("after"));
+}

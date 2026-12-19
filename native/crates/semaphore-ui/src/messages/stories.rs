@@ -787,12 +787,22 @@ fn actions_story(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    actions_story_rows(fixture::actions(), permissions, setup, window, cx)
+}
+
+fn actions_story_rows(
+    rows: Vec<MessageRow>,
+    permissions: ListPermissions,
+    setup: Setup,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     init(cx);
     cx.new(|cx| {
         let mut list = MessageList::new(
             ListData {
                 me_id: fixture::me().id,
-                rows: fixture::actions(),
+                rows,
                 replies: HashMap::new(),
                 status: ListStatus::Ready,
             },
@@ -988,7 +998,59 @@ pub fn stories() -> Vec<Story> {
     stories.extend(base_stories());
     // UM: GIFs, third-party pictures and "Seen by", in their own file.
     stories.extend(super::media_stories::stories());
+    // The right-click menu's reactions and the delete-with-replies dialog.
+    stories.extend(list_menu_stories());
     stories
+}
+
+/// My own message (seq 3) with `replies` thread replies, and its delete dialog open.
+fn delete_thread(replies: u32, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut rows = fixture::actions();
+    if let Some(row) = rows.iter_mut().find(|row| row.seq == 3) {
+        row.reply_count = replies;
+    }
+    actions_story_rows(
+        rows,
+        MEMBER,
+        |list, window, cx| list.run_action(3, MessageAction::Delete, Point::default(), window, cx),
+        window,
+        cx,
+    )
+}
+
+fn list_menu_stories() -> Vec<Story> {
+    vec![
+        Story::new("messages-delete-thread", |_, window, cx| {
+            delete_thread(3, window, cx)
+        }),
+        Story::new("messages-delete-thread-one", |_, window, cx| {
+            delete_thread(1, window, cx)
+        }),
+        Story::new("messages-delete-thread-narrow", |_, window, cx| {
+            let view = delete_thread(3, window, cx);
+            narrow(view, cx)
+        }),
+        // Someone else's message with a reaction of mine: its emoji is selected in the row.
+        Story::new("messages-menu-reacted", |_, window, cx| {
+            let mut rows = fixture::actions();
+            if let Some(row) = rows.iter_mut().find(|row| row.seq == 1) {
+                row.reactions = vec![semaphore_core::model::ReactionView {
+                    emoji: "\u{1F44D}".into(),
+                    count: 2,
+                    me: true,
+                    user_ids: vec![fixture::me().id],
+                    custom_emoji_id: None,
+                }];
+            }
+            actions_story_rows(
+                rows,
+                MEMBER,
+                |list, _, cx| list.open_menu(1, point(px(320.), px(60.)), cx),
+                window,
+                cx,
+            )
+        }),
+    ]
 }
 
 fn base_stories() -> Vec<Story> {

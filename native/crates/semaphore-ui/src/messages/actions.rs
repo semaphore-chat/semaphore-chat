@@ -371,6 +371,14 @@ fn menu_entries(shared: &Rc<Shared>, row: &MessageRow, touch: bool) -> Vec<MenuE
     let permissions = shared.permissions.get();
     let seq = row.seq;
     let mut entries = Vec::new();
+    // The sheet draws its own quick reactions above the menu, so only the pointer menu has the row.
+    if !touch
+        && permissions.react
+        && message_actions(row, permissions).contains(&MessageAction::React)
+    {
+        entries.push(quick_reaction_row(shared, row));
+        entries.push(MenuEntry::divider("message-menu-divider-quick"));
+    }
     let mut last_group = None;
     for action in message_actions(row, permissions) {
         if last_group.is_some_and(|group| group != action.group()) {
@@ -397,6 +405,40 @@ fn menu_entries(shared: &Rc<Shared>, row: &MessageRow, touch: bool) -> Vec<MenuE
         entries.push(item.into());
     }
     entries
+}
+
+/// The eight quick reactions as one menu row. One I already used is drawn selected and pressing it
+/// takes mine away (the list's toggle does both).
+fn quick_reaction_row(shared: &Rc<Shared>, row: &MessageRow) -> MenuEntry {
+    let seq = row.seq;
+    let items = QUICK_REACTIONS.iter().map(|emoji| {
+        let used = row
+            .reactions
+            .iter()
+            .any(|reaction| reaction.me && reaction.emoji == *emoji);
+        let name = semaphore_core::emoji::label(emoji);
+        let label = if used {
+            format!("Remove your {name} reaction")
+        } else {
+            format!("React with {name}")
+        };
+        let event_shared = shared.clone();
+        let glyph = emoji.to_string();
+        let emoji = (*emoji).to_owned();
+        MenuItem::new(
+            format!("message-menu-quick-{emoji}"),
+            label,
+            move |_, cx| {
+                let view = event_shared.view.borrow().clone();
+                let emoji = emoji.clone();
+                view.update(cx, |list, cx| list.quick_react(seq, emoji, cx))
+                    .ok();
+            },
+        )
+        .glyph(glyph)
+        .selected(used)
+    });
+    MenuEntry::row("message-menu-quick-reactions", "Quick reactions", items)
 }
 
 /// The owner's close for a menu or sheet: the list stops drawing it.

@@ -65,6 +65,17 @@ fn open(
     &mut VisualTestContext,
     Rc<RefCell<Vec<MessageListEvent>>>,
 ) {
+    open_rows(cx, rows())
+}
+
+fn open_rows(
+    cx: &mut TestAppContext,
+    rows: Vec<MessageRow>,
+) -> (
+    Entity<MessageList>,
+    &mut VisualTestContext,
+    Rc<RefCell<Vec<MessageListEvent>>>,
+) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::init(cx);
@@ -74,7 +85,7 @@ fn open(
         let mut list = MessageList::new(
             ListData {
                 me_id: fixture::me().id,
-                rows: rows(),
+                rows,
                 replies: Default::default(),
                 status: ListStatus::Ready,
             },
@@ -869,4 +880,214 @@ fn a_narrow_list_gives_the_keyboard_the_whole_toolbar(cx: &mut TestAppContext) {
         !has(cx, "message-action-more"),
         "no sheet the keyboard can't use"
     );
+}
+
+const THUMBS_UP: &str = "\u{1F44D}";
+
+fn open_menu_at(view: &Entity<MessageList>, seq: i64, cx: &mut VisualTestContext) {
+    view.update(cx, |list, cx| {
+        list.open_menu(seq, point(px(320.), px(60.)), cx)
+    });
+    draw(cx);
+}
+
+#[gpui_kit::test]
+fn the_menu_leads_with_quick_reactions_that_toggle_and_close(cx: &mut TestAppContext) {
+    let (view, cx, events) = open(cx);
+    open_menu_at(&view, 1, cx);
+    assert!(has_id(cx, "message-menu-quick-reactions"));
+    for emoji in crate::emoji::QUICK_REACTIONS {
+        let id: &'static str = Box::leak(format!("message-menu-quick-{emoji}").into_boxed_str());
+        assert!(has_id(cx, id), "{emoji} is in the row");
+    }
+    let id: &'static str = Box::leak(format!("message-menu-quick-{THUMBS_UP}").into_boxed_str());
+    assert_eq!(label_of(cx, id).as_deref(), Some("React with thumbs up"));
+
+    cx.update(|window, cx| window.click(id, cx));
+    draw(cx);
+    assert!(events.borrow().contains(&MessageListEvent::ToggleReaction {
+        message_id: self::id(1),
+        emoji: THUMBS_UP.into(),
+    }));
+    assert_eq!(view.read_with(cx, |view, _| view.menu_open()), None);
+}
+
+#[gpui_kit::test]
+fn a_reaction_i_already_used_reads_as_removable(cx: &mut TestAppContext) {
+    let mut rows = rows();
+    rows[0].reactions = vec![semaphore_core::model::ReactionView {
+        emoji: THUMBS_UP.into(),
+        count: 1,
+        me: true,
+        user_ids: vec![fixture::me().id],
+        custom_emoji_id: None,
+    }];
+    let (view, cx, _) = open_rows(cx, rows);
+    open_menu_at(&view, 1, cx);
+    let id: &'static str = Box::leak(format!("message-menu-quick-{THUMBS_UP}").into_boxed_str());
+    assert_eq!(
+        label_of(cx, id).as_deref(),
+        Some("Remove your thumbs up reaction")
+    );
+}
+
+#[gpui_kit::test]
+fn a_list_that_may_not_react_has_no_quick_reaction_row(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    view.update(cx, |list, cx| {
+        list.set_permissions(ListPermissions::default(), cx)
+    });
+    open_menu_at(&view, 1, cx);
+    assert!(!has_id(cx, "message-menu-quick-reactions"));
+    assert!(!has_id(cx, "message-menu-divider-quick"));
+    assert!(has_id(cx, "message-menu-copy"));
+}
+
+fn thread_row(replies: u32) -> Vec<MessageRow> {
+    let mut rows = rows();
+    rows[1].reply_count = replies;
+    rows
+}
+
+fn delete_mine(view: &Entity<MessageList>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |list, cx| {
+            list.run_action(2, MessageAction::Delete, Point::default(), window, cx)
+        })
+    });
+    draw(cx);
+    draw(cx);
+}
+
+#[gpui_kit::test]
+fn deleting_my_message_with_replies_asks_first_and_names_the_count(cx: &mut TestAppContext) {
+    assert_eq!(
+        super::view::delete_thread_text(3),
+        "This message has 3 replies in a thread. Deleting it deletes them too."
+    );
+    assert_eq!(
+        super::view::delete_thread_text(1),
+        "This message has 1 reply in a thread. Deleting it deletes it too."
+    );
+    for replies in [3, 1] {
+        let (view, cx, events) = open_rows(cx, thread_row(replies));
+        view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+        delete_mine(&view, cx);
+        assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), Some(2));
+        assert_eq!(view.read_with(cx, |v, _| v.staged_delete()), None);
+        assert!(has_id(cx, "delete-thread-cancel"));
+        assert!(has_id(cx, "delete-thread-confirm"));
+        assert!(events.borrow().is_empty(), "nothing is deleted yet");
+    }
+}
+
+#[gpui_kit::test]
+fn the_thread_dialog_cancels_confirms_and_follows_the_count(cx: &mut TestAppContext) {
+    let (view, cx, events) = open_rows(cx, thread_row(2));
+    view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+    delete_mine(&view, cx);
+    cx.update(|window, cx| window.click("delete-thread-cancel", cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+    assert!(events.borrow().is_empty());
+
+    // Escape closes it too.
+    delete_mine(&view, cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+    assert!(events.borrow().is_empty());
+
+    delete_mine(&view, cx);
+    cx.update(|window, cx| window.click("delete-thread-confirm", cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+    assert!(events.borrow().contains(&MessageListEvent::Delete {
+        message_id: id(2),
+        reason: None
+    }));
+}
+
+#[gpui_kit::test]
+fn the_thread_dialog_closes_with_its_message(cx: &mut TestAppContext) {
+    let (view, cx, _) = open_rows(cx, thread_row(2));
+    view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+    delete_mine(&view, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), Some(2));
+    let rest: Vec<_> = rows().into_iter().filter(|row| row.seq != 2).collect();
+    view.update(cx, |list, cx| {
+        list.apply(semaphore_core::model::ListOp::Reset { rows: rest }, cx)
+    });
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+    assert!(!has_id(cx, "delete-thread-cancel"));
+}
+
+#[gpui_kit::test]
+fn deleting_without_replies_and_a_moderators_removal_keep_their_flows(cx: &mut TestAppContext) {
+    let (view, cx, _) = open_rows(cx, thread_row(0));
+    view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+    delete_mine(&view, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.staged_delete()), Some(2));
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+
+    // A moderator removing someone else's message that has replies: the removal dialog, no warning.
+    let mut rows = rows();
+    rows[0].reply_count = 3;
+    let (view, cx, _) = open_rows(cx, rows);
+    cx.update(|window, cx| {
+        view.update(cx, |list, cx| {
+            list.run_action(1, MessageAction::Delete, Point::default(), window, cx)
+        })
+    });
+    draw(cx);
+    assert!(view.read_with(cx, |v, _| v.remove_dialog_open()));
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn primary(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        cx.read_from_primary().and_then(|item| {
+            item.entries().iter().find_map(|entry| match entry {
+                ClipboardEntry::String(string) => Some(string.text.clone()),
+                _ => None,
+            })
+        })
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[gpui_kit::test]
+fn a_mouse_selection_is_written_to_the_primary_selection_on_release(cx: &mut TestAppContext) {
+    let (view, cx, _) = open(cx);
+    cx.update(|_, cx| cx.write_to_primary(ClipboardItem::new_string("old".into())));
+    let from = view
+        .read_with(cx, |v, _| v.point_of(Pos { seq: 1, byte: 0 }))
+        .expect("row 1 is painted");
+    let to = view
+        .read_with(cx, |v, _| v.point_of(Pos { seq: 1, byte: 6 }))
+        .expect("row 1 is painted");
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    draw(cx);
+    assert_eq!(
+        primary(cx).as_deref(),
+        Some("old"),
+        "nothing is written mid-drag"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let selected = view.read_with(cx, |v, _| v.selected_text());
+    assert!(!selected.is_empty());
+    assert_eq!(primary(cx), Some(selected));
+    let clipboard = cx.update(|_, cx| cx.read_from_clipboard());
+    assert!(clipboard.is_none(), "the normal clipboard is not touched");
+
+    // A plain click selects nothing and leaves primary as it was.
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert!(primary(cx).is_some_and(|text| !text.is_empty()));
 }
