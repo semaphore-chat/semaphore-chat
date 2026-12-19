@@ -124,13 +124,18 @@ fun DmSheetsHost(
 }
 
 /**
- * A community's members sheet, over its home or one of its channels, kept current while open. For
+ * A community's members sheet, over its home or one of its channels ([channelId]: then a private
+ * channel lists its own members, [CoreStore.watchChannelMembers]), kept current while open. For
  * someone who may kick, time out, ban or change roles there, a long press on a row opens the member's actions
  * ([MemberActionsHost]).
  */
 @Composable
-fun MembersSheetHost(model: AppModel, communityId: String, onOpen: (String) -> Unit = {}, onClose: () -> Unit) {
-    val members by remember(communityId) { model.store.watchMembers(communityId) }.collectOnMain()
+fun MembersSheetHost(model: AppModel, communityId: String, channelId: String? = null, onOpen: (String) -> Unit = {}, onClose: () -> Unit) {
+    // Opening the sheet reads again (this host leaves the composition when it closes).
+    val members by remember(communityId, channelId) {
+        if (channelId == null) model.store.watchMembers(communityId) else model.store.watchChannelMembers(communityId, channelId)
+    }.collectOnMain()
+    if (channelId != null) DisposableEffect(channelId) { onDispose { model.store.forgetChannelMembers(channelId) } }
     val admin = rememberCommunityAdmin(model, communityId)
     val rights by admin.model.collectOnMain()
     val moderation = model.store.moderation

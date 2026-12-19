@@ -133,6 +133,12 @@ class CoreStore(
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
     private val memberStates = ConcurrentHashMap<String, MutableStateFlow<MembersModel>>()
+
+    /** A members sheet open over a channel: the community it is in, and what it shows. */
+    private class ChannelMembersWatch(val communityId: String, val state: MutableStateFlow<MembersModel>)
+
+    /** By channel id: at most one members sheet is open at a time. */
+    private val channelMemberStates = ConcurrentHashMap<String, ChannelMembersWatch>()
     private val profileStates = ConcurrentHashMap<String, MutableStateFlow<ProfileState>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
@@ -294,6 +300,25 @@ class CoreStore(
         // As [watch]: a change applied before the entry was stored is read again here.
         if (created) onCollector { memberStates[communityId]?.let { it.value = readMembers(communityId) } }
         return state
+    }
+
+    /**
+     * The members sheet over a channel, read now (again on every call: opening the sheet reads again,
+     * where [watchMembers] keeps its first read) and kept current until [forgetChannelMembers]. A
+     * private channel shows its own members; a public one, the community's; never the community's
+     * for a private channel, nor while the channel list loads or failed ([readChannelMembers]).
+     */
+    fun watchChannelMembers(communityId: String, channelId: String): StateFlow<MembersModel> {
+        val watch = ChannelMembersWatch(communityId, MutableStateFlow(readChannelMembers(communityId, channelId)))
+        channelMemberStates[channelId] = watch
+        // As [watch]: a change applied before the entry was stored is read again here.
+        onCollector { if (channelMemberStates[channelId] === watch) watch.state.value = readChannelMembers(communityId, channelId) }
+        return watch.state
+    }
+
+    /** The members sheet over [channelId] closed: it is no longer read again (open it to watch it anew). */
+    fun forgetChannelMembers(channelId: String) {
+        channelMemberStates.remove(channelId)
     }
 
     /** A person's profile, read now and kept current from here on (`ViewKey.Profile`). */
@@ -792,6 +817,7 @@ class CoreStore(
             // which the next account's bursts read afresh. Reset, not removed, so a screen still
             // collecting an entry sees the new account's list in it.
             memberStates.values.forEach { it.value = MembersModel() }
+            channelMemberStates.values.forEach { it.state.value = MembersModel() }
             profileStates.values.forEach { it.value = ProfileState.Loading }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
@@ -880,6 +906,14 @@ class CoreStore(
         memberStates.forEach { (id, state) ->
             if (requested || id in membersTouched || state.value.members !is Load.Ready) state.value = readMembers(id)
         }
+        // The sheet over a channel: its own list (presence and user changes say so too), or the
+        // community's, or the channel list that says which; and any still loading or failed.
+        val privateTouched = views.mapNotNull { (it as? ViewKey.PrivateMembers)?.channelId }.toSet()
+        channelMemberStates.forEach { (id, watch) ->
+            if (requested || id in privateTouched || watch.communityId in membersTouched || watch.state.value.members !is Load.Ready) {
+                watch.state.value = readChannelMembers(watch.communityId, id)
+            }
+        }
         // The profiles whose view changed, and any not yet ready (a load that ended says so too).
         val profilesTouched = views.mapNotNull { (it as? ViewKey.Profile)?.userId }.toSet()
         profileStates.forEach { (id, state) ->
@@ -932,12 +966,46 @@ class CoreStore(
         }
     }
 
+    /**
+     * Which people the sheet over a channel shows:
+     *
+     * - the channel list failed, or has no such channel: a failure, never the community's members;
+     * - the channel list still loading: the skeleton;
+     * - a private channel: its own members (core's `channel_members`, failed if the list or the
+     *   online map failed), the skeleton while they load;
+     * - a public one: the community's ([readMembers]).
+     */
+    private fun readChannelMembers(communityId: String, channelId: String): MembersModel {
+        if (core.session() !is SessionState.SignedIn) return MembersModel()
+        // The load state first, as [readChannels] does.
+        val listState = core.loadState(ViewKey.Channels(communityId))
+        val rows = core.channels(communityId)
+        val row = rows.firstOrNull { it.id == channelId }
+        if (row == null) {
+            return when (listState) {
+                is LoadState.Failed -> MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+                LoadState.Loading -> MembersModel()
+                LoadState.Ready -> MembersModel(Load.Failed(CHANNEL_GONE))
+            }
+        }
+        if (!row.isPrivate) return readMembers(communityId)
+        val view = core.channelMembers(channelId)
+        return when (val state = view.state) {
+            is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
+            LoadState.Loading -> MembersModel()
+            LoadState.Ready -> membersOf(MemberList(view.members, truncated = false), rows)
+        }
+    }
+
     private fun readProfile(userId: String): ProfileState {
         if (core.session() !is SessionState.SignedIn) return ProfileState.Loading
         return profileOf(core.profile(userId))
     }
 
     companion object {
+        /** The channel list loaded and has no such channel (it was deleted): the sheet has no list to show. */
+        const val CHANNEL_GONE = "This channel isn't available any more."
+
         /**
          * Core's profile as the sheet shows it: what is cached stands whatever the load state (an
          * offline phone shows the last copy); with nothing cached, NOT_FOUND is a deleted user.

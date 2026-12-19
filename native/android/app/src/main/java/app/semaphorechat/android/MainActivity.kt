@@ -1128,7 +1128,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // The members sheet closed (or another screen's started closed): its member's sheet goes too.
     LaunchedEffect(membersOpen) { if (!membersOpen) model.store.moderation.closeMenu() }
     if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null) {
-        MembersSheetHost(model, membersCommunity, onOpen = openProfile) { membersOpen = false }
+        MembersSheetHost(model, membersCommunity, channelId = (sheetRoute as? Route.Channel)?.channelId, onOpen = openProfile) { membersOpen = false }
     }
     if (menuOver != null) MemberActionsHost(model, menuOver, rememberChatFormat(context), onProfile = openProfile)
     if (profileShown != null) {
