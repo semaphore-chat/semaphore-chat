@@ -2953,6 +2953,52 @@ async fn old_servers_preview_refusals_say_the_preview_is_unsupported() {
     }
 }
 
+/// Captures with `status` on the old route and checks what the user and the library see.
+async fn old_route_capture_fails_with(
+    status: u16,
+    code: &str,
+) -> (CoreError, usize, semaphore_core::backend::BackendError) {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("clips", json!([]));
+    rig.core.clips();
+    rig.settle().await;
+    let mut gone = refused_with(status, "gateway");
+    gone.code = ErrorCode::Unknown(code.into());
+    rig.backend.w4.fail_next("capture", gone.clone());
+    let error = rig.core.capture_replay(trim(10, 40)).await.unwrap_err();
+    assert_eq!(rig.backend.w4.count("capture"), 1, "no second request");
+    rig.settle().await;
+    (error, rig.backend.w4.count("clips"), gone)
+}
+
+#[tokio::test]
+async fn a_proxy_giving_up_on_the_old_capture_route_says_the_clip_may_exist() {
+    for status in [502, 504] {
+        let (error, clip_reads, _) = old_route_capture_fails_with(status, "UNKNOWN").await;
+        assert_eq!(
+            error,
+            CoreError::Failed {
+                message: semaphore_core::model::REPLAY_SLOW_CLIP_MESSAGE.into()
+            },
+            "{status}"
+        );
+        assert_eq!(clip_reads, 2, "{status}: the clip library is read again");
+    }
+}
+
+#[tokio::test]
+async fn a_capture_that_never_reached_the_server_keeps_its_normal_error() {
+    let (error, clip_reads, gone) = old_route_capture_fails_with(0, "CLIENT_UNREACHABLE").await;
+    assert_ne!(
+        error,
+        CoreError::Failed {
+            message: semaphore_core::model::REPLAY_SLOW_CLIP_MESSAGE.into()
+        }
+    );
+    assert!(error.to_string().contains(&gone.message), "{error}");
+    assert_eq!(clip_reads, 1, "nothing was sent: the library stays");
+}
+
 #[tokio::test]
 async fn a_queued_trim_names_its_snapshot_and_its_end_comes_once() {
     let mut rig = signed_in().await;

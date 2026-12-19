@@ -873,6 +873,40 @@ mod preview {
     }
 
     #[gpui_kit::test]
+    fn a_pause_just_before_the_loop_point_stays_paused(cx: &mut TestAppContext) {
+        let fake = FakeOpener::new(
+            Script::video()
+                .at(40 * S, PlaybackState::Playing)
+                .slow_pause(),
+        );
+        let rig = timeline(cx, Some(&fake));
+        rig.click(cx, "trim-loop");
+        rig.click(cx, "trim-play-selection");
+        fake.clear();
+        rig.click(cx, "trim-play");
+        assert_eq!(fake.calls(), [Call::Pause]);
+        // The player still says playing, at the loop point: the pause must not be undone.
+        fake.clear();
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
+        });
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+        // The pause lands; then play starts from the selection's start again, and loops as before.
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::State(PlaybackState::Paused))
+        });
+        rig.click(cx, "trim-play");
+        fake.clear();
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
+        });
+        assert_eq!(fake.calls(), [Call::Seek(40 * S), Call::Play]);
+    }
+
+    #[gpui_kit::test]
     fn loop_off_pauses_at_the_end(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = timeline(cx, Some(&fake));

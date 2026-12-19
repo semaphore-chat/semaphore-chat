@@ -590,14 +590,26 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
-        let clip = self
+        let clip = match self
             .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_capture_replay(body.clone())
             })
             .await
-            .map_err(|failure| self.replay_error(failure, "the replay capture"))?;
+        {
+            Ok(clip) => clip,
+            // A proxy gave up before the server answered: the clip may still be made.
+            Err(ReplayFailure::Request(error)) if matches!(error.status, 502 | 504) => {
+                self.write(|state, _| {
+                    state.invalidate(&keys::op(keys::CLIPS));
+                });
+                return Err(CoreError::Failed {
+                    message: crate::model::REPLAY_SLOW_CLIP_MESSAGE.into(),
+                });
+            }
+            Err(failure) => return Err(self.replay_error(failure, "the replay capture")),
+        };
         self.write(|state, _| {
             state.invalidate(&keys::op(keys::CLIPS));
         });

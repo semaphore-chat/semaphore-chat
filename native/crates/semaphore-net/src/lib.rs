@@ -64,6 +64,10 @@ pub fn init_android(
     Ok(())
 }
 
+/// The read deadline of a call that legitimately takes minutes: an upload, a capture the server
+/// answers only once the clip is made.
+pub const LONG_READ: Duration = Duration::from_secs(600);
+
 /// How long the network and the keyring may keep a caller waiting.
 #[derive(Clone, Copy, Debug)]
 pub struct Timeouts {

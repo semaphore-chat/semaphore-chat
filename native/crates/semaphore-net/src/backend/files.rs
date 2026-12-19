@@ -54,7 +54,7 @@ impl FilesBackend for HttpBackend {
         progress: semaphore_core::backend::UploadProgress,
     ) -> BackendResult<wire::FileUploadResponseDto> {
         let upload_timeouts = Timeouts {
-            read: std::time::Duration::from_secs(600),
+            read: crate::LONG_READ,
             ..self.inner.timeouts
         };
         let mut refreshed = false;

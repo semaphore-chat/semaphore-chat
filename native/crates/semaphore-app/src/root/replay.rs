@@ -120,6 +120,16 @@ struct Library {
     _subscription: Subscription,
 }
 
+/// The toast for a capture that failed, when its dialog is no longer there to show it. A call
+/// that was called off says nothing.
+fn closed_dialog_failure<'a>(
+    error: &CoreError,
+    dialog_open: bool,
+    message: &'a str,
+) -> Option<&'a str> {
+    (!dialog_open && !matches!(error, CoreError::Cancelled { .. })).then_some(message)
+}
+
 /// What a dialog says when the server refused: its words, else what failed.
 fn refusal(what: &str, error: &CoreError) -> String {
     match error {
@@ -553,6 +563,16 @@ impl AppRoot {
                     Err(CoreError::Cancelled { .. }) => {}
                     Err(error) => {
                         let message = refusal("Failed to capture replay", &error);
+                        let open = root
+                            .replay
+                            .capture
+                            .as_ref()
+                            .is_some_and(|c| c.dialog.entity_id() == weak.entity_id());
+                        // A capture asked for stays asked for when its dialog closes: say how it
+                        // ended, since nothing else will.
+                        if let Some(toast) = closed_dialog_failure(&error, open, &message) {
+                            root.show_failure_toast(toast, cx);
+                        }
                         weak.update(cx, |dialog, cx| {
                             dialog.set_busy(false, cx);
                             dialog.set_failed(Some(message), cx);
@@ -1026,6 +1046,17 @@ impl AppRoot {
 mod tests {
     use super::*;
     use std::prelude::rust_2024::test;
+
+    #[test]
+    fn a_capture_failing_after_its_dialog_closed_is_toasted() {
+        let failed = CoreError::Failed {
+            message: "boom".into(),
+        };
+        assert_eq!(closed_dialog_failure(&failed, false, "boom"), Some("boom"));
+        assert_eq!(closed_dialog_failure(&failed, true, "boom"), None);
+        let cancelled = CoreError::Cancelled { what: "x".into() };
+        assert_eq!(closed_dialog_failure(&cancelled, false, "x"), None);
+    }
 
     #[test]
     fn closing_the_dialog_calls_off_every_requests_wait() {

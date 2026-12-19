@@ -208,6 +208,12 @@ pub struct ReplayDownload {
 /// `Retry-After`, then this is what the user sees.
 pub const REPLAY_BUSY_MESSAGE: &str = "Replay is busy, try again in a moment.";
 
+/// An older server's capture route answers only once the clip is made, so a proxy that gives up
+/// first (502, 504) says nothing about the clip: it may still be made, and a retry would make it
+/// twice.
+pub const REPLAY_SLOW_CLIP_MESSAGE: &str =
+    "This clip is taking a while. Check your clip library before you try again.";
+
 /// An older server can't make the trim's snapshot (no preview route, or an HLS buffer).
 pub const REPLAY_PREVIEW_UNSUPPORTED_MESSAGE: &str =
     "This server can't show a preview for trimming.";
