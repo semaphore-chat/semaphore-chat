@@ -274,15 +274,24 @@ class AppLinksJvmTest {
             // #999: a #channel mention tapped in a DM (no community shown) opens it over its home.
             model.openInbox()
             assertNull(model.navigator.community)
-            model.openMentionedChannel(place.general)
+            model.openMentionedChannel(place.community, place.general)
             assertEquals(
                 listOf(Route.Community(place.community), Route.Channel(place.community, place.general)),
                 model.navigator.stack.value,
             )
-            // One no loaded community has stays put.
+            // A text channel of the community on screen opens as a channel tap does.
             model.openInbox()
-            model.openMentionedChannel("no-such-channel")
-            assertEquals(Route.Inbox, model.navigator.top)
+            model.openCommunity(place.community)
+            model.openMentionedChannel(place.community, place.general)
+            assertEquals(
+                listOf(Route.Community(place.community), Route.Channel(place.community, place.general)),
+                model.navigator.stack.value,
+            )
+            // One that is gone says so, and opens its community.
+            model.openInbox()
+            model.openMentionedChannel(place.community, "no-such-channel")
+            assertEquals(LINK_NO_ACCESS, model.linkNotice.value)
+            model.linkNoticeShown()
         } finally {
             run.close()
         }

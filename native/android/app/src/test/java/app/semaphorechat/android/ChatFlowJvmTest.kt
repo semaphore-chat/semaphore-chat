@@ -409,9 +409,31 @@ class ChatFlowJvmTest {
             until("the typed mentions confirmed") { last()?.let { it.state == MessageState.Sent && words(it).startsWith("ping") } == true }
             control("delay_route", """{"operationId":"MembershipController_searchCommunityMembers","ms":0}""")
             val targets = last()!!.pieces.mapNotNull { (it.kind as? PieceKind.Mention)?.target }
-            // The #channel went as a channel mention, and reads back as one.
-            assertEquals(listOf(MentionTarget.User(member.id), MentionTarget.Channel(channelId)), targets)
+            // The #channel went as a channel mention, and reads back as "#name" that opens it.
+            assertEquals(listOf(MentionTarget.User(member.id), MentionTarget.Channel(channelId, communityId)), targets)
             assertEquals(channelMentionsBefore + 1, channelMentionsSent())
+            val channelPiece = last()!!.pieces.single { (it.kind as? PieceKind.Mention)?.target is MentionTarget.Channel }
+            assertEquals("#$channelName", channelPiece.text)
+            assertTrue("copy keeps the channel's name", last()!!.copyText.endsWith("in #$channelName"))
+
+            // A custom emoji from the community's list, as the picker inserts it (`:name:` text), is
+            // sent as a real emoji: it reads back as an emoji piece, copies as ":name:", and the
+            // server got an EMOJI span with its id.
+            until("the community's emoji") { core.customEmoji(communityId).emojis.isNotEmpty() }
+            val emoji = core.customEmoji(communityId).emojis.first()
+            val emojiSpansBefore = Regex("\"EMOJI\"[^{}]*\"${emoji.id}\"|\"${emoji.id}\"[^{}]*\"EMOJI\"").findAll(requestLog()).count()
+            composer.onDraftChange(TextFieldValue("look :${emoji.name}: ok", TextRange(("look :${emoji.name}: ok").length)))
+            composer.sendAndDraw()
+            until("the emoji message confirmed") { last()?.let { it.state == MessageState.Sent && it.copyText.startsWith("look :${emoji.name}:") } == true }
+            assertEquals(
+                listOf(emoji.name),
+                last()!!.pieces.map { it.kind }.filterIsInstance<PieceKind.Emoji>().map { it.name },
+            )
+            assertEquals("look :${emoji.name}: ok", last()!!.copyText)
+            assertTrue(
+                "the server got a real emoji span",
+                Regex("\"EMOJI\"[^{}]*\"${emoji.id}\"|\"${emoji.id}\"[^{}]*\"EMOJI\"").findAll(requestLog()).count() > emojiSpansBefore,
+            )
             // "#" lists channels.
             composer.onDraftChange(TextFieldValue("#", TextRange(1)))
             until("channel suggestions") { composer.state.value.suggestions.any { it.kind == SuggestionKind.Channel } }

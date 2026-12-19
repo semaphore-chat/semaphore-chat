@@ -48,6 +48,9 @@ class ConversationStoreTest {
                 MessagePiece(display.substring(from, end), seg.kind, seg.style).also { from = end }
             }
         }
+        /** Core's rule for the segments the tests use: an emoji's name between colons. */
+        override fun plainText(display: String, segs: List<TextSeg>) =
+            pieces(display, segs).joinToString("") { (it.kind as? SegKind.Emoji)?.let { e -> ":${e.name}:" } ?: it.text }
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = (width?.toFloat() ?: 240f) to (height?.toFloat() ?: 160f)
@@ -95,6 +98,33 @@ class ConversationStoreTest {
     }
 
     @Test
+    fun aChannelMentionTheReaderCanSeeOpensItsChannelAndOneTheyCantIsQuiet() {
+        val display = "see #dev and #private-channel"
+        val segs = listOf(
+            TextSeg(4u, SegKind.Text, plain),
+            TextSeg(8u, SegKind.ChannelMention("ch-dev", "c-1"), plain),
+            TextSeg(13u, SegKind.Text, plain),
+            TextSeg(display.length.toUInt(), SegKind.ChannelMention("ch-secret", null), plain),
+        )
+        val kinds = chatMessage(row(1, display = display, segs = segs), null, FakeRules).pieces.map { it.kind }
+        assertEquals(PieceKind.Mention(MentionTarget.Channel("ch-dev", "c-1")), kinds[1])
+        assertEquals(PieceKind.Mention(MentionTarget.Hidden), kinds[3])
+        assertEquals("#private-channel", chatMessage(row(1, display = display, segs = segs), null, FakeRules).pieces[3].text)
+    }
+
+    @Test
+    fun copyGivesACustomEmojiItsNameNotItsBlankPlaceholder() {
+        val display = "hi \u2003 there"
+        val segs = listOf(
+            TextSeg(3u, SegKind.Text, plain),
+            TextSeg(4u, SegKind.Emoji("e1", "party"), plain),
+            TextSeg(display.length.toUInt(), SegKind.Text, plain),
+        )
+        val message = chatMessage(row(1, display = display, segs = segs), null, FakeRules)
+        assertEquals("hi :party: there", message.copyText)
+    }
+
+    @Test
     fun opsApplyInOrderAndClampToTheList() {
         val rows = mutableListOf<MessageRow>()
         applyOps(rows, listOf(ListOp.Reset(listOf(row(3), row(4)))))
@@ -138,7 +168,7 @@ class ConversationStoreTest {
             TextSeg(display.indexOf("https").toUInt(), SegKind.Text, plain.copy(bold = true)),
             TextSeg(end("https://x.example"), SegKind.Link("https://x.example/"), plain),
             TextSeg(display.indexOf("#dev").toUInt(), SegKind.Text, plain),
-            TextSeg(display.length.toUInt(), SegKind.ChannelMention("ch-dev", null), plain),
+            TextSeg(display.length.toUInt(), SegKind.ChannelMention("ch-dev", "c-1"), plain),
         )
         val message = chatMessage(
             row(7, display = display, segs = segs).copy(
@@ -179,7 +209,7 @@ class ConversationStoreTest {
         assertEquals(PieceKind.Mention(MentionTarget.User("u-me"), mine = true), kinds[1])
         assertEquals(PieceKind.Mention(MentionTarget.None, mine = true), kinds[3])
         assertEquals(PieceKind.Link("https://x.example/"), kinds[5])
-        assertEquals(PieceKind.Mention(MentionTarget.Channel("ch-dev")), kinds[7])
+        assertEquals(PieceKind.Mention(MentionTarget.Channel("ch-dev", "c-1")), kinds[7])
         assertTrue(message.pieces[4].style.bold)
     }
 
