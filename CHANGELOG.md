@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **The Android app lets you remove an upload while it is waiting or in progress, not only after it fails.** The upload stops and the next file starts. A message left with no text, files or replies is deleted, as in the web app.
 - **@ and # suggestions in the native apps put the best match first.** An exact name comes first, then names that start with what you typed, with people ahead of groups and `@here`.
+- **The native desktop app steps through a message's pictures in the viewer.** Opening a picture shows its name, "2 of 5" and Download and Close on top, with Previous and Next at the sides; Left and Right step too, and Download saves the picture on show. Escape, Close or a click beside the picture closes it.
 
 ### Fixed
 

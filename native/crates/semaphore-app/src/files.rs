@@ -321,7 +321,7 @@ impl AssetSource for AppAssets {
     }
 }
 
-fn file_path(file_id: &str, thumbnail: bool) -> String {
+pub(crate) fn file_path(file_id: &str, thumbnail: bool) -> String {
     format!(
         "{ASSET_PREFIX}{}/{file_id}",
         if thumbnail { "thumbnail" } else { "file" }

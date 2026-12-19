@@ -27,6 +27,7 @@ pub mod settings;
 pub mod sounds;
 pub mod update;
 pub mod version;
+pub mod viewer;
 
 pub use version::version;
 

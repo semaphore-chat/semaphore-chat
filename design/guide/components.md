@@ -2273,6 +2273,17 @@ Stories: `kit-media-viewer--single`, `kit-media-viewer--single-light`,
 `kit-media-viewer--loading`, `kit-media-viewer--long-name`,
 `kit-media-viewer--failed`.
 
+**Native.** `MediaViewer::new(id, items, index)` with `.on_index_change`,
+`.on_close(reason)` (the sheet's reasons), `.on_download(index)` and
+`.downloading`; an item is `MediaViewerItem { name, src, failed }`, and `src`
+`None` without `failed` is the spinner. It is built on the modal core with
+`ModalAlign::Fill` (the whole window in the ground colour), so the focus trap,
+Escape and focus return are Dialog's. Escape, Close and a press beside the
+picture close it; a press on the picture does not. Left and Right step, with
+no wrap and no-ops at an end, and a bidi control in a name is not drawn.
+Stories: `kit-media-viewer--{first,middle,last,single,loading,failed,long-name,narrow}`,
+each with a `-light` twin.
+
 **Touch variant (Android).** The Android kit has it as `MediaViewer`
 (`native/android/kit`, `kit/chat/MediaViewer.kt`), shaped for a phone as
 Discord's is:

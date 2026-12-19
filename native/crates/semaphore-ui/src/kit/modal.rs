@@ -40,6 +40,9 @@ pub(crate) enum ModalAlign {
     Bottom,
     /// Full height at the right edge (a drawer).
     End,
+    /// The whole window, edge to edge (the media viewer): the panel is the ground, and covers the
+    /// scrim, so a press beside its content is the panel's to report.
+    Fill,
 }
 
 /// Where the modal keeps its first focus: the host's handle, and whether focus was placed.
@@ -142,6 +145,7 @@ pub(crate) fn modal(
             ModalAlign::Centre => popup.items_center().justify_center().p(px(LAYOUT_GUTTER)),
             ModalAlign::Bottom => popup.items_end().justify_center(),
             ModalAlign::End => popup.items_stretch().justify_end(),
+            ModalAlign::Fill => popup.items_stretch(),
         })
         .child(panel(&first))
         // The panel's bounds: a press in them is inside the modal, anywhere else on its scrim.

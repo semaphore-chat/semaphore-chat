@@ -1067,6 +1067,15 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn pane_rig(cx: &mut TestAppContext, width: f32) -> PaneRig {
+        pane_rig_with(cx, width, Rc::new(|_, _, _: OpenHow, _, _| {}))
+    }
+
+    /// The pane with `open_attachment` as the app's: what a pressed attachment asks for.
+    pub(crate) fn pane_rig_with(
+        cx: &mut TestAppContext,
+        width: f32,
+        open_attachment: super::super::OpenAttachment,
+    ) -> PaneRig {
         cx.update(|cx| {
             gpui_kit::init(cx);
             semaphore_ui::theme::init(cx);
@@ -1087,7 +1096,6 @@ pub(crate) mod tests {
             arrived,
             community: RefCell::new(None),
         });
-        let open_attachment: super::super::OpenAttachment = Rc::new(|_, _: OpenHow, _, _| {});
         let server_url: super::super::ServerUrl = Rc::new(|| None);
         let (window, pane) = cx.update(|cx| {
             let mut made = None;
