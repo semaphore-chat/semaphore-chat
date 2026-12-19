@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **Right-click someone in a voice room in the native desktop app's channel list for their menu.** It is the same menu as on their tile in the call view: profile, volume, Mute for Me, and the moderation you are allowed. It also works for rooms you are not in, where a volume is saved for the next time you share a call; Server Mute and the screen share volume need your own call.
+- **The native desktop call view remembers its layout and the "only people sharing" switch, and the floating card can shrink to a pill.** Grid, Sidebar or Spotlight, and whether only people sharing show, now come back after a restart instead of lasting until the app closes. The floating call card has a Minimise button: it becomes a small pill with the stream's name, a mark when its sound is off, and Expand. You keep hearing the stream and its picture is not received while the pill shows; click it or press Enter to expand. The pill drags to a corner and takes the arrow keys like the card, and whether it is minimised is remembered.
 - **The native desktop call view can show only the people sharing, and your own share is a tile.** A new button beside the layout buttons switches between everyone and only people with a camera or screen on (streams you haven't opened count, and if nobody shares, everyone shows). Your own screen share is now a normal tile in every layout, with Hide, Stop sharing and Fill window, instead of a small preview over the corner; your camera and your screen hide and come back separately.
 
 ### Changed
@@ -41,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The native desktop app captures replay clips on older servers.** If a server lacks the async capture route or records the old way, the app captures through the old route instead of failing, and says when the server can't show a preview for trimming. (#1346)
 - **A looping replay preview in the native desktop app no longer stops at the end of the selection.** It stopped when the player reached the end before its jump back to the start landed. (#1346)
 - **The Android app no longer shows an empty channel list for a moment when a community first loads.** The list could be read just before it arrived and its "loaded" state just after, so an empty list was shown as loaded until the next update (#1053). (#1217)
+- **In the native desktop call view's Sidebar on a phone-width or narrow portrait window, the marks and buttons on a strip tile no longer stick out above its picture.** They were placed against the tile's 120 px row, not its picture, so on a 390 px window they sat above the picture's top edge, and in a wider portrait window (such as 700 by 900) the picture was taller than its row. A strip tile is now exactly its picture, sized to fit the row.
 
 ## [0.13.4] - 2026-12-08
 
