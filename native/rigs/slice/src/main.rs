@@ -444,6 +444,12 @@ enum W4 {
     CameraTestReleased,
     /// `engine vad N`: the voice-activity threshold the app gave the engine.
     EngineVad(u8),
+    /// `engine volume IDENTITY N`: the gain the engine holds for that participant's mic, in a call
+    /// or not (it survives a rejoin).
+    EngineVolume {
+        identity: String,
+        percent: u32,
+    },
     /// `engine share-volume IDENTITY N`: the gain the engine holds for that participant's screen
     /// share audio, which is apart from their mic's.
     EngineShareVolume {
@@ -849,6 +855,12 @@ fn condition(words: &[&str]) -> Result<Condition> {
                 .parse()
                 .map_err(|_| anyhow!("{threshold} is not a threshold"))?,
         )),
+        ["engine", "volume", identity, percent] => Condition::W4(W4::EngineVolume {
+            identity: (*identity).into(),
+            percent: percent
+                .parse()
+                .map_err(|_| anyhow!("{percent} is not a percentage"))?,
+        }),
         ["engine", "share-volume", identity, percent] => Condition::W4(W4::EngineShareVolume {
             identity: (*identity).into(),
             percent: percent
@@ -1771,6 +1783,9 @@ impl Rig {
                 W4::EngineVad(threshold) => root.app_voice().is_some_and(|voice| {
                     voice.vad_applied.load(std::sync::atomic::Ordering::Relaxed) == *threshold
                 }),
+                W4::EngineVolume { identity, percent } => root
+                    .app_voice()
+                    .is_some_and(|voice| voice.engine.participant_volume(identity) == *percent),
                 W4::EngineShareVolume { identity, percent } => root
                     .app_voice()
                     .is_some_and(|voice| voice.engine.screen_share_volume(identity) == *percent),

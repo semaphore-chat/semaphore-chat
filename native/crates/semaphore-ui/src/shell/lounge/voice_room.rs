@@ -5,7 +5,8 @@
 //!
 //! A click on the row joins the room (when you aren't in it and may) and opens its route; in the
 //! room already, it only opens the route. The room you are in is the selected row. Leaving is the
-//! call bar's. The row keeps the old id, `channel-<id>`; a speaker's avatar keeps
+//! call bar's. A right-click on a person's row asks for their participant menu, as a tile's does.
+//! The row keeps the old id, `channel-<id>`; a speaker's avatar keeps
 //! `voice-user-speaking-<id>`, which the voice steps wait on.
 
 use super::{Act, RoomPerson, column, text_line};
@@ -22,6 +23,8 @@ use semaphore_design::{LoungeIcon, person_colour};
 use std::collections::HashSet;
 use std::rc::Rc;
 
+type MenuAct = Rc<dyn Fn(&str, Point<Pixels>, &mut Window, &mut App)>;
+
 #[derive(IntoElement)]
 pub struct VoiceRoomCard {
     id: String,
@@ -35,6 +38,7 @@ pub struct VoiceRoomCard {
     joining: bool,
     on_join: Option<Act>,
     on_open: Option<Act>,
+    on_menu: Option<MenuAct>,
 }
 
 impl VoiceRoomCard {
@@ -56,6 +60,7 @@ impl VoiceRoomCard {
             joining: false,
             on_join: None,
             on_open: None,
+            on_menu: None,
         }
     }
 
@@ -103,6 +108,15 @@ impl VoiceRoomCard {
     /// The row opens the room's route (after `on_join`, when it joins).
     pub fn on_open(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_open = Some(Rc::new(handler));
+        self
+    }
+
+    /// A right-click on a person's row, at a window position.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(&str, Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
         self
     }
 }
@@ -162,6 +176,7 @@ impl RenderOnce for VoiceRoomCard {
             }
         });
         let you = self.you.as_deref();
+        let on_menu = self.on_menu.clone();
         let people = self.people.iter().map(|person| {
             let speaking = here && self.speaking.contains(&person.id);
             let face = Avatar::new(person.name.clone())
@@ -214,12 +229,20 @@ impl RenderOnce for VoiceRoomCard {
                         .into_any_element(),
                 );
             }
+            let menu_id = person.id.clone();
             div()
                 .id(SharedString::from(format!(
                     "room-person-{}-{}",
                     self.id, person.id
                 )))
                 .test_support()
+                .when_some(on_menu.clone(), |wrapper, menu| {
+                    let id = menu_id.clone();
+                    wrapper.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        cx.stop_propagation();
+                        menu(&id, event.position, window, cx);
+                    })
+                })
                 .h(px(PERSON_ROW))
                 .pl(px(PERSON_INDENT))
                 .pr(px(SPACE_SM))

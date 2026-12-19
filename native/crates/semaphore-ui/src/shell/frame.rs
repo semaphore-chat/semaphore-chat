@@ -413,6 +413,8 @@ impl Shell {
                     },
                 );
                 let (join, open) = (view.clone(), view.clone());
+                let (menu, menu_community, menu_channel) =
+                    (view.clone(), community_id.to_owned(), row.id.clone());
                 VoiceRoomCard::new(row.id.clone(), row.name.clone(), people)
                     .you(me.clone())
                     .you_are_here(here)
@@ -444,6 +446,22 @@ impl Shell {
                     .on_open(move |_, cx| {
                         let route = open_route.clone();
                         open.update(cx, |shell, cx| shell.navigate(route, cx)).ok();
+                    })
+                    .on_menu(move |user_id, position, _, cx| {
+                        let (community_id, channel_id, user_id) = (
+                            menu_community.clone(),
+                            menu_channel.clone(),
+                            user_id.to_owned(),
+                        );
+                        menu.update(cx, |_, cx| {
+                            cx.emit(ShellEvent::VoicePersonMenu {
+                                community_id,
+                                channel_id,
+                                user_id,
+                                position,
+                            })
+                        })
+                        .ok();
                     })
             })
             .collect();
