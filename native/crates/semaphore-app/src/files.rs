@@ -515,6 +515,15 @@ impl MediaSource for AppMedia {
         }
     }
 
+    fn emoji_name(&self, emoji_id: &str) -> Option<String> {
+        let community = self.community.borrow().clone()?;
+        self.core
+            .custom_emojis(community)
+            .into_iter()
+            .find(|emoji| emoji.id == emoji_id)
+            .map(|emoji| emoji.name)
+    }
+
     fn avatar(&self, file_id: &str) -> MediaRef {
         self.fetch_file(file_path(file_id, false), file_id.to_owned(), false)
     }
