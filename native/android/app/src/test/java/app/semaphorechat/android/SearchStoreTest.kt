@@ -26,7 +26,10 @@ import uniffi.semaphore.MessageRow
 import uniffi.semaphore.SearchHit
 import uniffi.semaphore.SearchResultsView
 import uniffi.semaphore.SearchScope
+import uniffi.semaphore.SegKind
 import uniffi.semaphore.SendState
+import uniffi.semaphore.TextSeg
+import uniffi.semaphore.TextStyle
 import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
 
@@ -64,10 +67,10 @@ class SearchStoreTest {
     private val here = SearchScope.Channel("ch-1")
     private val all = SearchScope.Community("c1")
 
-    private fun row(id: String?, display: String = "about $id") = MessageRow(
+    private fun row(id: String?, display: String = "about $id", segs: List<TextSeg> = emptyList()) = MessageRow(
         seq = 1, id = id, clientNonce = null, author = UserView("u-$id", "user$id", null, null), sentAtMs = 1_000,
         edited = false, mine = false, editPending = false, removed = false, removedBy = null, removedReason = null,
-        display = display, segs = emptyList(), attachments = emptyList(), reactions = emptyList(), replyCount = 0u,
+        display = display, segs = segs, attachments = emptyList(), reactions = emptyList(), replyCount = 0u,
         lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = false,
         pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
         uploads = emptyList(), revision = 0u,
@@ -81,7 +84,7 @@ class SearchStoreTest {
 
     private fun items(store: SearchStore): List<SearchItem> = (store.model.value.face as SearchFace.Results).items
 
-    private fun TestScope.store(core: FakeBackend, route: Route.Search = channel) = SearchStore(route, core, this, debounceMs = 300)
+    private fun TestScope.store(core: FakeBackend, route: Route.Search = channel) = SearchStore(route, core, this, debounceMs = 300, plainText = fakePlainText)
 
     @Test
     fun typingWaitsForThePauseThenShowsCoresPage() = runTest {
@@ -246,5 +249,23 @@ class SearchStoreTest {
         }
         advanceUntilIdle()
         assertEquals(listOf("m1"), items(store).map { it.messageId })
+    }
+
+    @Test
+    fun aResultsPreviewNamesACustomEmojiNotItsBlankPlaceholder() = runTest {
+        val plain = TextStyle(bold = false, italic = false, strikethrough = false, code = false)
+        val display = "ship \u2003 in #dev"
+        val segs = listOf(
+            TextSeg(5u, SegKind.Text, plain),
+            TextSeg(6u, SegKind.Emoji("e1", "ship_it"), plain),
+            TextSeg(display.length.toUInt(), SegKind.Text, plain),
+        )
+        val core = FakeBackend().apply {
+            answers[here to "ship"] = ready(here, "ship", SearchHit(row("m1", display, segs), Conversation.Channel("ch-1"), null, "general"))
+        }
+        val store = store(core)
+        store.onQueryChange("ship")
+        advanceUntilIdle()
+        assertEquals(listOf("ship :ship_it: in #dev"), items(store).map { it.text })
     }
 }
