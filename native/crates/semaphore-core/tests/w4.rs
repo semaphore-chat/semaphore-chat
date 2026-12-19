@@ -2928,6 +2928,56 @@ async fn my_own_mic_toggles_have_their_cues() {
     assert_eq!(cues(&rig.settle().await), vec![SoundCue::MicUnmuted]);
 }
 
+/// What the engine says of a call whose room lets me speak, or doesn't.
+fn mic_report(status: VoiceStatus, may_speak: bool, muted: bool) -> VoiceView {
+    VoiceView {
+        status,
+        channel_id: Some(VOICE.into()),
+        muted,
+        local: LocalMediaView {
+            may_speak,
+            ..LocalMediaView::default()
+        },
+        ..VoiceView::default()
+    }
+}
+
+#[tokio::test]
+async fn an_unmute_is_refused_while_the_room_does_not_let_me_speak() {
+    let mut rig = in_channel_call(&[ME]).await;
+    // A timeout: no server mute, but the room took the right to speak and the engine muted.
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Connected, false, true));
+    rig.settle().await;
+    let asked = rig.media.calls.lock().unwrap().len();
+    assert!(rig.core.set_muted(false).await.is_err());
+    assert!(rig.core.voice().muted, "shown open while nobody hears me");
+    assert_eq!(cues(&rig.settle().await), vec![], "no unmute sound");
+    assert_eq!(rig.media.calls.lock().unwrap().len(), asked);
+    // Muting is always allowed.
+    rig.core.set_muted(true).await.unwrap();
+
+    // The timeout ends: the next unmute works.
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Connected, true, true));
+    rig.settle().await;
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().muted);
+}
+
+#[tokio::test]
+async fn an_unmute_during_a_rejoin_is_not_refused() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Connected, true, true));
+    // Between rooms the engine has no permission to report, which is no refusal.
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Reconnecting, false, true));
+    rig.settle().await;
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().muted);
+}
+
 #[tokio::test]
 async fn a_moderators_mute_is_not_my_toggle_so_it_has_no_cue() {
     let mut rig = in_channel_call(&[ME]).await;
