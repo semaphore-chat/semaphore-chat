@@ -7,6 +7,7 @@
 //! for a group it has moves that group to the top with the message as its preview. The commands
 //! here change the cached list from the server's answer.
 
+use super::mention_rank;
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
 use crate::model::{DmList, DmPreview, DmRow, MentionCandidate, MentionKind, UserView};
@@ -273,9 +274,10 @@ impl Core {
     }
 
     /// Completions for what's typed after `@` in a DM or group DM: its members whose display name
-    /// or username contains the query, as the web's `useDmMentionList` filters them. Each is
-    /// inserted as `@username`. Empty until the list has the group; `ViewKey::DirectMessages` says
-    /// when to read again.
+    /// or username contains the query, as the web's `useDmMentionList` filters them. A non-empty
+    /// query ranks best matches first (see [`mention_rank`]); an empty query keeps member order.
+    /// Each is inserted as `@username`. Empty until the list has the group;
+    /// `ViewKey::DirectMessages` says when to read again.
     pub fn dm_mention_candidates(&self, dm_id: String, query: String) -> Vec<MentionCandidate> {
         self.write(|state, _| {
             state.ensure_dms();
@@ -287,23 +289,37 @@ impl Core {
             else {
                 return Vec::new();
             };
-            group
+            let mut members: Vec<(u8, String, MentionCandidate)> = group
                 .members
                 .iter()
                 .filter_map(|member| {
                     let user = &member.user;
                     let display = user.display_name.as_deref().unwrap_or(&user.username);
-                    let matches = needle.is_empty()
-                        || user.username.to_lowercase().contains(&needle)
-                        || display.to_lowercase().contains(&needle);
-                    matches.then(|| MentionCandidate {
-                        kind: MentionKind::User,
-                        id: user.id.clone(),
-                        label: display.to_owned(),
-                        insert_text: format!("@{}", user.username),
-                        avatar_file_id: user.avatar_url.clone(),
+                    let handle = user.username.to_lowercase();
+                    let shown = display.to_lowercase();
+                    let matches =
+                        needle.is_empty() || handle.contains(&needle) || shown.contains(&needle);
+                    matches.then(|| {
+                        (
+                            mention_rank(&needle, &handle, &shown),
+                            handle,
+                            MentionCandidate {
+                                kind: MentionKind::User,
+                                id: user.id.clone(),
+                                label: display.to_owned(),
+                                insert_text: format!("@{}", user.username),
+                                avatar_file_id: user.avatar_url.clone(),
+                            },
+                        )
                     })
                 })
+                .collect();
+            if !needle.is_empty() {
+                members.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            }
+            members
+                .into_iter()
+                .map(|(_, _, candidate)| candidate)
                 .collect()
         })
     }

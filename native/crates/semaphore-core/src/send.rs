@@ -454,6 +454,7 @@ impl Core {
                     conversation.clone(),
                     client_id.clone(),
                     files,
+                    crate::uploads::has_text(&dto),
                     &mut state.next_upload_id,
                 );
                 state.uploads.insert(nonce.clone(), job);

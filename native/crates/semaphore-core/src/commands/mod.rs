@@ -54,6 +54,25 @@ const MEMBER_SEARCHES_KEPT: usize = 32;
 /// How many messages to ask for around an anchor: half on each side.
 const AROUND_LIMIT: i64 = 50;
 
+/// How closely a mention candidate matches the typed needle, as the web's
+/// `useMentionAutocomplete` ranks people: exact handle, handle prefix, display-name prefix, then
+/// any other substring match. Case-insensitive.
+pub(crate) fn mention_rank(needle: &str, handle: &str, display: &str) -> u8 {
+    let needle = needle.to_lowercase();
+    let handle = handle.to_lowercase();
+    let display = display.to_lowercase();
+    if handle == needle {
+        0
+    } else if handle.starts_with(&needle) {
+        1
+    } else if display.starts_with(&needle) {
+        2
+    } else {
+        // The callers only offer candidates that contain the needle.
+        3
+    }
+}
+
 /// The `exp` claim of a JWT, in Unix milliseconds. Core doesn't verify it, only schedules by it.
 fn jwt_expiry_ms(token: &str) -> Option<u64> {
     let payload = token.split('.').nth(1)?;
@@ -203,6 +222,8 @@ impl State {
         }
         self.typing.clear();
         self.mention_notifications.clear();
+        // Dropping each upload's cancel sender stops a running upload too.
+        self.uploads.clear();
         self.actions = Default::default();
         self.reading = Default::default();
         self.w2 = Default::default();
