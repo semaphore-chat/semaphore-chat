@@ -262,11 +262,15 @@ fn scaled_key(resource: &Resource, scale: f32) -> Resource {
 
 /// The biggest picture the composer decodes for a preview; a larger file keeps the paperclip.
 pub const PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
+/// The most pixels a preview may decode; beyond this the paperclip stays.
+const PREVIEW_MAX_PIXELS: u64 = 50_000_000;
+/// The decoder's allocation ceiling for one preview, with working-buffer headroom.
+const PREVIEW_MAX_ALLOC: u64 = PREVIEW_MAX_PIXELS * 8;
 
 /// A queued picture's preview: decoded once on the background executor and shrunk to cover a
 /// `side_px` square at `scale`, so only the small copy is kept (GPUI's global cache would keep the
 /// full-size decode of every photo). `None` when it can't be decoded or is over
-/// [`PREVIEW_MAX_BYTES`]. An animated picture gives its first frame.
+/// [`PREVIEW_MAX_BYTES`] or [`PREVIEW_MAX_PIXELS`]. An animated picture gives its first frame.
 pub fn thumbnail(
     source: &crate::composer::AttachmentSource,
     side_px: u32,
@@ -276,28 +280,108 @@ pub fn thumbnail(
     use crate::composer::AttachmentSource;
     let hint = SizeHint::cover(side_px, side_px, None);
     match source {
-        AttachmentSource::Path(path) => {
-            let small = std::fs::metadata(path).is_ok_and(|meta| meta.len() <= PREVIEW_MAX_BYTES);
-            if !small {
-                return Task::ready(None);
-            }
-            let load = ImageAssetLoader::load(Resource::Path(path.as_path().into()), cx);
+        AttachmentSource::Path(path) if !is_svg(path) => {
+            let path = path.clone();
             cx.background_spawn(async move {
+                let small =
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= PREVIEW_MAX_BYTES);
+                if !small {
+                    return None;
+                }
+                let file = std::fs::File::open(&path).ok()?;
+                let reader = image::ImageReader::new(std::io::BufReader::new(file))
+                    .with_guessed_format()
+                    .ok()?;
+                let image = decode_raster_reader(reader).ok().flatten()?;
+                Some(shrink(image, hint, scale))
+            })
+        }
+        AttachmentSource::Path(path) => {
+            let load = ImageAssetLoader::load(Resource::Path(path.as_path().into()), cx);
+            let path = path.clone();
+            cx.background_spawn(async move {
+                let small =
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= PREVIEW_MAX_BYTES);
+                if !small {
+                    return None;
+                }
                 let image = load.await.ok()?;
                 Some(shrink(first_frame(image)?, hint, scale))
             })
         }
-        AttachmentSource::Image(image) => {
-            if image.bytes.len() as u64 > PREVIEW_MAX_BYTES {
-                return Task::ready(None);
-            }
+        AttachmentSource::Image(image) if image.format == ImageFormat::Svg => {
             let (image, renderer) = (image.clone(), cx.svg_renderer());
             cx.background_spawn(async move {
+                if image.bytes.len() as u64 > PREVIEW_MAX_BYTES {
+                    return None;
+                }
                 let image = image.to_image_data(renderer).ok()?;
                 Some(shrink(first_frame(image)?, hint, scale))
             })
         }
+        AttachmentSource::Image(image) => {
+            let image = image.clone();
+            cx.background_spawn(async move {
+                if image.bytes.len() as u64 > PREVIEW_MAX_BYTES {
+                    return None;
+                }
+                let format = raster_format(image.format)?;
+                let reader = image::ImageReader::with_format(
+                    std::io::Cursor::new(image.bytes.as_slice()),
+                    format,
+                );
+                let image = decode_raster_reader(reader).ok().flatten()?;
+                Some(shrink(image, hint, scale))
+            })
+        }
     }
+}
+
+fn is_svg(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
+fn raster_format(format: ImageFormat) -> Option<image::ImageFormat> {
+    Some(match format {
+        ImageFormat::Png => image::ImageFormat::Png,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Webp => image::ImageFormat::WebP,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        ImageFormat::Bmp => image::ImageFormat::Bmp,
+        ImageFormat::Tiff => image::ImageFormat::Tiff,
+        ImageFormat::Ico => image::ImageFormat::Ico,
+        ImageFormat::Pnm => image::ImageFormat::Pnm,
+        ImageFormat::Svg => return None,
+    })
+}
+
+/// Decodes the first frame of a raster picture after checking its pixel count, in BGRA with
+/// straight alpha as `RenderImage` expects. `Ok(None)` means over [`PREVIEW_MAX_PIXELS`].
+fn decode_raster_reader<R: std::io::BufRead + std::io::Seek>(
+    mut reader: image::ImageReader<R>,
+) -> image::ImageResult<Option<Arc<RenderImage>>> {
+    use image::ImageDecoder as _;
+
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(PREVIEW_MAX_ALLOC);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width).saturating_mul(u64::from(height)) > PREVIEW_MAX_PIXELS {
+        return Ok(None);
+    }
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let mut rgba = image.into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Ok(Some(Arc::new(RenderImage::new(vec![image::Frame::new(
+        rgba,
+    )]))))
 }
 
 /// `image` itself when it is still, else a picture of only its first frame (the others dropped).
@@ -1103,5 +1187,89 @@ mod tests {
             size: (1, 1),
         };
         assert!(shrink_frame(Some(&[0; 16]), 2, 2, outside).is_none());
+    }
+
+    fn decode_bytes(bytes: &[u8], format: image::ImageFormat) -> Option<Arc<RenderImage>> {
+        decode_raster_reader(image::ImageReader::with_format(
+            std::io::Cursor::new(bytes),
+            format,
+        ))
+        .expect("decoder")
+    }
+
+    fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend((data.len() as u32).to_be_bytes());
+        out.extend(kind);
+        out.extend(data);
+        let mut crc = !0u32;
+        for byte in kind.iter().chain(data) {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+        out
+    }
+
+    fn huge_png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        let mut ihdr = Vec::new();
+        ihdr.extend(width.to_be_bytes());
+        ihdr.extend(height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        out.extend(png_chunk(b"IHDR", &ihdr));
+        out.extend(png_chunk(
+            b"IDAT",
+            &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x01],
+        ));
+        out.extend(png_chunk(b"IEND", &[]));
+        out
+    }
+
+    #[test]
+    fn a_picture_over_the_pixel_cap_is_rejected_before_decoding() {
+        // 20,000 x 3,000 is 60 million pixels: over PREVIEW_MAX_PIXELS, and a valid header only.
+        let bytes = huge_png_header(20_000, 3_000);
+        let reader =
+            image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+        assert!(
+            matches!(decode_raster_reader(reader), Ok(None)),
+            "rejected before decoding"
+        );
+    }
+
+    #[test]
+    fn a_rotated_exif_jpeg_comes_out_upright() {
+        let bytes = include_bytes!(
+            "../../../../third_party/vendor/gpui-pre/examples/image/exif-orientation-rotate-180.jpg"
+        );
+        let image = decode_bytes(bytes, image::ImageFormat::Jpeg).expect("decoded");
+        assert_eq!(image.size(0), size(DevicePixels(16), DevicePixels(32)));
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(&bytes[..4], &[255, 255, 255, 255]);
+        assert_eq!(&bytes[(16 * 32 - 1) * 4..], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn red_stays_red_and_blue_stays_blue() {
+        let png = |pixel: [u8; 4]| {
+            let mut bytes = Vec::new();
+            let mut cursor = std::io::Cursor::new(&mut bytes);
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba(pixel)))
+                .write_to(&mut cursor, image::ImageFormat::Png)
+                .unwrap();
+            bytes
+        };
+        // RenderImage is BGRA: red and blue keep their channels in the right order.
+        let red = decode_bytes(&png([255, 0, 0, 255]), image::ImageFormat::Png).unwrap();
+        assert_eq!(&red.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+        let blue = decode_bytes(&png([0, 0, 255, 255]), image::ImageFormat::Png).unwrap();
+        assert_eq!(&blue.as_bytes(0).unwrap()[..4], &[255, 0, 0, 255]);
     }
 }

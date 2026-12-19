@@ -36,7 +36,6 @@ use semaphore_core::model::{
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{AVATAR_MD, SPACE_MD, SPACE_SM, TEXT_SMALL};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -106,12 +105,9 @@ pub struct Composer {
     max_file_bytes: u64,
 
     attachments: Vec<PendingAttachment>,
-    /// Decodes under way, by `PendingAttachment::key`. Dropping one cancels it.
-    previews: HashMap<u64, Task<()>>,
+    /// The one decode under way, by `PendingAttachment::key`. Dropping it cancels it.
+    preview: Option<(u64, Task<()>)>,
     load_preview: PreviewLoader,
-    /// Previews given back to GPUI, for the tests.
-    #[cfg(test)]
-    pub(super) released: usize,
     reply: Option<ReplyTarget>,
     picked: Vec<MentionCandidate>,
 
@@ -127,6 +123,8 @@ pub struct Composer {
     error: Option<SharedString>,
     slowmode: Option<Duration>,
     slowmode_until: Option<Instant>,
+    /// The main/thread box sharing the server's slow mode; weak so closing it drops no owner.
+    sibling: Option<WeakEntity<Composer>>,
     emoji_open: bool,
     /// The server offers GIF search (`ServerInfo::gif_search`): the GIF button shows.
     gifs_enabled: bool,
@@ -140,8 +138,8 @@ pub struct Composer {
     edit_removed_attachment: bool,
     edit_emoji: Vec<KeptEmoji>,
     edit_reply_to: Option<String>,
-    /// An edit's text as sent, until the server answers (the editor stays open and busy).
-    edit_saving: Option<String>,
+    /// An edit's text and kept attachment ids as sent, until the server answers.
+    edit_saving: Option<(String, Vec<String>)>,
     /// The spellcheck's pending check, ignored words and suggestions (`spell.rs`).
     pub(super) spell: super::spell::SpellState,
     _subscriptions: Vec<Subscription>,
@@ -183,12 +181,10 @@ impl Composer {
             unblocking: None,
             max_file_bytes: config.max_file_bytes.unwrap_or(MAX_FILE_BYTES),
             attachments: Vec::new(),
-            previews: HashMap::new(),
+            preview: None,
             load_preview: Rc::new(|source, side, scale, cx| {
                 crate::messages::thumbnail(source, side, scale, cx)
             }),
-            #[cfg(test)]
-            released: 0,
             reply: None,
             picked: Vec::new(),
             menu: None,
@@ -199,6 +195,7 @@ impl Composer {
             error: None,
             slowmode: None,
             slowmode_until: None,
+            sibling: None,
             emoji_open: false,
             gifs_enabled: false,
             dropping: false,
@@ -315,7 +312,12 @@ impl Composer {
             return;
         }
         let text = self.value(cx).trim().to_owned();
-        self.edit_saving = Some(text.clone());
+        let kept: Vec<String> = self
+            .edit_attachments
+            .iter()
+            .map(|attachment| attachment.file_id.clone())
+            .collect();
+        self.edit_saving = Some((text.clone(), kept));
         self.error = None;
         cx.notify();
         let source = self.source.clone();
@@ -344,19 +346,26 @@ impl Composer {
     }
 
     /// Answers a `SaveEdit`. Returns whether the editor should close: on success unless the text
-    /// changed after Save; on failure never, so the text, mentions and removed files stay and the
-    /// reason shows above the field (Save again retries).
+    /// or kept files changed after Save; on failure never, so the text, mentions and removed files
+    /// stay and the reason shows above the field (Save again retries).
     pub fn edit_settled(
         &mut self,
         result: Result<(), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(sent) = self.edit_saving.take() else {
+        let Some((sent, sent_attachments)) = self.edit_saving.take() else {
             return false;
         };
         let close = match result {
-            Ok(()) => self.value(cx).trim() == sent,
+            Ok(()) => {
+                self.value(cx).trim() == sent
+                    && self
+                        .edit_attachments
+                        .iter()
+                        .map(|attachment| attachment.file_id.as_str())
+                        .eq(sent_attachments.iter().map(String::as_str))
+            }
             Err(message) => {
                 let error = if message.is_empty() {
                     EDIT_FAILED.to_owned()
@@ -395,6 +404,11 @@ impl Composer {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
+    /// Whether this composer's field holds the caret in `window`.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.text.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     /// Moves to another conversation, keeping this one's draft.
     pub fn set_conversation(
         &mut self,
@@ -407,6 +421,7 @@ impl Composer {
         }
         self.save_draft(cx);
         self.conversation = conversation;
+        self.sibling = None;
         self.error = None;
         self.unblocking = None;
         self.load_draft(window, cx);
@@ -457,7 +472,7 @@ impl Composer {
             self.save_draft(cx);
         }
         self.availability = availability;
-        if self.can_compose() && !was_open {
+        if self.can_compose() && !was_open && !self.sibling_has_focus(window, cx) {
             self.focus(window, cx);
         }
         self.refresh_menu(window, cx);
@@ -513,8 +528,23 @@ impl Composer {
         cx.notify();
     }
 
-    /// Starts the wait now, for when the server says more time is left than this client knows.
+    /// Starts the wait now, for when the server says more time is left than this client knows,
+    /// and in the sibling when a thread is open.
     pub fn start_slowmode_wait(
+        &mut self,
+        left: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_slowmode_wait_here(left, window, cx);
+        if let Some(sibling) = self.sibling.as_ref().and_then(WeakEntity::upgrade) {
+            sibling.update(cx, |sibling, cx| {
+                sibling.start_slowmode_wait_here(left, window, cx)
+            });
+        }
+    }
+
+    fn start_slowmode_wait_here(
         &mut self,
         left: Duration,
         window: &mut Window,
@@ -523,6 +553,42 @@ impl Composer {
         self.slowmode_until = Some(cx.background_executor().now() + left);
         self.start_ticker(window, cx);
         cx.notify();
+    }
+
+    /// How long the slow-mode wait has left, if it is running.
+    pub fn slowmode_left(&self, cx: &App) -> Option<Duration> {
+        let until = self.slowmode_until?;
+        let now = cx.background_executor().now();
+        (until > now).then(|| until - now)
+    }
+
+    /// Links the main and thread boxes, carrying a running wait across to the other.
+    pub fn set_sibling(
+        &mut self,
+        sibling: Option<WeakEntity<Composer>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sibling = sibling;
+        let Some(other) = self.sibling.as_ref().and_then(WeakEntity::upgrade) else {
+            return;
+        };
+        if let Some(left) = self.slowmode_left(cx) {
+            if other.read(cx).slowmode_left(cx).is_none() {
+                other.update(cx, |other, cx| {
+                    other.start_slowmode_wait_here(left, window, cx)
+                });
+            }
+        } else if let Some(left) = other.read(cx).slowmode_left(cx) {
+            self.start_slowmode_wait_here(left, window, cx);
+        }
+    }
+
+    fn sibling_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.sibling
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some_and(|sibling| sibling.read(cx).has_focus(window, cx))
     }
 
     /// The message being replied to, if any.
@@ -700,8 +766,13 @@ impl Composer {
         // A decode for a file that left (another conversation, or sent) is cancelled; a draft
         // coming back decodes again what has no preview.
         let attachments = &self.attachments;
-        self.previews
-            .retain(|key, _| attachments.iter().any(|file| file.key == *key));
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(key, _)| !attachments.iter().any(|file| file.key == *key))
+        {
+            self.preview = None;
+        }
         self.start_previews(window, cx);
         self.reply = draft.reply;
         self.picked = draft.picked;
@@ -947,12 +1018,6 @@ impl Composer {
             )
     }
 
-    fn slowmode_left(&self, cx: &App) -> Option<Duration> {
-        let until = self.slowmode_until?;
-        let now = cx.background_executor().now();
-        (until > now).then(|| until - now)
-    }
-
     fn has_content(&self, cx: &App) -> bool {
         !self.value(cx).trim().is_empty() || !self.attachments.is_empty()
     }
@@ -1196,30 +1261,40 @@ impl Composer {
 
     #[cfg(test)]
     pub(super) fn decodes_pending(&self) -> usize {
-        self.previews.len()
+        usize::from(self.preview.is_some())
     }
 
-    /// Starts a decode for every picture with no preview and none under way.
+    #[cfg(test)]
+    pub(super) fn preview_image(&self, index: usize) -> Option<Arc<RenderImage>> {
+        match self.attachments.get(index)?.preview.as_ref()? {
+            ImageSource::Render(image) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
+    /// Starts the next picture's decode if none is running: one at a time per composer.
     fn start_previews(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview.is_some() {
+            return;
+        }
         let scale = window.scale_factor();
-        let wanted: Vec<(u64, AttachmentSource)> = self
+        let next = self
             .attachments
             .iter()
-            .filter(|file| file.is_picture && file.preview.is_none())
-            .filter(|file| !self.previews.contains_key(&file.key))
-            .map(|file| (file.key, file.source.clone()))
-            .collect();
-        for (key, source) in wanted {
-            let decode = (self.load_preview)(&source, AVATAR_MD as u32, scale, cx);
-            let job = cx.spawn_in(window, async move |this, cx| {
-                let image = decode.await;
-                this.update_in(cx, |this, window, cx| {
-                    this.preview_ready(key, image, window, cx)
-                })
-                .ok();
-            });
-            self.previews.insert(key, job);
-        }
+            .find(|file| file.is_picture && file.preview.is_none())
+            .map(|file| (file.key, file.source.clone()));
+        let Some((key, source)) = next else {
+            return;
+        };
+        let decode = (self.load_preview)(&source, AVATAR_MD as u32, scale, cx);
+        let job = cx.spawn_in(window, async move |this, cx| {
+            let image = decode.await;
+            this.update_in(cx, |this, window, cx| {
+                this.preview_ready(key, image, window, cx)
+            })
+            .ok();
+        });
+        self.preview = Some((key, job));
     }
 
     /// A decode finished. It goes to the file it was started for, found by key: earlier files may
@@ -1231,11 +1306,18 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.previews.remove(&key);
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(running, _)| *running == key)
+        {
+            self.preview = None;
+        }
         let Some(file) = self.attachments.iter_mut().find(|file| file.key == key) else {
             if let Some(image) = image {
                 self.release_preview(Some(&ImageSource::Render(image)), window, cx);
             }
+            self.start_previews(window, cx);
             return;
         };
         match image {
@@ -1243,6 +1325,7 @@ impl Composer {
             None => file.is_picture = false,
         }
         self.save_draft(cx);
+        self.start_previews(window, cx);
         cx.notify();
     }
 
@@ -1255,10 +1338,6 @@ impl Composer {
     ) {
         if let Some(ImageSource::Render(image)) = preview {
             cx.drop_image(image.clone(), Some(window));
-            #[cfg(test)]
-            {
-                self.released += 1;
-            }
         }
     }
 
@@ -1270,9 +1349,16 @@ impl Composer {
     fn remove_attachment(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index < self.attachments.len() {
             let file = self.attachments.remove(index);
-            self.previews.remove(&file.key);
+            if self
+                .preview
+                .as_ref()
+                .is_some_and(|(key, _)| *key == file.key)
+            {
+                self.preview = None;
+            }
             self.release_preview(file.preview.as_ref(), window, cx);
             self.save_draft(cx);
+            self.start_previews(window, cx);
             // The button that had focus is gone.
             self.focus(window, cx);
             cx.notify();

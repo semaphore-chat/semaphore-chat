@@ -2079,6 +2079,40 @@ fn text_typed_after_save_keeps_the_editor_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn removing_a_kept_file_after_save_keeps_the_editor_open(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_edit(
+        &rig,
+        cx,
+        MessageDraft {
+            text: "files".into(),
+            ..MessageDraft::default()
+        },
+        vec![attachment("f1", "a.png"), attachment("f2", "b.pdf")],
+    );
+    rig.press(cx, "enter");
+    assert_eq!(rig.log.borrow().edits.len(), 1);
+    rig.click(
+        cx,
+        ElementId::NamedChild(
+            std::sync::Arc::new(ElementId::NamedInteger("composer-kept".into(), 0)),
+            "remove".into(),
+        ),
+    );
+    assert!(
+        !rig.edit_settled(cx, Ok(())),
+        "the removed file wasn't saved"
+    );
+    assert_eq!(rig.value(cx), "files");
+    // The file stays removed, and Save sends the edit again with the remaining file.
+    rig.click(cx, part("hint-save"));
+    let log = rig.log.borrow();
+    assert_eq!(log.edits.len(), 2);
+    assert_eq!(log.edits[0].2, None);
+    assert_eq!(log.edits[1].2, Some(vec!["f2".to_owned()]));
+}
+
+#[gpui_kit::test]
 fn escape_while_saving_still_cancels(cx: &mut TestAppContext) {
     let rig = rig_mode(cx, edit_mode());
     start_text_edit(&rig, cx, "old");
@@ -2523,8 +2557,13 @@ mod previews {
         rig.with(cx, |composer, _, cx| composer.read(cx).decodes_pending())
     }
 
-    fn released(rig: &Rig, cx: &mut TestAppContext) -> usize {
-        rig.with(cx, |composer, _, cx| composer.read(cx).released)
+    fn preview_image(rig: &Rig, cx: &mut TestAppContext, index: usize) -> Arc<RenderImage> {
+        rig.with(cx, |composer, _, cx| composer.read(cx).preview_image(index))
+            .expect("a preview image")
+    }
+
+    fn in_atlas(rig: &Rig, cx: &mut TestAppContext, image: &Arc<RenderImage>) -> bool {
+        rig.with(cx, |_, window, _| window.has_image_atlas_entry(image))
     }
 
     fn remove(rig: &Rig, cx: &mut TestAppContext, index: u64) {
@@ -2549,17 +2588,27 @@ mod previews {
     }
 
     #[gpui_kit::test]
-    fn a_preview_lands_on_its_own_file_after_an_earlier_one_is_removed(cx: &mut TestAppContext) {
+    fn three_queued_pictures_decode_one_at_a_time_and_cancelling_starts_the_next(
+        cx: &mut TestAppContext,
+    ) {
         let (rig, gate) = gated(cx);
         add_files(&rig, cx, vec![file("a.png"), file("b.png"), file("c.png")]);
-        assert_eq!(gate.started(), 3);
+        assert_eq!(gate.started(), 1, "only one decode runs at once");
+        assert_eq!(pending(&rig, cx), 1);
         remove(&rig, cx, 0);
         assert!(
             !gate.waiting("a.png"),
             "the removed file's decode is cancelled"
         );
-        gate.finish("c.png", Some(30));
+        assert_eq!(
+            gate.started(),
+            2,
+            "the next starts when the running one is cancelled"
+        );
         gate.finish("b.png", Some(20));
+        cx.run_until_parked();
+        assert_eq!(gate.started(), 3, "and when one lands");
+        gate.finish("c.png", Some(30));
         cx.run_until_parked();
         assert_eq!(
             widths(&rig, cx),
@@ -2568,20 +2617,21 @@ mod previews {
     }
 
     #[gpui_kit::test]
-    fn pictures_finishing_out_of_order_land_on_their_own_files(cx: &mut TestAppContext) {
+    fn a_failed_decode_lets_the_next_queued_picture_start(cx: &mut TestAppContext) {
         let (rig, gate) = gated(cx);
         add_files(&rig, cx, vec![file("x.png"), file("y.png")]);
+        assert_eq!(gate.started(), 1);
+        gate.finish("x.png", None);
+        cx.run_until_parked();
+        assert_eq!(gate.started(), 2, "y starts when x fails");
         gate.finish("y.png", Some(7));
         cx.run_until_parked();
         assert_eq!(
-            widths(&rig, cx),
-            [("x.png".into(), None), ("y.png".into(), Some(7))]
-        );
-        gate.finish("x.png", Some(5));
-        cx.run_until_parked();
-        assert_eq!(
-            widths(&rig, cx),
-            [("x.png".into(), Some(5)), ("y.png".into(), Some(7))]
+            state(&rig, cx),
+            [
+                ("x.png".into(), None, false),
+                ("y.png".into(), Some((7, 1, [0, 0, 0, 0])), true),
+            ]
         );
     }
 
@@ -2597,7 +2647,6 @@ mod previews {
         gate.finish("a.png", Some(9));
         cx.run_until_parked();
         assert!(state(&rig, cx).is_empty());
-        assert_eq!(released(&rig, cx), 0, "nothing was ever drawn");
     }
 
     #[gpui_kit::test]
@@ -2606,15 +2655,18 @@ mod previews {
         add_files(&rig, cx, vec![file("a.png"), file("b.txt")]);
         gate.finish("a.png", Some(9));
         cx.run_until_parked();
-        assert_eq!(released(&rig, cx), 0);
+        let image = preview_image(&rig, cx, 0);
+        assert!(in_atlas(&rig, cx, &image), "the drawn tile is in the atlas");
         remove(&rig, cx, 1);
-        assert_eq!(
-            released(&rig, cx),
-            0,
-            "a file with no picture gives back none"
+        assert!(
+            in_atlas(&rig, cx, &image),
+            "a file with no picture leaves it"
         );
         remove(&rig, cx, 0);
-        assert_eq!(released(&rig, cx), 1);
+        assert!(
+            !in_atlas(&rig, cx, &image),
+            "removing the file drops its tile"
+        );
     }
 
     #[gpui_kit::test]
@@ -2623,10 +2675,12 @@ mod previews {
         add_files(&rig, cx, vec![file("a.png"), file("b.png")]);
         gate.finish("a.png", Some(9));
         cx.run_until_parked();
+        let image = preview_image(&rig, cx, 0);
+        assert!(in_atlas(&rig, cx, &image), "the drawn tile is in the atlas");
         // b is still decoding when the message goes.
         rig.press(cx, "enter");
         assert_eq!(rig.log.borrow().sends[0].2, 2);
-        assert_eq!(released(&rig, cx), 1);
+        assert!(!in_atlas(&rig, cx, &image), "the sent file's tile is gone");
         assert_eq!(pending(&rig, cx), 0);
         assert!(!gate.waiting("b.png"));
     }
@@ -2637,6 +2691,7 @@ mod previews {
         add_files(&rig, cx, vec![file("a.png"), file("b.png")]);
         gate.finish("a.png", Some(11));
         cx.run_until_parked();
+        assert_eq!(gate.started(), 2, "b starts when a lands");
         // b is unfinished when the user leaves: its decode stops, a's picture is kept.
         switch(&rig, cx, "b");
         assert_eq!(pending(&rig, cx), 0);
@@ -2690,6 +2745,36 @@ mod previews {
         cx.run_until_parked();
         assert_eq!(state(&rig, cx), [("huge.png".into(), None, false)]);
         std::fs::remove_file(&path).ok();
+    }
+
+    #[gpui_kit::test]
+    fn a_red_picture_stays_red_and_a_blue_one_stays_blue(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let red = scratch("red.png");
+        let blue = scratch("blue.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+            .save(&red)
+            .unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 255, 255]))
+            .save(&blue)
+            .unwrap();
+        add_files(
+            &rig,
+            cx,
+            vec![
+                PendingAttachment::from_path(&red),
+                PendingAttachment::from_path(&blue),
+            ],
+        );
+        cx.run_until_parked();
+        let state = state(&rig, cx);
+        let (_, red_info, _) = &state[0];
+        let (_, blue_info, _) = &state[1];
+        // BGRA: red is [0, 0, 255] and blue [255, 0, 0].
+        assert_eq!(red_info.expect("red preview").2, [0, 0, 255, 255]);
+        assert_eq!(blue_info.expect("blue preview").2, [255, 0, 0, 255]);
+        std::fs::remove_file(&red).ok();
+        std::fs::remove_file(&blue).ok();
     }
 
     #[gpui_kit::test]

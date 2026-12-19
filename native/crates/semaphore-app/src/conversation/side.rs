@@ -623,6 +623,15 @@ impl ConversationPane {
         });
         self.apply_permissions(cx);
         self.apply_thread_availability(window, cx);
+        if let (Some(main), Some(thread)) = (&self.composer, &self.thread) {
+            let (main, thread_composer) = (main.clone(), thread.composer.clone());
+            main.update(cx, |main, cx| {
+                main.set_sibling(Some(thread_composer.downgrade()), window, cx)
+            });
+            thread_composer.update(cx, |thread, cx| {
+                thread.set_sibling(Some(main.downgrade()), window, cx)
+            });
+        }
         self.sync_side(cx);
         // A phone shows the thread as a cover: the caret goes into it, as into a screen.
         if WidthRange::current(window).is_phone()
@@ -661,6 +670,12 @@ impl ConversationPane {
             self.finish_edit(window, cx);
         }
         if let Some(thread) = self.thread.take() {
+            if let Some(main) = &self.composer {
+                main.update(cx, |main, cx| main.set_sibling(None, window, cx));
+            }
+            thread
+                .composer
+                .update(cx, |thread, cx| thread.set_sibling(None, window, cx));
             self.sync_side(cx);
             // Opened from a search result, the search comes back with focus on that result (B9).
             let mut moved = false;
@@ -1151,7 +1166,12 @@ pub(crate) mod tests {
             });
         }
 
-        fn open_thread(&self, cx: &mut TestAppContext, parent_id: &str, channel: Conversation) {
+        pub(crate) fn open_thread(
+            &self,
+            cx: &mut TestAppContext,
+            parent_id: &str,
+            channel: Conversation,
+        ) {
             cx.update_window(self.window, |_, window, cx| {
                 self.pane.update(cx, |pane, cx| {
                     pane.open_thread_in(parent_id.to_owned(), channel, window, cx)
@@ -1160,13 +1180,13 @@ pub(crate) mod tests {
             .expect("window");
         }
 
-        fn send_core(&self, cx: &mut TestAppContext, event: CoreEvent) {
+        pub(crate) fn send_core(&self, cx: &mut TestAppContext, event: CoreEvent) {
             self.pane.update(cx, |pane, cx| pane.on_core(&event, cx));
         }
 
         /// The thread's info is core's (Loading without a server): make it ready so the list and
         /// the composer are the ones a loaded thread draws.
-        fn thread_ready(&self, cx: &mut TestAppContext) {
+        pub(crate) fn thread_ready(&self, cx: &mut TestAppContext) {
             let pane = self
                 .pane
                 .read_with(cx, |pane, _| {

@@ -1291,8 +1291,85 @@ mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
+    use semaphore_core::model::MessageDraft;
     use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
+
+    fn message_row(seq: i64, id: &str) -> MessageRow {
+        MessageRow {
+            seq,
+            id: Some(id.into()),
+            ..MessageRow::default()
+        }
+    }
+
+    fn open_with_rows(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        conversation: Conversation,
+        rows: Vec<MessageRow>,
+    ) {
+        open(rig, cx, conversation.clone());
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation,
+                ops: vec![ListOp::Reset { rows }],
+            },
+        );
+        rig.draw(cx);
+    }
+
+    fn open_pane_thread(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        parent_id: &str,
+        channel: Conversation,
+    ) {
+        rig.open_thread(cx, parent_id, channel);
+        rig.thread_ready(cx);
+        rig.draw(cx);
+    }
+
+    fn start_pane_edit(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        which: Which,
+        message_id: &str,
+        text: &str,
+        attachments: Vec<AttachmentView>,
+    ) -> Entity<Composer> {
+        let draft = MessageDraft {
+            text: text.to_owned(),
+            ..MessageDraft::default()
+        };
+        let composer = cx
+            .update_window(rig.window, |_, window, cx| {
+                rig.pane.update(cx, |pane, cx| {
+                    pane.begin_edit_for_test(which, message_id, draft, attachments, window, cx)
+                })
+            })
+            .expect("window");
+        cx.run_until_parked();
+        rig.draw(cx);
+        composer
+    }
+
+    fn composer_focus(rig: &PaneRig, cx: &mut TestAppContext, composer: &Entity<Composer>) -> bool {
+        with(rig, cx, |window, cx| {
+            composer.read(cx).has_focus(window, cx)
+        })
+    }
+
+    fn focus_composer(rig: &PaneRig, cx: &mut TestAppContext, composer: &Entity<Composer>) {
+        with(rig, cx, |window, cx| {
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+    }
+
+    fn slowmode_left(cx: &mut TestAppContext, composer: &Entity<Composer>) -> Option<Duration> {
+        cx.update(|cx| composer.read(cx).slowmode_left(cx))
+    }
 
     // ---- Typing signals: a start at most every 3 s, a stop after 5 s idle or at once on
     // sending, clearing, leaving and the window going to the background. ----
@@ -1687,6 +1764,354 @@ mod tests {
             post: true,
             ..ChannelPermissions::default()
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_edit_save_keeps_the_editor_text_and_reason(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here, vec![message_row(1, "m1")]);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "old", Vec::new());
+        type_text(&rig, cx, " new");
+        press(&rig, cx, "enter");
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "You can't edit that.".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            Some("m1".into()),
+            "the refused editor stays open"
+        );
+        assert_eq!(
+            cx.update(|cx| editor.read(cx).value(cx).to_string()),
+            "old new"
+        );
+        assert_eq!(
+            cx.update(|cx| editor.read(cx).error().map(|error| error.to_string())),
+            Some("You can't edit that.".into())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn escape_then_a_late_refusal_shows_the_pane_notice(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here, vec![message_row(1, "m1")]);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "old", Vec::new());
+        press(&rig, cx, "enter");
+        press(&rig, cx, "escape");
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None
+        );
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "late refusal".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.notice().map(str::to_owned)),
+            Some("late refusal".into())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn switching_conversation_then_a_late_refusal_shows_the_notice(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let first = channel("a");
+        open_with_rows(&rig, cx, first, vec![message_row(1, "m1")]);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "old", Vec::new());
+        press(&rig, cx, "enter");
+        open(&rig, cx, channel("b"));
+        let main = rig
+            .pane
+            .read_with(cx, |pane, _| pane.composer().cloned())
+            .expect("the main composer");
+        let text = cx.update(|cx| main.read(cx).value(cx).to_string());
+        let focused = composer_focus(&rig, cx, &main);
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "late refusal".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.notice().map(str::to_owned)),
+            Some("late refusal".into())
+        );
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None
+        );
+        assert_eq!(cx.update(|cx| main.read(cx).value(cx).to_string()), text);
+        assert_eq!(
+            composer_focus(&rig, cx, &main),
+            focused,
+            "the new conversation's composer is left alone"
+        );
+    }
+
+    /// The edited row leaves the list while its save is out, then the server refuses.
+    fn refuse_with_the_row_gone(cx: &mut TestAppContext, ops: Vec<ListOp>) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(
+            &rig,
+            cx,
+            here.clone(),
+            vec![message_row(1, "m1"), message_row(2, "m2")],
+        );
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "typed", Vec::new());
+        press(&rig, cx, "enter");
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: here,
+                ops,
+            },
+        );
+        rig.draw(cx);
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            Some("m1".into()),
+            "it may only have left the window: the edit stays"
+        );
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "late refusal".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.notice().map(str::to_owned)),
+            Some("late refusal".into()),
+            "the editor is not on screen to show it"
+        );
+        assert_eq!(
+            cx.update(|cx| editor.read(cx).value(cx).to_string()),
+            "typed",
+            "nothing typed is lost"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_refusal_after_the_edited_row_is_removed_shows_the_notice(cx: &mut TestAppContext) {
+        refuse_with_the_row_gone(cx, vec![ListOp::Remove { index: 0, count: 1 }]);
+    }
+
+    #[gpui_kit::test]
+    fn a_refusal_after_a_reload_without_the_edited_row_shows_the_notice(cx: &mut TestAppContext) {
+        refuse_with_the_row_gone(
+            cx,
+            vec![ListOp::Reset {
+                rows: vec![message_row(2, "m2")],
+            }],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_successful_save_while_the_thread_box_has_focus_leaves_focus_there(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "p", "old", Vec::new());
+        press(&rig, cx, "enter");
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        with(&rig, cx, |window, cx| {
+            thread.update(cx, |thread, cx| thread.focus(window, cx));
+        });
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(&editor, Ok(()), window, cx)
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None,
+            "the accepted edit closes"
+        );
+        assert!(
+            composer_focus(&rig, cx, &thread),
+            "the thread box keeps the caret"
+        );
+        assert!(!composer_focus(&rig, cx, &main));
+    }
+
+    #[gpui_kit::test]
+    fn slow_mode_wait_from_the_main_box_reaches_the_thread_box(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        with(&rig, cx, |_, cx| {
+            main.update(cx, |main, cx| main.set_slowmode(Some(30), cx));
+            thread.update(cx, |thread, cx| thread.set_slowmode(Some(30), cx));
+        });
+        focus_composer(&rig, cx, &main);
+        type_text(&rig, cx, "hello");
+        press(&rig, cx, "enter");
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| main.send_settled(Ok(()), window, cx));
+        });
+        let left = slowmode_left(cx, &main).expect("main waits");
+        assert!(left <= Duration::from_secs(30) && left > Duration::from_secs(29));
+        let sibling = slowmode_left(cx, &thread).expect("thread waits too");
+        assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
+    }
+
+    #[gpui_kit::test]
+    fn slow_mode_wait_from_the_thread_box_reaches_the_main_box(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 390.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        with(&rig, cx, |_, cx| {
+            main.update(cx, |main, cx| main.set_slowmode(Some(30), cx));
+            thread.update(cx, |thread, cx| thread.set_slowmode(Some(30), cx));
+        });
+        focus_composer(&rig, cx, &thread);
+        type_text(&rig, cx, "reply");
+        press(&rig, cx, "enter");
+        with(&rig, cx, |window, cx| {
+            thread.update(cx, |thread, cx| thread.send_settled(Ok(()), window, cx));
+        });
+        let left = slowmode_left(cx, &thread).expect("thread waits");
+        assert!(left <= Duration::from_secs(30) && left > Duration::from_secs(29));
+        let sibling = slowmode_left(cx, &main).expect("main waits too");
+        assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_thread_mid_wait_gives_it_the_remaining_time(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        let main = rig
+            .pane
+            .read_with(cx, |pane, _| pane.composer().cloned())
+            .expect("main");
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| {
+                main.start_slowmode_wait(Duration::from_secs(30), window, cx)
+            });
+        });
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        open_pane_thread(&rig, cx, "p", here);
+        let thread = rig
+            .pane
+            .read_with(cx, |pane, _| {
+                pane.thread.as_ref().map(|thread| thread.composer.clone())
+            })
+            .expect("thread");
+        let left = slowmode_left(cx, &thread).expect("the thread box has the remaining wait");
+        assert!(
+            left <= Duration::from_secs(20) && left > Duration::from_secs(19),
+            "remaining wait was {left:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reopening_after_a_timeout_does_not_steal_focus_from_the_sibling(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        let timed_out = Availability::TimedOut {
+            until: Some(Instant::now() + Duration::from_secs(60)),
+            reason: None,
+        };
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| {
+                main.set_availability(timed_out.clone(), window, cx)
+            });
+            thread.update(cx, |thread, cx| {
+                thread.set_availability(timed_out, window, cx)
+            });
+        });
+        let outsider = cx.update(|cx| cx.focus_handle());
+        with(&rig, cx, |window, cx| window.focus(&outsider, cx));
+        with(&rig, cx, |window, cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_availability(Availability::default(), window, cx)
+            });
+        });
+        assert!(
+            composer_focus(&rig, cx, &thread),
+            "the thread box reopens and takes focus"
+        );
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| {
+                main.set_availability(Availability::default(), window, cx)
+            });
+        });
+        assert!(
+            composer_focus(&rig, cx, &thread),
+            "the main box reopens without stealing focus"
+        );
+        assert!(!composer_focus(&rig, cx, &main));
     }
 
     #[test]

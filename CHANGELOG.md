@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **A picture waiting to be sent shows its thumbnail in the native desktop app.** The composer's file tray showed a paperclip for every file; a picture now shows a small preview next to its name and size (a picture that can't be read, or is over 25 MB, keeps the paperclip).
+- **A picture waiting to be sent shows its thumbnail in the native desktop app.** The composer's file tray showed a paperclip for every file; a picture now shows a small preview next to its name and size (a picture that can't be read, or is over 25 MB or 50 megapixels, keeps the paperclip).
 
 ### Fixed
 
