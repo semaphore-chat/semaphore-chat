@@ -20,6 +20,24 @@ wait idle
 # The app holds no sleep inhibitor outside a call.
 expect core keep-awake off
 
+# 0. A voice room's person row in the channel list: Priya is listed in Squad Up, not in that room.
+# The participant menu opens as from a tile, without Server Mute (even as the owner: it acts only
+# on your call) and with Mute for Me saved for the next join, then restored.
+wait core element room-person-$ID(vc-squad)-$ID(u-priya)
+right-click room-person-$ID(vc-squad)-$ID(u-priya)
+wait core dialog participant-menu open
+wait core element participant-local-mute
+expect core no-element participant-server-mute
+shot 00-room-person-menu
+click participant-local-mute
+wait core dialog participant-menu closed
+expect settings /user_volumes/$ID(u-priya) 0
+right-click room-person-$ID(vc-squad)-$ID(u-priya)
+wait core dialog participant-menu open
+click participant-local-mute
+wait core dialog participant-menu closed
+expect settings /user_volumes {}
+
 # 1. Priya calls: the banner, and the ring until it's declined. Declining tells nobody.
 server dm_call_join "{\"dmGroupId\": \"$ID(dm-priya)\", \"userId\": \"$ID(u-priya)\"}"
 wait core ringing yes
