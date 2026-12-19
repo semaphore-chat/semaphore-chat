@@ -648,7 +648,9 @@ class LiveKitMediaEngine(
     private suspend fun syncMic() {
         if (call == null) return
         val maySpeak = gateway.snapshot().permissions.canPublishMicrophone
-        if (!maySpeak && !muted) {
+        // Only while connected: the gateway answers "no permission" until a room is joined again
+        // (every rejoin), and that is not a loss.
+        if (!maySpeak && !muted && link is Link.Connected) {
             // Without the right to speak the mic shows muted, so that lifting the mute (or a
             // timeout) doesn't open it by itself: the user unmutes.
             muted = true
