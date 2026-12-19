@@ -497,9 +497,10 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
             } => self.refresh_participant_menu(cx),
-            // The open menu's Timeout and Ban follow the member's standing.
+            // The open menu's Timeout and Ban follow the member's standing, its Kick and Server
+            // Mute the channel's roles, which load with the first menu for a room.
             CoreEvent::ViewChanged {
-                view: ViewKey::ModerationTarget { .. },
+                view: ViewKey::ModerationTarget { .. } | ViewKey::ChannelModeration { .. },
             } => self.refresh_participant_menu(cx),
             _ => {}
         }
@@ -906,13 +907,6 @@ impl AppRoot {
         };
         // Read before the menu closes: a channel-list menu moderates in its own room's community.
         let community = menu_community(self.calls.menu_room.as_ref(), Self::call_community(&core));
-        // Volume applies to the engine only in your own call; another room's is saved for the next
-        // join (`prepare_join`).
-        let in_call = self
-            .calls
-            .menu_room
-            .as_ref()
-            .is_none_or(|room| room.is_connected(&core.voice()));
         match event {
             ParticipantMenuEvent::ViewProfile { user_id } => {
                 self.calls.menu = None;
@@ -921,17 +915,18 @@ impl AppRoot {
                 self.open_profile(user_id.clone(), from, window, cx);
             }
             ParticipantMenuEvent::SetVolume { identity, percent } => {
-                if in_call {
-                    core.set_participant_volume(identity.clone(), *percent);
-                }
-                let (identity, percent) = (identity.clone(), (*percent).min(200) as u8);
+                let (user, saved) = (identity.clone(), (*percent).min(200) as u8);
                 self.update_settings(|settings| {
-                    if percent == 100 {
-                        settings.user_volumes.remove(&identity);
+                    if saved == 100 {
+                        settings.user_volumes.remove(&user);
                     } else {
-                        settings.user_volumes.insert(identity, percent);
+                        settings.user_volumes.insert(user, saved);
                     }
                 });
+                // Out of a call too: core and the engine keep a volume between calls, and a join
+                // sends only the saved ones, so a return to 100% has to reach them now. After the
+                // save, which an open room menu reads when core says the voice view changed.
+                core.set_participant_volume(identity.clone(), *percent);
             }
             ParticipantMenuEvent::SetScreenShareVolume { identity, percent } => {
                 core.set_screen_share_volume(identity.clone(), *percent);
@@ -1116,11 +1111,14 @@ impl AppRoot {
         }
     }
 
-    /// The call ended: the popover and the menu go with it.
+    /// The call ended: the popover and a tile's menu go with it. Runs on every voice change while
+    /// there is no call, so a channel-list menu stays: `refresh_participant_menu` closes it once
+    /// its person left the room.
     pub(super) fn call_ended(&mut self, cx: &App) {
         self.calls.soundboard_open = false;
-        self.calls.menu = None;
-        self.calls.menu_room = None;
+        if self.calls.menu_room.is_none() {
+            self.calls.menu = None;
+        }
         // Once per call: what the call held (decoders, buffers, the SDK's tasks) is freed by now
         // or in a moment, and glibc would keep it in the arenas of the threads that used it.
         self.call_live
