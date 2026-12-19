@@ -316,9 +316,12 @@ class CoreStore(
         return watch.state
     }
 
-    /** The members sheet over [channelId] closed: it is no longer read again (open it to watch it anew). */
-    fun forgetChannelMembers(channelId: String) {
-        channelMemberStates.remove(channelId)
+    /**
+     * The members sheet that [watched] ([watchChannelMembers]) is for closed: it is no longer read
+     * again. Another sheet opened since over the same channel keeps its own.
+     */
+    fun forgetChannelMembers(channelId: String, watched: StateFlow<MembersModel>) {
+        channelMemberStates.computeIfPresent(channelId) { _, watch -> watch.takeIf { it.state !== watched } }
     }
 
     /** A person's profile, read now and kept current from here on (`ViewKey.Profile`). */
@@ -973,7 +976,8 @@ class CoreStore(
      * - the channel list still loading: the skeleton;
      * - a private channel: its own members (core's `channel_members`, failed if the list or the
      *   online map failed), the skeleton while they load;
-     * - a public one: the community's ([readMembers]).
+     * - a public one: the community's ([readMembers]), unless the channel list failed: the row is then
+     *   an old one, and the channel may have become private since.
      */
     private fun readChannelMembers(communityId: String, channelId: String): MembersModel {
         if (core.session() !is SessionState.SignedIn) return MembersModel()
@@ -988,7 +992,10 @@ class CoreStore(
                 LoadState.Ready -> MembersModel(Load.Failed(CHANNEL_GONE))
             }
         }
-        if (!row.isPrivate) return readMembers(communityId)
+        if (!row.isPrivate) {
+            if (listState is LoadState.Failed) return MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+            return readMembers(communityId)
+        }
         val view = core.channelMembers(channelId)
         return when (val state = view.state) {
             is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))

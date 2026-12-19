@@ -132,10 +132,11 @@ fun DmSheetsHost(
 @Composable
 fun MembersSheetHost(model: AppModel, communityId: String, channelId: String? = null, onOpen: (String) -> Unit = {}, onClose: () -> Unit) {
     // Opening the sheet reads again (this host leaves the composition when it closes).
-    val members by remember(communityId, channelId) {
+    val watched = remember(communityId, channelId) {
         if (channelId == null) model.store.watchMembers(communityId) else model.store.watchChannelMembers(communityId, channelId)
-    }.collectOnMain()
-    if (channelId != null) DisposableEffect(channelId) { onDispose { model.store.forgetChannelMembers(channelId) } }
+    }
+    val members by watched.collectOnMain()
+    if (channelId != null) DisposableEffect(watched) { onDispose { model.store.forgetChannelMembers(channelId, watched) } }
     val admin = rememberCommunityAdmin(model, communityId)
     val rights by admin.model.collectOnMain()
     val moderation = model.store.moderation

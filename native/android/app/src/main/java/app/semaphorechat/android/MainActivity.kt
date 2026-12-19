@@ -1128,7 +1128,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // The members sheet closed (or another screen's started closed): its member's sheet goes too.
     LaunchedEffect(membersOpen) { if (!membersOpen) model.store.moderation.closeMenu() }
     if (membersOpen && membersCommunity != null && profileShown == null && menuOver == null) {
-        MembersSheetHost(model, membersCommunity, channelId = (sheetRoute as? Route.Channel)?.channelId, onOpen = openProfile) { membersOpen = false }
+        val membersChannel = (sheetRoute as? Route.Channel)?.channelId
+        // A host of its own for each channel: a collected flow shows its last value for a frame after
+        // a change, which would be another channel's people.
+        key(membersCommunity, membersChannel) {
+            MembersSheetHost(model, membersCommunity, channelId = membersChannel, onOpen = openProfile) { membersOpen = false }
+        }
     }
     if (menuOver != null) MemberActionsHost(model, menuOver, rememberChatFormat(context), onProfile = openProfile)
     if (profileShown != null) {

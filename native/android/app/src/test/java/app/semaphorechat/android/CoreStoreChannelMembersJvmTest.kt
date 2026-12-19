@@ -8,12 +8,14 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MembersModel
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,7 +81,9 @@ class CoreStoreChannelMembersJvmTest {
         val presence = AtomicReference<LoadState>(LoadState.Ready)
         val privateView = AtomicReference(ChannelMembersView(LoadState.Loading, emptyList()))
         val privateReads = AtomicInteger()
+        val channelReads = AtomicInteger()
         val retries = AtomicInteger()
+        val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("me", "me", null, null)))
     }
 
     private val world = World()
@@ -87,13 +91,16 @@ class CoreStoreChannelMembersJvmTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
-        override fun session(): SessionState = SessionState.SignedIn(UserView("me", "me", null, null))
+        override fun session(): SessionState = world.session.get()
         override fun loadState(view: ViewKey): LoadState = when (view) {
             is ViewKey.Channels -> world.channelList.get()
             is ViewKey.Members -> world.communityState.get()
             else -> LoadState.Ready
         }
-        override fun channels(communityId: String): List<ChannelRow> = world.rows.get()
+        override fun channels(communityId: String): List<ChannelRow> {
+            world.channelReads.incrementAndGet()
+            return world.rows.get()
+        }
         override fun members(communityId: String): MemberList? = world.communityList.get()?.let { MemberList(it, truncated = false) }
         override fun membersPresence(): LoadState = world.presence.get()
         override fun channelMembers(channelId: String): ChannelMembersView {
@@ -119,10 +126,28 @@ class CoreStoreChannelMembersJvmTest {
         scope.cancel()
     }
 
+    /** Opens the sheet over [channel], reads it and closes it again. */
     private fun ids(channel: String): List<String>? =
-        (store.watchChannelMembers(community, channel).value.members as? Load.Ready)?.value?.map { it.id }
+        (shown(channel) as? Load.Ready)?.value?.map { it.id }
 
-    private fun shown(channel: String) = store.watchChannelMembers(community, channel).value.members
+    private fun shown(channel: String) = store.watchChannelMembers(community, channel)
+        .also { store.forgetChannelMembers(channel, it) }.value.members
+
+    /**
+     * Waits until [state] has followed an event. Opening a sheet queues one more read on the
+     * collector, which would otherwise pick up the change a test makes next, whatever its event does.
+     */
+    private fun settle(state: StateFlow<MembersModel>, event: ViewKey, change: () -> Unit) {
+        val before = ids(state)
+        change()
+        pipe.onEvent(CoreEvent.ViewChanged(event))
+        until("the sheet to settle") { ids(state) != before }
+        pipe.onEvent(CoreEvent.ViewChanged(event))
+        val reads = world.channelReads.get()
+        until("the collector to be idle") { world.channelReads.get() > reads }
+    }
+
+    private fun ids(state: StateFlow<MembersModel>): List<String>? = (state.value.members as? Load.Ready)?.value?.map { it.id }
 
     @Test
     fun aPrivateChannelShowsItsOwnMembersAndNotTheCommunitys() {
@@ -151,6 +176,44 @@ class CoreStoreChannelMembersJvmTest {
         val model = store.watchChannelMembers(community, "secret").value
         assertEquals(Load.Failed("Forbidden (403)"), model.members)
         assertFalse("the community's members are never the answer", ids("secret") != null)
+    }
+
+    @Test
+    fun aFailedChannelListIsAFailureForACachedPublicRowToo() {
+        // The channel became private while the phone was offline: the old row still says public.
+        world.channelList.set(failure)
+        assertEquals(Load.Failed("Forbidden (403)"), shown("general"))
+        assertEquals("a cached private row still reads its own list", listOf("me", "friend"), ids("secret"))
+    }
+
+    @Test
+    fun aChannelTurningPrivateWhileTheSheetIsOpenSwitchesToItsOwnList() {
+        val state = store.watchChannelMembers(community, "general")
+        settle(state, ViewKey.Members(community)) { world.communityList.set(listOf(member("me"), member("outsider"))) }
+        assertEquals(listOf("me", "outsider"), ids(state))
+        world.rows.set(listOf(channel("general", private = true)))
+        pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Channels(community)))
+        until("the private list") { ids(state) == listOf("me", "friend") }
+    }
+
+    @Test
+    fun signingOutWithTheSheetOpenEmptiesIt() {
+        val state = store.watchChannelMembers(community, "secret")
+        settle(state, ViewKey.PrivateMembers("secret")) { world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")))) }
+        assertEquals(listOf("me"), ids(state))
+        world.session.set(SessionState.SignedOut)
+        pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
+        until("the sheet to go back to loading") { state.value.members is Load.Loading }
+    }
+
+    @Test
+    fun closingAnOlderSheetLeavesTheNewerOneOverTheSameChannelCurrent() {
+        val older = store.watchChannelMembers(community, "secret")
+        val newer = store.watchChannelMembers(community, "secret")
+        store.forgetChannelMembers("secret", older)
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"))))
+        pipe.onEvent(CoreEvent.ViewChanged(ViewKey.PrivateMembers("secret")))
+        until("the newer sheet to follow") { ids(newer) == listOf("me") }
     }
 
     @Test
@@ -209,19 +272,15 @@ class CoreStoreChannelMembersJvmTest {
     @Test
     fun openingTheSheetAgainReadsAgain() {
         assertEquals(listOf("me", "friend"), ids("secret"))
-        store.forgetChannelMembers("secret")
         // The list changed while the sheet was closed (no event reached the closed sheet).
         world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"))))
         assertEquals(listOf("me"), ids("secret"))
-        assertEquals(2, world.privateReads.get())
     }
 
     @Test
     fun switchingBetweenAPublicAndAPrivateChannelShowsEachOnesList() {
         assertEquals(listOf("me", "friend"), ids("secret"))
-        store.forgetChannelMembers("secret")
         assertEquals(listOf("me", "friend", "outsider"), ids("general"))
-        store.forgetChannelMembers("general")
         assertEquals(listOf("me", "friend"), ids("secret"))
     }
 
