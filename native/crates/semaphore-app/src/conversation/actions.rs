@@ -15,7 +15,7 @@ use semaphore_ui::composer::{
 use semaphore_ui::emoji::{EmojiPick, EmojiPicker, EmojiPickerEvent};
 use semaphore_ui::kit::LiveElement;
 use semaphore_ui::kit::Toast;
-use semaphore_ui::messages::MessageListEvent;
+use semaphore_ui::messages::{MessageListEvent, author_name};
 use semaphore_ui::theme::SemTheme as _;
 use std::time::Duration;
 
@@ -43,15 +43,6 @@ pub(crate) struct OpenPicker {
     pub anchor: Point<Pixels>,
     pub target: PickFor,
     _subscription: Subscription,
-}
-
-/// A display name, else the username: what the web shows for an author.
-pub(crate) fn author_name(row: &MessageRow) -> String {
-    row.author
-        .display_name
-        .clone()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| row.author.username.clone())
 }
 
 /// Up in an empty composer: the newest row of mine that can be edited, reading from the bottom.
@@ -312,7 +303,7 @@ impl ConversationPane {
                 if let (Some(row), Some(composer)) = (row, self.composer.clone()) {
                     let reply = ReplyTarget {
                         message_id,
-                        author_name: author_name(&row),
+                        author_name: author_name(&row).to_string(),
                         snippet: row.display.clone(),
                     };
                     composer.update(cx, |composer, cx| {
@@ -578,12 +569,36 @@ impl ConversationPane {
                 draft,
                 keep_attachment_ids,
             } => {
-                // Core shows the edit at once and puts it back if the server refuses.
-                self.finish_edit(window, cx);
-                self.command("editing the message", window, cx, async move {
-                    core.edit_message(message_id, draft, keep_attachment_ids)
-                        .await
-                });
+                // The editor stays open and busy until the server answers, so a refusal keeps
+                // what was typed. Core shows the edit at once and puts it back on a refusal.
+                let composer = composer.clone();
+                self.exec.run(
+                    window,
+                    cx,
+                    async move {
+                        core.edit_message(message_id, draft, keep_attachment_ids)
+                            .await
+                    },
+                    move |this, result, window, cx| {
+                        // Gone (Escape, another conversation, a delete): the notice is all there is.
+                        let same = this
+                            .editing
+                            .as_ref()
+                            .is_some_and(|editing| editing.composer == composer);
+                        if !same {
+                            if let Err(error) = result {
+                                this.report("editing the message", &error, cx);
+                            }
+                            return;
+                        }
+                        let result = result.map_err(|error| error.to_string());
+                        let close = composer
+                            .update(cx, |composer, cx| composer.edit_settled(result, window, cx));
+                        if close {
+                            this.finish_edit(window, cx);
+                        }
+                    },
+                );
             }
             ComposerEvent::CancelEdit { .. } => self.finish_edit(window, cx),
             // Unblock on a blocked DM's notice. Core's block list changes with it, and

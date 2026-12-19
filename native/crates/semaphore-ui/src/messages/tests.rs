@@ -3080,3 +3080,49 @@ fn a_day_divider_mid_list_is_drawn_at_the_height_it_takes(cx: &mut TestAppContex
         );
     });
 }
+
+// ---- A webhook's name is the row's author. ----
+
+fn webhook_row(seq: i64, name: &str, text: &str) -> MessageRow {
+    // A webhook post has no author: core sends an empty one and the webhook beside it.
+    let mut row = message(seq, semaphore_core::model::UserView::default(), text);
+    row.webhook = Some(semaphore_core::model::WebhookView {
+        id: "wh-1".into(),
+        name: name.into(),
+        avatar_url: None,
+    });
+    row
+}
+
+#[test]
+fn a_webhook_post_is_named_after_the_webhook() {
+    use super::author_name;
+    let row = webhook_row(1, "Deploy bot", "shipped");
+    assert_eq!(author_name(&row).as_ref(), "Deploy bot");
+    // Whatever the empty author says, the webhook's name comes first.
+    let mut with_author = message(2, fixture::user("u-ava", "ava", Some("Ava Chen")), "x");
+    with_author.webhook = row.webhook.clone();
+    assert_eq!(author_name(&with_author).as_ref(), "Deploy bot");
+    // Without a name it falls back to the person, and a bare row is a deleted user.
+    let mut nameless = webhook_row(3, "", "x");
+    assert_eq!(author_name(&nameless).as_ref(), "[Deleted User]");
+    nameless.author = fixture::user("u-ava", "ava", Some("Ava Chen"));
+    assert_eq!(author_name(&nameless).as_ref(), "Ava Chen");
+    assert_eq!(
+        author_name(&message(4, fixture::user("u-b", "bo", None), "x")).as_ref(),
+        "bo"
+    );
+}
+
+#[gpui_kit::test]
+fn a_webhook_post_is_announced_under_the_webhooks_name(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, 1, 40);
+    scroll_to(&view, 2, 0., cx);
+    insert_at_end(&view, cx, vec![webhook_row(41, "Deploy bot", "shipped")]);
+    cx.executor().advance_clock(Duration::from_millis(2_000));
+    draw(cx);
+    let said = view
+        .read_with(cx, |view, _| view.announcement().cloned())
+        .expect("an announcement");
+    assert_eq!(said.text, "Deploy bot: shipped");
+}

@@ -302,6 +302,51 @@ pub fn stories() -> Vec<Story> {
                 |c, window, cx| c.set_edit_content(MessageDraft::default(), Vec::new(), window, cx),
             )
         }),
+        Story::new("composer-edit-saving", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Edit {
+                    message_id: "m-4".into(),
+                },
+                "",
+                |c, window, cx| {
+                    fill_edit(c, true, window, cx);
+                    c.save_for_story(None, window, cx);
+                },
+            )
+        }),
+        Story::new("composer-edit-failed", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Edit {
+                    message_id: "m-4".into(),
+                },
+                "",
+                |c, window, cx| {
+                    fill_edit(c, true, window, cx);
+                    c.save_for_story(Some("You can't edit this message."), window, cx);
+                },
+            )
+        }),
+        Story::new("composer-thread-denied", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Thread,
+                "Reply...",
+                |c, window, cx| {
+                    c.set_availability(
+                        Availability::NoPermission {
+                            channel_name: Some("announcements".into()),
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            )
+        }),
         Story::new("composer-thread", |_, window, cx| {
             host_mode(window, cx, ComposerMode::Thread, "Reply...", |_, _, _| {})
         }),

@@ -728,6 +728,22 @@ impl ConversationPane {
     }
 
     fn availability(&self, cx: &App) -> Availability {
+        self.availability_of(Which::Main, cx)
+    }
+
+    /// The thread's composer and what it may do, when its thread belongs to the open conversation.
+    /// Today's server rules for a thread reply are the channel's, with `thread_reply` as the flag.
+    fn thread_availability(&self, cx: &App) -> Option<(Entity<Composer>, Availability)> {
+        let thread = self.thread.as_ref()?;
+        (self.conversation.as_ref() == Some(&thread.in_conversation)).then(|| {
+            (
+                thread.composer.clone(),
+                self.availability_of(Which::Thread, cx),
+            )
+        })
+    }
+
+    fn availability_of(&self, which: Which, cx: &App) -> Availability {
         // A 1:1 DM with someone I blocked: the notice with Unblock (core reads the block list).
         if let Some(Conversation::DirectMessage { id }) = &self.conversation
             && let Some(partner) = self.core.dm_blocked_partner(id.clone())
@@ -750,6 +766,10 @@ impl ConversationPane {
         };
         availability_for(
             permissions,
+            match which {
+                Which::Main => permissions.post,
+                Which::Thread => permissions.thread_reply,
+            },
             channel_name,
             self.now_ms(),
             cx.background_executor().now(),
@@ -760,12 +780,30 @@ impl ConversationPane {
         let availability = self.availability(cx);
         self.end_edit_if_blocked(&availability, window, cx);
         let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
+        // The thread first and the main composer last: opening a closed composer takes focus.
+        self.apply_thread_availability(window, cx);
         if let Some(composer) = &self.composer {
             composer.update(cx, |composer, cx| {
                 composer.set_availability(availability, window, cx);
                 composer.set_slowmode(slowmode, cx);
             });
         }
+    }
+
+    /// The thread box follows the channel's rules and slow mode, as the main composer does.
+    pub(crate) fn apply_thread_availability(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((composer, availability)) = self.thread_availability(cx) else {
+            return;
+        };
+        let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
+        composer.update(cx, |composer, cx| {
+            composer.set_availability(availability, window, cx);
+            composer.set_slowmode(slowmode, cx);
+        });
     }
 
     fn on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
@@ -892,6 +930,7 @@ impl ConversationPane {
             return;
         };
         let availability = self.availability(cx);
+        let thread = self.thread_availability(cx);
         let this = cx.entity().downgrade();
         cx.defer(move |cx| {
             window
@@ -900,6 +939,12 @@ impl ConversationPane {
                         this.end_edit_if_blocked(&availability, window, cx)
                     })
                     .ok();
+                    // The thread first, the main composer last (a reopened box takes focus).
+                    if let Some((composer, availability)) = thread {
+                        composer.update(cx, |composer, cx| {
+                            composer.set_availability(availability, window, cx)
+                        });
+                    }
                     composer.update(cx, |composer, cx| {
                         composer.set_availability(availability, window, cx)
                     });
@@ -1065,6 +1110,8 @@ fn now_ms() -> i64 {
 /// counts a timeout down on.
 pub fn availability_for(
     permissions: &ChannelPermissions,
+    // `post` for the main composer, `thread_reply` for a thread's.
+    may_post: bool,
     channel_name: Option<String>,
     now_ms: i64,
     now: Instant,
@@ -1077,7 +1124,7 @@ pub fn availability_for(
             reason: None,
         };
     }
-    if !permissions.post {
+    if !may_post {
         if permissions.posting_role_names.is_empty() {
             return Availability::NoPermission { channel_name };
         }
@@ -1646,7 +1693,7 @@ mod tests {
     fn availability_follows_the_permissions() {
         let now = Instant::now();
         assert!(matches!(
-            availability_for(&permissions(), None, 1_000, now),
+            availability_for(&permissions(), permissions().post, None, 1_000, now),
             Availability::Open {
                 can_attach: false,
                 ..
@@ -1657,7 +1704,7 @@ mod tests {
             ..permissions()
         };
         assert!(matches!(
-            availability_for(&attach, None, 1_000, now),
+            availability_for(&attach, attach.post, None, 1_000, now),
             Availability::Open {
                 can_attach: true,
                 ..
@@ -1671,12 +1718,12 @@ mod tests {
             ..ChannelPermissions::default()
         };
         assert!(matches!(
-            availability_for(&read_only, None, 1_000, now),
+            availability_for(&read_only, read_only.post, None, 1_000, now),
             Availability::ReadOnly { posting_roles, .. } if posting_roles == ["Mods"]
         ));
         let none = ChannelPermissions::default();
         assert!(matches!(
-            availability_for(&none, None, 1_000, now),
+            availability_for(&none, none.post, None, 1_000, now),
             Availability::NoPermission { .. }
         ));
         let timed_out = ChannelPermissions {
@@ -1685,7 +1732,7 @@ mod tests {
         };
         let Availability::TimedOut {
             until: Some(until), ..
-        } = availability_for(&timed_out, None, 1_000, now)
+        } = availability_for(&timed_out, timed_out.post, None, 1_000, now)
         else {
             panic!("expected a timeout");
         };
@@ -1696,7 +1743,7 @@ mod tests {
             ..permissions()
         };
         assert!(matches!(
-            availability_for(&over, None, 1_000, now),
+            availability_for(&over, over.post, None, 1_000, now),
             Availability::Open { .. }
         ));
     }

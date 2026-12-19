@@ -622,6 +622,7 @@ impl ConversationPane {
             _subscriptions: subscriptions,
         });
         self.apply_permissions(cx);
+        self.apply_thread_availability(window, cx);
         self.sync_side(cx);
         // A phone shows the thread as a cover: the caret goes into it, as into a screen.
         if WidthRange::current(window).is_phone()
@@ -865,8 +866,9 @@ pub(crate) mod tests {
     use gpui_kit::{
         AnyWindowHandle, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, size,
     };
-    use semaphore_core::model::ThreadInfo;
+    use semaphore_core::model::{ChannelRow, ThreadInfo};
     use semaphore_core::platform::{Clock, EventSink};
+    use semaphore_ui::composer::Availability;
     use semaphore_ui::messages::TimeFormat;
     use std::cell::RefCell;
     use std::prelude::rust_2024::test;
@@ -1306,5 +1308,201 @@ pub(crate) mod tests {
             list.read_with(cx, |list, _| list.separator_after()),
             Some((THREAD_PARENT_SEQ, "2 replies".to_owned()))
         );
+    }
+
+    // ---- The thread box follows the channel's posting rules. ----
+
+    fn channel_row(permissions: Option<semaphore_core::model::ChannelPermissions>) -> ChannelRow {
+        ChannelRow {
+            id: "ch".into(),
+            community_id: "c".into(),
+            name: "general".into(),
+            kind: semaphore_core::model::ChannelKind::Text,
+            is_private: false,
+            position: 0,
+            unread_count: 0,
+            mention_count: 0,
+            voice_users: Vec::new(),
+            slowmode_seconds: 0,
+            permissions,
+            preset: semaphore_core::model::ChannelPreset::Normal,
+        }
+    }
+
+    fn may_reply() -> semaphore_core::model::ChannelPermissions {
+        semaphore_core::model::ChannelPermissions {
+            post: true,
+            thread_reply: true,
+            ..Default::default()
+        }
+    }
+
+    /// Gives the pane's channel these permissions and runs the pane's own availability pass.
+    fn set_permissions(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        permissions: semaphore_core::model::ChannelPermissions,
+    ) {
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.channel = Some(channel_row(Some(permissions)));
+                pane.apply_availability(window, cx);
+            });
+        })
+        .expect("window");
+    }
+
+    fn thread_box(rig: &PaneRig, cx: &mut TestAppContext) -> Entity<Composer> {
+        rig.pane.read_with(cx, |pane, _| {
+            pane.thread
+                .as_ref()
+                .expect("the thread is open")
+                .composer
+                .clone()
+        })
+    }
+
+    fn thread_availability(rig: &PaneRig, cx: &mut TestAppContext) -> Availability {
+        let composer = thread_box(rig, cx);
+        composer.read_with(cx, |composer, _| composer.availability().clone())
+    }
+
+    fn open_thread_rig(cx: &mut TestAppContext) -> PaneRig {
+        let rig = pane_rig(cx, 900.);
+        let channel = channel();
+        rig.start(cx, channel.clone(), vec![row(1, "p")]);
+        rig.draw(cx);
+        rig.pane
+            .update(cx, |pane, _| pane.channel = Some(channel_row(None)));
+        rig.open_thread(cx, "p", channel);
+        rig.thread_ready(cx);
+        rig.draw(cx);
+        rig
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_box_closes_when_the_user_may_not_reply(cx: &mut TestAppContext) {
+        let rig = open_thread_rig(cx);
+        assert!(matches!(
+            thread_availability(&rig, cx),
+            Availability::Open { .. }
+        ));
+        // May post in the channel but not reply in threads: the thread box shuts.
+        set_permissions(
+            &rig,
+            cx,
+            semaphore_core::model::ChannelPermissions {
+                post: true,
+                thread_reply: false,
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            thread_availability(&rig, cx),
+            Availability::NoPermission { .. }
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_box_opens_already_closed_when_permissions_are_known(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let channel = channel();
+        rig.start(cx, channel.clone(), vec![row(1, "p")]);
+        rig.draw(cx);
+        rig.pane.update(cx, |pane, _| {
+            pane.channel = Some(channel_row(Some(Default::default())))
+        });
+        rig.open_thread(cx, "p", channel);
+        assert!(matches!(
+            thread_availability(&rig, cx),
+            Availability::NoPermission { .. }
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_box_locks_for_a_timeout_and_keeps_the_text_when_it_ends(cx: &mut TestAppContext) {
+        let rig = open_thread_rig(cx);
+        let composer = thread_box(&rig, cx);
+        cx.update_window(rig.window, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.insert_at_caret("half a reply", window, cx)
+            })
+        })
+        .expect("window");
+        set_permissions(
+            &rig,
+            cx,
+            semaphore_core::model::ChannelPermissions {
+                timed_out_until_ms: Some(super::super::now_ms() + 60_000),
+                ..may_reply()
+            },
+        );
+        assert!(matches!(
+            thread_availability(&rig, cx),
+            Availability::TimedOut { .. }
+        ));
+        // The permission returns while the thread is still open.
+        set_permissions(&rig, cx, may_reply());
+        assert!(matches!(
+            thread_availability(&rig, cx),
+            Availability::Open { .. }
+        ));
+        let text = cx.update(|cx| composer.read(cx).value(cx).to_string());
+        assert_eq!(text, "half a reply", "what was typed before is kept");
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_from_another_conversation_is_left_alone(cx: &mut TestAppContext) {
+        let rig = open_thread_rig(cx);
+        // The pane moved on (the thread closes on its own a moment later).
+        rig.pane.update(cx, |pane, _| {
+            pane.conversation = Some(Conversation::Channel { id: "other".into() })
+        });
+        set_permissions(&rig, cx, Default::default());
+        assert!(matches!(
+            thread_availability(&rig, cx),
+            Availability::Open { .. }
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn replying_to_a_webhook_post_names_the_webhook(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let channel = channel();
+        let mut hook = row(1, "m1");
+        hook.webhook = Some(semaphore_core::model::WebhookView {
+            id: "wh".into(),
+            name: "Deploy bot".into(),
+            avatar_url: None,
+        });
+        rig.start(cx, channel.clone(), vec![hook]);
+        rig.draw(cx);
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                let config = ComposerConfig {
+                    conversation: channel,
+                    source: pane.mentions.clone(),
+                    drafts: pane.drafts.clone(),
+                    placeholder: "Message".into(),
+                    max_file_bytes: pane.max_file_bytes(),
+                    mode: ComposerMode::Send,
+                };
+                pane.composer = Some(cx.new(|cx| Composer::new(config, window, cx)));
+                pane.on_list_event(
+                    Which::Main,
+                    &semaphore_ui::messages::MessageListEvent::Reply {
+                        message_id: "m1".into(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .expect("window");
+        let name = rig.pane.read_with(cx, |pane, cx| {
+            let composer = pane.composer.as_ref().expect("composer").read(cx);
+            composer.reply().map(|reply| reply.author_name.clone())
+        });
+        assert_eq!(name.as_deref(), Some("Deploy bot"));
     }
 }
