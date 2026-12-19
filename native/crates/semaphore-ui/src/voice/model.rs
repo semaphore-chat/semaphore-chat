@@ -190,6 +190,9 @@ pub struct StageView {
     pub hide_camera: bool,
     /// Your own screen's preview, hidden the same way ("Screen hidden").
     pub hide_screen: bool,
+    /// The last stream opened from outside the call view (the call surface, the floating card), so
+    /// the card can keep following it in Grid, where opening sets nothing else.
+    pub opened: Option<String>,
     /// What carries over from call to call. Only the layout buttons write `prefs.layout`; a click
     /// on a tile changes `mode` alone.
     pub prefs: CallViewPrefs,
@@ -241,6 +244,7 @@ impl StageView {
     /// one; Spotlight puts it alone.
     pub fn open(&mut self, key: &str) {
         self.fill = None;
+        self.opened = Some(key.to_owned());
         self.set_mode(self.prefs.layout);
         match self.prefs.layout {
             StageMode::Grid => {}

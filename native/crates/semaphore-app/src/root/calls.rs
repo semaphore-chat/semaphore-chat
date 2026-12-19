@@ -1025,7 +1025,8 @@ impl AppRoot {
     }
 
     /// The call surface's Watch, or a click on its picture: the stream is watched, and the call
-    /// view opens with it alone (Spotlight), as Discord's mini stream returns to the call.
+    /// view opens on it in the layout last chosen (large in Sidebar, alone in Spotlight, in the
+    /// grid otherwise), as Discord's mini stream returns to the call.
     pub(super) fn open_stream_by_track(&mut self, sid: &str, cx: &mut Context<Self>) {
         let Some(voice) = self.core().map(|core| core.voice()) else {
             return;
@@ -1121,7 +1122,8 @@ impl AppRoot {
         if !joining && shows {
             self.ensure_video_redraw(window, cx);
             let root = cx.entity().downgrade();
-            // A row's Watch and the picture's Open both lead to the call view, with it alone.
+            // A row's Watch and the picture's Open both lead to the call view, on that stream in
+            // the layout last chosen.
             let open_on = |root: WeakEntity<AppRoot>| -> WatchAct {
                 Rc::new(move |sid, _, cx| {
                     root.update(cx, |root, cx| root.open_stream_by_track(sid, cx))
