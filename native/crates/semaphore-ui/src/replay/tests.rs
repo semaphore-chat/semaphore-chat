@@ -858,7 +858,11 @@ mod preview {
             fake.handle()
                 .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
         });
-        assert_eq!(fake.calls(), [Call::Seek(40 * S)], "back to the start");
+        assert_eq!(
+            fake.calls(),
+            [Call::Seek(40 * S), Call::Play],
+            "back to the start and playing"
+        );
         assert_eq!(position(&rig, cx), 40 * S);
         // The buffer ending before a position reached the end (they come every 250 ms) loops too.
         fake.clear();
@@ -1124,6 +1128,39 @@ mod preview {
         rig.click(cx, "trim-preview-retry");
         assert_eq!(asks(&rig.events()), 1);
         assert!(!rig.has(cx, "trim-preview-error"));
+    }
+
+    #[gpui_kit::test]
+    fn an_unsupported_preview_shows_the_refusal_message(cx: &mut TestAppContext) {
+        let message = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
+        let fake = opened_at_start();
+        let rig = snapshot_timeline(cx, &fake);
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, Err(message.into()), cx))
+        });
+        assert!(rig.has(cx, "trim-snapshot-failed"));
+        let shown = rig.with(cx, |_, window, _| {
+            window
+                .find("replay-trim-alert-4")
+                .label()
+                .map(str::to_owned)
+        });
+        assert_eq!(shown.as_deref(), Some(message));
+
+        let fake = opened_at_start();
+        let rig = timeline(cx, Some(&fake));
+        rig.click(cx, "trim-refresh");
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, Err(message.into()), cx))
+        });
+        assert!(rig.has(cx, "trim-preview-error"));
+        let shown = rig.with(cx, |_, window, _| {
+            window
+                .find("replay-preview-alert")
+                .label()
+                .map(str::to_owned)
+        });
+        assert_eq!(shown.as_deref(), Some(message));
     }
 
     #[gpui_kit::test]

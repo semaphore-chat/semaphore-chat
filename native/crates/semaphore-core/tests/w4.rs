@@ -2774,6 +2774,186 @@ async fn a_capture_whose_snapshot_is_gone_says_so_instead_of_failing() {
 }
 
 #[tokio::test]
+async fn a_missing_async_route_captures_on_the_old_route_and_refreshes_the_library() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("clips", json!([]));
+    rig.core.clips();
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("clips"), 1);
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(404, "Cannot POST /api/livekit/replay/capture-async"),
+    );
+    captured_answer(&rig);
+    assert_eq!(
+        rig.core.queue_replay_capture(trim(10, 40)).await.unwrap(),
+        QueuedCapture::Saved {
+            clip: CapturedClip {
+                clip_id: "c1".into(),
+                file_id: "f".into(),
+                duration_seconds: 60,
+                size_bytes: 10,
+                download_url: "/api/file/f".into(),
+                message_id: None,
+            }
+        }
+    );
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 1);
+    rig.settle().await;
+    assert_eq!(
+        rig.backend.w4.count("clips"),
+        2,
+        "the clip library is read again"
+    );
+}
+
+#[tokio::test]
+async fn a_composite_buffer_refusal_captures_on_the_old_route() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("clips", json!([]));
+    rig.core.clips();
+    rig.settle().await;
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(
+            409,
+            "This replay buffer records with composite: use replay/capture.",
+        ),
+    );
+    captured_answer(&rig);
+    let queued = rig.core.queue_replay_capture(trim(10, 40)).await.unwrap();
+    assert_eq!(
+        queued,
+        QueuedCapture::Saved {
+            clip: CapturedClip {
+                clip_id: "c1".into(),
+                file_id: "f".into(),
+                duration_seconds: 60,
+                size_bytes: 10,
+                download_url: "/api/file/f".into(),
+                message_id: None,
+            }
+        }
+    );
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 1);
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("clips"), 2);
+}
+
+#[tokio::test]
+async fn another_404_does_not_fall_back_to_the_old_capture_route() {
+    let rig = signed_in().await;
+    let message = "Your replay recording has ended — start screen sharing again to capture.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, message));
+    let error = rig
+        .core
+        .queue_replay_capture(trim(10, 40))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(message), "{error}");
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+}
+
+#[tokio::test]
+async fn another_409_does_not_fall_back_to_the_old_capture_route() {
+    let rig = signed_in().await;
+    let message = "This replay buffer is already recording another clip.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(409, message));
+    let error = rig
+        .core
+        .queue_replay_capture(trim(10, 40))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(message), "{error}");
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+}
+
+#[tokio::test]
+async fn a_request_with_a_snapshot_never_falls_back() {
+    let rig = signed_in().await;
+    let message = "Cannot POST /api/livekit/replay/capture-async";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, message));
+    assert_eq!(
+        rig.core
+            .queue_replay_capture(CaptureRequest {
+                snapshot_id: Some(SNAPSHOT_ID.into()),
+                ..trim(10, 40)
+            })
+            .await
+            .unwrap(),
+        QueuedCapture::SnapshotGone {
+            message: message.into()
+        }
+    );
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+}
+
+#[tokio::test]
+async fn a_failed_fallback_returns_the_old_routes_error() {
+    let rig = signed_in().await;
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(404, "Cannot POST /api/livekit/replay/capture-async"),
+    );
+    let message = "Encoding failed";
+    rig.backend
+        .w4
+        .fail_next("capture", refused_with(500, message));
+    let error = rig
+        .core
+        .queue_replay_capture(trim(10, 40))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(message), "{error}");
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 1);
+}
+
+#[tokio::test]
+async fn old_servers_preview_refusals_say_the_preview_is_unsupported() {
+    let rig = signed_in().await;
+    let unsupported = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
+    for error in [
+        refused_with(404, "Cannot POST /api/livekit/replay/preview/snapshot"),
+        refused_with(
+            409,
+            "This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).",
+        ),
+    ] {
+        rig.backend.w4.fail_next("snapshot", error);
+        let error = rig.core.replay_snapshot().await.unwrap_err();
+        assert_eq!(error.to_string(), unsupported);
+    }
+    for error in [
+        refused_with(
+            404,
+            "Your replay recording has ended — start screen sharing again to capture.",
+        ),
+        refused_with(
+            409,
+            "This replay buffer records with composite: use replay/capture.",
+        ),
+    ] {
+        let message = error.message.clone();
+        rig.backend.w4.fail_next("snapshot", error);
+        let error = rig.core.replay_snapshot().await.unwrap_err();
+        assert_ne!(error.to_string(), unsupported);
+        assert!(error.to_string().contains(&message), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn a_queued_trim_names_its_snapshot_and_its_end_comes_once() {
     let mut rig = signed_in().await;
     session_with_buffer(&rig);

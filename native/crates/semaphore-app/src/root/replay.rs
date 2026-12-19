@@ -529,20 +529,28 @@ impl AppRoot {
             dialog.set_busy(true, cx);
         });
         let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
+        let wait = ReplayWait::default();
+        let task_wait = wait.clone();
         exec.run(
             window,
             cx,
-            async move { core.queue_replay_capture(request).await },
+            async move { core.queue_replay_capture_waiting(request, &task_wait).await },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
                 }
                 match result {
                     Ok(QueuedCapture::Queued { job_id }) => root.clip_queued(&weak, job_id, cx),
+                    Ok(QueuedCapture::Saved { .. }) => {
+                        root.close_capture(&weak, cx);
+                        root.show_toast("Recording saved", cx);
+                    }
                     Ok(QueuedCapture::SnapshotGone { message }) => {
                         log::info!("the trim's snapshot is gone ({message}): taking a fresh one");
                         weak.update(cx, |dialog, cx| dialog.snapshot_gone(cx)).ok();
                     }
+                    // The dialog closed while the server was busy: nothing was asked again.
+                    Err(CoreError::Cancelled { .. }) => {}
                     Err(error) => {
                         let message = refusal("Failed to capture replay", &error);
                         weak.update(cx, |dialog, cx| {
@@ -554,6 +562,9 @@ impl AppRoot {
                 }
             },
         );
+        if let Some(capture) = &mut self.replay.capture {
+            capture.waits.register(wait);
+        }
     }
 
     /// The server took the clip: the dialog (if still open) waits for its end, unless that came.

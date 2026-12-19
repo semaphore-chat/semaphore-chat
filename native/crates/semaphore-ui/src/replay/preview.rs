@@ -263,6 +263,8 @@ impl TrimPreview {
                 Some(SelectionAction::SeekTo(start)) if !self.wrapping => {
                     self.wrapping = true;
                     self.playback.seek(start);
+                    // The player may have reached the end before the seek landed: play on.
+                    self.playback.play();
                 }
                 Some(SelectionAction::Pause) => self.playback.pause(),
                 _ => {}
