@@ -795,6 +795,13 @@ impl<M: InputModeKind> TextElement<M> {
                     if event.button == MouseButton::Left && state.selecting {
                         state.publish_primary(cx);
                     }
+                    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+                    let _ = (event, cx);
+                    // A middle release during a left drag must not end the drag on Linux.
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    if event.button == MouseButton::Middle {
+                        return;
+                    }
                     state.selecting = false;
                     state.column_select_start = None;
                 });

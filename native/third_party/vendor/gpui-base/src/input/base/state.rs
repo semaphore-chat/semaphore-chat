@@ -2725,9 +2725,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         if window.default_prevented() || !self.is_editable() {
             return;
         }
-        self.focus(window, cx);
-        let (offset, line_end_affinity, _) = self.resolve_mouse_position(event.position);
-        self.move_to_with_affinity(offset, None, line_end_affinity, cx);
+        // A middle press during a left drag must not disturb the drag.
+        if self.selecting {
+            return;
+        }
         let text: String = cx
             .read_from_primary()
             .map(|item| {
@@ -2741,8 +2742,13 @@ impl<M: InputModeKind> InputBaseState<M> {
             })
             .unwrap_or_default();
         if text.is_empty() {
+            // Nothing to paste: leave focus and the caret where they are.
+            window.prevent_default();
             return;
         }
+        self.focus(window, cx);
+        let (offset, line_end_affinity, _) = self.resolve_mouse_position(event.position);
+        self.move_to_with_affinity(offset, None, line_end_affinity, cx);
         self.insert_clipboard(ClipboardItem::new_string(text), window, cx);
     }
 
