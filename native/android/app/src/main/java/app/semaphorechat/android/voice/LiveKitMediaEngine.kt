@@ -485,8 +485,9 @@ class LiveKitMediaEngine(
     private fun soundRefusal(): String? = when {
         call == null || link !is Link.Connected -> CallSoundboardText.NOT_IN_CALL
         deafened -> CallSoundboardText.DEAFENED
-        muted -> CallSoundboardText.MUTED
+        // Before the mute: losing the right to speak sets `muted`, but that isn't the user's mute.
         !gateway.snapshot().permissions.canPublishMicrophone -> CallSoundboardText.CANT_SPEAK
+        muted -> CallSoundboardText.MUTED
         else -> null
     }
 
@@ -646,7 +647,14 @@ class LiveKitMediaEngine(
     /** What this call sends: on unless the user muted, deafened, or the room won't allow it. */
     private suspend fun syncMic() {
         if (call == null) return
-        gateway.setMicrophoneEnabled(!muted && !deafened && gateway.snapshot().permissions.canPublish)
+        val maySpeak = gateway.snapshot().permissions.canPublishMicrophone
+        if (!maySpeak && !muted) {
+            // Without the right to speak the mic shows muted, so that lifting the mute (or a
+            // timeout) doesn't open it by itself: the user unmutes.
+            muted = true
+            applyPushToTalk(false)
+        }
+        gateway.setMicrophoneEnabled(!muted && !deafened && maySpeak)
     }
 
     /**
@@ -802,7 +810,7 @@ class LiveKitMediaEngine(
                 screenAudioError = null,
                 mayCamera = snapshot.permissions.canPublish,
                 mayShare = snapshot.permissions.canPublish,
-                maySpeak = snapshot.permissions.canPublish,
+                maySpeak = snapshot.permissions.canPublishMicrophone,
                 // Video only: no audio sid, so core's replay never waits for one.
                 screenTracks = screen?.let { ShareTracks(videoSid = it.sid, audioSid = null) },
                 soundboard = sound,
