@@ -28,6 +28,7 @@ mod media;
 mod media_stories;
 #[cfg(test)]
 mod media_tests;
+mod media_viewer;
 mod modal;
 pub(crate) mod overlays;
 mod sheet;
@@ -96,6 +97,7 @@ pub use media::{
     MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, media_step,
     media_tile_breakpoints, media_tile_label, media_tile_status_label,
 };
+pub use media_viewer::{MediaViewer, MediaViewerCloseReason, MediaViewerItem};
 pub use overlays::{
     ANCHOR_GAP, Dialog, DialogCloseReason, DialogSize, Menu, MenuCloseReason, MenuEntry, MenuItem,
     MenuTone, Paper, Placement, Popover, PopoverPadding, PopoverPanel, SecondaryTone, Tip,

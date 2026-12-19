@@ -1,15 +1,20 @@
 //! MediaTile's stories, under the web kit's ids (`KitMediaTile.stories.tsx`: `kit-media-tile--kinds`
 //! is `Kinds`). A gradient stands in for a stream: the video slot paints it, as the call screen's
-//! frames will.
+//! frames will. MediaViewer's stories follow (`kit-media-viewer--*`, as the web kit's
+//! `KitMediaViewer.stories.tsx`), dark and light; the phone size of the UI review shows the narrow
+//! layout.
 
 use super::display::rgb_token;
-use super::{MediaKind, MediaTile, VideoFit, media_step};
+use super::stories_lists_overlays::view;
+use super::{MediaKind, MediaTile, MediaViewer, MediaViewerItem, VideoFit, media_step};
 use crate::stories::Story;
 use crate::theme::{self, SemTheme, ThemeInput};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use image::{Frame, RgbaImage};
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_SMALL};
 use semaphore_design::{Intensity, Mode};
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 enum Look {
@@ -320,6 +325,166 @@ fn phone_pair_body(_: &App) -> Vec<AnyElement> {
     ]
 }
 
+// ---------------------------------------------------------------------------------------------
+// MediaViewer
+
+/// A stand-in photo: a sky-to-ground gradient with a disc, so a fit and a crop both show (BGRA
+/// frames, as the decoder hands them over).
+fn photo(width: u32, height: u32, sky: [u8; 3], ground: [u8; 3]) -> ImageSource {
+    let buffer = RgbaImage::from_fn(width, height, |x, y| {
+        let (fx, fy) = (x as f32 / width as f32, y as f32 / height as f32);
+        let (dx, dy) = (fx - 0.65, fy - 0.35);
+        if dx * dx + dy * dy < 0.012 {
+            return image::Rgba([0x66, 0xd9, 0xf5, 255]);
+        }
+        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * fy) as u8;
+        image::Rgba([
+            mix(sky[2], ground[2]),
+            mix(sky[1], ground[1]),
+            mix(sky[0], ground[0]),
+            255,
+        ])
+    });
+    ImageSource::Render(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+}
+
+fn viewer_set() -> Vec<MediaViewerItem> {
+    vec![
+        MediaViewerItem::new("beach.jpg").src(photo(
+            960,
+            640,
+            [0x4a, 0x90, 0xd9],
+            [0xe8, 0xd0, 0x9a],
+        )),
+        MediaViewerItem::new("tower.png").src(photo(
+            480,
+            720,
+            [0x30, 0x20, 0x60],
+            [0xd0, 0x60, 0x50],
+        )),
+        MediaViewerItem::new("lake.jpg").src(photo(
+            800,
+            800,
+            [0x60, 0xb0, 0x90],
+            [0x20, 0x50, 0x60],
+        )),
+        MediaViewerItem::new("panorama.jpg").src(photo(
+            1600,
+            500,
+            [0xd0, 0x80, 0x40],
+            [0x30, 0x30, 0x50],
+        )),
+        MediaViewerItem::new("night.png").src(photo(
+            900,
+            600,
+            [0x10, 0x10, 0x30],
+            [0x40, 0x20, 0x50],
+        )),
+    ]
+}
+
+fn viewer(
+    items: Vec<MediaViewerItem>,
+    index: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let _ = (window, cx);
+    div()
+        .size_full()
+        .child(
+            MediaViewer::new("story-viewer", items, index)
+                .on_index_change(|_, _, _| {})
+                .on_download(|_, _, _| {}),
+        )
+        .into_any_element()
+}
+
+fn viewer_first(window: &mut Window, cx: &mut App) -> AnyElement {
+    viewer(viewer_set(), 0, window, cx)
+}
+
+fn viewer_middle(window: &mut Window, cx: &mut App) -> AnyElement {
+    viewer(viewer_set(), 2, window, cx)
+}
+
+fn viewer_last(window: &mut Window, cx: &mut App) -> AnyElement {
+    viewer(viewer_set(), 4, window, cx)
+}
+
+fn viewer_single(window: &mut Window, cx: &mut App) -> AnyElement {
+    viewer(viewer_set().into_iter().take(1).collect(), 0, window, cx)
+}
+
+fn viewer_loading(window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut items = viewer_set();
+    items[1] = MediaViewerItem::new("tower.png");
+    viewer(items, 1, window, cx)
+}
+
+fn viewer_failed(window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut items = viewer_set();
+    items[1] = MediaViewerItem::new("tower.png").failed(true);
+    viewer(items, 1, window, cx)
+}
+
+fn viewer_long_name(window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut items = viewer_set();
+    items[1] = MediaViewerItem::new(
+        "holiday-in-the-mountains-with-everyone-IMG_20261219_184512_final_v2_really-final.png",
+    )
+    .src(photo(480, 720, [0x30, 0x20, 0x60], [0xd0, 0x60, 0x50]));
+    viewer(items, 1, window, cx)
+}
+
+fn viewer_narrow(window: &mut Window, cx: &mut App) -> AnyElement {
+    // A wide picture and a long name in the middle of the set: the buttons overlay its edges.
+    let mut items = viewer_set();
+    items[3] = MediaViewerItem::new("panorama-from-the-top-of-the-hill.jpg").src(photo(
+        1600,
+        500,
+        [0xd0, 0x80, 0x40],
+        [0x30, 0x30, 0x50],
+    ));
+    viewer(items, 3, window, cx)
+}
+
+fn viewer_stories() -> Vec<Story> {
+    macro_rules! viewer_story {
+        ($name:literal, $mode:expr, $body:expr) => {
+            Story::new($name, |_, _, cx| {
+                view($mode, cx, |window, cx| $body(window, cx))
+            })
+        };
+    }
+    vec![
+        viewer_story!("kit-media-viewer--first", Mode::Dark, viewer_first),
+        viewer_story!("kit-media-viewer--first-light", Mode::Light, viewer_first),
+        viewer_story!("kit-media-viewer--middle", Mode::Dark, viewer_middle),
+        viewer_story!("kit-media-viewer--middle-light", Mode::Light, viewer_middle),
+        viewer_story!("kit-media-viewer--last", Mode::Dark, viewer_last),
+        viewer_story!("kit-media-viewer--last-light", Mode::Light, viewer_last),
+        viewer_story!("kit-media-viewer--single", Mode::Dark, viewer_single),
+        viewer_story!("kit-media-viewer--single-light", Mode::Light, viewer_single),
+        viewer_story!("kit-media-viewer--loading", Mode::Dark, viewer_loading),
+        viewer_story!(
+            "kit-media-viewer--loading-light",
+            Mode::Light,
+            viewer_loading
+        ),
+        viewer_story!("kit-media-viewer--failed", Mode::Dark, viewer_failed),
+        viewer_story!("kit-media-viewer--failed-light", Mode::Light, viewer_failed),
+        viewer_story!("kit-media-viewer--long-name", Mode::Dark, viewer_long_name),
+        viewer_story!(
+            "kit-media-viewer--long-name-light",
+            Mode::Light,
+            viewer_long_name
+        ),
+        viewer_story!("kit-media-viewer--narrow", Mode::Dark, viewer_narrow),
+        viewer_story!("kit-media-viewer--narrow-light", Mode::Light, viewer_narrow),
+    ]
+}
+
 pub fn stories() -> Vec<Story> {
     use Look::{Dark, Light, Tinted};
     vec![
@@ -346,4 +511,7 @@ pub fn stories() -> Vec<Story> {
         story!("kit-media-tile--small-tiles-light", Light, sizes_body),
         story!("kit-media-tile--phone-pair", Dark, phone_pair_body),
     ]
+    .into_iter()
+    .chain(viewer_stories())
+    .collect()
 }
