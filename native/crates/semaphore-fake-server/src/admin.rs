@@ -12,10 +12,12 @@
 
 use crate::scenario::{Community, entity_uuid};
 use crate::{Inner, lock};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use semaphore_wire::enums::{ChannelPreset, ChannelType};
 use semaphore_wire::types::{
-    AliasGroupMemberDto, ChannelMembershipResponseDto, CustomEmojiDto, InviteResponseDto,
-    MembershipResponseDto, SoundboardSoundDto, WebhookDto,
+    AliasGroupMemberDto, ChannelDto, ChannelMembershipResponseDto, CustomEmojiDto,
+    InviteResponseDto, MembershipResponseDto, SoundboardSoundDto, WebhookDto,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -309,8 +311,11 @@ pub(crate) fn alias_member(inner: &Inner, user_id: &str) -> AliasGroupMemberDto 
 /// A W5-A control (`POST /__control/{name}`), or `None` when the name isn't W5-A's.
 ///
 /// `w5a_state`: what the fake holds now (counts per kind), for tests.
-pub(crate) fn control(inner: &Inner, name: &str, _request: &Value) -> Option<Response> {
+/// `seed_private_channel { communityId, id, name, memberIds }`: a private text channel in a
+/// scenario community, with its member list, as a script's setup needs one.
+pub(crate) fn control(inner: &Inner, name: &str, request: &Value) -> Option<Response> {
     match name {
+        "seed_private_channel" => Some(seed_private_channel(inner, request)),
         "w5a_state" => {
             let admin = lock(&inner.admin);
             let counts: BTreeMap<&str, usize> = [
@@ -332,6 +337,101 @@ pub(crate) fn control(inner: &Inner, name: &str, _request: &Value) -> Option<Res
         }
         _ => None,
     }
+}
+
+fn seed_private_channel(inner: &Inner, request: &Value) -> Response {
+    let field = |key: &str| request.get(key).and_then(Value::as_str);
+    let invalid = |message: &str| inner.error(400, "VALIDATION_FAILED", message, false);
+    let (Some(community_id), Some(channel_id), Some(name)) =
+        (field("communityId"), field("id"), field("name"))
+    else {
+        return invalid("communityId, id and name are required");
+    };
+    let (community_id, channel_id, name) = (
+        community_id.to_owned(),
+        channel_id.to_owned(),
+        name.to_owned(),
+    );
+    let Some(entries) = request.get("memberIds").and_then(Value::as_array) else {
+        return invalid("memberIds must be a list of user ids");
+    };
+    let Some(member_ids) = entries
+        .iter()
+        .map(Value::as_str)
+        .map(|entry| entry.map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return invalid("memberIds must be a list of user ids");
+    };
+    for user_id in &member_ids {
+        if inner.user_entity(user_id).is_none() {
+            return invalid(&format!("{user_id} is not a user of the scenario"));
+        }
+    }
+    let now = inner.now();
+    let channel = {
+        let mut admin = lock(&inner.admin);
+        let Some(community) = admin.community_mut(inner, &community_id) else {
+            return inner.error(404, "NOT_FOUND", "Community not found", false);
+        };
+        if community
+            .channels
+            .iter()
+            .any(|channel| channel.id == channel_id)
+        {
+            return inner.error(409, "CONFLICT", "Channel already exists", false);
+        }
+        if community
+            .channels
+            .iter()
+            .any(|channel| channel.name == name)
+        {
+            return inner.error(
+                409,
+                "CONFLICT",
+                "Channel with this name already exists in the community",
+                false,
+            );
+        }
+        let position = community
+            .channels
+            .iter()
+            .filter(|channel| channel.type_ == ChannelType::Text)
+            .map(|channel| channel.position)
+            .max()
+            .unwrap_or(-1)
+            + 1;
+        let channel = ChannelDto {
+            community_id: community_id.clone(),
+            created_at: now,
+            id: channel_id.clone(),
+            is_private: true,
+            name,
+            position,
+            preset: ChannelPreset::Normal,
+            slowmode_seconds: 0,
+            type_: ChannelType::Text,
+        };
+        community.channels.push(channel.clone());
+        let rows = member_ids
+            .into_iter()
+            .map(|user_id| ChannelMembershipResponseDto {
+                added_by: None,
+                channel_id: channel_id.clone(),
+                id: entity_uuid(&format!("w29-seed-cm:{channel_id}:{user_id}")),
+                joined_at: now,
+                user: inner.user_entity(&user_id),
+                user_id,
+            })
+            .collect();
+        admin.private_members.insert(channel_id.clone(), rows);
+        channel
+    };
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::to_value(channel).expect("a channel serializes")),
+    )
+        .into_response()
 }
 
 /// A scenario id: already a UUID once loaded, or a readable one to convert.

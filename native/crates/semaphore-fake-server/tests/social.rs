@@ -1767,6 +1767,80 @@ async fn control_post_as_with_a_mention_notifies_the_mentioned_user() {
 }
 
 #[tokio::test]
+async fn control_post_as_takes_the_spans_it_is_given_and_stores_them() {
+    let (server, client, base) = showcase().await;
+    let mut me = connect_as(&base, &id("me")).await;
+    let spans = json!([
+        { "type": "PLAINTEXT", "text": "see " },
+        { "type": "CHANNEL_MENTION", "channelId": id("cc-lfg"), "text": "#wrong" },
+        { "type": "PLAINTEXT", "text": " soon" },
+    ]);
+    let (status, posted) = post(
+        &client,
+        &base,
+        "/__control/post_as",
+        json!({
+            "channelId": id("cc-general"),
+            "authorId": id("u-marcus"),
+            "spans": spans,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{posted}");
+    let heard = settle(&server, &mut [&mut me]).await;
+    assert_eq!(names(&heard[0]), vec!["newMessage"]);
+    let sent = heard[0][0].1["message"]["spans"]
+        .as_array()
+        .expect("the message's spans");
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["type"], "PLAINTEXT");
+    assert_eq!(sent[0]["text"], "see ");
+    assert_eq!(sent[1]["type"], "CHANNEL_MENTION");
+    assert_eq!(sent[1]["channelId"], id("cc-lfg"));
+    assert_eq!(sent[1]["text"], "#wrong");
+    assert_eq!(sent[2]["type"], "PLAINTEXT");
+    assert_eq!(sent[2]["text"], " soon");
+    let (status, page) = get(
+        &client,
+        &base,
+        &format!("/api/messages/channel/{}?limit=100", id("cc-general")),
+    )
+    .await;
+    assert_eq!(status, 200, "{page}");
+    let stored = page["messages"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .find(|message| message["id"] == posted["id"])
+        .expect("the posted message is stored");
+    assert_eq!(
+        stored["spans"], heard[0][0].1["message"]["spans"],
+        "the store keeps the spans it broadcast"
+    );
+
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/post_as",
+        json!({ "channelId": id("cc-general"), "authorId": id("u-marcus") }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/post_as",
+        json!({
+            "channelId": id("cc-general"),
+            "authorId": id("u-marcus"),
+            "spans": [],
+        }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+}
+
+#[tokio::test]
 async fn control_friend_request_as_is_a_received_request_me_can_accept() {
     let (server, client, base) = showcase().await;
     let mut me = connect_as(&base, &id("me")).await;

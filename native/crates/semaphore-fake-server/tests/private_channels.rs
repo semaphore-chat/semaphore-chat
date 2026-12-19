@@ -271,3 +271,122 @@ async fn a_private_channel_is_visible_readable_and_postable_only_to_its_list_and
     assert_eq!(status, 403, "and a member without a list cannot");
     let _ = server;
 }
+
+#[tokio::test]
+async fn the_seed_private_channel_control_creates_a_channel_with_its_own_members() {
+    let (_server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let private = id("cc-w29-private");
+    let hidden = id("cc-w29-hidden");
+    let priya = id("u-priya");
+    let marcus = id("u-marcus");
+    let samira = id("u-samira");
+    let (status, made) = post(
+        &client,
+        &base,
+        "/__control/seed_private_channel",
+        json!({
+            "communityId": couch,
+            "id": private,
+            "name": "w29-private",
+            "memberIds": [priya, marcus],
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["id"], private);
+    assert_eq!(made["isPrivate"], true);
+    let (status, made) = post(
+        &client,
+        &base,
+        "/__control/seed_private_channel",
+        json!({
+            "communityId": couch,
+            "id": hidden,
+            "name": "w29-hidden",
+            "memberIds": [samira],
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+
+    let priya_bearer = bearer_for(&client, &base, "pri", &priya).await;
+    let samira_bearer = bearer_for(&client, &base, "samira", &samira).await;
+    let list_path = format!("/api/channels/community/{couch}");
+    let (_, list) = send(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &list_path,
+        &priya_bearer,
+        None,
+    )
+    .await;
+    assert!(
+        channel_names(&list).contains(&"w29-private".to_owned()),
+        "a channel on priya's list: {list}"
+    );
+    assert!(
+        !channel_names(&list).contains(&"w29-hidden".to_owned()),
+        "not one off it: {list}"
+    );
+    let (_, list) = send(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &list_path,
+        &samira_bearer,
+        None,
+    )
+    .await;
+    assert!(
+        !channel_names(&list).contains(&"w29-private".to_owned()),
+        "not one on samira's list: {list}"
+    );
+    assert!(
+        channel_names(&list).contains(&"w29-hidden".to_owned()),
+        "a channel on hers: {list}"
+    );
+
+    let members_path = format!("/api/channel-membership/channel/{private}");
+    let (status, members) = send(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &members_path,
+        &priya_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{members}");
+    let listed: Vec<&str> = members
+        .as_array()
+        .expect("a member list")
+        .iter()
+        .map(|member| member["userId"].as_str().expect("a user id"))
+        .collect();
+    assert_eq!(listed, [priya.as_str(), marcus.as_str()]);
+    let (status, _) = send(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &members_path,
+        &samira_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, 403, "not on its list: {members_path}");
+
+    for body in [
+        json!({ "communityId": couch, "id": private, "name": "again", "memberIds": [] }),
+        json!({ "communityId": couch, "id": id("cc-w29-other"), "name": "w29-private", "memberIds": [] }),
+        json!({ "communityId": id("c-nope"), "id": id("cc-w29-other"), "name": "other", "memberIds": [] }),
+        json!({ "communityId": couch, "id": id("cc-w29-other"), "name": "other", "memberIds": [id("u-nope")] }),
+    ] {
+        let (status, _) = post(&client, &base, "/__control/seed_private_channel", body).await;
+        assert!(
+            (status == 400 || status == 404 || status == 409),
+            "a bad seed was refused: {status}"
+        );
+    }
+}

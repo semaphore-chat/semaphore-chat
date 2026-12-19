@@ -1,0 +1,100 @@
+# W29: the message fixes on this branch in the real app, against the showcase scenario, as Priya
+# (a Couch Co-op Member, not the instance owner) so a private channel she isn't on is really hidden
+# from her. Two private channels are seeded by the fake server's control:
+# - w29-private has Priya and Marcus; w29-hidden has Samira only.
+# 1. A message from Marcus mentioning #lfg (a channel Priya sees) draws "#lfg" from the channel
+#    list, not the span's own "#wrong-name", and clicking it opens #lfg.
+# 2. A message from Marcus mentioning w29-hidden (which Priya can't see) draws "#private-channel",
+#    never its name, and clicking it stays in #general.
+# 3. Priya types ":party:" in the composer. The server's recorded sendMessage carries the community
+#    emoji's EMOJI span (with its id), not ":party:" as plain text.
+# 4. Opening w29-private shows its own members (Priya and Marcus), not the community's (Aiko is
+#    absent); back in #general it shows the community's again (Aiko is there).
+# 5. #clips's first page is made to fail: "Couldn't load messages" and Try again show; Try again,
+#    the fault now spent, loads its messages.
+
+app 1280 800
+window activate
+wait idle
+server seed_private_channel "{\"communityId\": \"$ID(c-couch)\", \"id\": \"$ID(cc-w29-private)\", \"name\": \"w29-private\", \"memberIds\": [\"$ID(u-priya)\", \"$ID(u-marcus)\"]}"
+server seed_private_channel "{\"communityId\": \"$ID(c-couch)\", \"id\": \"$ID(cc-w29-hidden)\", \"name\": \"w29-hidden\", \"memberIds\": [\"$ID(u-samira)\"]}"
+server post_as "{\"channelId\": \"$ID(cc-w29-private)\", \"authorId\": \"$ID(u-marcus)\", \"text\": \"only the people on this list\"}"
+server sign_in_as "{\"username\": \"pri\", \"userId\": \"$ID(u-priya)\"}"
+click auth-connect
+wait core label "Username" within 5
+click auth-username
+type "pri"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core rows >= 14
+wait idle
+
+# 1. A visible channel mention names the channel and opens it.
+server post_as "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-marcus)\", \"spans\": [{\"type\": \"PLAINTEXT\", \"text\": \"look in \"}, {\"type\": \"CHANNEL_MENTION\", \"channelId\": \"$ID(cc-lfg)\", \"text\": \"#wrong-name\"}, {\"type\": \"PLAINTEXT\", \"text\": \" for a group\"}]}"
+wait core text "look in #lfg for a group"
+expect core no-text "#wrong-name"
+wait idle
+shot 01-visible-mention
+click-text "look in #lfg for a group" "#lfg"
+wait core channel $ID(cc-lfg)
+wait idle
+
+# 2. A mention of a channel she can't see is "#private-channel" and does nothing.
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core text "look in #lfg for a group"
+server post_as "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-marcus)\", \"spans\": [{\"type\": \"PLAINTEXT\", \"text\": \"hidden: \"}, {\"type\": \"CHANNEL_MENTION\", \"channelId\": \"$ID(cc-w29-hidden)\", \"text\": \"#w29-hidden\"}]}"
+wait core text "hidden: #private-channel"
+expect core no-text "hidden: #w29-hidden"
+wait idle
+shot 02-private-mention
+click-text "hidden: #private-channel" "#private-channel"
+wait idle
+expect core channel $ID(cc-general)
+expect core route channel/$ID(cc-general)
+
+# 3. A typed :name: goes as the community's custom emoji span.
+wait core w29 emoji $ID(c-couch) party $ID(emoji-party)
+click composer/field
+type "typed emoji test :party:"
+press enter
+wait core sent "typed emoji test"
+wait core w29 sent-emoji $ID(cc-general) party $ID(emoji-party)
+wait core file-ready $ID(emoji-party) within 10
+wait idle
+shot 03-typed-emoji
+
+# 4. The member list follows the channel: private channel's own, then the community's.
+click channel-$ID(cc-w29-private)
+wait core channel $ID(cc-w29-private)
+wait core text "only the people on this list"
+wait core requests ChannelMembershipController_findAllForChannel >= 1
+wait core element member-$ID(u-priya)
+wait core element member-$ID(u-marcus)
+wait core no-element member-$ID(u-aiko)
+wait idle
+shot 04-private-members
+click channel-$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core element member-$ID(u-aiko)
+wait idle
+shot 05-public-members
+
+# 5. A failed first page says so, and Try again loads it once the server answers.
+server fail_route "{\"operationId\": \"MessagesController_findAllForChannel\", \"status\": 503, \"code\": \"UNAVAILABLE\"}"
+navigate /community/$ID(c-couch)/channel/$ID(cc-clips)
+wait core route channel/$ID(cc-clips)
+wait core label "Couldn't load messages. Couldn't load this. Try again."
+wait core w5 label messages-load-failed-error-action "Try again"
+wait idle
+shot 06-load-failed
+click messages-load-failed-error-action
+wait core text "from last night"
+wait core no-element messages-load-failed-error-action
+wait idle
+shot 07-retried
