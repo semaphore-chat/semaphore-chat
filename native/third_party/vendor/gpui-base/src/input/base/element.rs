@@ -783,14 +783,25 @@ impl<M: InputModeKind> TextElement<M> {
 
         window.on_mouse_event({
             let state = self.state.clone();
-            move |_: &MouseUpEvent, phase, _, cx| {
+            move |event: &MouseUpEvent, phase, _, cx| {
                 if !phase.bubble() {
                     return;
                 }
 
                 // Stop auto-scroll when mouse up, and also stop selecting.
-                state.update(cx, |state, _| {
+                state.update(cx, |state, cx| {
                     state.auto_scroll.stop();
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    if event.button == MouseButton::Left && state.selecting {
+                        state.publish_primary(cx);
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+                    let _ = (event, cx);
+                    // A middle release during a left drag must not end the drag on Linux.
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    if event.button == MouseButton::Middle {
+                        return;
+                    }
                     state.selecting = false;
                     state.column_select_start = None;
                 });

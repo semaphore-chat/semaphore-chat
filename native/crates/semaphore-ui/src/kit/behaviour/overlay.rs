@@ -678,7 +678,9 @@ pub(crate) fn listen(host: &Entity<BehaviourHost>, window: &mut Window) {
     });
     let down = host.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+        if phase != DispatchPhase::Capture
+            || !matches!(event.button, MouseButton::Left | MouseButton::Middle)
+        {
             return;
         }
         let swallowed = down.update(cx, |host, _| {
@@ -704,7 +706,9 @@ pub(crate) fn listen(host: &Entity<BehaviourHost>, window: &mut Window) {
     });
     let up = host.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+        if phase != DispatchPhase::Capture
+            || !matches!(event.button, MouseButton::Left | MouseButton::Middle)
+        {
             return;
         }
         let press = up.update(cx, |host, _| {
