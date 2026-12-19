@@ -386,6 +386,58 @@ async fn channels_are_made_renamed_moved_and_deleted_as_the_backend_does() {
 }
 
 #[tokio::test]
+async fn private_channel_members_are_listed_only_to_those_who_see_the_channel() {
+    let (_server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/channels",
+        json!({ "name": "secret", "communityId": couch, "type": "TEXT", "isPrivate": true }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let secret = body["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/channel-membership/channel/{secret}");
+    let samira = bearer_for(&client, &base, "samira-login", &id("u-samira")).await;
+
+    // A community member off the private channel's list can't read its members.
+    let (status, body) = send_as(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &path,
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+
+    // The owner sees it, and once samira is on the list she does too.
+    let (_, members) = get(&client, &base, &path).await;
+    assert_eq!(members.as_array().unwrap().len(), 1);
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/channel-membership",
+        json!({ "channelId": secret, "userId": id("u-samira") }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = send_as(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &path,
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_private_channel_is_told_only_to_its_members_and_needs_them_added() {
     let (server, client, base) = showcase().await;
     let couch = id("c-couch");

@@ -8,7 +8,7 @@ use common::w5a::*;
 use common::*;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, ChannelDraft, ChannelKind, ChannelMove, CommunityPatch,
-    DraftFile, ImageChange, InviteDraft, LoadState, RemovalCause, SoundDraft,
+    DraftFile, ImageChange, InviteDraft, LoadState, RemovalCause, SoundDraft, ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
@@ -667,6 +667,144 @@ async fn private_members_list_add_and_remove() {
         .await
         .unwrap();
     assert_eq!(rig.core.private_members(TEXT_A.into()).members.len(), 1);
+}
+
+#[tokio::test]
+async fn channel_members_join_the_list_with_presence_and_leave_roles_empty() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([
+            private_member_json("ann", TEXT_A),
+            private_member_json(BOB, TEXT_A)
+        ]),
+    );
+    rig.backend
+        .bulk_presence
+        .lock()
+        .unwrap()
+        .insert("ann".into(), true);
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert_eq!(view.state, LoadState::Loading);
+    assert!(view.members.is_empty());
+    rig.settle().await;
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert_eq!(view.state, LoadState::Ready);
+    assert_eq!(view.members.len(), 2);
+    assert_eq!(view.members[0].user.username, "ann");
+    assert!(view.members[0].online);
+    assert!(!view.members[1].online);
+    assert!(
+        view.members
+            .iter()
+            .all(|member| member.roles.is_empty() && member.display_role.is_none())
+    );
+}
+
+#[tokio::test]
+async fn channel_members_fail_on_403_and_never_fall_back_to_community_members() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .fail_next("private_members", refusal(403, "FORBIDDEN"));
+    assert_eq!(
+        rig.core.channel_members(TEXT_A.into()).state,
+        LoadState::Loading
+    );
+    rig.settle().await;
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert!(
+        matches!(view.state, LoadState::Failed { .. }),
+        "{:?}",
+        view.state
+    );
+    assert!(view.members.is_empty());
+}
+
+#[tokio::test]
+async fn channel_members_fail_when_the_presence_map_fails() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([private_member_json("ann", TEXT_A)]),
+    );
+    *rig.backend.presence_error.lock().unwrap() = Some(refusal(429, "RATE_LIMITED"));
+    rig.core.channel_members(TEXT_A.into());
+    rig.settle().await;
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert!(
+        matches!(view.state, LoadState::Failed { .. }),
+        "{:?}",
+        view.state
+    );
+}
+
+#[tokio::test]
+async fn channel_members_read_again_after_a_kick_leave_or_ban() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([
+            private_member_json("ann", TEXT_A),
+            private_member_json(BOB, TEXT_A)
+        ]),
+    );
+    rig.core.channel_members(TEXT_A.into());
+    rig.settle().await;
+    assert_eq!(rig.core.channel_members(TEXT_A.into()).members.len(), 2);
+    assert_eq!(rig.backend.w4.count("private_members"), 1);
+
+    rig.backend.w4.answer(
+        "private_members",
+        json!([private_member_json("ann", TEXT_A)]),
+    );
+    for event_name in ["userKicked", "userBanned", "memberLeftCommunity"] {
+        let before = rig.backend.w4.count("private_members");
+        rig.core.ingest(event(
+            event_name,
+            json!({ "communityId": COMMUNITY, "userId": BOB, "moderatorId": ME }),
+        ));
+        rig.settle().await;
+        assert_eq!(
+            rig.backend.w4.count("private_members"),
+            before + 1,
+            "{event_name} re-reads the list"
+        );
+        let view = rig.core.channel_members(TEXT_A.into());
+        assert_eq!(view.members.len(), 1);
+        assert_eq!(view.members[0].user.username, "ann");
+    }
+}
+
+#[tokio::test]
+async fn a_channel_member_list_reads_again_when_presence_changes() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([private_member_json("ann", TEXT_A)]),
+    );
+    rig.core.channel_members(TEXT_A.into());
+    rig.settle().await;
+
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": "ann" })));
+    let events = rig.settle().await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CoreEvent::ViewChanged { view: ViewKey::PrivateMembers { channel_id } }
+            if channel_id == TEXT_A
+    )));
+    assert!(rig.core.channel_members(TEXT_A.into()).members[0].online);
+
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": "stranger" })));
+    let events = rig.settle().await;
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        CoreEvent::ViewChanged {
+            view: ViewKey::PrivateMembers { .. }
+        }
+    )));
 }
 
 #[tokio::test]

@@ -255,11 +255,16 @@ impl State {
     /// The views that show this query's loading or failed state: its [`view_for`], or for a query
     /// that fans out, every view reading it (the reconnect table's mapping).
     pub(crate) fn views_showing(&self, key: &QueryKey) -> Vec<ViewKey> {
-        if fans_out(key) {
+        let mut views = if fans_out(key) {
             self.views_reading(key)
         } else {
             view_for(key).into_iter().collect()
+        };
+        // The private members sheet joins the presence map, so its failure is its failed state.
+        if key.op() == keys::PRESENCE {
+            views.extend(self.private_member_views(None));
         }
+        views
     }
 
     pub(crate) fn user_or_stub(&self, id: &str) -> UserView {
@@ -486,6 +491,7 @@ impl State {
                 self.view_changed(ViewKey::Members { community_id });
             }
         }
+        self.private_members_changed(user_id);
     }
 
     /// `(on screen, still needs its first page)` after opening a conversation.

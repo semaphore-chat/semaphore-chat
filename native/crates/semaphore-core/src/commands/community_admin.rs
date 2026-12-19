@@ -34,9 +34,10 @@ use crate::cache::{CacheValue, QueryKey, keys};
 use crate::client::{Core, Effect, Services, State, user_view};
 use crate::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, ChannelDraft,
-    ChannelKind, ChannelMove, CommunityPatch, CommunitySettingsView, Conversation, DraftFile,
-    ErrorView, FINISHED_KEPT, ImageChange, PrivateMemberRow, PrivateMembersView, RemovalCause,
-    UploadView, UserView, ViewKey, VoiceRoom, VoiceView,
+    ChannelKind, ChannelMembersView, ChannelMove, CommunityPatch, CommunitySettingsView,
+    Conversation, DraftFile, ErrorView, FINISHED_KEPT, ImageChange, LoadState, MemberView,
+    PrivateMemberRow, PrivateMembersView, RemovalCause, UploadView, UserView, ViewKey, VoiceRoom,
+    VoiceView,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -415,6 +416,34 @@ impl State {
         };
         self.view_changed(view);
         true
+    }
+
+    /// The private member lists showing this user, or all of them when `None`.
+    pub(crate) fn private_member_views(&self, user_id: Option<&str>) -> Vec<ViewKey> {
+        let mut views = Vec::new();
+        for key in self.cache.keys_with_op(k::PRIVATE_MEMBERS) {
+            let listed = user_id.is_none_or(|user_id| {
+                self.w5a_private_members(&key)
+                    .is_some_and(|members| members.iter().any(|member| member.user_id == user_id))
+            });
+            if listed && let Some(channel_id) = key.segments.get(1).cloned() {
+                views.push(ViewKey::PrivateMembers { channel_id });
+            }
+        }
+        views
+    }
+
+    /// Presence or a user changed: every private member list showing them reads again.
+    pub(crate) fn private_members_changed(&mut self, user_id: Option<&str>) {
+        for view in self.private_member_views(user_id) {
+            self.view_changed(view);
+        }
+    }
+
+    /// A member left, was kicked or was banned: every open private channel member list reads again,
+    /// as that member may have been on it.
+    pub(crate) fn private_members_reread(&mut self) {
+        self.invalidate(&keys::op(k::PRIVATE_MEMBERS));
     }
 
     /// The channel in the community's cached list, and the list's key.
@@ -1393,6 +1422,63 @@ impl Core {
             },
         )
         .map(|_| ())
+    }
+
+    /// A private channel's members for the members sheet, joined with presence. Roles stay empty,
+    /// as in the old app, so the list groups only Online and Offline. `Failed` if the list or the
+    /// presence map failed, so a caller never shows the wrong people.
+    pub fn channel_members(&self, channel_id: String) -> ChannelMembersView {
+        self.write(|state, now| {
+            let key = keys::scoped(k::PRIVATE_MEMBERS, &channel_id);
+            let presence_key = keys::op(keys::PRESENCE);
+            state.w5a_ensure(&key, now, true);
+            state.ensure_query(presence_key.clone());
+            let load = match (
+                state.query_load_state(&key),
+                state.query_load_state(&presence_key),
+            ) {
+                (LoadState::Failed { error }, _) | (_, LoadState::Failed { error }) => {
+                    LoadState::Failed { error }
+                }
+                (LoadState::Loading, _) | (_, LoadState::Loading) => LoadState::Loading,
+                _ => LoadState::Ready,
+            };
+            let me_id = state.me_id().to_owned();
+            let online = state.cache.presence(&presence_key);
+            let members = state
+                .w5a_private_members(&key)
+                .map(|members| {
+                    members
+                        .iter()
+                        .map(|member| {
+                            let user = state
+                                .cache
+                                .user(&keys::scoped(keys::USER, &member.user_id))
+                                .or(member.user.as_ref());
+                            MemberView {
+                                user: user.map(user_view).unwrap_or_else(|| UserView {
+                                    id: member.user_id.clone(),
+                                    ..UserView::default()
+                                }),
+                                status: user.and_then(|user| user.status.clone()),
+                                online: member.user_id == me_id
+                                    || online
+                                        .and_then(|online| online.get(&member.user_id))
+                                        .copied()
+                                        .unwrap_or(false),
+                                display_role: None,
+                                roles: Vec::new(),
+                                joined_at_ms: Some(member.joined_at.as_millisecond()),
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            ChannelMembersView {
+                state: load,
+                members,
+            }
+        })
     }
 
     /// A private channel's members (`ViewKey::PrivateMembers`).

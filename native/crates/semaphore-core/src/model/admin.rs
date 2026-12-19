@@ -4,7 +4,9 @@
 //! What this user may do here is `CommunityPermissionsView` (W5-B's): a UI shows an action only
 //! when its flag there says so, and never decides from roles itself.
 
-use super::{ChannelKind, DraftFile, ErrorView, ImageChange, LoadState, UploadView, UserView};
+use super::{
+    ChannelKind, DraftFile, ErrorView, ImageChange, LoadState, MemberView, UploadView, UserView,
+};
 
 /// A settings form's change on its way, and why the last one failed. Each view below carries one.
 ///
@@ -203,6 +205,14 @@ pub struct PrivateMembersView {
     pub channel_id: String,
     pub members: Vec<PrivateMemberRow>,
     pub op: AdminOp,
+}
+
+/// `Core::channel_members`: a private channel's members for the members sheet, joined with
+/// presence. `ViewKey::PrivateMembers { channel_id }` says when to read again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChannelMembersView {
+    pub state: LoadState,
+    pub members: Vec<MemberView>,
 }
 
 /// A mention group (`@group`), as the list shows it.
