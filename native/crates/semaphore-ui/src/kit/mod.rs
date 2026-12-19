@@ -101,7 +101,7 @@ pub use overlays::{
     MenuTone, Paper, Placement, Popover, PopoverPadding, PopoverPanel, SecondaryTone, Tip,
     with_tip,
 };
-pub(crate) use overlays::{overlay_surface, type_text};
+pub(crate) use overlays::type_text;
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};

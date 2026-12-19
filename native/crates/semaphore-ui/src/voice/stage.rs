@@ -8,14 +8,14 @@ use super::connection::quality_bars;
 use super::demands::{self, DemandKeeper};
 use super::frames::{Fit, VideoFrames};
 use super::model::{
-    QualityLevel, StageLayout, StageMode, StageView, StreamKind, Tile, TileContent, TileDemand,
-    VoiceController, VoiceStageModel, Watch, build_tiles, display_name, grid_columns, initial,
-    stage_layout, tile_hue,
+    CallViewPrefs, QualityLevel, StageLayout, StageMode, StageView, StreamKind, Tile, TileContent,
+    TileDemand, TileFilter, VoiceController, VoiceStageModel, Watch, build_tiles, display_name,
+    filter_tiles, grid_columns, initial, stage_layout, tile_hue,
 };
 use super::soundboard::SoundboardBar;
 use crate::kit::{
-    Avatar, AvatarSize, Button, ControlSize, Icon, IconButton, IconButtonVariant, MediaKind,
-    MediaStatus, MediaTile, Slider, Surface, SurfaceScope, ToastAnchor, VideoFit, type_text,
+    Button, ControlSize, Icon, IconButton, IconButtonVariant, MediaKind, MediaStatus, MediaTile,
+    Slider, Surface, SurfaceScope, ToastAnchor, VideoFit, type_text,
 };
 use crate::theme::Sem;
 use crate::theme::SemTheme;
@@ -28,7 +28,7 @@ use semaphore_design::lounge::{
     BORDER_HAIRLINE, ICON_MD, RADIUS_CARD, RADIUS_FULL, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
     TEXT_META, TEXT_TITLE,
 };
-use semaphore_design::{LoungeIcon, person_colour};
+use semaphore_design::LoungeIcon;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -40,6 +40,8 @@ const NARROW_WIDTH: f32 = 768.;
 /// `GRID_TILE_MAX_WIDTH`: a tile needn't grow past what a person needs.
 const GRID_TILE_MAX_WIDTH: f32 = 640.;
 const STRIP_WIDTH: f32 = 200.;
+/// The strip in a narrow window that is wider than tall (480x360): it leaves the large tile room.
+const NARROW_STRIP_WIDTH: f32 = 120.;
 const PHONE_ROW_HEIGHT: f32 = 120.;
 /// `PHONE_COMPACT_TILE_THRESHOLD` and friends: past this many on a phone, tiles stop shrinking.
 const PHONE_COMPACT_THRESHOLD: usize = 6;
@@ -53,9 +55,6 @@ const TILE_RATIO: f32 = 16. / 9.;
 /// it costs next to nothing when none arrived.
 const FRAME_POLL: Duration = Duration::from_millis(8);
 const IDLE_POLL: Duration = Duration::from_millis(100);
-
-/// The hover key of your own screen's preview, which isn't a tile of the stage.
-const SELF_SHARE_KEY: &str = "self-share-preview";
 
 /// What a grid slot gives up of its width, in logical pixels.
 const GRID_SLOT_MARGIN: f32 = 0.01;
@@ -79,6 +78,13 @@ impl Place {
     fn focused(self) -> bool {
         matches!(self, Place::Main | Place::Alone | Place::Fill)
     }
+}
+
+/// Which of your own pictures you hid and that exist to hide: what the toolbar's pills bring back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Hidden {
+    camera: bool,
+    screen: bool,
 }
 
 /// The volume a screen share's mute button gives back: what it was before the mute, else as sent.
@@ -204,8 +210,6 @@ pub struct VoiceStage {
     /// Volumes the tile sent that core hasn't echoed back yet, by identity, so `set_model` can
     /// tell an echo of ours from a change made elsewhere (the participant menu).
     volume_sent: HashMap<String, Vec<u32>>,
-    /// Your own screen preview's Hide: a Tab stop, shown while it has the focus.
-    self_share_focus: FocusHandle,
     /// Takes the focus while a picture fills the window, so Esc is its.
     fill_focus: FocusHandle,
     /// While a picture fills the window: what had the focus before (`None` inside: nothing did),
@@ -266,7 +270,6 @@ impl VoiceStage {
             volume_slider: None,
             volume_focus: HashMap::new(),
             volume_sent: HashMap::new(),
-            self_share_focus: cx.focus_handle(),
             fill_focus: cx.focus_handle(),
             focus_before: None,
             soundboard: SoundboardBar::default(),
@@ -284,7 +287,7 @@ impl VoiceStage {
         let left = model.voice.status == VoiceStatus::Disconnected
             && self.model.voice.status != VoiceStatus::Disconnected;
         if left || model.voice.room != self.model.voice.room {
-            self.view = StageView::default();
+            self.view = StageView::starting(self.view.prefs);
             self.muted_from.clear();
             self.volume_hover = None;
             self.volume_slider = None;
@@ -323,10 +326,19 @@ impl VoiceStage {
         cx.notify();
     }
 
-    /// The call surface's thumbnail or Watch: that stream alone in Spotlight when the call view
-    /// shows. A fill it clears gives its focus back at the next draw.
+    /// What the app remembered from earlier calls (the layout last chosen, who gets a tile), when
+    /// the stage starts: the view starts on it. Choices made on the stage go back through
+    /// [`VoiceController::remember_call_view`].
+    pub fn set_prefs(&mut self, prefs: CallViewPrefs, cx: &mut Context<Self>) {
+        self.view = StageView::starting(prefs);
+        cx.notify();
+    }
+
+    /// The call surface's thumbnail or Watch, or the floating card's Open: that stream, in the
+    /// layout last chosen, when the call view shows. A fill it clears gives its focus back at the
+    /// next draw.
     pub fn focus_stream(&mut self, watch: &Watch, cx: &mut Context<Self>) {
-        self.view.spotlight(&watch.tile_key());
+        self.view.open(&watch.tile_key());
         cx.notify();
     }
 
@@ -354,6 +366,23 @@ impl VoiceStage {
 
     fn update_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut StageView)) {
         change(&mut self.view);
+        cx.notify();
+    }
+
+    /// A layout button: the layout, and the one the next call starts on.
+    fn choose_mode(&mut self, mode: StageMode, cx: &mut Context<Self>) {
+        self.view.choose_mode(mode);
+        self.controller.remember_call_view(self.view.prefs);
+        cx.notify();
+    }
+
+    /// The "only show people sharing" switch.
+    fn toggle_filter(&mut self, cx: &mut Context<Self>) {
+        self.view.prefs.tiles = match self.view.prefs.tiles {
+            TileFilter::Everyone => TileFilter::Sharing,
+            TileFilter::Sharing => TileFilter::Everyone,
+        };
+        self.controller.remember_call_view(self.view.prefs);
         cx.notify();
     }
 
@@ -979,6 +1008,18 @@ impl VoiceStage {
                 },
             ));
         }
+        if place != Place::Fill && tile.participant.is_self && tile.is_screen() {
+            let controller = self.controller.clone();
+            row = row.child(
+                IconButton::new("voice-stop-share", LoungeIcon::ScreenShare, "Stop sharing")
+                    .small()
+                    .variant(IconButtonVariant::Danger)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        controller.toggle_screen_share();
+                    }),
+            );
+        }
         let (label, icon, id) = if place == Place::Fill {
             (
                 "Exit full window",
@@ -1108,7 +1149,7 @@ impl VoiceStage {
         let (focused, others): (Vec<&Tile>, Vec<&Tile>) =
             tiles.iter().partition(|tile| tile.key == main);
         let stacked = narrow && portrait;
-        let mut strip = div().id("voice-strip").overflow_y_scroll();
+        let mut strip = div().id("voice-strip").test_support().overflow_y_scroll();
         strip = if stacked {
             // Only a row gap: two half-width slots plus a column gap wouldn't fit on one line.
             strip
@@ -1127,7 +1168,11 @@ impl VoiceStage {
                 .flex_col()
                 .flex_shrink_0()
                 .gap(px(SPACE_SM))
-                .w(px(STRIP_WIDTH))
+                .w(px(if narrow {
+                    NARROW_STRIP_WIDTH
+                } else {
+                    STRIP_WIDTH
+                }))
                 .h_full()
                 .px(px(SPACE_XS))
         };
@@ -1223,31 +1268,49 @@ impl VoiceStage {
         .into_any_element()
     }
 
-    /// The row over the tiles: the layout buttons (not on a phone, as the web), and, while you hid
-    /// your own camera or screen preview, the pill that brings them back.
+    /// The row over the tiles: the pills that bring back what you hid, the "only show people
+    /// sharing" switch and the three layout buttons. It wraps, so a narrow window gets a second
+    /// row rather than a cut-off one.
     fn toolbar(
         &self,
         layouts: bool,
-        hidden: Option<&ParticipantView>,
+        hidden: Hidden,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        if !layouts && hidden.is_none() {
+        if !layouts && !hidden.camera && !hidden.screen {
             return None;
         }
         let entity = cx.entity().downgrade();
         let mut row = div()
             .id("voice-toolbar")
             .flex()
+            .flex_wrap()
             .flex_shrink_0()
             .justify_end()
             .items_center()
             .gap(px(SPACE_XS))
             .px(px(SPACE_SM))
             .pt(px(SPACE_SM));
-        if let Some(me) = hidden {
-            row = row.child(self.hidden_pill(me, cx));
+        if hidden.camera {
+            row = row.child(self.hidden_pill(StreamKind::Camera, cx));
+        }
+        if hidden.screen {
+            row = row.child(self.hidden_pill(StreamKind::Screen, cx));
         }
         if layouts {
+            let stage = entity.clone();
+            row = row.child(
+                IconButton::new(
+                    "voice-filter-sharing",
+                    LoungeIcon::Users,
+                    "Only show people sharing",
+                )
+                .small()
+                .selected(self.view.prefs.tiles == TileFilter::Sharing)
+                .on_click(move |_, _, cx| {
+                    stage.update(cx, |stage, cx| stage.toggle_filter(cx)).ok();
+                }),
+            );
             for (mode, id, icon, label) in [
                 (
                     StageMode::Grid,
@@ -1275,9 +1338,7 @@ impl VoiceStage {
                         .selected(self.view.mode == mode)
                         .on_click(move |_, _, cx| {
                             stage
-                                .update(cx, |stage, cx| {
-                                    stage.update_view(cx, |view| view.set_mode(mode))
-                                })
+                                .update(cx, |stage, cx| stage.choose_mode(mode, cx))
                                 .ok();
                         }),
                 );
@@ -1286,47 +1347,44 @@ impl VoiceStage {
         Some(row)
     }
 
-    /// "You · hidden · Show", with your avatar: hiding only changed your own view (the camera
-    /// still sends), and Show puts back both your camera and your screen's preview.
-    fn hidden_pill(&self, me: &ParticipantView, cx: &mut Context<Self>) -> impl IntoElement {
+    /// "Camera hidden · Show" or "Screen hidden · Show": hiding only changed your own view (the
+    /// camera and the share still send), and Show brings back that one stream alone.
+    fn hidden_pill(&self, kind: StreamKind, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let stage = cx.entity().downgrade();
+        let (name, label, show_label) = match kind {
+            StreamKind::Camera => ("camera", "Camera hidden \u{b7}", "Show your camera"),
+            StreamKind::Screen => ("screen", "Screen hidden \u{b7}", "Show your screen"),
+        };
         div()
-            .id("voice-self-hidden")
+            .id(SharedString::from(format!("voice-self-hidden-{name}")))
             .test_support()
             .flex()
             .items_center()
             .gap(px(SPACE_XS))
-            .pl(px(SPACE_XS))
+            .pl(px(SPACE_SM))
             .rounded(px(RADIUS_FULL))
             .border_1()
             .border_color(sem.role.hairline)
+            .child(type_text(TEXT_META, label).text_color(sem.role.text_secondary))
             .child(
-                Avatar::new(display_name(me).to_owned())
-                    .size(AvatarSize::Xs)
-                    .colour(person_colour(Some(&me.user.id)))
-                    .file(me.user.avatar_file_id.as_deref())
-                    .decorative(true),
-            )
-            .child(
-                type_text(TEXT_META, "You \u{b7} hidden \u{b7}")
-                    .text_color(sem.role.text_secondary),
-            )
-            .child(
-                Button::new("voice-self-show", "Show")
-                    .text()
-                    .size(ControlSize::Sm)
-                    .accessibility_label("Show your own video")
-                    .on_click(move |_, _, cx| {
-                        stage
-                            .update(cx, |stage, cx| {
-                                stage.update_view(cx, |view| {
-                                    view.hide_camera = false;
-                                    view.hide_screen = false;
-                                })
+                Button::new(
+                    SharedString::from(format!("voice-self-show-{name}")),
+                    "Show",
+                )
+                .text()
+                .size(ControlSize::Sm)
+                .accessibility_label(show_label)
+                .on_click(move |_, _, cx| {
+                    stage
+                        .update(cx, |stage, cx| {
+                            stage.update_view(cx, |view| match kind {
+                                StreamKind::Camera => view.hide_camera = false,
+                                StreamKind::Screen => view.hide_screen = false,
                             })
-                            .ok();
-                    }),
+                        })
+                        .ok();
+                }),
             )
     }
 
@@ -1385,131 +1443,6 @@ impl VoiceStage {
                     .w(px(w))
                     .child(self.tile(tile, Place::Grid, true, cx))
             }))
-    }
-
-    /// Our own screen as a small live tile, with the way to stop it. The engine already sends
-    /// preview frames under the share's sid (the same path as our camera), so this only draws
-    /// them.
-    fn self_share_preview(
-        &self,
-        tile: &Tile,
-        narrow: bool,
-        sem: &Sem,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(sid) = tile.track_sid().map(str::to_owned) else {
-            return div().into_any_element();
-        };
-        let frames = self.frames.clone();
-        let visible = self.visible.clone();
-        let controller = self.controller.clone();
-        let width = if narrow { 148. } else { 240. };
-        let inset = if narrow { SPACE_SM } else { 16. };
-        // A card of its own over the stage: GPUI clips the video to the tile's rectangle, and the
-        // tile paints its rounded corners in the colour of the surface it is on. Floating over
-        // other tiles, that colour has to be what is really behind it: this card's.
-        let card = crate::kit::overlay_surface(div(), sem)
-            .id("voice-self-share")
-            .test_support()
-            .absolute()
-            .right(px(inset))
-            .bottom(px(inset))
-            .w(px(width))
-            // Padding enough that the tile's square corner (where its masks paint) stays inside
-            // this card's concentric rounded corner: sqrt(2) * RADIUS_CARD <= RADIUS_CARD + pad.
-            .p(px(SPACE_SM))
-            .rounded(px(RADIUS_CARD + SPACE_SM))
-            .flex()
-            .flex_col()
-            .gap(px(SPACE_XS))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                let key = SELF_SHARE_KEY.to_owned();
-                if *hovered {
-                    this.hovered = Some(key);
-                } else if this.hovered.as_ref() == Some(&key) {
-                    this.hovered = None;
-                }
-                cx.notify();
-            }))
-            .child(
-                // Clipped to the tile's box: the corner masks reach past it, and nothing is
-                // outside it here (a preview never wears the speaking ring).
-                div().w_full().overflow_hidden().child(
-                    MediaTile::new("voice-self-share-tile", "Your screen", MediaKind::Screen)
-                        .on_surface(Surface::Surface)
-                        .video(move |slot| {
-                            let frames = frames.clone();
-                            let visible = visible.clone();
-                            let demand_sid = sid.clone();
-                            canvas(
-                                move |bounds, window, _| {
-                                    let on_screen = window.content_mask().bounds.intersect(&bounds);
-                                    if f32::from(on_screen.size.width) > 0.0
-                                        && f32::from(on_screen.size.height) > 0.0
-                                    {
-                                        let scale = window.scale_factor();
-                                        visible.borrow_mut().push(TileDemand {
-                                            track_sid: demand_sid.clone(),
-                                            width_px: (f32::from(bounds.size.width) * scale) as u32,
-                                            height_px: (f32::from(bounds.size.height) * scale)
-                                                as u32,
-                                            focused: false,
-                                        });
-                                    }
-                                },
-                                move |bounds, _, window, cx| {
-                                    frames.paint(
-                                        &sid,
-                                        bounds,
-                                        slot.radius,
-                                        Fit::Contain,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )
-                            .absolute()
-                            .size_full()
-                            .into_any_element()
-                        }),
-                ),
-            )
-            .child(
-                Button::new("voice-stop-share", "Stop sharing")
-                    .soft()
-                    .size(ControlSize::Sm)
-                    .full_width()
-                    .on_click(move |_, _, _| controller.toggle_screen_share()),
-            );
-        // Hide, where every tile has its buttons: over the picture's top-left.
-        let stage = cx.entity().downgrade();
-        // Always there, so it's a Tab stop; drawn while hovered or holding the focus.
-        let shown = self.hovered.as_deref() == Some(SELF_SHARE_KEY)
-            || self.self_share_focus.is_focused(window);
-        let focus = self.self_share_focus.clone();
-        let hide = Some({
-            div()
-                .when(!shown, |hidden| hidden.opacity(0.))
-                .absolute()
-                .top(px(2. * SPACE_SM))
-                .left(px(2. * SPACE_SM))
-                .child(
-                    IconButton::new("voice-self-share-hide", LoungeIcon::EyeOff, "Hide")
-                        .small()
-                        .variant(IconButtonVariant::Soft)
-                        .track_focus(&focus)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            stage
-                                .update(cx, |stage, cx| {
-                                    stage.update_view(cx, |view| view.hide_screen = true)
-                                })
-                                .ok();
-                        }),
-                )
-        });
-        SurfaceScope::new(Surface::Surface, card.children(hide)).into_any_element()
     }
 
     fn empty(&self, sem: &Sem) -> impl IntoElement {
@@ -1745,16 +1678,10 @@ impl Render for VoiceStage {
         let viewport = window.viewport_size();
         let narrow = f32::from(viewport.width) < NARROW_WIDTH;
         let portrait = viewport.height > viewport.width;
-        let mut tiles = build_tiles(&self.model.voice, &self.model.watched, &self.view);
-        // Our own screen is the small preview tile, not part of the grid or stage, as the web
-        // keeps the local share out of everyone else's stage.
-        let own_screen = tiles
-            .iter()
-            .find(|tile| tile.participant.is_self && tile.is_screen())
-            .cloned();
-        if own_screen.is_some() {
-            tiles.retain(|tile| !(tile.participant.is_self && tile.is_screen()));
-        }
+        let tiles = filter_tiles(
+            build_tiles(&self.model.voice, &self.model.watched, &self.view),
+            self.view.prefs.tiles,
+        );
         let live: Vec<String> = tiles
             .iter()
             .filter(|tile| {
@@ -1780,15 +1707,13 @@ impl Render for VoiceStage {
             }
         }
         let me = self.model.voice.participants.iter().find(|p| p.is_self);
-        let hidden = me
-            .filter(|me| {
-                (self.view.hide_camera && me.camera.is_some())
-                    || (self.view.hide_screen && own_screen.is_some())
-            })
-            .cloned();
+        let hidden = Hidden {
+            camera: self.view.hide_camera && me.is_some_and(|me| me.camera.is_some()),
+            screen: self.view.hide_screen && me.is_some_and(|me| me.screen_share.is_some()),
+        };
         let toolbar = self.toolbar(
-            !narrow && !matches!(layout, StageLayout::Empty | StageLayout::Solo),
-            hidden.as_ref(),
+            !matches!(layout, StageLayout::Empty | StageLayout::Solo),
+            hidden,
             cx,
         );
         let body = match layout {
@@ -1807,10 +1732,6 @@ impl Render for VoiceStage {
                 .spotlight(tiles.iter().find(|tile| tile.key == main), narrow, cx)
                 .into_any_element(),
         };
-        let preview = own_screen
-            .as_ref()
-            .filter(|_| !self.view.hide_screen)
-            .map(|tile| self.self_share_preview(tile, narrow, &sem, window, cx));
         let visible = self.visible.clone();
         let demands = self.demands.clone();
         let controller = self.controller.clone();
@@ -1837,7 +1758,6 @@ impl Render for VoiceStage {
                     .min_h_0()
                     .p(px(if narrow { SPACE_XS } else { SPACE_SM }))
                     .child(body)
-                    .children(preview)
                     .child(ToastAnchor::new()),
             )
             .children(fill)

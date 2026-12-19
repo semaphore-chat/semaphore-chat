@@ -154,10 +154,29 @@ pub enum StageMode {
     Spotlight,
 }
 
+/// Which tiles the call view draws: everyone, or only the people sharing something.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TileFilter {
+    /// Every person: an avatar tile for those with no picture. The default.
+    #[default]
+    Everyone,
+    /// Only cameras and screens: no avatar tiles.
+    Sharing,
+}
+
+/// The call view's two choices that outlive a call: the layout the buttons chose, and who gets a
+/// tile. The app keeps them (on the device, once it saves them) and hands them back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallViewPrefs {
+    pub layout: StageMode,
+    pub tiles: TileFilter,
+}
+
 /// What the call view shows that is the view's own, not the call's: the layout, which tile is
-/// large, the picture filling the window, and which of your own pictures you hid. All of it lasts
-/// for the call (the web resets it on leaving, `SetDisconnected`). The transitions are the web's
-/// reducer (`VoiceProvider.tsx` `SetLayoutMode`, `TogglePinTile`, `ToggleSpotlightTile`).
+/// large, the picture filling the window, and which of your own pictures you hid. All of it but
+/// `prefs` lasts for the call (the web resets it on leaving, `SetDisconnected`). The transitions
+/// are the web's reducer (`VoiceProvider.tsx` `SetLayoutMode`, `TogglePinTile`,
+/// `ToggleSpotlightTile`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StageView {
     pub mode: StageMode,
@@ -167,18 +186,36 @@ pub struct StageView {
     pub spotlit: Option<String>,
     /// A picture filling the whole window, until Esc.
     pub fill: Option<String>,
-    /// Your own camera, hidden: no tile at all, and the layout bar's "You · hidden · Show" pill.
+    /// Your own camera, hidden: no tile at all, and the toolbar's "Camera hidden" pill.
     pub hide_camera: bool,
-    /// Your own screen's preview, hidden the same way.
+    /// Your own screen's preview, hidden the same way ("Screen hidden").
     pub hide_screen: bool,
+    /// What carries over from call to call. Only the layout buttons write `prefs.layout`; a click
+    /// on a tile changes `mode` alone.
+    pub prefs: CallViewPrefs,
 }
 
 impl StageView {
+    /// A new call's view: the layout last chosen, nothing pinned, hidden or filling.
+    pub fn starting(prefs: CallViewPrefs) -> Self {
+        Self {
+            mode: prefs.layout,
+            prefs,
+            ..Self::default()
+        }
+    }
+
     pub fn set_mode(&mut self, mode: StageMode) {
         self.mode = mode;
         if mode != StageMode::Spotlight {
             self.spotlit = None;
         }
+    }
+
+    /// A layout button: the layout now, and the one the next call starts on.
+    pub fn choose_mode(&mut self, mode: StageMode) {
+        self.set_mode(mode);
+        self.prefs.layout = mode;
     }
 
     /// A click on a tile in Sidebar's strip: it goes large, or, if it is already, the pin goes
@@ -198,26 +235,36 @@ impl StageView {
         self.mode = StageMode::Sidebar;
     }
 
-    /// Opened from the call surface (a thumbnail or Watch): this picture alone, never toggled off,
-    /// and nothing filling the window over it.
-    pub fn spotlight(&mut self, key: &str) {
-        self.spotlit = Some(key.to_owned());
-        self.mode = StageMode::Spotlight;
+    /// Opened from outside the call view (the call surface's thumbnail or Watch, the floating
+    /// card): in the layout last chosen, never toggled off, and nothing filling the window over
+    /// it. Grid shows every picture, so there is nothing more to say; Sidebar makes it the large
+    /// one; Spotlight puts it alone.
+    pub fn open(&mut self, key: &str) {
         self.fill = None;
+        self.set_mode(self.prefs.layout);
+        match self.prefs.layout {
+            StageMode::Grid => {}
+            StageMode::Sidebar => self.pinned = Some(key.to_owned()),
+            StageMode::Spotlight => self.spotlit = Some(key.to_owned()),
+        }
     }
 
     /// The call surface's "Watching N more": every picture on the grid, nothing filling the
-    /// window.
+    /// window. Not saved: the next call starts on the layout last chosen.
     pub fn show_all(&mut self) {
         self.set_mode(StageMode::Grid);
         self.fill = None;
     }
 
-    /// A click on a picture in Grid (or the large one): it alone; again, back to Grid.
+    /// A click on a picture in Grid (or the large one): it alone; again, back to the layout last
+    /// chosen (Grid, if that is Spotlight).
     pub fn toggle_spotlight(&mut self, key: &str) {
         if self.mode == StageMode::Spotlight && self.spotlit.as_deref() == Some(key) {
             self.spotlit = None;
-            self.mode = StageMode::Grid;
+            self.mode = match self.prefs.layout {
+                StageMode::Spotlight => StageMode::Grid,
+                layout => layout,
+            };
         } else {
             self.spotlit = Some(key.to_owned());
             self.mode = StageMode::Spotlight;
@@ -286,6 +333,9 @@ pub trait VoiceController: Send + Sync {
         _position: gpui_kit::Point<gpui_kit::Pixels>,
     ) {
     }
+    /// The layout buttons or the "only show people sharing" switch changed: the app keeps `prefs`
+    /// for the next call.
+    fn remember_call_view(&self, _prefs: CallViewPrefs) {}
 }
 
 /// W4: why the mic can't be turned on, when it can't: a moderator's server mute. (`may_speak` is
@@ -445,19 +495,24 @@ fn stream_key(identity: &str, kind: StreamKind) -> String {
 
 /// One tile per stream, and an avatar for anyone with none, in the order the view lists people.
 /// Someone else's stream is a picture only while watched. Your own camera, once you hid it, is left
-/// out altogether (no avatar in its place either): only the layout bar's pill brings it back.
+/// out altogether (no avatar in its place either): only the toolbar's pill brings it back. A hidden
+/// screen goes the same way, but with your camera off you are still your avatar.
 pub fn build_tiles(voice: &VoiceView, watched: &WatchSet, view: &StageView) -> Vec<Tile> {
     let mut tiles = Vec::new();
     for participant in &voice.participants {
         let before = tiles.len();
         let hid_camera = participant.is_self && view.hide_camera && participant.camera.is_some();
+        let hid_screen =
+            participant.is_self && view.hide_screen && participant.screen_share.is_some();
         let streams = [
             (StreamKind::Camera, &participant.camera),
             (StreamKind::Screen, &participant.screen_share),
         ];
         for (kind, track) in streams {
             let Some(track) = track else { continue };
-            if kind == StreamKind::Camera && hid_camera {
+            if (kind == StreamKind::Camera && hid_camera)
+                || (kind == StreamKind::Screen && hid_screen)
+            {
                 continue;
             }
             let shown =
@@ -484,6 +539,21 @@ pub fn build_tiles(voice: &VoiceView, watched: &WatchSet, view: &StageView) -> V
     tiles
 }
 
+/// Who gets a tile. `Sharing` drops the avatar tiles; the "Watch" placeholders stay, or you could
+/// not find a stream to watch. When that leaves nothing (nobody shares), everyone shows. Run it
+/// right after [`build_tiles`], before the layout, the columns and the phone's compact list.
+pub fn filter_tiles(tiles: Vec<Tile>, filter: TileFilter) -> Vec<Tile> {
+    if filter == TileFilter::Everyone {
+        return tiles;
+    }
+    let sharing: Vec<Tile> = tiles
+        .iter()
+        .filter(|tile| tile.content != TileContent::Avatar)
+        .cloned()
+        .collect();
+    if sharing.is_empty() { tiles } else { sharing }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageLayout {
     /// Nobody to show.
@@ -501,34 +571,48 @@ pub enum StageLayout {
     },
 }
 
-/// [`choose_layout`], except that you alone with your camera hidden are still Solo ("You're the
-/// only one here"), with no tile in its corner, rather than an empty stage.
+/// [`choose_layout`], except that you alone and not sharing a screen are Solo ("You're the only
+/// one here", your own tile in the corner if you have one) rather than a lone tile or an empty
+/// stage. It is decided by who is in the call, not by how many tiles there are: with the filter on,
+/// your camera can be the only tile of a call of four.
 pub fn stage_layout(voice: &VoiceView, tiles: &[Tile], view: &StageView) -> StageLayout {
-    let alone_hidden = tiles.is_empty()
-        && view.hide_camera
-        && matches!(voice.participants.as_slice(), [me] if me.is_self && me.camera.is_some() && me.screen_share.is_none());
-    if alone_hidden {
+    let alone = matches!(voice.participants.as_slice(), [me] if me.is_self);
+    if alone && !tiles.iter().any(Tile::is_screen) {
         StageLayout::Solo
     } else {
         choose_layout(tiles, view)
     }
 }
 
+/// Which tile is large when nothing was chosen: someone else's screen, then their camera, then
+/// their avatar, then your own camera or avatar, and your own screen last. The first of its kind.
+fn default_main(tiles: &[Tile]) -> Option<&Tile> {
+    let rank = |tile: &&Tile| match (tile.participant.is_self, tile.is_screen()) {
+        (false, true) => 0,
+        (false, false) if tile.stream().is_some() => 1,
+        (false, false) => 2,
+        (true, false) => 3,
+        (true, true) => 4,
+    };
+    tiles.iter().filter(|tile| tile.is_shown()).min_by_key(rank)
+}
+
 /// The web's layout choice (`VideoTiles.tsx`): the mode the buttons chose, never one a share
-/// forces. Sidebar and Spotlight show the chosen tile, else the first one shown (a placeholder
-/// never goes large), else fall back to Grid.
+/// forces. Sidebar and Spotlight show the chosen tile, else [`default_main`] (a placeholder never
+/// goes large), else fall back to Grid.
 pub fn choose_layout(tiles: &[Tile], view: &StageView) -> StageLayout {
     if tiles.is_empty() {
         return StageLayout::Empty;
     }
-    if tiles.len() == 1 && tiles[0].participant.is_self && !tiles[0].is_screen() {
-        return StageLayout::Solo;
-    }
     let main = |chosen: Option<&str>| {
-        let shown = || tiles.iter().filter(|tile| tile.is_shown());
         chosen
-            .and_then(|key| shown().find(|tile| tile.key == key))
-            .or_else(|| shown().next())
+            .and_then(|key| {
+                tiles
+                    .iter()
+                    .filter(|tile| tile.is_shown())
+                    .find(|tile| tile.key == key)
+            })
+            .or_else(|| default_main(tiles))
             .map(|tile| tile.key.clone())
     };
     match view.mode {
@@ -784,16 +868,13 @@ mod tests {
             choose_layout(&[], &StageView::default()),
             StageLayout::Empty
         );
-        let solo = build_tiles(
-            &VoiceView {
-                participants: vec![person("me", true)],
-                ..Default::default()
-            },
-            &WatchSet::new(),
-            &StageView::default(),
-        );
+        let alone = VoiceView {
+            participants: vec![person("me", true)],
+            ..Default::default()
+        };
+        let solo = build_tiles(&alone, &WatchSet::new(), &StageView::default());
         assert_eq!(
-            choose_layout(&solo, &StageView::default()),
+            stage_layout(&alone, &solo, &StageView::default()),
             StageLayout::Solo
         );
 
@@ -808,9 +889,9 @@ mod tests {
         assert_eq!(
             choose_layout(&tiles, &view),
             StageLayout::Sidebar {
-                main: "me-avatar".into()
+                main: "b-screen".into()
             },
-            "nothing pinned: the first tile shown"
+            "nothing pinned: someone else's screen first"
         );
         view.toggle_pin("b-screen");
         assert_eq!(
@@ -823,7 +904,7 @@ mod tests {
         assert_eq!(
             choose_layout(&tiles, &view),
             StageLayout::Sidebar {
-                main: "me-avatar".into()
+                main: "b-screen".into()
             },
             "a placeholder never goes large"
         );
@@ -831,7 +912,7 @@ mod tests {
         assert_eq!(
             choose_layout(&tiles, &view),
             StageLayout::Sidebar {
-                main: "me-avatar".into()
+                main: "b-screen".into()
             },
             "a stale pin falls back"
         );
@@ -913,30 +994,270 @@ mod tests {
         assert_eq!(view.mode, StageMode::Spotlight);
     }
 
-    /// The call surface's thumbnail and Watch: that stream alone, however often it is opened, and
-    /// over any fill; its key is the stage's tile key.
+    /// The call surface's thumbnail, Watch and the floating card open a stream in the layout last
+    /// chosen, however often, over any fill; tile clicks never change that choice.
     #[test]
-    fn opening_a_stream_spotlights_it_and_never_toggles_it_off() {
+    fn opening_a_stream_follows_the_layout_last_chosen() {
         let watch = Watch::new("pri", StreamKind::Screen);
         assert_eq!(watch.tile_key(), "pri-screen");
-        let mut view = StageView {
+        let fresh = |layout| StageView {
             fill: Some("ben-camera".into()),
             pinned: Some("ben-camera".into()),
-            ..StageView::default()
+            ..StageView::starting(CallViewPrefs {
+                layout,
+                ..Default::default()
+            })
         };
-        view.spotlight(&watch.tile_key());
-        view.spotlight(&watch.tile_key());
+        // Grid: every picture, nothing filling the window.
+        let mut view = fresh(StageMode::Grid);
+        view.open(&watch.tile_key());
+        assert_eq!(
+            (view.mode, view.spotlit.as_deref(), view.fill.as_deref()),
+            (StageMode::Grid, None, None)
+        );
+        assert_eq!(view.pinned.as_deref(), Some("ben-camera"), "the pin stays");
+        // Sidebar: it goes large, again and again.
+        let mut view = fresh(StageMode::Sidebar);
+        view.open(&watch.tile_key());
+        view.open(&watch.tile_key());
+        assert_eq!(
+            (view.mode, view.pinned.as_deref(), view.fill.as_deref()),
+            (StageMode::Sidebar, Some("pri-screen"), None)
+        );
+        // Spotlight: alone, never toggled off.
+        let mut view = fresh(StageMode::Spotlight);
+        view.open(&watch.tile_key());
+        view.open(&watch.tile_key());
         assert_eq!(
             (view.mode, view.spotlit.as_deref(), view.fill.as_deref()),
             (StageMode::Spotlight, Some("pri-screen"), None)
         );
         assert_eq!(view.pinned.as_deref(), Some("ben-camera"), "the pin stays");
+        // Opened from a view a click had moved: the layout last chosen again.
+        let mut view = fresh(StageMode::Grid);
+        view.toggle_spotlight("x");
+        view.open("y");
+        assert_eq!(view.mode, StageMode::Grid);
+        assert_eq!(view.spotlit, None);
         view.show_all();
         assert_eq!(
             (view.mode, view.spotlit.as_deref(), view.fill.as_deref()),
             (StageMode::Grid, None, None),
             "Watching N more: every watched picture on the grid"
         );
+        assert_eq!(view.prefs.layout, StageMode::Grid);
+    }
+
+    /// Only the three layout buttons write the saved layout; a click on a tile, a pin and
+    /// "Watching N more" move the view for now and leave it alone.
+    #[test]
+    fn only_the_layout_buttons_change_the_saved_layout() {
+        let mut view = StageView::default();
+        view.toggle_spotlight("a");
+        view.toggle_pin("b");
+        view.pin("c");
+        view.show_all();
+        assert_eq!(view.prefs, CallViewPrefs::default());
+        view.choose_mode(StageMode::Sidebar);
+        assert_eq!(
+            (view.mode, view.prefs.layout),
+            (StageMode::Sidebar, StageMode::Sidebar)
+        );
+        // A click spotlights; the next click goes back to Sidebar, the layout chosen.
+        view.toggle_spotlight("a");
+        assert_eq!(view.mode, StageMode::Spotlight);
+        assert_eq!(
+            view.prefs.layout,
+            StageMode::Sidebar,
+            "a click doesn't save"
+        );
+        view.toggle_spotlight("a");
+        assert_eq!(view.mode, StageMode::Sidebar);
+        // Spotlight chosen: un-spotlighting falls back to Grid.
+        view.choose_mode(StageMode::Spotlight);
+        view.toggle_spotlight("a");
+        view.toggle_spotlight("a");
+        assert_eq!(view.mode, StageMode::Grid);
+        assert_eq!(view.prefs.layout, StageMode::Spotlight);
+        // The next call starts on what was chosen, with nothing else carried over.
+        let next = StageView::starting(view.prefs);
+        assert_eq!(next.mode, StageMode::Spotlight);
+        assert_eq!((next.pinned, next.spotlit, next.fill), (None, None, None));
+        assert!(!next.hide_camera && !next.hide_screen);
+    }
+
+    fn call_of_four() -> (VoiceView, WatchSet) {
+        let mut me = person("me", true);
+        me.camera = Some(track("cam-me"));
+        let mut b = person("b", false);
+        b.screen_share = Some(track("scr-b"));
+        let mut c = person("c", false);
+        c.camera = Some(track("cam-c"));
+        let voice = VoiceView {
+            participants: vec![me, b, c, person("d", false)],
+            ..Default::default()
+        };
+        let watched = WatchSet::from([
+            watch("b", StreamKind::Screen),
+            watch("c", StreamKind::Camera),
+        ]);
+        (voice, watched)
+    }
+
+    #[test]
+    fn the_sharing_filter_drops_avatars_only() {
+        let (voice, watched) = call_of_four();
+        let all = build_tiles(&voice, &watched, &StageView::default());
+        assert_eq!(
+            keys(&all),
+            [
+                ("me-camera", true),
+                ("b-screen", true),
+                ("c-camera", true),
+                ("d-avatar", true)
+            ]
+        );
+        assert_eq!(filter_tiles(all.clone(), TileFilter::Everyone), all);
+        let sharing = filter_tiles(all, TileFilter::Sharing);
+        let names: Vec<_> = sharing.iter().map(|tile| tile.key.as_str()).collect();
+        assert_eq!(names, ["me-camera", "b-screen", "c-camera"]);
+        // Streams not watched yet are "Watch" tiles, which stay: or they couldn't be found.
+        let unwatched = filter_tiles(
+            build_tiles(&voice, &WatchSet::new(), &StageView::default()),
+            TileFilter::Sharing,
+        );
+        assert_eq!(
+            keys(&unwatched),
+            [
+                ("me-camera", true),
+                ("b-screen", false),
+                ("c-camera", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn nobody_sharing_shows_everyone() {
+        let voice = VoiceView {
+            participants: vec![person("me", true), person("b", false), person("c", false)],
+            ..Default::default()
+        };
+        let all = build_tiles(&voice, &WatchSet::new(), &StageView::default());
+        assert_eq!(filter_tiles(all.clone(), TileFilter::Sharing), all);
+        assert!(filter_tiles(vec![], TileFilter::Sharing).is_empty());
+    }
+
+    /// Your camera alone on the stage in a call of four is a grid with one tile, not "You're the
+    /// only one here".
+    #[test]
+    fn the_filter_never_makes_a_crowd_solo() {
+        let mut me = person("me", true);
+        me.camera = Some(track("cam-me"));
+        let voice = VoiceView {
+            participants: vec![
+                me,
+                person("b", false),
+                person("c", false),
+                person("d", false),
+            ],
+            ..Default::default()
+        };
+        let view = StageView::default();
+        let tiles = filter_tiles(
+            build_tiles(&voice, &WatchSet::new(), &view),
+            TileFilter::Sharing,
+        );
+        assert_eq!(keys(&tiles), [("me-camera", true)]);
+        assert_eq!(stage_layout(&voice, &tiles, &view), StageLayout::Grid);
+        // Actually alone: still Solo, with or without a camera, and a screen of yours is a tile.
+        let mut alone = voice.clone();
+        alone.participants.truncate(1);
+        let tiles = build_tiles(&alone, &WatchSet::new(), &view);
+        assert_eq!(stage_layout(&alone, &tiles, &view), StageLayout::Solo);
+        alone.participants[0].screen_share = Some(track("scr-me"));
+        let tiles = build_tiles(&alone, &WatchSet::new(), &view);
+        assert_eq!(stage_layout(&alone, &tiles, &view), StageLayout::Grid);
+    }
+
+    /// Your own screen is a tile like any other, and hiding it is separate from hiding the camera.
+    #[test]
+    fn your_screen_and_camera_hide_separately() {
+        let mut me = person("me", true);
+        me.camera = Some(track("cam"));
+        me.screen_share = Some(track("scr"));
+        let voice = VoiceView {
+            participants: vec![me, person("b", false)],
+            ..Default::default()
+        };
+        let build = |hide_camera, hide_screen| {
+            let view = StageView {
+                hide_camera,
+                hide_screen,
+                ..Default::default()
+            };
+            let tiles = build_tiles(&voice, &WatchSet::new(), &view);
+            tiles.into_iter().map(|tile| tile.key).collect::<Vec<_>>()
+        };
+        assert_eq!(build(false, false), ["me-camera", "me-screen", "b-avatar"]);
+        assert_eq!(build(true, false), ["me-screen", "b-avatar"]);
+        assert_eq!(build(false, true), ["me-camera", "b-avatar"]);
+        assert_eq!(
+            build(true, true),
+            ["b-avatar"],
+            "both hidden: no avatar either"
+        );
+        // A hidden screen with the camera off leaves your avatar.
+        let mut voice = voice;
+        voice.participants[0].camera = None;
+        let view = StageView {
+            hide_screen: true,
+            ..Default::default()
+        };
+        let tiles = build_tiles(&voice, &WatchSet::new(), &view);
+        assert_eq!(keys(&tiles), [("me-avatar", true), ("b-avatar", true)]);
+    }
+
+    /// Nothing chosen: someone else's screen, their camera, their avatar, then you, and your own
+    /// screen last.
+    #[test]
+    fn the_default_large_tile_is_someone_elses_before_yours() {
+        let main = |people: Vec<ParticipantView>, watched: WatchSet| {
+            let voice = VoiceView {
+                participants: people,
+                ..Default::default()
+            };
+            let tiles = build_tiles(&voice, &watched, &StageView::default());
+            let view = StageView {
+                mode: StageMode::Sidebar,
+                ..Default::default()
+            };
+            match choose_layout(&tiles, &view) {
+                StageLayout::Sidebar { main } => main,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut me = person("me", true);
+        me.camera = Some(track("cam-me"));
+        me.screen_share = Some(track("scr-me"));
+        let mut cam = person("c", false);
+        cam.camera = Some(track("cam-c"));
+        let mut scr = person("s", false);
+        scr.screen_share = Some(track("scr-s"));
+        let both = WatchSet::from([
+            watch("c", StreamKind::Camera),
+            watch("s", StreamKind::Screen),
+        ]);
+        let people = vec![me.clone(), person("a", false), cam.clone(), scr.clone()];
+        assert_eq!(main(people.clone(), both.clone()), "s-screen");
+        let people = vec![me.clone(), person("a", false), cam.clone()];
+        assert_eq!(main(people, both.clone()), "c-camera");
+        assert_eq!(
+            main(vec![me.clone(), person("a", false)], both.clone()),
+            "a-avatar"
+        );
+        assert_eq!(main(vec![me.clone()], both.clone()), "me-camera");
+        me.camera = None;
+        assert_eq!(main(vec![me], both), "me-screen");
     }
 
     #[test]

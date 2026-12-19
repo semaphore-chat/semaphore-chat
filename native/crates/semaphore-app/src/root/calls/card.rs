@@ -374,7 +374,7 @@ mod tests {
             "the share watched last"
         );
         let mut view = StageView::default();
-        view.spotlight(&cam("gracie").tile_key());
+        view.toggle_spotlight(&cam("gracie").tile_key());
         assert_eq!(
             pick_stream(&voice, &watched, &at, Some(&view)),
             Some(cam("gracie")),
@@ -394,7 +394,7 @@ mod tests {
             "a pin outside Sidebar doesn't count"
         );
         let mut view = StageView::default();
-        view.spotlight(&cam("ben").tile_key());
+        view.toggle_spotlight(&cam("ben").tile_key());
         assert_eq!(
             pick_stream(&voice, &watched, &at, Some(&view)),
             Some(scr("aiko")),
