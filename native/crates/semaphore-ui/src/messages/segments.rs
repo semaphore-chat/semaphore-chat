@@ -232,7 +232,7 @@ pub(crate) fn row_text(row: &MessageRow, me_id: &str) -> RowText {
             SegKind::AliasMention { alias_id } => MessageSegment::mention(
                 MentionSegment::new(MentionKind::Role, words.to_owned()).id(alias_id.clone()),
             ),
-            SegKind::ChannelMention { channel_id } => MessageSegment::mention(
+            SegKind::ChannelMention { channel_id, .. } => MessageSegment::mention(
                 MentionSegment::new(MentionKind::Channel, words.to_owned()).id(channel_id.clone()),
             ),
             SegKind::Emoji { name, .. } => MessageSegment::emoji(name.clone(), None),

@@ -12,7 +12,7 @@ use crate::client::{Core, State};
 use crate::model::{DmList, DmPreview, DmRow, MentionCandidate, MentionKind, UserView};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use crate::store::span_input;
+use crate::store::{channel_ref, span_input};
 use crate::text::spans_to_text;
 use semaphore_wire::types::{self as wire, MessageDto};
 
@@ -67,9 +67,11 @@ impl State {
             members,
             last_message: group.last_message.as_ref().map(|message| {
                 let spans: Vec<_> = message.spans.iter().map(span_input).collect();
+                let channel_name =
+                    |id: &str| channel_ref(&self.cache, id).map(|channel| channel.name);
                 DmPreview {
                     author_id: message.author_id.clone().unwrap_or_default(),
-                    text: spans_to_text(&spans, None),
+                    text: spans_to_text(&spans, Some(&channel_name)),
                     sent_at_ms: message.sent_at.as_millisecond(),
                 }
             }),

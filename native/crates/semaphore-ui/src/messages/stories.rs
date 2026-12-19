@@ -414,6 +414,7 @@ fn mentions(cx: &mut App) -> AnyView {
                     "#general",
                     SegKind::ChannelMention {
                         channel_id: "c-general".into(),
+                        community_id: Some("comm".into()),
                     },
                     TextStyle::default(),
                 ),

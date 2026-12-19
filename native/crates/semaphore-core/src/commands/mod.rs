@@ -335,6 +335,7 @@ impl State {
                 }
             }
             keys::CHANNELS => {
+                self.channel_mentions_changed();
                 self.view_changed(ViewKey::Communities);
                 self.view_changed(ViewKey::Channels { community_id: id });
             }
@@ -440,6 +441,36 @@ impl State {
                     || self.w6_query_changed(key)
                     || self.w7_query_changed(key);
             }
+        }
+    }
+
+    /// A channel list changed: rows mentioning a channel (or quoting one) and the surfaces that
+    /// resolve names from the cache read again.
+    pub(crate) fn channel_mentions_changed(&mut self) {
+        for window in self.windows.values_mut() {
+            window.touch_channel_mentions();
+        }
+        for key in self.cache.keys_with_op(keys::PINS) {
+            if let Some(channel_id) = key.segments.get(1).cloned() {
+                self.view_changed(ViewKey::Pins { channel_id });
+            }
+        }
+        for op in [
+            keys::SEARCH_CHANNEL,
+            keys::SEARCH_DM,
+            keys::SEARCH_COMMUNITY,
+        ] {
+            for key in self.cache.keys_with_op(op) {
+                if let Some(view) = view_for(&key) {
+                    self.view_changed(view);
+                }
+            }
+        }
+        if self.cache.get(&keys::op(keys::NOTIFICATIONS)).is_some() {
+            self.view_changed(ViewKey::Notifications);
+        }
+        if self.cache.get(&keys::op(keys::DMS)).is_some() {
+            self.view_changed(ViewKey::DirectMessages);
         }
     }
 

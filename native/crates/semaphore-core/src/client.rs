@@ -21,7 +21,7 @@ use crate::platform::{Clock, CoreEvent, EventSink, MediaEngine};
 use crate::realtime::Realtime;
 use crate::retry::FailedQueries;
 use crate::send::PendingSend;
-use crate::store::{Window, project};
+use crate::store::{Window, channel_ref, project};
 use std::collections::{HashMap, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
@@ -437,10 +437,11 @@ impl State {
         };
         let uploads = self.upload_views();
         let editing = &self.actions.pending_edits;
+        let channels = |id: &str| channel_ref(cache, id);
         let mut changes = Vec::new();
         for (conversation, window) in &mut self.windows {
             let ops = window.take_ops(|row| {
-                let mut view = project(row, &me_id, &mut author, &uploads);
+                let mut view = project(row, &me_id, &mut author, &uploads, &channels);
                 view.edit_pending = editing.contains_key(&row.message.dto.id);
                 view
             });

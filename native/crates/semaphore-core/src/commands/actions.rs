@@ -23,7 +23,7 @@ use crate::model::{
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::send::{is_optimistic_id, span_json};
-use crate::store::{Row, StoredMessage, project, span_input};
+use crate::store::{Row, StoredMessage, channel_ref, project, span_input};
 use crate::text::{draft_to_spans, spans_to_text};
 use semaphore_wire::enums::{InstanceRole, MessageRemoval, RbacAction};
 use semaphore_wire::types::{self as wire, MessageDto};
@@ -415,20 +415,8 @@ impl Core {
     pub fn edit_draft(&self, message_id: String) -> Option<MessageDraft> {
         self.read(|state| {
             let dto = state.find_message(&message_id)?;
-            let channel_name = |id: &str| -> Option<String> {
-                state
-                    .cache
-                    .keys_with_op(keys::CHANNELS)
-                    .iter()
-                    .find_map(|key| {
-                        state
-                            .cache
-                            .channels(key)?
-                            .iter()
-                            .find(|channel| channel.id == id)
-                            .map(|channel| channel.name.clone())
-                    })
-            };
+            let channel_name =
+                |id: &str| -> Option<String> { channel_ref(&state.cache, id).map(|c| c.name) };
             let mut draft = MessageDraft {
                 reply_to_message_id: dto.reply_to_id.clone(),
                 ..MessageDraft::default()
@@ -896,6 +884,7 @@ impl Core {
                     known.or_else(|| embedded.get(id).cloned())
                 };
                 let uploads = HashMap::new();
+                let channels = |id: &str| channel_ref(cache, id);
                 pins.iter()
                     .filter_map(|pin| Some((pinned_message(pin)?, pin.parent_message_id.clone())))
                     .enumerate()
@@ -906,7 +895,7 @@ impl Core {
                             message: StoredMessage::from_server(dto),
                         };
                         PinnedRow {
-                            row: project(&row, &me_id, &mut author, &uploads),
+                            row: project(&row, &me_id, &mut author, &uploads, &channels),
                             parent_message_id,
                         }
                     })

@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use crate::store::{Row, StoredMessage, project};
+use crate::store::{Row, StoredMessage, channel_ref, project};
 use semaphore_wire::types as wire;
 use std::collections::{HashMap, HashSet};
 
@@ -891,6 +891,7 @@ fn project_hits(
                 message: StoredMessage::from_server(dto),
             };
             let me_id = state.me_id().to_owned();
+            let channels = |id: &str| channel_ref(&state.cache, id);
             let row = project(
                 &row,
                 &me_id,
@@ -910,6 +911,7 @@ fn project_hits(
                     user
                 },
                 &HashMap::new(),
+                &channels,
             );
             Some(SearchHit {
                 row,

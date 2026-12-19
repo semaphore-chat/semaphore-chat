@@ -138,7 +138,7 @@ class ConversationStoreTest {
             TextSeg(display.indexOf("https").toUInt(), SegKind.Text, plain.copy(bold = true)),
             TextSeg(end("https://x.example"), SegKind.Link("https://x.example/"), plain),
             TextSeg(display.indexOf("#dev").toUInt(), SegKind.Text, plain),
-            TextSeg(display.length.toUInt(), SegKind.ChannelMention("ch-dev"), plain),
+            TextSeg(display.length.toUInt(), SegKind.ChannelMention("ch-dev", null), plain),
         )
         val message = chatMessage(
             row(7, display = display, segs = segs).copy(

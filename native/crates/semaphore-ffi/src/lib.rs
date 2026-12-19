@@ -160,13 +160,29 @@ pub struct TextStyle {
 #[uniffi::remote(Enum)]
 pub enum SegKind {
     Text,
-    Link { url: String },
-    UserMention { user_id: String },
-    SpecialMention { kind: String },
-    CommunityMention { community_id: String },
-    AliasMention { alias_id: String },
-    ChannelMention { channel_id: String },
-    Emoji { emoji_id: String, name: String },
+    Link {
+        url: String,
+    },
+    UserMention {
+        user_id: String,
+    },
+    SpecialMention {
+        kind: String,
+    },
+    CommunityMention {
+        community_id: String,
+    },
+    AliasMention {
+        alias_id: String,
+    },
+    ChannelMention {
+        channel_id: String,
+        community_id: Option<String>,
+    },
+    Emoji {
+        emoji_id: String,
+        name: String,
+    },
     CodeBlock,
 }
 

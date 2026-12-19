@@ -27,7 +27,9 @@ pub use mention::{
 };
 pub use shortcuts::{WrapResult, marker_for_shortcut, wrap_selection};
 
-use crate::model::{DraftMention, MentionKind, MessageDraft, SegKind, TextSeg, TextStyle};
+use crate::model::{
+    ChannelRef, DraftMention, MentionKind, MessageDraft, SegKind, TextSeg, TextStyle,
+};
 
 /// The placeholder an emoji occupies in a display string: one em wide, no glyph.
 pub const EMOJI_PLACEHOLDER: char = '\u{2003}';
@@ -47,8 +49,27 @@ pub struct SpanInput {
     pub style: TextStyle,
 }
 
+/// What a channel mention draws: `#name` for a channel the reader can see, else
+/// `#private-channel`. The second value is the community when visible.
+pub(crate) fn resolve_channel_mention(
+    channel_id: Option<&str>,
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
+) -> (String, Option<String>) {
+    match channel_id
+        .and_then(channels)
+        .filter(|channel| !channel.name.is_empty())
+    {
+        Some(channel) => (format!("#{}", channel.name), Some(channel.community_id)),
+        None => ("#private-channel".to_owned(), None),
+    }
+}
+
 /// Spans to `(display, segs)`. Never fails: a span with no text and no known meaning adds nothing.
-pub fn layout_spans(spans: &[SpanInput]) -> (String, Vec<TextSeg>) {
+/// `channels` names a `#channel` mention from the channels the reader can see.
+pub fn layout_spans(
+    spans: &[SpanInput],
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
+) -> (String, Vec<TextSeg>) {
     let mut display = String::new();
     let mut segs = Vec::new();
     for span in spans {
@@ -69,6 +90,22 @@ pub fn layout_spans(spans: &[SpanInput]) -> (String, Vec<TextSeg>) {
             }
             continue;
         }
+        if span.kind == "CHANNEL_MENTION" {
+            // The server stores only the id: the name comes from the channels this reader sees,
+            // never from the span's own text (which could leak a hidden name).
+            let (label, community_id) =
+                resolve_channel_mention(span.channel_id.as_deref(), channels);
+            display.push_str(&label);
+            segs.push(TextSeg {
+                end: display.len() as u32,
+                kind: SegKind::ChannelMention {
+                    channel_id: span.channel_id.clone().unwrap_or_default(),
+                    community_id,
+                },
+                style: span.style,
+            });
+            continue;
+        }
         let kind = match span.kind.as_str() {
             "USER_MENTION" => span
                 .user_id
@@ -86,10 +123,6 @@ pub fn layout_spans(spans: &[SpanInput]) -> (String, Vec<TextSeg>) {
                 .alias_id
                 .clone()
                 .map(|alias_id| SegKind::AliasMention { alias_id }),
-            "CHANNEL_MENTION" => span
-                .channel_id
-                .clone()
-                .map(|channel_id| SegKind::ChannelMention { channel_id }),
             "EMOJI" => span.emoji_id.clone().map(|emoji_id| SegKind::Emoji {
                 emoji_id,
                 name: text.trim_matches(':').to_owned(),
@@ -192,10 +225,14 @@ mod tests {
 
     #[test]
     fn an_unknown_span_type_renders_its_text() {
-        let (display, segs) = layout_spans(&[
-            text("PLAINTEXT", "hi "),
-            text("HOLOGRAM_FROM_THE_FUTURE", "there"),
-        ]);
+        let none = |_: &str| None;
+        let (display, segs) = layout_spans(
+            &[
+                text("PLAINTEXT", "hi "),
+                text("HOLOGRAM_FROM_THE_FUTURE", "there"),
+            ],
+            &none,
+        );
         assert_eq!(display, "hi there");
         assert_eq!(segs[1].kind, SegKind::Text);
         assert_eq!(segs[1].end, 8);
@@ -203,13 +240,13 @@ mod tests {
 
     #[test]
     fn a_mention_with_no_target_falls_back_to_text() {
-        let (_, segs) = layout_spans(&[text("USER_MENTION", "@ghost")]);
+        let (_, segs) = layout_spans(&[text("USER_MENTION", "@ghost")], &|_| None);
         assert_eq!(segs[0].kind, SegKind::Text);
     }
 
     #[test]
     fn plain_text_auto_links_but_code_and_mentions_do_not() {
-        let (display, segs) = layout_spans(&[text("PLAINTEXT", "go https://a.b/c. ok")]);
+        let (display, segs) = layout_spans(&[text("PLAINTEXT", "go https://a.b/c. ok")], &|_| None);
         assert_eq!(display, "go https://a.b/c. ok");
         assert_eq!(segs.iter().map(|s| s.end).collect::<Vec<_>>(), [3, 16, 20]);
         assert_eq!(
@@ -221,7 +258,7 @@ mod tests {
 
         let mut code = text("PLAINTEXT", "https://a.b");
         code.style.code = true;
-        let (_, segs) = layout_spans(&[code, text("USER_MENTION", "@https://a.b")]);
+        let (_, segs) = layout_spans(&[code, text("USER_MENTION", "@https://a.b")], &|_| None);
         assert!(segs.iter().all(|s| s.kind == SegKind::Text));
     }
 
@@ -279,7 +316,7 @@ mod tests {
             emoji_id: Some("e1".into()),
             ..SpanInput::default()
         };
-        let (display, segs) = layout_spans(&[span]);
+        let (display, segs) = layout_spans(&[span], &|_| None);
         assert_eq!(display, EMOJI_PLACEHOLDER.to_string());
         assert_eq!(
             segs[0].kind,

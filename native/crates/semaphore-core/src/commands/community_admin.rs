@@ -445,6 +445,7 @@ impl State {
         };
         change(channels);
         self.note_direct_update(&key);
+        self.channel_mentions_changed();
         self.view_changed(ViewKey::Channels {
             community_id: community_id.to_owned(),
         });
@@ -587,6 +588,7 @@ impl State {
         }
         self.cache
             .remove_prefix(&keys::scoped(k::INVITES, community_id));
+        self.channel_mentions_changed();
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Channels {
             community_id: community_id.to_owned(),
