@@ -10,6 +10,7 @@ use crate::model::{
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::store::{Row, StoredMessage, channel_ref, project};
+use crate::text::NamedRef;
 use semaphore_wire::types as wire;
 use std::collections::{HashMap, HashSet};
 
@@ -69,11 +70,49 @@ fn with_server_code(mut error: ErrorView) -> ErrorView {
 }
 
 impl State {
+    /// The community whose custom emoji this conversation can use: a channel's, a thread's
+    /// parent channel's, none for a DM.
+    fn emoji_community(&self, conversation: &Conversation) -> Option<String> {
+        let channel_id = match conversation {
+            Conversation::Channel { id } => Some(id.clone()),
+            Conversation::Thread { parent_message_id } => self
+                .find_message(parent_message_id)
+                .and_then(|parent| parent.channel_id),
+            Conversation::DirectMessage { .. } => None,
+        }?;
+        self.community_of_channel(&channel_id)
+    }
+
+    /// The custom emoji a conversation's composer can resolve `:name:` against. Empty until the
+    /// community's list has loaded, so the text then goes as typed.
+    pub(crate) fn emojis_for(&self, conversation: &Conversation) -> Vec<NamedRef> {
+        let Some(community_id) = self.emoji_community(conversation) else {
+            return Vec::new();
+        };
+        let key = keys::scoped(keys::EMOJIS, &community_id);
+        self.cache
+            .emojis(&key)
+            .map(|emojis| {
+                emojis
+                    .iter()
+                    .map(|emoji| NamedRef {
+                        id: emoji.id.clone(),
+                        name: emoji.name.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// A conversation is about to open: called before it becomes the one on screen. A thread
     /// reads its metadata, again if cached (no event says another device changed the subscription). A
     /// channel or DM newly opened takes its divider from the unread counts as they are now,
     /// before any read mark from this visit can change them.
     pub(crate) fn reading_opened(&mut self, conversation: &Conversation) {
+        // Typed `:name:` needs the community's list; ask as soon as a channel or thread opens.
+        if let Some(community_id) = self.emoji_community(conversation) {
+            self.ensure_query(keys::scoped(keys::EMOJIS, &community_id));
+        }
         self.w2_auto_read(conversation);
         match conversation {
             Conversation::Thread { parent_message_id } => {

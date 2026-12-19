@@ -162,15 +162,19 @@ fn links_text(span: &SpanInput) -> bool {
         )
 }
 
-/// A draft to outgoing spans. The mentions the composer inserted (by byte range) become mention
-/// spans; the text between them is parsed for formatting and code, with no names to resolve. A
-/// range that is out of order, overlaps the one before or isn't on a character boundary is
-/// ignored, so a stale draft still sends its text.
-pub fn draft_to_spans(draft: &MessageDraft) -> Vec<SpanInput> {
+/// A draft to outgoing spans, resolving `:name:` against `emojis` (a community's custom emoji)
+/// outside code. The mentions the composer inserted (by byte range) become mention spans; the
+/// text between them is parsed for formatting and code. A range that is out of order, overlaps
+/// the one before or isn't on a character boundary is ignored, so a stale draft still sends its
+/// text.
+pub fn draft_to_spans_with(draft: &MessageDraft, emojis: &[NamedRef]) -> Vec<SpanInput> {
     let text = &draft.text;
     let mut mentions: Vec<&DraftMention> = draft.mentions.iter().collect();
     mentions.sort_by_key(|m| m.start);
-    let none = Resolvers::default();
+    let resolvers = Resolvers {
+        emojis,
+        ..Resolvers::default()
+    };
     let mut spans = Vec::new();
     let mut last = 0;
     for m in mentions {
@@ -183,7 +187,7 @@ pub fn draft_to_spans(draft: &MessageDraft) -> Vec<SpanInput> {
         {
             continue;
         }
-        spans.extend(parse_message(&text[last..start], &none));
+        spans.extend(parse_message(&text[last..start], &resolvers));
         let id = Some(m.id.clone());
         let label = Some(text[start..end].to_owned());
         let (kind, label) = match m.kind {
@@ -207,8 +211,14 @@ pub fn draft_to_spans(draft: &MessageDraft) -> Vec<SpanInput> {
         });
         last = end;
     }
-    spans.extend(parse_message(&text[last..], &none));
+    spans.extend(parse_message(&text[last..], &resolvers));
     spans
+}
+
+/// A draft to outgoing spans with no names to resolve, as an edit or a picker without a
+/// community list needs.
+pub fn draft_to_spans(draft: &MessageDraft) -> Vec<SpanInput> {
+    draft_to_spans_with(draft, &[])
 }
 
 #[cfg(test)]
