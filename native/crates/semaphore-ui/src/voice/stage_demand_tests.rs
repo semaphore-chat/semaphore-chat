@@ -821,3 +821,146 @@ fn the_switch_drops_avatars_from_the_stage(cx: &mut TestAppContext) {
     click(cx, &open, "voice-filter-sharing");
     assert!(has(cx, &open, "tile-quiet-avatar"));
 }
+
+fn stage_hovered(cx: &mut TestAppContext, open: &Open) -> Option<String> {
+    let stage = stage_of(open, cx);
+    cx.update(|cx| stage.read(cx).hovered().map(str::to_owned))
+}
+
+/// Seven people, each sharing a screen they all watch.
+fn seven_sharing() -> VoiceStageModel {
+    let mut model = VoiceStageModel::default();
+    model.voice.status = VoiceStatus::Connected;
+    for id in ["a", "b", "c", "d", "e", "f", "g"] {
+        model.voice.participants.push(ParticipantView {
+            identity: id.into(),
+            screen_share: Some(VideoTrackView {
+                track_sid: format!("TR_{id}"),
+                width: 1920,
+                height: 1080,
+            }),
+            ..Default::default()
+        });
+        model.watched.insert(Watch::new(id, StreamKind::Screen));
+    }
+    model
+}
+
+/// On a phone with a long list, a stream opened from outside is scrolled to (so its picture is
+/// asked for), once: the person's own scrolling afterwards is left alone.
+#[gpui_kit::test]
+fn a_stream_opened_on_a_phone_list_scrolls_into_view_once(cx: &mut TestAppContext) {
+    let open = open_sized(cx, seven_sharing(), 390., 844.);
+    draw(cx, open.window);
+    let asks = |open: &Open, sid: &str| {
+        open.recorder
+            .last()
+            .is_some_and(|demands| demands.iter().any(|d| d.track_sid == sid))
+    };
+    assert!(
+        asks(&open, "TR_a") && !asks(&open, "TR_g"),
+        "{:?}",
+        open.recorder.last()
+    );
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.focus_stream(&Watch::new("g", StreamKind::Screen), cx)
+        })
+    });
+    draw(cx, open.window);
+    draw(cx, open.window);
+    assert!(asks(&open, "TR_g"), "{:?}", open.recorder.last());
+    // The person scrolls back up: later draws leave them there.
+    let scroll = cx.update(|cx| stage.read(cx).compact_scroll());
+    scroll.set_offset(Point::default());
+    draw(cx, open.window);
+    draw(cx, open.window);
+    assert_eq!(scroll.offset(), Point::default());
+    assert!(
+        asks(&open, "TR_a") && !asks(&open, "TR_g"),
+        "{:?}",
+        open.recorder.last()
+    );
+}
+
+/// Your own screen's Hide and Stop sharing are Tab stops although the tile isn't hovered.
+#[gpui_kit::test]
+fn tab_reaches_hide_on_your_own_screen_and_enter_hides_it(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(false, true)));
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    let focus = cx.update(|cx| stage.read(cx).own_hide_focus());
+    let mut reached = false;
+    for _ in 0..30 {
+        let found = cx
+            .update_window(open.window, |_, window, cx| {
+                window.focus_next(cx);
+                focus.contains_focused(window, cx)
+            })
+            .expect("window");
+        draw(cx, open.window);
+        if found {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reached Hide");
+    cx.update_window(open.window, |_, window, cx| {
+        window.activate_window();
+        window.press("enter", cx)
+    })
+    .expect("window");
+    draw(cx, open.window);
+    assert!(!has(cx, &open, "tile-me-screen") && has(cx, &open, "voice-self-hidden-screen"));
+}
+
+/// Hide your screen and show it again with the pointer elsewhere: its buttons don't come back
+/// showing by themselves.
+#[gpui_kit::test]
+fn a_tile_that_goes_away_forgets_the_pointer(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(true, true)));
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("me-screen".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    assert_eq!(stage_hovered(cx, &open).as_deref(), Some("me-screen"));
+    let hidden = super::model::StageView {
+        hide_screen: true,
+        ..Default::default()
+    };
+    set_view(cx, &open, hidden);
+    assert_eq!(stage_hovered(cx, &open), None);
+    set_view(cx, &open, super::model::StageView::default());
+    assert_eq!(stage_hovered(cx, &open), None);
+}
+
+#[gpui_kit::test]
+fn moving_to_another_room_forgets_the_pointer(cx: &mut TestAppContext) {
+    use semaphore_core::model::VoiceRoom;
+    let room = |id: &str| {
+        Some(VoiceRoom::Channel {
+            channel_id: id.into(),
+            community_id: None,
+        })
+    };
+    let mut in_a = sharing();
+    in_a.voice.room = room("a");
+    let open = open_with(cx, in_a.clone());
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("pri-screen".into()), cx)
+        })
+    });
+    // The same stream is in the next room, so only the room change can drop it.
+    let mut in_b = in_a;
+    in_b.voice.room = room("b");
+    set_model(cx, &open, in_b);
+    assert_eq!(stage_hovered(cx, &open), None);
+}

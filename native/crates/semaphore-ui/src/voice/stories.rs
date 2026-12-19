@@ -802,6 +802,23 @@ fn sidebar(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage.into()
 }
 
+/// A small window (480x360): the share, with sound and a poor connection, sits in the narrow strip
+/// with the pointer on it. Its tile has Stop watching, Fill and the quality mark, and no volume
+/// control (that stays on the large tile and in the right-click menu).
+fn sidebar_strip_hover(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sharing_call();
+    call.quality
+        .insert("priya.raman".into(), QualityLevel::Poor);
+    let mut view = StageView::default();
+    view.pin("tobias.weber-camera");
+    let stage = stage_with_view(call, view, window, cx);
+    let stage: Entity<VoiceStage> = stage.downcast().expect("the stage");
+    stage.update(cx, |stage, cx| {
+        stage.set_hovered(Some(SHARE_KEY.into()), cx)
+    });
+    stage.into()
+}
+
 /// The share alone, its audio muted from the tile.
 fn spotlight(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = sharing_call();
@@ -1072,6 +1089,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-long-names", long_names),
         Story::new("voice-share-grid", share_grid),
         Story::new("voice-sidebar", sidebar),
+        Story::new("voice-sidebar-strip-hover", sidebar_strip_hover),
         Story::new("voice-spotlight", spotlight),
         Story::new("voice-share-unwatched", share_unwatched),
         Story::new("voice-fill", fill),
