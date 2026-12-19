@@ -458,6 +458,10 @@ impl Media {
 /// common case must not walk anything.
 pub(crate) struct Ledger<K> {
     max_bytes: usize,
+    /// Entries kept at most, and the newest never evicted: [`MAX_ENTRIES`] and [`KEEP_NEWEST`]
+    /// unless a small cache (the picture viewer's) narrows both.
+    max_entries: usize,
+    keep: usize,
     bytes: usize,
     tick: u64,
     entries: HashMap<K, (u64, usize)>,
@@ -467,10 +471,27 @@ impl<K: Clone + Eq + Hash> Ledger<K> {
     pub fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes,
+            max_entries: MAX_ENTRIES,
+            keep: KEEP_NEWEST,
             bytes: 0,
             tick: 0,
             entries: HashMap::new(),
         }
+    }
+
+    /// A ledger that holds at most `max_entries`, whatever they weigh.
+    pub fn with_entries(max_bytes: usize, max_entries: usize) -> Self {
+        Self {
+            max_entries,
+            keep: max_entries.min(KEEP_NEWEST),
+            ..Self::new(max_bytes)
+        }
+    }
+
+    /// Forgets every entry, keeping the limits.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
     }
 
     pub fn bytes(&self) -> usize {
@@ -504,8 +525,8 @@ impl<K: Clone + Eq + Hash> Ledger<K> {
 
     /// The next entry to evict, if over budget, removed from the ledger.
     pub fn pop_victim(&mut self) -> Option<K> {
-        let over = self.bytes > self.max_bytes || self.entries.len() > MAX_ENTRIES;
-        if !over || self.entries.len() <= KEEP_NEWEST {
+        let over = self.bytes > self.max_bytes || self.entries.len() > self.max_entries;
+        if !over || self.entries.len() <= self.keep {
             return None;
         }
         let victim = self
@@ -536,8 +557,33 @@ impl LruImageCache {
         })
     }
 
+    /// A cache that keeps at most `max_entries` pictures, pending ones included (the viewer's).
+    pub fn with_entries(max_bytes: usize, max_entries: usize, cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self {
+            ledger: Ledger::with_entries(max_bytes, max_entries),
+            items: HashMap::new(),
+            evicted: 0,
+        })
+    }
+
     pub fn bytes(&self) -> usize {
         self.ledger.bytes()
+    }
+
+    /// How many pictures it holds, decoded or on their way.
+    pub fn entries(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Lets go of every picture and its GPU copy (a closed viewer, a sign-out).
+    pub fn release(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        DECODED_BYTES.fetch_sub(self.ledger.bytes(), Ordering::Relaxed);
+        self.ledger.clear();
+        for (_, item) in self.items.drain() {
+            if let Some(Ok(image)) = item.get() {
+                cx.drop_image(image, window.as_deref_mut());
+            }
+        }
     }
 }
 
@@ -703,6 +749,25 @@ mod tests {
     use super::*;
     // `gpui_kit::*` exports the `test` attribute, and the macro's own `#[test]` would resolve to it.
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_ledger_with_an_entry_cap_keeps_that_many_and_the_default_keeps_sixteen() {
+        let mut small = Ledger::with_entries(usize::MAX, 2);
+        for key in 0..5 {
+            small.touch(&key);
+        }
+        let mut evicted = Vec::new();
+        while let Some(victim) = small.pop_victim() {
+            evicted.push(victim);
+        }
+        evicted.sort();
+        assert_eq!(evicted, [0, 1, 2], "the newest two stay, pending or not");
+        let mut list = Ledger::new(usize::MAX);
+        for key in 0..KEEP_NEWEST {
+            list.touch(&key);
+        }
+        assert_eq!(list.pop_victim(), None, "the list's rule is unchanged");
+    }
 
     #[test]
     fn the_ledger_evicts_oldest_first_down_to_the_budget() {

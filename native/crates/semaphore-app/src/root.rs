@@ -163,10 +163,9 @@ pub struct AppRoot {
     media: Option<Rc<AppMedia>>,
     /// Inline audio and video players, when the app is built with them (`crate::player`).
     players: Option<semaphore_ui::player::Players>,
-    /// The picture viewer while it is open, and the decodes it draws from.
+    /// The picture viewer while it is open; it owns the decodes it draws from.
     viewer: Option<Entity<PictureViewer>>,
     viewer_subscription: Option<Subscription>,
-    images: Option<Entity<LruImageCache>>,
     /// W2: DMs, friends, notifications, links and idle (`inbox`).
     inbox: inbox::Inbox,
     /// W3: profiles, settings, Home, creating a community (`account`).
@@ -352,7 +351,6 @@ impl AppRoot {
             players: None,
             viewer: None,
             viewer_subscription: None,
-            images: None,
             inbox: inbox::Inbox::default(),
             account: account::Account::default(),
             onboarding: onboarding::Onboarding::default(),
@@ -477,10 +475,6 @@ impl AppRoot {
             resolve: Rc::new(move |file_id| avatars.avatar_resource(file_id)),
             cache: small,
         });
-        self.images = Some(LruImageCache::new(
-            semaphore_ui::messages::IMAGE_BUDGET_BYTES,
-            cx,
-        ));
         self.media = Some(media.clone());
         let last_server = services.last_server.clone();
         // Voice: frames for this window, the controls, and the stage, made once.
@@ -836,10 +830,12 @@ impl AppRoot {
             self.save_attachment(pressed, cx);
             return;
         }
-        let (Some(media), Some(images)) = (self.media.clone(), self.images.clone()) else {
+        let Some(media) = self.media.clone() else {
             return;
         };
-        let viewer = cx.new(|_| PictureViewer::new(attachments, index, media, images));
+        // One viewer at a time: a second open lets go of the first's pictures.
+        self.close_viewer(Some(window), cx);
+        let viewer = cx.new(|cx| PictureViewer::new(attachments, index, media, cx));
         self.viewer_subscription = Some(cx.subscribe_in(&viewer, window, Self::on_viewer_event));
         self.viewer = Some(viewer);
         cx.notify();
@@ -849,18 +845,20 @@ impl AppRoot {
         &mut self,
         _: &Entity<PictureViewer>,
         event: &ViewerEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
-            ViewerEvent::Close => self.close_viewer(cx),
+            ViewerEvent::Close => self.close_viewer(Some(window), cx),
             ViewerEvent::Download(picture) => self.save_attachment(picture.clone(), cx),
         }
     }
 
     /// Closes the viewer; the kit's modal gives focus back to what opened it.
-    fn close_viewer(&mut self, cx: &mut Context<Self>) {
-        self.viewer = None;
+    fn close_viewer(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.viewer.take() {
+            viewer.update(cx, |viewer, cx| viewer.release(window, cx));
+        }
         self.viewer_subscription = None;
         cx.notify();
     }
@@ -1114,7 +1112,7 @@ impl AppRoot {
                 if let Some(players) = &self.players {
                     players.stop_all(cx);
                 }
-                self.close_viewer(cx);
+                self.close_viewer(Some(window), cx);
                 self.shell = None;
                 self.pane = None;
                 self.pane_subscription = None;
