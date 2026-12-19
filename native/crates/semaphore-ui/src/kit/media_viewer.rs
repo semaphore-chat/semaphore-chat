@@ -217,17 +217,7 @@ impl RenderOnce for MediaViewer {
                     None => None,
                     Some(item) if item.failed => Some(failed_view()),
                     Some(item) => Some(match &item.src {
-                        Some(src) => img(src.clone())
-                            .object_fit(ObjectFit::Contain)
-                            .with_fallback(failed_view)
-                            .id("media-viewer-picture")
-                            .test_support()
-                            .aria_label(item.name.clone())
-                            .max_w_full()
-                            .max_h_full()
-                            // A press on the picture is not a press beside it.
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .into_any_element(),
+                        Some(src) => picture(src.clone(), name.clone(), failed_view),
                         None => Spinner::new("media-viewer-loading")
                             .size(IconSize::Lg)
                             .label(format!("Loading {name}"))
@@ -245,13 +235,19 @@ impl RenderOnce for MediaViewer {
                             step(&on_change, at, count, forward, window, cx)
                         })
                 };
-                let swallow = |slot: Div| {
+                // The slot centres its button down the stage; only the button's own box takes a press,
+                // so one above or below it still closes (the web's `Side`).
+                let swallow = |slot: Div, button: IconButton| {
                     slot.flex()
                         .items_center()
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(button),
+                        )
                 };
                 let bar = div()
                     .flex_none()
@@ -316,18 +312,24 @@ impl RenderOnce for MediaViewer {
                     .children(content)
                     .when(many, |stage| {
                         stage
-                            .child(swallow(div()).left(px(SPACE_SM)).child(side(
-                                "media-viewer-prev",
-                                LoungeIcon::ChevronLeft,
-                                "Previous picture",
-                                false,
-                            )))
-                            .child(swallow(div()).right(px(SPACE_SM)).child(side(
-                                "media-viewer-next",
-                                LoungeIcon::ChevronRight,
-                                "Next picture",
-                                true,
-                            )))
+                            .child(swallow(
+                                div().left(px(SPACE_SM)),
+                                side(
+                                    "media-viewer-prev",
+                                    LoungeIcon::ChevronLeft,
+                                    "Previous picture",
+                                    false,
+                                ),
+                            ))
+                            .child(swallow(
+                                div().right(px(SPACE_SM)),
+                                side(
+                                    "media-viewer-next",
+                                    LoungeIcon::ChevronRight,
+                                    "Next picture",
+                                    true,
+                                ),
+                            ))
                     });
                 let on_change = on_index_change.clone();
                 div()
@@ -358,6 +360,162 @@ impl RenderOnce for MediaViewer {
                     .into_any_element()
             },
         )
+    }
+}
+
+/// The picture, as large as fits the stage and never larger than its own size. The box is the
+/// fitted size, so a press in the empty band beside it is not a press on it (an `img` sizes each
+/// side on its own, which leaves a box wider or taller than what is painted). A source whose size
+/// is not known up front (not an image already decoded) keeps the `img`'s own sizing.
+fn picture(
+    src: ImageSource,
+    label: SharedString,
+    failed: impl Fn() -> AnyElement + 'static,
+) -> AnyElement {
+    let natural = match &src {
+        ImageSource::Render(image) => {
+            let natural = image.size(0);
+            Some(size(natural.width.0 as f32, natural.height.0 as f32))
+        }
+        _ => None,
+    };
+    let framed =
+        move |fitted: Option<Size<Pixels>>| frame(src, label, failed, fitted).into_any_element();
+    match natural {
+        Some(natural) if natural.width > 0. && natural.height > 0. => Fitted {
+            natural,
+            build: Some(Box::new(move |fitted| framed(Some(fitted)))),
+            child: None,
+        }
+        .into_any_element(),
+        _ => framed(None),
+    }
+}
+
+/// The picture's frame: the image role and the file's name (gpui leaves an element without a role
+/// out of the accessibility tree), sized to `fitted` when it is known.
+fn frame(
+    src: ImageSource,
+    label: SharedString,
+    failed: impl Fn() -> AnyElement + 'static,
+    fitted: Option<Size<Pixels>>,
+) -> impl IntoElement {
+    let picture = img(src)
+        .object_fit(ObjectFit::Contain)
+        .with_fallback(failed)
+        .max_w_full()
+        .max_h_full();
+    div()
+        .id("media-viewer-picture")
+        .test_support()
+        .role(Role::Image)
+        .aria_label(label)
+        .when_some(fitted, |frame, fitted| {
+            frame.w(fitted.width).h(fitted.height)
+        })
+        // A press on the picture is not a press beside it.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(match fitted {
+            Some(_) => picture.size_full(),
+            None => picture,
+        })
+}
+
+/// The largest size inside `room` that keeps `natural`'s shape, never above `natural`.
+fn fit(natural: Size<f32>, room: Size<f32>) -> Size<f32> {
+    let scale = (room.width / natural.width)
+        .min(room.height / natural.height)
+        .min(1.);
+    size(natural.width * scale, natural.height * scale)
+}
+
+/// Fills its parent and lays its child out at the fitted size, centred, once the room is known.
+struct Fitted {
+    natural: Size<f32>,
+    build: Option<Box<dyn FnOnce(Size<Pixels>) -> AnyElement>>,
+    child: Option<AnyElement>,
+}
+
+impl IntoElement for Fitted {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Fitted {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            size: size(relative(1.).into(), relative(1.).into()),
+            ..Style::default()
+        };
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let room = size(f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let fitted = fit(self.natural, room);
+        let fitted = size(px(fitted.width), px(fitted.height));
+        let Some(build) = self.build.take() else {
+            return;
+        };
+        let mut child = build(fitted);
+        let origin = bounds.origin
+            + point(
+                (bounds.size.width - fitted.width) / 2.,
+                (bounds.size.height - fitted.height) / 2.,
+            );
+        child.prepaint_as_root(
+            origin,
+            size(
+                AvailableSpace::Definite(fitted.width),
+                AvailableSpace::Definite(fitted.height),
+            ),
+            window,
+            cx,
+        );
+        self.child = Some(child);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = &mut self.child {
+            child.paint(window, cx);
+        }
     }
 }
 
@@ -396,6 +554,10 @@ mod tests {
     fn picture(width: u32, height: u32) -> ImageSource {
         let buffer = RgbaImage::from_pixel(width, height, image::Rgba([0x30, 0x60, 0x90, 255]));
         ImageSource::Render(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+    }
+
+    fn sized(name: &str, width: u32, height: u32) -> MediaViewerItem {
+        MediaViewerItem::new(name.to_owned()).src(picture(width, height))
     }
 
     fn ready(name: &str) -> MediaViewerItem {
@@ -656,6 +818,119 @@ mod tests {
         let (_, cx, _) = start(cx, 900., items, 0);
         assert!(cx.update(|window, _| window.try_find_by_label("Loading photognp.exe").is_some()));
         assert!(cx.update(|window, _| window.try_find_by_label("Download photognp.exe").is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn bidi_controls_in_a_name_are_not_in_a_loaded_pictures_label_either(cx: &mut TestAppContext) {
+        let items = vec![ready("photo\u{202E}gnp.exe")];
+        let (_, cx, _) = start(cx, 900., items, 0);
+        let label = cx.update(|window, _| {
+            window
+                .find("media-viewer-picture")
+                .label()
+                .map(str::to_owned)
+        });
+        assert_eq!(label.as_deref(), Some("photognp.exe"));
+        assert!(
+            cx.update(|window, _| window.try_find_by_label("photo\u{202E}gnp.exe").is_none()),
+            "the raw name is nowhere in the tree"
+        );
+    }
+
+    #[test]
+    fn the_picture_is_an_image_in_the_accessibility_tree_under_its_name() {
+        // The test snapshot lists elements without a role; the accessibility tree does not, so ask
+        // the element what it would write there.
+        let element = frame(
+            picture(64, 48),
+            "holiday.png".into(),
+            || div().into_any_element(),
+            None,
+        )
+        .into_element();
+        assert_eq!(element.a11y_role(), Some(Role::Image));
+        let mut node = gpui_kit::accesskit::Node::new(Role::Image);
+        element.write_a11y_info(&mut node);
+        assert_eq!(node.label(), Some("holiday.png"));
+    }
+
+    /// Where a press beside the picture can land: the middle of the empty band (stage-relative).
+    fn empty_band(picture: Bounds<Pixels>, stage: Bounds<Pixels>) -> Point<Pixels> {
+        let (sideways, above) = (picture.left() - stage.left(), picture.top() - stage.top());
+        assert!(
+            sideways > px(20.) || above > px(20.),
+            "the picture is smaller than the stage on one axis: {picture:?} in {stage:?}"
+        );
+        if sideways > above {
+            point(sideways / 2., stage.size.height / 2.)
+        } else {
+            point(stage.size.width / 2., above / 2.)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_box_of_a_picture_larger_than_the_stage_is_the_fitted_size(cx: &mut TestAppContext) {
+        // Landscape and portrait in a wide window, landscape in a narrow one.
+        for (width, w, h) in [(900., 1600, 1200), (900., 1200, 1600), (390., 1600, 1200)] {
+            let (_, cx, log) = start(cx, width, vec![sized("big.png", w, h)], 0);
+            let (picture, stage) = cx.update(|window, _| {
+                (
+                    window.find("media-viewer-picture").bounds(),
+                    window.find("media-viewer-stage").bounds(),
+                )
+            });
+            let expected = fit(
+                size(w as f32, h as f32),
+                size(
+                    f32::from(stage.size.width) - 2. * SPACE_SM,
+                    f32::from(stage.size.height) - 2. * SPACE_SM,
+                ),
+            );
+            assert!(
+                (f32::from(picture.size.width) - expected.width).abs() < 1.
+                    && (f32::from(picture.size.height) - expected.height).abs() < 1.,
+                "{width}: the box is {picture:?}, the fitted size {expected:?}"
+            );
+            // A press on the picture stays, one in the empty band closes.
+            cx.update(|window, cx| {
+                window.click_at(
+                    "media-viewer-picture",
+                    picture.center() - picture.origin,
+                    cx,
+                )
+            });
+            draw(cx);
+            assert!(logged(&log).is_empty(), "{width}: {:?}", logged(&log));
+            let band = empty_band(picture, stage);
+            cx.update(|window, cx| window.click_at("media-viewer-stage", band, cx));
+            draw(cx);
+            assert_eq!(logged(&log), ["close Scrim"], "{width}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_press_above_or_below_a_side_button_closes_and_one_on_it_steps(cx: &mut TestAppContext) {
+        let items = vec![sized("a.png", 1600, 1200), ready("b.png")];
+        let (_, cx, log) = start(cx, 900., items, 0);
+        let (prev, stage) = cx.update(|window, _| {
+            (
+                window.find("media-viewer-prev").bounds(),
+                window.find("media-viewer-stage").bounds(),
+            )
+        });
+        let column = prev.center().x - stage.left();
+        for press_y in [px(4.), stage.size.height - px(4.)] {
+            cx.update(|window, cx| {
+                window.click_at("media-viewer-stage", point(column, press_y), cx)
+            });
+            draw(cx);
+            assert_eq!(logged(&log), ["close Scrim"], "a press at y {press_y:?}");
+            log.borrow_mut().clear();
+            click(cx, "opener");
+            assert!(present(cx, "media-viewer"));
+        }
+        click(cx, "media-viewer-next");
+        assert_eq!(logged(&log), ["index 1"]);
     }
 
     #[gpui_kit::test]
