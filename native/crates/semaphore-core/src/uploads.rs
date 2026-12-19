@@ -145,15 +145,13 @@ impl State {
             let owed = std::mem::take(&mut job.owed_releases);
             (owed, !job.is_empty(), job.has_text)
         };
-        // The delete stands in for the last release: if it fails, it releases that slot itself.
-        let replied = self
+        // A resync may have loaded the message already (a send whose ack was lost, retried): what
+        // it holds now beats what was drafted.
+        let bare = self
             .find_message(message_id)
-            .is_some_and(|dto| dto.reply_count > 0);
-        let drop_empty = if has_files || has_text || replied {
-            None
-        } else {
-            owed.pop()
-        };
+            .map_or(!has_text, |dto| is_bare(&dto));
+        // The delete stands in for the last release: if it fails, it releases that slot itself.
+        let drop_empty = if has_files || !bare { None } else { owed.pop() };
         for upload_id in owed {
             self.push_effect(Effect::ReleaseSlot {
                 message_id: message_id.to_owned(),
@@ -172,6 +170,12 @@ impl State {
             self.uploads.remove(nonce);
         }
     }
+}
+
+/// Nothing left to keep the message for: no text, files or replies. One already removed isn't ours
+/// to delete.
+fn is_bare(dto: &wire::MessageDto) -> bool {
+    dto.deleted_at.is_none() && dto.attachments.is_empty() && dto.reply_count <= 0 && !has_text(dto)
 }
 
 pub(crate) fn has_text(dto: &wire::MessageDto) -> bool {
@@ -403,9 +407,9 @@ impl Core {
                 let done = job.is_empty() && job.owed_releases.is_empty();
                 let empty = !waiting
                     && !attached
-                    && state.find_message(&message_id).is_some_and(|dto| {
-                        dto.attachments.is_empty() && dto.reply_count <= 0 && !has_text(&dto)
-                    });
+                    && state
+                        .find_message(&message_id)
+                        .is_some_and(|dto| is_bare(&dto));
                 (done, empty)
             };
             state.touch_upload_row(&client_nonce);
@@ -427,13 +431,32 @@ impl Core {
         Ok(())
     }
 
-    /// Deletes a message left empty by removing its last file; if the delete fails, releases the
-    /// slot instead so the server doesn't wait for a file that will never come.
+    /// Deletes a message left empty by removing its last file. Asks the server first: the loaded
+    /// copy can miss an edit, a file or replies (the socket was down), and the delete takes the
+    /// replies too. If the message isn't empty, or the read or the delete fails, releases the slot
+    /// instead, so the server doesn't wait for a file that will never come.
     pub(crate) async fn drop_empty_message(&self, message_id: String) {
-        if let Err(error) = self.delete_message(message_id.clone(), None).await {
-            log::warn!("deleting an empty message failed: {error}");
-            self.release_slot(message_id).await;
+        let Some(services) = self.services() else {
+            return;
+        };
+        let empty = match services
+            .backend
+            .messages_controller_find_one(message_id.clone())
+            .await
+        {
+            Ok(dto) => is_bare(&dto),
+            Err(error) => {
+                log::warn!("reading a message before deleting it failed: {error}");
+                false
+            }
+        };
+        if empty {
+            match self.delete_message(message_id.clone(), None).await {
+                Ok(_) => return,
+                Err(error) => log::warn!("deleting an empty message failed: {error}"),
+            }
         }
+        self.release_slot(message_id).await;
     }
 
     pub(crate) async fn release_slot(&self, message_id: String) {

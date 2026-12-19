@@ -277,7 +277,8 @@ impl Core {
     /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and
     /// `@channel`, the community's mention groups, then people, or its channels after `#`. A
     /// non-empty query ranks matches best first (see [`mention_rank`]), then people, groups and
-    /// specials, then by handle; an empty query keeps the unranked order.
+    /// specials (a special typed in full comes first), then by handle; an empty query keeps the
+    /// unranked order.
     pub fn mention_candidates(&self, community_id: String, query: String) -> Vec<MentionCandidate> {
         self.write(|state, _| {
             if let Some(channel_query) = query.strip_prefix('#') {
@@ -410,15 +411,18 @@ impl Core {
             let mut ranked: Vec<(u8, u8, String, MentionCandidate)> = Vec::new();
             for (handle, candidate) in specials {
                 let rank = mention_rank(&needle, &handle, &handle);
-                ranked.push((rank, 2, handle, candidate));
+                // Typed in full it is the special, whoever took the name: the composers read an
+                // unpicked `@channel` from the first candidate that inserts it.
+                let kind = if rank == 0 { 0 } else { 3 };
+                ranked.push((rank, kind, handle, candidate));
             }
             for (handle, candidate) in groups {
                 let rank = mention_rank(&needle, &handle, &handle);
-                ranked.push((rank, 1, handle, candidate));
+                ranked.push((rank, 2, handle, candidate));
             }
             for (handle, display, candidate) in users {
                 let rank = mention_rank(&needle, &handle, &display);
-                ranked.push((rank, 0, handle, candidate));
+                ranked.push((rank, 1, handle, candidate));
             }
             ranked.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
             ranked

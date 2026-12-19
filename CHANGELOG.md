@@ -21,8 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **The native apps let you remove an upload while it is in progress or waiting, not only after it fails.** Removing stops the upload and starts the next file; a message left with no text, attached files or replies is deleted, as the web client does.
-- **Mention suggestions in the native apps put the best match first.** For a non-empty query, exact handles and prefixes rank ahead of names that only contain it, then people, groups and specials, instead of server order.
+- **The Android app lets you remove an upload while it is waiting or in progress, not only after it fails.** The upload stops and the next file starts. A message left with no text, files or replies is deleted, as in the web app.
+- **@ and # suggestions in the native apps put the best match first.** An exact name comes first, then names that start with what you typed, with people ahead of groups and `@here`.
 
 ### Fixed
 

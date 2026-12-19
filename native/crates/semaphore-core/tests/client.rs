@@ -1022,12 +1022,23 @@ async fn mention_people_rank_best_match_first() {
         ["@ex", "@extra", "@zed", "@alex", "@prefixex"]
     );
 
-    // Equal ranks put people, then groups, then specials.
+    // Typed in full, a special beats a person or a group that took its name: the composers read an
+    // unpicked `@here` from the first candidate. Short of that, people, then groups, then specials.
     *rig.backend.member_search_results.lock().unwrap() =
         Some(vec![search_member("u-here", "here", Some("Here"))]);
     rig.core.mention_candidates("comm".into(), "@here".into());
     rig.core.run_until_idle().await;
     let found = rig.core.mention_candidates("comm".into(), "@here".into());
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.kind)
+            .collect::<Vec<_>>(),
+        [MentionKind::Special, MentionKind::User, MentionKind::Alias]
+    );
+    rig.core.mention_candidates("comm".into(), "@her".into());
+    rig.core.run_until_idle().await;
+    let found = rig.core.mention_candidates("comm".into(), "@her".into());
     assert_eq!(
         found
             .iter()
