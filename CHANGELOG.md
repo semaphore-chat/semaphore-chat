@@ -19,8 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The recorder's VP8 recording path.** The recorder records H.264 only and refuses any other share codec with `REPLAY_UNSUPPORTED_CODEC` (HTTP 422); `RECORDER_H264` no longer exists. Starting a replay buffer for a known non-H.264 share, or asking for a clip, download or snapshot of one, answers 422 with that code, which the web and native clients already explain.
 - **Helm `replayWorker.*`, the worker NetworkPolicies, the encoding values under `replay.*`, `recorder.h264` and `values-examples/replay-passthrough.yaml`.** The chart's defaults now carry what is still needed (`replay.chunkSeconds`). The Docker Compose files no longer run LiveKit Egress or a replay worker, and the published images no longer include `semaphore-chat-replay-worker`.
 
+### Added
+
+- **Middle-click paste on Linux in the native desktop app.** Middle-click in any text field pastes the text you last selected, at the pointer, and selecting text in a field with the mouse makes it available to other apps. A password field never shares its text.
+
 ### Fixed
 
+- **The native desktop app no longer shows "0 online" while the member list is loading or has failed.**
 - **#channel mentions work in the native desktop app.** They were blank; they now show the channel's name and open it. A channel you can't see shows as "#private-channel" (#915).
 - **Custom emoji are sent as emoji from the native apps.** A custom emoji picked or typed as `:name:` went out as plain text.
 - **A private channel's member list in the native desktop app shows only the people who can read it.** It listed the whole community.

@@ -26,6 +26,8 @@ mod view;
 mod stories;
 #[cfg(feature = "stories")]
 pub(crate) use stories::story_composer;
+#[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
+mod primary_tests;
 #[cfg(test)]
 mod tests;
 

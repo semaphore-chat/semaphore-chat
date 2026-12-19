@@ -4,6 +4,8 @@
 //! long press. The shell is inside a `BehaviourRoot`, as in the app, so Escape, presses and focus
 //! go through the window's overlay stack.
 
+use super::lounge::lines::MemberGroups;
+use super::lounge::{Face, Retry};
 use super::press::LONG_PRESS;
 use super::source::{Load, MemberRow, RailCounts, ShellSource};
 use super::{ContentSlot, Shell, ShellEvent};
@@ -643,6 +645,33 @@ fn shows_couldnt_load_members(cx: &mut VisualTestContext, message: &str) -> bool
 
 fn members_loading(cx: &mut VisualTestContext) -> bool {
     !has(cx, "member-ana") && !has(cx, "member-bob") && !has(cx, "members-load-error-action")
+}
+
+#[test]
+fn the_members_online_count_shows_only_for_ready_or_empty_lists() {
+    let groups = MemberGroups::default();
+    assert_eq!(
+        super::frame::members_around(&Face::Ready, &groups, false),
+        Some(0)
+    );
+    assert_eq!(
+        super::frame::members_around(&Face::Empty, &groups, false),
+        Some(0)
+    );
+    assert_eq!(
+        super::frame::members_around(&Face::Loading, &groups, false),
+        None,
+        "no count while loading"
+    );
+    assert_eq!(
+        super::frame::members_around(
+            &Face::Error("Nope".into(), Retry::new(|_, _| {})),
+            &groups,
+            false
+        ),
+        None,
+        "no count when the list failed"
+    );
 }
 
 #[gpui_kit::test]
