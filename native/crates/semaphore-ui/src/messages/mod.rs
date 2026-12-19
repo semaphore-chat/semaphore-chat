@@ -54,6 +54,7 @@ pub use actions::{
 };
 pub use fonts::Fonts;
 pub use format::TimeFormat;
+pub(crate) use media::thumbnail;
 pub use media::{
     ARENA_MAX, CacheKind, IMAGE_BUDGET_BYTES, LruImageCache, Media, MediaRef, MediaSource,
     MediaState, NoMedia, SMALL_BUDGET_BYTES, SizeHint, decoded_image_bytes, trim_allocator,

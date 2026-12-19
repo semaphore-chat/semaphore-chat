@@ -260,6 +260,57 @@ fn scaled_key(resource: &Resource, scale: f32) -> Resource {
     }
 }
 
+/// The biggest picture the composer decodes for a preview; a larger file keeps the paperclip.
+pub const PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
+
+/// A queued picture's preview: decoded once on the background executor and shrunk to cover a
+/// `side_px` square at `scale`, so only the small copy is kept (GPUI's global cache would keep the
+/// full-size decode of every photo). `None` when it can't be decoded or is over
+/// [`PREVIEW_MAX_BYTES`]. An animated picture gives its first frame.
+pub fn thumbnail(
+    source: &crate::composer::AttachmentSource,
+    side_px: u32,
+    scale: f32,
+    cx: &mut App,
+) -> Task<Option<Arc<RenderImage>>> {
+    use crate::composer::AttachmentSource;
+    let hint = SizeHint::cover(side_px, side_px, None);
+    match source {
+        AttachmentSource::Path(path) => {
+            let small = std::fs::metadata(path).is_ok_and(|meta| meta.len() <= PREVIEW_MAX_BYTES);
+            if !small {
+                return Task::ready(None);
+            }
+            let load = ImageAssetLoader::load(Resource::Path(path.as_path().into()), cx);
+            cx.background_spawn(async move {
+                let image = load.await.ok()?;
+                Some(shrink(first_frame(image)?, hint, scale))
+            })
+        }
+        AttachmentSource::Image(image) => {
+            if image.bytes.len() as u64 > PREVIEW_MAX_BYTES {
+                return Task::ready(None);
+            }
+            let (image, renderer) = (image.clone(), cx.svg_renderer());
+            cx.background_spawn(async move {
+                let image = image.to_image_data(renderer).ok()?;
+                Some(shrink(first_frame(image)?, hint, scale))
+            })
+        }
+    }
+}
+
+/// `image` itself when it is still, else a picture of only its first frame (the others dropped).
+fn first_frame(image: Arc<RenderImage>) -> Option<Arc<RenderImage>> {
+    if image.frame_count() <= 1 {
+        return Some(image);
+    }
+    let size = image.size(0);
+    let bytes = image.as_bytes(0)?.to_vec();
+    let frame = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+}
+
 /// A still picture shrunk for `hint`'s box at `scale`, or the same picture when it is animated or
 /// right already. Runs in the load, on GPUI's background executor.
 fn shrink(image: Arc<RenderImage>, hint: SizeHint, scale: f32) -> Arc<RenderImage> {

@@ -2414,3 +2414,304 @@ fn an_unblock_answer_for_another_dm_does_not_touch_this_one(cx: &mut TestAppCont
     assert_eq!(rig.log.borrow().unblocks, ["user-aiko", "user-bo"]);
     assert!(unblocking(&rig, cx));
 }
+
+// ---- Picture previews (3a). ----
+
+mod previews {
+    use super::*;
+    use gpui_kit::RenderImage;
+    use std::future::poll_fn;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Poll, Waker};
+
+    /// One decode the test finishes by hand.
+    #[derive(Default)]
+    struct Slot {
+        done: Option<Option<Arc<RenderImage>>>,
+        waker: Option<Waker>,
+    }
+
+    type Started = (String, Arc<Mutex<Slot>>);
+
+    /// A stand-in for `thumbnail` that waits until the test says each file is done.
+    #[derive(Clone, Default)]
+    struct Gate {
+        slots: Rc<RefCell<Vec<Started>>>,
+    }
+
+    impl Gate {
+        fn loader(&self) -> super::super::view::PreviewLoader {
+            let slots = self.slots.clone();
+            Rc::new(move |source, _, _, cx| {
+                let super::super::model::AttachmentSource::Path(path) = source else {
+                    panic!("only paths here");
+                };
+                let slot = Arc::new(Mutex::new(Slot::default()));
+                let name = path.to_string_lossy().into_owned();
+                slots.borrow_mut().push((name, slot.clone()));
+                cx.background_spawn(poll_fn(move |task| {
+                    let mut slot = slot.lock().unwrap();
+                    match slot.done.take() {
+                        Some(done) => Poll::Ready(done),
+                        None => {
+                            slot.waker = Some(task.waker().clone());
+                            Poll::Pending
+                        }
+                    }
+                }))
+            })
+        }
+
+        fn started(&self) -> usize {
+            self.slots.borrow().len()
+        }
+
+        fn slot(&self, name: &str) -> Arc<Mutex<Slot>> {
+            self.slots
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .unwrap_or_else(|| panic!("no decode started for {name}"))
+                .1
+                .clone()
+        }
+
+        /// The decode of `name` still has a task waiting on it (it was not cancelled).
+        fn waiting(&self, name: &str) -> bool {
+            Arc::strong_count(&self.slot(name)) > 2
+        }
+
+        fn finish(&self, name: &str, width: Option<u32>) {
+            let slot = self.slot(name);
+            let mut slot = slot.lock().unwrap();
+            slot.done = Some(width.map(|width| {
+                let frame = image::Frame::new(image::RgbaImage::new(width, 1));
+                Arc::new(RenderImage::new(vec![frame]))
+            }));
+            if let Some(waker) = slot.waker.take() {
+                waker.wake();
+            }
+        }
+    }
+
+    fn gated(cx: &mut TestAppContext) -> (Rig, Gate) {
+        let rig = rig_with_limit(cx, Some(100 * 1024 * 1024));
+        let gate = Gate::default();
+        let loader = gate.loader();
+        rig.with(cx, |composer, _, cx| {
+            composer.update(cx, |c, _| c.set_preview_loader(loader))
+        });
+        (rig, gate)
+    }
+
+    type State = Vec<super::super::view::PreviewState>;
+
+    fn state(rig: &Rig, cx: &mut TestAppContext) -> State {
+        rig.with(cx, |composer, _, cx| composer.read(cx).preview_state())
+    }
+
+    fn widths(rig: &Rig, cx: &mut TestAppContext) -> Vec<(String, Option<i32>)> {
+        state(rig, cx)
+            .into_iter()
+            .map(|(name, info, _)| (name, info.map(|info| info.0)))
+            .collect()
+    }
+
+    fn pending(rig: &Rig, cx: &mut TestAppContext) -> usize {
+        rig.with(cx, |composer, _, cx| composer.read(cx).decodes_pending())
+    }
+
+    fn released(rig: &Rig, cx: &mut TestAppContext) -> usize {
+        rig.with(cx, |composer, _, cx| composer.read(cx).released)
+    }
+
+    fn remove(rig: &Rig, cx: &mut TestAppContext, index: u64) {
+        let id = ElementId::NamedChild(
+            Arc::new(ElementId::NamedInteger("composer-file".into(), index)),
+            "remove".into(),
+        );
+        rig.click(cx, id);
+    }
+
+    fn switch(rig: &Rig, cx: &mut TestAppContext, id: &str) {
+        let conversation = channel(id);
+        rig.with(cx, |composer, window, cx| {
+            composer.update(cx, |c, cx| c.set_conversation(conversation, window, cx))
+        });
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("composer-previews-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[gpui_kit::test]
+    fn a_preview_lands_on_its_own_file_after_an_earlier_one_is_removed(cx: &mut TestAppContext) {
+        let (rig, gate) = gated(cx);
+        add_files(&rig, cx, vec![file("a.png"), file("b.png"), file("c.png")]);
+        assert_eq!(gate.started(), 3);
+        remove(&rig, cx, 0);
+        assert!(
+            !gate.waiting("a.png"),
+            "the removed file's decode is cancelled"
+        );
+        gate.finish("c.png", Some(30));
+        gate.finish("b.png", Some(20));
+        cx.run_until_parked();
+        assert_eq!(
+            widths(&rig, cx),
+            [("b.png".into(), Some(20)), ("c.png".into(), Some(30))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn pictures_finishing_out_of_order_land_on_their_own_files(cx: &mut TestAppContext) {
+        let (rig, gate) = gated(cx);
+        add_files(&rig, cx, vec![file("x.png"), file("y.png")]);
+        gate.finish("y.png", Some(7));
+        cx.run_until_parked();
+        assert_eq!(
+            widths(&rig, cx),
+            [("x.png".into(), None), ("y.png".into(), Some(7))]
+        );
+        gate.finish("x.png", Some(5));
+        cx.run_until_parked();
+        assert_eq!(
+            widths(&rig, cx),
+            [("x.png".into(), Some(5)), ("y.png".into(), Some(7))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_file_removed_while_it_decodes_leaves_nothing(cx: &mut TestAppContext) {
+        let (rig, gate) = gated(cx);
+        add_files(&rig, cx, vec![file("a.png")]);
+        assert_eq!(pending(&rig, cx), 1);
+        remove(&rig, cx, 0);
+        assert_eq!(pending(&rig, cx), 0);
+        assert!(!gate.waiting("a.png"));
+        // A late answer has nowhere to go.
+        gate.finish("a.png", Some(9));
+        cx.run_until_parked();
+        assert!(state(&rig, cx).is_empty());
+        assert_eq!(released(&rig, cx), 0, "nothing was ever drawn");
+    }
+
+    #[gpui_kit::test]
+    fn removing_a_file_drops_its_picture(cx: &mut TestAppContext) {
+        let (rig, gate) = gated(cx);
+        add_files(&rig, cx, vec![file("a.png"), file("b.txt")]);
+        gate.finish("a.png", Some(9));
+        cx.run_until_parked();
+        assert_eq!(released(&rig, cx), 0);
+        remove(&rig, cx, 1);
+        assert_eq!(
+            released(&rig, cx),
+            0,
+            "a file with no picture gives back none"
+        );
+        remove(&rig, cx, 0);
+        assert_eq!(released(&rig, cx), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_sent_files_picture_is_dropped(cx: &mut TestAppContext) {
+        let (rig, gate) = gated(cx);
+        add_files(&rig, cx, vec![file("a.png"), file("b.png")]);
+        gate.finish("a.png", Some(9));
+        cx.run_until_parked();
+        // b is still decoding when the message goes.
+        rig.press(cx, "enter");
+        assert_eq!(rig.log.borrow().sends[0].2, 2);
+        assert_eq!(released(&rig, cx), 1);
+        assert_eq!(pending(&rig, cx), 0);
+        assert!(!gate.waiting("b.png"));
+    }
+
+    #[gpui_kit::test]
+    fn switching_conversation_and_back_shows_the_preview_again(cx: &mut TestAppContext) {
+        let (rig, gate) = gated(cx);
+        add_files(&rig, cx, vec![file("a.png"), file("b.png")]);
+        gate.finish("a.png", Some(11));
+        cx.run_until_parked();
+        // b is unfinished when the user leaves: its decode stops, a's picture is kept.
+        switch(&rig, cx, "b");
+        assert_eq!(pending(&rig, cx), 0);
+        assert!(!gate.waiting("b.png"));
+        assert!(state(&rig, cx).is_empty());
+        switch(&rig, cx, "a");
+        assert_eq!(gate.started(), 3, "only b decodes again");
+        gate.finish("b.png", Some(12));
+        cx.run_until_parked();
+        assert_eq!(
+            widths(&rig, cx),
+            [("a.png".into(), Some(11)), ("b.png".into(), Some(12))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_broken_picture_keeps_the_paperclip_and_is_not_tried_again(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let broken = scratch("broken.png");
+        std::fs::write(&broken, b"not a png").unwrap();
+        add_files(&rig, cx, vec![PendingAttachment::from_path(&broken)]);
+        cx.run_until_parked();
+        assert_eq!(state(&rig, cx), [("broken.png".into(), None, false)]);
+        assert_eq!(pending(&rig, cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn a_real_picture_is_decoded_once_and_shrunk(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let path = scratch("wide.png");
+        image::RgbaImage::new(400, 200).save(&path).unwrap();
+        add_files(&rig, cx, vec![PendingAttachment::from_path(&path)]);
+        cx.run_until_parked();
+        let state = state(&rig, cx);
+        let (_, info, is_picture) = &state[0];
+        let (width, frames, _) = info.expect("a preview");
+        // The test window is at scale 2: 32 * 1.25 * 2 = 80 px for the short side.
+        assert_eq!((width, frames), (160, 1));
+        assert!(*is_picture);
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_over_the_size_cap_is_skipped(cx: &mut TestAppContext) {
+        let rig = rig_with_limit(cx, Some(100 * 1024 * 1024));
+        let path = scratch("huge.png");
+        // A real picture with zeros after it: it would decode if the cap didn't stop it.
+        image::RgbaImage::new(8, 8).save(&path).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(25 * 1024 * 1024 + 1).unwrap();
+        add_files(&rig, cx, vec![PendingAttachment::from_path(&path)]);
+        cx.run_until_parked();
+        assert_eq!(state(&rig, cx), [("huge.png".into(), None, false)]);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[gpui_kit::test]
+    fn an_animated_picture_gives_its_first_frame(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let path = scratch("two-frames.gif");
+        let frames = [[255, 0, 0, 255], [0, 0, 255, 255]].map(|rgba| {
+            let mut picture = image::RgbaImage::new(100, 50);
+            picture.pixels_mut().for_each(|pixel| pixel.0 = rgba);
+            image::Frame::new(picture)
+        });
+        let mut encoder =
+            image::codecs::gif::GifEncoder::new(std::fs::File::create(&path).unwrap());
+        encoder.encode_frames(frames).unwrap();
+        drop(encoder);
+        add_files(&rig, cx, vec![PendingAttachment::from_path(&path)]);
+        cx.run_until_parked();
+        let state = state(&rig, cx);
+        let (width, frames, pixel) = state[0].1.expect("a preview");
+        assert_eq!(frames, 1);
+        assert!(width <= 100);
+        // BGRA: the first frame is red.
+        assert_eq!(pixel, [0, 0, 255, 255]);
+    }
+}

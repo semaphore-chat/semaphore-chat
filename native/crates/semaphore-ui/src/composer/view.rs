@@ -11,6 +11,7 @@
 //! `useComposerKeys`' order; Ctrl/Cmd+B and I are this view's own key-down.
 
 use super::edit::{KeptEmoji, edit_mentions, picked_from_draft};
+use super::model::AttachmentSource;
 use super::model::{
     Availability, ComposerEvent, ComposerMode, Draft, DraftStore, MentionSource, PendingAttachment,
     ReplyTarget,
@@ -34,8 +35,10 @@ use semaphore_core::model::{
     AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind, MessageDraft,
 };
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::{SPACE_MD, SPACE_SM, TEXT_SMALL};
+use semaphore_design::lounge::{AVATAR_MD, SPACE_MD, SPACE_SM, TEXT_SMALL};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// `MAX_FILES_PER_MESSAGE` and `MAX_FILE_SIZE` in `constants/messages.ts`.
@@ -55,6 +58,15 @@ const EDIT_FAILED: &str = "Failed to save the edit. Please try again.";
 /// A 1:1 DM with someone this user blocked (Discord's wording, as the web's).
 pub const BLOCKED_NOTICE: &str = "You can't send messages to a user you blocked.";
 const UNBLOCK_FAILED: &str = "Couldn't unblock. Try again.";
+
+/// Decodes a queued picture into its small preview (`messages::media::thumbnail`). A field so a
+/// test can finish decodes in an order it picks.
+pub(super) type PreviewLoader =
+    Rc<dyn Fn(&AttachmentSource, u32, f32, &mut App) -> Task<Option<Arc<RenderImage>>>>;
+
+/// A file's name, its preview's (width, frames, first pixel) and whether it may still get one.
+#[cfg(test)]
+pub(super) type PreviewState = (String, Option<(i32, usize, [u8; 4])>, bool);
 
 pub struct ComposerConfig {
     pub conversation: Conversation,
@@ -94,6 +106,12 @@ pub struct Composer {
     max_file_bytes: u64,
 
     attachments: Vec<PendingAttachment>,
+    /// Decodes under way, by `PendingAttachment::key`. Dropping one cancels it.
+    previews: HashMap<u64, Task<()>>,
+    load_preview: PreviewLoader,
+    /// Previews given back to GPUI, for the tests.
+    #[cfg(test)]
+    pub(super) released: usize,
     reply: Option<ReplyTarget>,
     picked: Vec<MentionCandidate>,
 
@@ -165,6 +183,12 @@ impl Composer {
             unblocking: None,
             max_file_bytes: config.max_file_bytes.unwrap_or(MAX_FILE_BYTES),
             attachments: Vec::new(),
+            previews: HashMap::new(),
+            load_preview: Rc::new(|source, side, scale, cx| {
+                crate::messages::thumbnail(source, side, scale, cx)
+            }),
+            #[cfg(test)]
+            released: 0,
             reply: None,
             picked: Vec::new(),
             menu: None,
@@ -538,6 +562,7 @@ impl Composer {
             None => {
                 self.error = None;
                 self.attachments.extend(files);
+                self.start_previews(window, cx);
                 self.save_draft(cx);
             }
         }
@@ -672,6 +697,12 @@ impl Composer {
 
     fn apply_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.attachments = draft.attachments;
+        // A decode for a file that left (another conversation, or sent) is cancelled; a draft
+        // coming back decodes again what has no preview.
+        let attachments = &self.attachments;
+        self.previews
+            .retain(|key, _| attachments.iter().any(|file| file.key == *key));
+        self.start_previews(window, cx);
         self.reply = draft.reply;
         self.picked = draft.picked;
         self.dismissed_at = None;
@@ -961,6 +992,10 @@ impl Composer {
             files: Vec::new(),
         };
         let attachments = snapshot.attachments.clone();
+        // The upload has the files now; their small copies leave the atlas.
+        for file in &attachments {
+            self.release_preview(file.preview.as_ref(), window, cx);
+        }
         let conversation = self.conversation.clone();
         self.in_flight = Some(InFlight {
             conversation: conversation.clone(),
@@ -1133,6 +1168,100 @@ impl Composer {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(super) fn set_preview_loader(&mut self, load: PreviewLoader) {
+        self.load_preview = load;
+    }
+
+    /// Each file's name, its preview's (width, frames, first pixel) if it has one, and whether it
+    /// may still get one.
+    #[cfg(test)]
+    pub(super) fn preview_state(&self) -> Vec<PreviewState> {
+        self.attachments
+            .iter()
+            .map(|file| {
+                let info = match &file.preview {
+                    Some(ImageSource::Render(image)) => {
+                        let pixel = image
+                            .as_bytes(0)
+                            .map_or([0; 4], |bytes| [bytes[0], bytes[1], bytes[2], bytes[3]]);
+                        Some((image.size(0).width.0, image.frame_count(), pixel))
+                    }
+                    _ => None,
+                };
+                (file.name.to_string(), info, file.is_picture)
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn decodes_pending(&self) -> usize {
+        self.previews.len()
+    }
+
+    /// Starts a decode for every picture with no preview and none under way.
+    fn start_previews(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scale = window.scale_factor();
+        let wanted: Vec<(u64, AttachmentSource)> = self
+            .attachments
+            .iter()
+            .filter(|file| file.is_picture && file.preview.is_none())
+            .filter(|file| !self.previews.contains_key(&file.key))
+            .map(|file| (file.key, file.source.clone()))
+            .collect();
+        for (key, source) in wanted {
+            let decode = (self.load_preview)(&source, AVATAR_MD as u32, scale, cx);
+            let job = cx.spawn_in(window, async move |this, cx| {
+                let image = decode.await;
+                this.update_in(cx, |this, window, cx| {
+                    this.preview_ready(key, image, window, cx)
+                })
+                .ok();
+            });
+            self.previews.insert(key, job);
+        }
+    }
+
+    /// A decode finished. It goes to the file it was started for, found by key: earlier files may
+    /// have been removed meanwhile. No picture means it can't be decoded: the paperclip stays.
+    fn preview_ready(
+        &mut self,
+        key: u64,
+        image: Option<Arc<RenderImage>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.previews.remove(&key);
+        let Some(file) = self.attachments.iter_mut().find(|file| file.key == key) else {
+            if let Some(image) = image {
+                self.release_preview(Some(&ImageSource::Render(image)), window, cx);
+            }
+            return;
+        };
+        match image {
+            Some(image) => file.preview = Some(ImageSource::Render(image)),
+            None => file.is_picture = false,
+        }
+        self.save_draft(cx);
+        cx.notify();
+    }
+
+    /// Takes a preview's atlas tile back, for a file that was removed or sent.
+    fn release_preview(
+        &mut self,
+        preview: Option<&ImageSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ImageSource::Render(image)) = preview {
+            cx.drop_image(image.clone(), Some(window));
+            #[cfg(test)]
+            {
+                self.released += 1;
+            }
+        }
+    }
+
     fn open_files(&mut self, cx: &mut Context<Self>) {
         cx.emit(ComposerEvent::OpenFilePicker);
         cx.notify();
@@ -1140,7 +1269,9 @@ impl Composer {
 
     fn remove_attachment(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if index < self.attachments.len() {
-            self.attachments.remove(index);
+            let file = self.attachments.remove(index);
+            self.previews.remove(&file.key);
+            self.release_preview(file.preview.as_ref(), window, cx);
             self.save_draft(cx);
             // The button that had focus is gone.
             self.focus(window, cx);
@@ -1241,6 +1372,10 @@ impl Composer {
                     AttachmentKind::File,
                     file.name.clone(),
                 );
+                let tile = match &file.preview {
+                    Some(preview) => tile.src(preview.clone()),
+                    None => tile,
+                };
                 let tile = match file.size_bytes {
                     Some(bytes) => tile.detail(crate::format::file_size(bytes)),
                     None => tile,
