@@ -2937,11 +2937,11 @@ fn a_failed_load_shows_the_error_face_and_try_again(cx: &mut TestAppContext) {
     let events = record_events(&view, cx);
     cx.update(|window, _| {
         use gpui_kit::test::TestQueryExt as _;
-        let alert = window.find_by_label("Couldn't load messages. ");
+        let alert = window.find_by_label("Couldn't load messages. Couldn't load this. Try again.");
         assert_eq!(alert.role(), Some(Role::Alert));
         assert!(
             window
-                .try_find_by_label("Couldn't load messages. ")
+                .try_find_by_label("Couldn't load messages. Couldn't load this. Try again.")
                 .is_some()
         );
         assert!(window.try_find("messages-empty").is_none());
@@ -2963,7 +2963,7 @@ fn a_failed_load_with_rows_keeps_showing_the_rows(cx: &mut TestAppContext) {
         use gpui_kit::test::TestQueryExt as _;
         assert!(
             window
-                .try_find_by_label("Couldn't load messages. ")
+                .try_find_by_label("Couldn't load messages. Couldn't load this. Try again.")
                 .is_none()
         );
     });

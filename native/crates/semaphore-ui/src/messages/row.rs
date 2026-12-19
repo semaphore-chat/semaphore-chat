@@ -1824,15 +1824,19 @@ pub(crate) fn render_failure(
         OpenFailure::Other => {
             let result: LoadResult<()> = LoadResult {
                 state: LoadState::Error,
-                // The title says what failed and the button what to do, so there is no body.
-                error: Some(String::new()),
+                error: None,
                 data: None,
                 refresh_by_user: false,
                 retry: Rc::new(on_retry),
                 refresh: Rc::new(|_, _, _| {}),
             };
-            LoadStateView::new("messages-load-failed", &result)
-                .error_title("Couldn't load messages")
+            // Off the pane's edges, as a row is.
+            div()
+                .p(px(SPACE_SM))
+                .child(
+                    LoadStateView::new("messages-load-failed", &result)
+                        .error_title("Couldn't load messages"),
+                )
                 .into_any_element()
         }
         OpenFailure::NotFound => {
