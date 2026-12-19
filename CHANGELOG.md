@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The recorder's VP8 recording path.** The recorder records H.264 only and refuses any other share codec with `REPLAY_UNSUPPORTED_CODEC` (HTTP 422); `RECORDER_H264` no longer exists. Starting a replay buffer for a known non-H.264 share, or asking for a clip, download or snapshot of one, answers 422 with that code, which the web and native clients already explain.
 - **Helm `replayWorker.*`, the worker NetworkPolicies, the encoding values under `replay.*`, `recorder.h264` and `values-examples/replay-passthrough.yaml`.** The chart's defaults now carry what is still needed (`replay.chunkSeconds`). The Docker Compose files no longer run LiveKit Egress or a replay worker, and the published images no longer include `semaphore-chat-replay-worker`.
 
+### Changed
+
+- **The Android app lets you remove an upload while it is waiting or in progress, not only after it fails.** The upload stops and the next file starts. A message left with no text, files or replies is deleted, as in the web app.
+- **@ and # suggestions in the native apps put the best match first.** An exact name comes first, then names that start with what you typed, with people ahead of groups and `@here`.
+
 ### Fixed
 
 - **#channel mentions work in the native desktop app.** They were blank; they now show the channel's name and open it. A channel you can't see shows as "#private-channel" (#915).

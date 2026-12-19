@@ -249,6 +249,8 @@ pub struct FakeBackend {
     pub refreshes: AtomicU64,
     /// Every member, in order. Served a page at a time, with a token while more remain.
     pub members: Mutex<Vec<Value>>,
+    /// What member search answers when set; otherwise one member, ava.
+    pub member_search_results: Mutex<Option<Vec<Value>>>,
     pub member_page_requests: AtomicU64,
     /// A broken server: every member page is empty and says more follow.
     pub endless_member_pages: Mutex<bool>,
@@ -283,6 +285,12 @@ pub struct FakeBackend {
     pub refresh_error: Mutex<Option<BackendError>>,
     /// Each upload: name, size, resource id.
     pub uploads: Mutex<Vec<(String, usize, Option<String>)>>,
+    /// Holds the next upload after it starts until this fires.
+    pub upload_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Holds the next attach until this fires.
+    pub attach_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The last upload's progress callback, to call after it was cancelled.
+    pub upload_progress: Mutex<Option<semaphore_core::backend::UploadProgress>>,
     /// The next upload fails with this.
     pub upload_error: Mutex<Option<BackendError>>,
     /// With `upload_error`: let this many uploads succeed first (one-shot).
@@ -595,6 +603,9 @@ impl CommunitiesBackend for FakeBackend {
         _: Option<i64>,
     ) -> BackendResult<Vec<wire::MembershipResponseDto>> {
         self.member_search_requests.fetch_add(1, Ordering::SeqCst);
+        if let Some(results) = self.member_search_results.lock().unwrap().clone() {
+            return decoded(Value::Array(results));
+        }
         decoded(json!([{
             "id": "m1", "userId": "ava", "communityId": "comm", "joinedAt": "2026-09-22T18:00:00.000Z",
             "roles": [], "user": user_json("ava"),
@@ -980,10 +991,15 @@ impl FilesBackend for FakeBackend {
         progress: semaphore_core::backend::UploadProgress,
     ) -> BackendResult<wire::FileUploadResponseDto> {
         let size = file.bytes.len();
+        *self.upload_progress.lock().unwrap() = Some(progress.clone());
         self.uploads
             .lock()
             .unwrap()
             .push((file.filename.clone(), size, file.resource_id.clone()));
+        let gate = self.upload_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let fail_now = {
             let mut after = self.upload_error_after.lock().unwrap();
             match after.as_mut() {
@@ -1023,6 +1039,10 @@ impl FilesBackend for FakeBackend {
             .lock()
             .unwrap()
             .push((id.clone(), body.file_id.map(|id| id.to_string())));
+        let gate = self.attach_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         Ok(message(&id, ME, "with files"))
     }
 

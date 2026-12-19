@@ -1,7 +1,7 @@
 //! Communities, channels, members, emoji and mention candidates.
 
-use super::SPECIAL_MENTIONS;
 use super::community_admin::admin_keys;
+use super::{SPECIAL_MENTIONS, mention_rank};
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, user_view};
 use crate::model::{
@@ -275,40 +275,63 @@ impl Core {
     }
 
     /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and
-    /// `@channel`, the community's mention groups, then people, or its channels after `#`. A group
-    /// is matched by name and inserted as `@name`; the list ranks it as the web's
-    /// `useMentionAutocomplete` does (exact name, then starts with, then alphabetical).
+    /// `@channel`, the community's mention groups, then people, or its channels after `#`. A
+    /// non-empty query ranks matches best first (see [`mention_rank`]), then people, groups and
+    /// specials (a special typed in full comes first), then by handle; an empty query keeps the
+    /// unranked order.
     pub fn mention_candidates(&self, community_id: String, query: String) -> Vec<MentionCandidate> {
         self.write(|state, _| {
             if let Some(channel_query) = query.strip_prefix('#') {
                 let key = keys::scoped(keys::MENTIONABLE, &community_id);
                 state.ensure_query(key.clone());
                 let needle = channel_query.to_lowercase();
-                return state
+                let mut channels: Vec<(u8, String, MentionCandidate)> = state
                     .cache
                     .mentionable_channels(&key)
                     .into_iter()
                     .flatten()
                     .filter(|channel| channel.name.to_lowercase().contains(&needle))
-                    .map(|channel| MentionCandidate {
-                        kind: MentionKind::Channel,
-                        id: channel.id.clone(),
-                        label: channel.name.clone(),
-                        insert_text: format!("#{}", channel.name),
-                        avatar_file_id: None,
+                    .map(|channel| {
+                        let handle = channel.name.to_lowercase();
+                        let rank = mention_rank(&needle, &handle, &handle);
+                        (
+                            rank,
+                            handle,
+                            MentionCandidate {
+                                kind: MentionKind::Channel,
+                                id: channel.id.clone(),
+                                label: channel.name.clone(),
+                                insert_text: format!("#{}", channel.name),
+                                avatar_file_id: None,
+                            },
+                        )
                     })
+                    .collect();
+                if !needle.is_empty() {
+                    channels.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+                }
+                return channels
+                    .into_iter()
+                    .map(|(_, _, candidate)| candidate)
                     .collect();
             }
             let needle = query.strip_prefix('@').unwrap_or(&query).to_lowercase();
-            let mut candidates: Vec<MentionCandidate> = SPECIAL_MENTIONS
+            let specials: Vec<(String, MentionCandidate)> = SPECIAL_MENTIONS
                 .iter()
-                .filter(|special| special.starts_with(&needle))
-                .map(|special| MentionCandidate {
-                    kind: MentionKind::Special,
-                    id: (*special).to_owned(),
-                    label: (*special).to_owned(),
-                    insert_text: format!("@{special}"),
-                    avatar_file_id: None,
+                .filter_map(|special| {
+                    let handle = special.to_lowercase();
+                    (needle.is_empty() || handle.contains(&needle)).then(|| {
+                        (
+                            handle,
+                            MentionCandidate {
+                                kind: MentionKind::Special,
+                                id: (*special).to_owned(),
+                                label: (*special).to_owned(),
+                                insert_text: format!("@{special}"),
+                                avatar_file_id: None,
+                            },
+                        )
+                    })
                 })
                 .collect();
             let groups_key = keys::scoped(admin_keys::ALIAS_GROUPS, &community_id);
@@ -324,52 +347,88 @@ impl Core {
                 .collect();
             groups.sort_by(|(a, _), (b, _)| {
                 if !needle.is_empty() {
-                    let a_exact = *a == needle;
-                    let b_exact = *b == needle;
-                    if a_exact != b_exact {
-                        return b_exact.cmp(&a_exact);
-                    }
-                    let a_starts = a.starts_with(&needle);
-                    let b_starts = b.starts_with(&needle);
-                    if a_starts != b_starts {
-                        return b_starts.cmp(&a_starts);
-                    }
+                    mention_rank(&needle, a, a)
+                        .cmp(&mention_rank(&needle, b, b))
+                        .then_with(|| a.cmp(b))
+                } else {
+                    a.cmp(b)
                 }
-                a.cmp(b)
             });
-            candidates.extend(
-                groups
-                    .into_iter()
-                    .take(MENTION_GROUPS_OFFERED)
-                    .map(|(_, group)| MentionCandidate {
-                        kind: MentionKind::Alias,
-                        id: group.id.clone(),
-                        label: format!(
-                            "{} member{}",
-                            group.member_count,
-                            if group.member_count == 1 { "" } else { "s" }
-                        ),
-                        insert_text: format!("@{}", group.name),
-                        avatar_file_id: None,
-                    }),
-            );
+            let groups: Vec<(String, MentionCandidate)> = groups
+                .into_iter()
+                .take(MENTION_GROUPS_OFFERED)
+                .map(|(name, group)| {
+                    (
+                        name,
+                        MentionCandidate {
+                            kind: MentionKind::Alias,
+                            id: group.id.clone(),
+                            label: format!(
+                                "{} member{}",
+                                group.member_count,
+                                if group.member_count == 1 { "" } else { "s" }
+                            ),
+                            insert_text: format!("@{}", group.name),
+                            avatar_file_id: None,
+                        },
+                    )
+                })
+                .collect();
             let key = QueryKey::new(&[keys::MEMBER_SEARCH, &community_id, &needle]);
             state.ensure_query(key.clone());
             state.cache.touch(&key);
-            let users = state.cache.member_search(&key).into_iter().flatten();
-            candidates.extend(users.filter_map(|member| member.user.as_ref()).map(|user| {
-                MentionCandidate {
-                    kind: MentionKind::User,
-                    id: user.id.clone(),
-                    label: user
+            let users: Vec<(String, String, MentionCandidate)> = state
+                .cache
+                .member_search(&key)
+                .into_iter()
+                .flatten()
+                .filter_map(|member| member.user.as_ref())
+                .map(|user| {
+                    let display = user
                         .display_name
                         .clone()
-                        .unwrap_or_else(|| user.username.clone()),
-                    insert_text: format!("@{}", user.username),
-                    avatar_file_id: user.avatar_url.clone(),
-                }
-            }));
-            candidates
+                        .unwrap_or_else(|| user.username.clone());
+                    (
+                        user.username.to_lowercase(),
+                        display.to_lowercase(),
+                        MentionCandidate {
+                            kind: MentionKind::User,
+                            id: user.id.clone(),
+                            label: display,
+                            insert_text: format!("@{}", user.username),
+                            avatar_file_id: user.avatar_url.clone(),
+                        },
+                    )
+                })
+                .collect();
+            if needle.is_empty() {
+                let mut candidates = Vec::new();
+                candidates.extend(specials.into_iter().map(|(_, candidate)| candidate));
+                candidates.extend(groups.into_iter().map(|(_, candidate)| candidate));
+                candidates.extend(users.into_iter().map(|(_, _, candidate)| candidate));
+                return candidates;
+            }
+            let mut ranked: Vec<(u8, u8, String, MentionCandidate)> = Vec::new();
+            for (handle, candidate) in specials {
+                let rank = mention_rank(&needle, &handle, &handle);
+                // Typed in full it is the special, whoever took the name: the composers read an
+                // unpicked `@channel` from the first candidate that inserts it.
+                let kind = if rank == 0 { 0 } else { 3 };
+                ranked.push((rank, kind, handle, candidate));
+            }
+            for (handle, candidate) in groups {
+                let rank = mention_rank(&needle, &handle, &handle);
+                ranked.push((rank, 2, handle, candidate));
+            }
+            for (handle, display, candidate) in users {
+                let rank = mention_rank(&needle, &handle, &display);
+                ranked.push((rank, 1, handle, candidate));
+            }
+            ranked.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+            ranked
+                .into_iter()
+                .map(|(_, _, _, candidate)| candidate)
+                .collect()
         })
     }
 }

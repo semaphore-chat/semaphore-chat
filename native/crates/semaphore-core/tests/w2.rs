@@ -321,6 +321,38 @@ async fn dm_mentions_offer_the_groups_members_by_name_or_username() {
 }
 
 #[tokio::test]
+async fn dm_mentions_rank_best_match_first() {
+    let rig = w2_unsigned();
+    rig.backend.w2.answer(
+        "dms",
+        json!([{
+            "id": GROUP, "name": "Trip", "isGroup": true,
+            "createdAt": "2026-09-20T10:00:00.000Z", "lastMessage": null,
+            "members": [
+                named_member("u-pal", "pal", Some("Pal")),
+                named_member("u-zed", "zed", Some("Alfred")),
+                named_member("u-alice", "alice", Some("Alice")),
+                named_member("u-cal", "cal", Some("Cal")),
+                named_member("u-al", "al", Some("Al")),
+            ],
+        }]),
+    );
+    let rig = rig.signed_in().await;
+    rig.core.dm_mention_candidates(GROUP.into(), "AL".into());
+    rig.core.run_until_idle().await;
+    let texts = |query: &str| {
+        rig.core
+            .dm_mention_candidates(GROUP.into(), query.into())
+            .into_iter()
+            .map(|candidate| candidate.insert_text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts("AL"), ["@al", "@alice", "@zed", "@cal", "@pal"]);
+    // An empty query keeps the group's member order.
+    assert_eq!(texts(""), ["@pal", "@zed", "@alice", "@cal", "@al"]);
+}
+
+#[tokio::test]
 async fn a_dm_message_moves_its_group_up_and_an_unknown_group_reads_the_list() {
     let rig = w2_rig().await;
     rig.core.dm_list();

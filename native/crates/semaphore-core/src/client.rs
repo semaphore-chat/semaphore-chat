@@ -63,8 +63,17 @@ pub(crate) enum Effect {
     EndCall,
     /// Upload this send's waiting files.
     Upload(String),
-    /// Release a pending attachment slot on this message: a file the user gave up on.
-    ReleaseSlot(String),
+    /// Release a pending attachment slot on this message: a file the user gave up on. The upload
+    /// id makes each removal its own effect, so two quick removals aren't taken for one.
+    ReleaseSlot {
+        message_id: String,
+        upload_id: u64,
+    },
+    /// Delete a message left empty when its last file was removed.
+    DropEmptyMessage {
+        message_id: String,
+        upload_id: u64,
+    },
     /// Read a message again after a `deleteMessage`, for a reader who may see removed ones: a
     /// moderator's removal keeps the row, a delete takes it away.
     RefetchMessage(String),
@@ -780,7 +789,10 @@ impl Core {
             Effect::RefreshToken => self.refresh_token().await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
             Effect::Upload(nonce) => self.run_uploads(nonce).await,
-            Effect::ReleaseSlot(message_id) => self.release_slot(message_id).await,
+            Effect::ReleaseSlot { message_id, .. } => self.release_slot(message_id).await,
+            Effect::DropEmptyMessage { message_id, .. } => {
+                self.drop_empty_message(message_id).await
+            }
             Effect::RefetchMessage(message_id) => self.refetch_message(message_id).await,
             Effect::Idle(idle) => self.send_idle(idle).await,
             Effect::AutoReadNotifications(ids) => self.run_auto_read_notifications(ids).await,

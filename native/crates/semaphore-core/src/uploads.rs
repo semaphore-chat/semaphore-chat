@@ -16,6 +16,7 @@ use semaphore_wire::enums::ResourceType;
 use semaphore_wire::types as wire;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
 
 /// Progress goes to the row at most this often, or every this many bytes, whichever comes first.
 const PROGRESS_EVERY_MS: u64 = 100;
@@ -30,6 +31,10 @@ pub(crate) struct UploadFile {
     sent: u64,
     failed: Option<ErrorView>,
     running: bool,
+    /// Dropped when the file starts; dropping it stops the upload.
+    cancel: Option<oneshot::Sender<()>>,
+    /// True once the bytes are uploaded and the attach request is under way.
+    attaching: bool,
 }
 
 /// One message's files, keyed by its send's nonce.
@@ -39,6 +44,12 @@ pub(crate) struct UploadJob {
     /// Known once the send is acknowledged; uploads wait for it.
     pub message_id: Option<String>,
     files: Vec<UploadFile>,
+    /// Upload ids removed before the message was acknowledged, released once it is.
+    owed_releases: Vec<u64>,
+    /// How many of this job's files have been attached to the message.
+    attached: u32,
+    /// Whether the message was sent with text: without it, the files are all there is.
+    has_text: bool,
 }
 
 impl UploadJob {
@@ -46,6 +57,7 @@ impl UploadJob {
         conversation: Conversation,
         client_id: String,
         files: Vec<DraftFile>,
+        has_text: bool,
         next: &mut u64,
     ) -> Self {
         let files = files
@@ -60,6 +72,8 @@ impl UploadJob {
                     sent: 0,
                     failed: None,
                     running: false,
+                    cancel: None,
+                    attaching: false,
                 }
             })
             .collect();
@@ -68,6 +82,9 @@ impl UploadJob {
             client_id,
             message_id: None,
             files,
+            owed_releases: Vec::new(),
+            attached: 0,
+            has_text,
         }
     }
 
@@ -113,15 +130,57 @@ impl State {
         }
     }
 
-    /// The send behind these uploads was acknowledged: they can start.
+    /// The send behind these uploads was acknowledged: release slots removed before the ack, then
+    /// start the files that remain. A message whose every file was removed, and that has no text,
+    /// is deleted instead of staying behind empty.
     pub(crate) fn uploads_may_start(&mut self, nonce: &str, message_id: &str) {
-        if let Some(job) = self.uploads.get_mut(nonce)
-            && job.message_id.is_none()
-        {
+        let (mut owed, has_files, has_text) = {
+            let Some(job) = self.uploads.get_mut(nonce) else {
+                return;
+            };
+            if job.message_id.is_some() {
+                return;
+            }
             job.message_id = Some(message_id.to_owned());
+            let owed = std::mem::take(&mut job.owed_releases);
+            (owed, !job.is_empty(), job.has_text)
+        };
+        // A resync may have loaded the message already (a send whose ack was lost, retried): what
+        // it holds now beats what was drafted.
+        let bare = self
+            .find_message(message_id)
+            .map_or(!has_text, |dto| is_bare(&dto));
+        // The delete stands in for the last release: if it fails, it releases that slot itself.
+        let drop_empty = if has_files || !bare { None } else { owed.pop() };
+        for upload_id in owed {
+            self.push_effect(Effect::ReleaseSlot {
+                message_id: message_id.to_owned(),
+                upload_id,
+            });
+        }
+        if let Some(upload_id) = drop_empty {
+            self.push_effect(Effect::DropEmptyMessage {
+                message_id: message_id.to_owned(),
+                upload_id,
+            });
+        }
+        if has_files {
             self.push_effect(Effect::Upload(nonce.to_owned()));
+        } else {
+            self.uploads.remove(nonce);
         }
     }
+}
+
+/// Nothing left to keep the message for: no text, files or replies. One already removed isn't ours
+/// to delete.
+fn is_bare(dto: &wire::MessageDto) -> bool {
+    dto.deleted_at.is_none() && dto.attachments.is_empty() && dto.reply_count <= 0 && !has_text(dto)
+}
+
+pub(crate) fn has_text(dto: &wire::MessageDto) -> bool {
+    let spans: Vec<_> = dto.spans.iter().map(crate::store::span_input).collect();
+    crate::text::message_text_length(&spans) > 0
 }
 
 fn failed(error: &crate::backend::BackendError) -> ErrorView {
@@ -146,8 +205,10 @@ impl Core {
                     return None;
                 }
                 let file = job.files.iter_mut().find(|file| file.failed.is_none())?;
+                let (cancel, cancelled) = oneshot::channel();
                 file.running = true;
                 file.sent = 0;
+                file.cancel = Some(cancel);
                 Some((
                     message_id.clone(),
                     file.id,
@@ -158,51 +219,90 @@ impl Core {
                         resource_type: ResourceType::MessageAttachment,
                         resource_id: Some(message_id.clone()),
                     },
+                    cancelled,
                 ))
             });
-            let Some((message_id, file_id, upload)) = next else {
+            let Some((message_id, file_id, upload, cancelled)) = next else {
                 return;
             };
             let total = upload.bytes.len() as u64;
             let progress = self.progress(nonce.clone(), file_id, total);
-            let uploaded = services
-                .backend
-                .file_upload_controller_upload_file(upload, progress)
-                .await;
-            let attached = match uploaded {
-                Ok(file) => match uuid::Uuid::parse_str(&file.id) {
-                    Ok(id) => services
-                        .backend
-                        .messages_controller_add_attachment(
-                            message_id,
-                            wire::AddAttachmentDto { file_id: Some(id) },
-                        )
-                        .await
-                        .map(|_| ())
-                        .map_err(|error| failed(&error)),
-                    Err(_) => Err(ErrorView {
-                        code: "FAILED".into(),
-                        message: format!("the server named the upload oddly: {}", file.id),
-                        retryable: false,
-                        retry_after_ms: None,
-                    }),
-                },
-                Err(error) => Err(failed(&error)),
+            let uploaded = tokio::select! {
+                biased;
+                _ = cancelled => continue,
+                result = services
+                    .backend
+                    .file_upload_controller_upload_file(upload, progress) => result,
+            };
+            let uploaded = match uploaded {
+                Ok(file) => file,
+                Err(error) => {
+                    let error = failed(&error);
+                    self.write(|state, _| {
+                        let Some(job) = state.uploads.get_mut(&nonce) else {
+                            return;
+                        };
+                        if let Some(file) = job.files.iter_mut().find(|file| file.id == file_id) {
+                            file.running = false;
+                            file.cancel = None;
+                            file.failed = Some(error);
+                        }
+                        state.touch_upload_row(&nonce);
+                    });
+                    continue;
+                }
+            };
+            let attaching = self.write(|state, _| {
+                let Some(job) = state.uploads.get_mut(&nonce) else {
+                    return false;
+                };
+                let Some(file) = job.files.iter_mut().find(|file| file.id == file_id) else {
+                    return false;
+                };
+                file.attaching = true;
+                file.cancel = None;
+                true
+            });
+            if !attaching {
+                continue;
+            }
+            let attached = match uuid::Uuid::parse_str(&uploaded.id) {
+                Ok(id) => services
+                    .backend
+                    .messages_controller_add_attachment(
+                        message_id,
+                        wire::AddAttachmentDto { file_id: Some(id) },
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| failed(&error)),
+                Err(_) => Err(ErrorView {
+                    code: "FAILED".into(),
+                    message: format!("the server named the upload oddly: {}", uploaded.id),
+                    retryable: false,
+                    retry_after_ms: None,
+                }),
             };
             self.write(|state, _| {
                 if let Some(job) = state.uploads.get_mut(&nonce) {
                     match attached {
                         // Its bytes go with it.
-                        Ok(()) => job.files.retain(|file| file.id != file_id),
+                        Ok(()) => {
+                            if job.files.iter().any(|file| file.id == file_id) {
+                                job.attached += 1;
+                                job.files.retain(|file| file.id != file_id);
+                            }
+                        }
                         Err(error) => {
                             if let Some(file) = job.files.iter_mut().find(|file| file.id == file_id)
                             {
                                 file.running = false;
+                                file.attaching = false;
                                 file.failed = Some(error);
                             }
                         }
                     }
-                    let done = job.is_empty();
+                    let done = job.is_empty() && job.owed_releases.is_empty();
                     state.touch_upload_row(&nonce);
                     if done {
                         state.uploads.remove(&nonce);
@@ -227,14 +327,17 @@ impl Core {
                 *last = (sent, now);
             }
             core.write(|state, _| {
-                if let Some(file) = state
+                let touched = state
                     .uploads
                     .get_mut(&nonce)
                     .and_then(|job| job.files.iter_mut().find(|file| file.id == file_id))
-                {
-                    file.sent = sent.min(total);
+                    .is_some_and(|file| {
+                        file.sent = sent.min(total);
+                        true
+                    });
+                if touched {
+                    state.touch_upload_row(&nonce);
                 }
-                state.touch_upload_row(&nonce);
             });
         })
     }
@@ -266,33 +369,94 @@ impl Core {
         Ok(())
     }
 
-    /// Gives up on an upload that isn't running: its bytes are dropped and, once the message
-    /// exists, its pending slot is released, so the message stops waiting for it.
+    /// Gives up on an upload in any state but attaching: its bytes are dropped and, once the
+    /// message exists, its slot is released; an emptied message is deleted if it's loaded and
+    /// has no text, attached files or replies.
     pub async fn remove_upload(
         &self,
         client_nonce: String,
         upload_id: u64,
     ) -> Result<(), CoreError> {
         self.write(|state, _| {
-            let Some(job) = state.uploads.get_mut(&client_nonce) else {
+            let message_id = {
+                let Some(job) = state.uploads.get_mut(&client_nonce) else {
+                    return;
+                };
+                match job.files.iter().find(|file| file.id == upload_id) {
+                    Some(file) if !file.attaching => {}
+                    _ => return,
+                }
+                job.files.retain(|file| file.id != upload_id);
+                if job.message_id.is_none() {
+                    job.owed_releases.push(upload_id);
+                    None
+                } else {
+                    job.message_id.clone()
+                }
+            };
+            let Some(message_id) = message_id else {
+                state.touch_upload_row(&client_nonce);
                 return;
             };
-            match job.files.iter().find(|file| file.id == upload_id) {
-                Some(file) if !file.running => {}
-                _ => return,
-            }
-            job.files.retain(|file| file.id != upload_id);
-            let message_id = job.message_id.clone();
-            let done = job.is_empty();
+            let (done, drop_empty) = {
+                let Some(job) = state.uploads.get(&client_nonce) else {
+                    return;
+                };
+                let waiting = !job.files.is_empty();
+                let attached = job.attached > 0;
+                let done = job.is_empty() && job.owed_releases.is_empty();
+                let empty = !waiting
+                    && !attached
+                    && state
+                        .find_message(&message_id)
+                        .is_some_and(|dto| is_bare(&dto));
+                (done, empty)
+            };
             state.touch_upload_row(&client_nonce);
             if done {
                 state.uploads.remove(&client_nonce);
             }
-            if let Some(message_id) = message_id {
-                state.push_effect(Effect::ReleaseSlot(message_id));
+            if drop_empty {
+                state.push_effect(Effect::DropEmptyMessage {
+                    message_id,
+                    upload_id,
+                });
+            } else {
+                state.push_effect(Effect::ReleaseSlot {
+                    message_id,
+                    upload_id,
+                });
             }
         });
         Ok(())
+    }
+
+    /// Deletes a message left empty by removing its last file. Asks the server first: the loaded
+    /// copy can miss an edit, a file or replies (the socket was down), and the delete takes the
+    /// replies too. If the message isn't empty, or the read or the delete fails, releases the slot
+    /// instead, so the server doesn't wait for a file that will never come.
+    pub(crate) async fn drop_empty_message(&self, message_id: String) {
+        let Some(services) = self.services() else {
+            return;
+        };
+        let empty = match services
+            .backend
+            .messages_controller_find_one(message_id.clone())
+            .await
+        {
+            Ok(dto) => is_bare(&dto),
+            Err(error) => {
+                log::warn!("reading a message before deleting it failed: {error}");
+                false
+            }
+        };
+        if empty {
+            match self.delete_message(message_id.clone(), None).await {
+                Ok(_) => return,
+                Err(error) => log::warn!("deleting an empty message failed: {error}"),
+            }
+        }
+        self.release_slot(message_id).await;
     }
 
     pub(crate) async fn release_slot(&self, message_id: String) {
