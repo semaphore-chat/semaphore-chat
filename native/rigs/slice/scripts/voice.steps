@@ -204,6 +204,18 @@ snap 05b-live-watching
 # left corner, and the corner is saved.
 drag 1104 598 300 200
 expect settings /call_card/corner "top-left"
+# Minimise turns it into a pill: the stream stays watched, and the choice is saved. A click on the
+# pill expands it.
+hover call-card
+click call-card-minimise
+wait core element call-card-pill
+wait core no-element call-card
+wait core watching 1
+expect settings /call_card/minimised true
+click call-card-pill
+wait core element call-card
+wait core no-element call-card-pill
+expect settings /call_card/minimised false
 # Its Open returns to the call view, in the same layout.
 hover call-card
 click call-card-open

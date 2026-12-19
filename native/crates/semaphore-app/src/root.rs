@@ -519,7 +519,12 @@ impl AppRoot {
         let controller: Arc<dyn VoiceController> = voice.clone();
         let model = VoiceStageModel::default();
         self.frames = Some(frames.clone());
-        self.stage = Some(cx.new(|cx| VoiceStage::new(model, frames, controller, window, cx)));
+        let prefs = crate::voice::call_view_prefs(self.settings.get().call_view.as_ref());
+        self.stage = Some(cx.new(|cx| {
+            let mut stage = VoiceStage::new(model, frames, controller, window, cx);
+            stage.set_prefs(prefs, cx);
+            stage
+        }));
         self.voice = Some(voice);
         let audio = services.audio.clone();
         self.services = Some(services);
@@ -1611,6 +1616,10 @@ impl AppRoot {
             }
             VoiceRequest::OpenMore => self.more_open = true,
             VoiceRequest::OpenCallView => self.open_call_view(cx),
+            VoiceRequest::RememberCallView(prefs) => {
+                let stored = crate::voice::stored_call_view(prefs);
+                self.update_settings(|settings| settings.call_view = Some(stored));
+            }
             VoiceRequest::OpenVoiceDebug => {
                 if !self.voice_debug_open() {
                     self.toggle_voice_debug(cx);

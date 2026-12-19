@@ -76,6 +76,16 @@ pub(super) fn stored_place(stored: Option<&StoredCallCard>) -> CardPlace {
         } else {
             CardPlace::default().width
         },
+        minimised: stored.minimised,
+    }
+}
+
+/// What the settings file keeps of a placement ([`stored_place`] reads it back).
+pub(super) fn stored_card(place: &CardPlace) -> StoredCallCard {
+    StoredCallCard {
+        corner: place.corner.key().to_owned(),
+        width: place.width,
+        minimised: place.minimised,
     }
 }
 
@@ -254,10 +264,7 @@ impl AppRoot {
         );
         match event {
             CallCardEvent::Placed(place) => {
-                let stored = StoredCallCard {
-                    corner: place.corner.key().to_owned(),
-                    width: place.width,
-                };
+                let stored = stored_card(place);
                 self.update_settings(|settings| settings.call_card = Some(stored));
             }
             CallCardEvent::Open => {
@@ -441,22 +448,44 @@ mod tests {
         let stored = StoredCallCard {
             corner: "top-left".into(),
             width: 400.,
+            minimised: false,
         };
         assert_eq!(
             stored_place(Some(&stored)),
             CardPlace {
                 corner: CardCorner::TopLeft,
-                width: 400.
+                width: 400.,
+                minimised: false,
             }
+        );
+        let pill = StoredCallCard {
+            minimised: true,
+            ..stored.clone()
+        };
+        assert!(
+            stored_place(Some(&pill)).minimised,
+            "minimised is remembered"
+        );
+        let place = CardPlace {
+            corner: CardCorner::BottomLeft,
+            width: 360.,
+            minimised: true,
+        };
+        assert_eq!(
+            stored_place(Some(&stored_card(&place))),
+            place,
+            "round trip"
         );
         let odd = StoredCallCard {
             corner: "middle".into(),
             width: f32::NAN,
+            minimised: false,
         };
         assert_eq!(stored_place(Some(&odd)), CardPlace::default());
         let null = StoredCallCard {
             corner: String::new(),
             width: 0.,
+            minimised: false,
         };
         assert_eq!(
             stored_place(Some(&null)),

@@ -11,6 +11,11 @@
 //!   Stop watching over the picture. A double-click opens the call view with the stream alone.
 //! - Keys, with the card focused: the arrows move it to the corner that way, + and - resize it,
 //!   Enter opens the call view. Each move says where it went.
+//! - Minimise (the button before Open) shrinks it to a pill ([`PILL_WIDTH`] by [`PILL_HEIGHT`]):
+//!   the stream's icon and name, a mark when its sound is off, and Expand. A click or Enter
+//!   expands it; it drags and takes the arrow keys like the card; + and - do nothing. The stream
+//!   keeps playing, so its sound goes on, but the pill asks for no picture. Both changes are
+//!   announced, and the owner remembers which it is ([`CardPlace::minimised`]).
 //! - It asks core for the stream at the card's size (not as the focused share, which would be
 //!   the top layer whatever the size), like the call surface's picture it replaces.
 //!
@@ -21,7 +26,7 @@
 use super::TileKind;
 use crate::kit::overlays::{ShadowKind, shadow};
 use crate::kit::{
-    IconButton, IconButtonVariant, MediaKind, MediaTile, Politeness, Surface, announce,
+    Icon, IconButton, IconButtonVariant, MediaKind, MediaTile, Politeness, Surface, announce,
 };
 use crate::theme::SemTheme;
 use crate::voice::{Fit, TileDemand, VideoFrames};
@@ -30,7 +35,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
-    self as t, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_FULL, SPACE_LG, SPACE_SM, SPACE_XS,
+    self as t, ICON_SM, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_FULL, SPACE_LG, SPACE_SM, SPACE_XS,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -52,6 +57,9 @@ pub const CARD_MARGIN: f32 = SPACE_LG;
 /// How far the bottom corners sit above the window's foot: clear of the centre island's composer
 /// (`control.md` and the space under it, in the island, in the frame's gutter).
 pub const CARD_BOTTOM_CLEAR: f32 = crate::kit::PANE_MIN + 2. * LAYOUT_GUTTER + SPACE_LG;
+/// The minimised card: a pill this wide and high.
+pub const PILL_WIDTH: f32 = 220.;
+pub const PILL_HEIGHT: f32 = 40.;
 /// Pointer travel before a press becomes a drag; less is a click.
 const DRAG_THRESHOLD: f32 = 5.;
 const RESIZE_HANDLE: f32 = 16.;
@@ -135,11 +143,13 @@ impl CardCorner {
     }
 }
 
-/// Where the card is: its corner and width. What the owner saves.
+/// Where the card is: its corner and width, and whether it is minimised to a pill (the width is
+/// kept for when it expands). What the owner saves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CardPlace {
     pub corner: CardCorner,
     pub width: f32,
+    pub minimised: bool,
 }
 
 impl Default for CardPlace {
@@ -147,6 +157,7 @@ impl Default for CardPlace {
         Self {
             corner: CardCorner::BottomRight,
             width: CARD_DEFAULT_WIDTH,
+            minimised: false,
         }
     }
 }
@@ -154,6 +165,15 @@ impl Default for CardPlace {
 /// The card's height at `width`: the 16:9 picture, the footer, the padding.
 pub fn card_height(width: f32) -> f32 {
     (width - 2. * CARD_INSET) * 9. / 16. + CARD_FOOTER + 2. * CARD_INSET
+}
+
+/// What the card takes up (width, height) at `width`: the pill's size when `minimised`.
+pub fn card_size(width: f32, minimised: bool) -> (f32, f32) {
+    if minimised {
+        (PILL_WIDTH, PILL_HEIGHT)
+    } else {
+        (width, card_height(width))
+    }
 }
 
 /// The widest the card can be in an `area` (width, height), up to [`CARD_MAX_WIDTH`]. `None` when
@@ -209,26 +229,27 @@ impl BottomClear {
     }
 }
 
-/// The card's top-left corner in its area, in `corner` at `width`, with the default clearance.
-pub fn card_origin(corner: CardCorner, width: f32, area: (f32, f32)) -> (f32, f32) {
-    card_origin_clear(corner, width, area, BottomClear::default())
+/// The top-left corner of something `size` (see [`card_size`]) in its area, in `corner`, with the
+/// default clearance.
+pub fn card_origin(corner: CardCorner, size: (f32, f32), area: (f32, f32)) -> (f32, f32) {
+    card_origin_clear(corner, size, area, BottomClear::default())
 }
 
-/// The card's top-left corner in its area, in `corner` at `width`, the bottom corners `clear` of
-/// what is under them. A bottom corner never goes above the top margin.
+/// The top-left corner of something `size` (see [`card_size`]) in its area, in `corner`, the
+/// bottom corners `clear` of what is under them. A bottom corner never goes above the top margin.
 pub fn card_origin_clear(
     corner: CardCorner,
-    width: f32,
+    size: (f32, f32),
     area: (f32, f32),
     clear: BottomClear,
 ) -> (f32, f32) {
     let x = if corner.right() {
-        area.0 - CARD_MARGIN - width
+        area.0 - CARD_MARGIN - size.0
     } else {
         CARD_MARGIN
     };
     let y = if corner.bottom() {
-        (area.1 - clear.of(corner) - card_height(width))
+        (area.1 - clear.of(corner) - size.1)
             .round()
             .max(CARD_MARGIN)
     } else {
@@ -304,7 +325,7 @@ pub enum CallCardEvent {
     StopWatching,
     /// Mute the share's audio, or give it back its volume.
     ToggleMute,
-    /// Moved or resized: save it (the card already shows it).
+    /// Moved, resized, minimised or expanded: save it (the card already shows it).
     Placed(CardPlace),
 }
 
@@ -341,6 +362,8 @@ pub struct CallCard {
     focus: FocusHandle,
     demands: Rc<dyn Fn(Vec<TileDemand>)>,
     clear: BottomClear,
+    /// A drag that moved just ended on the card: the click that follows is its release.
+    dragged: bool,
 }
 
 impl EventEmitter<CallCardEvent> for CallCard {}
@@ -363,6 +386,7 @@ impl CallCard {
             focus: cx.focus_handle().tab_stop(true),
             demands,
             clear: BottomClear::default(),
+            dragged: false,
         }
     }
 
@@ -426,6 +450,7 @@ impl CallCard {
 
     fn start_drag(&mut self, kind: DragKind, at: Point<Pixels>, cx: &mut Context<Self>) {
         let at = (f32::from(at.x), f32::from(at.y));
+        self.dragged = false;
         self.drag = Some(Drag {
             kind,
             start: at,
@@ -454,6 +479,7 @@ impl CallCard {
             return;
         };
         cx.notify();
+        self.dragged = drag.moved;
         let Some(area) = self.area_size().filter(|_| drag.moved) else {
             return;
         };
@@ -463,19 +489,21 @@ impl CallCard {
         let width = self.place.width.clamp(CARD_MIN_WIDTH, max);
         let place = match drag.kind {
             DragKind::Move => {
-                let (x, y) = card_origin_clear(self.place.corner, width, area, self.clear);
+                let size = card_size(width, self.place.minimised);
+                let (x, y) = card_origin_clear(self.place.corner, size, area, self.clear);
                 let (dx, dy) = drag.delta();
-                let centre = (x + dx + width / 2., y + dy + card_height(width) / 2.);
+                let centre = (x + dx + size.0 / 2., y + dy + size.1 / 2.);
                 CardPlace {
                     corner: nearest_corner(centre, area),
                     width,
+                    ..self.place
                 }
             }
             DragKind::Resize => CardPlace {
-                corner: self.place.corner,
                 width: resized(width, self.place.corner, drag.delta().0)
                     .clamp(CARD_MIN_WIDTH, max)
                     .round(),
+                ..self.place
             },
         };
         self.placed(place, window, cx);
@@ -485,7 +513,13 @@ impl CallCard {
         if place == self.place {
             return;
         }
-        let said = if place.corner != self.place.corner {
+        let said = if place.minimised != self.place.minimised {
+            if place.minimised {
+                "The card is minimised to a pill. Press Enter to expand it".to_owned()
+            } else {
+                "The card is expanded".to_owned()
+            }
+        } else if place.corner != self.place.corner {
             format!("Moved to the {}", place.corner.spoken())
         } else {
             format!("{} pixels wide", place.width.round())
@@ -506,6 +540,7 @@ impl CallCard {
         if mods.control || mods.alt || mods.platform || mods.function || (mods.shift && !shift_ok) {
             return;
         }
+        let minimised = self.place.minimised;
         let way = match event.keystroke.key.as_str() {
             "left" => Some(Toward::Left),
             "right" => Some(Toward::Right),
@@ -521,6 +556,12 @@ impl CallCard {
         let next = match (way, event.keystroke.key.as_str()) {
             (Some(way), _) => CardPlace {
                 corner: place.corner.toward(way),
+                ..place
+            },
+            // The pill has no size to change.
+            (None, "+" | "=" | "-") if minimised => return,
+            (None, "enter") if minimised => CardPlace {
+                minimised: false,
                 ..place
             },
             (None, "+" | "=") => CardPlace {
@@ -540,6 +581,17 @@ impl CallCard {
         };
         cx.stop_propagation();
         self.placed(next, window, cx);
+    }
+
+    fn set_minimised(&mut self, minimised: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.placed(
+            CardPlace {
+                minimised,
+                ..self.place
+            },
+            window,
+            cx,
+        );
     }
 
     fn controls(&self, label: &str, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -575,6 +627,19 @@ impl CallCard {
             .children(mute)
             .child(
                 IconButton::new(
+                    "call-card-minimise",
+                    LoungeIcon::Minus,
+                    format!("Minimise {label}"),
+                )
+                .small()
+                .variant(IconButtonVariant::Soft)
+                .on_click(cx.listener(|card, _, window, cx| {
+                    cx.stop_propagation();
+                    card.set_minimised(true, window, cx);
+                })),
+            )
+            .child(
+                IconButton::new(
                     "call-card-open",
                     LoungeIcon::Maximize,
                     format!("Open {label} in the call view"),
@@ -599,6 +664,113 @@ impl CallCard {
                     cx.emit(CallCardEvent::StopWatching);
                 })),
             )
+    }
+
+    /// The minimised card: the stream's icon and name, a mark while its sound is off, and Expand.
+    /// `report` is the (empty) demand report: no picture asked for, the sound kept.
+    fn pill(
+        &self,
+        label: &str,
+        (x, y): (f32, f32),
+        dragging: bool,
+        focused: bool,
+        report: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let sem = cx.sem().clone();
+        let sem = &sem;
+        let stream = &self.model.stream;
+        let icon = match stream.kind {
+            TileKind::Screen => LoungeIcon::Monitor,
+            TileKind::Camera => LoungeIcon::Video,
+        };
+        let muted = stream.audio_muted == Some(true);
+        div()
+            .id("call-card-pill")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(format!(
+                "{label}, minimised. Arrow keys move it, Enter expands it"
+            ))
+            .track_focus(&self.focus)
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(PILL_WIDTH))
+            .h(px(PILL_HEIGHT))
+            .pl(px(SPACE_SM + SPACE_XS))
+            .pr(px(SPACE_XS))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .occlude()
+            .rounded(px(RADIUS_FULL))
+            .bg(sem.role.surface)
+            .border_1()
+            .border_color(if focused {
+                sem.role.focus
+            } else {
+                sem.role.hairline
+            })
+            .shadow(shadow(sem, ShadowKind::Overlay))
+            .cursor(if dragging {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            })
+            .on_key_down(cx.listener(Self::on_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|card, event: &MouseDownEvent, _, cx| {
+                    card.start_drag(DragKind::Move, event.position, cx);
+                }),
+            )
+            .on_click(cx.listener(|card, _: &ClickEvent, window, cx| {
+                // The release of a drag is no click.
+                if std::mem::take(&mut card.dragged) {
+                    return;
+                }
+                card.set_minimised(false, window, cx);
+            }))
+            .child(Icon::new(icon).size(ICON_SM).color(sem.role.text_secondary))
+            .child(
+                super::super::text_line(t::TEXT_META, label.to_owned())
+                    .id("call-card-pill-label")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(sem.role.text),
+            )
+            .when(muted, |pill| {
+                pill.child(
+                    div().id("call-card-pill-muted").test_support().child(
+                        Icon::new(LoungeIcon::VolumeX)
+                            .size(ICON_SM)
+                            .color(sem.role.text_dim),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    // A press on the button is the button's, never the start of a drag.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        IconButton::new(
+                            "call-card-expand",
+                            LoungeIcon::Maximize,
+                            format!("Expand {label}"),
+                        )
+                        .small()
+                        .variant(IconButtonVariant::Soft)
+                        .on_click(cx.listener(|card, _, window, cx| {
+                            cx.stop_propagation();
+                            card.set_minimised(false, window, cx);
+                        })),
+                    ),
+            )
+            .child(report)
     }
 
     fn picture(&self, visible: Rc<RefCell<Vec<TileDemand>>>) -> MediaTile {
@@ -649,13 +821,14 @@ impl CallCard {
 /// The dashed outline of the card's place in `corner`, the one it would snap to marked.
 fn corner_outline(
     corner: CardCorner,
-    width: f32,
+    size: (f32, f32),
     area: (f32, f32),
     clear: BottomClear,
     target: bool,
+    minimised: bool,
     sem: &crate::theme::Sem,
 ) -> impl IntoElement + use<> {
-    let (x, y) = card_origin_clear(corner, width, area, clear);
+    let (x, y) = card_origin_clear(corner, size, area, clear);
     div()
         .id(SharedString::from(format!(
             "call-card-corner-{}",
@@ -665,9 +838,9 @@ fn corner_outline(
         .absolute()
         .left(px(x))
         .top(px(y))
-        .w(px(width))
-        .h(px(card_height(width)))
-        .rounded(px(RADIUS_CARD))
+        .w(px(size.0))
+        .h(px(size.1))
+        .rounded(px(if minimised { RADIUS_FULL } else { RADIUS_CARD }))
         .border_2()
         .border_dashed()
         .border_color(if target {
@@ -725,29 +898,45 @@ impl Render for CallCard {
         };
 
         let drag = self.drag.filter(|drag| drag.moved);
+        let minimised = self.place.minimised;
         let mut width = self.place.width.clamp(CARD_MIN_WIDTH, max);
-        let (mut x, mut y) = card_origin_clear(self.place.corner, width, size, self.clear);
+        let (mut x, mut y) = card_origin_clear(
+            self.place.corner,
+            card_size(width, minimised),
+            size,
+            self.clear,
+        );
         let mut outlines = Vec::new();
         match drag {
             Some(drag) if drag.kind == DragKind::Move => {
+                let (w, h) = card_size(width, minimised);
                 let (dx, dy) = drag.delta();
-                x = (x + dx).clamp(0., (size.0 - width).max(0.));
-                y = (y + dy).clamp(0., (size.1 - card_height(width)).max(0.));
-                let centre = (x + width / 2., y + card_height(width) / 2.);
+                x = (x + dx).clamp(0., (size.0 - w).max(0.));
+                y = (y + dy).clamp(0., (size.1 - h).max(0.));
+                let centre = (x + w / 2., y + h / 2.);
                 let target = nearest_corner(centre, size);
                 outlines = CardCorner::ALL
                     .into_iter()
                     .map(|corner| {
-                        corner_outline(corner, width, size, self.clear, corner == target, &sem)
+                        corner_outline(
+                            corner,
+                            (w, h),
+                            size,
+                            self.clear,
+                            corner == target,
+                            minimised,
+                            &sem,
+                        )
                     })
                     .collect();
             }
-            Some(drag) => {
+            Some(drag) if !minimised => {
                 width =
                     resized(width, self.place.corner, drag.delta().0).clamp(CARD_MIN_WIDTH, max);
-                (x, y) = card_origin_clear(self.place.corner, width, size, self.clear);
+                (x, y) =
+                    card_origin_clear(self.place.corner, card_size(width, false), size, self.clear);
             }
-            None => {}
+            Some(_) | None => {}
         }
 
         let label = card_label(&self.model.stream);
@@ -824,6 +1013,16 @@ impl Render for CallCard {
         .absolute()
         .size_0();
 
+        if minimised {
+            return root.children(outlines).child(self.pill(
+                &label,
+                (x, y),
+                drag.is_some(),
+                focused,
+                report.into_any_element(),
+                cx,
+            ));
+        }
         let card = div()
             .id("call-card")
             .test_support()

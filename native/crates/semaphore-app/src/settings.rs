@@ -250,6 +250,9 @@ pub struct Settings {
     pub device_dictionaries: BTreeMap<String, Vec<String>>,
     /// The floating call card's corner and width. `None`: bottom right, the default width.
     pub call_card: Option<StoredCallCard>,
+    /// The call view's layout and "only show people sharing" switch, as last chosen. `None`: the
+    /// grid, everyone.
+    pub call_view: Option<StoredCallView>,
 }
 
 /// The app's sounds on this device.
@@ -320,6 +323,7 @@ impl Default for Settings {
             spell_languages: Vec::new(),
             device_dictionaries: BTreeMap::new(),
             call_card: None,
+            call_view: None,
         }
     }
 }
@@ -334,6 +338,9 @@ pub struct StoredCallCard {
     pub corner: String,
     #[serde(deserialize_with = "null_is_default")]
     pub width: f32,
+    /// Minimised to a pill. Missing or `null`: expanded.
+    #[serde(deserialize_with = "null_is_default")]
+    pub minimised: bool,
 }
 
 impl Default for StoredCallCard {
@@ -341,6 +348,28 @@ impl Default for StoredCallCard {
         Self {
             corner: "bottom-right".into(),
             width: 320.,
+            minimised: false,
+        }
+    }
+}
+
+/// What the call view remembers across calls and restarts: `layout` is "grid", "sidebar" or
+/// "spotlight" (one that doesn't parse is the grid) and `only_sharing` the "only show people
+/// sharing" switch. Missing or `null` fields read as their defaults, like [`StoredCallCard`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredCallView {
+    #[serde(deserialize_with = "null_is_default")]
+    pub layout: String,
+    #[serde(deserialize_with = "null_is_default")]
+    pub only_sharing: bool,
+}
+
+impl Default for StoredCallView {
+    fn default() -> Self {
+        Self {
+            layout: "grid".into(),
+            only_sharing: false,
         }
     }
 }
@@ -750,6 +779,11 @@ mod tests {
                 s.call_card = Some(StoredCallCard {
                     corner: "top-left".into(),
                     width: 400.,
+                    minimised: true,
+                });
+                s.call_view = Some(StoredCallView {
+                    layout: "spotlight".into(),
+                    only_sharing: true,
                 });
                 s.window = Some(WindowState {
                     x: -5,
@@ -804,6 +838,48 @@ mod tests {
             assert!(stored.width == 320. || stored.width == 0., "{card}");
             assert!(!dir.0.join("settings.json.corrupt").exists(), "{card}");
         }
+    }
+
+    /// A minimised flag and a call view entry that are missing, `null` or partial read as their
+    /// defaults (expanded; the grid, everyone); the rest of the file is kept.
+    #[test]
+    fn a_partial_call_view_and_a_missing_minimised_read_as_defaults() {
+        let read = |text: &str| {
+            let dir = TempDir::new();
+            std::fs::write(dir.file(), text).unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{text}");
+            store.get().clone()
+        };
+        for card in [
+            r#"{"corner":"top-left","width":400}"#,
+            r#"{"corner":"top-left","width":400,"minimised":null}"#,
+        ] {
+            let text = format!(r#"{{"version":4,"close_to_tray":true,"call_card":{card}}}"#);
+            let settings = read(&text);
+            assert!(settings.close_to_tray, "{card}: the rest kept");
+            assert!(!settings.call_card.expect("read").minimised, "{card}");
+        }
+        let text = r#"{"version":4,"call_card":{"minimised":true}}"#;
+        assert!(read(text).call_card.expect("read").minimised);
+        for (view, layout, only_sharing) in [
+            (r#"{"layout":"sidebar"}"#, "sidebar", false),
+            (r#"{"only_sharing":true}"#, "grid", true),
+            // A null layout reads as empty, which the stage takes as the grid.
+            (r#"{"layout":null,"only_sharing":null}"#, "", false),
+            (r#"{}"#, "grid", false),
+        ] {
+            let text = format!(r#"{{"version":4,"close_to_tray":true,"call_view":{view}}}"#);
+            let settings = read(&text);
+            assert!(settings.close_to_tray, "{view}: the rest kept");
+            let stored = settings.call_view.expect("read");
+            assert_eq!(
+                (stored.layout.as_str(), stored.only_sharing),
+                (layout, only_sharing),
+                "{view}"
+            );
+        }
+        assert_eq!(read(r#"{"version":4}"#).call_view, None, "never chosen");
     }
 
     #[test]
