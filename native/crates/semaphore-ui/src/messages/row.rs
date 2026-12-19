@@ -2,6 +2,7 @@
 //! styles, `MessageSpan`, `QuotePreview`, `MessageReactions`, `MessageAttachments`, `DaySeparator`,
 //! `OptimisticMessageActions` and `ThreadReplyBadge`, with `messageGrouping.ts` for the grouping.
 
+use super::OpenFailure;
 use super::actions::{
     ListPermissions, UnreadDivider, reaction_tooltip_lines, toolbar_buttons, unread_label,
 };
@@ -23,7 +24,10 @@ use crate::kit::chat::{
 };
 use crate::kit::overlays::type_text;
 use crate::kit::surface::{Surface, stand_out_fill, tint_base_token};
-use crate::kit::{Button as KitButton, ControlSize, EmptyState, Icon, ListSeparator, Skeleton};
+use crate::kit::{
+    Button as KitButton, ControlSize, EmptyState, Icon, ListSeparator, LoadResult, LoadState,
+    LoadStateView, Skeleton,
+};
 use crate::theme::SemTheme;
 use crate::theme::color::{blend, hsla_of};
 use gpui_kit::base::TestSupportExt as _;
@@ -1676,6 +1680,19 @@ fn render_words(
                     },
                     cx,
                 );
+            } else if mention.kind == crate::kit::chat::MentionKind::Channel
+                && let Some(channel_id) = &mention.id
+                && let Some(href) = mention.href.as_deref()
+                && let crate::nav::Route::Channel { community_id, .. } =
+                    crate::nav::Route::parse(href)
+            {
+                mention_shared.emit(
+                    MessageListEvent::OpenChannel {
+                        community_id,
+                        channel_id: channel_id.to_string(),
+                    },
+                    cx,
+                );
             }
         })
         .into_any_element()
@@ -1793,6 +1810,60 @@ pub(crate) fn render_empty() -> impl IntoElement {
         "No messages yet",
         "Start the conversation!",
     )
+}
+
+/// What the list shows when its first page failed: the kit's load-error face with Try again for
+/// anything retryable, and an empty state saying what happened for a missing or forbidden
+/// conversation.
+pub(crate) fn render_failure(
+    failure: OpenFailure,
+    direct_message: bool,
+    on_retry: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    match failure {
+        OpenFailure::Other => {
+            let result: LoadResult<()> = LoadResult {
+                state: LoadState::Error,
+                // The title says what failed and the button what to do, so there is no body.
+                error: Some(String::new()),
+                data: None,
+                refresh_by_user: false,
+                retry: Rc::new(on_retry),
+                refresh: Rc::new(|_, _, _| {}),
+            };
+            LoadStateView::new("messages-load-failed", &result)
+                .error_title("Couldn't load messages")
+                .into_any_element()
+        }
+        OpenFailure::NotFound => {
+            let title = if direct_message {
+                "Conversation not found"
+            } else {
+                "Channel not found"
+            };
+            EmptyState::new(
+                "messages-not-found",
+                LoungeIcon::CircleX,
+                title,
+                "It may have been deleted, or the link is wrong.",
+            )
+            .into_any_element()
+        }
+        OpenFailure::NoAccess => {
+            let title = if direct_message {
+                "You don't have access to this conversation"
+            } else {
+                "You don't have access to this channel"
+            };
+            EmptyState::new(
+                "messages-no-access",
+                LoungeIcon::Ban,
+                title,
+                "It may be private or deleted, or you may have been removed.",
+            )
+            .into_any_element()
+        }
+    }
 }
 
 impl Shared {

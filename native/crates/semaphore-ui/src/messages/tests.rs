@@ -2,6 +2,7 @@
 //! ported from `rigs/list/tests/t3.rs` onto the real row type; `synth::truth` regenerates what copy
 //! must return without going through the display string.
 
+use super::OpenFailure;
 use super::fixture::{self, Body, NOW_MS};
 use super::format::TimeFormat;
 use super::media::{MediaRef, NoMedia};
@@ -2813,6 +2814,215 @@ fn a_mentions_pads_are_drawn_but_never_selected_or_copied(cx: &mut TestAppContex
     draw(cx);
     assert_eq!(selected(&view, cx), "ask @alexk about it");
 }
+fn open_with_status(
+    cx: &mut TestAppContext,
+    rows: Vec<MessageRow>,
+    status: ListStatus,
+    direct_message: bool,
+) -> (Entity<MessageList>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        init(cx);
+    });
+    let (view, cx) = cx.add_window_view(move |_, cx| {
+        let mut list = MessageList::new(
+            ListData {
+                me_id: "me".into(),
+                rows,
+                replies: HashMap::new(),
+                status,
+            },
+            Rc::new(NoMedia),
+            ListOptions {
+                time: TimeFormat::fixed(NOW_MS),
+                scrollbar: false,
+                ..ListOptions::default()
+            },
+            cx,
+        );
+        list.set_direct_message(direct_message, cx);
+        list
+    });
+    draw(cx);
+    (view, cx)
+}
+
+#[gpui_kit::test]
+fn clicking_a_visible_channel_mention_opens_it_and_a_hidden_one_does_nothing(
+    cx: &mut TestAppContext,
+) {
+    let row = fixture::message(
+        1,
+        fixture::me(),
+        NOW_MS,
+        Body::default()
+            .text("see ")
+            .seg(
+                "#general",
+                SegKind::ChannelMention {
+                    channel_id: "c-general".into(),
+                    community_id: Some("comm".into()),
+                },
+                TextStyle::default(),
+            )
+            .text(" and ")
+            .seg(
+                "#private-channel",
+                SegKind::ChannelMention {
+                    channel_id: "c-secret".into(),
+                    community_id: None,
+                },
+                TextStyle::default(),
+            ),
+    );
+    let (view, cx) = open_list(cx, vec![row], Rc::new(NoMedia));
+    let events = record_events(&view, cx);
+    let press = |byte: u32, cx: &mut VisualTestContext| {
+        let at = view
+            .read_with(cx, |view, _| view.point_of(Pos { seq: 1, byte }))
+            .expect("painted");
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        draw(cx);
+    };
+    cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        assert_eq!(window.find_by_label("#general").role(), Some(Role::Link));
+        assert!(
+            window
+                .try_find_by_label("#private-channel (not available to you)")
+                .is_none()
+        );
+    });
+    let opened = |events: &Rc<RefCell<Vec<MessageListEvent>>>| -> Vec<MessageListEvent> {
+        events
+            .borrow()
+            .iter()
+            .filter(|event| matches!(event, MessageListEvent::OpenChannel { .. }))
+            .cloned()
+            .collect()
+    };
+    press(5, cx);
+    assert_eq!(
+        opened(&events),
+        [MessageListEvent::OpenChannel {
+            community_id: "comm".into(),
+            channel_id: "c-general".into(),
+        }]
+    );
+    let hidden = view.read_with(cx, |view, _| {
+        view.shared
+            .rows
+            .borrow()
+            .by_seq(1)
+            .unwrap()
+            .display
+            .find("#private-channel")
+            .unwrap() as u32
+            + 2
+    });
+    press(hidden, cx);
+    assert_eq!(opened(&events).len(), 1, "a hidden mention opens nothing");
+}
+
+#[gpui_kit::test]
+fn a_failed_load_shows_the_error_face_and_try_again(cx: &mut TestAppContext) {
+    let (view, cx) = open_with_status(
+        cx,
+        Vec::new(),
+        ListStatus::Failed(OpenFailure::Other),
+        false,
+    );
+    let events = record_events(&view, cx);
+    cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        let alert = window.find_by_label("Couldn't load messages. ");
+        assert_eq!(alert.role(), Some(Role::Alert));
+        assert!(
+            window
+                .try_find_by_label("Couldn't load messages. ")
+                .is_some()
+        );
+        assert!(window.try_find("messages-empty").is_none());
+    });
+    click_id("messages-load-failed-error-action", cx);
+    assert_eq!(events.borrow().as_slice(), [MessageListEvent::RetryLoad]);
+}
+
+#[gpui_kit::test]
+fn a_failed_load_with_rows_keeps_showing_the_rows(cx: &mut TestAppContext) {
+    let (view, cx) = open_with_status(
+        cx,
+        two_paragraphs(),
+        ListStatus::Failed(OpenFailure::Other),
+        false,
+    );
+    assert!(!view.read_with(cx, |view, _| view.painted_blocks().is_empty()));
+    cx.update(|window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        assert!(
+            window
+                .try_find_by_label("Couldn't load messages. ")
+                .is_none()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_missing_channel_or_dm_says_not_found_without_retry(cx: &mut TestAppContext) {
+    for (direct_message, label) in [
+        (
+            false,
+            "Channel not found. It may have been deleted, or the link is wrong.",
+        ),
+        (
+            true,
+            "Conversation not found. It may have been deleted, or the link is wrong.",
+        ),
+    ] {
+        let (view, cx) = open_with_status(
+            cx,
+            Vec::new(),
+            ListStatus::Failed(OpenFailure::NotFound),
+            direct_message,
+        );
+        cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            assert_eq!(window.find("messages-not-found").label(), Some(label));
+            assert!(window.try_find_by_label("Try again").is_none());
+        });
+        drop(view);
+    }
+}
+
+#[gpui_kit::test]
+fn a_forbidden_channel_or_dm_says_no_access_without_retry(cx: &mut TestAppContext) {
+    for (direct_message, label) in [
+        (
+            false,
+            "You don't have access to this channel. It may be private or deleted, or you may have been removed.",
+        ),
+        (
+            true,
+            "You don't have access to this conversation. It may be private or deleted, or you may have been removed.",
+        ),
+    ] {
+        let (view, cx) = open_with_status(
+            cx,
+            Vec::new(),
+            ListStatus::Failed(OpenFailure::NoAccess),
+            direct_message,
+        );
+        cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            assert_eq!(window.find("messages-no-access").label(), Some(label));
+            assert!(window.try_find_by_label("Try again").is_none());
+        });
+        drop(view);
+    }
+}
+
 #[gpui_kit::test]
 fn a_day_divider_mid_list_is_drawn_at_the_height_it_takes(cx: &mut TestAppContext) {
     use crate::kit::ListSeparator;

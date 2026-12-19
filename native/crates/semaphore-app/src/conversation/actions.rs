@@ -203,6 +203,18 @@ impl ConversationPane {
             MessageListEvent::OpenProfile { user_id } => cx.emit(PaneEvent::OpenProfile {
                 user_id: user_id.clone(),
             }),
+            MessageListEvent::OpenChannel {
+                community_id,
+                channel_id,
+            } => cx.emit(PaneEvent::Navigate {
+                community_id,
+                channel_id,
+            }),
+            MessageListEvent::RetryLoad => {
+                if which == Which::Main {
+                    self.retry_load(window, cx);
+                }
+            }
             MessageListEvent::OpenReply { message_id } => {
                 let Some(conversation) = self.conversation.clone() else {
                     return;

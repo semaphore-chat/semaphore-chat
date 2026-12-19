@@ -1,5 +1,6 @@
 //! The message list: `gpui::list` over `Arc<MessageRow>`, plus a selection the app owns.
 
+use super::OpenFailure;
 use super::actions::{
     ListPermissions, MessageAction, UnreadDivider, delete_is_removal, render_menu, render_sheet,
 };
@@ -8,7 +9,8 @@ use super::fonts::Fonts;
 use super::format::TimeFormat;
 use super::media::{Media, MediaSource};
 use super::row::{
-    Decor, ReplyPreview, Separator, Shared, render_empty, render_row, render_skeleton,
+    Decor, ReplyPreview, Separator, Shared, render_empty, render_failure, render_row,
+    render_skeleton,
 };
 use super::seen;
 use super::selection::{self, Motion, Pos, Selection, Unit, UnitDrag};
@@ -126,6 +128,11 @@ pub enum MessageListEvent {
     OpenProfile {
         user_id: String,
     },
+    /// A visible channel mention was clicked: the owner opens that channel.
+    OpenChannel {
+        community_id: String,
+        channel_id: String,
+    },
     OpenAttachment {
         file_id: String,
     },
@@ -204,12 +211,16 @@ pub enum MessageListEvent {
         message_id: String,
         emoji: String,
     },
+    /// The failed load's Try again: set `Loading` and reopen the conversation.
+    RetryLoad,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListStatus {
     Loading,
     Ready,
+    /// The first page failed: drawn only when there are no rows.
+    Failed(OpenFailure),
 }
 
 /// A list's starting data.
@@ -244,6 +255,7 @@ pub struct MessageList {
     pub(crate) list: ListState,
     focus: FocusHandle,
     status: ListStatus,
+    direct_message: bool,
     scrollbar: bool,
     /// Open at the first row and stay there as rows arrive below (a thread: the parent first).
     start_at_top: bool,
@@ -523,6 +535,7 @@ impl MessageList {
             list,
             focus: list_focus,
             status: data.status,
+            direct_message: false,
             scrollbar: options.scrollbar,
             start_at_top: false,
             bottom_room: px(8.),
@@ -1087,6 +1100,27 @@ impl MessageList {
     pub fn set_status(&mut self, status: ListStatus, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
+    }
+
+    /// The list's current face.
+    pub fn status(&self) -> ListStatus {
+        self.status
+    }
+
+    /// The failure the list was left in, if its first page failed.
+    pub fn failure(&self) -> Option<OpenFailure> {
+        match self.status {
+            ListStatus::Failed(failure) => Some(failure),
+            _ => None,
+        }
+    }
+
+    /// A direct message's failure wording says "conversation".
+    pub fn set_direct_message(&mut self, direct_message: bool, cx: &mut Context<Self>) {
+        if self.direct_message != direct_message {
+            self.direct_message = direct_message;
+            cx.notify();
+        }
     }
 
     /// Opens at the first row and stays there while rows arrive below: a thread shows its parent
@@ -1845,6 +1879,14 @@ impl Render for MessageList {
                 .children((0..SKELETON_ROWS).map(render_skeleton));
         }
         if self.shared.rows.borrow().is_empty() {
+            if let ListStatus::Failed(failure) = self.status {
+                let weak = cx.entity().downgrade();
+                let retry = move |_: &mut Window, cx: &mut App| {
+                    weak.update(cx, |_, cx| cx.emit(MessageListEvent::RetryLoad))
+                        .ok();
+                };
+                return root.child(render_failure(failure, self.direct_message, retry));
+            }
             return root.child(render_empty());
         }
 

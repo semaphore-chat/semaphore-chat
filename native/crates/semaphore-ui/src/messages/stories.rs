@@ -1,5 +1,6 @@
 //! The list's stories, drawn by `rig-shot`. Each is a fixed set of rows at a fixed time.
 
+use super::OpenFailure;
 use super::actions::{ListPermissions, MessageAction};
 use super::fixture::{self, Body, FixtureMedia, NOW_MS};
 use super::format::TimeFormat;
@@ -51,6 +52,7 @@ struct StoryList {
     third_party: bool,
     /// Room under the last row (`MessageList::set_bottom_room`).
     bottom_room: Option<f32>,
+    direct_message: bool,
 }
 
 impl StoryList {
@@ -64,6 +66,7 @@ impl StoryList {
             top_seq: None,
             third_party: false,
             bottom_room: None,
+            direct_message: false,
         }
     }
 
@@ -85,6 +88,7 @@ impl StoryList {
                 },
                 cx,
             );
+            list.set_direct_message(self.direct_message, cx);
             list.set_selection(self.selection, cx);
             list.set_third_party_media(self.third_party, cx);
             if let Some(room) = self.bottom_room {
@@ -420,6 +424,38 @@ fn mentions(cx: &mut App) -> AnyView {
                 ),
         ),
     ];
+    StoryList::new(rows).view(cx)
+}
+
+/// Channel mentions: a visible one is a link to its channel, and a hidden one reads
+/// `#private-channel` in dim italic and does nothing.
+fn channel_mentions(cx: &mut App) -> AnyView {
+    let ava = fixture::user("u-ava", "ava", Some("Ava Chen"));
+    let rows = vec![fixture::message(
+        1,
+        ava,
+        NOW_MS - 60_000,
+        fixture::Body::default()
+            .text("Ask in ")
+            .seg(
+                "#general",
+                SegKind::ChannelMention {
+                    channel_id: "c-general".into(),
+                    community_id: Some("comm".into()),
+                },
+                TextStyle::default(),
+            )
+            .text(" or ")
+            .seg(
+                "#private-channel",
+                SegKind::ChannelMention {
+                    channel_id: "c-secret".into(),
+                    community_id: None,
+                },
+                TextStyle::default(),
+            )
+            .text(" for the details."),
+    )];
     StoryList::new(rows).view(cx)
 }
 
@@ -1065,6 +1101,28 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-links-checked", |_, _, cx| checked_links(cx)),
         Story::new("messages-links-bidi", |_, _, cx| links_bidi(cx)),
         Story::new("messages-mentions", |_, _, cx| mentions(cx)),
+        Story::new("messages-channel-mentions", |_, _, cx| channel_mentions(cx)),
+        Story::new("messages-load-failed", |_, _, cx| {
+            StoryList {
+                status: ListStatus::Failed(OpenFailure::Other),
+                ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
+        Story::new("messages-not-found", |_, _, cx| {
+            StoryList {
+                status: ListStatus::Failed(OpenFailure::NotFound),
+                ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
+        Story::new("messages-no-access", |_, _, cx| {
+            StoryList {
+                status: ListStatus::Failed(OpenFailure::NoAccess),
+                ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
         Story::new("messages-chat-pane-typing", |_, _, cx| chat_pane_typing(cx)),
         Story::new("messages-links-checked-phone", |_, _, cx| {
             let view = checked_links(cx);

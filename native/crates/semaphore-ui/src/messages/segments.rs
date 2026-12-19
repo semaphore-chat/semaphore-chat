@@ -232,9 +232,21 @@ pub(crate) fn row_text(row: &MessageRow, me_id: &str) -> RowText {
             SegKind::AliasMention { alias_id } => MessageSegment::mention(
                 MentionSegment::new(MentionKind::Role, words.to_owned()).id(alias_id.clone()),
             ),
-            SegKind::ChannelMention { channel_id, .. } => MessageSegment::mention(
-                MentionSegment::new(MentionKind::Channel, words.to_owned()).id(channel_id.clone()),
-            ),
+            SegKind::ChannelMention {
+                channel_id,
+                community_id,
+            } => {
+                let mention = MentionSegment::new(MentionKind::Channel, words.to_owned())
+                    .id(channel_id.clone());
+                MessageSegment::mention(match community_id {
+                    // A channel the reader can see is an app-internal link, so it is pressable;
+                    // a hidden one is dim italic and does nothing.
+                    Some(community_id) => {
+                        mention.href(format!("/community/{community_id}/channel/{channel_id}"))
+                    }
+                    None => mention.unavailable(),
+                })
+            }
             SegKind::Emoji { name, .. } => MessageSegment::emoji(name.clone(), None),
             SegKind::CodeBlock => MessageSegment::code_block(words.to_owned()),
         };

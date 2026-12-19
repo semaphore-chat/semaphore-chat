@@ -62,6 +62,7 @@ pub use media::{
 pub use row::ReplyPreview;
 pub(crate) use row::author_name;
 pub use selection::{Pos, Selection};
+pub use semaphore_core::commands::messages::OpenFailure;
 pub(crate) use text::plain_text_with_links;
 pub use view::{
     ClearSelection, CopySelection, ListData, ListOptions, ListStatus, MessageList,

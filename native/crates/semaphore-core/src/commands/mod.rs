@@ -18,7 +18,7 @@ mod dms;
 pub mod gifs;
 pub mod instance_admin;
 pub(crate) mod local;
-mod messages;
+pub mod messages;
 pub(crate) mod moderation;
 pub(crate) mod notify;
 pub mod onboarding;
