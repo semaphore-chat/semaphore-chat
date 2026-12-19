@@ -3,8 +3,9 @@
 //! Loading one tells that site the viewer's address, so while "Load pictures and previews from
 //! other sites" is off nothing may ask the media source for one: the row draws the GIF's link as
 //! text, and the preview card keeps its words and no picture, as the web does. This module is the
-//! only code in the list that calls [`MediaSource::gif`] or [`MediaSource::link_image`] (a webhook's picture is one too) (a test
-//! reads the sources to keep it so), and it doesn't call them unless `allowed`.
+//! only code in the list that calls [`MediaSource::gif`] or [`MediaSource::link_image`] (a webhook's
+//! picture is one too). A test reads the sources to keep it so, and it doesn't call them unless
+//! `allowed`.
 
 use super::media::{MediaRef, MediaSource};
 use semaphore_core::model::{GifEmbed, LinkPreviewView, WebhookView};
