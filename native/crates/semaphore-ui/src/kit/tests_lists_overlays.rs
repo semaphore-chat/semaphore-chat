@@ -730,3 +730,220 @@ fn a_short_tag_keeps_its_own_width_with_the_cap(cx: &mut TestAppContext) {
     let (capped, row) = trailing_width(cx, true, "Admin");
     assert!(capped < row * 0.4, "capped {capped}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// A row of small items in a menu (quick reactions)
+
+fn row_menu_entries(log: &Log, first: Vec<MenuEntry>) -> Vec<MenuEntry> {
+    let mut entries = first;
+    entries.extend([
+        MenuEntry::divider("d1"),
+        MenuItem::new("reply", "Reply", record(log, "reply")).into(),
+        MenuItem::new("copy", "Copy link", record(log, "copy")).into(),
+    ]);
+    entries
+}
+
+fn react_row(log: &Log, off: &[&str]) -> MenuEntry {
+    let item = |id: &'static str, label: &'static str, glyph: &'static str| {
+        MenuItem::new(id, label, record(log, id))
+            .glyph(glyph)
+            .selected(id == "heart")
+            .disabled(off.contains(&id))
+    };
+    MenuEntry::row(
+        "react",
+        "Quick reactions",
+        [
+            item("up", "React with thumbs up", "\u{1F44D}"),
+            item("down", "React with thumbs down", "\u{1F44E}"),
+            item(
+                "heart",
+                "Remove your red heart reaction",
+                "\u{2764}\u{FE0F}",
+            ),
+            item("laugh", "React with face with tears of joy", "\u{1F602}"),
+        ],
+    )
+}
+
+fn row_menu(log: &Log, off: &'static [&'static str]) -> AnyElement {
+    let close = log.clone();
+    let entries = row_menu_entries(log, vec![react_row(log, off)]);
+    Menu::new("Message options", entries)
+        .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
+        .into_any_element()
+}
+
+/// Presses `keys` in order, then Enter, and returns what the menu logged.
+fn after(cx: &mut TestAppContext, off: &'static [&'static str], keys: &[&str]) -> Vec<String> {
+    let (rig, log) = host(cx, move |log| row_menu(log, off));
+    for key in keys {
+        press(&rig, cx, key);
+    }
+    press(&rig, cx, "enter");
+    log.take()
+}
+
+#[gpui_kit::test]
+fn a_menu_with_a_row_opens_on_its_first_item_and_enter_reacts(cx: &mut TestAppContext) {
+    assert_eq!(after(cx, &[], &[]), ["up", "close Selected"]);
+}
+
+#[gpui_kit::test]
+fn left_and_right_move_inside_the_row_and_wrap_at_its_ends(cx: &mut TestAppContext) {
+    assert_eq!(after(cx, &[], &["right"]), ["down", "close Selected"]);
+    assert_eq!(
+        after(cx, &[], &["right", "right", "right"]),
+        ["laugh", "close Selected"]
+    );
+    assert_eq!(
+        after(cx, &[], &["right", "right", "right", "right"]),
+        ["up", "close Selected"],
+        "past the last, back to the first"
+    );
+    assert_eq!(after(cx, &[], &["left"]), ["laugh", "close Selected"]);
+    assert_eq!(after(cx, &[], &["right", "left"]), ["up", "close Selected"]);
+}
+
+#[gpui_kit::test]
+fn left_and_right_skip_an_item_that_is_off(cx: &mut TestAppContext) {
+    assert_eq!(
+        after(cx, &["down"], &["right"]),
+        ["heart", "close Selected"]
+    );
+    assert_eq!(
+        after(cx, &["up"], &[]),
+        ["down", "close Selected"],
+        "opens on the first that is on"
+    );
+    assert_eq!(after(cx, &["up"], &["left"]), ["laugh", "close Selected"]);
+}
+
+#[gpui_kit::test]
+fn up_and_down_leave_the_row_as_one_stop_and_come_back_to_where_it_was(cx: &mut TestAppContext) {
+    assert_eq!(after(cx, &[], &["down"]), ["reply", "close Selected"]);
+    assert_eq!(
+        after(cx, &[], &["down", "down"]),
+        ["copy", "close Selected"]
+    );
+    assert_eq!(
+        after(cx, &[], &["down", "down", "down"]),
+        ["up", "close Selected"],
+        "wrapped round to the row"
+    );
+    assert_eq!(
+        after(cx, &[], &["up"]),
+        ["copy", "close Selected"],
+        "up from the row wraps to the last"
+    );
+    assert_eq!(
+        after(cx, &[], &["right", "right", "down", "up"]),
+        ["heart", "close Selected"],
+        "the row remembers its cursor"
+    );
+}
+
+#[gpui_kit::test]
+fn left_and_right_on_a_plain_item_do_nothing_and_a_row_off_entirely_is_skipped(
+    cx: &mut TestAppContext,
+) {
+    assert_eq!(
+        after(cx, &[], &["down", "right", "left"]),
+        ["reply", "close Selected"]
+    );
+    assert_eq!(
+        after(cx, &["up", "down", "heart", "laugh"], &[]),
+        ["reply", "close Selected"],
+        "opens past a row with nothing usable in it"
+    );
+}
+
+#[gpui_kit::test]
+fn escape_closes_a_menu_with_a_row_without_reacting(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |log| row_menu(log, &[]));
+    press(&rig, cx, "right");
+    press(&rig, cx, "escape");
+    assert_eq!(*log.borrow(), ["close Escape"]);
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_row_item_reacts_and_one_that_is_off_does_nothing(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |log| row_menu(log, &["down"]));
+    rig.click(cx, "down");
+    assert!(log.borrow().is_empty());
+    rig.click(cx, "laugh");
+    assert_eq!(*log.borrow(), ["laugh", "close Selected"]);
+}
+
+#[gpui_kit::test]
+fn a_row_is_announced_as_a_group_of_named_items_with_the_mine_one_on(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |log| row_menu(log, &[]));
+    rig.with(cx, |_, window, _| {
+        let group = window.find("react");
+        assert_eq!(group.role(), Some(Role::Group));
+        assert_eq!(group.label(), Some("Quick reactions"));
+        let up = window.find("up");
+        assert_eq!(up.role(), Some(Role::MenuItem));
+        assert_eq!(
+            up.label(),
+            Some("React with thumbs up"),
+            "named by what it does, not the emoji"
+        );
+        assert_eq!(up.checked(), Some(false), "a toggle that is off");
+        let heart = window.find("heart");
+        assert_eq!(heart.label(), Some("Remove your red heart reaction"));
+        assert_eq!(heart.checked(), Some(true), "mine is on");
+        // A plain item is not a toggle.
+        assert_eq!(window.find("reply").checked(), None);
+    });
+}
+
+#[gpui_kit::test]
+fn a_row_never_wraps_even_in_a_narrow_column(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |log| {
+        div()
+            .w(px(120.))
+            .child(row_menu(log, &[]))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        let ids = ["up", "down", "heart", "laugh"];
+        let boxes: Vec<_> = ids.iter().map(|id| window.find(*id).bounds()).collect();
+        for pair in boxes.windows(2) {
+            assert_eq!(pair[0].origin.y, pair[1].origin.y, "one line: {pair:?}");
+            assert!(pair[0].right() <= pair[1].left(), "side by side: {pair:?}");
+        }
+        assert_eq!(boxes[0].size.width, boxes[0].size.height, "square items");
+    });
+}
+
+#[gpui_kit::test]
+fn a_row_with_nothing_in_it_draws_nothing_and_is_not_a_stop(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |log| {
+        let close = log.clone();
+        let entries = row_menu_entries(
+            log,
+            vec![MenuEntry::row("react", "Quick reactions", Vec::new())],
+        );
+        Menu::new("Message options", entries)
+            .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
+            .into_any_element()
+    });
+    assert!(!rig.has(cx, "react"), "no group drawn");
+    press(&rig, cx, "enter");
+    assert_eq!(
+        *log.borrow(),
+        ["reply", "close Selected"],
+        "opens on the first real item"
+    );
+    log.borrow_mut().clear();
+    press(&rig, cx, "up");
+    press(&rig, cx, "up");
+    press(&rig, cx, "enter");
+    assert_eq!(
+        log.borrow()[0],
+        "reply",
+        "up twice wraps back; the empty row is no stop"
+    );
+}

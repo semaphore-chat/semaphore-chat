@@ -1016,3 +1016,268 @@ fn a_drag_that_never_exits_is_cleared_by_the_next_plain_move_or_release(cx: &mut
     cx.run_until_parked();
     assert_eq!(logged(&log), ["over true", "over false"]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The tag after a name
+
+fn tag_row(id: &'static str, author: &'static str, width: f32, continued: bool) -> AnyElement {
+    div()
+        .w(px(width))
+        .child(
+            MessageRow::new(id, author, "8:19 PM")
+                .time_label("Monday 16 November 2026, 8:19 PM")
+                .tag("APP")
+                .continued(continued)
+                .on_open_author(|_, _| {})
+                .body(words("b1", "deployed")),
+        )
+        .into_any_element()
+}
+
+#[gpui_kit::test]
+fn a_tag_sits_between_the_name_and_the_time(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| tag_row("row", "Deploy bot", 640., false));
+    rig.with(cx, |_, window, _| {
+        let id: ElementId = "row".into();
+        let name = window.find(child_id(&id, "name")).bounds();
+        let tag = window.find(child_id(&id, "tag")).bounds();
+        let time = window.find(child_id(&id, "time")).bounds();
+        assert!(name.right() <= tag.left(), "{name:?} then {tag:?}");
+        assert!(tag.right() <= time.left(), "{tag:?} then {time:?}");
+        assert!(tag.size.width > px(0.) && tag.size.height > px(0.));
+    });
+}
+
+#[gpui_kit::test]
+fn a_continued_row_has_no_header_so_no_tag_but_its_name_still_says_it(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| tag_row("row", "Deploy bot", 640., true));
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find(child_id(&"row".into(), "tag")).is_none());
+        assert_eq!(
+            window.find("row").label(),
+            Some("Deploy bot, APP, 8:19 PM, Monday 16 November 2026, 8:19 PM")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_first_row_with_a_tag_is_named_with_it(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| tag_row("row", "Deploy bot", 640., false));
+    rig.with(cx, |_, window, _| {
+        assert_eq!(
+            window.find("row").label(),
+            Some("Deploy bot, APP, 8:19 PM, Monday 16 November 2026, 8:19 PM")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_long_name_gives_way_and_the_tag_and_time_stay_whole(cx: &mut TestAppContext) {
+    const LONG: &str = "A webhook with a name far too long to fit on one line next to its tag";
+    let (rig, _) = host(cx, |_, _, _, _| {
+        div()
+            .child(tag_row("short", "bot", 360., false))
+            .child(tag_row("long", LONG, 360., false))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        let tag_of = |row: &'static str| window.find(child_id(&row.into(), "tag")).bounds();
+        let (short, long) = (tag_of("short"), tag_of("long"));
+        assert_eq!(long.size, short.size, "the tag is not squeezed");
+        let row = window.find("long").bounds();
+        let time = window.find(child_id(&"long".into(), "time")).bounds();
+        assert!(long.right() <= row.right(), "{long:?} in {row:?}");
+        assert!(time.right() <= row.right(), "{time:?} in {row:?}");
+        let name = window.find(child_id(&"long".into(), "name")).bounds();
+        assert!(name.right() <= long.left(), "the name ends before the tag");
+        assert_eq!(
+            window.find("long").bounds().size.height,
+            window.find("short").bounds().size.height,
+            "the header stays one line"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_row_without_a_tag_draws_none_and_keeps_its_name(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| {
+        div()
+            .w(px(640.))
+            .child(MessageRow::new("row", "aiko", "8:19 PM").body(words("b1", "hi")))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find(child_id(&"row".into(), "tag")).is_none());
+        assert_eq!(window.find("row").label(), Some("aiko, 8:19 PM"));
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// A queued file's thumbnail that cannot be drawn
+
+fn broken_picture() -> ImageSource {
+    ImageSource::Image(std::sync::Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        b"broken".to_vec(),
+    )))
+}
+
+fn queued(id: &'static str, src: Option<ImageSource>) -> AnyElement {
+    let tile = AttachmentTile::new(id, AttachmentKind::File, "photo.png")
+        .detail("1.2 MB")
+        .on_remove(|_, _| {});
+    div()
+        .w(px(390.))
+        .child(match src {
+            Some(src) => tile.src(src),
+            None => tile,
+        })
+        .into_any_element()
+}
+
+fn settle(rig: &Rig<Host, ()>, cx: &mut TestAppContext) {
+    // Let the decode fail, then draw a few more frames.
+    for _ in 0..4 {
+        rig.with(cx, |view, _, cx| view.update(cx, |_, cx| cx.notify()));
+    }
+}
+
+#[gpui_kit::test]
+fn a_queued_thumbnail_that_cannot_be_drawn_gives_way_to_the_paperclip(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| queued("queued", Some(broken_picture())));
+    settle(&rig, cx);
+    rig.with(cx, |_, window, _| {
+        let fallback = window.find(child_id(&"queued".into(), "thumbnail-fallback"));
+        assert!(fallback.visible(), "the paperclip is drawn");
+        assert!(
+            window
+                .find("queued")
+                .bounds()
+                .contains(&fallback.bounds().center()),
+            "inside the tile"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_thumbnail_still_arriving_or_none_draws_no_fallback_over_the_picture(cx: &mut TestAppContext) {
+    let arriving = ImageSource::Custom(std::sync::Arc::new(|_, _| None));
+    let (rig, _) = host(cx, move |_, _, _, _| {
+        div()
+            .child(queued("arriving", Some(arriving.clone())))
+            .child(queued("plain", None))
+            .into_any_element()
+    });
+    settle(&rig, cx);
+    rig.with(cx, |_, window, _| {
+        for id in ["arriving", "plain"] {
+            assert!(
+                window
+                    .try_find(child_id(&id.into(), "thumbnail-fallback"))
+                    .is_none(),
+                "{id}"
+            );
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// A custom emoji's name on hover
+
+fn emoji_words(list: bool) -> AnyElement {
+    let segments = vec![
+        MessageSegment::text("go "),
+        MessageSegment::emoji("partyparrot", Some(broken_picture())),
+        MessageSegment::text(" now "),
+        MessageSegment::link("https://example.com/a"),
+    ];
+    let text = MessageText::new("words", segments.clone()).on_link(|_, _, _| {});
+    let text = if list {
+        text.list(super::ListText {
+            plan: std::rc::Rc::new(super::planned(&segments, true)),
+            selected: None,
+            selection: hsla(0., 0., 0.5, 0.3),
+            record: std::rc::Rc::new(|_, _, _, _| {}),
+            paint_emoji: std::rc::Rc::new(|_, _, _, _| {}),
+        })
+    } else {
+        text
+    };
+    div().w(px(400.)).child(text).into_any_element()
+}
+
+fn emoji_tip_id() -> ElementId {
+    ElementId::NamedChild(std::sync::Arc::new("words".into()), "emoji-tip-0-1".into())
+}
+
+#[gpui_kit::test]
+fn a_custom_emoji_in_text_has_a_tooltip_box_over_it_naming_it(cx: &mut TestAppContext) {
+    for list in [false, true] {
+        let (rig, _) = host(cx, move |_, _, _, _| emoji_words(list));
+        settle(&rig, cx);
+        rig.with(cx, |_, window, cx| {
+            let tip = window.find(emoji_tip_id()).bounds();
+            let words = window.find("words").bounds();
+            assert!(
+                words.contains(&tip.center()),
+                "list={list}: {tip:?} in {words:?}"
+            );
+            assert!(tip.size.width > px(0.), "list={list}");
+            window.hover(emoji_tip_id(), cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        rig.with(cx, |_, window, _| {
+            assert!(
+                window.try_find_by_label(":partyparrot:").is_some(),
+                "list={list}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_emoji_tooltip_box_takes_no_press_from_a_link_beside_it(cx: &mut TestAppContext) {
+    let log: Log = Rc::default();
+    let shared = log.clone();
+    let (rig, _) = host(cx, move |_, _, _, _| {
+        let shared = shared.clone();
+        div()
+            .w(px(400.))
+            .child(
+                MessageText::new(
+                    "words",
+                    vec![
+                        MessageSegment::emoji("partyparrot", Some(broken_picture())),
+                        MessageSegment::text(" "),
+                        MessageSegment::link("https://example.com/a"),
+                    ],
+                )
+                .on_link(move |href, _, _| shared.borrow_mut().push(href.to_owned())),
+            )
+            .into_any_element()
+    });
+    settle(&rig, cx);
+    rig.with(cx, |_, window, cx| {
+        let link = window.find_by_label("https://example.com/a").bounds();
+        let words = window.find("words").bounds();
+        window.click_at("words", link.center() - words.origin, cx);
+    });
+    assert_eq!(logged(&log), ["https://example.com/a"]);
+}
+
+#[gpui_kit::test]
+fn text_without_a_custom_emoji_has_no_tooltip_box(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, _, _, _| {
+        div()
+            .w(px(400.))
+            .child(MessageText::new(
+                "words",
+                vec![MessageSegment::text("plain 😂 words")],
+            ))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find(emoji_tip_id()).is_none());
+    });
+}

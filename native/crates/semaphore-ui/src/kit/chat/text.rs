@@ -15,9 +15,9 @@
 //! each row's words a [`ListText`] (crate only) with the range to highlight, a sink for the laid
 //! out blocks it hit-tests against, and a painter for emoji from its own bounded image cache.
 
-use crate::kit::Action;
 use crate::kit::look::{focus_handle, shows_focus};
 use crate::kit::surface::{Surface, stand_out_fill};
+use crate::kit::{Action, with_tip};
 use crate::theme::color::{blend, hsla_of};
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::prelude::*;
@@ -788,10 +788,18 @@ fn inline_element(
             PieceKind::Emoji(index) => {
                 run.color = Hsla::transparent_black();
                 if list_paints_emoji {
+                    // A placeholder is a custom emoji whatever the picture: the tip names it.
+                    let tip = match &segments[*index] {
+                        MessageSegment::Emoji { name, .. } => {
+                            Some(emoji_tip(id, block_index, *index, name))
+                        }
+                        _ => None,
+                    };
                     emoji.push(EmojiPaint {
                         byte: piece.range.start,
                         index: *index,
                         element: None,
+                        tip,
                     });
                 } else if let MessageSegment::Emoji {
                     name,
@@ -820,6 +828,7 @@ fn inline_element(
                                 .child(picture)
                                 .into_any_element(),
                         ),
+                        tip: Some(emoji_tip(id, block_index, *index, name)),
                     });
                 }
             }
@@ -905,6 +914,21 @@ struct EmojiPaint {
     index: usize,
     /// The kit's picture; `None` when the list paints it.
     element: Option<AnyElement>,
+    /// An invisible box over the picture whose tooltip is the emoji's `:name:`. It is painted
+    /// last and takes no press, so selection and links under it work as before.
+    tip: Option<AnyElement>,
+}
+
+/// The tooltip box of a custom emoji: the emoji's size, empty, with `:name:` as the tip.
+fn emoji_tip(id: &ElementId, block_index: usize, index: usize, name: &SharedString) -> AnyElement {
+    with_tip(
+        div()
+            .id(child_id(id, format!("emoji-tip-{block_index}-{index}")))
+            .test_support()
+            .size(px(ICON_MD)),
+        format!(":{name}:"),
+    )
+    .into_any_element()
 }
 
 /// What the pointer is doing to a paragraph's targets, kept across frames.
@@ -1144,18 +1168,16 @@ impl Element for InlineText {
                 continue;
             };
             let side = px(ICON_MD).min(line_height);
-            let Some(element) = emoji.element.as_mut() else {
-                continue;
-            };
-            element.prepaint_as_root(
-                origin,
-                size(
-                    AvailableSpace::Definite(side),
-                    AvailableSpace::Definite(side),
-                ),
-                window,
-                cx,
+            let space = size(
+                AvailableSpace::Definite(side),
+                AvailableSpace::Definite(side),
             );
+            if let Some(element) = emoji.element.as_mut() {
+                element.prepaint_as_root(origin, space, window, cx);
+            }
+            if let Some(tip) = emoji.tip.as_mut() {
+                tip.prepaint_as_root(origin, space, window, cx);
+            }
         }
         (window.insert_hitbox(bounds, HitboxBehavior::Normal), first)
     }
@@ -1223,6 +1245,9 @@ impl Element for InlineText {
                     }
                 }
                 (None, None) => {}
+            }
+            if let Some(tip) = emoji.tip.as_mut() {
+                tip.paint(window, cx);
             }
         }
         for target in &mut self.targets {

@@ -1391,6 +1391,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |`failedReason`|text|none|Why it failed, shown in place of "Not sent".|
 |`retrying`|true, false|false|A retry is on its way: Retry is busy and ignores presses.|
 |`edited`, `pinned`|true, false|false|"(edited)" and the pin mark after the time.|
+|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. Native only for now.|
 |`quote`, `body`, `attachments`, `reactions`, `footer`|kit pieces|none|The slots, in that order. Reactions wrap. `body` is a MessageText, or an inline Composer to edit.|
 |`actions`|IconButtons|none|The hover and focus toolbar (compact and wide; never on a device that cannot hover).|
 |`onOpenActions`|function of `{ via, x, y }` (`touch`, `pointer`) or `{ via }` (`keyboard`)|none|Long press, right-click or the context-menu key, and where.|
@@ -1402,9 +1403,17 @@ Stories: `kit-message-row--states`, `kit-message-row--states-light`,
 `kit-message-row--states-tinted`, `kit-message-row--long-content`,
 `kit-message-row--long-content-light`, `kit-message-row--actions`,
 `kit-message-row--actions-light`, `kit-message-row--editing`,
-`kit-message-row--editing-light`, `kit-message-row--toolbar-tab-order`.
+`kit-message-row--editing-light`, `kit-message-row--toolbar-tab-order`. Native, for the tag: `kit-message-row-tag`,
+`kit-message-row-tag-light`.
 
-**Native.** `focus` is a `RowFocus` (the row's `FocusHandle`, from the list,
+**Native.** `tag` is a `Pill` at its small size, on the row's surface, drawn in
+the header between the name and the time. The name gives way with an ellipsis
+before the tag or the time does, so a long name never pushes them off the row.
+A continued row has no header, so no tag is drawn; the row's accessible name
+still carries it ("Deploy bot, APP, 8:19 PM"), so a reader hears it on every
+post. The web gets the same prop in a follow-up.
+
+`focus` is a `RowFocus` (the row's `FocusHandle`, from the list,
 and `tab_stop`); the list moves focus between rows. The row's controls read
 `RowTabScope`, the native `RowTabScopeContext`: the kit's Button and IconButton
 and the chat pieces skip Tab outside the list's Tab stop row and a row focus is
@@ -1470,7 +1479,10 @@ chat screen is converted (B13). A channel mention with an internal `href` is
 pressable only with `on_mention`: the kit has no router. Inline code is drawn
 at the body size (a run cannot change size), the text is laid out left to
 right (GPUI has no bidi), and a custom emoji whose picture cannot be drawn is a
-quiet square rather than its `:name:`.
+quiet square rather than its `:name:`. A custom emoji shows its `:name:` as a
+Tooltip on hover, in a message list's rows too: an empty box over it, with no
+press of its own, so selecting text and following a link beside it work as
+before. A standard emoji has no tooltip.
 
 ### ListSeparator
 
@@ -1859,9 +1871,15 @@ notes.txt").
 Stories: `kit-attachment-tile--states`, `kit-attachment-tile--states-light`,
 `kit-attachment-tile--states-tinted`, `kit-attachment-tile--queued`,
 `kit-attachment-tile--queued-light`, `kit-attachment-tile--media-states`,
-`kit-attachment-tile--media-states-light`.
+`kit-attachment-tile--media-states-light`. Native, for the queued file:
+`kit-attachment-tile-queued-thumbnail`, `kit-attachment-tile-queued-thumbnail-light`.
 
-**Native.** A video or audio file plays through `player`, a builder that gets a
+**Native.** A queued file's thumbnail that cannot be drawn gives way to the
+paperclip, the same icon a file without one has, so the row never shows an empty
+square. Until the screen has the picture decoded it gives no `src`, and the
+paperclip shows.
+
+A video or audio file plays through `player`, a builder that gets a
 `PlayerSlot` (the box and its corner radius), the pattern of MediaTile's
 `video`: the screen brings the player (`semaphore-player`) once the reader has
 pressed Play, in place of the web's `src`. `width` and `height` are `size(w,
@@ -2005,6 +2023,20 @@ shortcut keys shown as KeyCaps, a `danger` tone for a destructive action, and a
 disabled state. A divider groups items. Put the destructive item last, apart
 from the rest.
 
+A **row** entry is a line of small square items side by side, such as the quick
+reactions on top of a message's menu. It has an `id`, a `label` that names the
+group ("Quick reactions") and a list of items; each item shows a `glyph` (an
+emoji) and keeps its `label` as its name ("React with thumbs up"). An item in a
+row may be `selected` ("Remove your thumbs up reaction"): it is drawn with the
+accent border and tint and announced as on, and choosing it does what its
+`onSelect` says. The row is one stop in the Up and Down order, Left and Right
+move inside it (and wrap at its ends, skipping an item that is disabled), and
+Enter chooses and closes. The menu opens with focus on the first item that is
+not disabled, which is the row's first item when the row comes first. A row
+never wraps: when it is wider than the menu would be, the menu grows. A row with
+no items draws nothing and is not a stop. Native only for now; the web gets the
+same entry in a follow-up.
+
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`open`|true, false|none (required)|Whether the menu is showing.|
@@ -2020,7 +2052,9 @@ An item has an `id`, a `label` and an `onSelect` function, and optionally an
 to true.
 
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
-`kit-menu--open-tinted`.
+`kit-menu--open-tinted`. Native, for the row: `kit-menu-reaction-row`,
+`kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
+`kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`.
 
 ## Popover
 

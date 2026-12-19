@@ -17,6 +17,7 @@ use super::modal::{ModalAlign, ModalClose, ModalReason, modal};
 use super::{Action, Icon, Surface, SurfaceScope, ValueAction};
 use crate::theme::color::{alpha, blend, hsla_of};
 use crate::theme::{Sem, SemTheme};
+use gpui_kit::accesskit::Toggled;
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -25,11 +26,12 @@ use semaphore_design::LoungeIcon;
 use semaphore_design::Rgba as Token;
 use semaphore_design::behaviour::list_focus;
 use semaphore_design::lounge::{
-    self as t, BORDER_FOCUS, BORDER_HAIRLINE, CONTROL_MD, ICON_MD, LAYOUT_DIALOG_MD,
-    LAYOUT_DIALOG_SM, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_ISLAND, RADIUS_MD, RADIUS_SM, SPACE_2XS,
-    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED, STATE_HOVER, STATE_PRESSED,
-    TextStyle,
+    self as t, BORDER_FOCUS, BORDER_HAIRLINE, CONTROL_MD, CONTROL_SM, ICON_LG, ICON_MD,
+    LAYOUT_DIALOG_MD, LAYOUT_DIALOG_SM, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_ISLAND, RADIUS_MD,
+    RADIUS_SM, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED,
+    STATE_HOVER, STATE_HOVER_ON_FILL, STATE_PRESSED, TextStyle,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -194,6 +196,12 @@ pub struct MenuItem {
     tone: MenuTone,
     disabled: bool,
     min_height: f32,
+    /// The state of a toggle in a row: `Some(true)` is drawn selected and announced as on.
+    selected: Option<bool>,
+    /// What a row item shows in place of its label (an emoji); the label then only names it.
+    glyph: Option<SharedString>,
+    /// Set by a [`Menu`] for an item in a row: a small square, not a line.
+    compact: bool,
     on_select: Action,
     /// Set by a [`Menu`]: its keyboard focus for this item, and what follows a choice.
     focus: Option<FocusHandle>,
@@ -216,6 +224,9 @@ impl MenuItem {
             tone: MenuTone::Default,
             disabled: false,
             min_height: CONTROL_MD,
+            selected: None,
+            glyph: None,
+            compact: false,
             on_select: Rc::new(on_select),
             focus: None,
             after_select: None,
@@ -263,6 +274,19 @@ impl MenuItem {
     /// A phone's rows take touch height (`control.lg`); a desktop's are `control.md`, the least.
     pub fn min_height(mut self, height: f32) -> Self {
         self.min_height = height.max(CONTROL_MD);
+        self
+    }
+
+    /// For an item in a [`MenuEntry::Row`]: whether it is on (drawn with the accent border and
+    /// tint, announced as pressed). Not set, the item is not a toggle.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    /// For an item in a row: the visible mark (an emoji). The label is still its accessible name.
+    pub fn glyph(mut self, glyph: impl Into<SharedString>) -> Self {
+        self.glyph = Some(glyph.into());
         self
     }
 
@@ -314,6 +338,10 @@ impl RenderOnce for MenuItem {
             Some(secondary) => format!("{}, {secondary}", self.label),
             None => self.label.to_string(),
         };
+        let compact = self.compact;
+        let selected = self.selected == Some(true);
+        let selected_tint = hsla_of(blend(sem.roles.accent, under, STATE_HOVER_ON_FILL));
+        let accent = sem.role.accent;
         let handler = self.on_select.clone();
         let after = self.after_select.clone();
         let icon = self.icon.map(|icon| {
@@ -336,36 +364,57 @@ impl RenderOnce for MenuItem {
             .role(Role::MenuItem)
             .disabled(self.disabled)
             .accessibility_label(accessible)
-            // In a menu, focus moves by the arrow keys, not Tab: Tab leaves the menu.
+            .when_some(self.selected, |item, on| {
+                item.aria_toggled(if on { Toggled::True } else { Toggled::False })
+            })
+            // In a menu, focus moves by the arrow keys, not Tab: Tab leaves the menu. In a row only
+            // the item the row's cursor is on holds the row's handle; the others are not stops.
             .when_some(self.focus.as_ref(), |row, focus| {
                 row.track_focus(focus).tab_stop(false)
             })
-            .w_full()
-            .min_h(px(self.min_height))
-            .px(px(SPACE_MD))
+            .when(compact && self.focus.is_none(), |row| row.tab_stop(false))
+            .when(!compact, |row| {
+                row.w_full().min_h(px(self.min_height)).px(px(SPACE_MD))
+            })
+            .when(compact, |row| row.size(px(CONTROL_SM)).flex_none())
             .rounded(px(RADIUS_MD))
             .flex()
             .items_center()
-            .justify_start()
+            .when(!compact, |row| row.justify_start())
+            .when(compact, |row| row.justify_center())
             .gap(px(SPACE_SM))
             .text_color(label_color)
             .when(self.disabled, |row| row.opacity(STATE_DISABLED))
+            .when(selected, |row| row.bg(selected_tint))
             // The keyboard focus ring, inside the row: a constant-width border, so nothing
-            // shifts when it shows.
+            // shifts when it shows. A selected item's is the accent, as a reaction chip's.
             .border(px(BORDER_FOCUS))
-            .border_color(transparent_black())
-            .children(icon)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(type_text(t::TEXT_BODY, self.label).truncate())
-                    .children(self.secondary.map(|secondary| {
-                        type_text(t::TEXT_META, secondary).text_color(secondary_color)
-                    })),
-            )
+            .border_color(if selected {
+                accent
+            } else {
+                transparent_black()
+            })
+            .when(!compact, |row| {
+                row.children(icon).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(type_text(t::TEXT_BODY, self.label.clone()).truncate())
+                        .children(self.secondary.clone().map(|secondary| {
+                            type_text(t::TEXT_META, secondary).text_color(secondary_color)
+                        })),
+                )
+            })
+            .when(compact, |row| {
+                row.child(
+                    div()
+                        .text_size(px(ICON_LG))
+                        .line_height(px(ICON_LG))
+                        .child(self.glyph.clone().unwrap_or_else(|| self.label.clone())),
+                )
+            })
             .children(keys)
             .when(!self.disabled, |row| {
                 row.cursor_pointer()
@@ -382,15 +431,37 @@ impl RenderOnce for MenuItem {
     }
 }
 
-/// An entry of a [`Menu`]: an item, or a divider that groups them.
+/// An entry of a [`Menu`]: an item, a row of small items, or a divider that groups them.
 pub enum MenuEntry {
     Item(MenuItem),
+    /// Small square items side by side (quick reactions): one stop in the Up and Down order, with
+    /// Left and Right moving inside it. It never wraps; the menu grows to fit it. With no items it
+    /// draws nothing and is not a stop.
+    Row {
+        id: SharedString,
+        label: SharedString,
+        items: Vec<MenuItem>,
+    },
     Divider(SharedString),
 }
 
 impl MenuEntry {
     pub fn divider(id: impl Into<SharedString>) -> Self {
         Self::Divider(id.into())
+    }
+
+    /// A row of items; `label` names the group ("Quick reactions"). Give each item a `glyph` and
+    /// a label that says what it does.
+    pub fn row(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        items: impl IntoIterator<Item = MenuItem>,
+    ) -> Self {
+        Self::Row {
+            id: id.into(),
+            label: label.into(),
+            items: items.into_iter().collect(),
+        }
     }
 }
 
@@ -451,9 +522,78 @@ fn bind_menu_keys(cx: &mut App) {
 struct MenuKeys {
     list: ListFocusHost,
     focused_once: bool,
+    /// Where Left and Right left each row's cursor: its item index, by the row's id.
+    cursors: HashMap<String, usize>,
+    /// The rows as the last render drew them, for the keys.
+    rows: Vec<RowKeys>,
     /// What had focus when the menu took it: focus goes back there on Escape or a choice, when
     /// the window has no behaviour host to do it.
     opener: Option<FocusHandle>,
+}
+
+/// One row of small items as the keys see it.
+struct RowKeys {
+    id: String,
+    disabled: Vec<bool>,
+    cursor: usize,
+    /// The row's one list-focus handle, tracked by the item at `cursor`.
+    handle: FocusHandle,
+}
+
+/// The item a row's cursor rests on: where it was if that item is still there and on, else the
+/// first one that is on, else the first.
+fn settle_cursor(previous: Option<usize>, disabled: &[bool]) -> usize {
+    match previous {
+        Some(at) if disabled.get(at) == Some(&false) => at,
+        _ => disabled.iter().position(|off| !off).unwrap_or(0),
+    }
+}
+
+/// The next item that is on, `forward` or back, wrapping at the ends as the menu's lines do;
+/// `None` when none is.
+fn step_cursor(at: usize, disabled: &[bool], forward: bool) -> Option<usize> {
+    let count = disabled.len();
+    (1..=count)
+        .map(|offset| {
+            if forward {
+                (at + offset) % count
+            } else {
+                (at + count - offset % count) % count
+            }
+        })
+        .find(|next| !disabled[*next])
+}
+
+/// Left or Right with no modifier: `Some(true)` for Right.
+fn row_arrow(keystroke: &Keystroke) -> Option<bool> {
+    let m = &keystroke.modifiers;
+    if m.control || m.alt || m.platform || m.function || m.shift {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "right" => Some(true),
+        "left" => Some(false),
+        _ => None,
+    }
+}
+
+/// Moves the cursor of the row that has focus. True when it did (the key was the row's).
+fn row_move(keys: &Entity<MenuKeys>, forward: bool, window: &mut Window, cx: &mut App) -> bool {
+    let moved = keys.update(cx, |keys, _| {
+        let row = keys
+            .rows
+            .iter_mut()
+            .find(|row| row.handle.is_focused(window))?;
+        let next = step_cursor(row.cursor, &row.disabled, forward)?;
+        row.cursor = next;
+        keys.cursors.insert(row.id.clone(), next);
+        Some(())
+    });
+    if moved.is_some() {
+        // The handle stays; the next frame draws it on the item the cursor now rests on.
+        window.refresh();
+    }
+    moved.is_some()
 }
 
 fn menu_list(keys: &mut MenuKeys) -> &mut ListFocusHost {
@@ -565,6 +705,8 @@ impl RenderOnce for Menu {
         let keys = window.use_keyed_state(self.id.clone(), cx, |_, _| MenuKeys {
             list: ListFocusHost::new(MENU_PARAMS, MENU_KEYS),
             focused_once: false,
+            cursors: HashMap::new(),
+            rows: Vec::new(),
             opener: None,
         });
         let rows: Vec<list_focus::Row> = self
@@ -576,11 +718,43 @@ impl RenderOnce for Menu {
                     label: item.typeahead_label(),
                     disabled: item.disabled,
                 }),
-                MenuEntry::Divider(_) => None,
+                // A row is one stop; it is off when every item in it is.
+                MenuEntry::Row { id, label, items } if !items.is_empty() => Some(list_focus::Row {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    disabled: items.iter().all(|item| item.disabled),
+                }),
+                MenuEntry::Row { .. } | MenuEntry::Divider(_) => None,
             })
             .collect();
         let handles: Vec<(String, FocusHandle)> = keys.update(cx, |keys, cx| {
             keys.list.sync(rows.clone(), None, window, cx).handles
+        });
+        // Each row's cursor, kept across frames, and the handle its item holds.
+        let row_cursors: Vec<(String, usize, FocusHandle)> = keys.update(cx, |keys, _| {
+            let mut drawn = Vec::new();
+            let mut found = Vec::new();
+            for entry in &self.entries {
+                let MenuEntry::Row { id, items, .. } = entry else {
+                    continue;
+                };
+                let Some((_, handle)) = handles.iter().find(|(known, _)| known.as_str() == &**id)
+                else {
+                    continue;
+                };
+                let disabled: Vec<bool> = items.iter().map(|item| item.disabled).collect();
+                let cursor = settle_cursor(keys.cursors.get(&**id).copied(), &disabled);
+                keys.cursors.insert(id.to_string(), cursor);
+                found.push((id.to_string(), cursor, handle.clone()));
+                drawn.push(RowKeys {
+                    id: id.to_string(),
+                    disabled,
+                    cursor,
+                    handle: handle.clone(),
+                });
+            }
+            keys.rows = drawn;
+            found
         });
         let on_close = self.on_close.clone();
         // A layer of the window's overlay stack, opened before focus moves into the menu, so the
@@ -638,23 +812,52 @@ impl RenderOnce for Menu {
         });
         let key_state = keys.clone();
         let hairline = sem.role.hairline;
-        let items = self.entries.into_iter().map(move |entry| match entry {
-            MenuEntry::Item(mut item) => {
-                item.focus = handles
-                    .iter()
-                    .find(|(id, _)| id.as_str() == item.id.as_ref())
-                    .map(|(_, handle)| handle.clone());
-                item.after_select = after_select.clone();
-                item.into_any_element()
-            }
-            MenuEntry::Divider(id) => div()
-                .id(ElementId::Name(id))
-                .role(Role::Splitter)
-                .h(px(BORDER_HAIRLINE))
-                .my(px(SPACE_XS))
-                .bg(hairline)
-                .into_any_element(),
-        });
+        let items = self
+            .entries
+            .into_iter()
+            .filter_map(move |entry| match entry {
+                MenuEntry::Item(mut item) => {
+                    item.focus = handles
+                        .iter()
+                        .find(|(id, _)| id.as_str() == item.id.as_ref())
+                        .map(|(_, handle)| handle.clone());
+                    item.after_select = after_select.clone();
+                    Some(item.into_any_element())
+                }
+                MenuEntry::Row { id, label, items } => {
+                    let (_, cursor, handle) = row_cursors
+                        .iter()
+                        .find(|(known, _, _)| known.as_str() == &*id)?;
+                    let (cursor, handle) = (*cursor, handle.clone());
+                    let after_select = after_select.clone();
+                    Some(
+                        div()
+                            .id(ElementId::Name(id))
+                            .test_support()
+                            .role(Role::Group)
+                            .aria_label(label)
+                            .flex()
+                            .flex_nowrap()
+                            .gap(px(SPACE_2XS))
+                            .children(items.into_iter().enumerate().map(|(at, mut item)| {
+                                item.compact = true;
+                                item.focus = (at == cursor).then(|| handle.clone());
+                                item.after_select = after_select.clone();
+                                item.into_any_element()
+                            }))
+                            .into_any_element(),
+                    )
+                }
+                MenuEntry::Divider(id) => Some(
+                    div()
+                        .id(ElementId::Name(id))
+                        .role(Role::Splitter)
+                        .h(px(BORDER_HAIRLINE))
+                        .my(px(SPACE_XS))
+                        .bg(hairline)
+                        .into_any_element(),
+                ),
+            });
         let list = div()
             .id(self.id)
             .test_support()
@@ -691,6 +894,14 @@ impl RenderOnce for Menu {
                 }
             })
             .on_key_down(move |event, window, cx| {
+                // Left and Right move inside the row that has focus; elsewhere they are not the
+                // menu's.
+                if let Some(forward) = row_arrow(&event.keystroke) {
+                    if row_move(&key_state, forward, window, cx) {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 let typing = !key_state.read(cx).list.state().typeahead.is_empty();
                 let Some(key) = menu_key(&event.keystroke, typing) else {
                     return;
