@@ -26,11 +26,11 @@ use super::prejoin::was_left;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::CoreEvent;
 use semaphore_core::model::{
-    IncomingCallView, SessionState, TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceRoom,
-    VoiceStatus,
+    ChannelRow, IncomingCallView, ParticipantView, SessionState, TimeoutRequest, UserView, ViewKey,
+    VoiceJoinOptions, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::{CallSlot, CallStack, ToastRequest};
 use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
@@ -47,7 +47,7 @@ use semaphore_ui::voice::{
     published, voice_debug_panel,
 };
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,6 +104,29 @@ fn measures_stats(status: VoiceStatus) -> bool {
     status == VoiceStatus::Connected
 }
 
+/// The room a channel-list participant menu is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MenuRoom {
+    community_id: String,
+    channel_id: String,
+}
+
+impl MenuRoom {
+    /// Whether your call is in this room: its participants then have the live tracks and marks.
+    fn is_connected(&self, voice: &VoiceView) -> bool {
+        matches!(
+            &voice.room,
+            Some(VoiceRoom::Channel {
+                channel_id,
+                community_id,
+            }) if channel_id.as_str() == self.channel_id.as_str()
+                && community_id
+                    .as_deref()
+                    .is_none_or(|id| id == self.community_id.as_str())
+        ) && voice.status != VoiceStatus::Disconnected
+    }
+}
+
 /// This session's call UI. Rebuilt empty on sign-out (`drop_calls`).
 #[derive(Default)]
 pub(super) struct Calls {
@@ -114,6 +137,8 @@ pub(super) struct Calls {
     /// Why the last accept failed.
     incoming_error: Option<String>,
     menu: Option<(Entity<ParticipantMenu>, Subscription)>,
+    /// The room a channel-list menu is for; `None` for a call tile's.
+    menu_room: Option<MenuRoom>,
     soundboard_open: bool,
     /// The streams watched, here and in the call view (the web's `watchingCameras` and
     /// `watchingScreenShares`). Cleared when the call ends.
@@ -330,6 +355,103 @@ impl Calls {
     }
 }
 
+/// A tile's menu: its participant from the current call.
+fn call_menu_model(
+    core: &Core,
+    voice: &VoiceView,
+    identity: &str,
+    now_ms: i64,
+) -> Option<ParticipantMenuModel> {
+    let participant = voice
+        .participants
+        .iter()
+        .find(|p| p.identity == identity)
+        .cloned()?;
+    let (channel, community) = match &voice.room {
+        Some(VoiceRoom::Channel {
+            channel_id,
+            community_id,
+            ..
+        }) => (Some(channel_id.clone()), community_id.clone()),
+        _ => (None, None),
+    };
+    // Timeout and Ban as the member list's moderation menu allows them (rank, self, permission).
+    let moderation = community
+        .filter(|_| !participant.is_self)
+        .map(|community| {
+            let target = core.moderation_target(community, participant.user.id.clone());
+            voice_menu_moderation(&target, now_ms)
+        })
+        .unwrap_or_default();
+    let caps = channel
+        .clone()
+        .map(|channel| core.voice_moderation_caps(channel))
+        .unwrap_or_default();
+    Some(menu_model(participant, caps, moderation, channel.is_some()))
+}
+
+/// The person a channel-list menu is for: from your call while it is in that room (matched by
+/// user id), else from the room's listed people with their saved volume.
+fn room_menu_participant(
+    room: &MenuRoom,
+    user_id: &str,
+    voice: &VoiceView,
+    channels: &[ChannelRow],
+    me_id: Option<&str>,
+    volumes: &BTreeMap<String, u8>,
+) -> Option<ParticipantView> {
+    if room.is_connected(voice) {
+        return voice
+            .participants
+            .iter()
+            .find(|participant| participant.user.id == user_id)
+            .cloned();
+    }
+    let row = channels.iter().find(|row| row.id == room.channel_id)?;
+    let user = row.voice_users.iter().find(|user| user.id == user_id)?;
+    Some(ParticipantView {
+        identity: user.id.clone(),
+        user: user.clone(),
+        is_self: me_id == Some(user.id.as_str()),
+        volume_percent: volumes
+            .get(&user.id)
+            .map_or(100, |percent| u32::from(*percent)),
+        screen_share_volume_percent: 100,
+        ..ParticipantView::default()
+    })
+}
+
+/// A channel-list menu's caps: Kick follows that room's permission; server mute acts only on the
+/// current call, so it is off for another room.
+fn room_menu_caps(in_call: bool, caps: VoiceModerationCaps) -> VoiceModerationCaps {
+    VoiceModerationCaps {
+        can_server_mute: in_call && caps.can_server_mute,
+        ..caps
+    }
+}
+
+/// The community a menu's moderation and profile use: its own room's, else the call's.
+fn menu_community(room: Option<&MenuRoom>, call: Option<String>) -> Option<String> {
+    room.map(|room| room.community_id.clone()).or(call)
+}
+
+/// A menu model from the participant and the facts around them.
+fn menu_model(
+    participant: ParticipantView,
+    caps: VoiceModerationCaps,
+    moderation: VoiceMenuModeration,
+    in_channel: bool,
+) -> ParticipantMenuModel {
+    ParticipantMenuModel {
+        volume_percent: participant.volume_percent,
+        screen_share_volume_percent: participant.screen_share_volume_percent,
+        participant,
+        caps,
+        in_channel,
+        moderation,
+    }
+}
+
 /// The menu's Timeout and Ban from the moderation target. A timeout counts only until it ends:
 /// the cached status can outlive a 60-second one, which then offers "Timeout ›" again.
 fn voice_menu_moderation(
@@ -371,9 +493,14 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => self.call_slot_on_voice(cx),
-            // The open menu's Timeout and Ban follow the member's standing.
+            // A room's listed people changed: an open menu follows them or closes.
             CoreEvent::ViewChanged {
-                view: ViewKey::ModerationTarget { .. },
+                view: ViewKey::Channels { .. },
+            } => self.refresh_participant_menu(cx),
+            // The open menu's Timeout and Ban follow the member's standing, its Kick and Server
+            // Mute the channel's roles, which load with the first menu for a room.
+            CoreEvent::ViewChanged {
+                view: ViewKey::ModerationTarget { .. } | ViewKey::ChannelModeration { .. },
             } => self.refresh_participant_menu(cx),
             _ => {}
         }
@@ -663,7 +790,9 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.calls.menu_room = None;
         let Some(model) = self.participant_menu_model(&identity) else {
+            self.calls.menu = None;
             return;
         };
         let menu = cx.new(|cx| ParticipantMenu::new(model, position, window, cx));
@@ -672,58 +801,97 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// What the menu shows for `identity` now; `None` once they're not in the call.
+    /// The channel list's right-click on someone in a voice room: the same menu as a tile's, from
+    /// the call in your own room or from the room's listed people with their saved volume.
+    pub(super) fn open_voice_person_menu(
+        &mut self,
+        community_id: String,
+        channel_id: String,
+        user_id: String,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.calls.menu_room = Some(MenuRoom {
+            community_id,
+            channel_id,
+        });
+        let Some(model) = self.participant_menu_model(&user_id) else {
+            self.calls.menu_room = None;
+            self.calls.menu = None;
+            return;
+        };
+        let menu = cx.new(|cx| ParticipantMenu::new(model, position, window, cx));
+        let subscription = cx.subscribe_in(&menu, window, Self::on_participant_menu);
+        self.calls.menu = Some((menu, subscription));
+        cx.notify();
+    }
+
+    /// What the menu shows for `identity` now; `None` once they're not there.
     fn participant_menu_model(&self, identity: &str) -> Option<ParticipantMenuModel> {
         let core = self.core()?;
         let voice = core.voice();
-        let participant = voice
-            .participants
-            .iter()
-            .find(|p| p.identity == identity)
-            .cloned()?;
-        let (channel, community) = match &voice.room {
-            Some(VoiceRoom::Channel {
-                channel_id,
-                community_id,
-                ..
-            }) => (Some(channel_id.clone()), community_id.clone()),
-            _ => (None, None),
+        let now_ms = self.config.clock.now_ms() as i64;
+        let Some(room) = self.calls.menu_room.clone() else {
+            return call_menu_model(&core, &voice, identity, now_ms);
         };
-        // Timeout and Ban as the member list's moderation menu allows them (rank, self, permission).
-        let moderation = community
-            .filter(|_| !participant.is_self)
-            .map(|community| {
-                let target = core.moderation_target(community, participant.user.id.clone());
-                voice_menu_moderation(&target, self.config.clock.now_ms() as i64)
-            })
-            .unwrap_or_default();
-        Some(ParticipantMenuModel {
-            moderation,
-            volume_percent: participant.volume_percent,
-            screen_share_volume_percent: participant.screen_share_volume_percent,
-            participant,
-            caps: channel
-                .clone()
-                .map(|channel| core.voice_moderation_caps(channel))
-                .unwrap_or_default(),
-            in_channel: channel.is_some(),
-        })
+        let in_call = room.is_connected(&voice);
+        let channels = if in_call {
+            Vec::new()
+        } else {
+            core.channels(room.community_id.clone())
+        };
+        let me_id = match core.session() {
+            SessionState::SignedIn { me } => Some(me.id),
+            _ => None,
+        };
+        let participant = room_menu_participant(
+            &room,
+            identity,
+            &voice,
+            &channels,
+            me_id.as_deref(),
+            &self.settings.get().user_volumes,
+        )?;
+        // Timeout and Ban as the member list's moderation menu allows them, in the room's
+        // community.
+        let moderation = if participant.is_self {
+            VoiceMenuModeration::default()
+        } else {
+            let target =
+                core.moderation_target(room.community_id.clone(), participant.user.id.clone());
+            voice_menu_moderation(&target, now_ms)
+        };
+        let caps = room_menu_caps(in_call, core.voice_moderation_caps(room.channel_id.clone()));
+        Some(menu_model(participant, caps, moderation, true))
     }
 
-    /// The call changed while the menu is open: it follows (their share's volume slider comes and
-    /// goes with the share), and it closes once they left.
+    /// The call or room changed while the menu is open: it follows (their share's volume slider
+    /// comes and goes with the share; joining the room switches to the call source), and it closes
+    /// once they left.
     pub(super) fn refresh_participant_menu(&mut self, cx: &mut Context<Self>) {
         let Some((menu, _)) = &self.calls.menu else {
             return;
         };
-        let identity = menu.read(cx).model().participant.identity.clone();
-        match self.participant_menu_model(&identity) {
+        // A tile's menu follows that tile; a room's follows the person, whose call identity is only
+        // known once you are in the room.
+        let participant = &menu.read(cx).model().participant;
+        let target = if self.calls.menu_room.is_some() {
+            participant.user.id.clone()
+        } else {
+            participant.identity.clone()
+        };
+        match self.participant_menu_model(&target) {
             Some(model) => {
                 if *menu.read(cx).model() != model {
                     menu.update(cx, |menu, cx| menu.set_model(model, cx));
                 }
             }
-            None => self.calls.menu = None,
+            None => {
+                self.calls.menu = None;
+                self.calls.menu_room = None;
+                cx.notify();
+            }
         }
     }
 
@@ -737,22 +905,28 @@ impl AppRoot {
         let Some(core) = self.core() else {
             return;
         };
+        // Read before the menu closes: a channel-list menu moderates in its own room's community.
+        let community = menu_community(self.calls.menu_room.as_ref(), Self::call_community(&core));
         match event {
             ParticipantMenuEvent::ViewProfile { user_id } => {
                 self.calls.menu = None;
-                let from = ProfileFrom::call(Self::call_community(&core));
+                self.calls.menu_room = None;
+                let from = ProfileFrom::call(community);
                 self.open_profile(user_id.clone(), from, window, cx);
             }
             ParticipantMenuEvent::SetVolume { identity, percent } => {
-                core.set_participant_volume(identity.clone(), *percent);
-                let (identity, percent) = (identity.clone(), (*percent).min(200) as u8);
+                let (user, saved) = (identity.clone(), (*percent).min(200) as u8);
                 self.update_settings(|settings| {
-                    if percent == 100 {
-                        settings.user_volumes.remove(&identity);
+                    if saved == 100 {
+                        settings.user_volumes.remove(&user);
                     } else {
-                        settings.user_volumes.insert(identity, percent);
+                        settings.user_volumes.insert(user, saved);
                     }
                 });
+                // Out of a call too: core and the engine keep a volume between calls, and a join
+                // sends only the saved ones, so a return to 100% has to reach them now. After the
+                // save, which an open room menu reads when core says the voice view changed.
+                core.set_participant_volume(identity.clone(), *percent);
             }
             ParticipantMenuEvent::SetScreenShareVolume { identity, percent } => {
                 core.set_screen_share_volume(identity.clone(), *percent);
@@ -767,6 +941,7 @@ impl AppRoot {
             }
             ParticipantMenuEvent::ServerMute { identity, mute } => {
                 self.calls.menu = None;
+                self.calls.menu_room = None;
                 let (identity, mute) = (identity.clone(), *mute);
                 if let Some(services) = &self.services {
                     services.exec.fire(async move {
@@ -779,24 +954,24 @@ impl AppRoot {
             ParticipantMenuEvent::Kick { user } => {
                 // W5: the moderation kick dialog asks first; the menu closes with it.
                 self.calls.menu = None;
-                let Some(Some(community_id)) = core.voice().room.map(|room| match room {
-                    VoiceRoom::Channel { community_id, .. } => community_id,
-                    VoiceRoom::Dm { .. } => None,
-                }) else {
+                self.calls.menu_room = None;
+                let Some(community_id) = community else {
                     return;
                 };
                 self.open_kick(community_id, user.clone(), window, cx);
             }
             ParticipantMenuEvent::Timeout { user, seconds } => {
                 self.calls.menu = None;
-                if let Some(community_id) = Self::call_community(&core) {
+                self.calls.menu_room = None;
+                if let Some(community_id) = community {
                     self.voice_menu_timeout(community_id, user.clone(), *seconds, window, cx);
                 }
                 cx.notify();
             }
             ParticipantMenuEvent::RemoveTimeout { user } => {
                 self.calls.menu = None;
-                if let Some(community_id) = Self::call_community(&core) {
+                self.calls.menu_room = None;
+                if let Some(community_id) = community {
                     self.voice_menu_lift_timeout(community_id, user.clone(), window, cx);
                 }
                 cx.notify();
@@ -804,12 +979,14 @@ impl AppRoot {
             ParticipantMenuEvent::Ban { user } => {
                 // W5's ban dialog (length and reason), as the member list's Ban opens it.
                 self.calls.menu = None;
-                if let Some(community_id) = Self::call_community(&core) {
+                self.calls.menu_room = None;
+                if let Some(community_id) = community {
                     self.open_ban(community_id, user.clone(), window, cx);
                 }
             }
             ParticipantMenuEvent::Close => {
                 self.calls.menu = None;
+                self.calls.menu_room = None;
                 cx.notify();
             }
         }
@@ -934,10 +1111,14 @@ impl AppRoot {
         }
     }
 
-    /// The call ended: the popover and the menu go with it.
+    /// The call ended: the popover and a tile's menu go with it. Runs on every voice change while
+    /// there is no call, so a channel-list menu stays: `refresh_participant_menu` closes it once
+    /// its person left the room.
     pub(super) fn call_ended(&mut self, cx: &App) {
         self.calls.soundboard_open = false;
-        self.calls.menu = None;
+        if self.calls.menu_room.is_none() {
+            self.calls.menu = None;
+        }
         // Once per call: what the call held (decoders, buffers, the SDK's tasks) is freed by now
         // or in a moment, and glibc would keep it in the arenas of the threads that used it.
         self.call_live
@@ -1513,7 +1694,9 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use semaphore_core::model::{ParticipantView, UserView, VideoTrackView, VoiceEnded, VoiceView};
+    use semaphore_core::model::{
+        ChannelKind, ParticipantView, UserView, VideoTrackView, VoiceEnded, VoiceView,
+    };
     use std::prelude::rust_2024::test;
 
     #[test]
@@ -1840,5 +2023,211 @@ mod tests {
             .map(|tile| tile.id.as_str())
             .collect();
         assert_eq!(demanded, ["cam"], "the screen is offered, not received");
+    }
+
+    fn voice_row(id: &str, users: Vec<UserView>) -> ChannelRow {
+        ChannelRow {
+            id: id.into(),
+            community_id: "c1".into(),
+            name: id.into(),
+            kind: ChannelKind::Voice,
+            is_private: false,
+            position: 0,
+            unread_count: 0,
+            mention_count: 0,
+            voice_users: users,
+            slowmode_seconds: 0,
+            permissions: None,
+            preset: Default::default(),
+        }
+    }
+
+    fn room_user(id: &str) -> UserView {
+        UserView {
+            id: id.into(),
+            username: id.into(),
+            ..UserView::default()
+        }
+    }
+
+    fn menu_room() -> MenuRoom {
+        MenuRoom {
+            community_id: "c1".into(),
+            channel_id: "squad".into(),
+        }
+    }
+
+    /// Someone in another room: their row's volume, no server mute and no share slider; own row
+    /// offers nothing beyond View Profile.
+    #[test]
+    fn another_rooms_menu_has_no_server_mute_or_share_volume() {
+        let room = menu_room();
+        let channels = vec![voice_row("squad", vec![room_user("pri")])];
+        let volumes = BTreeMap::from([("pri".to_string(), 55)]);
+        let voice = VoiceView::default();
+        let listed = room_menu_participant(&room, "pri", &voice, &channels, Some("me"), &volumes)
+            .expect("listed in the room");
+        assert_eq!(listed.identity, "pri");
+        assert_eq!(listed.volume_percent, 55);
+        assert!(!listed.is_self);
+        let caps = room_menu_caps(
+            false,
+            VoiceModerationCaps {
+                can_server_mute: true,
+                can_kick: true,
+            },
+        );
+        assert!(!caps.can_server_mute, "server mute acts on your call only");
+        let moderation = VoiceMenuModeration {
+            can_timeout: true,
+            can_ban: true,
+            ..VoiceMenuModeration::default()
+        };
+        let model = menu_model(listed, caps, moderation, true);
+        assert!(!model.shows_server_mute());
+        assert!(!model.shows_screen_share_volume());
+        assert!(model.shows_kick());
+        assert!(model.shows_timeout());
+        assert!(model.shows_ban());
+        let unsaved = room_menu_participant(
+            &room,
+            "pri",
+            &voice,
+            &channels,
+            Some("me"),
+            &BTreeMap::new(),
+        )
+        .expect("listed");
+        assert_eq!(unsaved.volume_percent, 100);
+        let own = room_menu_participant(&room, "pri", &voice, &channels, Some("pri"), &volumes)
+            .expect("own row");
+        assert!(own.is_self);
+        let own = menu_model(
+            own,
+            VoiceModerationCaps {
+                can_server_mute: true,
+                can_kick: true,
+            },
+            moderation,
+            true,
+        );
+        assert!(!own.shows_server_mute() && !own.shows_kick());
+        assert!(!own.shows_timeout() && !own.shows_ban());
+        assert!(!own.shows_screen_share_volume());
+    }
+
+    /// Joining that room switches the menu to the call participant (matched by user id), with the
+    /// live share slider and server mute back.
+    #[test]
+    fn joining_the_rooms_call_switches_the_menu_to_the_call_source() {
+        let room = menu_room();
+        let channels = vec![voice_row("squad", vec![room_user("pri")])];
+        let voice = VoiceView {
+            status: VoiceStatus::Connected,
+            channel_id: Some("squad".into()),
+            room: Some(VoiceRoom::Channel {
+                channel_id: "squad".into(),
+                community_id: Some("c1".into()),
+            }),
+            participants: vec![ParticipantView {
+                identity: "track-id".into(),
+                user: room_user("pri"),
+                screen_share_audio: true,
+                volume_percent: 80,
+                ..ParticipantView::default()
+            }],
+            ..VoiceView::default()
+        };
+        let participant = room_menu_participant(
+            &room,
+            "pri",
+            &voice,
+            &channels,
+            Some("me"),
+            &BTreeMap::from([("pri".to_string(), 20)]),
+        )
+        .expect("in the call");
+        assert_eq!(
+            participant.volume_percent, 80,
+            "the call's volume, not the saved one"
+        );
+        assert!(participant.screen_share_audio);
+        let caps = room_menu_caps(
+            true,
+            VoiceModerationCaps {
+                can_server_mute: true,
+                can_kick: false,
+            },
+        );
+        let model = menu_model(participant, caps, VoiceMenuModeration::default(), true);
+        assert!(model.shows_server_mute());
+        assert!(model.shows_screen_share_volume());
+    }
+
+    /// Moderation and the profile take the room's community, and the menu closes when they leave
+    /// the room (or your call, while you are in it).
+    #[test]
+    fn a_rooms_menu_uses_that_community_and_closes_when_they_leave() {
+        let room = MenuRoom {
+            community_id: "c-room".into(),
+            channel_id: "squad".into(),
+        };
+        let mut channels = vec![voice_row("squad", vec![room_user("pri")])];
+        let voice = VoiceView::default();
+        assert!(
+            room_menu_participant(
+                &room,
+                "pri",
+                &voice,
+                &channels,
+                Some("me"),
+                &BTreeMap::new()
+            )
+            .is_some()
+        );
+        assert_eq!(
+            menu_community(Some(&room), Some("c-call".into())),
+            Some("c-room".into()),
+            "the room's own community, not the call's"
+        );
+        assert_eq!(
+            menu_community(None, Some("c-call".into())),
+            Some("c-call".into())
+        );
+        assert_eq!(menu_community(Some(&room), None), Some("c-room".into()));
+        channels[0].voice_users.clear();
+        assert!(
+            room_menu_participant(
+                &room,
+                "pri",
+                &voice,
+                &channels,
+                Some("me"),
+                &BTreeMap::new()
+            )
+            .is_none(),
+            "closed once they leave the room"
+        );
+        // In your own room the call's participants are the source: gone from the call is closed.
+        let connected = VoiceView {
+            status: VoiceStatus::Connected,
+            room: Some(VoiceRoom::Channel {
+                channel_id: "squad".into(),
+                community_id: Some("c-room".into()),
+            }),
+            ..VoiceView::default()
+        };
+        assert!(
+            room_menu_participant(
+                &room,
+                "pri",
+                &connected,
+                &channels,
+                Some("me"),
+                &BTreeMap::new()
+            )
+            .is_none(),
+            "closed once they leave your call"
+        );
     }
 }
