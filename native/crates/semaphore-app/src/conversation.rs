@@ -827,11 +827,12 @@ impl ConversationPane {
                 self.flash_if_loaded(cx);
             }
             // A failed first page isn't in a resync (the window never loaded): retry it when
-            // the connection returns, as the old app does.
+            // the connection returns, as the old app does. Not while the pane is hidden: that
+            // would open the channel in core as the one on screen; `show` reopens it.
             CoreEvent::ConnectionChanged {
                 state: ConnectionState::Connected,
             } => {
-                if self.load_failure(cx) == Some(OpenFailure::Other) {
+                if !self.hidden && self.load_failure(cx) == Some(OpenFailure::Other) {
                     let window = self.window;
                     let this = cx.entity().downgrade();
                     cx.defer(move |cx| {
@@ -1523,6 +1524,68 @@ mod tests {
             Some(OpenFailure::NotFound),
             "a missing channel is not retried on reconnect"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_retry_that_succeeds_shows_the_rows(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+        });
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| pane.retry_load(window, cx));
+        })
+        .expect("window");
+        let status = |cx: &mut TestAppContext| {
+            rig.pane
+                .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status())
+        };
+        assert_eq!(status(cx), ListStatus::Loading);
+        rig.pane
+            .update(cx, |pane, cx| pane.open_settled(&here, Ok(()), cx));
+        assert_eq!(status(cx), ListStatus::Ready);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(failure, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_pane_does_not_retry_a_failed_load_on_reconnect(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+            pane.hide(cx);
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let (status, failure) = rig.pane.read_with(cx, |pane, cx| {
+            let list = pane.list.as_ref().unwrap().read(cx);
+            (list.status(), list.failure())
+        });
+        assert_ne!(status, ListStatus::Loading, "no retry while hidden");
+        assert_eq!(failure, Some(OpenFailure::Other));
     }
 
     #[gpui_kit::test]

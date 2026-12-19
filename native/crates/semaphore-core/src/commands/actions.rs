@@ -102,13 +102,14 @@ fn pin_fields(dto: &MessageDto) -> Value {
 
 /// The conversation a message belongs to, for looking up its community's emoji.
 fn message_conversation(dto: &MessageDto) -> Option<Conversation> {
+    // A thread reply carries its channel: that needs no parent, which may not be loaded.
+    if let Some(id) = &dto.channel_id {
+        return Some(Conversation::Channel { id: id.clone() });
+    }
     if let Some(parent_message_id) = &dto.parent_message_id {
         return Some(Conversation::Thread {
             parent_message_id: parent_message_id.clone(),
         });
-    }
-    if let Some(id) = &dto.channel_id {
-        return Some(Conversation::Channel { id: id.clone() });
     }
     dto.direct_message_group_id
         .clone()

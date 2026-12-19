@@ -116,7 +116,10 @@ pub struct Window {
     pub epoch: u64,
     pub loading_older: bool,
     pub loading_newer: bool,
-    pub loading_first: bool,
+    /// The first page's load in flight: a second open waits on it for the real outcome, which the
+    /// loader publishes here when it ends. Dropped with the window, so a waiter can't hang.
+    pub first_load:
+        Option<tokio::sync::watch::Sender<Option<Result<(), crate::platform::CoreError>>>>,
     /// What the UI has, by `(seq, revision)`. `None` until the conversation is opened.
     shown: Option<Vec<(i64, u64)>>,
     send_reset: bool,

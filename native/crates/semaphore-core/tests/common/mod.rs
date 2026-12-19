@@ -228,6 +228,8 @@ pub struct FakeBackend {
     pub page_requests: AtomicU64,
     /// Holds the next page until this fires, to test what happens while one is in flight.
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next channel page fails with this, after its gate.
+    pub page_error: Mutex<Option<BackendError>>,
     /// Likewise for the next around-page.
     pub around_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub unread: Mutex<Vec<Value>>,
@@ -634,6 +636,9 @@ impl MessagesBackend for FakeBackend {
         let gate = self.gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
+        }
+        if let Some(error) = self.page_error.lock().unwrap().take() {
+            return Err(error);
         }
         Ok(page)
     }

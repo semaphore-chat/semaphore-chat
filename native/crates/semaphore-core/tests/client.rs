@@ -13,6 +13,7 @@ use semaphore_core::model::{
 use semaphore_core::platform::{CoreError, CoreEvent, EventSink};
 use semaphore_core::realtime::{RealtimeError, RealtimeEvent};
 use semaphore_core::store::MAX_ROWS;
+use semaphore_wire::enums::ErrorCode;
 use serde_json::json;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -251,6 +252,89 @@ async fn a_load_failure_reaches_the_caller() {
         .open_conversation(channel())
         .await;
     assert!(matches!(error, Err(CoreError::Unavailable { .. })));
+}
+
+/// Opens `channel()` twice while its first page is held, releases the page and returns both
+/// answers.
+async fn overlapping_opens(rig: &Rig) -> (Result<(), CoreError>, Result<(), CoreError>) {
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let first = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..10_000 {
+        if page_requests(rig) > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(page_requests(rig), 1, "the first open's page is in flight");
+    let second = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!second.is_finished(), "the second open waits for the load");
+    release.send(()).unwrap();
+    (first.await.unwrap(), second.await.unwrap())
+}
+
+#[tokio::test]
+async fn an_open_during_a_first_page_load_gets_its_success() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend.set_messages(history("m", 3));
+    let (first, second) = overlapping_opens(&rig).await;
+    assert_eq!(first, Ok(()));
+    assert_eq!(second, Ok(()));
+    assert_eq!(page_requests(&rig), 1, "one request served both");
+    assert!(rig.core.at_live_edge(channel()));
+}
+
+#[tokio::test]
+async fn an_open_during_a_first_page_load_gets_its_failure() {
+    let rig = Rig::new().signed_in().await;
+    *rig.backend.page_error.lock().unwrap() = Some(api_error(
+        404,
+        ErrorCode::Unknown("NOT_FOUND".into()),
+        "Channel not found",
+    ));
+    let (first, second) = overlapping_opens(&rig).await;
+    assert!(first.is_err(), "{first:?}");
+    assert_eq!(second, first, "the waiting open fails the same way");
+}
+
+#[tokio::test]
+async fn an_open_waiting_on_a_load_that_was_dropped_does_not_hang() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend.set_messages(history("m", 3));
+    let (_release, gate) = tokio::sync::oneshot::channel::<()>();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let first = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..10_000 {
+        if page_requests(&rig) > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let second = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    first.abort();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), second)
+        .await
+        .expect("the waiting open ended")
+        .unwrap();
+    assert!(answer.is_err(), "{answer:?}");
 }
 
 #[tokio::test]

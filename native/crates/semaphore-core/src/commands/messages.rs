@@ -57,31 +57,81 @@ pub fn open_failure(error: &CoreError) -> OpenFailure {
     }
 }
 
+/// The first page load this call started. Settles it for waiting calls with the loader's result,
+/// or an error if the loader is dropped first.
+struct FirstLoad {
+    core: Core,
+    conversation: Conversation,
+    settled: bool,
+}
+
+impl FirstLoad {
+    fn settle(&mut self, result: Result<(), CoreError>) {
+        self.settled = true;
+        self.core.write(|state, _| {
+            if let Some(window) = state.windows.get_mut(&self.conversation)
+                && let Some(outcome) = window.first_load.take()
+            {
+                outcome.send_replace(Some(result));
+            }
+        });
+    }
+}
+
+impl Drop for FirstLoad {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.settle(Err(CoreError::Failed {
+                message: "the load was cancelled".into(),
+            }));
+        }
+    }
+}
+
 impl Core {
     /// Makes this the conversation on screen, and sends its rows as `ListOp::Reset`. A thread opens
     /// beside the channel it's in. Returns once a first page has loaded, or failed to.
     pub async fn open_conversation(&self, conversation: Conversation) -> Result<(), CoreError> {
-        let needs_first_page = self.write(|state, _| {
-            let needs = state.open(&conversation);
-            let window = state.windows.get_mut(&conversation);
-            match window {
-                Some(window) if needs && !window.loading_first => {
-                    window.loading_first = true;
-                    true
-                }
-                _ => false,
-            }
-        });
-        if !needs_first_page {
-            return Ok(());
+        enum Step {
+            Load,
+            Wait(tokio::sync::watch::Receiver<Option<Result<(), CoreError>>>),
+            Done,
         }
-        let result = self.load_live_edge(&conversation).await;
-        self.write(|state, _| {
-            if let Some(window) = state.windows.get_mut(&conversation) {
-                window.loading_first = false;
+        let step = self.write(|state, _| {
+            let needs = state.open(&conversation);
+            match state.windows.get_mut(&conversation) {
+                // Another call is loading the first page: its outcome is this call's.
+                Some(window) if window.first_load.is_some() => {
+                    Step::Wait(window.first_load.as_ref().expect("checked").subscribe())
+                }
+                Some(window) if needs => {
+                    window.first_load = Some(tokio::sync::watch::channel(None).0);
+                    Step::Load
+                }
+                _ => Step::Done,
             }
         });
-        result
+        match step {
+            Step::Done => Ok(()),
+            Step::Wait(mut outcome) => match outcome.wait_for(|outcome| outcome.is_some()).await {
+                Ok(outcome) => outcome.clone().expect("waited for a value"),
+                // The window went away (trimmed, or the session ended) before the load settled.
+                Err(_) => Err(CoreError::Failed {
+                    message: "the conversation closed while it loaded".into(),
+                }),
+            },
+            Step::Load => {
+                // If this call is dropped mid-load, the guard still ends the load for any waiter.
+                let mut guard = FirstLoad {
+                    core: self.clone(),
+                    conversation: conversation.clone(),
+                    settled: false,
+                };
+                let result = self.load_live_edge(&conversation).await;
+                guard.settle(result.clone());
+                result
+            }
+        }
     }
 
     /// Nothing is on screen in the main column any more (a phone showing a list instead of the

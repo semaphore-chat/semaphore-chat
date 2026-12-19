@@ -219,6 +219,70 @@ async fn a_custom_emoji_in_a_thread_uses_its_parent_channels_community() {
     assert!(has_party(&sent_spans(&rig)));
 }
 
+/// A channel of 120 messages with a thread under `m-100`, open at the newest with the thread beside
+/// it, then jumped back to `m-0`: the thread's parent has left the loaded rows.
+async fn thread_with_its_parent_unloaded(replies: Vec<MessageDto>) -> (Rig, Conversation) {
+    let mut rows = history("m", 120);
+    rows.extend(replies.clone());
+    let rig = emoji_base(rows).await;
+    rig.backend
+        .thread_replies
+        .lock()
+        .unwrap()
+        .insert("m-100".into(), replies);
+    let mut rig = rig;
+    rig.core.open_conversation(channel()).await.unwrap();
+    let thread = Conversation::Thread {
+        parent_message_id: "m-100".into(),
+    };
+    rig.core.open_conversation(thread.clone()).await.unwrap();
+    rig.core
+        .open_conversation_at(channel(), "m-0".into())
+        .await
+        .unwrap();
+    rig.settle().await;
+    (rig, thread)
+}
+
+fn reply_by_me(id: &str) -> MessageDto {
+    let mut value = message_json(id, ME, "reply");
+    value["parentMessageId"] = json!("m-100");
+    dto(value)
+}
+
+#[tokio::test]
+async fn a_custom_emoji_sent_in_a_thread_works_once_its_parent_has_left_the_channels_rows() {
+    let (mut rig, thread) = thread_with_its_parent_unloaded(vec![]).await;
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(thread, draft(":party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_in_an_edit_of_a_reply_works_once_the_parent_has_left_the_channels_rows() {
+    let reply = reply_by_me("reply-1");
+    let (rig, _thread) = thread_with_its_parent_unloaded(vec![reply]).await;
+    rig.core
+        .edit_message("reply-1".into(), draft("after :party:"), None)
+        .await
+        .unwrap();
+    let stored = rig.backend.messages.lock().unwrap()[CHANNEL]
+        .iter()
+        .find(|message| message.id == "reply-1")
+        .cloned()
+        .unwrap();
+    let spans: Vec<Value> = stored
+        .spans
+        .iter()
+        .map(|span| serde_json::to_value(span).unwrap())
+        .collect();
+    assert!(has_party(&spans));
+}
+
 #[tokio::test]
 async fn a_custom_emoji_typed_in_an_edit_resolves_from_its_channels_community() {
     let id = uuid(1);

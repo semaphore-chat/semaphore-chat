@@ -37,6 +37,8 @@ pub(crate) struct ReadingState {
     /// Every channel or DM open so far, counted as it starts (and as `State::open` takes it): an
     /// unread open that waited for the counts goes ahead only if no other has started since.
     pub opens: u64,
+    /// The channel each opened thread's parent was in, by parent id.
+    pub thread_channels: HashMap<String, String>,
     /// An unread open has waited for the counts this session and timed out: later ones don't
     /// wait, so a slow counts read costs one open its wait, not every open.
     pub counts_wait_spent: bool,
@@ -75,9 +77,12 @@ impl State {
     fn emoji_community(&self, conversation: &Conversation) -> Option<String> {
         let channel_id = match conversation {
             Conversation::Channel { id } => Some(id.clone()),
+            // The parent may have left its window (the channel jumped elsewhere): the channel
+            // noted when the thread opened stands in for it.
             Conversation::Thread { parent_message_id } => self
                 .find_message(parent_message_id)
-                .and_then(|parent| parent.channel_id),
+                .and_then(|parent| parent.channel_id)
+                .or_else(|| self.reading.thread_channels.get(parent_message_id).cloned()),
             Conversation::DirectMessage { .. } => None,
         }?;
         self.community_of_channel(&channel_id)
@@ -109,6 +114,15 @@ impl State {
     /// channel or DM newly opened takes its divider from the unread counts as they are now,
     /// before any read mark from this visit can change them.
     pub(crate) fn reading_opened(&mut self, conversation: &Conversation) {
+        if let Conversation::Thread { parent_message_id } = conversation
+            && let Some(channel_id) = self
+                .find_message(parent_message_id)
+                .and_then(|parent| parent.channel_id)
+        {
+            self.reading
+                .thread_channels
+                .insert(parent_message_id.clone(), channel_id);
+        }
         // Typed `:name:` needs the community's list; ask as soon as a channel or thread opens.
         if let Some(community_id) = self.emoji_community(conversation) {
             self.ensure_query(keys::scoped(keys::EMOJIS, &community_id));

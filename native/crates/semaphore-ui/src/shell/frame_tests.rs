@@ -588,6 +588,10 @@ impl MembersSource {
         }
     }
 
+    fn set_channel_list(&self, channels: Load<Vec<ChannelRow>>) {
+        *self.channel_list.borrow_mut() = channels;
+    }
+
     fn set_channel_members(&self, members: Load<Vec<MemberRow>>) {
         *self.channel_members.borrow_mut() = members;
     }
@@ -658,6 +662,33 @@ fn public_and_private_channels_show_their_own_members(cx: &mut TestAppContext) {
     assert!(!has(cx, "member-ana"));
     click(cx, "channel-general");
     assert!(has(cx, "member-ana"), "back to the community");
+    assert!(!has(cx, "member-bob"));
+}
+
+#[gpui_kit::test]
+fn a_channel_turning_private_and_public_again_while_open_switches_its_members(
+    cx: &mut TestAppContext,
+) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(vec![
+            channel("general", ChannelKind::Text, 0),
+            channel("secret", ChannelKind::Text, 1),
+        ]),
+        Load::Ready(vec![member("bob", true)]),
+    ));
+    let (_, cx, _, _) = shell_on(cx, 1280., secret(), source.clone());
+    assert!(has(cx, "member-ana"), "public: the community's members");
+    assert!(!has(cx, "member-bob"));
+    source.set_channel_list(Load::Ready(channel_rows()));
+    draw(cx);
+    assert!(has(cx, "member-bob"), "turned private: its own members");
+    assert!(!has(cx, "member-ana"));
+    source.set_channel_list(Load::Ready(vec![
+        channel("general", ChannelKind::Text, 0),
+        channel("secret", ChannelKind::Text, 1),
+    ]));
+    draw(cx);
+    assert!(has(cx, "member-ana"), "public again: the community's");
     assert!(!has(cx, "member-bob"));
 }
 
