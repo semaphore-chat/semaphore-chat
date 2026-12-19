@@ -511,8 +511,8 @@ fn message_options() -> Vec<MenuEntry> {
     ]
 }
 
-/// The eight quick reactions as a row, with the one I already used drawn selected.
-fn reaction_row(mine: Option<usize>, off: &[usize]) -> MenuEntry {
+/// The eight quick reactions as a row, with the ones I already used drawn selected.
+fn reaction_row(mine: &[usize], off: &[usize]) -> MenuEntry {
     const EMOJI: [(&str, &str); 8] = [
         ("\u{1F44D}", "thumbs up"),
         ("\u{1F44E}", "thumbs down"),
@@ -527,7 +527,7 @@ fn reaction_row(mine: Option<usize>, off: &[usize]) -> MenuEntry {
         "quick-reactions",
         "Quick reactions",
         EMOJI.iter().enumerate().map(|(at, (glyph, name))| {
-            let used = mine == Some(at);
+            let used = mine.contains(&at);
             MenuItem::new(
                 format!("react-{at}"),
                 if used {
@@ -567,7 +567,26 @@ fn menu_with_row(entries: Vec<MenuEntry>, width: Option<f32>, cx: &App) -> AnyEl
 
 fn menu_reaction_row(cx: &App) -> AnyElement {
     menu_with_row(
-        reaction_menu(Some(reaction_row(Some(0), &[]))),
+        reaction_menu(Some(reaction_row(&[0], &[]))),
+        Some(LAYOUT_LEFT_COLUMN),
+        cx,
+    )
+}
+
+/// The focused reaction is selected, and another selected reaction is not focused.
+fn menu_reaction_row_selected_focused(window: &mut Window, cx: &mut App) -> AnyElement {
+    // Send a key once the menu has focused its first item, so keyboard focus is the modality.
+    let sent = window.use_keyed_state("reaction-row-keyboard", cx, |_, _| false);
+    if !*sent.read(cx) {
+        sent.update(cx, |sent, _| *sent = true);
+        window.defer(cx, |window, cx| {
+            if let Ok(key) = Keystroke::parse("f13") {
+                window.dispatch_keystroke(key, cx);
+            }
+        });
+    }
+    menu_with_row(
+        reaction_menu(Some(reaction_row(&[0, 2], &[]))),
         Some(LAYOUT_LEFT_COLUMN),
         cx,
     )
@@ -576,7 +595,7 @@ fn menu_reaction_row(cx: &App) -> AnyElement {
 /// One reaction cannot be used: it is dimmed and the cursor skips it.
 fn menu_reaction_row_off(cx: &App) -> AnyElement {
     menu_with_row(
-        reaction_menu(Some(reaction_row(None, &[0, 3]))),
+        reaction_menu(Some(reaction_row(&[], &[0, 3]))),
         Some(LAYOUT_LEFT_COLUMN),
         cx,
     )
@@ -597,7 +616,7 @@ fn menu_reaction_row_empty(cx: &App) -> AnyElement {
 
 /// The menu at its own width: the row decides how wide it is.
 fn menu_reaction_row_narrow(cx: &App) -> AnyElement {
-    menu_with_row(reaction_menu(Some(reaction_row(Some(2), &[]))), None, cx)
+    menu_with_row(reaction_menu(Some(reaction_row(&[2], &[]))), None, cx)
 }
 
 /// A trigger with its menu open on a side, as the owner anchors it.
@@ -1001,6 +1020,16 @@ pub fn stories() -> Vec<Story> {
             "kit-menu-reaction-row-empty",
             Mode::Dark,
             menu_reaction_row_empty
+        ),
+        window_story!(
+            "kit-menu-reaction-row-selected-focused",
+            Mode::Dark,
+            |window, cx| menu_reaction_row_selected_focused(window, cx)
+        ),
+        window_story!(
+            "kit-menu-reaction-row-selected-focused-light",
+            Mode::Light,
+            |window, cx| menu_reaction_row_selected_focused(window, cx)
         ),
         window_story!("kit-popover-open", Mode::Dark, |window, cx| popover_open(
             PopoverPadding::Lg,

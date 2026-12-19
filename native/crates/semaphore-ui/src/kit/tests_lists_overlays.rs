@@ -17,7 +17,7 @@ use gpui_kit::*;
 use semaphore_design::behaviour::list_focus::Event as ListEvent;
 use semaphore_design::lounge::{STATE_HOVER, STATE_HOVER_ON_FILL};
 use semaphore_design::{Intensity, Mode};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -884,7 +884,7 @@ fn a_row_is_announced_as_a_group_of_named_items_with_the_mine_one_on(cx: &mut Te
         assert_eq!(group.role(), Some(Role::Group));
         assert_eq!(group.label(), Some("Quick reactions"));
         let up = window.find("up");
-        assert_eq!(up.role(), Some(Role::MenuItem));
+        assert_eq!(up.role(), Some(Role::MenuItemCheckBox));
         assert_eq!(
             up.label(),
             Some("React with thumbs up"),
@@ -892,10 +892,13 @@ fn a_row_is_announced_as_a_group_of_named_items_with_the_mine_one_on(cx: &mut Te
         );
         assert_eq!(up.checked(), Some(false), "a toggle that is off");
         let heart = window.find("heart");
+        assert_eq!(heart.role(), Some(Role::MenuItemCheckBox));
         assert_eq!(heart.label(), Some("Remove your red heart reaction"));
         assert_eq!(heart.checked(), Some(true), "mine is on");
         // A plain item is not a toggle.
-        assert_eq!(window.find("reply").checked(), None);
+        let reply = window.find("reply");
+        assert_eq!(reply.role(), Some(Role::MenuItem));
+        assert_eq!(reply.checked(), None);
     });
 }
 
@@ -946,4 +949,142 @@ fn a_row_with_nothing_in_it_draws_nothing_and_is_not_a_stop(cx: &mut TestAppCont
         "reply",
         "up twice wraps back; the empty row is no stop"
     );
+}
+
+/// A row of named items, with any named in `off` disabled.
+fn numbered_row(log: &Log, ids: &[&'static str], off: &[&str]) -> MenuEntry {
+    MenuEntry::row(
+        "react",
+        "Quick reactions",
+        ids.iter().map(|id| {
+            MenuItem::new(*id, *id, record(log, *id))
+                .glyph("x")
+                .disabled(off.contains(id))
+        }),
+    )
+}
+
+fn numbered_menu(log: &Log, ids: &[&'static str], off: &[&str]) -> AnyElement {
+    let close = log.clone();
+    let entries = row_menu_entries(log, vec![numbered_row(log, ids, off)]);
+    Menu::new("Message options", entries)
+        .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
+        .into_any_element()
+}
+
+/// Presses `id` with `button`, drags off it and releases, without clicking it.
+fn press_drag_off_release(
+    rig: &Rig<Host, ()>,
+    cx: &mut TestAppContext,
+    id: &str,
+    button: MouseButton,
+) {
+    let id = id.to_owned();
+    let at = rig.with(cx, move |_, window, _| window.find(id).bounds().center());
+    let off = point(px(880.), px(780.));
+    let mut vcx = VisualTestContext::from_window(rig.window, cx);
+    vcx.simulate_mouse_move(at, None, Modifiers::default());
+    vcx.simulate_mouse_down(at, button, Modifiers::default());
+    vcx.simulate_mouse_move(off, Some(button), Modifiers::default());
+    vcx.simulate_mouse_up(off, button, Modifiers::default());
+    vcx.run_until_parked();
+    rig.with(cx, |_, _, _| {});
+}
+
+#[gpui_kit::test]
+fn a_press_on_another_row_item_keeps_the_keys_working_for_every_button(cx: &mut TestAppContext) {
+    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+        let (rig, log) = host(cx, |log| {
+            numbered_menu(log, &["one", "two", "three", "four", "five"], &[])
+        });
+        press_drag_off_release(&rig, cx, "four", button);
+        assert!(log.borrow().is_empty(), "{button:?}: {:?}", log.borrow());
+        assert!(rig.has(cx, "five"), "{button:?}: the menu is still open");
+        press(&rig, cx, "right");
+        press(&rig, cx, "enter");
+        assert_eq!(*log.borrow(), ["five", "close Selected"], "{button:?}");
+    }
+    let (rig, log) = host(cx, |log| {
+        numbered_menu(log, &["one", "two", "three", "four", "five"], &["four"])
+    });
+    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+        press_drag_off_release(&rig, cx, "four", button);
+        assert!(log.borrow().is_empty(), "{button:?}: {:?}", log.borrow());
+    }
+    press(&rig, cx, "right");
+    press(&rig, cx, "enter");
+    assert_eq!(*log.borrow(), ["two", "close Selected"]);
+}
+
+/// An inline menu opened from a button, closing when it reports.
+fn inline_row_menu(log: &Log, window: &mut Window, cx: &mut App) -> AnyElement {
+    let opener = window
+        .use_keyed_state("row-opener", cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    let open = window
+        .use_keyed_state("row-inline-open", cx, |_, _| true)
+        .clone();
+    let focused_once = window.use_keyed_state("row-opener-focused", cx, |_, _| false);
+    if !*focused_once.read(cx) {
+        focused_once.update(cx, |done, _| *done = true);
+        window.focus(&opener, cx);
+    }
+    let shown = *open.read(cx);
+    let close = open.clone();
+    let menu_log = log.clone();
+    let ids = ["one", "two", "three", "four", "five"];
+    let entries = row_menu_entries(log, vec![numbered_row(log, &ids, &[])]);
+    div()
+        .child(
+            gpui_kit::base::Button::new("row-opener")
+                .track_focus(&opener)
+                .child("Open"),
+        )
+        .when(shown, |column| {
+            column.child(Menu::new("Message options", entries).inline().on_close(
+                move |reason, _, cx| {
+                    menu_log.borrow_mut().push(format!("close {reason:?}"));
+                    close.update(cx, |open, cx| {
+                        *open = false;
+                        cx.notify();
+                    });
+                },
+            ))
+        })
+        .into_any_element()
+}
+
+#[gpui_kit::test]
+fn a_click_on_another_row_item_in_an_inline_menu_returns_focus_to_the_opener(
+    cx: &mut TestAppContext,
+) {
+    let (rig, log) = host_in(cx, inline_row_menu);
+    rig.with(cx, |_, window, cx| window.click("four", cx));
+    assert_eq!(*log.borrow(), ["four", "close Selected"]);
+    rig.with(cx, |_, window, _| {
+        assert_eq!(window.find("row-opener").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+fn a_rows_cursor_follows_its_item_across_insertions(cx: &mut TestAppContext) {
+    let inserted = Rc::new(Cell::new(false));
+    let flag = inserted.clone();
+    let (rig, log) = host_in(cx, move |log, _, _| {
+        let ids: &[&'static str] = if flag.get() {
+            &["new", "one", "two", "three", "four"]
+        } else {
+            &["one", "two", "three", "four"]
+        };
+        let close = log.clone();
+        let entries = vec![numbered_row(log, ids, &[])];
+        Menu::new("Message options", entries)
+            .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
+            .into_any_element()
+    });
+    press(&rig, cx, "right");
+    inserted.set(true);
+    press(&rig, cx, "enter");
+    assert_eq!(*log.borrow(), ["two", "close Selected"]);
 }
