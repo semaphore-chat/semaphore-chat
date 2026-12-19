@@ -2054,7 +2054,9 @@ to true.
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
 `kit-menu--open-tinted`. Native, for the row: `kit-menu-reaction-row`,
 `kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
-`kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`.
+`kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
+`kit-menu-reaction-row-selected-focused`,
+`kit-menu-reaction-row-selected-focused-light`.
 
 ## Popover
 

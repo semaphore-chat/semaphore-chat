@@ -1267,6 +1267,31 @@ fn the_emoji_tooltip_box_takes_no_press_from_a_link_beside_it(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn the_emoji_tooltip_box_lets_a_press_through_to_its_parent(cx: &mut TestAppContext) {
+    let log: Log = Rc::default();
+    let shared = log.clone();
+    let (rig, _) = host(cx, move |_, _, _, _| {
+        let shared = shared.clone();
+        div()
+            .w(px(400.))
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                shared.borrow_mut().push("press".into());
+            })
+            .child(MessageText::new(
+                "words",
+                vec![
+                    MessageSegment::text("go "),
+                    MessageSegment::emoji("partyparrot", Some(broken_picture())),
+                ],
+            ))
+            .into_any_element()
+    });
+    settle(&rig, cx);
+    rig.with(cx, |_, window, cx| window.click(emoji_tip_id(), cx));
+    assert_eq!(logged(&log), ["press"]);
+}
+
+#[gpui_kit::test]
 fn text_without_a_custom_emoji_has_no_tooltip_box(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, |_, _, _, _| {
         div()

@@ -26,10 +26,10 @@ use semaphore_design::LoungeIcon;
 use semaphore_design::Rgba as Token;
 use semaphore_design::behaviour::list_focus;
 use semaphore_design::lounge::{
-    self as t, BORDER_FOCUS, BORDER_HAIRLINE, CONTROL_MD, CONTROL_SM, ICON_LG, ICON_MD,
-    LAYOUT_DIALOG_MD, LAYOUT_DIALOG_SM, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_ISLAND, RADIUS_MD,
-    RADIUS_SM, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED,
-    STATE_HOVER, STATE_HOVER_ON_FILL, STATE_PRESSED, TextStyle,
+    self as t, BORDER_FOCUS, BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, CONTROL_SM, ICON_LG,
+    ICON_MD, LAYOUT_DIALOG_MD, LAYOUT_DIALOG_SM, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_ISLAND,
+    RADIUS_MD, RADIUS_SM, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    STATE_DISABLED, STATE_HOVER, STATE_HOVER_ON_FILL, STATE_PRESSED, TextStyle,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -196,7 +196,7 @@ pub struct MenuItem {
     tone: MenuTone,
     disabled: bool,
     min_height: f32,
-    /// The state of a toggle in a row: `Some(true)` is drawn selected and announced as on.
+    /// The state of a toggle in a row: `Some(true)` is drawn selected; announced as on or off.
     selected: Option<bool>,
     /// What a row item shows in place of its label (an emoji); the label then only names it.
     glyph: Option<SharedString>,
@@ -206,6 +206,8 @@ pub struct MenuItem {
     /// Set by a [`Menu`]: its keyboard focus for this item, and what follows a choice.
     focus: Option<FocusHandle>,
     after_select: Option<Action>,
+    /// Set by a [`Menu`] for an item in a row: a press on it makes it the row's cursor.
+    make_cursor: Option<Action>,
 }
 
 impl MenuItem {
@@ -230,6 +232,7 @@ impl MenuItem {
             on_select: Rc::new(on_select),
             focus: None,
             after_select: None,
+            make_cursor: None,
         }
     }
 
@@ -278,7 +281,7 @@ impl MenuItem {
     }
 
     /// For an item in a [`MenuEntry::Row`]: whether it is on (drawn with the accent border and
-    /// tint, announced as pressed). Not set, the item is not a toggle.
+    /// tint, announced as on or off). Not set, the item is not a toggle.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = Some(selected);
         self
@@ -344,6 +347,7 @@ impl RenderOnce for MenuItem {
         let accent = sem.role.accent;
         let handler = self.on_select.clone();
         let after = self.after_select.clone();
+        let make_cursor = self.make_cursor.clone();
         let icon = self.icon.map(|icon| {
             Icon::new(icon)
                 .size(ICON_MD)
@@ -358,10 +362,15 @@ impl RenderOnce for MenuItem {
                 .ml(px(SPACE_LG))
                 .children(self.shortcut.iter().cloned().map(|key| key_cap(key, sem)))
         });
+        let role = if self.selected.is_some() {
+            Role::MenuItemCheckBox
+        } else {
+            Role::MenuItem
+        };
         // A base button with the menu item role: it reports a disabled item as disabled and
         // takes it out of the Tab order.
         base::Button::new(ElementId::Name(self.id.clone()))
-            .role(Role::MenuItem)
+            .role(role)
             .disabled(self.disabled)
             .accessibility_label(accessible)
             .when_some(self.selected, |item, on| {
@@ -372,11 +381,14 @@ impl RenderOnce for MenuItem {
             .when_some(self.focus.as_ref(), |row, focus| {
                 row.track_focus(focus).tab_stop(false)
             })
-            .when(compact && self.focus.is_none(), |row| row.tab_stop(false))
+            .when(compact && self.focus.is_none(), |row| {
+                row.tab_stop(false).focusable(false)
+            })
             .when(!compact, |row| {
                 row.w_full().min_h(px(self.min_height)).px(px(SPACE_MD))
             })
             .when(compact, |row| row.size(px(CONTROL_SM)).flex_none())
+            .relative()
             .rounded(px(RADIUS_MD))
             .flex()
             .items_center()
@@ -385,14 +397,24 @@ impl RenderOnce for MenuItem {
             .gap(px(SPACE_SM))
             .text_color(label_color)
             .when(self.disabled, |row| row.opacity(STATE_DISABLED))
-            .when(selected, |row| row.bg(selected_tint))
-            // The keyboard focus ring, inside the row: a constant-width border, so nothing
-            // shifts when it shows. A selected item's is the accent, as a reaction chip's.
+            // The keyboard focus ring, inside the item: a constant-width border, so nothing
+            // shifts when it shows. A selected item's accent border and tint sit on a face
+            // inside it, so the focus ring stays distinguishable.
             .border(px(BORDER_FOCUS))
-            .border_color(if selected {
-                accent
-            } else {
-                transparent_black()
+            .border_color(transparent_black())
+            .when(selected, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top(px(SPACE_2XS))
+                        .left(px(SPACE_2XS))
+                        .right(px(SPACE_2XS))
+                        .bottom(px(SPACE_2XS))
+                        .rounded(px(RADIUS_SM))
+                        .bg(selected_tint)
+                        .border(px(BORDER_SELECTED))
+                        .border_color(accent),
+                )
             })
             .when(!compact, |row| {
                 row.children(icon).child(
@@ -421,6 +443,9 @@ impl RenderOnce for MenuItem {
                     .hover(move |style| style.bg(hover))
                     .active(move |style| style.bg(pressed))
                     .focus_visible(move |style| style.bg(pressed).border_color(ring))
+                    .when_some(make_cursor, |row, make_cursor| {
+                        row.on_any_mouse_down(move |_, window, cx| make_cursor(window, cx))
+                    })
                     .on_click(move |_, window, cx| {
                         handler(window, cx);
                         if let Some(after) = &after {
@@ -522,8 +547,8 @@ fn bind_menu_keys(cx: &mut App) {
 struct MenuKeys {
     list: ListFocusHost,
     focused_once: bool,
-    /// Where Left and Right left each row's cursor: its item index, by the row's id.
-    cursors: HashMap<String, usize>,
+    /// Where Left and Right left each row's cursor: its item's id, by the row's id.
+    cursors: HashMap<String, String>,
     /// The rows as the last render drew them, for the keys.
     rows: Vec<RowKeys>,
     /// What had focus when the menu took it: focus goes back there on Escape or a choice, when
@@ -534,6 +559,7 @@ struct MenuKeys {
 /// One row of small items as the keys see it.
 struct RowKeys {
     id: String,
+    ids: Vec<String>,
     disabled: Vec<bool>,
     cursor: usize,
     /// The row's one list-focus handle, tracked by the item at `cursor`.
@@ -542,8 +568,8 @@ struct RowKeys {
 
 /// The item a row's cursor rests on: where it was if that item is still there and on, else the
 /// first one that is on, else the first.
-fn settle_cursor(previous: Option<usize>, disabled: &[bool]) -> usize {
-    match previous {
+fn settle_cursor(previous: Option<&str>, ids: &[String], disabled: &[bool]) -> usize {
+    match previous.and_then(|id| ids.iter().position(|known| known == id)) {
         Some(at) if disabled.get(at) == Some(&false) => at,
         _ => disabled.iter().position(|off| !off).unwrap_or(0),
     }
@@ -586,7 +612,7 @@ fn row_move(keys: &Entity<MenuKeys>, forward: bool, window: &mut Window, cx: &mu
             .find(|row| row.handle.is_focused(window))?;
         let next = step_cursor(row.cursor, &row.disabled, forward)?;
         row.cursor = next;
-        keys.cursors.insert(row.id.clone(), next);
+        keys.cursors.insert(row.id.clone(), row.ids[next].clone());
         Some(())
     });
     if moved.is_some() {
@@ -598,6 +624,25 @@ fn row_move(keys: &Entity<MenuKeys>, forward: bool, window: &mut Window, cx: &mu
 
 fn menu_list(keys: &mut MenuKeys) -> &mut ListFocusHost {
     &mut keys.list
+}
+
+/// Makes the pressed item the row's cursor and moves the row's handle there, so the keys
+/// keep working on the item under the pointer.
+fn row_press(keys: &Entity<MenuKeys>, row: String, item: String, handle: FocusHandle) -> Action {
+    let keys = keys.clone();
+    Rc::new(move |window, cx| {
+        keys.update(cx, |keys, _| {
+            if let Some(row_keys) = keys.rows.iter_mut().find(|known| known.id == row)
+                && let Some(at) = row_keys.ids.iter().position(|id| id == &item)
+            {
+                row_keys.cursor = at;
+            }
+            keys.cursors.insert(row.clone(), item.clone());
+        });
+        window.focus(&handle, cx);
+        window.prevent_default();
+        window.refresh();
+    })
 }
 
 const MENU_PARAMS: list_focus::Params = list_focus::Params {
@@ -742,12 +787,15 @@ impl RenderOnce for Menu {
                 else {
                     continue;
                 };
+                let ids: Vec<String> = items.iter().map(|item| item.id.to_string()).collect();
                 let disabled: Vec<bool> = items.iter().map(|item| item.disabled).collect();
-                let cursor = settle_cursor(keys.cursors.get(&**id).copied(), &disabled);
-                keys.cursors.insert(id.to_string(), cursor);
+                let cursor =
+                    settle_cursor(keys.cursors.get(&**id).map(String::as_str), &ids, &disabled);
+                keys.cursors.insert(id.to_string(), ids[cursor].clone());
                 found.push((id.to_string(), cursor, handle.clone()));
                 drawn.push(RowKeys {
                     id: id.to_string(),
+                    ids,
                     disabled,
                     cursor,
                     handle: handle.clone(),
@@ -811,6 +859,7 @@ impl RenderOnce for Menu {
             }) as Action
         });
         let key_state = keys.clone();
+        let cursor_keys = keys.clone();
         let hairline = sem.role.hairline;
         let items = self
             .entries
@@ -830,6 +879,8 @@ impl RenderOnce for Menu {
                         .find(|(known, _, _)| known.as_str() == &*id)?;
                     let (cursor, handle) = (*cursor, handle.clone());
                     let after_select = after_select.clone();
+                    let row_id = id.to_string();
+                    let row_keys = cursor_keys.clone();
                     Some(
                         div()
                             .id(ElementId::Name(id))
@@ -839,9 +890,17 @@ impl RenderOnce for Menu {
                             .flex()
                             .flex_nowrap()
                             .gap(px(SPACE_2XS))
-                            .children(items.into_iter().enumerate().map(|(at, mut item)| {
+                            .children(items.into_iter().enumerate().map(move |(at, mut item)| {
+                                let item_id = item.id.to_string();
+                                let item_handle = handle.clone();
                                 item.compact = true;
-                                item.focus = (at == cursor).then(|| handle.clone());
+                                item.focus = (at == cursor).then(|| item_handle.clone());
+                                item.make_cursor = Some(row_press(
+                                    &row_keys,
+                                    row_id.clone(),
+                                    item_id,
+                                    item_handle,
+                                ));
                                 item.after_select = after_select.clone();
                                 item.into_any_element()
                             }))
