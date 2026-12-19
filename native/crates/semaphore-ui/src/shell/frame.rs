@@ -509,12 +509,27 @@ impl Shell {
     }
 
     fn members_island(&self, community_id: &str, cx: &mut Context<Self>) -> MembersIsland {
-        let channels = match self.source.channels(community_id) {
-            Load::Ready(rows) => rows,
-            _ => Vec::new(),
+        let channel_id = self.nav.current().channel_id().map(str::to_owned);
+        // A private channel's members are its own: never the community's. Until the channel list
+        // is in, or when listing it failed, there is no safe list to show.
+        let (channels, list, truncated) = match self.source.channels(community_id) {
+            Load::Loading => (Vec::new(), Load::Loading, false),
+            Load::Failed(error) => (Vec::new(), Load::Failed(error), false),
+            Load::Ready(channels) => {
+                let private = channel_id
+                    .as_deref()
+                    .is_some_and(|id| channels.iter().any(|row| row.id == id && row.is_private));
+                if private {
+                    let id = channel_id.as_deref().unwrap_or_default();
+                    (channels, self.source.channel_members(id), false)
+                } else {
+                    let truncated = self.source.members_truncated(community_id);
+                    let list = self.source.members(community_id);
+                    (channels, list, truncated)
+                }
+            }
         };
-        let truncated = self.source.members_truncated(community_id);
-        let (groups, face) = match self.source.members(community_id) {
+        let (groups, face) = match list {
             Load::Ready(rows) if rows.is_empty() => (Default::default(), Face::Empty),
             Load::Ready(rows) => (group_members(&rows, &channels), Face::Ready),
             Load::Loading => (Default::default(), Face::Loading),
