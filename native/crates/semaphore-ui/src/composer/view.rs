@@ -51,6 +51,7 @@ const ERROR_ALERT: &str = "composer-error-alert";
 /// What the thread's composer says when files are dragged over it, or dropped on it.
 const THREAD_NO_FILES: &str = "Files can't be attached to a thread reply";
 const SEND_FAILED: &str = "Failed to send message. Please try again.";
+const EDIT_FAILED: &str = "Failed to save the edit. Please try again.";
 /// A 1:1 DM with someone this user blocked (Discord's wording, as the web's).
 pub const BLOCKED_NOTICE: &str = "You can't send messages to a user you blocked.";
 const UNBLOCK_FAILED: &str = "Couldn't unblock. Try again.";
@@ -121,6 +122,8 @@ pub struct Composer {
     edit_removed_attachment: bool,
     edit_emoji: Vec<KeptEmoji>,
     edit_reply_to: Option<String>,
+    /// An edit's text as sent, until the server answers (the editor stays open and busy).
+    edit_saving: Option<String>,
     /// The spellcheck's pending check, ignored words and suggestions (`spell.rs`).
     pub(super) spell: super::spell::SpellState,
     _subscriptions: Vec<Subscription>,
@@ -181,6 +184,7 @@ impl Composer {
             edit_removed_attachment: false,
             edit_emoji: Vec::new(),
             edit_reply_to: None,
+            edit_saving: None,
             spell: Default::default(),
             _subscriptions: subscriptions,
         };
@@ -213,6 +217,11 @@ impl Composer {
 
     pub fn mode(&self) -> &ComposerMode {
         &self.mode
+    }
+
+    /// What this composer may do now: the owner's to read back.
+    pub fn availability(&self) -> &Availability {
+        &self.availability
     }
 
     /// Edit mode: the message as `Core::edit_draft` gives it, and its attachments. The caret goes
@@ -277,10 +286,14 @@ impl Composer {
         let ComposerMode::Edit { message_id } = self.mode.clone() else {
             return;
         };
-        if !self.may_save_edit(cx) || self.is_composing(window, cx) {
+        // A second Enter while the first save is out would send the edit twice.
+        if self.edit_saving.is_some() || !self.may_save_edit(cx) || self.is_composing(window, cx) {
             return;
         }
         let text = self.value(cx).trim().to_owned();
+        self.edit_saving = Some(text.clone());
+        self.error = None;
+        cx.notify();
         let source = self.source.clone();
         let mentions = edit_mentions(&text, &self.picked, &self.edit_emoji, |token| {
             source
@@ -304,6 +317,34 @@ impl Composer {
             },
             keep_attachment_ids,
         });
+    }
+
+    /// Answers a `SaveEdit`. Returns whether the editor should close: on success unless the text
+    /// changed after Save; on failure never, so the text, mentions and removed files stay and the
+    /// reason shows above the field (Save again retries).
+    pub fn edit_settled(
+        &mut self,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(sent) = self.edit_saving.take() else {
+            return false;
+        };
+        let close = match result {
+            Ok(()) => self.value(cx).trim() == sent,
+            Err(message) => {
+                let error = if message.is_empty() {
+                    EDIT_FAILED.to_owned()
+                } else {
+                    message
+                };
+                self.show_error(error, window, cx);
+                false
+            }
+        };
+        cx.notify();
+        close
     }
 
     fn cancel_edit(&mut self, cx: &mut Context<Self>) {
@@ -458,6 +499,11 @@ impl Composer {
         self.slowmode_until = Some(cx.background_executor().now() + left);
         self.start_ticker(window, cx);
         cx.notify();
+    }
+
+    /// The message being replied to, if any.
+    pub fn reply(&self) -> Option<&ReplyTarget> {
+        self.reply.as_ref()
     }
 
     pub fn set_reply(
@@ -1343,7 +1389,7 @@ impl Render for Composer {
                     .then(|| ComposerCounter::new(length.remaining)),
             )
             .can_send(sendable)
-            .sending(self.in_flight.is_some())
+            .sending(self.in_flight.is_some() || self.edit_saving.is_some())
             .on_key(move |key, window, cx| {
                 keys.update(cx, |this, cx| this.on_composer_key(key, window, cx))
                     .unwrap_or(false)
@@ -1428,6 +1474,20 @@ impl Render for Composer {
 
 #[cfg(feature = "stories")]
 impl Composer {
+    /// An edit saved and still waiting (`failed` None), or refused with that reason: the two
+    /// looks of an edit in flight, for a screenshot.
+    pub(super) fn save_for_story(
+        &mut self,
+        failed: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_edit(window, cx);
+        if let Some(reason) = failed {
+            self.edit_settled(Err(reason.to_owned()), window, cx);
+        }
+    }
+
     /// A preedit in the field, as an input method would leave it, for a screenshot.
     pub(super) fn compose_for_story(
         &mut self,

@@ -1970,6 +1970,152 @@ fn an_edit_in_place_has_the_hint_and_its_buttons_save_and_cancel(cx: &mut TestAp
     assert_eq!(rig.log.borrow().edits.len(), 1);
 }
 
+// ---- An edit waits for the server (a failed edit keeps the text). ----
+
+impl Rig {
+    fn edit_settled(&self, cx: &mut TestAppContext, result: Result<(), String>) -> bool {
+        self.with(cx, |composer, window, cx| {
+            composer.update(cx, |composer, cx| composer.edit_settled(result, window, cx))
+        })
+    }
+}
+
+fn start_text_edit(rig: &Rig, cx: &mut TestAppContext, text: &str) {
+    start_edit(
+        rig,
+        cx,
+        MessageDraft {
+            text: text.into(),
+            ..MessageDraft::default()
+        },
+        Vec::new(),
+    );
+}
+
+#[gpui_kit::test]
+fn a_saved_edit_closes_when_the_server_accepts_it(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_text_edit(&rig, cx, "old");
+    rig.typed(cx, " new");
+    rig.press(cx, "enter");
+    assert_eq!(rig.log.borrow().edits.len(), 1);
+    assert!(rig.edit_settled(cx, Ok(())), "the owner may close it");
+    assert_eq!(alert(&rig, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_failed_edit_keeps_the_text_and_says_why(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_edit(
+        &rig,
+        cx,
+        MessageDraft {
+            text: "hi @ava".into(),
+            mentions: vec![semaphore_core::model::DraftMention {
+                start: 3,
+                end: 7,
+                kind: MentionKind::User,
+                id: "u1".into(),
+            }],
+            ..MessageDraft::default()
+        },
+        vec![attachment("f1", "a.png"), attachment("f2", "b.png")],
+    );
+    rig.click(
+        cx,
+        ElementId::NamedChild(
+            std::sync::Arc::new(ElementId::NamedInteger("composer-kept".into(), 0)),
+            "remove".into(),
+        ),
+    );
+    rig.typed(cx, " again");
+    rig.press(cx, "enter");
+    assert!(!rig.edit_settled(cx, Err("You can't edit that.".into())));
+    assert_eq!(rig.value(cx), "hi @ava again", "the text stays");
+    assert_eq!(alert(&rig, cx).as_deref(), Some("You can't edit that."));
+    // Save again retries, with the same mention and the same removed file.
+    rig.press(cx, "enter");
+    let log = rig.log.borrow();
+    assert_eq!(log.edits.len(), 2);
+    assert_eq!(log.edits[1].1.text, "hi @ava again");
+    assert_eq!(log.edits[1].1.mentions[0].id, "u1");
+    assert_eq!(log.edits[1].2, Some(vec!["f2".to_owned()]));
+}
+
+#[gpui_kit::test]
+fn a_failed_edit_with_no_reason_gives_a_plain_one(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_text_edit(&rig, cx, "old");
+    rig.press(cx, "enter");
+    rig.edit_settled(cx, Err(String::new()));
+    assert_eq!(
+        alert(&rig, cx).as_deref(),
+        Some("Failed to save the edit. Please try again.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_second_enter_while_saving_sends_the_edit_once(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_text_edit(&rig, cx, "old");
+    rig.press(cx, "enter");
+    rig.press(cx, "enter");
+    rig.click(cx, part("hint-save"));
+    assert_eq!(rig.log.borrow().edits.len(), 1);
+    // Once it is answered, Save works again.
+    rig.edit_settled(cx, Err("no".into()));
+    rig.press(cx, "enter");
+    assert_eq!(rig.log.borrow().edits.len(), 2);
+}
+
+#[gpui_kit::test]
+fn text_typed_after_save_keeps_the_editor_open(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_text_edit(&rig, cx, "old");
+    rig.press(cx, "enter");
+    rig.typed(cx, " more");
+    assert!(!rig.edit_settled(cx, Ok(())), "the new words aren't saved");
+    assert_eq!(rig.value(cx), "old more");
+}
+
+#[gpui_kit::test]
+fn escape_while_saving_still_cancels(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, edit_mode());
+    start_text_edit(&rig, cx, "old");
+    rig.press(cx, "enter");
+    rig.press(cx, "escape");
+    assert_eq!(rig.log.borrow().cancels, vec!["m-1".to_owned()]);
+}
+
+// ---- A thread box that may not post (the owner's availability, thread mode). ----
+
+#[gpui_kit::test]
+fn a_thread_box_shows_the_notice_and_keeps_its_text(cx: &mut TestAppContext) {
+    let rig = rig_mode(cx, ComposerMode::Thread);
+    rig.typed(cx, "half a reply");
+    rig.availability(
+        cx,
+        Availability::NoPermission {
+            channel_name: Some("general".into()),
+        },
+    );
+    let label = rig.with(cx, |_, window, _| {
+        window.find(part("notice")).label().map(str::to_owned)
+    });
+    assert_eq!(
+        label.as_deref(),
+        Some("You can't send messages in #general")
+    );
+    rig.availability(
+        cx,
+        Availability::Open {
+            can_attach: false,
+            channel_name: None,
+        },
+    );
+    assert_eq!(rig.value(cx), "half a reply");
+}
+
 #[gpui_kit::test]
 fn up_does_not_edit_with_files_queued(cx: &mut TestAppContext) {
     let rig = rig(cx);

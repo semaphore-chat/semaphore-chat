@@ -469,7 +469,16 @@ impl Shared {
     }
 }
 
-pub(crate) fn author_name(row: &MessageRow) -> SharedString {
+/// Who a row shows as: a webhook's name first (its post has no author), else the display name or
+/// username. The one place that decides it, for rows, replies, search and pins.
+pub fn author_name(row: &MessageRow) -> SharedString {
+    if let Some(webhook) = row
+        .webhook
+        .as_ref()
+        .filter(|webhook| !webhook.name.is_empty())
+    {
+        return webhook.name.clone().into();
+    }
     if row.author.id.is_empty() && row.author.username.is_empty() {
         return "[Deleted User]".into();
     }
