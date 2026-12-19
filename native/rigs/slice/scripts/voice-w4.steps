@@ -166,8 +166,8 @@ press space
 expect settings /voice/push_to_talk_key "space"
 click settings-close
 wait core no-element voice-ptt-key
-# The image viewer is a focused clickable (a click closes it), and GPUI turns a focused clickable's
-# Space release into a click: holding and releasing the key talks and leaves the viewer open. (The
+# The image viewer's focus starts on its Close button, and GPUI turns a focused button's Space
+# release into a click: holding and releasing the key talks and leaves the viewer open. (The
 # picture is clicked near its corner.)
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
@@ -199,10 +199,10 @@ key-down space
 wait core engine ptt-pressed on
 key-up space
 wait core engine ptt-pressed off
-# Closed by a click outside the picture this time: the same.
+# Closed by a click beside the picture this time (the stage's corner): the same.
 click-row image "ptt picture" 0 at 8 8
 wait core viewer open
-click image-viewer 4 4
+click media-viewer-stage 4 4
 wait core viewer closed
 key-down space
 wait core engine ptt-pressed on

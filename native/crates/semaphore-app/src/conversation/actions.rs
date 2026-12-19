@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreError;
 use semaphore_core::cache::keys;
-use semaphore_core::model::{Conversation, MessageRow};
+use semaphore_core::model::{AttachmentKind, AttachmentView, Conversation, MessageRow};
 use semaphore_ui::composer::{
     AttachmentSource, Composer, ComposerConfig, ComposerEvent, ComposerMode, PendingAttachment,
     ReplyTarget,
@@ -56,6 +56,30 @@ pub(crate) fn last_editable(rows: &[MessageRow], skip_parent: bool) -> Option<&M
             && row.send_state == semaphore_core::model::SendState::Sent
             && row.id.is_some()
     })
+}
+
+/// What the app opens for a pressed attachment: for the viewer, the pictures of the pressed one's
+/// message and its place among them (a PDF beside them is not in the set); otherwise the file alone.
+pub(crate) fn attachment_set(
+    rows: &[MessageRow],
+    file_id: &str,
+    how: OpenHow,
+) -> Option<(Vec<AttachmentView>, usize)> {
+    let all = rows
+        .iter()
+        .map(|row| &row.attachments)
+        .find(|attachments| attachments.iter().any(|a| a.file_id == file_id))?;
+    let pressed = all.iter().find(|a| a.file_id == file_id)?;
+    if how == OpenHow::View && pressed.kind == AttachmentKind::Image {
+        let pictures: Vec<AttachmentView> = all
+            .iter()
+            .filter(|a| a.kind == AttachmentKind::Image)
+            .cloned()
+            .collect();
+        let index = pictures.iter().position(|a| a.file_id == file_id)?;
+        return Some((pictures, index));
+    }
+    Some((vec![pressed.clone()], 0))
 }
 
 impl ConversationPane {
@@ -248,14 +272,8 @@ impl ConversationPane {
                     MessageListEvent::OpenExternally { .. } => OpenHow::Externally,
                     _ => OpenHow::View,
                 };
-                let attachment = self
-                    .rows_of(which)
-                    .iter()
-                    .flat_map(|row| row.attachments.iter())
-                    .find(|attachment| attachment.file_id == file_id)
-                    .cloned();
-                if let Some(attachment) = attachment {
-                    (self.open_attachment)(attachment, how, window, cx);
+                if let Some((set, index)) = attachment_set(self.rows_of(which), &file_id, how) {
+                    (self.open_attachment)(set, index, how, window, cx);
                 }
             }
             MessageListEvent::RetryUpload {

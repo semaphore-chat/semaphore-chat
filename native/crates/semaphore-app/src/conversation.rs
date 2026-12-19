@@ -40,8 +40,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// What the app does with a clicked attachment: the image viewer, or Save as; or, for a file the
-/// inline player can't play, the OS's default app.
-pub type OpenAttachment = Rc<dyn Fn(AttachmentView, OpenHow, &mut Window, &mut App)>;
+/// inline player can't play, the OS's default app. For the viewer it gets the pictures of the
+/// pressed attachment's message and the pressed one's place among them; otherwise one file and 0.
+pub type OpenAttachment = Rc<dyn Fn(Vec<AttachmentView>, usize, OpenHow, &mut Window, &mut App)>;
 
 // What the web does with Escape inside a conversation, one thing per press: close the docked side
 // panel if one is open, else mark the conversation read. Bound in the context the pane's root
@@ -1287,10 +1288,11 @@ impl Render for ConversationPane {
 
 #[cfg(test)]
 mod tests {
-    use super::side::tests::{PaneRig, pane_rig};
+    use super::side::tests::{PaneRig, pane_rig, pane_rig_with};
     use super::*;
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
+    use semaphore_core::model::AttachmentKind;
     use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
 
@@ -1633,6 +1635,105 @@ mod tests {
         });
         assert_ne!(status, ListStatus::Loading, "no retry while hidden");
         assert_eq!(failure, Some(OpenFailure::Other));
+    }
+
+    type Opened = Rc<RefCell<Vec<(Vec<String>, usize, OpenHow)>>>;
+
+    fn attachment(id: &str, kind: AttachmentKind) -> AttachmentView {
+        AttachmentView {
+            file_id: id.into(),
+            filename: id.into(),
+            mime_type: String::new(),
+            size_bytes: 0,
+            kind,
+            has_thumbnail: false,
+            width: None,
+            height: None,
+        }
+    }
+
+    /// A message with a picture, a PDF and a picture, and one with a lone picture, in a pane whose
+    /// app records what a pressed attachment asks it to open.
+    fn press_attachment(
+        cx: &mut TestAppContext,
+        file_id: &str,
+        event: fn(String) -> MessageListEvent,
+    ) -> Vec<(Vec<String>, usize, OpenHow)> {
+        let opened: Opened = Rc::default();
+        let sink = opened.clone();
+        let rig = pane_rig_with(
+            cx,
+            900.,
+            Rc::new(move |set, index, how, _, _| {
+                let ids = set.iter().map(|a| a.file_id.clone()).collect();
+                sink.borrow_mut().push((ids, index, how));
+            }),
+        );
+        let mixed = MessageRow {
+            seq: 1,
+            id: Some("m1".into()),
+            attachments: vec![
+                attachment("p1", AttachmentKind::Image),
+                attachment("doc", AttachmentKind::Document),
+                attachment("p2", AttachmentKind::Image),
+            ],
+            ..MessageRow::default()
+        };
+        let other = MessageRow {
+            seq: 2,
+            id: Some("m2".into()),
+            attachments: vec![attachment("solo", AttachmentKind::Image)],
+            ..MessageRow::default()
+        };
+        rig.start(cx, channel("ch"), vec![mixed, other]);
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.on_list_event(Which::Main, &event(file_id.into()), window, cx)
+            });
+        })
+        .expect("window");
+        opened.borrow().clone()
+    }
+
+    fn view(file_id: String) -> MessageListEvent {
+        MessageListEvent::OpenAttachment { file_id }
+    }
+
+    fn externally(file_id: String) -> MessageListEvent {
+        MessageListEvent::OpenExternally { file_id }
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_opens_with_its_messages_pictures_and_its_place_among_them(
+        cx: &mut TestAppContext,
+    ) {
+        assert_eq!(
+            press_attachment(cx, "p2", view),
+            [(vec!["p1".to_owned(), "p2".to_owned()], 1, OpenHow::View)],
+            "the PDF beside them is not in the set"
+        );
+        assert_eq!(
+            press_attachment(cx, "p1", view),
+            [(vec!["p1".to_owned(), "p2".to_owned()], 0, OpenHow::View)]
+        );
+        assert_eq!(
+            press_attachment(cx, "solo", view),
+            [(vec!["solo".to_owned()], 0, OpenHow::View)],
+            "another message's pictures are not in it"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_pdf_and_an_external_open_are_the_one_file_alone(cx: &mut TestAppContext) {
+        assert_eq!(
+            press_attachment(cx, "doc", view),
+            [(vec!["doc".to_owned()], 0, OpenHow::View)]
+        );
+        assert_eq!(
+            press_attachment(cx, "p2", externally),
+            [(vec!["p2".to_owned()], 0, OpenHow::Externally)]
+        );
+        assert!(press_attachment(cx, "gone", view).is_empty());
     }
 
     #[gpui_kit::test]

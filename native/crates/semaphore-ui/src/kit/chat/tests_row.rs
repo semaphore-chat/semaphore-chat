@@ -905,7 +905,7 @@ fn files_dropped_on_the_conversation_reach_the_screen(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_drag_over_the_image_viewer_is_not_over_the_conversation(cx: &mut TestAppContext) {
-    // The viewer (`Root::viewer_overlay`) is a layer in front of the whole window and occludes.
+    // The viewer (`PictureViewer`, the kit's `MediaViewer`) is a layer in front of the whole window and occludes.
     // The drag's moves still reach the conversation's handler, so the point is hit-tested: over
     // the picture is off the conversation, and a file let go on the picture is dropped nowhere.
     let viewer = Rc::new(std::cell::Cell::new(false));

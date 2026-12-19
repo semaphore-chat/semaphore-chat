@@ -8,6 +8,7 @@ use crate::files::{self, AppMedia, PreviewFetcher};
 use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
 use crate::settings::{SettingsStore, ShareSettings, ShareSize};
+use crate::viewer::{PictureViewer, ViewerEvent};
 use crate::voice::{AppVoice, VoiceRequest};
 use account::ProfileFrom;
 use gpui_kit::accesskit::Live;
@@ -28,7 +29,7 @@ use semaphore_ui::kit::{
     Button, Dialog, IconSize, Menu, MenuCloseReason, MenuItem, Spinner, Variant, emit_core_event,
     on_core_event, text,
 };
-use semaphore_ui::messages::{LruImageCache, MediaRef};
+use semaphore_ui::messages::LruImageCache;
 use semaphore_ui::nav::Route;
 use semaphore_ui::settings::ptt_key_label;
 use semaphore_ui::shell::lounge::InboxHome;
@@ -162,9 +163,9 @@ pub struct AppRoot {
     media: Option<Rc<AppMedia>>,
     /// Inline audio and video players, when the app is built with them (`crate::player`).
     players: Option<semaphore_ui::player::Players>,
-    /// An image open in the viewer, and the decodes it draws from.
-    viewer: Option<AttachmentView>,
-    viewer_focus: FocusHandle,
+    /// The picture viewer while it is open, and the decodes it draws from.
+    viewer: Option<Entity<PictureViewer>>,
+    viewer_subscription: Option<Subscription>,
     images: Option<Entity<LruImageCache>>,
     /// W2: DMs, friends, notifications, links and idle (`inbox`).
     inbox: inbox::Inbox,
@@ -350,7 +351,7 @@ impl AppRoot {
             media: None,
             players: None,
             viewer: None,
-            viewer_focus: cx.focus_handle(),
+            viewer_subscription: None,
             images: None,
             inbox: inbox::Inbox::default(),
             account: account::Account::default(),
@@ -819,29 +820,48 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// An attachment clicked in the list: images open in the viewer, anything else goes to Save as.
+    /// An attachment clicked in the list: pictures open in the viewer, at the pressed one among
+    /// its message's pictures; anything else goes to Save as.
     fn open_attachment(
         &mut self,
-        attachment: AttachmentView,
+        attachments: Vec<AttachmentView>,
+        index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if attachment.kind == AttachmentKind::Image {
-            self.viewer = Some(attachment);
-            window.focus(&self.viewer_focus, cx);
-            cx.notify();
+        let Some(pressed) = attachments.get(index).cloned() else {
+            return;
+        };
+        if pressed.kind != AttachmentKind::Image {
+            self.save_attachment(pressed, cx);
             return;
         }
-        self.save_attachment(attachment, cx);
+        let (Some(media), Some(images)) = (self.media.clone(), self.images.clone()) else {
+            return;
+        };
+        let viewer = cx.new(|_| PictureViewer::new(attachments, index, media, images));
+        self.viewer_subscription = Some(cx.subscribe_in(&viewer, window, Self::on_viewer_event));
+        self.viewer = Some(viewer);
+        cx.notify();
     }
 
-    /// Closes the viewer and gives its focus back to the root, so window keys (push to talk) keep
-    /// reaching it: a focused element that is no longer drawn takes keys out of this view.
-    fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.viewer = None;
-        if self.viewer_focus.is_focused(window) {
-            window.focus(&self.root_focus, cx);
+    fn on_viewer_event(
+        &mut self,
+        _: &Entity<PictureViewer>,
+        event: &ViewerEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ViewerEvent::Close => self.close_viewer(cx),
+            ViewerEvent::Download(picture) => self.save_attachment(picture.clone(), cx),
         }
+    }
+
+    /// Closes the viewer; the kit's modal gives focus back to what opened it.
+    fn close_viewer(&mut self, cx: &mut Context<Self>) {
+        self.viewer = None;
+        self.viewer_subscription = None;
         cx.notify();
     }
 
@@ -919,59 +939,6 @@ impl AppRoot {
             }
         })
         .detach();
-    }
-
-    /// The open image, fit to the window. Escape or a click outside it closes it.
-    fn viewer_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let attachment = self.viewer.as_ref()?;
-        let media = self.media.as_ref()?;
-        let images = self.images.clone()?;
-        let full = media.full_image(attachment);
-        let close = cx.entity().downgrade();
-        let escape = close.clone();
-        let picture: AnyElement = match full {
-            MediaRef::Resource(resource) => img(ImageSource::Resource(resource))
-                .image_cache(&images)
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            MediaRef::Pending => Spinner::new("viewer-loading")
-                .size(IconSize::Xl)
-                .label("Loading")
-                .into_any_element(),
-            _ => text(Variant::Body1, "This image can't be shown.").into_any_element(),
-        };
-        Some(
-            div()
-                .id("image-viewer")
-                .test_support()
-                .occlude()
-                .track_focus(&self.viewer_focus)
-                .role(Role::Dialog)
-                .aria_label(attachment.filename.clone())
-                .absolute()
-                .inset_0()
-                .p(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(hsla(0., 0., 0., 0.85))
-                .text_color(gpui_kit::white())
-                .on_key_down(move |event, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        escape
-                            .update(cx, |root, cx| root.close_viewer(window, cx))
-                            .ok();
-                    }
-                })
-                .on_click(move |_, window, cx| {
-                    close
-                        .update(cx, |root, cx| root.close_viewer(window, cx))
-                        .ok();
-                })
-                .child(picture)
-                .into_any_element(),
-        )
     }
 
     pub fn viewer_open(&self) -> bool {
@@ -1147,7 +1114,7 @@ impl AppRoot {
                 if let Some(players) = &self.players {
                     players.stop_all(cx);
                 }
-                self.viewer = None;
+                self.close_viewer(cx);
                 self.shell = None;
                 self.pane = None;
                 self.pane_subscription = None;
@@ -1308,14 +1275,16 @@ impl AppRoot {
         let media = self.media.clone().expect("media is set up with core");
         let opener = cx.entity().downgrade();
         let open_attachment: crate::conversation::OpenAttachment =
-            Rc::new(move |attachment, how, window, cx| {
+            Rc::new(move |attachments, index, how, window, cx| {
                 opener
                     .update(cx, |root, cx| match how {
                         crate::conversation::OpenHow::View => {
-                            root.open_attachment(attachment, window, cx)
+                            root.open_attachment(attachments, index, window, cx)
                         }
                         crate::conversation::OpenHow::Externally => {
-                            root.open_externally(attachment, cx)
+                            if let Some(attachment) = attachments.into_iter().nth(index) {
+                                root.open_externally(attachment, cx)
+                            }
                         }
                     })
                     .ok();
@@ -2181,7 +2150,7 @@ impl AppRoot {
                 .children(overlays)
                 .when(self.more_open, |root| root.child(self.more_dialog(cx)))
                 .when_some(share_overlay, |root, share| root.child(share))
-                .children(self.viewer_overlay(cx))
+                .children(self.viewer.clone())
                 .children(self.u9.announce.node("shortcut-announcer", Live::Polite))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }

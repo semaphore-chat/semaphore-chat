@@ -18,6 +18,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
+use semaphore_design::chat::strip_bidi;
 use semaphore_design::lounge::{self as t, ICON_LG, SPACE_LG, SPACE_SM};
 use std::rc::Rc;
 
@@ -160,9 +161,10 @@ impl RenderOnce for MediaViewer {
         let count = items.len();
         let at = index.min(count.saturating_sub(1));
         let item = items.get(at).cloned();
-        let name = item
+        // Bidi controls in a file name would reorder what is drawn around it (as the web's does).
+        let name: SharedString = item
             .as_ref()
-            .map(|item| item.name.clone())
+            .map(|item| strip_bidi(&item.name).into())
             .unwrap_or_default();
         let many = count > 1;
         let modal_close: Option<ModalClose> = on_close.clone().map(|close| {
@@ -228,7 +230,7 @@ impl RenderOnce for MediaViewer {
                             .into_any_element(),
                         None => Spinner::new("media-viewer-loading")
                             .size(IconSize::Lg)
-                            .label(format!("Loading {}", item.name))
+                            .label(format!("Loading {name}"))
                             .into_any_element(),
                     }),
                 };
@@ -646,6 +648,14 @@ mod tests {
         assert!(cx.update(|window, _| window.try_find_by_label("Loading slow.png").is_some()));
         assert!(!present(cx, "media-viewer-picture"));
         assert!(!present(cx, "media-viewer-failed"));
+    }
+
+    #[gpui_kit::test]
+    fn bidi_controls_in_a_name_are_not_drawn(cx: &mut TestAppContext) {
+        let items = vec![MediaViewerItem::new("photo\u{202E}gnp.exe")];
+        let (_, cx, _) = start(cx, 900., items, 0);
+        assert!(cx.update(|window, _| window.try_find_by_label("Loading photognp.exe").is_some()));
+        assert!(cx.update(|window, _| window.try_find_by_label("Download photognp.exe").is_some()));
     }
 
     #[gpui_kit::test]

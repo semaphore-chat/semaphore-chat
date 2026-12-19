@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The recorder's VP8 recording path.** The recorder records H.264 only and refuses any other share codec with `REPLAY_UNSUPPORTED_CODEC` (HTTP 422); `RECORDER_H264` no longer exists. Starting a replay buffer for a known non-H.264 share, or asking for a clip, download or snapshot of one, answers 422 with that code, which the web and native clients already explain.
 - **Helm `replayWorker.*`, the worker NetworkPolicies, the encoding values under `replay.*`, `recorder.h264` and `values-examples/replay-passthrough.yaml`.** The chart's defaults now carry what is still needed (`replay.chunkSeconds`). The Docker Compose files no longer run LiveKit Egress or a replay worker, and the published images no longer include `semaphore-chat-replay-worker`.
 
+### Added
+
+- **The native desktop app steps through a message's pictures in the viewer.** Opening a picture shows its name, "2 of 5" and Download and Close on top, with Previous and Next at the sides; Left and Right step too, and Download saves the picture on show. Escape, Close or a click beside the picture closes it.
+
 ### Fixed
 
 - **A failed edit in the native desktop app keeps what you typed.** The editor closed as soon as you pressed Save and, if the server refused, the new text was gone. It now stays open and busy until the server answers: on success it closes, on a refusal it keeps the text, mentions and removed files and shows the reason above the field, and Save tries again.
