@@ -3,11 +3,12 @@
 //! Loading one tells that site the viewer's address, so while "Load pictures and previews from
 //! other sites" is off nothing may ask the media source for one: the row draws the GIF's link as
 //! text, and the preview card keeps its words and no picture, as the web does. This module is the
-//! only code in the list that calls [`MediaSource::gif`] or [`MediaSource::link_image`] (a test
-//! reads the sources to keep it so), and it doesn't call them unless `allowed`.
+//! only code in the list that calls [`MediaSource::gif`] or [`MediaSource::link_image`] (a webhook's
+//! picture is one too). A test reads the sources to keep it so, and it doesn't call them unless
+//! `allowed`.
 
 use super::media::{MediaRef, MediaSource};
-use semaphore_core::model::{GifEmbed, LinkPreviewView};
+use semaphore_core::model::{GifEmbed, LinkPreviewView, WebhookView};
 
 /// The widest and tallest a GIF is drawn, as the web's `GifEmbed` (`maxWidth: 400`,
 /// `maxHeight: 300`). It is also the box held for one still loading, so the row only shrinks when
@@ -27,6 +28,20 @@ pub(crate) fn link_image(
     preview: &LinkPreviewView,
 ) -> Option<MediaRef> {
     let url = preview.image_url.as_deref().filter(|url| !url.is_empty())?;
+    allowed.then(|| source.link_image(url))
+}
+
+/// A webhook's picture (`avatar_url`, a third-party URL, so it is the same kind as a link image);
+/// `None` when it has none, or while pictures from other sites are off (then no request is made).
+pub(crate) fn webhook_avatar(
+    allowed: bool,
+    source: &dyn MediaSource,
+    webhook: &WebhookView,
+) -> Option<MediaRef> {
+    let url = webhook
+        .avatar_url
+        .as_deref()
+        .filter(|url| !url.is_empty())?;
     allowed.then(|| source.link_image(url))
 }
 

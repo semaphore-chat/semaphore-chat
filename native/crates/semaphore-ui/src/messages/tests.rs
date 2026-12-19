@@ -3169,3 +3169,69 @@ fn a_drag_across_a_custom_emoji_still_selects(cx: &mut TestAppContext) {
     draw(cx);
     assert!(selected(&view, cx).contains("after"));
 }
+
+// ---- A webhook's posts group by webhook and name, never with a person's. ----
+
+fn grouped(rows: Vec<MessageRow>, cx: &mut TestAppContext) -> Vec<bool> {
+    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    view.read_with(cx, |view, _| {
+        let rows = view.shared.rows.borrow();
+        (0..view.row_count())
+            .map(|ix| view.shared.decor_at(&rows, ix).grouped)
+            .collect()
+    })
+}
+
+fn hook_as(seq: i64, id: &str, name: &str) -> MessageRow {
+    let mut row = webhook_row(seq, name, "x");
+    row.webhook.as_mut().unwrap().id = id.into();
+    row
+}
+
+#[gpui_kit::test]
+fn one_webhook_under_one_name_groups(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        hook_as(2, "wh-1", "Deploy bot"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, true]);
+}
+
+#[gpui_kit::test]
+fn two_webhooks_with_the_same_name_do_not_group(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        hook_as(2, "wh-2", "Deploy bot"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, false]);
+}
+
+#[gpui_kit::test]
+fn one_webhook_under_two_names_does_not_group(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        hook_as(2, "wh-1", "Alerts"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, false]);
+}
+
+#[gpui_kit::test]
+fn a_person_and_a_webhook_never_group(cx: &mut TestAppContext) {
+    let person = |seq| message(seq, fixture::user("u-ava", "ava", Some("Ava Chen")), "x");
+    // Even a webhook post that still carries the person's id (as a bridge might).
+    let mut hook_with_author = person(2);
+    hook_with_author.webhook = hook_as(0, "wh-1", "Deploy bot").webhook;
+    assert_eq!(
+        grouped(vec![person(1), hook_with_author.clone()], cx),
+        [false, false]
+    );
+}
+
+#[gpui_kit::test]
+fn a_webhook_then_a_person_does_not_group(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        message(2, fixture::user("u-ava", "ava", Some("Ava Chen")), "x"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, false]);
+}
