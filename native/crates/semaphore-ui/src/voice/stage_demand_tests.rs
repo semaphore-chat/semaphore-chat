@@ -964,3 +964,40 @@ fn moving_to_another_room_forgets_the_pointer(cx: &mut TestAppContext) {
     set_model(cx, &open, in_b);
     assert_eq!(stage_hovered(cx, &open), None);
 }
+
+/// On a phone-width window in Sidebar the strip's tiles are their pictures: a mark or button at a
+/// tile's top left sits on the picture (not above it, against the 120 px slot), and the picture
+/// never outgrows the slot, in a wider portrait window too.
+#[gpui_kit::test]
+fn a_strip_tiles_buttons_sit_on_its_picture_in_a_portrait_window(cx: &mut TestAppContext) {
+    for (width, height) in [(390., 844.), (700., 900.)] {
+        let open = open_sized(cx, seven_sharing(), width, height);
+        draw(cx, open.window);
+        click(cx, &open, "voice-layout-sidebar");
+        draw(cx, open.window);
+        let stage = stage_of(&open, cx);
+        for key in ["b-screen", "c-screen"] {
+            cx.update(|cx| stage.update(cx, |stage, cx| stage.set_hovered(Some(key.into()), cx)));
+            draw(cx, open.window);
+            let (media, button) = cx
+                .update_window(open.window, |_, window, _| {
+                    (
+                        window.find(format!("tile-{key}-media")).bounds(),
+                        window.find(format!("tile-{key}-unwatch")).bounds(),
+                    )
+                })
+                .expect("window");
+            let at = format!("{width}x{height} {key}: {media:?} {button:?}");
+            assert!(
+                f32::from(media.size.height) <= 120.5,
+                "taller than its slot, {at}"
+            );
+            assert!(
+                button.top() >= media.top(),
+                "the button is above the picture, {at}"
+            );
+            assert!(button.left() >= media.left(), "{at}");
+            assert!(button.bottom() <= media.bottom(), "{at}");
+        }
+    }
+}
