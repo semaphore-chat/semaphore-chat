@@ -495,6 +495,11 @@ struct Inner {
     server_muted: AtomicBool,
     /// One `reconcile_mic` at a time: a publish can take 10 s, and two must not both publish.
     mic_reconcile: tokio::sync::Mutex<()>,
+    /// Our publications a permission change refused, for `reconcile_mic` to take down: the server
+    /// has dropped them, also when the right was back before the reconcile looked.
+    refused: Mutex<Vec<TrackSid>>,
+    /// Times the right to speak was lost: one during a mic publish means the server dropped it.
+    mic_losses: AtomicU64,
     /// The settings page's mic test while it runs: a call stops it.
     input_test: Mutex<Option<std::sync::Weak<TestShared>>>,
     /// The settings page's camera test while it runs: a call sending the camera stops it.
@@ -716,6 +721,8 @@ impl LiveKitEngine {
                 last_totals: Mutex::new(None),
                 server_muted: AtomicBool::new(false),
                 mic_reconcile: tokio::sync::Mutex::new(()),
+                refused: Mutex::new(Vec::new()),
+                mic_losses: AtomicU64::new(0),
                 input_test: Mutex::new(None),
                 camera_test: Mutex::new(None),
                 camera_starting: AtomicUsize::new(0),
@@ -2154,9 +2161,12 @@ impl Inner {
                     // The new server session may have another idea of what we may publish.
                     self.reconcile_in_background(room);
                 }
-                RoomEvent::ParticipantPermissionChanged { participant, .. } => {
+                RoomEvent::ParticipantPermissionChanged {
+                    participant,
+                    permission,
+                } => {
                     if participant.identity() == room.local_participant().identity() {
-                        self.own_permission_changed(room);
+                        self.own_permission_changed(room, permission.as_ref());
                     }
                 }
                 RoomEvent::Disconnected { reason } => {
@@ -2244,7 +2254,8 @@ impl Inner {
             return Ok(());
         }
         let local = room.local_participant();
-        drop_refused_publications(&local).await;
+        let refused = std::mem::take(&mut *lock(&self.refused));
+        drop_refused_publications(&local, &refused).await;
         if !mic_permitted(room) {
             self.lose_mic();
             return Ok(());
@@ -2259,6 +2270,7 @@ impl Inner {
         if has_mic {
             return Ok(());
         }
+        let losses = self.mic_losses.load(Ordering::SeqCst);
         let track =
             LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
         let (max_bitrate, dtx) = lock(&self.wanted).preset.encoding();
@@ -2277,7 +2289,9 @@ impl Inner {
         // The permission can go while the publish is in flight (it then times out, or lands on
         // a server that has just dropped it): look again.
         let still_ours = is_current();
-        let permitted = mic_permitted(room);
+        // Lost and back during the publish: this track may be dead, and the reconcile of that
+        // change, which waits for this one, publishes the next.
+        let permitted = mic_permitted(room) && self.mic_losses.load(Ordering::SeqCst) == losses;
         match published {
             Ok(_) if still_ours && permitted => {
                 // Muted or not as the mic should be; push-to-talk gets its key back.
@@ -2318,8 +2332,17 @@ impl Inner {
 
     /// What the room lets us publish changed. Losing the mic shows at once: the mic is muted
     /// before the (possibly slow) reconcile gets its turn.
-    fn own_permission_changed(self: &Arc<Self>, room: &Arc<Room>) {
-        if !mic_permitted(room) {
+    ///
+    /// Goes by the event's permission, not the room's latest: the right can be back by now, but
+    /// the server has dropped the tracks all the same.
+    fn own_permission_changed(
+        self: &Arc<Self>,
+        room: &Arc<Room>,
+        permission: Option<&livekit_protocol::ParticipantPermission>,
+    ) {
+        lock(&self.refused).extend(refused_publications(&room.local_participant(), permission));
+        if !may_publish(permission, ProtoSource::Microphone) {
+            self.mic_losses.fetch_add(1, Ordering::SeqCst);
             self.lose_mic();
         }
         self.reconcile_in_background(room);
@@ -4091,18 +4114,33 @@ fn may_publish_source(
     may_publish(permission, source)
 }
 
-/// Takes down our publications the room no longer lets us have. The SDK keeps them (it drops the
-/// server's "track unpublished"), so they'd sit there dead, and `soundboard_published` and the
-/// mic would take them for working ones.
-async fn drop_refused_publications(local: &livekit::participant::LocalParticipant) {
-    let permission = local.permission();
-    let refused: Vec<_> = local
+/// Our publications that `permission` doesn't allow.
+fn refused_publications(
+    local: &livekit::participant::LocalParticipant,
+    permission: Option<&livekit_protocol::ParticipantPermission>,
+) -> Vec<TrackSid> {
+    local
         .track_publications()
         .values()
-        .filter(|publication| !may_publish_source(permission.as_ref(), publication.source()))
-        .map(|publication| (publication.sid(), publication.source()))
-        .collect();
-    for (sid, source) in refused {
+        .filter(|publication| !may_publish_source(permission, publication.source()))
+        .map(|publication| publication.sid())
+        .collect()
+}
+
+/// Takes down our publications the room doesn't let us have, and the `refused` ones it didn't at
+/// some point since. The SDK keeps them (it drops the server's "track unpublished"), so they'd sit
+/// there dead, and `soundboard_published` and the mic would take them for working ones.
+async fn drop_refused_publications(
+    local: &livekit::participant::LocalParticipant,
+    refused: &[TrackSid],
+) {
+    let mut dead = refused_publications(local, local.permission().as_ref());
+    dead.extend_from_slice(refused);
+    for publication in local.track_publications().into_values() {
+        let (sid, source) = (publication.sid(), publication.source());
+        if !dead.contains(&sid) {
+            continue;
+        }
         log::info!("dropping our {source:?} track {sid}: the room no longer lets us publish it");
         if let Err(error) = local.unpublish_track(&sid).await {
             log::warn!("dropping {source:?} failed: {error}");

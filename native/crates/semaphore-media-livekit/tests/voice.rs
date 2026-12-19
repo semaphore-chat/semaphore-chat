@@ -1163,6 +1163,53 @@ async fn permission_lost_while_the_mic_is_being_published_leaves_no_mic() {
     eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
 }
 
+/// The right to speak lost and back at once, with the mic on the server: LiveKit removed the
+/// track at each loss, however little of it the engine saw, so the mic must be a fresh one.
+#[tokio::test(flavor = "multi_thread")]
+async fn permission_lost_and_back_at_once_is_heard_after_the_unmute() {
+    let url = server!();
+    let room = room_name("fastflap");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+    // Different lengths of flapping end at different points of the republish.
+    for flaps in 1..=6 {
+        for _ in 0..flaps {
+            server_api::update_publish_grant(&url, &room, "a", false, &[]);
+            server_api::update_publish_grant(&url, &room, "a", true, &[]);
+        }
+        eventually("a shows muted and may speak", WAIT, || {
+            let voice = a.snapshot().voice;
+            voice.muted && voice.local.may_speak
+        })
+        .await;
+        eventually("b stops hearing a", WAIT, || {
+            b.tap.rms_at(523.0) < SILENT_RMS
+        })
+        .await;
+        // The last loss can still be on its way and mute a again, which a user sees and undoes.
+        let deadline = Instant::now() + WAIT;
+        let mut unmutes = 0;
+        while b.tap.rms_at(523.0) < HEARD_RMS && Instant::now() < deadline {
+            if a.snapshot().voice.muted {
+                a.engine.set_muted(false);
+                unmutes += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let voice = a.snapshot().voice;
+        println!(
+            "after {flaps} flap(s) and {unmutes} unmute(s): a shows muted={} may_speak={}, the server has {} mic track(s), b hears a at rms {:.0}",
+            voice.muted,
+            voice.local.may_speak,
+            sfu_mics(&url, &room, "a"),
+            b.tap.rms_at(523.0)
+        );
+        assert!(b.tap.rms_at(523.0) > HEARD_RMS, "a is unmuted and unheard");
+        assert_eq!(sfu_mics(&url, &room, "a"), 1, "one mic after {flaps}");
+    }
+}
+
 /// A role change takes the microphone out of the grant and nothing else: no track mute, no
 /// presence mute, so the engine has only the permission to go by.
 #[tokio::test(flavor = "multi_thread")]
