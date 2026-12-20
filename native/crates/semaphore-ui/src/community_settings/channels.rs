@@ -605,6 +605,14 @@ impl ChannelsTab {
                             cx.notify();
                         }),
                     ))
+                })
+                // `general` has none: its place stays empty, so the buttons line up down the list.
+                .when(!show_delete, |actions| {
+                    actions.child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(crate::kit::ControlSize::Sm.height())),
+                    )
                 }),
         );
         match row_error {

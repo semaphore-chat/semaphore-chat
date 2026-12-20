@@ -1212,8 +1212,8 @@ pub(crate) fn stories() -> Vec<Story> {
                 caps_owner(),
                 erred(
                     K::DeleteChannel,
-                    Some("c-general"),
-                    "You can't delete the last text channel.",
+                    Some("c-random"),
+                    "The server had a problem. Try again in a moment.",
                 ),
                 w,
                 cx,

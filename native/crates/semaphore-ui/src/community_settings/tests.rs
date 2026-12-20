@@ -1194,6 +1194,14 @@ fn general_has_no_delete_button(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "channel-delete-general"));
     assert!(!rig.has(cx, "channel-delete-general-locked"));
     assert!(rig.has(cx, "channel-delete-staff"));
+    // Its other buttons still line up with the rows below.
+    let left = |cx: &mut TestAppContext, id: &'static str| {
+        rig.with(cx, |_, window, _| window.find(id).bounds().left())
+    };
+    assert_eq!(
+        left(cx, "channel-edit-general"),
+        left(cx, "channel-edit-staff")
+    );
 
     let no_rights = channels_rig(cx, CommunityCaps::default());
     assert!(!no_rights.has(cx, "channel-delete-general"));
