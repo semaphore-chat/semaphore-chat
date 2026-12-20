@@ -49,6 +49,8 @@ pub mod account;
 pub mod admin;
 pub mod calls;
 pub mod community;
+pub mod crash_notice;
+pub mod downloads;
 pub mod inbox;
 pub mod media;
 pub mod moderation;
@@ -144,6 +146,8 @@ pub struct AppRoot {
     /// About Semaphore Chat, while it is open (the menu's item or the account menu).
     about: Option<Entity<semaphore_ui::about::AboutDialog>>,
     about_subscription: Option<Subscription>,
+    /// The crash notice, when the last run crashed and left a report.
+    crash_notice: crash_notice::CrashNotice,
     restore: Restore,
     /// The server the last-server file names, once written for this session.
     remembered: Option<String>,
@@ -324,7 +328,9 @@ impl AppRoot {
                 window.focus(&this.root_focus, cx);
             }
         });
+        let crash_notice = crash_notice::CrashNotice::open(config.crash_report.clone(), window, cx);
         Self {
+            crash_notice,
             settings,
             more_open: false,
             share: None,
@@ -890,7 +896,7 @@ impl AppRoot {
         let directory = services.data_dir.join("open");
         let path = directory.join(name);
         let (core, handle) = (services.core.clone(), services.exec.handle().clone());
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let file_id = attachment.file_id.clone();
             let target = path.clone();
             let written = handle
@@ -912,7 +918,12 @@ impl AppRoot {
                 Ok(Ok(())) => {
                     cx.update(|cx| crate::open_path(&path, cx));
                 }
-                other => log::warn!("opening {} externally: {other:?}", attachment.filename),
+                other => {
+                    log::warn!("opening file {} externally: {other:?}", attachment.file_id);
+                    let name = files::safe_file_name(&attachment.filename);
+                    this.update(cx, |root, cx| root.say_open_failed(&name, cx))
+                        .ok();
+                }
             }
         })
         .detach();
@@ -920,28 +931,13 @@ impl AppRoot {
 
     /// Asks where, then fetches the file and writes it there, off the UI thread.
     fn save_attachment(&mut self, attachment: AttachmentView, cx: &mut Context<Self>) {
-        let Some(services) = &self.services else {
+        if self.services.is_none() {
             return;
-        };
-        let chosen = crate::ask_save_path(&attachment.filename, cx);
-        let (core, handle) = (services.core.clone(), services.exec.handle().clone());
-        cx.spawn(async move |_, _| {
-            let Some(path) = chosen.await else {
-                return;
-            };
-            let file_id = attachment.file_id.clone();
-            let saved = handle
-                .spawn(async move {
-                    let bytes = core.file(file_id, false).await.map_err(|e| e.to_string())?;
-                    files::write_file(path, bytes).await
-                })
-                .await;
-            match saved {
-                Ok(Ok(())) => log::info!("saved {}", attachment.filename),
-                other => log::warn!("saving {}: {other:?}", attachment.filename),
-            }
-        })
-        .detach();
+        }
+        self.download(
+            downloads::Download::new(&attachment.filename, &attachment.file_id),
+            cx,
+        );
     }
 
     pub fn viewer_open(&self) -> bool {
@@ -2113,6 +2109,7 @@ impl Render for AppRoot {
             .size_full()
             .relative()
             .child(self.render_app(window, cx))
+            .children(self.crash_notice.dialog.clone())
             .when(self.shell.is_none(), |app| {
                 app.child(semaphore_ui::kit::ToastRegion::new())
             });
@@ -2333,3 +2330,8 @@ mod share_tests {
         assert_eq!(model.request().resolution, ShareResolution::Native);
     }
 }
+
+#[cfg(test)]
+mod crash_notice_tests;
+#[cfg(test)]
+mod downloads_tests;

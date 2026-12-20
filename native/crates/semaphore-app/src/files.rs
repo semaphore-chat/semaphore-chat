@@ -575,11 +575,11 @@ pub fn poster_resolver(media: &std::rc::Rc<AppMedia>) -> semaphore_ui::player::P
 }
 
 /// Asks where to save a download called `name`: the save dialog the config chose
-/// (`crate::ask_save_path`; the system's, or the rig's queue). `None` when cancelled.
+/// (`crate::ask_save_path`; the system's, or the rig's queue). `Ok(None)` when cancelled.
 pub fn ask_save_path(
     name: &str,
     cx: &mut gpui_kit::App,
-) -> gpui_kit::Task<Option<std::path::PathBuf>> {
+) -> gpui_kit::Task<Result<Option<std::path::PathBuf>, String>> {
     crate::ask_save_path(name, cx)
 }
 
@@ -609,23 +609,139 @@ pub fn replay_content_type_matches(path: &std::path::Path, content_type: &str) -
     }
 }
 
-/// Writes a download where the user chose, on a blocking thread of the net runtime, and marks it
-/// as downloaded from the internet (Windows' Mark-of-the-Web), as a browser does. A volume that
-/// can't hold the mark (FAT32) keeps the file: the user chose where it goes, and nothing opens it
-/// from here.
-pub async fn write_file(path: std::path::PathBuf, bytes: Vec<u8>) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-        if let Err(error) = semaphore_platform_desktop::download_mark::mark_downloaded(&path) {
-            log::warn!(
-                "{} is saved without its downloaded mark: {error}",
-                path.display()
-            );
+/// Why a download couldn't be written: the toast's reason (`semaphore_ui::downloads`).
+pub use semaphore_ui::downloads::SaveReason as WriteError;
+
+/// The reason an I/O error reads as. Only its kind is used: the text has paths in it.
+fn write_error(error: &std::io::Error) -> WriteError {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => WriteError::Permission,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => WriteError::Full,
+        _ => WriteError::Other,
+    }
+}
+
+/// The folder a save starts in, and "Save to Downloads" writes to: the user's Downloads, or their
+/// home folder when there is no Downloads folder. No last-used folder: the system's dialog often
+/// remembers it.
+pub fn downloads_dir() -> std::path::PathBuf {
+    let Some(user) = directories::UserDirs::new() else {
+        return std::env::temp_dir();
+    };
+    match user.download_dir() {
+        Some(downloads) if downloads.is_dir() => downloads.to_path_buf(),
+        _ => user.home_dir().to_path_buf(),
+    }
+}
+
+static NEXT_PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Writes `path` through a temp file beside it that `fill` writes, then renames it into place: a
+/// failure leaves no half file, and an existing file stays as it was. The temp file is marked as
+/// downloaded from the internet (Windows' Mark-of-the-Web, as a browser does) before it gets its
+/// name, so the file is never seen without it. A volume that can't hold the mark (FAT32) keeps
+/// the file: the user chose where it goes, and nothing opens it from here.
+fn write_atomic(
+    path: &std::path::Path,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let part = dir.join(format!(
+        ".semaphore-{}-{}.part",
+        std::process::id(),
+        NEXT_PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)?;
+        fill(&mut file)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        if let Err(error) = semaphore_platform_desktop::download_mark::mark_downloaded(&part) {
+            log::warn!("a download is saved without its downloaded mark: {error}");
         }
-        Ok(())
+        std::fs::rename(&part, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
+/// Writes a download where the user chose, on a blocking thread of the net runtime ([`write_atomic`]).
+pub async fn write_file(path: std::path::PathBuf, bytes: Vec<u8>) -> Result<(), WriteError> {
+    use std::io::Write as _;
+    tokio::task::spawn_blocking(move || {
+        write_atomic(&path, |file| file.write_all(&bytes)).map_err(|error| {
+            log::warn!("saving a download: {:?}", error.kind());
+            write_error(&error)
+        })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .unwrap_or(Err(WriteError::Other))
+}
+
+/// Takes the first free name for `name` in `dir`: `name`, then `name (1).ext`, `name (2).ext`...
+/// The file is created empty with `create_new`, so a name that exists is never taken and two saves
+/// at once never pick the same one. `name` is cleaned first ([`safe_file_name`]).
+fn reserve_name(dir: &std::path::Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    let safe = safe_file_name(name);
+    let (stem, extension) = match safe.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (safe.as_str(), String::new()),
+    };
+    for number in 0..1000 {
+        let candidate = if number == 0 {
+            safe.clone()
+        } else {
+            format!("{stem} ({number}){extension}")
+        };
+        let path = dir.join(candidate);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// "Save to Downloads": writes `bytes` into `dir` under a free name for `name` and says which. It
+/// never replaces a file; a failed write takes its reserved name back.
+pub async fn write_new(
+    dir: std::path::PathBuf,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<std::path::PathBuf, WriteError> {
+    let reserved = {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || reserve_name(&dir, &name))
+            .await
+            .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()))
+            .map_err(|error| {
+                log::warn!("choosing a name in Downloads: {:?}", error.kind());
+                write_error(&error)
+            })?
+    };
+    match write_file(reserved.clone(), bytes).await {
+        Ok(()) => Ok(reserved),
+        Err(error) => {
+            let _ = std::fs::remove_file(&reserved);
+            Err(error)
+        }
+    }
 }
 
 /// What "Open externally" may hand to the OS's default app: audio and video, the only kinds the
@@ -664,7 +780,7 @@ pub fn may_open_with_the_os(name: &str) -> bool {
 fn is_invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
-        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
+        | '\u{2028}' | '\u{2029}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
 }
 
 /// Names Windows keeps for devices, whatever their extension: `NUL.txt` is the null device.
@@ -933,6 +1049,168 @@ mod tests {
         // An "extension" too long to be one is cut like the rest of the name.
         let odd = format!("a.{}", "b".repeat(300));
         assert_eq!(safe_file_name(&odd).chars().count(), 100);
+    }
+
+    /// A folder of its own under the temp directory, removed when the test ends.
+    struct SaveDir(std::path::PathBuf);
+
+    impl SaveDir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "semaphore-files-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(&self.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for SaveDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_name_from_a_server_is_one_plain_component() {
+        for (name, safe) in [
+            ("", "download"),
+            (".", "download"),
+            ("..", "download"),
+            ("../x", "x"),
+            ("..\\..\\x.txt", "x.txt"),
+            ("C:\\x", "x"),
+            ("/etc/cron.d/job", "job"),
+            ("dir/", "download"),
+            ("invoice\u{202E}fdp.exe", "invoicefdp.exe"),
+            ("a\u{2028}b\r\nc.txt", "abc.txt"),
+            ("CON", "_CON"),
+            ("NUL.txt", "_NUL.txt"),
+            ("COM1", "_COM1"),
+        ] {
+            let got = safe_file_name(name);
+            assert_eq!(got, safe, "{name:?}");
+            assert!(!got.contains(['/', '\\']), "{got:?}");
+            assert!(!got.chars().any(char::is_control), "{got:?}");
+        }
+        assert!(safe_file_name(&"y".repeat(500)).chars().count() <= 100);
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_file_and_leaves_no_temp_file() {
+        let dir = SaveDir::new();
+        let target = dir.0.join("report.pdf");
+        std::fs::write(&target, b"the old file").unwrap();
+        let failed = write_atomic(&target, |file| {
+            use std::io::Write as _;
+            file.write_all(b"half of the new file")?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        });
+        assert_eq!(failed.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read(&target).unwrap(), b"the old file");
+        assert_eq!(dir.names(), ["report.pdf"], "no half file is left");
+    }
+
+    #[test]
+    fn a_failed_write_to_a_new_name_leaves_nothing() {
+        let dir = SaveDir::new();
+        let target = dir.0.join("new.bin");
+        let failed = write_atomic(&target, |_| Err(std::io::ErrorKind::Other.into()));
+        assert!(failed.is_err());
+        assert!(dir.names().is_empty(), "{:?}", dir.names());
+    }
+
+    #[test]
+    fn a_good_write_replaces_the_file_whole() {
+        let dir = SaveDir::new();
+        let target = dir.0.join("report.pdf");
+        std::fs::write(&target, b"old and longer than the new one").unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime
+            .block_on(write_file(target.clone(), b"new".to_vec()))
+            .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(dir.names(), ["report.pdf"]);
+    }
+
+    #[test]
+    fn a_write_that_cannot_start_says_why_by_kind() {
+        let dir = SaveDir::new();
+        let missing = dir.0.join("no-such-folder").join("a.txt");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert_eq!(
+            runtime.block_on(write_file(missing, Vec::new())),
+            Err(WriteError::Other)
+        );
+        for (kind, reason) in [
+            (std::io::ErrorKind::PermissionDenied, WriteError::Permission),
+            (
+                std::io::ErrorKind::ReadOnlyFilesystem,
+                WriteError::Permission,
+            ),
+            (std::io::ErrorKind::StorageFull, WriteError::Full),
+            (std::io::ErrorKind::QuotaExceeded, WriteError::Full),
+            (std::io::ErrorKind::NotFound, WriteError::Other),
+            (std::io::ErrorKind::Other, WriteError::Other),
+        ] {
+            assert_eq!(write_error(&kind.into()), reason, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_taken_name_gets_a_number_and_the_taken_file_is_untouched() {
+        let dir = SaveDir::new();
+        std::fs::write(dir.0.join("a.pdf"), b"mine").unwrap();
+        let first = reserve_name(&dir.0, "a.pdf").unwrap();
+        let second = reserve_name(&dir.0, "../a.pdf").unwrap();
+        assert_eq!(first.file_name().unwrap(), "a (1).pdf");
+        assert_eq!(second.file_name().unwrap(), "a (2).pdf");
+        assert_eq!(std::fs::read(dir.0.join("a.pdf")).unwrap(), b"mine");
+        let plain = reserve_name(&dir.0, "notes").unwrap();
+        let again = reserve_name(&dir.0, "notes").unwrap();
+        assert_eq!(plain.file_name().unwrap(), "notes");
+        assert_eq!(again.file_name().unwrap(), "notes (1)");
+    }
+
+    #[test]
+    fn save_to_downloads_never_overwrites_and_leaves_no_empty_file_on_failure() {
+        let dir = SaveDir::new();
+        std::fs::write(dir.0.join("clip.mp4"), b"mine").unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let saved = runtime
+            .block_on(write_new(
+                dir.0.clone(),
+                "clip.mp4".into(),
+                b"theirs".to_vec(),
+            ))
+            .unwrap();
+        assert_eq!(saved.file_name().unwrap(), "clip (1).mp4");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(dir.0.join("clip.mp4")).unwrap(), b"mine");
+        // A folder that isn't there: nothing is made.
+        let gone = dir.0.join("gone");
+        assert_eq!(
+            runtime.block_on(write_new(gone, "a.txt".into(), Vec::new())),
+            Err(WriteError::Other)
+        );
+        assert_eq!(dir.names(), ["clip (1).mp4", "clip.mp4"]);
     }
 
     #[test]
