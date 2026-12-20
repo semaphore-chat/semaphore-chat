@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +38,7 @@ import app.semaphorechat.android.screens.InvitesActions
 import app.semaphorechat.android.screens.RoleActions
 import app.semaphorechat.android.screens.RolesActions
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.UserPageModel
 import app.semaphorechat.android.screens.SettingsActions
 import app.semaphorechat.android.screens.StorageActions
 import app.semaphorechat.android.screens.StorageFilter
@@ -109,24 +112,39 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
         }
     }
     val safeRights = rights ?: InstanceRights()
+    val openSection = remember(store, model) {
+        { section: InstanceAdminSection ->
+            if (section == InstanceAdminSection.Users) store.startUsers()
+            model.navigator.openInstanceAdminSection(section)
+        }
+    }
     when {
-        route.userId != null -> InstanceUserScreen(
-            page = state.user,
-            rights = safeRights,
-            actions = remember(store) {
-                UserActions(
-                    onAsk = store::askPanel,
-                    onUnban = store::unban,
-                    onCancel = store::cancelPanel,
-                    onConfirm = store::confirm,
-                    onPassword = store::setPassword,
-                    onQuota = store::setUserQuotaText,
-                    onToggleRole = store::toggleRole,
-                    onRetry = store::retry,
-                )
-            },
-            onBack = model::back,
-        )
+        route.userId != null -> {
+            val context = LocalContext.current
+            SecureWindow(resetPasswordOnScreen(state.user))
+            InstanceUserScreen(
+                page = state.user,
+                rights = safeRights,
+                actions = remember(store, context) {
+                    UserActions(
+                        onAsk = store::askPanel,
+                        onUnban = store::unban,
+                        onCancel = store::cancelPanel,
+                        onConfirm = store::confirm,
+                        onPassword = store::setPassword,
+                        onPasswordVisible = store::setPasswordVisible,
+                        onGeneratePassword = store::generatePassword,
+                        onCopyPassword = {
+                            copyToClipboard(context, "password", store.model.value.user.password, InstanceAdminText.COPIED, sensitive = true)
+                        },
+                        onQuota = store::setUserQuotaText,
+                        onToggleRole = store::toggleRole,
+                        onRetry = store::retry,
+                    )
+                },
+                onBack = model::back,
+            )
+        }
         route.communityId != null -> InstanceCommunityScreen(
             community = state.community,
             rights = safeRights,
@@ -166,7 +184,7 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
         )
         route.section == null -> InstanceAdminListScreen(
             rights = rights,
-            onOpen = { model.navigator.openInstanceAdminSection(it) },
+            onOpen = openSection,
             onBack = model::back,
         )
         route.section == InstanceAdminSection.Dashboard -> InstanceDashboardScreen(
@@ -174,7 +192,11 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
             rights = safeRights,
             actions = remember(store) {
                 DashboardActions(
-                    onOpen = { model.navigator.openInstanceAdminSection(it) },
+                    onOpen = openSection,
+                    onOpenBanned = {
+                        store.openBannedUsers()
+                        model.navigator.openInstanceAdminSection(InstanceAdminSection.Users)
+                    },
                     onOpenStorage = { percent ->
                         store.openStorage(percent)
                         model.navigator.openInstanceAdminSection(InstanceAdminSection.Storage)
@@ -272,6 +294,14 @@ private fun InvitesHost(
 ) {
     val store = model.store.instanceAdmin
     val context = LocalContext.current
+    LaunchedEffect(state.invites.createdLink) {
+        val link = state.invites.createdLink ?: return@LaunchedEffect
+        copyToClipboard(context, "invite link", link, InstanceAdminText.INVITE_CREATED_COPIED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(context, InstanceAdminText.INVITE_CREATED_COPIED, Toast.LENGTH_SHORT).show()
+        }
+        store.consumeCreatedLink()
+    }
     val actions = remember(store, context) {
         InvitesActions(
             onCreate = store::openCreate,
@@ -292,3 +322,6 @@ private fun InvitesHost(
     }
     InstanceInvitesScreen(state.invites, rights, actions, onBack = model::back)
 }
+
+/** Someone else's new password, readable on screen: the window keeps out of screenshots and Recents. */
+internal fun resetPasswordOnScreen(page: UserPageModel): Boolean = page.passwordVisible && page.password.isNotEmpty()

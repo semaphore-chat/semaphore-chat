@@ -425,6 +425,38 @@ Stories: `kit-text-field--states`, `kit-text-field--shapes`,
 `kit-text-field--multiline`, `kit-text-field--narrow`,
 `kit-text-field--states-light`, `kit-text-field--states-tinted`.
 
+## PasswordField
+
+A TextField for a password, with a button at its end that shows or hides the text.
+
+**Use it when** a password is typed or chosen: signing in, registering, setting
+or resetting a password.
+
+**Do not use it when** the text is not a secret (use TextField), or for a
+one-time code (a TextField).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the field. Shown above it.|
+|`helper`|text|none|A line of help under the field.|
+|`error`|text (web, Android); true, false (desktop, with `helper` as the message)|none|Marks the field invalid and shows the message in place of the helper.|
+|`required`|true, false|false|Marks the field as required.|
+|`disabled`|true, false|false|The field and its button are not available.|
+|`visible`|true, false|the field's own state, hidden|Whether the text shows. Pass it to show a password a dialog generated.|
+|`onVisibilityChange`|a function|none|Called with the new value when the button is pressed (desktop `on_visibility`, Android `onVisibleChange`).|
+|`autoComplete`|`current-password`, `new-password`|none (required on the web)|Which password a manager may fill: the one being entered, or a new one. On Android `contentType` says the same.|
+
+The button is named "Show password" in both states and is a pressed button
+(`aria-pressed`, selected on Android): its icon is an eye that is struck through
+while the text shows. Pressing it keeps the text, the caret and the focus
+where they were. The web hides the text again on a submit, so a password that
+was shown is never left on screen after signing in.
+
+Stories: on the web `kit-password-field--empty`, `--filled-hidden`, `--shown`,
+`--error`, `--disabled` and the light ones; on desktop and Android
+`kit-password-field` (hidden, shown, error, disabled, on a card), and
+`kit-password-field-light` on desktop.
+
 ## ColourField
 
 A colour: a row of ready-made swatches, then a hex field for any other colour.

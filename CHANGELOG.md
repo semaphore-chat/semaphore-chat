@@ -9,10 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### ⚠️ Breaking changes / upgrade checklist
 
+- **One new database migration.** It adds `User.lastActiveAt` and fills it from each user's newest session. It is additive and runs with the normal `prisma migrate deploy`. (#1372)
+- **A private `general` channel no longer gets new members.** New members are put on `general`'s list only while it is public. People already on the list stay. If your `general` is private and new members should see it, add them under Private Channels or make it public. (#1371)
+
 - **The replay worker and composite replay are gone; remove their settings.** Replay now always records through the replay recorder and copies H.264 chunks, with no transcode anywhere. The recorder is the only replay path, and the Helm chart still ships it off: enable `recorder.enabled` and `replayStorage.enabled` together, with a storage class that supports `ReadWriteMany` (or `replayStorage.nfs`), or replay stays unavailable. Remove these Helm values, which the chart no longer reads (they do nothing): `replay.recording`, `replay.encoder`, `replay.encoderDevice`, `replay.hwQuality`, `replay.encoderFallback`, `replay.x264`, every `replayWorker.*` value, `recorder.h264`, `networkPolicy.extraReplayWorkerFrom` and `networkPolicy.replayWorkerEgress`. Remove these environment variables; nothing reads them any more: `REPLAY_EGRESS_OUTPUT_PATH`, `REPLAY_SEGMENT_CLEANUP_AGE_MINUTES`, `REPLAY_RECORDING`, `REPLAY_ENCODER`, `REPLAY_ENCODER_DEVICE`, `REPLAY_HW_QUALITY`, `REPLAY_ENCODER_FALLBACK`, `REPLAY_X264_PRESET`, `REPLAY_X264_CRF`, `REPLAY_CLIP_WORKER_CONCURRENCY` and `RECORDER_H264`. The `replay-worker` image is no longer published; delete any Deployment still running it.
 - **Messages are limited to 4000 characters.** The server now refuses a new message, an edit, a thread reply or a webhook post whose text is longer than 4000 characters (counted in Unicode code points, so an emoji counts as one), with a 400 "Message is too long (max 4000 characters)" and the new error code `MESSAGE_TOO_LONG`. A mention counts as the text readers see: a `@here`/`@channel` mention counts `@` and its kind, a `#channel` mention counts 16 characters (the `#unknown-channel` fallback, since the server stores no channel name), and a hand-made span cannot be made to draw more than it counts. A message may also carry at most 1000 spans (`MAX_MESSAGE_SPANS`), and a special mention may only name `here` or `channel`; anything else is a 400. Existing longer messages stay readable; editing one must bring it under the limit. The limit is in `shared/` (`MAX_MESSAGE_LENGTH`) and the public instance settings now carry `maxMessageLength`, so clients can show a counter (web, desktop and Android counters follow). Webhooks were already capped at 4000 UTF-16 units and are now counted the same way as everything else (#1167).
 
 ### Added
+
+- **The native desktop app keeps trying to reach your server when it starts.** It waits a little longer after each try, up to a minute, and tries at once when the network is back or the computer wakes. "Try again" and "Sign in again" stay. The Android app does the same while it is open. (#PRN)
+- **Change server asks first in the native desktop app.** The dialog tests the new address before it signs you out, can be cancelled until then, and lets you name the server. The sign-in screen's "Change server" has Cancel too, and the name is kept over a restart. (#PRN)
+- **A note after a crash in the native desktop app.** The next start says that the app closed unexpectedly and offers the folder with the report. Nothing is sent. (#PRN)
+- **Keyboard shortcuts in the account menu** of the native desktop app. (#PRN)
+
+- **Make an existing channel private or public in the native desktop app.** Edit Channel has the Private Channel switch, with what changes for whom. (#1371, #1374)
+- **Reset a user's password with a password you can see (native desktop and Android).** The field has a show button, and Generate fills in a strong password that you can copy. The password is dropped when the dialog closes. (#1374)
+- **Last seen in the native admin user list.** Each user shows when they joined and when they were last seen, or "No activity recorded". Only admins see it. (#1372, #1374)
+- **Create an instance invite with no community in the native apps,** and its link is copied when it is created. (#1374)
+- **The Banned number on the native admin dashboard opens the banned users.** (#1374)
 
 - **Dismiss a mention in the native desktop app's Inbox.** Every row on All and Mentions has a Dismiss button. Dismissing an unread one marks it read first. (#1370)
 - **Reading a chat on another device clears its notification on your Android phone, even while the app is closed.** Messages that arrived after the one you read stay. Needs this version of both the server and the app. (#1367, #1370)
@@ -28,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Sign-in says what went wrong, in the native apps:** a wrong password, too many tries, no connection, a connection that isn't secure, a banned account, or a problem on the server. When a session ends, the sign-in screen says why: banned, deleted, password changed, signed out from another device, or ended. (#1373, #PRN)
+- **Enter submits every sign-in form in the native desktop app,** and an empty field is named instead of sent. (#PRN)
+- **Downloads in the native desktop app start in your Downloads folder** and say when they are saved or why they failed. (#PRN)
+- **The native settings follow each right on its own.** With only the right to add people to a private channel, or only the right to remove them, you get that action instead of neither. People who can time someone out but not see the ban list now get the Timeouts list. (#1374)
+- **The `general` channel can't be deleted.** New members start there. The server refuses it, and the native desktop app no longer offers it. You can still rename it. (#1371, #1374)
 - **The Inbox number in the native desktop app counts everything unread: DMs, mentions and replies.** The tray shows the same number, so it now keeps counting unread DMs after "Mark all read". A reply in a DM's thread gets a row on Mentions. (#1370)
 - **Sounds play in the native desktop app when desktop notifications are off.** They are two separate switches, as in the web app. If you turned notifications off for silence, turn sounds off too. (#1370)
 - **Turning on Do Not Disturb in the native desktop app fills in 22:00 to 08:00.** Before, it silently meant all day; clear both times for that. (#1370)
@@ -47,6 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The native desktop app says when it can't keep you signed in.** If the computer's password store doesn't work, the sign-in screen says you will need to sign in at each start. (#PRN)
+- **Changing server in the native desktop app no longer signs you out before the new server has answered.** (#PRN)
+- **Making a channel private no longer locks you out of it.** The person who does it is now put on its member list. (#1371)
+- **`@here` notifies the people who are online.** It notified nobody. (#1371)
+- **The Edit Channel dialog in the native desktop app keeps its buttons in view in a short window.** (#1374)
+- **Signing up with an invite says so when it fails.** In a rare case it answered as if it had worked and no account existed. (#1371)
 - **A failed save of notification settings in the native desktop app says so and keeps your changes.** They were dropped without a message. (#1370)
 - **Opening a chat in the native apps also clears notifications that arrived as a push.** (#1370)
 - **A failed edit in the native desktop app keeps what you typed.** The editor closed as soon as you pressed Save and, if the server refused, the new text was gone. It now stays open and busy until the server answers: on success it closes, on a refusal it keeps the text, mentions and removed files and shows the reason above the field, and Save tries again.

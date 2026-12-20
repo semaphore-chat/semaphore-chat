@@ -56,6 +56,35 @@ describe('ChannelAccessService', () => {
     db.communityTimeout.findMany.mockResolvedValue([]);
   });
 
+  describe('currentAccess', () => {
+    it('reads memberships and visible channels from the database, only for communities the user is still in', async () => {
+      db.membership.findMany.mockResolvedValue([{ communityId: COMMUNITY }]);
+      db.channel.findMany.mockResolvedValue([
+        channel('public'),
+        channel('private-out', true),
+      ]);
+
+      const access = await service.currentAccess(USER, [COMMUNITY, 'gone']);
+
+      expect(db.membership.findMany).toHaveBeenCalledWith({
+        where: { userId: USER, communityId: { in: [COMMUNITY, 'gone'] } },
+        select: { communityId: true },
+      });
+      expect([...access.communityIds]).toEqual([COMMUNITY]);
+      expect([...access.channelIds]).toEqual(['public']);
+    });
+
+    it('is empty once every membership is gone', async () => {
+      db.membership.findMany.mockResolvedValue([]);
+      db.channel.findMany.mockResolvedValue([channel('public')]);
+
+      const access = await service.currentAccess(USER, [COMMUNITY]);
+
+      expect(access.communityIds.size).toBe(0);
+      expect(access.channelIds.size).toBe(0);
+    });
+  });
+
   describe('visibleChannelIds', () => {
     it('hides private channels the user is not in, shows the ones they are', async () => {
       db.channel.findMany.mockResolvedValue([

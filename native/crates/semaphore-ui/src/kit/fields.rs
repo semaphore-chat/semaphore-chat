@@ -5,9 +5,9 @@
 //! [`notched`] and [`floating_label`] are the old outlined frame, for the hand-built multiline
 //! fields of screens not yet on the design system (epic #848).
 
-use super::Icon;
 use super::controls::field_label;
 use super::look::{Surface, c, focus_ring, stand_out_fill, styled_text};
+use super::{Icon, IconButton, ValueAction};
 use crate::theme::SemTheme;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable as _;
@@ -232,6 +232,8 @@ pub struct TextField {
     disabled: bool,
     shape: FieldShape,
     start_icon: Option<LoungeIcon>,
+    /// A control drawn after the input (a [`PasswordField`]'s reveal toggle).
+    end: Option<AnyElement>,
     on: Option<Surface>,
 }
 
@@ -253,6 +255,7 @@ impl TextField {
             disabled: false,
             shape: FieldShape::default(),
             start_icon: None,
+            end: None,
             on: None,
         }
     }
@@ -276,6 +279,7 @@ impl TextField {
             disabled: false,
             shape: FieldShape::default(),
             start_icon: None,
+            end: None,
             on: None,
         }
     }
@@ -327,6 +331,12 @@ impl TextField {
 
     pub fn on_surface(mut self, on: Surface) -> Self {
         self.on = Some(on);
+        self
+    }
+
+    /// A control after the input, inside the box.
+    fn end(mut self, end: impl IntoElement) -> Self {
+        self.end = Some(end.into_any_element());
         self
     }
 }
@@ -415,7 +425,8 @@ impl RenderOnce for TextField {
                                 .child(styled_text(TEXT_BODY, shown))
                         }),
                 ),
-        );
+        )
+        .children(self.end);
         shell(
             ElementId::NamedChild(std::sync::Arc::new(self.id), "shell".into()),
             (!self.label_hidden).then(|| label_row(self.label, self.required, &p)),
@@ -423,6 +434,153 @@ impl RenderOnce for TextField {
             message(message_id, self.helper, self.error, &p),
             self.disabled,
         )
+    }
+}
+
+/// A password field (`PasswordField`): a [`TextField`] with a reveal toggle at its end. The toggle
+/// is a pressed button, "Show password", that switches the state between masked and plain text; the
+/// text and caret stay. Hold the state from [`text_state`] as for a `TextField` (any `masked`: the
+/// field sets it from the visibility). Without [`PasswordField::visible`] the field keeps its own
+/// visibility; pass it to show a value a dialog generated, and hear the toggle with
+/// [`PasswordField::on_visibility`].
+#[derive(IntoElement)]
+pub struct PasswordField {
+    id: ElementId,
+    state: Entity<InputState>,
+    label: SharedString,
+    helper: Option<SharedString>,
+    error: bool,
+    required: bool,
+    disabled: bool,
+    visible: Option<bool>,
+    on_visibility: Option<ValueAction<bool>>,
+    on: Option<Surface>,
+}
+
+impl PasswordField {
+    pub fn new(
+        id: impl Into<ElementId>,
+        state: &Entity<InputState>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            label: label.into(),
+            helper: None,
+            error: false,
+            required: false,
+            disabled: false,
+            visible: None,
+            on_visibility: None,
+            on: None,
+        }
+    }
+
+    /// A line of help under the field; with [`PasswordField::error`], the error message.
+    pub fn helper(mut self, helper: impl Into<SharedString>) -> Self {
+        self.helper = Some(helper.into());
+        self
+    }
+
+    /// Marks the field invalid: a danger border, and the helper drawn as the error.
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// Disabled: the field and its toggle.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Whether the password shows as text. Controlled: the caller owns it.
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.visible = Some(visible);
+        self
+    }
+
+    /// Hears the toggle, with the new visibility. The state's mask is already set.
+    pub fn on_visibility(
+        mut self,
+        handler: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_visibility = Some(std::rc::Rc::new(handler));
+        self
+    }
+
+    pub fn on_surface(mut self, on: Surface) -> Self {
+        self.on = Some(on);
+        self
+    }
+}
+
+impl RenderOnce for PasswordField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let own = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "visible".into()),
+            cx,
+            |_, _| false,
+        );
+        // The mask last put on the state, as the state has no getter. `None` before the first frame.
+        let applied = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "masked".into()),
+            cx,
+            |_, _| None::<bool>,
+        );
+        let visible = self.visible.unwrap_or_else(|| *own.read(cx));
+        // The mask follows the visibility, so a caller that shows a generated value needs nothing else.
+        if *applied.read(cx) != Some(!visible) {
+            applied.update(cx, |applied, _| *applied = Some(!visible));
+            self.state
+                .update(cx, |state, cx| state.set_masked(!visible, window, cx));
+        }
+        let toggle = {
+            let state = self.state.clone();
+            let handler = self.on_visibility;
+            IconButton::new(
+                ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "toggle".into()),
+                if visible {
+                    LoungeIcon::EyeOff
+                } else {
+                    LoungeIcon::Eye
+                },
+                "Show password",
+            )
+            .small()
+            .toggle(visible)
+            .disabled(self.disabled)
+            .on_click(move |_, window, cx| {
+                let next = !visible;
+                state.update(cx, |state, cx| state.set_masked(!next, window, cx));
+                applied.update(cx, |applied, _| *applied = Some(!next));
+                own.update(cx, |own, cx| {
+                    *own = next;
+                    cx.notify();
+                });
+                if let Some(handler) = &handler {
+                    handler(next, window, cx);
+                }
+            })
+        };
+        let mut field = TextField::new(self.id, &self.state, self.label)
+            .error(self.error)
+            .required(self.required)
+            .disabled(self.disabled)
+            .end(toggle);
+        if let Some(helper) = self.helper {
+            field = field.helper(helper);
+        }
+        if let Some(on) = self.on {
+            field = field.on_surface(on);
+        }
+        field
     }
 }
 

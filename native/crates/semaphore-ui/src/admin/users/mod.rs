@@ -42,6 +42,17 @@ const STATUS_LABELS: [&str; 3] = ["All", "Active", "Banned"];
 /// The Role filter's labels: `AdminUserQuery::owners` `None`, `Some(true)`, `Some(false)`.
 const ROLE_LABELS: [&str; 3] = ["All", "Owner", "User"];
 
+/// The password an administrator typed or generated for someone. It travels in an event, and an
+/// event can be printed, so its `Debug` never shows the text: `NewPassword(..)`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NewPassword(pub String);
+
+impl std::fmt::Debug for NewPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NewPassword(..)")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum UsersEvent {
     /// The filters changed: the owner reads `Core::admin_users(query)` and calls `set_view`.
@@ -60,7 +71,10 @@ pub enum UsersEvent {
     /// Confirmed: `Core::delete_user`.
     Delete { user_id: String },
     /// `Core::reset_user_password(user_id, password)`.
-    ResetPassword { user_id: String, password: String },
+    ResetPassword {
+        user_id: String,
+        password: NewPassword,
+    },
     /// `Core::set_user_owner(user_id, owner)`.
     SetOwner { user_id: String, owner: bool },
     /// `Core::assign_instance_role(user_id, role_id)`.
@@ -115,6 +129,17 @@ pub struct UsersPage {
     status: Entity<SelectState<Vec<SharedString>>>,
     role: Entity<SelectState<Vec<SharedString>>>,
     password: Entity<InputState>,
+    /// Whether the new password shows as text. Off whenever the dialog opens or closes.
+    password_visible: bool,
+    /// "Copied to clipboard." shows under the field.
+    password_copied: bool,
+    /// The last Generate found no random source.
+    password_failed: bool,
+    /// The password's text is still to be dropped: `reset` has no `Window`, so the next render
+    /// does it (as `sync_filters` does its controls).
+    clear_password: bool,
+    /// Makes a password; `semaphore_core::password::generate_password`, except in a test or story.
+    generator: fn() -> Result<String, semaphore_core::CoreError>,
     quota: Entity<InputState>,
     debounce: Option<Task<()>>,
     /// The filters the controls stand for: the query last sent, or the view's when it changed
@@ -144,6 +169,15 @@ impl UsersPage {
                     page.search_changed(&typed, cx);
                 }
             }),
+            cx.subscribe_in(&password, window, |page, _, event, _, cx| {
+                // A copy is of what was in the field then: an edit takes the note back.
+                if let InputEvent::Change = event
+                    && page.password_copied
+                {
+                    page.password_copied = false;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&status, window, |page, _, event, _, cx| {
                 let SelectEvent::Confirm(Some(label)) = event else {
                     return;
@@ -170,6 +204,11 @@ impl UsersPage {
             status,
             role,
             password,
+            password_visible: false,
+            password_copied: false,
+            password_failed: false,
+            clear_password: false,
+            generator: semaphore_core::password::generate_password,
             quota,
             debounce: None,
             emitted: AdminUserQuery::default(),
@@ -270,6 +309,11 @@ impl UsersPage {
         self.open_id = None;
         self.pending = None;
         self.error = None;
+        // Whatever was typed or generated goes with the dialog, and the field is masked again.
+        self.password_visible = false;
+        self.password_copied = false;
+        self.password_failed = false;
+        self.clear_password = true;
     }
 
     /// The open user's op, or an empty one while it's still being read.
@@ -396,6 +440,20 @@ impl UsersPage {
         });
     }
 
+    /// Empties the password field and masks it, once `reset` asked for it.
+    fn drop_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.clear_password) {
+            return;
+        }
+        let password = self.password.clone();
+        cx.defer_in(window, move |_, window, cx| {
+            password.update(cx, |field, cx| {
+                field.set_value("", window, cx);
+                field.set_masked(true, window, cx);
+            });
+        });
+    }
+
     /// What was typed in the search field, after `panel/search.rs`'s 300 ms debounce. Emptying it
     /// asks at once, so clearing the search shows everyone without a wait.
     fn search_changed(&mut self, typed: &str, cx: &mut Context<Self>) {
@@ -491,6 +549,7 @@ fn role_index(owners: Option<bool>) -> usize {
 impl Render for UsersPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_filters(window, cx);
+        self.drop_password(window, cx);
         let body = self.body(window, cx);
         let dialog = self.dialog(cx);
         div().relative().size_full().child(body).children(dialog)

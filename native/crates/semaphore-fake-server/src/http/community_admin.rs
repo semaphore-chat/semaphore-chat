@@ -491,38 +491,58 @@ async fn update_channel(
             "Changing channel privacy requires the manage channel permissions permission",
         );
     }
+    let makes_private = privacy_changes && update.is_private == Some(true);
+    let actor_is_member = makes_private && admin::is_member(&inner, &community.id, &user);
     let updated = {
         let mut admin = lock(&inner.admin);
-        let Some(community) = admin.community_mut(&inner, &community.id) else {
-            return not_found(&inner, "Channel not found");
+        let updated = {
+            let Some(current) = admin.community_mut(&inner, &community.id) else {
+                return not_found(&inner, "Channel not found");
+            };
+            if let Some(name) = &update.name
+                && current
+                    .channels
+                    .iter()
+                    .any(|channel| channel.id != id && channel.name == name.to_string())
+            {
+                return conflict(
+                    &inner,
+                    "Channel with this name already exists in the community",
+                );
+            }
+            let Some(channel) = current.channels.iter_mut().find(|c| c.id == id) else {
+                return not_found(&inner, "Channel not found");
+            };
+            if let Some(name) = &update.name {
+                channel.name = name.to_string();
+            }
+            if let Some(private) = update.is_private {
+                channel.is_private = private;
+            }
+            if let Some(slowmode) = update.slowmode_seconds {
+                channel.slowmode_seconds = slowmode;
+            }
+            if let Some(position) = update.position {
+                channel.position = position as i64;
+            }
+            channel.clone()
         };
-        if let Some(name) = &update.name
-            && community
-                .channels
-                .iter()
-                .any(|channel| channel.id != id && channel.name == name.to_string())
-        {
-            return conflict(
-                &inner,
-                "Channel with this name already exists in the community",
-            );
+        // The actor keeps access to a channel they made private, if they are in the community.
+        if actor_is_member {
+            admin.seed(&inner);
+            let members = admin.private_members.entry(id.clone()).or_default();
+            if !members.iter().any(|member| member.user_id == user) {
+                members.push(ChannelMembershipResponseDto {
+                    added_by: Some(user.clone()),
+                    channel_id: id.clone(),
+                    id: entity(&id, &user),
+                    joined_at: inner.now(),
+                    user: inner.user_entity(&user),
+                    user_id: user.clone(),
+                });
+            }
         }
-        let Some(channel) = community.channels.iter_mut().find(|c| c.id == id) else {
-            return not_found(&inner, "Channel not found");
-        };
-        if let Some(name) = &update.name {
-            channel.name = name.to_string();
-        }
-        if let Some(private) = update.is_private {
-            channel.is_private = private;
-        }
-        if let Some(slowmode) = update.slowmode_seconds {
-            channel.slowmode_seconds = slowmode;
-        }
-        if let Some(position) = update.position {
-            channel.position = position as i64;
-        }
-        channel.clone()
+        updated
     };
     if privacy_changes {
         inner.emit_to_users(
@@ -551,6 +571,12 @@ async fn delete_channel(
         return not_found(&inner, "Channel not found");
     };
     tri!(allows(&inner, &user, &community.id, "DELETE_CHANNEL"));
+    if channel.name == "general" {
+        return forbidden(
+            &inner,
+            "The general channel can't be deleted: new members are added to it.",
+        );
+    }
     // Told before it goes, and only whoever could see it.
     inner.emit_to_users(
         &admin::audience(&inner, &channel),

@@ -113,6 +113,8 @@ pub struct W5aState {
     pub(crate) deleting: HashSet<String>,
     /// Channels whose removal was announced.
     pub(crate) removed_channels: HashSet<String>,
+    /// By community: channels a list that is being read again no longer named.
+    pub(crate) missing_channels: HashMap<String, HashSet<String>>,
 }
 
 /// W5-A's cached responses, inside `CacheValue::W5a`. The emoji tab's list is a
@@ -501,6 +503,36 @@ impl State {
         });
     }
 
+    /// The channels this user can no longer see, from a channel list that just arrived: those the
+    /// list it replaces had and it doesn't. A dirty list is read again, so nothing is dropped for
+    /// it, but what it lacks is kept: it replaces the cached list the next answer is compared to.
+    pub(crate) fn w5a_lost_channels(
+        &mut self,
+        key: &QueryKey,
+        new: &[wire::ChannelDto],
+        dirty: bool,
+    ) -> Vec<String> {
+        let community_id = key.segments.get(1).cloned().unwrap_or_default();
+        let mut missing = self
+            .w5a
+            .missing_channels
+            .remove(&community_id)
+            .unwrap_or_default();
+        if let Some(old) = self.cache.channels(key) {
+            missing.extend(old.iter().map(|channel| channel.id.clone()));
+        }
+        missing.retain(|id| !new.iter().any(|channel| &channel.id == id));
+        if dirty {
+            self.w5a.missing_channels.insert(community_id, missing);
+            return Vec::new();
+        }
+        for channel in new {
+            // Back in the list: a later loss is announced again.
+            self.w5a.removed_channels.remove(&channel.id);
+        }
+        missing.into_iter().collect()
+    }
+
     /// A channel is gone for this user: out of its list, its own caches dropped, the call left if
     /// it's there, and `CoreEvent::ChannelRemoved` once.
     pub(crate) fn w5a_drop_channel(&mut self, community_id: &str, channel_id: &str) {
@@ -739,6 +771,8 @@ impl State {
 
     /// A channel as the server has it now: replaced in its list, or added.
     fn w5a_put_channel(&mut self, community_id: &str, channel: wire::ChannelDto) {
+        // Back in the list: a later loss is announced again.
+        self.w5a.removed_channels.remove(&channel.id);
         self.channels_edit(community_id, |channels| {
             match channels.iter_mut().find(|known| known.id == channel.id) {
                 Some(known) => *known = channel,

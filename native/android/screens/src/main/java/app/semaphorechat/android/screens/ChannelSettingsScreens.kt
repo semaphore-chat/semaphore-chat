@@ -419,6 +419,7 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
         actions.onPrivate,
         label = ChannelText.PRIVATE,
         description = when {
+            form.canChangePrivate && privateMovedNote(channel, form.draft.isPrivate) != null -> privateMovedNote(channel, form.draft.isPrivate)!!
             form.canChangePrivate || !form.canEdit -> ChannelText.PRIVATE_DESCRIPTION
             channel.managePermissions == null -> ChannelText.PRIVATE_CHECKING
             else -> ChannelText.PRIVATE_LOCKED

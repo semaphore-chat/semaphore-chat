@@ -10,7 +10,7 @@ use gpui_kit::{TestAppContext, point, px};
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionState, AdminOp, BanDuration, BanListView, BanRequest,
     BanRow, CommunityCaps, ErrorView, LoadState, ModerationLogView, ModerationTargetView,
-    NotAllowed, RemovalCause, TimeoutListView, TimeoutRequest, UserView,
+    NotAllowed, RemovalCause, TimeoutListView, TimeoutRequest, TimeoutRow, UserView,
 };
 
 const NOW: i64 = 1_793_895_120_000;
@@ -475,6 +475,17 @@ fn ban(id: &str, can_lift: bool) -> BanRow {
     }
 }
 
+fn timeout(id: &str, can_lift: bool) -> TimeoutRow {
+    TimeoutRow {
+        user: user(id),
+        moderator: user("mod"),
+        reason: None,
+        created_at_ms: NOW,
+        expires_at_ms: NOW + 600_000,
+        can_lift,
+    }
+}
+
 fn tab_rig(
     cx: &mut TestAppContext,
     caps: CommunityCaps,
@@ -562,6 +573,54 @@ fn the_log_says_when_it_is_loading_more_or_done(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_timeout_only_user_sees_timeouts_and_removes_one_while_bans_are_locked(
+    cx: &mut TestAppContext,
+) {
+    let timeout_only = CommunityCaps {
+        timeout: true,
+        ..CommunityCaps::default()
+    };
+    let rig: Rig<ModerationTab, ModerationTabEvent> = rig(cx, 1200., move |window, cx| {
+        let mut tab = ModerationTab::new(window, cx);
+        tab.set_time(TimeFormat::fixed(NOW), cx);
+        tab.set_caps(timeout_only, cx);
+        tab.set_bans(
+            BanListView {
+                state: LoadState::Ready,
+                community_id: "c".into(),
+                bans: vec![ban("ana", true)],
+                ..BanListView::default()
+            },
+            cx,
+        );
+        tab.set_timeouts(
+            TimeoutListView {
+                state: LoadState::Ready,
+                community_id: "c".into(),
+                timeouts: vec![timeout("ana", true), timeout("bo", false)],
+                ..TimeoutListView::default()
+            },
+            cx,
+        );
+        tab.set_log(log_view(1, 1, false), cx);
+        tab
+    });
+    assert!(rig.has(cx, "bans-locked"));
+    assert!(!rig.has(cx, "timeouts-locked"));
+    assert!(!rig.has(cx, "unban-ana"));
+    assert!(rig.has(cx, "timeout-ana"));
+    assert!(rig.has(cx, "timeout-bo"));
+    assert!(rig.has(cx, "lift-timeout-bo-locked"));
+    rig.click(cx, "lift-timeout-ana");
+    rig.click(cx, "lift-timeout-bo");
+    assert_eq!(
+        rig.events(),
+        [ModerationTabEvent::RemoveTimeout { user: user("ana") }]
+    );
+    assert!(rig.has(cx, "log-locked"));
+}
+
+#[gpui_kit::test]
 fn sections_this_user_cant_see_say_so(cx: &mut TestAppContext) {
     let rig = tab_rig(
         cx,
@@ -573,6 +632,12 @@ fn sections_this_user_cant_see_say_so(cx: &mut TestAppContext) {
     );
     assert!(rig.has(cx, "bans-locked"));
     assert!(rig.has(cx, "timeouts-locked"));
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("timeouts-locked").label().map(str::to_owned)
+        }),
+        Some(crate::community_settings::rules::needs("Timeout users"))
+    );
     assert!(!rig.has(cx, "unban-ana"));
     assert!(rig.has(cx, "log-list"));
     let none = tab_rig(cx, caps(false), log_view(1, 1, false));

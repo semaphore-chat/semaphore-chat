@@ -10,6 +10,10 @@ import { CreateChannelMembershipDto } from './dto/create-channel-membership.dto'
 import { ChannelMembershipResponseDto } from './dto/channel-membership-response.dto';
 import { DatabaseService } from '@/database/database.service';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
+import {
+  lockChannel,
+  lockMembershipShared,
+} from '@/channels/channel-lock.util';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { PermissionsService } from '@/roles/permissions.service';
 import { InstanceRole, ModerationAction } from '@prisma/client';
@@ -57,49 +61,44 @@ export class ChannelMembershipService {
       throw new NotFoundException('User not found');
     }
 
-    // Check if user is a member of the community
-    const communityMembership =
-      await this.databaseService.membership.findUnique({
-        where: {
-          userId_communityId: {
-            userId,
-            communityId: channel.communityId,
-          },
-        },
-      });
+    // The last checks and the insert share one transaction, with the channel
+    // and the membership locked (shared) so a concurrent visibility change or
+    // member removal waits for the insert, or the checks see its result
+    const channelMembership = await this.databaseService.$transaction(
+      async (tx) => {
+        const locked = await lockChannel(tx, channelId, 'SHARE');
+        if (!locked) {
+          throw new NotFoundException('Channel not found');
+        }
+        if (!locked.isPrivate) {
+          throw new ForbiddenException(
+            'Cannot manage membership for public channels - users automatically join public channels when they join the community',
+          );
+        }
 
-    if (!communityMembership) {
-      throw new ForbiddenException(
-        'User must be a member of the community before being added to a private channel',
-      );
-    }
+        // Check if user is a member of the community
+        if (!(await lockMembershipShared(tx, userId, channel.communityId))) {
+          throw new ForbiddenException(
+            'User must be a member of the community before being added to a private channel',
+          );
+        }
 
-    // Check if membership already exists
-    const existingMembership =
-      await this.databaseService.channelMembership.findUnique({
-        where: {
-          userId_channelId: {
-            userId,
-            channelId,
-          },
-        },
-      });
+        // Check if membership already exists
+        const existingMembership = await tx.channelMembership.findUnique({
+          where: { userId_channelId: { userId, channelId } },
+        });
+        if (existingMembership) {
+          throw new ConflictException(
+            'User is already a member of this channel',
+          );
+        }
 
-    if (existingMembership) {
-      throw new ConflictException('User is already a member of this channel');
-    }
-
-    const channelMembership =
-      await this.databaseService.channelMembership.create({
-        data: {
-          userId,
-          channelId,
-          addedBy: addedById,
-        },
-        include: {
-          user: { select: PUBLIC_USER_SELECT },
-        },
-      });
+        return tx.channelMembership.create({
+          data: { userId, channelId, addedBy: addedById },
+          include: { user: { select: PUBLIC_USER_SELECT } },
+        });
+      },
+    );
 
     // Emit domain event — the RoomSubscriptionHandler will join sockets
     this.eventEmitter.emit(RoomEvents.CHANNEL_MEMBERSHIP_CREATED, {

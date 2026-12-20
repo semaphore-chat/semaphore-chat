@@ -414,6 +414,7 @@ pub struct IconButton {
     variant: IconButtonVariant,
     color: Option<Hsla>,
     selected: bool,
+    toggle: bool,
     disabled: bool,
     loading: bool,
     unavailable: bool,
@@ -438,6 +439,7 @@ impl IconButton {
             variant: IconButtonVariant::default(),
             color: None,
             selected: false,
+            toggle: false,
             disabled: false,
             loading: false,
             unavailable: false,
@@ -519,6 +521,14 @@ impl IconButton {
     /// A toggle that is on: the fill, with an accent icon.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// A button that is pressed or not, for assistive tech (the web's `aria-pressed`): looks as
+    /// [`IconButton::selected`] and says so in its state. Keep the label the same either way.
+    pub fn toggle(mut self, pressed: bool) -> Self {
+        self.selected = pressed;
+        self.toggle = true;
         self
     }
 
@@ -627,6 +637,13 @@ impl RenderOnce for IconButton {
                 })
             })
             .selected(self.selected)
+            .when(self.toggle, |button| {
+                button.aria_toggled(if self.selected {
+                    gpui_kit::accesskit::Toggled::True
+                } else {
+                    gpui_kit::accesskit::Toggled::False
+                })
+            })
             .accessibility_label(label)
             .when_some(self.tab_stop, |button, stop| button.tab_stop(stop))
             .size(px(self.size.height()))

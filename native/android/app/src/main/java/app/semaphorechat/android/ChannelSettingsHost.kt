@@ -184,7 +184,10 @@ private fun channelFor(
 /** A private channel's Members. */
 @Composable
 private fun ChannelMembersHost(model: AppModel, route: Route.ChannelSettings) {
-    val channel = channelFor(model, route, ::canManageMembers) { it.members }
+    val channel = channelFor(model, route, ::canManageMembers) { it.addMembers || it.removeMembers }
+    val channels = rememberCommunityChannels(model, route.communityId)
+    val channelsState by channels.model.collectOnMain()
+    val rights = ChannelRights.of(channelsState.rights)
     val store = remember(route.channelId) { model.store.channelMembers(route.communityId, route.channelId) }
     val state by store.model.collectOnMain()
     val actions = remember(store) {
@@ -197,7 +200,11 @@ private fun ChannelMembersHost(model: AppModel, route: Route.ChannelSettings) {
             onRetry = model.store::retry,
         )
     }
-    ChannelMembersScreen(state.page(channel), actions, onBack = { model.back() })
+    ChannelMembersScreen(
+        state.page(channel).copy(canAdd = rights.addMembers, canRemove = rights.removeMembers),
+        actions,
+        onBack = { model.back() },
+    )
 }
 
 /**

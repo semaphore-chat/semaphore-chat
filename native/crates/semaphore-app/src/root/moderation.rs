@@ -17,7 +17,7 @@ use super::account::ProfileFrom;
 use super::roles::member_user;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{RemovalCause, UserView, ViewKey};
+use semaphore_core::model::{CommunityCaps, RemovalCause, UserView, ViewKey};
 use semaphore_ui::moderation::{
     ModerationDialog, ModerationDialogEvent, ModerationMenu, ModerationMenuEvent, ModerationTab,
     ModerationTabEvent, RemovedNotice, RemovedNoticeEvent,
@@ -154,6 +154,12 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
             if open.menu.is_some_and(|(c, _)| c == community_id) {
                 out.push(Feed::MenuTarget);
             }
+            // The right to read what a dialog follows may go with it.
+            if open.dialog.is_some_and(|(c, source)| {
+                c == community_id && !matches!(source, Source::Target(_))
+            }) {
+                out.push(Feed::DialogOp);
+            }
             if tab(community_id) {
                 // What the caps let the tab read changes too.
                 out.extend([
@@ -168,6 +174,27 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
         _ => {}
     }
     out
+}
+
+/// Whether the open dialog may follow its source's read with these caps: Unban reads the ban list,
+/// Remove timeout the timeouts, a member's own dialog nothing extra.
+fn dialog_reads(source: &Source, caps: &CommunityCaps) -> bool {
+    match source {
+        Source::Target(_) => true,
+        Source::Bans => caps.view_bans,
+        Source::Timeouts => caps.reads_timeouts(),
+    }
+}
+
+/// Whether a tab feed is a read these caps allow: a read is what fetches.
+fn tab_reads(feed: &Feed, caps: &CommunityCaps) -> bool {
+    match feed {
+        Feed::TabCaps => true,
+        Feed::TabBans => caps.view_bans,
+        Feed::TabTimeouts => caps.reads_timeouts(),
+        Feed::TabLog => caps.view_moderation_log,
+        _ => false,
+    }
 }
 
 /// How long until a timeout ending at `until_ms` should be reported over, by core's clock at
@@ -329,6 +356,12 @@ impl AppRoot {
             Feed::DialogOp => {
                 if let Some(dialog) = &m.dialog {
                     let c = dialog.community_id.clone();
+                    // The same rights check as the tab's reads; without it the dialog closes.
+                    if !dialog_reads(&dialog.source, &core.community_permissions(c.clone()).caps) {
+                        self.moderation.dialog = None;
+                        cx.notify();
+                        return;
+                    }
                     let op = match &dialog.source {
                         Source::Target(user) => core.moderation_target(c, user.clone()).op,
                         Source::Bans => core.bans(c).op,
@@ -344,13 +377,14 @@ impl AppRoot {
                 let c = tab.community_id.clone();
                 let caps = core.community_permissions(c.clone()).caps;
                 // Only what these caps may read: a read is what fetches.
+                if !tab_reads(&feed, &caps) {
+                    return;
+                }
                 tab.view.update(cx, |v, cx| match feed {
                     Feed::TabCaps => v.set_caps(caps, cx),
-                    Feed::TabBans if caps.view_bans => v.set_bans(core.bans(c), cx),
-                    Feed::TabTimeouts if caps.view_bans => v.set_timeouts(core.timeouts(c), cx),
-                    Feed::TabLog if caps.view_moderation_log => {
-                        v.set_log(core.moderation_log(c), cx)
-                    }
+                    Feed::TabBans => v.set_bans(core.bans(c), cx),
+                    Feed::TabTimeouts => v.set_timeouts(core.timeouts(c), cx),
+                    Feed::TabLog => v.set_log(core.moderation_log(c), cx),
                     _ => {}
                 });
             }
@@ -715,6 +749,51 @@ mod tests {
     use core::prelude::v1::test;
 
     #[test]
+    fn a_timeout_only_tab_reads_timeouts_and_never_bans() {
+        let timeout_only = CommunityCaps {
+            timeout: true,
+            ..CommunityCaps::default()
+        };
+        assert!(tab_reads(&Feed::TabCaps, &timeout_only));
+        assert!(tab_reads(&Feed::TabTimeouts, &timeout_only));
+        assert!(!tab_reads(&Feed::TabBans, &timeout_only));
+        assert!(!tab_reads(&Feed::TabLog, &timeout_only));
+        let bans = CommunityCaps {
+            view_bans: true,
+            ..CommunityCaps::default()
+        };
+        assert!(tab_reads(&Feed::TabBans, &bans));
+        assert!(tab_reads(&Feed::TabTimeouts, &bans));
+        let log_only = CommunityCaps {
+            view_moderation_log: true,
+            ..CommunityCaps::default()
+        };
+        assert!(tab_reads(&Feed::TabLog, &log_only));
+        assert!(!tab_reads(&Feed::TabTimeouts, &log_only));
+        assert!(!tab_reads(&Feed::TabBans, &log_only));
+    }
+
+    #[test]
+    fn a_dialog_reads_only_what_the_caps_allow() {
+        let none = CommunityCaps::default();
+        let bans = CommunityCaps {
+            view_bans: true,
+            ..none
+        };
+        let timeout_only = CommunityCaps {
+            timeout: true,
+            ..none
+        };
+        assert!(dialog_reads(&Source::Target("u1".into()), &none));
+        assert!(!dialog_reads(&Source::Bans, &none));
+        assert!(!dialog_reads(&Source::Bans, &timeout_only));
+        assert!(dialog_reads(&Source::Bans, &bans));
+        assert!(!dialog_reads(&Source::Timeouts, &none));
+        assert!(dialog_reads(&Source::Timeouts, &timeout_only));
+        assert!(dialog_reads(&Source::Timeouts, &bans));
+    }
+
+    #[test]
     fn feeds_follow_what_is_open() {
         let target = Source::Target("u1".into());
         let all = Open {
@@ -774,6 +853,10 @@ mod tests {
                 ],
             ),
             (perms("c2"), all, vec![]),
+            // A dialog on the ban or timeout list hears the caps change: its right may go.
+            (perms("c1"), bans_dialog, vec![Feed::DialogOp]),
+            (perms("c1"), timeouts_dialog, vec![Feed::DialogOp]),
+            (perms("c2"), bans_dialog, vec![]),
             // Every community's channels may carry a timeout, open or not.
             (
                 ViewKey::Channels {

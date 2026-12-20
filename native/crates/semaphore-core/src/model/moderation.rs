@@ -23,8 +23,6 @@ pub struct CommunityCaps {
     pub create_channel: bool,
     pub update_channel: bool,
     pub delete_channel: bool,
-    /// Add and remove private channel members (CREATE_MEMBER and DELETE_MEMBER).
-    pub manage_private_members: bool,
     pub manage_channel_permissions: bool,
     pub read_roles: bool,
     pub create_role: bool,
@@ -33,7 +31,10 @@ pub struct CommunityCaps {
     /// Give and take roles (UPDATE_MEMBER), within the rank rule.
     pub assign_roles: bool,
     pub read_members: bool,
+    /// Add private channel members (CREATE_MEMBER).
     pub add_members: bool,
+    /// Remove private channel members (DELETE_MEMBER).
+    pub remove_members: bool,
     pub read_alias_groups: bool,
     pub create_alias_group: bool,
     pub update_alias_group: bool,
@@ -57,6 +58,13 @@ pub struct CommunityCaps {
     pub timeout: bool,
     pub view_bans: bool,
     pub view_moderation_log: bool,
+}
+
+impl CommunityCaps {
+    /// Active timeouts need VIEW_BAN_LIST or TIMEOUT_USER.
+    pub fn reads_timeouts(&self) -> bool {
+        self.view_bans || self.timeout
+    }
 }
 
 /// `Core::community_permissions`. `ViewKey::CommunityPermissions { community_id }` says when to
@@ -230,4 +238,30 @@ pub enum RemovalCause {
     /// This user left it (`Core::leave_community`, here or in another session). Nothing to
     /// announce: close what's open there and go home, without a notice.
     Left,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_timeouts_takes_the_ban_list_or_timeout_right() {
+        for (view_bans, timeout, want) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ] {
+            let caps = CommunityCaps {
+                view_bans,
+                timeout,
+                ..CommunityCaps::default()
+            };
+            assert_eq!(
+                caps.reads_timeouts(),
+                want,
+                "view_bans={view_bans} timeout={timeout}"
+            );
+        }
+    }
 }
