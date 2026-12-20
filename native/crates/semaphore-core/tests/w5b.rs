@@ -129,7 +129,6 @@ fn every(value: bool) -> CommunityCaps {
         create_channel: value,
         update_channel: value,
         delete_channel: value,
-        manage_private_members: value,
         manage_channel_permissions: value,
         read_roles: value,
         create_role: value,
@@ -138,6 +137,7 @@ fn every(value: bool) -> CommunityCaps {
         assign_roles: value,
         read_members: value,
         add_members: value,
+        remove_members: value,
         read_alias_groups: value,
         create_alias_group: value,
         update_alias_group: value,
@@ -243,6 +243,44 @@ async fn the_gating_table_owner_top_holder_mid_rank_member_and_no_roles() {
             .community_permissions(COMMUNITY.into())
             .best_position,
         None
+    );
+}
+
+#[tokio::test]
+async fn create_member_alone_gives_add_members_only() {
+    let mut rig = member_with(|rig| {
+        rig.backend
+            .w3
+            .answer("instance_roles", json!({ "userId": ME, "roles": [] }));
+    })
+    .await;
+    script_me(&rig, &[role_json("adder", 40, &["CREATE_MEMBER"])]);
+    let (_, got) = caps(&mut rig).await;
+    assert_eq!(
+        got,
+        CommunityCaps {
+            add_members: true,
+            ..every(false)
+        }
+    );
+}
+
+#[tokio::test]
+async fn delete_member_alone_gives_remove_members_only() {
+    let mut rig = member_with(|rig| {
+        rig.backend
+            .w3
+            .answer("instance_roles", json!({ "userId": ME, "roles": [] }));
+    })
+    .await;
+    script_me(&rig, &[role_json("remover", 40, &["DELETE_MEMBER"])]);
+    let (_, got) = caps(&mut rig).await;
+    assert_eq!(
+        got,
+        CommunityCaps {
+            remove_members: true,
+            ..every(false)
+        }
     );
 }
 

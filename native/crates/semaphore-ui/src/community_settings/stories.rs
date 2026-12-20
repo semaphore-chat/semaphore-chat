@@ -274,7 +274,6 @@ fn caps_owner() -> CommunityCaps {
         create_channel: true,
         update_channel: true,
         delete_channel: true,
-        manage_private_members: true,
         manage_channel_permissions: true,
         read_roles: true,
         create_role: true,
@@ -283,6 +282,7 @@ fn caps_owner() -> CommunityCaps {
         assign_roles: true,
         read_members: true,
         add_members: true,
+        remove_members: true,
         read_alias_groups: true,
         create_alias_group: true,
         update_alias_group: true,
@@ -1579,6 +1579,34 @@ pub(crate) fn stories() -> Vec<Story> {
                 ),
                 Some(members()),
                 caps_owner(),
+                w,
+                cx,
+            )
+        }),
+        ("community-settings-private-add-only", |_, w, cx| {
+            private_tab(
+                LoadState::Ready,
+                channels(),
+                private_view(LoadState::Ready, people()[..3].to_vec(), AdminOp::default()),
+                Some(members()),
+                CommunityCaps {
+                    add_members: true,
+                    ..CommunityCaps::default()
+                },
+                w,
+                cx,
+            )
+        }),
+        ("community-settings-private-remove-only", |_, w, cx| {
+            private_tab(
+                LoadState::Ready,
+                channels(),
+                private_view(LoadState::Ready, people()[..3].to_vec(), AdminOp::default()),
+                Some(members()),
+                CommunityCaps {
+                    remove_members: true,
+                    ..CommunityCaps::default()
+                },
                 w,
                 cx,
             )

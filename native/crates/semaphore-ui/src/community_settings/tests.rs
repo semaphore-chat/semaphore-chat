@@ -11,7 +11,7 @@ use semaphore_core::model::{AdminActionKind, AdminActionOutcome, AdminActionStat
 use semaphore_core::model::{
     AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelPreset, ChannelRow, CommunityCaps,
     CommunityPatch, CommunitySettingsView, DraftFile, ErrorView, InviteDraft, InviteRow,
-    InvitesView, LoadState, MemberList, MemberView, UserView,
+    InvitesView, LoadState, MemberList, MemberView, PrivateMemberRow, PrivateMembersView, UserView,
 };
 use std::time::Duration;
 
@@ -499,6 +499,21 @@ fn tabs_lock_without_their_permission() {
         CommunityTab::Members.locked(&caps),
         Some("You need the \u{201c}View members\u{201d} permission".into())
     );
+    for private in [
+        CommunityCaps {
+            add_members: true,
+            ..CommunityCaps::default()
+        },
+        CommunityCaps {
+            remove_members: true,
+            ..CommunityCaps::default()
+        },
+    ] {
+        assert!(
+            CommunityTab::PrivateChannels.locked(&private).is_none(),
+            "{private:?}"
+        );
+    }
     assert_eq!(first_open_tab(&none), CommunityTab::Overview);
 }
 
@@ -1008,6 +1023,96 @@ fn members_rig(cx: &mut TestAppContext, caps: CommunityCaps) -> Rig<MembersTab, 
     })
 }
 
+fn private_rig(
+    cx: &mut TestAppContext,
+    caps: CommunityCaps,
+) -> Rig<PrivateChannelsTab, PrivateChannelsEvent> {
+    rig(cx, 1200., move |window, cx| {
+        let mut tab = PrivateChannelsTab::new(window, cx);
+        tab.set_caps(caps, cx);
+        tab.set_channels(
+            LoadState::Ready,
+            vec![channel("staff", ChannelKind::Text, 1, true)],
+            cx,
+        );
+        tab.set_members(
+            Some(MemberList {
+                members: ["me", "ana", "nova"]
+                    .into_iter()
+                    .map(|id| MemberView {
+                        user: user(id),
+                        status: None,
+                        online: false,
+                        display_role: None,
+                        roles: Vec::new(),
+                        joined_at_ms: Some(1_793_491_200_000),
+                    })
+                    .collect(),
+                truncated: false,
+            }),
+            cx,
+        );
+        tab.set_view(
+            PrivateMembersView {
+                state: LoadState::Ready,
+                channel_id: "staff".into(),
+                members: vec![PrivateMemberRow {
+                    user: user("ana"),
+                    joined_at_ms: 1_793_491_200_000,
+                    added_by: None,
+                }],
+                op: AdminOp::default(),
+            },
+            cx,
+        );
+        tab
+    })
+}
+
+#[gpui_kit::test]
+fn private_channel_member_rights_act_separately(cx: &mut TestAppContext) {
+    let add_only = private_rig(
+        cx,
+        CommunityCaps {
+            add_members: true,
+            ..CommunityCaps::default()
+        },
+    );
+    assert!(add_only.has(cx, "private-add-nova"));
+    assert!(add_only.has(cx, "private-remove-ana-locked"));
+    add_only.click(cx, "private-remove-ana");
+    assert!(add_only.events().is_empty(), "no right to remove");
+    add_only.click(cx, "private-add-nova");
+    assert_eq!(
+        add_only.events(),
+        [PrivateChannelsEvent::Add {
+            channel_id: "staff".into(),
+            user_id: "nova".into(),
+        }]
+    );
+
+    let remove_only = private_rig(
+        cx,
+        CommunityCaps {
+            remove_members: true,
+            ..CommunityCaps::default()
+        },
+    );
+    assert!(!remove_only.has(cx, "private-filter"));
+    assert!(!remove_only.has(cx, "private-add-nova"));
+    assert!(!remove_only.has(cx, "private-remove-ana-locked"));
+    remove_only.click(cx, "private-remove-ana");
+    assert!(remove_only.events().is_empty(), "asks first");
+    remove_only.click(cx, "private-remove-confirm");
+    assert_eq!(
+        remove_only.events(),
+        [PrivateChannelsEvent::Remove {
+            channel_id: "staff".into(),
+            user_id: "ana".into(),
+        }]
+    );
+}
+
 #[gpui_kit::test]
 fn member_rows_open_the_other_lanes_dialogs(cx: &mut TestAppContext) {
     let rig = members_rig(cx, caps());
@@ -1246,9 +1351,6 @@ fn the_settings_entry_needs_a_change_not_just_reading() {
         ("create_channel", |c| c.create_channel = true),
         ("update_channel", |c| c.update_channel = true),
         ("delete_channel", |c| c.delete_channel = true),
-        ("manage_private_members", |c| {
-            c.manage_private_members = true
-        }),
         ("manage_channel_permissions", |c| {
             c.manage_channel_permissions = true
         }),
@@ -1257,6 +1359,7 @@ fn the_settings_entry_needs_a_change_not_just_reading() {
         ("delete_role", |c| c.delete_role = true),
         ("assign_roles", |c| c.assign_roles = true),
         ("add_members", |c| c.add_members = true),
+        ("remove_members", |c| c.remove_members = true),
         ("create_alias_group", |c| c.create_alias_group = true),
         ("update_alias_group", |c| c.update_alias_group = true),
         ("delete_alias_group", |c| c.delete_alias_group = true),

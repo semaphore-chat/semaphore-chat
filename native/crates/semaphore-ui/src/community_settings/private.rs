@@ -3,8 +3,8 @@
 //! them behind a confirm, and add community members who aren't.
 
 use super::common::{
-    Confirm, empty_line, list, loading_rows, locked_note, server_error, settings_group,
-    settings_page, settings_row, user_line, who,
+    Confirm, empty_line, list, loading_rows, server_error, settings_group, settings_page,
+    settings_row, user_line, who,
 };
 use super::rules::{Pending, act, date_label, failure_of, needs, running};
 use crate::kit::IconButtonVariant;
@@ -189,7 +189,7 @@ impl PrivateChannelsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sem = cx.sem().clone();
-        let locked = (!self.caps.manage_private_members).then(|| needs("Remove members"));
+        let locked = (!self.caps.remove_members).then(|| needs("Remove members"));
         let body: AnyElement = match &self.view.state {
             LoadState::Loading => {
                 loading_rows("private-members-loading", "Loading channel members", 3)
@@ -264,14 +264,9 @@ impl PrivateChannelsTab {
         .into_any_element()
     }
 
-    fn add_card(&self, channel: &ChannelRow, cx: &mut Context<Self>) -> AnyElement {
-        if !self.caps.manage_private_members {
-            return settings_group(
-                "Add Community Members",
-                locked_note("private-add-locked", needs("Add members"), cx),
-                cx,
-            )
-            .into_any_element();
+    fn add_card(&self, channel: &ChannelRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.caps.add_members {
+            return None;
         }
         let body: AnyElement = match &self.community {
             None => loading_rows("private-add-loading", "Loading community members", 3),
@@ -356,7 +351,7 @@ impl PrivateChannelsTab {
                     .into_any_element()
             }
         };
-        settings_group("Add Community Members", body, cx).into_any_element()
+        Some(settings_group("Add Community Members", body, cx).into_any_element())
     }
 }
 
@@ -395,7 +390,7 @@ impl Render for PrivateChannelsTab {
                     .child(picker)
                     .children(error)
                     .child(members)
-                    .child(add)
+                    .children(add)
                     .into_any_element()
             }
         };

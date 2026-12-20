@@ -435,7 +435,7 @@ impl CommunityTab {
                 caps.create_channel || caps.update_channel || caps.delete_channel,
                 "Create channels",
             ),
-            Self::PrivateChannels => (caps.manage_private_members, "Add members"),
+            Self::PrivateChannels => (caps.add_members || caps.remove_members, "Add members"),
             Self::Roles => (caps.read_roles, "View roles"),
             Self::MentionGroups => (caps.read_alias_groups, "View mention groups"),
             Self::Emoji => (caps.manage_emoji, "Manage custom emojis"),
@@ -466,7 +466,6 @@ pub fn opens_settings(caps: &CommunityCaps) -> bool {
         create_channel,
         update_channel,
         delete_channel,
-        manage_private_members,
         manage_channel_permissions,
         read_roles: _,
         create_role,
@@ -475,6 +474,7 @@ pub fn opens_settings(caps: &CommunityCaps) -> bool {
         assign_roles,
         read_members: _,
         add_members,
+        remove_members,
         read_alias_groups: _,
         create_alias_group,
         update_alias_group,
@@ -499,13 +499,13 @@ pub fn opens_settings(caps: &CommunityCaps) -> bool {
         || create_channel
         || update_channel
         || delete_channel
-        || manage_private_members
         || manage_channel_permissions
         || create_role
         || update_role
         || delete_role
         || assign_roles
         || add_members
+        || remove_members
         || create_alias_group
         || update_alias_group
         || delete_alias_group
