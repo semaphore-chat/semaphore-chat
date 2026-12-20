@@ -53,7 +53,8 @@ use semaphore_core::links::{
     ServerInput, ServerScheme, canonical_server_url, server_input_from_saved, split_server_input,
 };
 use semaphore_core::model::{
-    BrowserSignInFailure, BrowserSignInView, RegisterRequirements, RegistrationMode, SessionState,
+    BrowserSignInFailure, BrowserSignInView, ProbeOutcome, RegisterRequirements, RegistrationMode,
+    SessionState,
 };
 use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
 
@@ -64,6 +65,35 @@ pub const NO_PASSWORD_STORE: &str = "Semaphore Chat can't use this computer's pa
 /// Under the host field while `http://` is chosen: the connection is readable on the network.
 pub const INSECURE_NOTICE: &str =
     "Not encrypted — messages and passwords can be read on the network.";
+/// A server with no users yet: the connect step and the Change server dialog say this.
+pub const SETUP_NEEDED_NOTICE: &str =
+    "This server isn't set up yet. Set it up in a browser first, then sign in here.";
+/// The longest server name the field takes, in characters, as the admin's instance name.
+pub const SERVER_NAME_MAX: usize = 100;
+
+/// A server name as typed: trimmed and cut at [`SERVER_NAME_MAX`] characters; empty is no name.
+pub fn clean_server_name(typed: &str) -> Option<String> {
+    let name: String = typed.trim().chars().take(SERVER_NAME_MAX).collect();
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// What a connect step or the Change server dialog says when testing an address ended some other
+/// way than a Semaphore server answering: the same words as Android's connect screen. `None` for
+/// a server that answered (a server still to be set up is [`SETUP_NEEDED_NOTICE`]'s).
+pub fn probe_problem_text(outcome: &ProbeOutcome) -> Option<String> {
+    Some(match outcome {
+        ProbeOutcome::Ok { .. } => return None,
+        ProbeOutcome::Unreachable { .. } => {
+            "Can't reach that server. Check the address and your connection, then try again.".into()
+        }
+        ProbeOutcome::TlsRefused { .. } => "The connection isn't secure. This computer doesn't trust the server's certificate, or the server doesn't use HTTPS at that address.".into(),
+        ProbeOutcome::NotSemaphore => "That isn't a Semaphore Chat server. Something answered at that address, but not Semaphore Chat. Check the address.".into(),
+        ProbeOutcome::Failed { error } => {
+            format!("The server answered with an error: {}", error.message)
+        }
+    })
+}
 
 fn scheme_index(scheme: ServerScheme) -> usize {
     match scheme {
@@ -94,6 +124,9 @@ pub enum AuthEvent {
     },
     CancelBrowserSignIn,
     ChangeServer,
+    /// "Cancel" on the connect step opened from a sign-in screen: back to the server in use,
+    /// which was never changed.
+    CancelChangeServer,
     ForgotPassword,
     Register,
 }
@@ -125,6 +158,7 @@ impl std::fmt::Debug for AuthEvent {
                 .finish(),
             Self::CancelBrowserSignIn => f.write_str("CancelBrowserSignIn"),
             Self::ChangeServer => f.write_str("ChangeServer"),
+            Self::CancelChangeServer => f.write_str("CancelChangeServer"),
             Self::ForgotPassword => f.write_str("ForgotPassword"),
             Self::Register => f.write_str("Register"),
         }
@@ -193,6 +227,8 @@ pub struct AuthScreen {
     server_scheme: Entity<SelectState<Vec<SharedString>>>,
     server_url: Entity<InputState>,
     server_name: Entity<InputState>,
+    /// The connect step shows "Cancel": there is a server to go back to.
+    server_cancel: bool,
     username: Entity<InputState>,
     password: Entity<InputState>,
     /// What the host field says is wrong, shown after a blur or Connect.
@@ -280,6 +316,7 @@ impl AuthScreen {
             server_scheme,
             server_url,
             server_name,
+            server_cancel: false,
             username,
             password,
             url_error: None,
@@ -366,11 +403,8 @@ impl AuthScreen {
         match canonical_server_url(&input) {
             Ok(url) => {
                 self.url_error = None;
-                let name = self.server_name.read(cx).value().trim().to_owned();
-                cx.emit(AuthEvent::ConnectServer {
-                    url,
-                    name: (!name.is_empty()).then_some(name),
-                });
+                let name = clean_server_name(&self.server_name.read(cx).value());
+                cx.emit(AuthEvent::ConnectServer { url, name });
             }
             Err(error) => {
                 self.url_error = Some(error.to_string());
@@ -435,6 +469,15 @@ impl AuthScreen {
         }
     }
 
+    /// Whether the connect step offers "Cancel" (`auth-server-cancel`): true when it was opened
+    /// from a server's sign-in screen, which Cancel returns to.
+    pub fn set_server_cancel(&mut self, offered: bool, cx: &mut Context<Self>) {
+        if self.server_cancel != offered {
+            self.server_cancel = offered;
+            cx.notify();
+        }
+    }
+
     /// The step on screen.
     pub fn step(&self) -> &AuthStep {
         &self.step
@@ -454,6 +497,12 @@ impl AuthScreen {
         self.select_scheme(input.scheme, window, cx);
         self.url_error = None;
         cx.notify();
+    }
+
+    /// Empties the connect step's name: it was typed for another server.
+    pub fn clear_server_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.server_name
+            .update(cx, |field, cx| field.set_value("", window, cx));
     }
 
     pub fn set_session(&mut self, session: SessionState, cx: &mut Context<Self>) {
@@ -485,19 +534,23 @@ impl AuthScreen {
                 .child(brand(&sem).mb(spacing(1.)))
                 .child(title(&sem, "Set up this server").mb(spacing(2.)))
                 .child(
-                    div().w_full().mb(spacing(2.)).flex().justify_center().child(
-                        text(Variant::Body2, web_url.to_owned())
-                            .text_color(sem.role.text_secondary)
-                            .min_w_0()
-                            .truncate(),
-                    ),
+                    div()
+                        .w_full()
+                        .mb(spacing(2.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            text(Variant::Body2, web_url.to_owned())
+                                .text_color(sem.role.text_secondary)
+                                .min_w_0()
+                                .truncate(),
+                        ),
                 )
-                .child(
-                    div().w_full().mb(spacing(2.)).child(Alert::new("auth-alert-1", 
-                        Severity::Info,
-                        "This server isn't set up yet. Set it up in a browser first, then sign in here.",
-                    )),
-                )
+                .child(div().w_full().mb(spacing(2.)).child(Alert::new(
+                    "auth-alert-1",
+                    Severity::Info,
+                    SETUP_NEEDED_NOTICE,
+                )))
                 .child(
                     div().w_full().mb(spacing(2.)).child(
                         Button::new("auth-setup-open", "Open in browser")
@@ -516,15 +569,20 @@ impl AuthScreen {
                 )
                 .child({
                     let view = cx.entity().downgrade();
-                    link("auth-setup-change-server", "Change server", cx, move |_, cx| {
-                        view.update(cx, |screen, cx| {
-                            // The notice belongs to the server we're leaving.
-                            screen.setup_url = None;
-                            cx.emit(AuthEvent::ChangeServer);
-                            cx.notify();
-                        })
-                        .ok();
-                    })
+                    link(
+                        "auth-setup-change-server",
+                        "Change server",
+                        cx,
+                        move |_, cx| {
+                            view.update(cx, |screen, cx| {
+                                // The notice belongs to the server we're leaving.
+                                screen.setup_url = None;
+                                cx.emit(AuthEvent::ChangeServer);
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    )
                 }),
         )
     }
@@ -646,7 +704,19 @@ impl AuthScreen {
                         .on_click(move |_, _, cx| {
                             view.update(cx, |screen, cx| screen.submit_server(cx)).ok();
                         }),
-                ),
+                )
+                .when(self.server_cancel, |form| {
+                    let view = cx.entity().downgrade();
+                    form.child(
+                        Button::new("auth-server-cancel", "Cancel")
+                            .ghost()
+                            .full_width()
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |_, cx| cx.emit(AuthEvent::CancelChangeServer))
+                                    .ok();
+                            }),
+                    )
+                }),
         )
     }
 
@@ -1189,6 +1259,23 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 window,
                 cx,
             )
+        }),
+        // Opened from a server's sign-in screen: the address is filled in, and Cancel goes back.
+        Story::new("auth-server-url-cancel", |_, window, cx| {
+            cx.new(|cx| {
+                let mut screen = AuthScreen::new(
+                    AuthStep::ServerUrl {
+                        testing: false,
+                        error: None,
+                    },
+                    window,
+                    cx,
+                );
+                screen.set_server_url("https://chat.example.com", window, cx);
+                screen.set_server_cancel(true, cx);
+                screen
+            })
+            .into()
         }),
         Story::new("auth-server-testing", |_, window, cx| {
             screen(

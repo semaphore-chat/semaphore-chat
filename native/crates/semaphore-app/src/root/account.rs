@@ -1410,7 +1410,7 @@ impl AppRoot {
         &mut self,
         _: &Entity<DesktopAppSettings>,
         event: &DesktopAppEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match *event {
@@ -1425,11 +1425,8 @@ impl AppRoot {
             }
             DesktopAppEvent::SetDebugLogging(on) => self.set_debug_logging(on, cx),
             DesktopAppEvent::ExportLogs => self.export_logs(cx),
-            // Another server: sign out here, then the server step.
-            DesktopAppEvent::ChangeServer => {
-                self.server = None;
-                self.sign_out(cx);
-            }
+            // Another server: the dialog tests it first (`server.rs`).
+            DesktopAppEvent::ChangeServer => self.open_change_server(window, cx),
         }
     }
 

@@ -1533,3 +1533,105 @@ fn the_restore_screen_keeps_both_buttons_while_it_retries(cx: &mut TestAppContex
     });
     assert!(seen(cx, "restore-sign-in") && seen(cx, "restore-retry"));
 }
+
+#[gpui_kit::test]
+fn the_connect_step_offers_cancel_only_when_there_is_a_server_to_go_back_to(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx, 1280., |window, cx| {
+        AuthScreen::new(
+            AuthStep::ServerUrl {
+                testing: false,
+                error: None,
+            },
+            window,
+            cx,
+        )
+    });
+    assert!(
+        !rig.has(cx, "auth-server-cancel"),
+        "first run: nothing to cancel to"
+    );
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| screen.set_server_cancel(true, cx))
+    });
+    assert!(rig.has(cx, "auth-server-cancel"));
+    // Still there while the address is tested.
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.set_step(
+                AuthStep::ServerUrl {
+                    testing: true,
+                    error: None,
+                },
+                cx,
+            )
+        })
+    });
+    rig.click(cx, "auth-server-cancel");
+    assert_eq!(rig.events(), [AuthEvent::CancelChangeServer]);
+}
+
+#[test]
+fn a_server_name_is_trimmed_cut_and_empty_means_none() {
+    assert_eq!(clean_server_name("  Ladle  "), Some("Ladle".into()));
+    assert_eq!(clean_server_name(" \t "), None);
+    assert_eq!(clean_server_name(""), None);
+    let long = format!("{}{}", "a".repeat(SERVER_NAME_MAX - 1), "é   tail");
+    let cut = clean_server_name(&long).expect("a name");
+    assert_eq!(cut.chars().count(), SERVER_NAME_MAX);
+    assert!(cut.ends_with('é'), "cut by characters, not bytes");
+}
+
+#[test]
+fn every_failed_test_has_its_own_words_and_a_server_that_answered_has_none() {
+    use semaphore_core::model::{ErrorView, ProbeOutcome, ServerInfo};
+    let said = |outcome: ProbeOutcome| probe_problem_text(&outcome);
+    assert_eq!(
+        said(ProbeOutcome::Ok {
+            info: ServerInfo::default()
+        }),
+        None
+    );
+    let all = [
+        said(ProbeOutcome::Unreachable {
+            message: "x".into(),
+        }),
+        said(ProbeOutcome::TlsRefused {
+            message: "x".into(),
+        }),
+        said(ProbeOutcome::NotSemaphore),
+        said(ProbeOutcome::Failed {
+            error: ErrorView {
+                code: "SERVER".into(),
+                message: "Maintenance".into(),
+                retryable: true,
+                retry_after_ms: None,
+            },
+        }),
+    ];
+    assert!(all.iter().all(Option::is_some));
+    assert!(
+        all[0]
+            .as_deref()
+            .unwrap()
+            .starts_with("Can't reach that server")
+    );
+    assert!(
+        all[1]
+            .as_deref()
+            .unwrap()
+            .starts_with("The connection isn't secure")
+    );
+    assert!(
+        all[2]
+            .as_deref()
+            .unwrap()
+            .starts_with("That isn't a Semaphore Chat server")
+    );
+    assert!(all[3].as_deref().unwrap().contains("Maintenance"));
+    assert!(
+        !all[0].as_deref().unwrap().contains('x'),
+        "the transport's own text is not shown"
+    );
+}

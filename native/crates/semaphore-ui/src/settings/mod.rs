@@ -21,6 +21,9 @@
 
 mod appearance;
 mod camera_test;
+mod change_server;
+#[cfg(test)]
+mod change_server_tests;
 mod desktop;
 pub mod key_capture;
 mod language;
@@ -35,6 +38,7 @@ mod voice;
 
 pub use appearance::{accent_name, base_presets, presets_for, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
+pub use change_server::{ChangeServerDialog, ChangeServerEvent, ChangeServerPhase};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
 pub use language::{DICTIONARY_LOCAL_ONLY, LanguageEvent, LanguageSettings, LanguageState};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;

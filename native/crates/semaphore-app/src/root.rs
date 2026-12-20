@@ -59,6 +59,7 @@ pub mod openh264;
 pub mod prejoin;
 pub mod replay;
 pub mod roles;
+pub mod server;
 pub mod spelling;
 pub mod startup;
 pub mod u9;
@@ -146,6 +147,8 @@ pub struct AppRoot {
     about_subscription: Option<Subscription>,
     /// The crash notice, when the last run crashed and left a report.
     crash_notice: crash_notice::CrashNotice,
+    /// Changing server: the dialog in Settings and the sign-in screen's connect step (`server`).
+    server_change: server::ServerChange,
     restore: Restore,
     /// The retry of a restore that found the server unreachable, and the password-store notice.
     startup: startup::Startup,
@@ -331,6 +334,7 @@ impl AppRoot {
         let crash_notice = crash_notice::CrashNotice::open(config.crash_report.clone(), window, cx);
         Self {
             crash_notice,
+            server_change: Default::default(),
             settings,
             more_open: false,
             share: None,
@@ -550,7 +554,7 @@ impl AppRoot {
             }
         }
         if let Some(url) = last_server {
-            self.server = Some((url.clone(), server_label(&url)));
+            self.server = Some((url.clone(), self.saved_server_label(&url)));
             self.restore_session(url, window, cx);
         }
         cx.notify();
@@ -984,6 +988,10 @@ impl AppRoot {
         let Some(url) = services.backend.server_url() else {
             return;
         };
+        self.remember_server_name(&url);
+        let Some(services) = &self.services else {
+            return;
+        };
         if self.remembered.as_ref() == Some(&url) {
             return;
         }
@@ -1077,6 +1085,7 @@ impl AppRoot {
             SessionState::SignedIn { .. } => {
                 self.auth = None;
                 self.drop_onboarding_pages();
+                self.drop_connect_test();
                 self.remember_server();
                 if self.shell.is_none() {
                     self.pane = Some(self.build_pane(window, cx));
@@ -1113,6 +1122,8 @@ impl AppRoot {
                 self.drop_community();
                 self.drop_roles();
                 self.drop_moderation();
+                // A change of server still asking in Settings has no session to leave any more.
+                self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
                 let toasts = self.toasts();
                 for id in [replay::REPLAY_TOAST, account::INVITE_NOTICE] {
@@ -1181,43 +1192,7 @@ impl AppRoot {
             // UI freeze: WU's hub file.
             AuthEvent::OpenInBrowser { url } => self.u9_open_in_browser(url, cx),
             AuthEvent::ConnectServer { url, name } => {
-                // The connect screen checks the address with core's parser before it sends it.
-                auth.update(cx, |auth, cx| {
-                    auth.set_step(
-                        AuthStep::ServerUrl {
-                            testing: true,
-                            error: None,
-                        },
-                        cx,
-                    )
-                });
-                let auth = auth.downgrade();
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.probe_server(url).await },
-                    move |this, result, _, cx| {
-                        let step = match result {
-                            Ok(info) => {
-                                this.server_info = Some(info.clone());
-                                let shown = name
-                                    .filter(|name| !name.trim().is_empty())
-                                    .or(info.name)
-                                    .unwrap_or_else(|| info.url.clone());
-                                this.server = Some((info.url.clone(), shown.clone()));
-                                let mode = info.registration;
-                                auth.update(cx, |auth, cx| auth.set_registration(mode, cx))
-                                    .ok();
-                                this.sign_in_step(info.url, shown, None)
-                            }
-                            Err(error) => AuthStep::ServerUrl {
-                                testing: false,
-                                error: Some(format!("Couldn't reach that server: {error}")),
-                            },
-                        };
-                        auth.update(cx, |auth, cx| auth.set_step(step, cx)).ok();
-                    },
-                );
+                self.connect_server(auth, url, name, window, cx)
             }
             AuthEvent::SignIn {
                 server_url,
@@ -1232,20 +1207,8 @@ impl AppRoot {
                     move |_, result, _, cx| startup::sign_in_ended(&auth, &result, cx),
                 );
             }
-            AuthEvent::ChangeServer => {
-                // A restore still waiting is for the server being left.
-                self.cancel_restore(cx);
-                self.server = None;
-                auth.update(cx, |auth, cx| {
-                    auth.set_step(
-                        AuthStep::ServerUrl {
-                            testing: false,
-                            error: None,
-                        },
-                        cx,
-                    )
-                });
-            }
+            AuthEvent::ChangeServer => self.open_connect_step(auth, window, cx),
+            AuthEvent::CancelChangeServer => self.cancel_connect_step(auth, cx),
             AuthEvent::Register => self.open_register(None, window, cx),
             AuthEvent::ForgotPassword => self.open_forgot_password(window, cx),
             AuthEvent::BrowserSignIn { .. } => self.start_browser_sign_in(window, cx),
@@ -2103,6 +2066,7 @@ impl AppRoot {
             return root
                 .child(shell.clone())
                 .children(overlays)
+                .children(self.server_change.dialog())
                 .when(self.more_open, |root| root.child(self.more_dialog(cx)))
                 .when_some(share_overlay, |root, share| root.child(share))
                 .children(self.viewer.clone())
