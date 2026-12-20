@@ -153,6 +153,17 @@ fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto 
 }
 
 /// A call a camera or share can start in: one that's up, or rejoining (the engine republishes).
+impl State {
+    /// The room I'm connected to doesn't let me send the mic. Only once the engine says it is
+    /// connected: while it joins or rejoins it has no permissions to report, which is no refusal.
+    fn room_refuses_mic(&self) -> bool {
+        self.voice.status == VoiceStatus::Connected
+            && self.media.as_ref().is_some_and(|media| {
+                media.status == VoiceStatus::Connected && !media.local.may_speak
+            })
+    }
+}
+
 fn in_call(status: VoiceStatus) -> bool {
     matches!(status, VoiceStatus::Connected | VoiceStatus::Reconnecting)
 }
@@ -594,11 +605,18 @@ impl Core {
         Ok(())
     }
 
-    /// Refused while a moderator has me server-muted (W4): only they can lift it.
+    /// Refused while a moderator has me server-muted (W4): only they can lift it. Refused too while
+    /// the room doesn't let me speak (a timeout, or no SPEAK): the engine ignores that unmute, so
+    /// the mic would show open to no one.
     pub async fn set_muted(&self, muted: bool) -> Result<(), CoreError> {
         if !muted && self.read(|state| state.me_server_muted()) {
             return Err(CoreError::Failed {
                 message: "A moderator muted you in this channel".into(),
+            });
+        }
+        if !muted && self.read(|state| state.room_refuses_mic()) {
+            return Err(CoreError::Failed {
+                message: "You can't speak in this call".into(),
             });
         }
         self.write(|state, _| {
