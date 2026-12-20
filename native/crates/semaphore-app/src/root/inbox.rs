@@ -1455,6 +1455,7 @@ pub(super) mod tests {
             about_subscription: None,
             crash_notice: Default::default(),
             restore: super::super::Restore::Idle,
+            startup: Default::default(),
             remembered: None,
             os_watcher: None,
             voice: None,

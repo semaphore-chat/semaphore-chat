@@ -17,8 +17,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AttachmentKind, AttachmentView};
 use semaphore_core::model::{
-    ChannelKind, CommunityRow, ErrorView, LoadState, LocalShare, RestoreOutcome, SessionState,
-    SignOutReason, ViewKey, VoiceRoom, VoiceStatus,
+    ChannelKind, CommunityRow, ErrorView, LoadState, LocalShare, SessionState, ViewKey, VoiceRoom,
+    VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
 use semaphore_core::{Core, CoreEvent};
@@ -60,11 +60,9 @@ pub mod prejoin;
 pub mod replay;
 pub mod roles;
 pub mod spelling;
+pub mod startup;
 pub mod u9;
 pub mod update;
-
-/// What `SIGN_OUT_MESSAGES` says on the web when the server ended the session.
-const EXPIRED_NOTICE: &str = "Your session has expired. Please sign in again.";
 
 /// Resuming the session stored at the last run.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +147,8 @@ pub struct AppRoot {
     /// The crash notice, when the last run crashed and left a report.
     crash_notice: crash_notice::CrashNotice,
     restore: Restore,
+    /// The retry of a restore that found the server unreachable, and the password-store notice.
+    startup: startup::Startup,
     /// The server the last-server file names, once written for this session.
     remembered: Option<String>,
     os_watcher: Option<OsWatcher>,
@@ -347,6 +347,7 @@ impl AppRoot {
             about: None,
             about_subscription: None,
             restore: Restore::Idle,
+            startup: Default::default(),
             remembered: None,
             os_watcher: None,
             voice: None,
@@ -533,10 +534,15 @@ impl AppRoot {
         self.watch_openh264_needed(cx);
         self.sync_openh264(cx);
         self.start_inbox(audio, cx);
+        self.forward_os_events(window, cx);
         if self.config.watch_os {
             let handle = self.services.as_ref().map(|services| services.exec.clone());
             if let (Some(exec), Some(core)) = (handle, self.core()) {
+                let forward = self.startup.os_events();
                 let sink: lifecycle::OsEventSink = Arc::new(move |event| {
+                    if let Some(forward) = &forward {
+                        forward.try_send(event).ok();
+                    }
                     let core = core.clone();
                     exec.fire(async move { apply_os_event(&core, event) });
                 });
@@ -960,42 +966,9 @@ impl AppRoot {
         self.voice.as_ref()
     }
 
-    /// Resumes the stored session. The splash stays up meanwhile.
-    fn restore_session(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(services) = &self.services else {
-            return;
-        };
-        self.restore = Restore::Running;
-        let core = services.core.clone();
-        let asked = url.clone();
-        services.exec.run(
-            window,
-            cx,
-            async move { core.restore_session(asked).await },
-            move |this, outcome, _, cx| {
-                this.restore = match outcome {
-                    Ok(RestoreOutcome::Unreachable { error }) => {
-                        Restore::Unreachable { url, error }
-                    }
-                    Ok(outcome) => {
-                        log::info!("restoring the session: {outcome:?}");
-                        Restore::Idle
-                    }
-                    Err(error) => {
-                        log::warn!("restoring the session: {error}");
-                        Restore::Idle
-                    }
-                };
-                // Whatever the session is now, the screens follow it again.
-                this.shown = None;
-                cx.notify();
-            },
-        );
-        cx.notify();
-    }
-
     /// What the OS said, as the watcher would hand it over. The rig calls this directly.
     pub fn os_event(&self, event: OsEvent) {
+        self.retry_on_os_event(event);
         if let (Some(services), Some(core)) = (&self.services, self.core()) {
             services
                 .exec
@@ -1092,6 +1065,10 @@ impl AppRoot {
             return;
         }
         let session = core.session();
+        if matches!(session, SessionState::SignedIn { .. }) {
+            // A store that was slow to answer is read again at each draw until it has.
+            self.show_password_store(&session, cx);
+        }
         if self.shown.as_ref() == Some(&session) {
             return;
         }
@@ -1141,9 +1118,15 @@ impl AppRoot {
                 for id in [replay::REPLAY_TOAST, account::INVITE_NOTICE] {
                     toasts.dismiss(id, cx);
                 }
-                let notice = (matches!(session, SessionState::SignedOut)
-                    && core.last_sign_out() == Some(SignOutReason::Expired))
-                .then(|| EXPIRED_NOTICE.to_owned());
+                // Why the last session ended, in core's words for it: no notice for a sign-out
+                // the person asked for.
+                let notice = if matches!(session, SessionState::SignedOut) {
+                    core.last_sign_out()
+                        .and_then(semaphore_core::auth_forms::sign_out_notice)
+                        .map(str::to_owned)
+                } else {
+                    None
+                };
                 let auth = match &self.auth {
                     Some(auth) => auth.clone(),
                     None => self.build_auth(window, cx),
@@ -1156,6 +1139,7 @@ impl AppRoot {
                 }
                 auth.update(cx, |auth, cx| auth.set_session(session.clone(), cx));
                 self.auth = Some(auth);
+                self.show_password_store(&session, cx);
                 self.probe_for_sign_in(window, cx);
             }
         }
@@ -1240,22 +1224,17 @@ impl AppRoot {
                 username,
                 password,
             } => {
-                // However it ends, the screen sends again: `reconcile` skips a session that is
-                // unchanged, so a second identical failure would leave the spinner on.
                 let auth = auth.downgrade();
                 exec.run(
                     window,
                     cx,
                     async move { core.sign_in(server_url, username, password).await },
-                    move |_, result, _, cx| {
-                        if let Err(error) = result {
-                            log::warn!("signing in: {error}");
-                        }
-                        auth.update(cx, |auth, cx| auth.clear_busy(cx)).ok();
-                    },
+                    move |_, result, _, cx| startup::sign_in_ended(&auth, &result, cx),
                 );
             }
             AuthEvent::ChangeServer => {
+                // A restore still waiting is for the server being left.
+                self.cancel_restore(cx);
                 self.server = None;
                 auth.update(cx, |auth, cx| {
                     auth.set_step(
@@ -1878,66 +1857,6 @@ impl AppRoot {
                 close.update(cx, shut).ok();
             })
     }
-
-    /// The stored session couldn't be checked: offer another try, or a sign-in elsewhere.
-    fn unreachable(
-        &self,
-        url: String,
-        error: ErrorView,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let sem = cx.sem().clone();
-        let retry = cx.entity().downgrade();
-        let elsewhere = retry.clone();
-        let retry_url = url.clone();
-        div()
-            .id("restore-unreachable")
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(12.))
-            .child(text(Variant::H5, format!("Can't reach {}", server_label(&url))))
-            .child(
-                div()
-                    .max_w(px(480.))
-                    .text_color(sem.role.text_secondary)
-                    .child(text(
-                        Variant::Body2,
-                        format!(
-                            "You're still signed in there. Check your connection, then try again. ({})",
-                            error.message
-                        ),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("restore-sign-in", "Sign in again").text().on_click(move |_, _, cx| {
-                            elsewhere
-                                .update(cx, |this, cx| {
-                                    this.restore = Restore::Idle;
-                                    this.shown = None;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
-                    )
-                    .child(
-                        Button::new("restore-retry", "Try again")
-                            .primary()
-                            .on_click(move |_, window, cx| {
-                                let url = retry_url.clone();
-                                retry
-                                    .update(cx, |this, cx| this.restore_session(url, window, cx))
-                                    .ok();
-                            }),
-                    ),
-            )
-    }
 }
 
 /// Core's side of an OS event. On the net runtime: `resume` and `network_changed` reach the socket,
@@ -2141,7 +2060,7 @@ impl AppRoot {
             .text_color(sem.role.text);
         if let Restore::Unreachable { url, error } = self.restore.clone() {
             return root
-                .child(self.unreachable(url, error, cx))
+                .child(self.restore_screen(&url, &error, cx))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }
         if self.restore == Restore::Running {

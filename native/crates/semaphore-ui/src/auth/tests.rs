@@ -12,6 +12,7 @@ use semaphore_core::model::{
     ErrorView, InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity,
     LoadState, RegisterForm, RegisterRequirements, RegistrationMode, SkippedInviteCommunity,
 };
+use std::rc::Rc;
 
 fn form(username: &str, email: Option<&str>, password: &str, code: &str) -> RegisterForm {
     RegisterForm {
@@ -1339,4 +1340,196 @@ fn an_auth_event_debug_leaves_the_password_out() {
     assert!(!text.contains("hunter2hunter2"), "{text}");
     assert!(text.contains("https://chat.example.com"), "{text}");
     assert!(text.contains("SignIn"), "{text}");
+}
+
+fn shown(rig: &Rig<AuthScreen, AuthEvent>, cx: &mut TestAppContext, label: &str) -> bool {
+    let label = label.to_owned();
+    rig.with(cx, move |_, window, _| {
+        window.try_find_by_label(&label).is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn a_failed_sign_in_says_the_problem_by_its_code_and_never_the_servers_words(
+    cx: &mut TestAppContext,
+) {
+    for (code, text) in [
+        ("UNAUTHENTICATED", "Wrong username or password."),
+        (
+            "RATE_LIMITED",
+            "Too many attempts. Wait a few minutes and try again.",
+        ),
+        (
+            "CLIENT_UNREACHABLE",
+            "Couldn't reach the server. Check your connection and try again.",
+        ),
+        (
+            "CLIENT_TLS",
+            "Couldn't make a secure connection to the server.",
+        ),
+        ("ACCOUNT_BANNED", "This account is banned from this server."),
+        (
+            "NOT_A_CODE",
+            "The server had a problem. Try again in a moment.",
+        ),
+    ] {
+        let rig = sign_in_rig(cx);
+        rig.with(cx, |screen, _, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.set_session(
+                    SessionState::SignInFailed {
+                        error: ErrorView {
+                            code: code.into(),
+                            message: "Unauthorized".into(),
+                            retryable: false,
+                            retry_after_ms: None,
+                        },
+                    },
+                    cx,
+                )
+            })
+        });
+        assert!(shown(&rig, cx, text), "{code}: {text}");
+        assert!(
+            !shown(&rig, cx, "Unauthorized"),
+            "{code}: the server's text"
+        );
+        assert!(
+            !shown(
+                &rig,
+                cx,
+                "Couldn't sign in. Check your username and password and try again."
+            ),
+            "{code}: the old text for every failure"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_session_that_ended_shows_its_notice(cx: &mut TestAppContext) {
+    use semaphore_core::auth_forms::sign_out_notice;
+    use semaphore_core::model::SignOutReason;
+    for reason in [
+        SignOutReason::Expired,
+        SignOutReason::PasswordChanged,
+        SignOutReason::Banned,
+        SignOutReason::Deleted,
+        SignOutReason::SignedOutElsewhere,
+    ] {
+        let notice = sign_out_notice(reason).expect("a notice");
+        let rig = rig(cx, 390., |window, cx| {
+            let AuthStep::SignIn {
+                server_url,
+                server_name,
+                browser,
+                password_reset,
+                ..
+            } = sign_in_step()
+            else {
+                unreachable!()
+            };
+            AuthScreen::new(
+                AuthStep::SignIn {
+                    server_url,
+                    server_name,
+                    browser,
+                    notice: Some(notice.to_owned()),
+                    password_reset,
+                },
+                window,
+                cx,
+            )
+        });
+        assert!(shown(&rig, cx, notice), "{reason:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_password_store_alert_shows_only_when_it_is_set(cx: &mut TestAppContext) {
+    let rig = sign_in_rig(cx);
+    assert!(!shown(&rig, cx, NO_PASSWORD_STORE));
+    let set = |rig: &Rig<AuthScreen, AuthEvent>, cx: &mut TestAppContext, on: bool| {
+        rig.with(cx, |screen, _, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.set_password_store_unavailable(on, cx)
+            })
+        })
+    };
+    set(&rig, cx, true);
+    assert!(shown(&rig, cx, NO_PASSWORD_STORE));
+    set(&rig, cx, false);
+    assert!(!shown(&rig, cx, NO_PASSWORD_STORE));
+}
+
+#[test]
+fn the_restore_hint_follows_the_error_code_and_the_retry() {
+    let hint = |code: &str, retrying| restore_hint(&error(code), retrying);
+    assert_eq!(
+        hint("CLIENT_UNREACHABLE", false),
+        "You're still signed in. We'll keep trying."
+    );
+    assert_eq!(hint("CLIENT_UNREACHABLE", true), "Trying again\u{2026}");
+    assert_eq!(hint("CLIENT_TLS", true), "Trying again\u{2026}");
+    let tls = hint("CLIENT_TLS", false);
+    assert!(
+        tls.starts_with("Couldn't make a secure connection to the server."),
+        "{tls}"
+    );
+    assert!(!tls.contains("nope"), "the error's own message never shows");
+}
+
+#[gpui_kit::test]
+fn the_restore_screen_keeps_both_buttons_while_it_retries(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+    struct Screen {
+        retrying: bool,
+        clicks: Rc<Cell<(u32, u32)>>,
+    }
+    impl Render for Screen {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (a, b) = (self.clicks.clone(), self.clicks.clone());
+            restore_unreachable(
+                "chat.example.com",
+                &error("CLIENT_UNREACHABLE"),
+                self.retrying,
+                move |_, _| a.set((a.get().0 + 1, a.get().1)),
+                move |_, _| b.set((b.get().0, b.get().1 + 1)),
+                cx,
+            )
+        }
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx);
+        crate::kit::set_reduced_motion(true, cx);
+    });
+    let clicks = Rc::new(Cell::new((0, 0)));
+    let window = cx.add_window(|_, _| Screen {
+        retrying: false,
+        clicks: clicks.clone(),
+    });
+    let view = window.root(cx).expect("view");
+    let seen = |cx: &mut TestAppContext, id: &str| {
+        let id = id.to_owned();
+        cx.update_window(window.into(), move |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .expect("window")
+    };
+    assert!(seen(cx, "restore-sign-in") && seen(cx, "restore-retry"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("restore-retry", cx)
+    })
+    .expect("window");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("restore-sign-in", cx)
+    })
+    .expect("window");
+    assert_eq!(clicks.get(), (1, 1));
+    view.update(cx, |screen, cx| {
+        screen.retrying = true;
+        cx.notify();
+    });
+    assert!(seen(cx, "restore-sign-in") && seen(cx, "restore-retry"));
 }

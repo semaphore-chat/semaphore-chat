@@ -16,6 +16,7 @@ mod forgot;
 mod invite;
 mod register;
 mod reset;
+mod restore;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +34,7 @@ pub use reset::{
     TOO_LONG as RESET_TOO_LONG, TOO_SHORT as RESET_TOO_SHORT, can_submit as can_submit_reset,
     target_line as reset_target_line, validate_reset,
 };
+pub use restore::{restore_hint, restore_unreachable};
 
 use crate::kit::{
     Alert, Button, ButtonSize, LiveElement, SelectField, Severity, Spinner, TextField, Variant,
@@ -46,6 +48,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::auth_forms::{sign_in_problem, sign_in_problem_text};
 use semaphore_core::links::{
     ServerInput, ServerScheme, canonical_server_url, server_input_from_saved, split_server_input,
 };
@@ -56,6 +59,8 @@ use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
 
 /// The scheme dropdown's choices, in the order drawn.
 const SCHEME_LABELS: [&str; 2] = ["https://", "http://"];
+/// On the sign-in screen when this computer's password store failed: the session can't be kept.
+pub const NO_PASSWORD_STORE: &str = "Semaphore Chat can't use this computer's password store, so you'll need to sign in each time you start the app.";
 /// Under the host field while `http://` is chosen: the connection is readable on the network.
 pub const INSECURE_NOTICE: &str =
     "Not encrypted — messages and passwords can be read on the network.";
@@ -195,6 +200,8 @@ pub struct AuthScreen {
     /// A sign-in is on its way: Enter and the button send nothing more until the app calls
     /// [`AuthScreen::clear_busy`].
     busy: bool,
+    /// The system's password store failed, so this session won't be there at the next start.
+    password_store_unavailable: bool,
     /// Under the username or password, until the next keystroke in that field.
     username_error: Option<&'static str>,
     password_error: Option<&'static str>,
@@ -277,6 +284,7 @@ impl AuthScreen {
             password,
             url_error: None,
             busy: false,
+            password_store_unavailable: false,
             username_error: None,
             password_error: None,
             _subscriptions,
@@ -410,6 +418,19 @@ impl AuthScreen {
     pub fn clear_busy(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             self.busy = false;
+            cx.notify();
+        }
+    }
+
+    /// Whether a sign-in is on its way (the button spins, Enter sends nothing).
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    /// Whether to say that the password store doesn't work (`Core::session_storage`).
+    pub fn set_password_store_unavailable(&mut self, unavailable: bool, cx: &mut Context<Self>) {
+        if self.password_store_unavailable != unavailable {
+            self.password_store_unavailable = unavailable;
             cx.notify();
         }
     }
@@ -641,7 +662,15 @@ impl AuthScreen {
         let sem = cx.sem().clone();
         let view = cx.entity().downgrade();
         let signing_in = matches!(self.session, SessionState::SigningIn);
-        let failed = matches!(self.session, SessionState::SignInFailed { .. });
+        // By the error's code alone: the server's own words are never shown here.
+        let failure = match &self.session {
+            SessionState::SignInFailed { error } => {
+                Some(sign_in_problem_text(sign_in_problem(error)))
+            }
+            _ => None,
+        };
+        let failed = failure.is_some();
+        let store_unavailable = self.password_store_unavailable;
         let server_line = {
             let view = view.clone();
             div()
@@ -700,11 +729,11 @@ impl AuthScreen {
                 .items_center()
                 .child(brand(&sem).mb(spacing(1.)))
                 .child(title(&sem, "Sign in").mb(spacing(2.)))
-                .when(failed, |form| {
+                .when_some(failure, |form, failure| {
                     form.child(div().w_full().mb(spacing(2.)).child(Alert::new(
                         "auth-alert-2",
                         Severity::Danger,
-                        "Couldn't sign in. Check your username and password and try again.",
+                        failure,
                     )))
                 })
                 .when_some(notice.filter(|_| !failed), |form, notice| {
@@ -712,6 +741,13 @@ impl AuthScreen {
                         "auth-alert-3",
                         Severity::Info,
                         notice,
+                    )))
+                })
+                .when(store_unavailable, |form| {
+                    form.child(div().w_full().mb(spacing(2.)).child(Alert::new(
+                        "auth-alert-store",
+                        Severity::Warning,
+                        NO_PASSWORD_STORE,
                     )))
                 })
                 .child(div().mb(spacing(2.)).child(server_line))
@@ -1039,7 +1075,8 @@ impl Render for AuthScreen {
 #[cfg(feature = "stories")]
 pub fn stories() -> Vec<crate::stories::Story> {
     use crate::stories::Story;
-    use semaphore_core::model::ErrorView;
+    use semaphore_core::auth_forms::sign_out_notice;
+    use semaphore_core::model::{ErrorView, SignOutReason};
 
     fn sign_in(browser: BrowserLogin, notice: Option<&str>) -> AuthStep {
         AuthStep::SignIn {
@@ -1058,6 +1095,34 @@ pub fn stories() -> Vec<crate::stories::Story> {
             screen
         })
         .into()
+    }
+
+    /// The sign-in screen after a failure the server (or the network) answered with `code`: the
+    /// message is one the screen must never show.
+    fn failed_screen(code: &str, window: &mut Window, cx: &mut App) -> AnyView {
+        screen(
+            sign_in(BrowserLogin::Idle, None),
+            SessionState::SignInFailed {
+                error: ErrorView {
+                    code: code.into(),
+                    message: "Unauthorized".into(),
+                    retryable: false,
+                    retry_after_ms: None,
+                },
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// The sign-in screen after a session ended for `reason`, with core's words for it.
+    fn ended_screen(reason: SignOutReason, window: &mut Window, cx: &mut App) -> AnyView {
+        screen(
+            sign_in(BrowserLogin::Idle, sign_out_notice(reason)),
+            SessionState::SignedOut,
+            window,
+            cx,
+        )
     }
 
     /// The connect screen as a saved server fills it: the dropdown takes the saved scheme.
@@ -1206,6 +1271,32 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 cx,
             )
         }),
+        Story::new("auth-sign-in-wrong-password", |_, window, cx| {
+            failed_screen("UNAUTHENTICATED", window, cx)
+        }),
+        Story::new("auth-sign-in-rate-limited", |_, window, cx| {
+            failed_screen("RATE_LIMITED", window, cx)
+        }),
+        Story::new("auth-sign-in-unreachable", |_, window, cx| {
+            failed_screen("CLIENT_UNREACHABLE", window, cx)
+        }),
+        Story::new("auth-signed-out-banned", |_, window, cx| {
+            ended_screen(SignOutReason::Banned, window, cx)
+        }),
+        Story::new("auth-signed-out-password-changed", |_, window, cx| {
+            ended_screen(SignOutReason::PasswordChanged, window, cx)
+        }),
+        Story::new("auth-signed-out-elsewhere", |_, window, cx| {
+            ended_screen(SignOutReason::SignedOutElsewhere, window, cx)
+        }),
+        Story::new("auth-sign-in-no-password-store", |_, window, cx| {
+            cx.new(|cx| {
+                let mut screen = AuthScreen::new(sign_in(BrowserLogin::Idle, None), window, cx);
+                screen.set_password_store_unavailable(true, cx);
+                screen
+            })
+            .into()
+        }),
         Story::new("auth-signed-out-notice", |_, window, cx| {
             screen(
                 sign_in(
@@ -1300,5 +1391,6 @@ pub fn stories() -> Vec<crate::stories::Story> {
     .chain(forgot::stories())
     .chain(reset::stories())
     .chain(invite::stories())
+    .chain(restore::stories())
     .collect()
 }
