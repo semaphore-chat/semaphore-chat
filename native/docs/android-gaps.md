@@ -31,8 +31,8 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Auth | Server address entry and probe | done | `screens/AuthScreens.kt:123` | |
-| Auth | Password sign-in | done | `screens/AuthScreens.kt:205` | |
-| Auth | Session restore; unreachable and expired handling | done | `screens/AuthScreens.kt:273` | |
+| Auth | Password sign-in | done: a failure is named in core's words (wrong password, too many tries, no connection, banned) | `screens/AuthScreens.kt:205` | |
+| Auth | Session restore; unreachable and expired handling | done: while the app is on screen an unreachable start tries again after 2 s, then longer waits up to 60 s, and at once when the network or the app is back; sign-in says why a session ended | `screens/AuthScreens.kt:273`, `app/AppModel.kt` (`restore`) | |
 | Auth | Sign out (with confirm) | done | `screens/SettingsScreens.kt:284` | |
 | Auth | Registration (server mode, invite code) | done: in the app, with the server's mode, core's field rules and the server's refusal; an opened invite link fills the code (#1202) | `screens/AuthScreens.kt` (`RegisterScreen`), `app/AuthStore.kt` | #1170 |
 | Auth | Forgot / reset password | done: in the app: send the mail, then paste the link or token, or open `semaphore://reset-password`; another server's link never sends its token (#1202) | `screens/AuthScreens.kt` (`ForgotPasswordScreen`, `ResetPasswordScreen`), `app/AuthStore.kt` | #1170 |

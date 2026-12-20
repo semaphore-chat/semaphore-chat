@@ -139,6 +139,31 @@ class AuthFlowJvmTest {
     }
 
     @Test
+    fun aFailedSignInUsesCoresWordsNeverTheServers() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val run = launch(Files.createTempDirectory("semaphore-auth-wrong").toFile())
+        try {
+            val model = run.model
+            toSignIn(model, url)
+            model.onUsernameChange("me")
+            model.onPasswordChange("wrong")
+            model.signIn()
+            until("the wrong-password refusal") { model.signIn.value?.error != null }
+            assertEquals("Wrong username or password.", model.signIn.value?.error)
+            assertEquals(Route.SignIn, model.navigator.top)
+
+            control("fail_route", """{"operationId":"AuthController_login","status":401,"code":"ACCOUNT_BANNED"}""")
+            model.onPasswordChange("pw")
+            model.signIn()
+            until("the ban refusal") { model.signIn.value?.error == "This account is banned from this server." }
+            assertEquals(Route.SignIn, model.navigator.top)
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
     fun registerWithAnInviteThenResetThePasswordFromAPastedLink() {
         assumeTrue("android.sh passes the fake server", server != null)
         val url = server!!
