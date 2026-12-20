@@ -120,6 +120,41 @@ impl ShellSource for AdminCouch {
     }
 }
 
+/// [`Couch`] with someone listed in its voice room, for the room person row's menu.
+struct Voiced;
+
+impl ShellSource for Voiced {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>> {
+        let mut rows = Couch.channels(community_id);
+        if let Load::Ready(rows) = &mut rows {
+            for row in rows {
+                if row.id == "squad" {
+                    row.voice_users = vec![user("ana")];
+                }
+            }
+        }
+        rows
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        Couch.voice()
+    }
+    fn can_create_community(&self) -> bool {
+        Couch.can_create_community()
+    }
+}
+
 type Events = Rc<RefCell<Vec<ShellEvent>>>;
 type Asked = Rc<RefCell<Vec<bool>>>;
 
@@ -1119,6 +1154,27 @@ fn a_phone_asks_the_composer_for_focus_only_when_the_centre_shows(cx: &mut TestA
         PhonePane::Centre
     );
     assert!(asked.borrow().contains(&true), "{:?}", asked.borrow());
+}
+
+#[gpui_kit::test]
+fn a_right_click_on_a_room_person_asks_for_their_menu(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell_on(cx, 1280., general(), Rc::new(Voiced));
+    cx.update(|window, cx| window.right_click("room-person-squad-ana", cx));
+    draw(cx);
+    let menus: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            ShellEvent::VoicePersonMenu {
+                community_id,
+                channel_id,
+                user_id,
+                ..
+            } => Some((community_id.clone(), channel_id.clone(), user_id.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(menus, [("c1".into(), "squad".into(), "ana".into())]);
 }
 
 // ---------------------------------------------------------------------------------------------

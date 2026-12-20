@@ -1540,6 +1540,19 @@ impl AppRoot {
                 window,
                 cx,
             ),
+            ShellEvent::VoicePersonMenu {
+                community_id,
+                channel_id,
+                user_id,
+                position,
+            } => self.open_voice_person_menu(
+                community_id.clone(),
+                channel_id.clone(),
+                user_id.clone(),
+                *position,
+                window,
+                cx,
+            ),
             ShellEvent::CreateCommunity => self.open_create_community(window, cx),
             ShellEvent::OpenProfile { user_id } => {
                 self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)

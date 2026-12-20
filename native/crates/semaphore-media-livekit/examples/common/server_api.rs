@@ -96,3 +96,29 @@ pub fn mute_published_track(lk_url: &str, room: &str, identity: &str, sid: &str,
         serde_json::json!({ "room": room, "identity": identity, "track_sid": sid, "muted": muted }),
     );
 }
+
+/// What the backend's `updatePublishPermissions` sends for a server mute, a timeout, a role change,
+/// and the end of each (`livekit.service.ts`). No sources means every source, as LiveKit reads it.
+#[allow(dead_code)]
+pub fn update_publish_grant(
+    lk_url: &str,
+    room: &str,
+    identity: &str,
+    can_publish: bool,
+    sources: &[&str],
+) {
+    call(
+        lk_url,
+        room,
+        "UpdateParticipant",
+        serde_json::json!({
+            "room": room,
+            "identity": identity,
+            "permission": {
+                "can_subscribe": true,
+                "can_publish": can_publish,
+                "can_publish_sources": sources,
+            },
+        }),
+    );
+}
