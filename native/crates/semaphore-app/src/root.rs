@@ -943,6 +943,13 @@ impl AppRoot {
         self.viewer.is_some()
     }
 
+    /// The open picture viewer's index (0-based) and count, for the rig.
+    pub fn viewer_position(&self, cx: &App) -> Option<(usize, usize)> {
+        self.viewer
+            .as_ref()
+            .map(|viewer| viewer.read(cx).position())
+    }
+
     /// The stage, for the rig's checks.
     pub fn stage(&self) -> Option<&Entity<VoiceStage>> {
         self.stage.as_ref()

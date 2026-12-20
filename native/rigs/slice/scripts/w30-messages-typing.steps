@@ -1,0 +1,189 @@
+# W30: the native message features end to end in the real app, against the showcase scenario, as
+# alexk in Couch Co-op's #general. Each part checks the app/core/server state, then takes one shot.
+# 1. A message with two pictures (and a document) opens the viewer on "1 of 2"; Right goes to
+#    "2 of 2", Right again stays there, Escape closes it and leaves the row as it was.
+# 2. The right-click quick reactions toggle 👍 from the menu, and with the keyboard Right then
+#    Enter picks the second emoji.
+# 3. A held upload route leaves the tile uploading; Remove keeps the text message with no
+#    attachment on the server. The same with no text deletes the message, on the server too.
+# 4. A refused edit keeps the editor open with the new text and the server's reason; saving again
+#    closes it and shows the edit.
+# 5. Deleting one of my messages with thread replies asks first and names the reply count; Cancel
+#    keeps it, and Delete all removes it.
+# 6. In #dev, where I may not reply in threads, the thread's box is closed with its notice.
+# 7. A webhook's post shows the webhook's name and its APP tag, never "[Deleted User]".
+
+app 1280 1000
+window activate
+wait idle
+server set_channel_caps "{\"channelId\": \"$ID(ch-dev)\", \"post\": true, \"threadReply\": false}"
+click auth-connect
+wait core label "Username" within 5
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core rows >= 14
+wait idle
+
+# 1. Picture viewer: two pictures and a document in one message.
+attach rigs/slice/fixtures/portrait.png
+attach rigs/slice/fixtures/panorama.png
+attach rigs/slice/fixtures/notes.txt
+click composer/field
+type "two pictures and a file"
+press enter
+wait core sent "two pictures and a file"
+wait core attachments "two pictures and a file" 3 within 15
+wait core uploads "two pictures and a file" 0
+wait core pending-files "two pictures and a file" 0
+wait core requests FileUploadController_uploadFile >= 3
+wait idle
+click-row image "two pictures and a file" 0
+wait core viewer open
+wait core viewer 1 of 2
+wait idle
+shot 01-viewer
+press right
+wait core viewer 2 of 2
+press right
+wait core viewer 2 of 2
+expect core viewer 2 of 2
+press escape
+wait core viewer closed
+wait core text "two pictures and a file"
+wait core attachments "two pictures and a file" 3
+wait idle
+
+# 2. Quick reactions: the menu's first emoji toggles, then the keyboard picks the second.
+right-click-row message "two pictures and a file"
+wait core element message-menu-quick-reactions
+click message-menu-quick-👍
+wait core reaction "two pictures and a file" "👍" 1
+wait core no-element message-menu
+wait idle
+shot 02-reactions
+right-click-row message "two pictures and a file"
+wait core element message-menu-quick-reactions
+click message-menu-quick-👍
+wait core no-reaction "two pictures and a file" "👍"
+right-click-row message "two pictures and a file"
+wait core element message-menu-quick-reactions
+press right
+press enter
+wait core reaction "two pictures and a file" "👎" 1
+expect core no-reaction "two pictures and a file" "👍"
+wait core no-element message-menu
+
+# 3. Cancel an upload: the message with text stays and has no attachment on the server.
+server delay_route "{\"operationId\": \"FileUploadController_uploadFile\", \"ms\": 60000}"
+attach rigs/slice/fixtures/notes.txt
+click composer/field
+type "cancel with text"
+press enter
+wait core sent "cancel with text"
+wait core uploads "cancel with text" 1
+wait core pending-files "cancel with text" 1
+click-row upload/remove "cancel with text" 0
+wait core uploads "cancel with text" 0
+wait core pending-files "cancel with text" 0 within 15
+wait core attachments "cancel with text" 0
+wait core text "cancel with text"
+wait core requests MessagesController_addAttachment >= 4
+wait idle
+shot 03-upload-cancel
+
+# 3, continued: without text, removing the last file deletes the message on the server too.
+attach rigs/slice/fixtures/sketch.png
+press enter
+wait core blank-rows 2
+wait core uploads "" 1
+wait core requests sendMessage >= 3
+wait core pending-files "" 1
+click-row upload/remove "" 0
+wait core blank-rows 1 within 15
+wait core requests MessagesController_remove >= 1
+server delay_route "{\"operationId\": \"FileUploadController_uploadFile\", \"ms\": 0}"
+
+# 4. A refused edit keeps the editor open with the new text and the reason; saving again works.
+click composer/field
+type "edit me later"
+press enter
+wait core sent "edit me later"
+wait core text "edit me later"
+hover-row message "edit me later"
+click message-action-edit
+wait core editing yes
+type " changed"
+wait core editing-text "edit me later changed"
+server fail_route "{\"operationId\": \"MessagesController_update\", \"status\": 500, \"code\": \"INTERNAL\"}"
+press enter
+wait core element composer-error-alert
+wait core label "INTERNAL (500): Injected INTERNAL for MessagesController_update"
+wait core editing yes
+wait core editing-text "edit me later changed"
+wait idle
+shot 04-edit-failed
+press enter
+wait core editing no
+wait core edited "edit me later changed"
+wait core text "edit me later changed"
+wait core requests MessagesController_update >= 2
+wait core no-element composer-error-alert
+
+# 5. Delete my message that has thread replies: the dialog names the count.
+click composer/field
+type "delete this with replies"
+press enter
+wait core sent "delete this with replies"
+wait core text "delete this with replies"
+hover-row message "delete this with replies"
+click message-action-thread
+wait core side-panel thread
+type "first reply"
+press enter
+wait core thread-sent "first reply"
+click thread-close
+wait core side-panel none
+hover-row message "delete this with replies"
+click message-action-delete
+wait core label "Delete message?"
+wait core delete-dialog 1
+wait idle
+shot 05-delete-replies
+click delete-thread-cancel
+wait core no-element delete-thread-confirm
+wait core text "delete this with replies"
+hover-row message "delete this with replies"
+click message-action-delete
+wait core element delete-thread-confirm
+click delete-thread-confirm
+wait core no-text "delete this with replies"
+wait core no-element delete-thread-confirm
+wait core requests MessagesController_remove >= 2
+
+# 6. A channel where I may not reply in threads: the thread's box is closed with its notice.
+navigate /community/$ID(c-lumen)/channel/$ID(ch-dev)
+wait core channel $ID(ch-dev)
+wait core text "Should the reconnect fix go out in Thursday's release, or wait for the mobile pass?"
+click-row thread "Should the reconnect fix go out in Thursday's release, or wait for the mobile pass?"
+wait core side-panel thread
+wait core thread-box closed
+wait core element composer/notice
+wait core label "You can't send messages in #dev"
+wait idle
+shot 06-thread-box
+
+# 7. A webhook post shows its name and APP tag, never "[Deleted User]".
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+server post_as "{\"channelId\": \"$ID(cc-general)\", \"webhook\": {\"id\": \"wh-deploy\", \"name\": \"Deploy bot\"}, \"text\": \"Deployed build 4821 to staging.\"}"
+wait core text "Deployed build 4821 to staging."
+wait core webhook "Deployed build 4821 to staging." "Deploy bot"
+wait idle
+shot 07-webhook

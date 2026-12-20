@@ -111,6 +111,12 @@
 //! `notice S`, `no-notice`, `pinned-count N` (the header's badge), `composer-text S`,
 //! `composer-placeholder S` (exactly), `search-hits >= N`, `element ID`, `no-element ID`,
 //! `from-result none|set` (a search result's jump, waiting to mark the thread it opens).
+//!
+//! W30's: `viewer I of N` (the open viewer's picture), `blank-rows N` (rows with no text),
+//! `no-reaction S EMOJI`, `editing-text S` (the open editor's
+//! text), `delete-dialog N` (the delete-with-replies dialog is open for a message with N
+//! replies), `thread-box open|closed` (the thread's composer), `webhook S NAME` (the newest row
+//! containing S is a webhook post shown as NAME with its APP tag).
 
 mod heap;
 mod thumbs;
@@ -334,6 +340,10 @@ enum Condition {
     FileReady(String),
     /// The image viewer is open.
     Viewer(bool),
+    /// `viewer I of N`: the open viewer is on picture I of N (1-based, as it reads).
+    ViewerAt(usize, usize),
+    /// `blank-rows N`: this many rows have no text.
+    BlankRows(usize),
     SidePanel(String),
     /// `from-result set`: a search result's jump is waiting to mark its thread as from it.
     FromResult(bool),
@@ -343,6 +353,17 @@ enum Condition {
     Edited(String),
     Removed(String),
     Reaction(String, String, u32),
+    /// `no-reaction S EMOJI`: the newest row containing S has no reaction in EMOJI.
+    NoReaction(String, String),
+    /// `editing-text S`: the editor's composer value contains S.
+    EditingText(String),
+    /// `delete-dialog N`: the delete-with-replies dialog is open for a message with N replies.
+    DeleteThreadReplies(u32),
+    /// `thread-box open|closed`: the thread composer may compose.
+    ThreadBox(bool),
+    /// `webhook S NAME`: the newest row containing S is a webhook post named NAME, drawn with its
+    /// APP tag.
+    Webhook(String, String),
     ThreadRows(usize),
     ThreadSent(String),
     /// A thread reply containing this text is shown failed.
@@ -738,6 +759,8 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["file-ready", file_id] => Condition::FileReady((*file_id).into()),
         ["viewer", "open"] => Condition::Viewer(true),
         ["viewer", "closed"] => Condition::Viewer(false),
+        ["viewer", index, "of", count] => Condition::ViewerAt(number(index)?, number(count)?),
+        ["blank-rows", count] => Condition::BlankRows(number(count)?),
         ["side-panel", kind @ ("none" | "pins" | "search" | "thread")] => {
             Condition::SidePanel((*kind).into())
         }
@@ -753,6 +776,11 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["reaction", text, emoji, count] => {
             Condition::Reaction((*text).into(), (*emoji).into(), number(count)? as u32)
         }
+        ["no-reaction", text, emoji] => Condition::NoReaction((*text).into(), (*emoji).into()),
+        ["editing-text", text] => Condition::EditingText((*text).into()),
+        ["delete-dialog", count] => Condition::DeleteThreadReplies(number(count)? as u32),
+        ["thread-box", state @ ("open" | "closed")] => Condition::ThreadBox(*state == "open"),
+        ["webhook", text, name] => Condition::Webhook((*text).into(), (*name).into()),
         ["thread-rows", ">=", count] => Condition::ThreadRows(number(count)?),
         ["thread-sent", text] => Condition::ThreadSent((*text).into()),
         ["thread-failed", text] => Condition::ThreadFailed((*text).into()),
@@ -1981,6 +2009,13 @@ impl Rig {
             let showing = self.driver.cx.update(|cx| app.read(cx).viewer_open());
             return Ok(showing == *open);
         }
+        if let Condition::ViewerAt(shown, count) = condition {
+            let app = self.app()?.clone();
+            let position = self.driver.cx.update(|cx| app.read(cx).viewer_position(cx));
+            return Ok(
+                position.is_some_and(|(index, total)| total == *count && index + 1 == *shown)
+            );
+        }
         if let Condition::Above(upper, lower) = condition {
             let (upper, lower) = (
                 rig_shot::driver::element_id(upper),
@@ -1997,6 +2032,31 @@ impl Rig {
             let id = rig_shot::driver::element_id(id);
             let found = self.driver.query(|window| window.try_find(id).is_some())?;
             return Ok(found == *drawn);
+        }
+        if let Condition::Webhook(text, name) = condition {
+            let row = self
+                .rows()?
+                .0
+                .into_iter()
+                .rev()
+                .find(|row| row.display.contains(text.as_str()));
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            let shown = semaphore_ui::messages::author_name(&row);
+            let webhook = row
+                .webhook
+                .as_ref()
+                .is_some_and(|webhook| webhook.name == *name)
+                && shown == name.as_str();
+            let prefix = format!("{name}, APP, ");
+            let rendered = self.driver.query(|window| {
+                let elements = window.elements();
+                let labels: Vec<&str> = elements.iter().filter_map(|e| e.label()).collect();
+                labels.iter().any(|label| label.starts_with(&prefix))
+                    && !labels.iter().any(|label| label.contains("[Deleted User]"))
+            })?;
+            return Ok(webhook && rendered);
         }
         if let Some(answer) = self.w1_holds(condition)? {
             return Ok(answer);
@@ -2059,6 +2119,9 @@ impl Rig {
                 core.connection() == wanted
             }
             Condition::Rows(count) => rows.len() >= *count,
+            Condition::BlankRows(count) => {
+                rows.iter().filter(|row| row.display.is_empty()).count() == *count
+            }
             Condition::Text(text) => matching(&rows, text).next().is_some(),
             Condition::NoText(text) => matching(&rows, text).next().is_none(),
             Condition::Sent(text) => matching(&rows, text)
@@ -2088,6 +2151,7 @@ impl Rig {
             | Condition::RequestsExactly(..)
             | Condition::FileReady(_)
             | Condition::Viewer(_)
+            | Condition::ViewerAt(..)
             | Condition::SidePanel(_)
             | Condition::FromResult(_)
             | Condition::Editing(_)
@@ -2096,6 +2160,11 @@ impl Rig {
             | Condition::Edited(_)
             | Condition::Removed(_)
             | Condition::Reaction(..)
+            | Condition::NoReaction(..)
+            | Condition::EditingText(_)
+            | Condition::DeleteThreadReplies(_)
+            | Condition::ThreadBox(_)
+            | Condition::Webhook(..)
             | Condition::ThreadRows(_)
             | Condition::ThreadSent(_)
             | Condition::ThreadFailed(_)
@@ -2229,6 +2298,26 @@ impl Rig {
                     row.reactions
                         .iter()
                         .any(|r| r.emoji == *emoji && r.count == *count && r.me)
+                }),
+                Condition::NoReaction(text, emoji) => {
+                    newest(text).is_some_and(|row| !row.reactions.iter().any(|r| r.emoji == *emoji))
+                }
+                Condition::EditingText(text) => pane
+                    .editing_composer()
+                    .is_some_and(|composer| composer.read(cx).value(cx).contains(text.as_str())),
+                Condition::DeleteThreadReplies(count) => pane.list().is_some_and(|list| {
+                    let Some(seq) = list.read(cx).delete_thread_open() else {
+                        return false;
+                    };
+                    pane.rows()
+                        .iter()
+                        .any(|row| row.seq == seq && row.reply_count == *count)
+                }),
+                Condition::ThreadBox(open) => pane.thread_composer().is_some_and(|composer| {
+                    matches!(
+                        composer.read(cx).availability(),
+                        semaphore_ui::composer::Availability::Open { .. }
+                    ) == *open
                 }),
                 Condition::ThreadRows(count) => pane.thread_rows().len() >= *count,
                 Condition::ThreadFailed(text) => pane.thread_rows().iter().any(|row| {
@@ -2385,6 +2474,10 @@ fn w1_condition(condition: &Condition) -> bool {
             | Condition::Edited(_)
             | Condition::Removed(_)
             | Condition::Reaction(..)
+            | Condition::NoReaction(..)
+            | Condition::EditingText(_)
+            | Condition::DeleteThreadReplies(_)
+            | Condition::ThreadBox(_)
             | Condition::ThreadRows(_)
             | Condition::ThreadSent(_)
             | Condition::ThreadFailed(_)

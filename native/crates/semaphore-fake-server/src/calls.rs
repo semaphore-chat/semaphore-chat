@@ -878,7 +878,7 @@ fn post_clip_message(
     let message = crate::messages::post_as(
         inner,
         target,
-        &clip.user_id,
+        Some(&clip.user_id),
         &format!("Replay clip - {}s ({size_mb}MB)", clip.duration_seconds),
         true,
         extras,

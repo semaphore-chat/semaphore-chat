@@ -76,6 +76,11 @@ impl PictureViewer {
         self.pictures.get(self.index)
     }
 
+    /// How many pictures there are, and which one is on show (0-based).
+    pub fn position(&self) -> (usize, usize) {
+        (self.index, self.pictures.len())
+    }
+
     /// The shown picture as the kit draws it: the full file when decoded, a spinner while it is
     /// on its way, the failed face when it can't be shown.
     fn item(&self, picture: &AttachmentView, window: &mut Window, cx: &mut App) -> MediaViewerItem {
