@@ -90,6 +90,9 @@ struct Session {
     last_refresh: Option<Result<Token, BackendError>>,
 }
 
+/// A client and what the session looked like when it was taken.
+type Snapshot = (Arc<Client>, Seen);
+
 /// Where a caller stood when it started.
 #[derive(Clone, Copy)]
 struct Seen {
@@ -723,7 +726,7 @@ impl HttpBackend {
         .unwrap_or_else(|_| Err(failure("the refresh was interrupted")))
     }
 
-    fn snapshot(&self) -> BackendResult<(Arc<Client>, Seen)> {
+    fn snapshot(&self) -> BackendResult<Snapshot> {
         let state = self.inner.lock();
         state
             .authed
@@ -732,13 +735,53 @@ impl HttpBackend {
             .ok_or_else(|| failure("no server URL is set"))
     }
 
+    /// [`snapshot`](Self::snapshot) on a client with the long read deadline, for a call that
+    /// takes minutes. Built per call, like an upload's.
+    fn long_snapshot(&self) -> BackendResult<Snapshot> {
+        let state = self.inner.lock();
+        let url = state
+            .server_url
+            .clone()
+            .ok_or_else(|| failure("no server URL is set"))?;
+        let timeouts = Timeouts {
+            read: self.inner.timeouts.read.max(crate::LONG_READ),
+            ..self.inner.timeouts
+        };
+        let client = self
+            .inner
+            .build_with(&url, state.access.as_ref(), timeouts)
+            .ok_or_else(|| failure("cannot build the HTTP client"))?;
+        Ok((client, state.seen()))
+    }
+
     /// An authenticated call, retried once after a refresh when the access token was refused.
     async fn call<T, F, Fut>(&self, call: F) -> BackendResult<ResponseValue<T>>
     where
         F: Fn(Arc<Client>) -> Fut,
         Fut: Future<Output = Result<ResponseValue<T>, Error<()>>>,
     {
-        let (client, seen) = self.snapshot()?;
+        self.call_via(Self::snapshot, call).await
+    }
+
+    /// [`call`](Self::call) with the long read deadline.
+    async fn call_long<T, F, Fut>(&self, call: F) -> BackendResult<ResponseValue<T>>
+    where
+        F: Fn(Arc<Client>) -> Fut,
+        Fut: Future<Output = Result<ResponseValue<T>, Error<()>>>,
+    {
+        self.call_via(Self::long_snapshot, call).await
+    }
+
+    async fn call_via<T, F, Fut>(
+        &self,
+        snapshot: fn(&Self) -> BackendResult<Snapshot>,
+        call: F,
+    ) -> BackendResult<ResponseValue<T>>
+    where
+        F: Fn(Arc<Client>) -> Fut,
+        Fut: Future<Output = Result<ResponseValue<T>, Error<()>>>,
+    {
+        let (client, seen) = snapshot(self)?;
         let error = match call(client).await {
             Ok(value) => return Ok(value),
             Err(error) => convert(error).await,
@@ -758,7 +801,7 @@ impl HttpBackend {
             }
         }
         self.refresh_shared(seen, None).await?;
-        let (client, now) = self.snapshot()?;
+        let (client, now) = snapshot(self)?;
         if now.generation != seen.generation {
             return Err(session_changed());
         }

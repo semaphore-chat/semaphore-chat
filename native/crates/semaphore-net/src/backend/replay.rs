@@ -83,7 +83,10 @@ impl ReplayBackend for HttpBackend {
         body: wire::CaptureReplayDto,
     ) -> BackendResult<wire::CaptureReplayResponseDto> {
         let body = &body;
-        rpc!(self, c => c.livekit_controller_capture_replay(body))
+        // The older route answers once the clip is made, which outlasts the usual read deadline.
+        self.call_long(|c| async move { c.livekit_controller_capture_replay(body).await })
+            .await
+            .map(ResponseValue::into_inner)
     }
 
     async fn livekit_controller_create_preview_snapshot(
