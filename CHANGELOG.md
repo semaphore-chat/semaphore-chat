@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **Right-click someone in a voice room in the native desktop app's channel list for their menu.** It is the same menu as on their tile in the call view: profile, volume, Mute for Me, and the moderation you are allowed. It also works for rooms you are not in, where a volume is saved for the next time you share a call; Server Mute and the screen share volume need your own call.
+- **The native desktop call view can show only the people sharing, and your own share is a tile.** A new button beside the layout buttons switches between everyone and only people with a camera or screen on (streams you haven't opened count, and if nobody shares, everyone shows). Your own screen share is now a normal tile in every layout, with Hide, Stop sharing and Fill window, instead of a small preview over the corner; your camera and your screen hide and come back separately.
+
+### Changed
+
+- **Watching someone from outside the native desktop call view keeps your layout.** The Watch row, the small picture and the floating card opened one stream alone, with everyone else out of view; they now open the layout you last chose, the grid by default. The layout buttons also stay in windows under 768 px wide.
 
 ### Removed
 

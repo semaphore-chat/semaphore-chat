@@ -485,6 +485,8 @@ enum W4 {
     /// `spotlit camera|screen <identity>`: the call view is in Spotlight on that person's camera or
     /// screen (the call surface's Watch and picture open it so). Holds the stage's tile key.
     Spotlit(String),
+    /// `stage-mode grid|sidebar|spotlight`: the call view is in that layout.
+    StageMode(semaphore_ui::voice::StageMode),
     /// `saved NAME`: a download reached `<data dir>/saved/NAME`, not empty.
     Saved(String),
 }
@@ -891,6 +893,14 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["surface-frames"] => Condition::W4(W4::SurfaceFrames),
         ["spotlit", kind @ ("camera" | "screen"), identity] => {
             Condition::W4(W4::Spotlit(format!("{identity}-{kind}")))
+        }
+        ["stage-mode", mode @ ("grid" | "sidebar" | "spotlight")] => {
+            use semaphore_ui::voice::StageMode;
+            Condition::W4(W4::StageMode(match *mode {
+                "grid" => StageMode::Grid,
+                "sidebar" => StageMode::Sidebar,
+                _ => StageMode::Spotlight,
+            }))
         }
         ["watching", count] => Condition::W4(W4::Watching(
             count.parse().map_err(|_| anyhow!("watching N"))?,
@@ -1717,6 +1727,14 @@ impl Rig {
                 })
             }));
         }
+        if let W4::StageMode(mode) = condition {
+            let app = self.app()?.clone();
+            return Ok(self.driver.cx.update(|cx| {
+                app.read(cx)
+                    .stage()
+                    .is_some_and(|stage| stage.read(cx).view().mode == *mode)
+            }));
+        }
         if let W4::Watching(count) = condition {
             let app = self.app()?.clone();
             let watched = self
@@ -1812,6 +1830,7 @@ impl Rig {
                 | W4::Watching(_)
                 | W4::SurfaceFrames
                 | W4::Spotlit(_)
+                | W4::StageMode(_)
                 | W4::Saved(_) => {
                     unreachable!("answered above")
                 }
