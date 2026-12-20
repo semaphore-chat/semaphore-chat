@@ -29,22 +29,35 @@ fn invites_rig(
 }
 
 #[gpui_kit::test]
-fn create_needs_a_community(cx: &mut TestAppContext) {
+fn create_may_pick_no_community(cx: &mut TestAppContext) {
     let rig = invites_rig(cx, owner(), ready());
     rig.click(cx, "admin-invites-create");
     rig.with(cx, |view, _, cx| {
         view.update(cx, |page, cx| page.pick_communities(&[], cx))
     });
-    rig.click(cx, "admin-invites-create-submit");
-    assert!(rig.events().is_empty(), "no community picked");
     assert!(
-        rig.has(cx, "admin-invites-communities-error"),
-        "the form says what is missing"
+        rig.has(cx, "admin-invites-no-community"),
+        "the form says what happens"
     );
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
+            community_ids: Vec::new(),
+            max_uses: None,
+            valid_until_ms: None,
+        })]
+    );
+}
 
+#[gpui_kit::test]
+fn create_with_a_community_picked_has_no_note(cx: &mut TestAppContext) {
+    let rig = invites_rig(cx, owner(), ready());
+    rig.click(cx, "admin-invites-create");
     rig.with(cx, |view, _, cx| {
         view.update(cx, |page, cx| page.pick_communities(&["c-nightowl"], cx))
     });
+    assert!(!rig.has(cx, "admin-invites-no-community"));
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
         rig.events(),
@@ -54,6 +67,47 @@ fn create_needs_a_community(cx: &mut TestAppContext) {
             valid_until_ms: None,
         })]
     );
+}
+
+#[gpui_kit::test]
+fn create_with_no_communities_at_all_sends_none(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1200., move |window, cx| {
+        let mut page = InstanceInvitesPage::new(window, cx);
+        page.set_caps(owner(), cx);
+        page.set_clock(PanelClock::fixed(1_000), cx);
+        page.set_communities(Vec::new(), cx);
+        page.set_view(ready(), cx);
+        page
+    });
+    rig.click(cx, "admin-invites-create");
+    assert!(
+        !rig.has(cx, "admin-invites-no-community"),
+        "the none-exist line stands in for it"
+    );
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
+            community_ids: Vec::new(),
+            max_uses: None,
+            valid_until_ms: None,
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn mark_copied_marks_that_invite_as_copied(cx: &mut TestAppContext) {
+    let rig = invites_rig(cx, owner(), ready());
+    let copied = |rig: &Rig<InstanceInvitesPage, super::InstanceInvitesEvent>,
+                  cx: &mut TestAppContext| {
+        rig.with(cx, |view, _, cx| view.read(cx).copied.clone())
+    };
+    assert_eq!(copied(&rig, cx), None);
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| page.mark_copied("aB3x9Q", cx))
+    });
+    assert_eq!(copied(&rig, cx).as_deref(), Some("aB3x9Q"));
+    assert!(rig.events().is_empty(), "marking sends nothing");
 }
 
 #[gpui_kit::test]

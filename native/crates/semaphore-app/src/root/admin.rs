@@ -30,7 +30,11 @@ use semaphore_ui::admin::roles::{InstanceRolesEvent, InstanceRolesPage};
 use semaphore_ui::admin::settings::{InstanceSettingsEvent, InstanceSettingsPage};
 use semaphore_ui::admin::storage::{StorageEvent, StoragePage};
 use semaphore_ui::admin::users::{UsersEvent, UsersPage};
+use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::nav::Route;
+
+/// The one toast the invites page has.
+const INVITE_TOAST: &str = "admin-invite";
 
 /// What the open page shows, which decides what each `ViewChanged` feeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,14 +219,67 @@ impl Page {
     }
 }
 
+/// The filters the dashboard asked a page to open with (`DashboardEvent::Open`). A filter is the
+/// next open of its page's, taken once; opening any other page drops it, so Users from the nav
+/// afterwards is never filtered.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AskedFilters {
+    /// Storage's usage filter.
+    storage_min_percent: Option<u32>,
+    /// Users' Status filter (`AdminUserQuery::banned`).
+    users_banned: Option<bool>,
+}
+
+impl AskedFilters {
+    /// The dashboard opens `page` with these filters.
+    fn ask(
+        &mut self,
+        page: AdminPage,
+        storage_min_percent: Option<u32>,
+        users_banned: Option<bool>,
+    ) {
+        *self = Self::default();
+        match page {
+            AdminPage::Storage => self.storage_min_percent = Some(storage_min_percent.unwrap_or(0)),
+            AdminPage::Users => self.users_banned = users_banned,
+            _ => {}
+        }
+    }
+
+    /// What `page` opens with: its asked filters, which are then spent.
+    fn open(&mut self, page: AdminPage) -> OpenState {
+        let asked = std::mem::take(self);
+        let mut open = OpenState::new(page);
+        match page {
+            AdminPage::Storage => open.storage_min_percent = asked.storage_min_percent.unwrap_or(0),
+            AdminPage::Users => open.users_query.banned = asked.users_banned,
+            _ => {}
+        }
+        open
+    }
+}
+
+/// The link of an invite just created, as `(code, url)`, when it goes to the clipboard: the create
+/// succeeded, the invites page is still the one shown and there is a server to point the link at.
+/// A refusal gives nothing, and so does leaving the page, so the clipboard is left alone.
+fn link_to_copy(
+    result: &Result<String, CoreError>,
+    page_shown: bool,
+    base: Option<&str>,
+) -> Option<(String, String)> {
+    let code = result.as_ref().ok().filter(|_| page_shown)?;
+    let url = semaphore_ui::community_settings::rules::invite_url(base?, code);
+    Some((code.clone(), url))
+}
+
 /// WA's state: what it has on screen. Gone with the session.
 #[derive(Default)]
 pub struct AdminArea {
     shell: Option<Entity<AdminShell>>,
     page: Option<Page>,
     open: Option<OpenState>,
-    /// The filter the dashboard's Storage item asked the page to open with (`DashboardEvent::Open`).
-    storage_filter: Option<u32>,
+    /// The filters the dashboard asked a page to open with (`DashboardEvent::Open`).
+    asked: AskedFilters,
     shell_subscription: Option<Subscription>,
     page_subscriptions: Vec<Subscription>,
 }
@@ -346,14 +403,7 @@ impl AppRoot {
         self.admin.page = None;
         self.admin.page_subscriptions.clear();
         // A filter the dashboard asked for is this page's; anything else drops it.
-        let storage_min_percent = if page == AdminPage::Storage {
-            self.admin.storage_filter.take().unwrap_or(0)
-        } else {
-            self.admin.storage_filter = None;
-            0
-        };
-        let mut open = OpenState::new(page);
-        open.storage_min_percent = storage_min_percent;
+        let open = self.admin.asked.open(page);
         let mut subscriptions = Vec::new();
         let screen = match page {
             AdminPage::Dashboard => {
@@ -593,10 +643,11 @@ impl AppRoot {
             DashboardEvent::Open {
                 page,
                 storage_min_percent,
+                users_banned,
             } => {
-                if *page == AdminPage::Storage {
-                    self.admin.storage_filter = Some(storage_min_percent.unwrap_or(0));
-                }
+                self.admin
+                    .asked
+                    .ask(*page, *storage_min_percent, *users_banned);
                 self.shell_navigate(Route::Admin { page: *page }, cx);
             }
             DashboardEvent::OpenUrl(url) => crate::open_url(url, cx),
@@ -811,19 +862,50 @@ impl AppRoot {
 
     fn on_admin_invites(
         &mut self,
-        _: &Entity<InstanceInvitesPage>,
+        page: &Entity<InstanceInvitesPage>,
         event: &InstanceInvitesEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
-            InstanceInvitesEvent::Create(draft) => self
-                .admin_command("creating an invite", async move {
-                    core.create_instance_invite(draft).await
-                }),
+            InstanceInvitesEvent::Create(draft) => {
+                // The new link goes to the clipboard when the create succeeds, if this page is
+                // still the one shown. The log never holds it.
+                let Some(exec) = self.services.as_ref().map(|services| services.exec.clone())
+                else {
+                    return;
+                };
+                let page = page.downgrade();
+                exec.run(
+                    window,
+                    cx,
+                    async move { core.create_instance_invite(draft).await },
+                    move |root, result, _window, cx| {
+                        let shown = matches!(
+                            &root.admin.page,
+                            Some(Page::Invites(shown)) if shown.entity_id() == page.entity_id()
+                        );
+                        let base = root
+                            .services
+                            .as_ref()
+                            .and_then(|services| services.backend.server_url());
+                        match (&result, link_to_copy(&result, shown, base.as_deref())) {
+                            (_, Some((code, url))) => {
+                                cx.write_to_clipboard(ClipboardItem::new_string(url));
+                                page.update(cx, |page, cx| page.mark_copied(&code, cx)).ok();
+                                let toast = ToastRequest::new("Invite created. Link copied.")
+                                    .id(INVITE_TOAST);
+                                root.toasts().show(toast, cx);
+                            }
+                            (Err(error), None) => log::info!("creating an invite: {error}"),
+                            (Ok(_), None) => {}
+                        }
+                    },
+                );
+            }
             InstanceInvitesEvent::Delete { code } => self
                 .admin_command("deleting an invite", async move {
                     core.delete_instance_invite(code).await
@@ -924,8 +1006,9 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui_kit's glob brings its own `test` attribute.
-    use super::{Feed, OpenState, ViewKey, feeds};
+    use super::{AskedFilters, Feed, OpenState, ViewKey, feeds, link_to_copy};
     use semaphore_core::model::{AdminPage, AdminUserQuery};
+    use semaphore_core::platform::CoreError;
 
     fn for_page(page: AdminPage) -> OpenState {
         OpenState::new(page)
@@ -1169,5 +1252,65 @@ mod tests {
             vec![Feed::Storage]
         );
         assert!(feeds(&ViewKey::AdminStorage { min_percent: 0 }, &open).is_empty());
+    }
+
+    #[test]
+    fn the_banned_tile_opens_users_filtered_and_the_nav_after_it_is_not() {
+        let mut asked = AskedFilters::default();
+        asked.ask(AdminPage::Users, None, Some(true));
+        assert_eq!(asked.open(AdminPage::Users).users_query.banned, Some(true));
+        // Users from the nav afterwards.
+        assert_eq!(asked.open(AdminPage::Users).users_query.banned, None);
+        // The filter is Users' alone: another page's open spends it.
+        asked.ask(AdminPage::Users, None, Some(true));
+        assert_eq!(asked.open(AdminPage::Invites).users_query.banned, None);
+        assert_eq!(asked.open(AdminPage::Users).users_query.banned, None);
+        // A tile that asks for no filter leaves Users unfiltered.
+        asked.ask(AdminPage::Users, None, None);
+        assert_eq!(
+            asked.open(AdminPage::Users).users_query,
+            AdminUserQuery::default()
+        );
+    }
+
+    #[test]
+    fn the_storage_filter_is_still_its_pages_alone() {
+        let mut asked = AskedFilters::default();
+        asked.ask(AdminPage::Storage, Some(90), None);
+        assert_eq!(asked.open(AdminPage::Storage).storage_min_percent, 90);
+        assert_eq!(asked.open(AdminPage::Storage).storage_min_percent, 0);
+        asked.ask(AdminPage::Storage, None, None);
+        assert_eq!(asked.open(AdminPage::Storage).storage_min_percent, 0);
+        asked.ask(AdminPage::Storage, Some(90), None);
+        assert_eq!(asked.open(AdminPage::Users).storage_min_percent, 0);
+        assert_eq!(asked.open(AdminPage::Storage).storage_min_percent, 0);
+    }
+
+    #[test]
+    fn a_created_invite_copies_its_link_only_while_its_page_is_shown() {
+        let base = Some("https://chat.example.com");
+        let created: Result<String, CoreError> = Ok("aB3x9Q".into());
+        assert_eq!(
+            link_to_copy(&created, true, base),
+            Some((
+                "aB3x9Q".to_owned(),
+                "https://chat.example.com/#/join/aB3x9Q".to_owned()
+            ))
+        );
+        // The admin left the page before the create finished.
+        assert_eq!(link_to_copy(&created, false, base), None);
+        // No server to point the link at.
+        assert_eq!(link_to_copy(&created, true, None), None);
+    }
+
+    #[test]
+    fn a_refused_create_copies_nothing() {
+        let base = Some("https://chat.example.com");
+        let refused: Result<String, CoreError> = Err(CoreError::Refused {
+            code: "FORBIDDEN".into(),
+            message: "Not allowed.".into(),
+        });
+        assert_eq!(link_to_copy(&refused, true, base), None);
+        assert_eq!(link_to_copy(&refused, false, base), None);
     }
 }

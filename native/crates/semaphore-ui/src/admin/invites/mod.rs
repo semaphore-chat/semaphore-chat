@@ -190,10 +190,11 @@ impl InstanceInvitesPage {
         cx.notify();
     }
 
-    /// An invite as if its link was just copied, for stories.
-    #[cfg(feature = "stories")]
-    pub(crate) fn mark_copied(&mut self, code: &str) {
+    /// `code`'s link is on the clipboard: its row says "Copied" until another invite is copied.
+    /// The app calls it after it copied the link of an invite it just created.
+    pub fn mark_copied(&mut self, code: &str, cx: &mut Context<Self>) {
         self.copied = Some(code.to_owned());
+        cx.notify();
     }
 
     /// The delete confirm of `code` open, for stories.
@@ -251,10 +252,7 @@ impl InstanceInvitesPage {
             cx.notify();
             return;
         };
-        if self.picked.is_empty() {
-            cx.notify();
-            return;
-        }
+        // No community is fine: the person joins the instance only.
         self.pending
             .push(Pending::new(Self::create_action(), &self.view.op));
         cx.emit(InstanceInvitesEvent::Create(InstanceInviteDraft {
@@ -557,8 +555,13 @@ impl InstanceInvitesPage {
                 .into_any_element()
             })
             .collect();
-        let nothing_picked = (self.tried && self.picked.is_empty())
-            .then(|| field_error("Pick at least one community", cx));
+        let nothing_picked = (!self.communities.is_empty() && self.picked.is_empty()).then(|| {
+            text(
+                Variant::Caption,
+                "No community picked. New people join this instance only.",
+            )
+            .text_color(sem.role.text_secondary)
+        });
         let cancel = cx.weak_entity();
         let close = cx.weak_entity();
         let submit = cx.weak_entity();
@@ -608,7 +611,10 @@ impl InstanceInvitesPage {
                                 .text_color(sem.role.text_secondary),
                             )
                             .child(if self.communities.is_empty() {
-                                text(Variant::Caption, "No communities to add people to yet.")
+                                text(
+                                    Variant::Caption,
+                                    "There are no communities yet. New people join this instance only.",
+                                )
                                     .text_color(sem.role.text_secondary)
                                     .into_any_element()
                             } else {
@@ -623,7 +629,7 @@ impl InstanceInvitesPage {
                             })
                             .children(nothing_picked.map(|line| {
                                 div()
-                                    .id("admin-invites-communities-error")
+                                    .id("admin-invites-no-community")
                                     .test_support()
                                     .child(line)
                             })),
