@@ -20,8 +20,17 @@ pub enum SessionState {
 pub enum SignOutReason {
     /// The user signed out.
     SignedOut,
-    /// The server refused the session: it expired, or was revoked elsewhere.
+    /// The server refused the session and said nothing more: it expired, or the reason is one
+    /// this client doesn't know.
     Expired,
+    /// The password was changed, so the server ended the session.
+    PasswordChanged,
+    /// The account was banned.
+    Banned,
+    /// The account was deleted.
+    Deleted,
+    /// This device's session was signed out from another device, or revoked.
+    SignedOutElsewhere,
 }
 
 /// What a server says about itself before anyone signs in.

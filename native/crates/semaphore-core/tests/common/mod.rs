@@ -436,6 +436,15 @@ impl SessionBackend for FakeBackend {
         &self,
         _: wire::LoginRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
+        // Only a held login is recorded (`w3.hold("login")`), so a test can wait for it to start.
+        let gate = self.w3.gates.lock().unwrap().remove("login");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("login".into());
+            let _ = gate.await;
+        }
+        if let Some(error) = self.w3.errors.lock().unwrap().remove("login") {
+            return Err(error);
+        }
         if *self.login_fails.lock().unwrap() {
             return Err(refused());
         }
@@ -447,6 +456,11 @@ impl SessionBackend for FakeBackend {
         _: wire::RefreshRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         self.refreshes.fetch_add(1, Ordering::SeqCst);
+        let gate = self.w3.gates.lock().unwrap().remove("refresh");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("refresh".into());
+            let _ = gate.await;
+        }
         if let Some(error) = self.refresh_error.lock().unwrap().clone() {
             return Err(error);
         }

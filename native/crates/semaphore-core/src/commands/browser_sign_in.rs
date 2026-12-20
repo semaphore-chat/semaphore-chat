@@ -489,6 +489,7 @@ impl Core {
         let Some(services) = self.services().cloned() else {
             return;
         };
+        let attempt = self.write(|state, _| state.take_over_sign_in());
         let body = match (code.expose().parse(), verifier.expose().parse()) {
             (Ok(code), Ok(code_verifier)) => wire::DesktopLoginTokenRequestDto {
                 code,
@@ -513,11 +514,22 @@ impl Core {
             Ok::<_, crate::backend::BackendError>((login, profile))
         }
         .await;
+        let superseded = self.read(|state| state.sign_in_attempt != attempt);
         let still = self.read(|state| {
             state.auth.attempt == number
+                && state.sign_in_attempt == attempt
                 && state.auth.server_url.as_deref() == Some(server_url.as_str())
                 && !matches!(state.session, SessionState::SignedIn { .. })
         });
+        let dropped = |core: &Self| {
+            log::warn!("a browser sign-in finished after it was replaced; dropped");
+            core.write(|state, _| {
+                if matches!(state.auth.browser, BrowserSignInView::Redeeming) {
+                    state.auth.browser = BrowserSignInView::Idle;
+                    state.view_changed(ViewKey::BrowserSignIn);
+                }
+            });
+        };
         match redeemed {
             Ok((login, profile)) if still => {
                 self.write(|state, _| {
@@ -525,17 +537,11 @@ impl Core {
                     state.view_changed(ViewKey::BrowserSignIn);
                     state.reading.server_url = Some(server_url.clone());
                 });
-                self.signed_in(&services, &login.access_token, profile);
+                self.signed_in(&services, &login.access_token, profile, attempt);
             }
-            Ok(_) => {
-                log::warn!("a browser sign-in finished after it was replaced; dropped");
-                self.write(|state, _| {
-                    if matches!(state.auth.browser, BrowserSignInView::Redeeming) {
-                        state.auth.browser = BrowserSignInView::Idle;
-                        state.view_changed(ViewKey::BrowserSignIn);
-                    }
-                });
-            }
+            Ok(_) => dropped(self),
+            // A failure a newer sign-in has replaced writes nothing either.
+            Err(_) if superseded => dropped(self),
             Err(error) => {
                 log::warn!("redeeming a browser sign-in failed: {error}");
                 self.write(|state, _| {

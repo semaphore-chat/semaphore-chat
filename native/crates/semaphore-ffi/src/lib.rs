@@ -38,7 +38,7 @@ use semaphore_core::model::{
     TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand,
     VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
-use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
+use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
 use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
@@ -785,6 +785,17 @@ pub enum ConnectionState {
     Offline,
 }
 
+/// Why the last session ended, for the sign-in screen to say (`sign_out_notice`).
+#[uniffi::remote(Enum)]
+pub enum SignOutReason {
+    SignedOut,
+    Expired,
+    PasswordChanged,
+    Banned,
+    Deleted,
+    SignedOutElsewhere,
+}
+
 #[uniffi::remote(Enum)]
 pub enum RestoreOutcome {
     SignedIn,
@@ -1192,6 +1203,17 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Stops waiting for a restore that is running: its result writes nothing, and the stored
+    /// session is kept. Core is signed out afterwards.
+    pub fn cancel_restore(&self) {
+        self.sync(move |core| core.cancel_restore())
+    }
+
+    /// Why the last session ended, while signed out. `None` before any session has.
+    pub fn last_sign_out(&self) -> Option<SignOutReason> {
+        self.sync(move |core| core.last_sign_out())
+    }
+
     pub async fn sign_out(&self) -> Result<(), CoreError> {
         self.run(move |core| async move { core.sign_out().await })
             .await
@@ -1477,7 +1499,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 150, "async exports found");
-        assert_eq!(syncs, 119, "sync exports found");
+        assert_eq!(syncs, 121, "sync exports found");
     }
 
     #[test]

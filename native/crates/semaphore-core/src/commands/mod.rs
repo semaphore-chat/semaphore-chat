@@ -37,7 +37,9 @@ mod voice;
 
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Effect, State, user_view};
-use crate::model::{Conversation, ErrorView, SessionState, UserView, ViewKey, VoiceView};
+use crate::model::{
+    Conversation, ErrorView, SessionState, SignOutReason, UserView, ViewKey, VoiceView,
+};
 use crate::platform::CoreError;
 use semaphore_wire::types as wire;
 
@@ -206,8 +208,29 @@ fn core_error_view(error: &CoreError) -> ErrorView {
 }
 
 impl State {
+    /// Makes a sign-in or restore that is still running stale, and returns the new attempt's
+    /// number. The stale one writes nothing when it ends, so its `SigningIn` is taken back here:
+    /// a new attempt that ends without a session would leave the app waiting for ever.
+    pub(crate) fn take_over_sign_in(&mut self) -> u64 {
+        self.sign_in_attempt += 1;
+        if matches!(self.session, SessionState::SigningIn) {
+            self.session = SessionState::SignedOut;
+            self.view_changed(ViewKey::Session);
+        }
+        self.sign_in_attempt
+    }
+
+    /// A session the server ended or refused: forgotten, with the reason the sign-in screen says.
+    /// The server's `sessionTerminated` reason, if one came, wins over `fallback`.
+    pub(crate) fn end_session(&mut self, fallback: SignOutReason) {
+        let reason = self.termination.take().unwrap_or(fallback);
+        self.reset_signed_out();
+        self.sign_out_reason = Some(reason);
+    }
+
     /// Everything a session leaves behind, forgotten. Sign-out and a lost session both end here.
     pub(crate) fn reset_signed_out(&mut self) {
+        self.termination = None;
         let call_live = self.voice.channel_id.is_some() || self.voice.room.is_some();
         self.w4_signed_out();
         self.cache.clear();
