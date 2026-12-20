@@ -13,7 +13,7 @@
 use super::{Act, Face, Retry, Rows, column, focused};
 use crate::dms::names::{dm_name, user_name};
 use crate::kit::{
-    Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, IconButton,
+    Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, ControlSize, IconButton,
     IconButtonVariant, ListRow, RowSize, Skeleton, StackPerson, TabItem, Tabs, Variant, spacing,
     text,
 };
@@ -113,6 +113,7 @@ pub struct MentionItem {
 fn kind_line(kind: NotificationKind) -> &'static str {
     match kind {
         NotificationKind::Mention => "Mentioned you",
+        NotificationKind::MentionEveryone => "Mentioned everyone",
         NotificationKind::DirectMessage => "Sent a message",
         NotificationKind::ChannelMessage => "New message",
         NotificationKind::ThreadReply => "Replied in a thread",
@@ -120,11 +121,16 @@ fn kind_line(kind: NotificationKind) -> &'static str {
     }
 }
 
-/// Whether a notification belongs on the Mentions tab: everything but a direct message (design
-/// F5). Pure.
+/// Whether a notification belongs on the Mentions tab: thread replies anywhere, and channel
+/// messages, mentions and calls in channels; never a DM's own message or an incoming call. Pure.
 pub fn is_mention_notification(row: &NotificationRow) -> bool {
-    row.kind != NotificationKind::DirectMessage
-        && !matches!(row.link.conversation, Conversation::DirectMessage { .. })
+    if row.kind == NotificationKind::ThreadReply {
+        return true;
+    }
+    !matches!(
+        row.kind,
+        NotificationKind::DirectMessage | NotificationKind::IncomingCall
+    ) && !matches!(row.link.conversation, Conversation::DirectMessage { .. })
 }
 
 /// A notification as a mention row, or none when it is a DM's. Pure.
@@ -149,15 +155,21 @@ pub fn mention_item(row: &NotificationRow) -> Option<MentionItem> {
     Some(MentionItem {
         id: row.id.clone(),
         title,
+        // `@here` and `@channel` say so here: the title has no room for it beside the channel.
         preview: if preview.is_empty() {
             kind_line(row.kind).to_owned()
+        } else if row.kind == NotificationKind::MentionEveryone && row.channel_name.is_some() {
+            format!("{}: {preview}", kind_line(row.kind))
         } else {
             preview
         },
         author: Some(row.author.clone()),
         at_ms: row.created_at_ms,
         read: row.read,
-        is_mention: row.kind == NotificationKind::Mention,
+        is_mention: matches!(
+            row.kind,
+            NotificationKind::Mention | NotificationKind::MentionEveryone
+        ),
         link: row.link.clone(),
         parent_message_id: row.parent_message_id.clone(),
     })
@@ -363,6 +375,8 @@ pub enum InboxLeftEvent {
         link: MessageLink,
         parent_message_id: Option<String>,
     },
+    /// A mention row's dismiss button: take it off the list without opening it.
+    DismissMention { notification_id: String },
     /// The header's pencil.
     NewMessage,
     /// The Friends row above the list: open `Route::Friends`.
@@ -381,7 +395,7 @@ pub struct InboxLeft {
     tab: InboxTab,
     dms: DmList,
     notifications: NotificationList,
-    /// The channel mentions core counts (`Core::inbox_mentions`), the Mentions tab's count.
+    /// The mentions core counts (`Core::inbox_unread().mentions`), the Mentions tab's count.
     mention_count: u32,
     /// Friend requests waiting for an answer: the Friends row's badge.
     friend_requests: u32,
@@ -428,7 +442,7 @@ impl InboxLeft {
         cx.notify();
     }
 
-    /// `Core::notifications()` and `Core::inbox_mentions()`.
+    /// `Core::notifications()` and `Core::inbox_unread().mentions`.
     pub fn set_notifications(
         &mut self,
         notifications: NotificationList,
@@ -613,17 +627,45 @@ impl InboxLeft {
             Some(author) => self.avatar(author, None).into_any_element(),
             None => Avatar::new("Someone").decorative(true).into_any_element(),
         };
+        // The time over the mark and Dismiss, as a DM row's time is over its badge: side by side,
+        // the three leave too little room for the channel's name.
         let trailing: AnyElement = {
-            let mut line = div().flex().items_center().gap(spacing(1.));
-            line = line.child(
-                text(Variant::Caption, time)
-                    .text_color(sem.role.text_secondary)
-                    .whitespace_nowrap(),
-            );
+            let mut line = div().flex().items_center().gap(spacing(0.5));
             if !mention.read && mention.is_mention {
                 line = line.child(design_icon(LoungeIcon::AtSign, 16., sem.role.accent));
             }
-            line.into_any_element()
+            let id = mention.id.clone();
+            let view = cx.weak_entity();
+            line = line.child(
+                IconButton::new(
+                    SharedString::from(format!("mention-dismiss-{}", mention.id)),
+                    LoungeIcon::X,
+                    "Dismiss",
+                )
+                .size(ControlSize::Sm)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |inbox, cx| {
+                        inbox.emit_soon(
+                            InboxLeftEvent::DismissMention {
+                                notification_id: id.clone(),
+                            },
+                            cx,
+                        )
+                    })
+                    .ok();
+                }),
+            );
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(
+                    text(Variant::Caption, time)
+                        .text_color(sem.role.text_secondary)
+                        .whitespace_nowrap(),
+                )
+                .child(line)
+                .into_any_element()
         };
         let id = mention.id.clone();
         let link = mention.link.clone();
@@ -694,8 +736,13 @@ impl InboxLeft {
                         )
                 }))
                 .into_any_element(),
+            InboxLoad::Empty if self.tab != InboxTab::Messages && self.notifications.has_more => {
+                rows.keys(column().gap(spacing(1.)).child(self.load_more_row(cx)))
+                    .into_any_element()
+            }
             InboxLoad::Empty => column()
                 .id("inbox-empty")
+                .test_support()
                 .gap(spacing(1.))
                 .px(spacing(1.))
                 .py(spacing(4.))
@@ -870,27 +917,22 @@ impl Render for InboxLeft {
         );
         let body = self.body(&row_host, &load, cx);
         let friends_row = self.friends_row(cx);
+        let has_mention_rows = self.notifications.rows.iter().any(is_mention_notification);
         let mark_all = (self.tab == InboxTab::Mentions
-            && self.notifications.rows.iter().any(is_mention_notification))
-        .then(|| {
-            let has_unread = self
-                .notifications
-                .rows
-                .iter()
-                .filter(|row| is_mention_notification(row))
-                .any(|row| !row.read);
-            let view = cx.weak_entity();
-            Button::new("inbox-mark-all", "Mark all read")
-                .text()
-                .size(ButtonSize::Sm)
-                .disabled(!has_unread)
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |inbox, cx| {
-                        inbox.emit_soon(InboxLeftEvent::MarkAllRead, cx)
+            && (has_mention_rows || self.mention_count > 0))
+            .then(|| {
+                let view = cx.weak_entity();
+                Button::new("inbox-mark-all", "Mark all read")
+                    .text()
+                    .size(ButtonSize::Sm)
+                    .disabled(self.mention_count == 0)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |inbox, cx| {
+                            inbox.emit_soon(InboxLeftEvent::MarkAllRead, cx)
+                        })
+                        .ok();
                     })
-                    .ok();
-                })
-        });
+            });
         div()
             .id("dm-sidebar")
             .test_support()

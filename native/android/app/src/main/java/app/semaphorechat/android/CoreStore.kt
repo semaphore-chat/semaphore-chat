@@ -800,7 +800,10 @@ class CoreStore(
                 is CoreEvent.Notify -> if (event.notification.kind != NotificationKind.INCOMING_CALL) {
                     notifier.show(event.notification)
                 }
-                is CoreEvent.WithdrawNotifications -> notifier.withdraw(event.tag)
+                is CoreEvent.WithdrawNotifications -> when (val read = event.read) {
+                    null -> notifier.withdraw(event.tag)
+                    else -> notifier.withdrawReceipt(event.tag, read.messageId, read.atMs)
+                }
                 else -> Unit
             }
         }

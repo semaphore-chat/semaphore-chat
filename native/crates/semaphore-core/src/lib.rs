@@ -37,4 +37,4 @@ pub mod uploads;
 pub use cache::{CacheEntry, QueryCache, QueryKey};
 pub use client::{Core, Services};
 pub use lifecycle::{ConnectionState, NetworkState, ResyncPlan};
-pub use platform::{CoreError, CoreEvent, EventSink};
+pub use platform::{CoreError, CoreEvent, EventSink, ReadMark};

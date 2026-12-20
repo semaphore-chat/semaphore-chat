@@ -769,6 +769,8 @@ class AppFlowJvmTest {
         val cleared = AtomicInteger()
         override fun show(notification: uniffi.semaphore.OsNotification) = Unit
         override fun withdraw(tag: String) = Unit
+        override fun withdrawRead(tag: String?, readUpToMs: Long?) = Unit
+        override fun withdrawAll() = Unit
         override fun clearAll() {
             cleared.incrementAndGet()
         }

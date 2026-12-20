@@ -184,18 +184,18 @@ wait core requests FriendsController_sendFriendRequest >= 1
 wait core element add-friend-sent-$ID(u-mateo)
 navigate /direct-messages
 
-# 5. A mention from another user raises a notification (with the mention sound), and reading the
-# channel takes it down.
+# 5. A mention from another user raises a notification of its own (with the mention sound), and
+# reading the channel takes it down.
 expect core sound silent
 server post_as "{\"channelId\": \"$ID(cc-general)\", \"authorId\": \"$ID(u-priya)\", \"text\": \"look at this \", \"mentionUserId\": \"$ID(me)\"}"
-wait core notified channel:$ID(cc-general)
+wait core notified channel:$ID(cc-general):mention
 wait core sound heard
 wait idle
 shot 11-mention-raised
 click community-$ID(c-couch)
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
-wait core withdrawn channel:$ID(cc-general)
+wait core withdrawn channel:$ID(cc-general):mention
 
 # 6. A DM from another user, and a click on its notification: the DM opens, and the server has it
 # read.
@@ -211,7 +211,10 @@ wait core withdrawn dm:$ID(dm-grace)
 wait idle
 shot 12-notification-clicked
 
-# 7. The centre lists them; mark all read empties the badge.
+# 7. The centre lists them. The badge is the unread DM messages (3 in Launch crew) and one mention,
+# each counted once; mark all read leaves the DMs.
+wait core mentions 1
+wait core badge 4
 click dock-all
 wait core element sheet-notifications
 click sheet-notifications
@@ -220,7 +223,8 @@ wait core element notification-center
 wait idle
 shot 13-centre
 click notifications-mark-all
-wait core badge 0
+wait core mentions 0
+wait core badge 3
 wait core requests NotificationsController_markAllAsRead >= 1
 wait idle
 shot 14-centre-all-read

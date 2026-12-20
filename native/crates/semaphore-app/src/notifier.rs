@@ -130,6 +130,7 @@ mod tests {
             sender: None,
             conversation_title: None,
             is_group: false,
+            sent_at_ms: None,
         }
     }
 

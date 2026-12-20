@@ -66,7 +66,7 @@ object SettingsText {
     const val SOUNDS = "Sounds"
     const val NOTIFICATION_SOUNDS = "Notification sounds"
     const val NOTIFICATION_SOUNDS_DESCRIPTION = "Play a sound when a notification arrives."
-    const val SOUND = "Sound"
+    const val SOUNDS_IN_ANDROID_SETTINGS = "Sounds in Android settings"
     const val DO_NOT_DISTURB = "Do Not Disturb"
     const val DO_NOT_DISTURB_DESCRIPTION = "No notifications between these times, in this device's time zone."
     const val FROM = "From"
@@ -235,16 +235,12 @@ enum class ChannelLevel(val label: String, val description: String) {
     Nothing("Nothing", "No channel notifications. You can still choose per channel."),
 }
 
-/** The notification sound (the web's `SOUND_OPTIONS`). */
-enum class SoundChoice(val label: String) { Default("Default"), Mention("Mention"), DirectMessage("Direct message") }
-
 /** The fields the form edits (the web's `NotificationSettingsValues`); every one is always set. */
 data class NotificationValues(
     val enabled: Boolean = true,
     val dmNotifications: Boolean = true,
     val channelLevel: ChannelLevel = ChannelLevel.Mentions,
     val playSound: Boolean = true,
-    val sound: SoundChoice = SoundChoice.Default,
     val doNotDisturb: Boolean = false,
     val dndStart: String = DEFAULT_DND_START,
     val dndEnd: String = DEFAULT_DND_END,
@@ -255,7 +251,6 @@ data class NotificationValues(
         dmNotifications != saved.dmNotifications,
         channelLevel != saved.channelLevel,
         playSound != saved.playSound,
-        sound != saved.sound,
         doNotDisturb != saved.doNotDisturb,
         dndStart != saved.dndStart,
         dndEnd != saved.dndEnd,
@@ -295,6 +290,8 @@ class NotificationsActions(
     val onRetry: () -> Unit = {},
     /** Back was pressed with unsaved changes: the bar is flagged and the section stays. */
     val onFlag: () -> Unit = {},
+    /** Opens this app's notification settings, where per-channel sounds live. */
+    val onOpenSystemSettings: () -> Unit = {},
 )
 
 // ----- profile -------------------------------------------------------------------------------------

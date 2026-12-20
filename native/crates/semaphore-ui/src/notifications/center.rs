@@ -23,6 +23,7 @@ const KIND_BADGE: f32 = 18.;
 pub fn kind_label(kind: NotificationKind) -> &'static str {
     match kind {
         NotificationKind::Mention => "Mentioned you",
+        NotificationKind::MentionEveryone => "Mentioned everyone",
         NotificationKind::DirectMessage => "Sent a message",
         NotificationKind::ChannelMessage => "New message",
         NotificationKind::ThreadReply => "Replied in a thread",
@@ -32,7 +33,7 @@ pub fn kind_label(kind: NotificationKind) -> &'static str {
 
 fn kind_icon(kind: NotificationKind) -> LoungeIcon {
     match kind {
-        NotificationKind::Mention => LoungeIcon::AtSign,
+        NotificationKind::Mention | NotificationKind::MentionEveryone => LoungeIcon::AtSign,
         NotificationKind::DirectMessage => LoungeIcon::MessageSquare,
         NotificationKind::ChannelMessage => LoungeIcon::Hash,
         NotificationKind::ThreadReply => LoungeIcon::MessagesSquare,
@@ -47,6 +48,10 @@ pub fn notification_label(row: &NotificationRow, now_ms: i64) -> String {
     let mut label = match (row.kind, preview.is_empty()) {
         (NotificationKind::Mention, false) => format!("{author} mentioned you: {preview}"),
         (NotificationKind::Mention, true) => format!("{author} mentioned you"),
+        (NotificationKind::MentionEveryone, false) => {
+            format!("{author} mentioned everyone: {preview}")
+        }
+        (NotificationKind::MentionEveryone, true) => format!("{author} mentioned everyone"),
         (NotificationKind::ThreadReply, false) => {
             format!("{author} replied in a thread: {preview}")
         }

@@ -95,6 +95,8 @@ class ThreadFlowJvmTest {
             shown += notification
         }
         override fun withdraw(tag: String) = Unit
+        override fun withdrawRead(tag: String?, readUpToMs: Long?) = Unit
+        override fun withdrawAll() = Unit
         override fun clearAll() = Unit
     }
 

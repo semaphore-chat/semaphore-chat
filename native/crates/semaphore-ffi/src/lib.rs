@@ -40,7 +40,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
-use semaphore_core::platform::{Clock, EventSink};
+use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
 use std::sync::Arc;
 
@@ -806,6 +806,12 @@ pub struct ResyncPlan {
     pub stale_queries: Vec<QueryKey>,
 }
 
+#[uniffi::remote(Record)]
+pub struct ReadMark {
+    pub message_id: String,
+    pub at_ms: i64,
+}
+
 #[uniffi::remote(Enum)]
 pub enum CoreEvent {
     ConnectionChanged {
@@ -824,8 +830,12 @@ pub enum CoreEvent {
     Notify {
         notification: semaphore_core::model::OsNotification,
     },
+    NotificationSound {
+        sound: semaphore_core::model::NotifySound,
+    },
     WithdrawNotifications {
         tag: String,
+        read: Option<ReadMark>,
     },
     DesktopSignedIn {
         ip_address: Option<String>,

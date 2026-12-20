@@ -382,6 +382,8 @@ enum Condition {
     Withdrawn(String),
     NotificationsShown(usize),
     Badge(u32),
+    /// `mentions N`: the Mentions tab's number (`Core::inbox_unread`).
+    Mentions(u32),
     Centre(bool),
     Sound(bool),
     Incoming(usize),
@@ -809,6 +811,7 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["withdrawn", tag] => Condition::Withdrawn((*tag).into()),
         ["notifications-shown", count] => Condition::NotificationsShown(number(count)?),
         ["badge", count] => Condition::Badge(number(count)? as u32),
+        ["mentions", count] => Condition::Mentions(number(count)? as u32),
         ["centre", "open"] => Condition::Centre(true),
         ["centre", "closed"] => Condition::Centre(false),
         ["sound", "heard"] => Condition::Sound(true),
@@ -1978,6 +1981,9 @@ impl Rig {
                 Condition::Centre(open) => root.centre_open() == *open,
                 Condition::Sound(yes) => (heard > 0) == *yes,
                 Condition::Badge(count) => core.is_some_and(|core| core.badge_count() == *count),
+                Condition::Mentions(count) => {
+                    core.is_some_and(|core| core.inbox_unread().mentions == *count)
+                }
                 Condition::Incoming(count) => {
                     core.is_some_and(|core| core.friends().incoming.len() == *count)
                 }
@@ -2215,6 +2221,7 @@ impl Rig {
             | Condition::Withdrawn(_)
             | Condition::NotificationsShown(_)
             | Condition::Badge(_)
+            | Condition::Mentions(_)
             | Condition::Centre(_)
             | Condition::Sound(_)
             | Condition::Incoming(_)

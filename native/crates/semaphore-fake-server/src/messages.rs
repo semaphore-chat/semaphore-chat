@@ -913,6 +913,11 @@ pub(crate) fn unread_counts(inner: &Inner) -> Value {
             }
             if inner.scenario.dm_ids.contains(context) {
                 body["directMessageGroupId"] = Value::from(context.clone());
+                body["mentionCount"] = Value::from(crate::social::dm_mention_count(
+                    &data,
+                    &inner.scenario.me.id,
+                    context,
+                ));
             } else {
                 body["channelId"] = Value::from(context.clone());
             }

@@ -253,10 +253,12 @@ impl NotificationsPage {
                                     .gap(spacing(0.75))
                                     .min_w_0()
                                     .child(
+                                        // The name stays (to a point) and the label gives way, as
+                                        // in the panel: who it was says more than what they did.
                                         text(Variant::Body1, author)
-                                            .min_w_0()
-                                            .truncate()
+                                            .flex_shrink_0()
                                             .max_w(relative(0.55))
+                                            .truncate()
                                             .font_weight(FontWeight(if unread {
                                                 700.
                                             } else {
@@ -265,11 +267,9 @@ impl NotificationsPage {
                                             .text_color(sem.role.text),
                                     )
                                     .child(
-                                        // A short fixed label, so it never shrinks: the name is
-                                        // what truncates when the row runs out of room.
                                         text(Variant::Body2, label_line)
-                                            .flex_shrink_0()
-                                            .whitespace_nowrap()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_color(sem.role.text_secondary),
                                     )
                                     .child(with_tip(
@@ -467,7 +467,7 @@ impl NotificationsPage {
 
 fn kind_icon(kind: NotificationKind) -> LoungeIcon {
     match kind {
-        NotificationKind::Mention => LoungeIcon::AtSign,
+        NotificationKind::Mention | NotificationKind::MentionEveryone => LoungeIcon::AtSign,
         NotificationKind::DirectMessage => LoungeIcon::MessageSquare,
         NotificationKind::ChannelMessage => LoungeIcon::Hash,
         NotificationKind::ThreadReply => LoungeIcon::Reply,

@@ -161,6 +161,23 @@ class NotifierRobolectricTest {
     }
 
     @Test
+    fun withdrawLogsOnlyWhenSomethingWasShowing() {
+        val logs = mutableListOf<String>()
+        AppLog.installSink { _, _, message -> logs += message }
+        try {
+            val notifier = AndroidNotifier(app)
+            notifier.withdraw("channel:${id(1)}")
+            assertTrue("nothing to withdraw: no log", logs.none { it.contains("withdrew") })
+            notifier.show(mention(id(1)))
+            logs.clear()
+            notifier.withdraw("channel:${id(1)}")
+            assertTrue("something was showing", logs.any { it.contains("withdrew") })
+        } finally {
+            AppLog.installSink(null)
+        }
+    }
+
+    @Test
     fun nothingIsPostedWhileNotificationsAreOff() {
         shadowOf(manager).setNotificationsEnabled(false)
         AndroidNotifier(app).show(mention(id(1)))

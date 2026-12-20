@@ -128,6 +128,9 @@ impl State {
             self.ensure_query(keys::scoped(keys::EMOJIS, &community_id));
         }
         self.w2_auto_read(conversation);
+        if self.focused {
+            self.w2_withdraw_conversation(conversation, None);
+        }
         match conversation {
             Conversation::Thread { parent_message_id } => {
                 let key = meta_key(parent_message_id);

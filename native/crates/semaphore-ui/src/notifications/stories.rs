@@ -79,6 +79,15 @@ fn mixed() -> Vec<NotificationRow> {
             false,
         ),
         note(
+            "n6",
+            NotificationKind::MentionEveryone,
+            dev(),
+            Some("general"),
+            "@channel the deploy is live",
+            8 * MINUTE,
+            false,
+        ),
+        note(
             "n3",
             NotificationKind::ThreadReply,
             cleo(),
@@ -511,6 +520,33 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("notifications-settings-schedule", |_, window, cx| {
             settings_story(LoadState::Ready, schedule(), |_, _, _| {}, window, cx)
+        }),
+        Story::new("notifications-settings-dnd-just-on", |_, window, cx| {
+            settings_story(
+                LoadState::Ready,
+                NotificationSettings::default(),
+                |section, window, cx| {
+                    section.form.set_dnd(true);
+                    section.sync_fields(window, cx);
+                    section.scroll.set_offset(point(px(0.), px(-700.)));
+                    cx.notify();
+                },
+                window,
+                cx,
+            )
+        }),
+        Story::new("notifications-settings-save-failed", |_, window, cx| {
+            settings_story(
+                LoadState::Ready,
+                NotificationSettings::default(),
+                |section, _, cx| {
+                    section.edit(cx, |draft| draft.dm_notifications = false);
+                    section.save_failed = true;
+                    cx.notify();
+                },
+                window,
+                cx,
+            )
         }),
         Story::new("notifications-settings-dirty", |_, window, cx| {
             settings_story(

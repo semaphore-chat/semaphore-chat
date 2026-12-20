@@ -5,9 +5,11 @@ use super::{LoadState, MessageLink, UserView};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum NotificationKind {
-    /// A user, `@here`/`@channel` or alias mention in a channel.
+    /// A user or alias mention in a channel.
     #[default]
     Mention,
+    /// `@here`/`@channel` mentioned everyone in a channel.
+    MentionEveryone,
     /// A message in a DM or group (a mention there too).
     DirectMessage,
     /// Any message in a channel set to `NotifyLevel::All`.
@@ -162,4 +164,7 @@ pub struct OsNotification {
     pub conversation_title: Option<String>,
     /// A channel or a group DM: more than two people.
     pub is_group: bool,
+    /// When the server created it. `None`: a push from a server that doesn't say. A read push's
+    /// `read_up_to_ms` is compared with it.
+    pub sent_at_ms: Option<i64>,
 }

@@ -61,6 +61,7 @@ class NotificationPlanTest {
     fun eachKindHasItsChannelAndItsLockScreenText() {
         val cases = listOf(
             Triple(NotificationKind.MENTION, NotifyChannels.MENTIONS, NotifyText.NEW_MENTION),
+            Triple(NotificationKind.MENTION_EVERYONE, NotifyChannels.MENTIONS, NotifyText.NEW_MENTION),
             Triple(NotificationKind.DIRECT_MESSAGE, NotifyChannels.DIRECT_MESSAGES, NotifyText.NEW_MESSAGE),
             Triple(NotificationKind.THREAD_REPLY, NotifyChannels.MENTIONS, NotifyText.NEW_REPLY),
             Triple(NotificationKind.CHANNEL_MESSAGE, NotifyChannels.CHANNEL_MESSAGES, NotifyText.NEW_MESSAGE),
@@ -83,6 +84,38 @@ class NotificationPlanTest {
         assertEquals(
             NotificationKind.THREAD_REPLY,
             NotificationPlan.of(channelNotification(NotificationKind.THREAD_REPLY, parentId = parent)).kind,
+        )
+    }
+
+    @Test
+    fun aMentionEveryoneNotificationSaysSoInItsMessageText() {
+        val sender = uniffi.semaphore.UserView("u-1", "priya", "Priya", null)
+        fun mentionEveryone(body: String, withSender: Boolean = true) = OsNotification(
+            id = "n3",
+            tag = "channel:$channel",
+            kind = NotificationKind.MENTION_EVERYONE,
+            title = "Priya mentioned everyone in #general",
+            body = body,
+            link = MessageLink(communityId = community, conversation = Conversation.Channel(channel), messageId = message),
+            parentMessageId = null,
+            sound = NotifySound.MENTION,
+            sender = if (withSender) sender else null,
+        )
+        assertEquals(
+            "mentioned everyone: are you around?",
+            NotificationPlan.of(mentionEveryone("Priya: are you around?")).text,
+        )
+        listOf("", "New mention", "Priya mentioned everyone").forEach { body ->
+            val notification = mentionEveryone(body).copy(body = body)
+            assertEquals(body, "mentioned everyone", NotificationPlan.of(notification).text)
+        }
+        assertEquals(
+            "mentioned everyone",
+            NotificationPlan.of(mentionEveryone("Priya mentioned everyone", withSender = false).copy(title = "Priya")).text,
+        )
+        assertEquals(
+            NotifyText.NEW_MENTION,
+            NotificationPlan.of(mentionEveryone("Priya: hi")).publicText,
         )
     }
 

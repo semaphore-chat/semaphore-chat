@@ -24,15 +24,15 @@ mod tests;
 pub use call_sounds::{CallSoundsModel, CueRow};
 pub use center::{kind_label, notification_label};
 pub use menu::{level_label, level_tooltip};
-pub use settings::{SettingsError, SettingsForm, valid_time};
+pub use settings::{DEFAULT_DND_END, DEFAULT_DND_START, SettingsError, SettingsForm, valid_time};
 
 use crate::panel::PanelClock;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::SelectState;
 use gpui_kit::*;
 use semaphore_core::model::{
-    ChannelNotifyLevelView, MessageLink, NotificationList, NotificationSettingsPatch, NotifyLevel,
-    NotifySound,
+    ChannelNotifyLevelView, MessageLink, NotificationList, NotificationSettings,
+    NotificationSettingsPatch, NotifyLevel, NotifySound,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +176,10 @@ pub struct NotificationSettingsSection {
     end: Entity<InputState>,
     sound: Entity<SelectState<Vec<SharedString>>>,
     saving: bool,
+    /// The draft a save sent, to tell an edit made while it was on its way.
+    sent: Option<NotificationSettings>,
+    /// The last save failed; the bar says so until an edit, save or discard.
+    save_failed: bool,
     local_timezone: Option<String>,
     /// This device's call sounds, when the owner has them (`set_call_sounds`).
     call_sounds: Option<call_sounds::CallSounds>,

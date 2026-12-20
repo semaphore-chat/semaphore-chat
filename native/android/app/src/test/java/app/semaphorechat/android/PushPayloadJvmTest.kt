@@ -54,7 +54,7 @@ class PushPayloadJvmTest {
         val cases = mapOf(
             "DIRECT_MESSAGE" to NotificationKind.DIRECT_MESSAGE,
             "USER_MENTION" to NotificationKind.MENTION,
-            "SPECIAL_MENTION" to NotificationKind.MENTION,
+            "SPECIAL_MENTION" to NotificationKind.MENTION_EVERYONE,
             "THREAD_REPLY" to NotificationKind.THREAD_REPLY,
             "CHANNEL_MESSAGE" to NotificationKind.CHANNEL_MESSAGE,
             // Wire contract: a type this build does not know is a channel message.

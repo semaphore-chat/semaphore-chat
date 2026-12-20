@@ -76,6 +76,7 @@ class InboxMappingTest {
     fun mentionsLeaveOutDirectMessagesAndCalls() {
         val channel = Conversation.Channel("ch")
         assertTrue(isMentionNotification(notification("1", NotificationKind.MENTION, channel)))
+        assertTrue(isMentionNotification(notification("0", NotificationKind.MENTION_EVERYONE, channel)))
         assertTrue(isMentionNotification(notification("2", NotificationKind.THREAD_REPLY, channel)))
         assertTrue(isMentionNotification(notification("3", NotificationKind.CHANNEL_MESSAGE, channel)))
         assertFalse(isMentionNotification(notification("4", NotificationKind.DIRECT_MESSAGE, Conversation.DirectMessage("d"))))
@@ -86,6 +87,15 @@ class InboxMappingTest {
         val mention = mentionItem(notification("1", NotificationKind.MENTION, channel))
         assertEquals("Ava in #general", mention.title)
         assertTrue(mention.isMention)
+        val everyone = mentionItem(notification("8", NotificationKind.MENTION_EVERYONE, channel, preview = ""))
+        assertEquals("Ava in #general", everyone.title)
+        assertEquals("Mentioned everyone", everyone.preview)
+        assertTrue(everyone.isMention)
+        assertEquals(
+            "Mentioned everyone: release at five",
+            mentionItem(notification("8", NotificationKind.MENTION_EVERYONE, channel, preview = "release at five")).preview,
+        )
+        assertEquals("Ava mentioned everyone", mentionItem(notification("9", NotificationKind.MENTION_EVERYONE, channel, channel = null)).title)
         val reply = mentionItem(notification("2", NotificationKind.THREAD_REPLY, channel, read = true, preview = ""))
         assertEquals("Ava replied in #general", reply.title)
         assertEquals("Replied in a thread", reply.preview)

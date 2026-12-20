@@ -3,11 +3,11 @@
 use super::community_admin::admin_keys;
 use super::{SPECIAL_MENTIONS, mention_rank};
 use crate::cache::{QueryKey, keys};
-use crate::client::{Core, user_view};
+use crate::client::{Core, State, user_view};
 use crate::model::{
     ChannelKind, ChannelPermissions, ChannelPreset, ChannelRow, CommunityRow, DisplayRole,
-    DraftLength, EmojiView, LoadState, MemberList, MemberView, MentionCandidate, MentionKind,
-    MessageDraft, RailCounts, RemovalCause, UserView,
+    DraftLength, EmojiView, InboxUnread, LoadState, MemberList, MemberView, MentionCandidate,
+    MentionKind, MessageDraft, RailCounts, RemovalCause, UserView,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::ChannelType;
@@ -227,6 +227,17 @@ impl Core {
                 .filter(|count| !matches!(count.channel_type, Some(ChannelType::Voice)))
                 .map(|count| count.mention_count.max(0) as u32)
                 .sum()
+        })
+    }
+
+    /// The tray, dock and Inbox's counters: unread DM messages plus mentions, where mentions are
+    /// the unread notifications without the DMs' own. Zero signed out; `ViewKey::Badge` says when
+    /// to read again.
+    pub fn inbox_unread(&self) -> InboxUnread {
+        self.write(|state, _| {
+            state.ensure_query(keys::op(keys::UNREAD));
+            state.ensure_query(keys::op(keys::NOTIFICATION_COUNT));
+            state.inbox_unread()
         })
     }
 
@@ -509,5 +520,41 @@ impl Core {
                 length.limit, length.count
             ),
         })
+    }
+}
+
+impl State {
+    /// The Inbox counters from what's cached: a DM's mentionCount is already in the notification
+    /// count, so subtracting it leaves the channel mentions and replies.
+    pub(crate) fn inbox_unread(&self) -> InboxUnread {
+        if self.me.is_none() {
+            return InboxUnread::default();
+        }
+        let non_negative = |value: i64| u32::try_from(value.max(0)).unwrap_or(u32::MAX);
+        let (mut direct_messages, mut dm_mentions) = (0u32, 0u32);
+        for count in self
+            .cache
+            .unread_counts(&keys::op(keys::UNREAD))
+            .into_iter()
+            .flatten()
+            .filter(|count| count.direct_message_group_id.is_some())
+        {
+            direct_messages = direct_messages.saturating_add(non_negative(count.unread_count));
+            dm_mentions = dm_mentions.saturating_add(non_negative(count.mention_count));
+        }
+        let notifications = self
+            .cache
+            .notification_count(&keys::op(keys::NOTIFICATION_COUNT))
+            .map_or(0, |count| non_negative(*count));
+        let mentions = if self.w2.all_read_pending.is_some() {
+            0
+        } else {
+            notifications.saturating_sub(dm_mentions)
+        };
+        InboxUnread {
+            direct_messages,
+            mentions,
+            total: direct_messages.saturating_add(mentions),
+        }
     }
 }

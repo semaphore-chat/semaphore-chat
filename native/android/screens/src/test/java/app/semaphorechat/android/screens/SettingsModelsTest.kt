@@ -46,7 +46,7 @@ class SettingsModelsTest {
         assertEquals(0, saved.changesFrom(saved))
         val edited = saved.copy(enabled = false, channelLevel = ChannelLevel.All, dndEnd = "09:00")
         assertEquals(3, edited.changesFrom(saved))
-        assertEquals(8, NotificationValues(false, false, ChannelLevel.Nothing, false, SoundChoice.DirectMessage, true, "01:00", "02:00").changesFrom(saved))
+        assertEquals(7, NotificationValues(false, false, ChannelLevel.Nothing, false, true, "01:00", "02:00").changesFrom(saved))
     }
 
     @Test

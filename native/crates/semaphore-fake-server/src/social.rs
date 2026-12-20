@@ -487,7 +487,30 @@ pub(crate) fn unread_count(data: &Data, user_id: &str) -> i64 {
     data.social
         .notifications
         .iter()
-        .filter(|notification| notification.user_id == user_id && !notification.read)
+        .filter(|notification| {
+            notification.user_id == user_id && !notification.read && !notification.dismissed
+        })
+        .count() as i64
+}
+
+/// A DM's unread notifications, its `mentionCount` in the backend's unread counts: there, a direct
+/// message counts as a mention.
+pub(crate) fn dm_mention_count(data: &Data, user_id: &str, dm_id: &str) -> i64 {
+    data.social
+        .notifications
+        .iter()
+        .filter(|notification| {
+            notification.user_id == user_id
+                && !notification.read
+                && !notification.dismissed
+                && notification.direct_message_group_id.as_deref() == Some(dm_id)
+                && matches!(
+                    notification.type_,
+                    NotificationType::UserMention
+                        | NotificationType::SpecialMention
+                        | NotificationType::DirectMessage
+                )
+        })
         .count() as i64
 }
 

@@ -137,7 +137,12 @@ impl State {
                 views
             }
             keys::UNREAD => {
-                let mut views = vec![ViewKey::Communities, ViewKey::Rail, ViewKey::DirectMessages];
+                let mut views = vec![
+                    ViewKey::Badge,
+                    ViewKey::Communities,
+                    ViewKey::Rail,
+                    ViewKey::DirectMessages,
+                ];
                 views.extend(community_views());
                 views
             }

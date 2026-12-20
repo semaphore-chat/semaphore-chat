@@ -215,7 +215,7 @@ async fn a_ring_gives_up_after_thirty_seconds() {
     assert_eq!(cues(&events), vec![SoundCue::IncomingRingStop]);
     assert!(events.iter().any(|event| matches!(
         event,
-        CoreEvent::WithdrawNotifications { tag } if tag == &format!("dm-call-{DM}")
+        CoreEvent::WithdrawNotifications { tag, .. } if tag == &format!("dm-call-{DM}")
     )));
 }
 
@@ -408,7 +408,7 @@ async fn a_newer_pushed_ring_replaces_another_dms_ring() {
     assert_eq!(rig.core.incoming_call().unwrap().dm_group_id, OTHER_DM);
     assert!(events.iter().any(|event| matches!(
         event,
-        CoreEvent::WithdrawNotifications { tag } if tag == &format!("dm-call-{DM}")
+        CoreEvent::WithdrawNotifications { tag, .. } if tag == &format!("dm-call-{DM}")
     )));
 }
 

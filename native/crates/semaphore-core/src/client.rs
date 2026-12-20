@@ -833,6 +833,7 @@ impl Core {
             state.focused = focused;
             if focused && let Some(conversation) = state.main_conversation.clone() {
                 state.w2_auto_read(&conversation);
+                state.w2_withdraw_conversation(&conversation, None);
             }
         });
     }
