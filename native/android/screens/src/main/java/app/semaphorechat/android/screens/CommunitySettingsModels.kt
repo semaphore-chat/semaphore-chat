@@ -36,8 +36,10 @@ data class CommunityRights(
     val updateRole: Boolean = false,
     /** DELETE_ROLE: Delete role. */
     val deleteRole: Boolean = false,
-    /** CREATE_MEMBER and DELETE_MEMBER: a private channel's members (Settings > Private channels). */
-    val managePrivateMembers: Boolean = false,
+    /** CREATE_MEMBER: a private channel's Add members (Settings > Private channels). */
+    val addPrivateMembers: Boolean = false,
+    /** DELETE_MEMBER: a private channel's Remove (Settings > Private channels). */
+    val removePrivateMembers: Boolean = false,
     /** MANAGE_WEBHOOKS: a text channel's webhooks. */
     val manageWebhooks: Boolean = false,
     /** KICK_USER, TIMEOUT_USER or BAN_USER: a member's row has moderation actions (#1190). */
@@ -60,7 +62,9 @@ data class CommunityRights(
     val deleteAliasGroup: Boolean = false,
     /** UPDATE_MEMBER: a member's Manage roles and a role's Members add and remove (#1188). */
     val assignRoles: Boolean = false,
-    /** VIEW_BAN_LIST: Settings > Moderation's Bans and Timeouts (#1190). */
+    /** TIMEOUT_USER: Settings > Moderation's Timeouts (#1190). */
+    val timeoutMembers: Boolean = false,
+    /** VIEW_BAN_LIST: Settings > Moderation's Bans (#1190). */
     val viewBans: Boolean = false,
     /** VIEW_MODERATION_LOGS: Settings > Moderation's Log. */
     val viewModerationLog: Boolean = false,
@@ -89,15 +93,15 @@ enum class CommunitySection(val title: String) {
         Invites -> rights.createInvite
         // Webhooks live on a channel's page, so MANAGE_WEBHOOKS alone opens the list too.
         Channels -> rights.createChannel || rights.updateChannel || rights.deleteChannel || rights.manageWebhooks
-        PrivateChannels -> rights.managePrivateMembers
+        PrivateChannels -> rights.addPrivateMembers || rights.removePrivateMembers
         Roles -> rights.createRole || rights.updateRole || rights.deleteRole
         CustomEmoji -> rights.manageEmoji
         Soundboard -> rights.createSound || rights.deleteSound
         // The web's: adding, moderating, or giving roles (a row's Manage roles, #1188).
         Members -> rights.addMembers || rights.moderate || rights.assignRoles
         MentionGroups -> rights.createAliasGroup || rights.updateAliasGroup || rights.manageAliasMembers || rights.deleteAliasGroup
-        // The desktop's: the ban list or the log.
-        Moderation -> rights.viewBans || rights.viewModerationLog
+        // The desktop's: the ban list, timeouts or the log.
+        Moderation -> rights.viewBans || rights.timeoutMembers || rights.viewModerationLog
     }
 }
 

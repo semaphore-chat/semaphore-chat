@@ -96,8 +96,10 @@ data class ChannelRights(
     val create: Boolean = false,
     val update: Boolean = false,
     val delete: Boolean = false,
-    /** CREATE_MEMBER and DELETE_MEMBER: a private channel's Members. */
-    val members: Boolean = false,
+    /** CREATE_MEMBER: a private channel's Add members. */
+    val addMembers: Boolean = false,
+    /** DELETE_MEMBER: a private channel's Remove. */
+    val removeMembers: Boolean = false,
     /** MANAGE_WEBHOOKS: a text channel's Webhooks. */
     val webhooks: Boolean = false,
 ) {
@@ -106,14 +108,16 @@ data class ChannelRights(
             create = rights?.createChannel == true,
             update = rights?.updateChannel == true,
             delete = rights?.deleteChannel == true,
-            members = rights?.managePrivateMembers == true,
+            addMembers = rights?.addPrivateMembers == true,
+            removeMembers = rights?.removePrivateMembers == true,
             webhooks = rights?.manageWebhooks == true,
         )
     }
 }
 
-/** A private channel's Members is offered with the members right. */
-fun canManageMembers(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.members && channel.isPrivate
+/** A private channel's Members is offered with either member right. */
+fun canManageMembers(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
+    (rights.addMembers || rights.removeMembers) && channel.isPrivate
 
 /** A text channel's Webhooks is offered with MANAGE_WEBHOOKS (voice rooms have none). */
 fun canManageWebhooks(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.webhooks && channel.type == ChannelType.Text
@@ -235,7 +239,7 @@ data class ChannelEditForm(
     /** UPDATE_CHANNEL: without it the fields show disabled, with why. */
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
-    /** A private channel, and the members right: the Members row. */
+    /** A private channel, and either member right: the Members row. */
     val canMembers: Boolean = false,
     /** A text channel, and MANAGE_WEBHOOKS: the Webhooks row. */
     val canWebhooks: Boolean = false,
@@ -371,6 +375,10 @@ data class ChannelMembersModel(
     val confirmRemove: PersonRow? = null,
     val removing: Boolean = false,
     val removeError: String? = null,
+    /** CREATE_MEMBER: the Add group shows. */
+    val canAdd: Boolean = true,
+    /** DELETE_MEMBER: each row's remove button shows. */
+    val canRemove: Boolean = true,
 )
 
 class ChannelMembersActions(
