@@ -338,6 +338,9 @@ pub struct EngineChoices {
 #[derive(Default)]
 struct Wanted {
     muted: bool,
+    /// `muted` was set by the room (a moderator's mute, or no permission to speak), not by the
+    /// user. The user's own mute or unmute clears it.
+    forced_mute: bool,
     /// Whether the mic was muted when deafen went on, which is what undeafening restores.
     muted_before_deafen: bool,
     deafened: bool,
@@ -490,6 +493,20 @@ struct Inner {
     last_totals: Mutex<Option<Totals>>,
     /// The server has muted our mic's publication (`on_local_mic_mute`).
     server_muted: AtomicBool,
+    /// One `reconcile_mic` at a time per room: a publish can take 10 s, and two must not both
+    /// publish. Replaced when a room is set up, so a publish pending in a room we left doesn't
+    /// hold the next room's.
+    mic_reconcile: Mutex<Arc<tokio::sync::Mutex<()>>>,
+    /// Our publications a permission change refused, for `reconcile_mic` to take down: the server
+    /// has dropped them, also when the right was back before the reconcile looked.
+    refused: Mutex<Vec<TrackSid>>,
+    /// Times the right to speak was lost: one during a mic publish means the server dropped it.
+    mic_losses: AtomicU64,
+    /// Mic publishes begun and under way, and publishes tests make fail (`*_for_test`).
+    mic_publishes_started: AtomicU64,
+    mic_publishes_in_flight: AtomicU64,
+    fail_mic_publishes: AtomicU64,
+    delay_mic_publish_ms: AtomicU64,
     /// The settings page's mic test while it runs: a call stops it.
     input_test: Mutex<Option<std::sync::Weak<TestShared>>>,
     /// The settings page's camera test while it runs: a call sending the camera stops it.
@@ -710,6 +727,13 @@ impl LiveKitEngine {
                 next_sound: AtomicU64::new(1),
                 last_totals: Mutex::new(None),
                 server_muted: AtomicBool::new(false),
+                mic_reconcile: Mutex::new(Arc::new(tokio::sync::Mutex::new(()))),
+                refused: Mutex::new(Vec::new()),
+                mic_losses: AtomicU64::new(0),
+                mic_publishes_started: AtomicU64::new(0),
+                mic_publishes_in_flight: AtomicU64::new(0),
+                fail_mic_publishes: AtomicU64::new(0),
+                delay_mic_publish_ms: AtomicU64::new(0),
                 input_test: Mutex::new(None),
                 camera_test: Mutex::new(None),
                 camera_starting: AtomicUsize::new(0),
@@ -774,10 +798,17 @@ impl LiveKitEngine {
     /// as on the web, the user unmutes themselves once the server lets them.
     pub fn set_muted(&self, muted: bool) {
         let _enter = self.inner.runtime.enter_started();
+        let room = self.inner.current_room();
+        // Without the right to speak an unmute changes nothing: the mic stays muted, and the lift
+        // doesn't open it, as only an unmute after the lift does.
+        if !muted && room.as_ref().is_some_and(|room| !mic_permitted(room)) {
+            return;
+        }
         let unmuting = {
             let mut wanted = lock(&self.inner.wanted);
             let unmuting = wanted.muted && !muted;
             wanted.muted = muted;
+            wanted.forced_mute = false;
             unmuting
         };
         if unmuting {
@@ -785,6 +816,13 @@ impl LiveKitEngine {
         }
         self.inner.apply_mic_state();
         self.inner.publish_snapshot();
+        // A publish that failed in the background leaves nothing to unmute: try again.
+        if !muted
+            && let Some(room) = room
+            && !has_mic_publication(&room)
+        {
+            self.inner.reconcile_in_background(&room);
+        }
     }
 
     /// What core knows of a server mute (presence's `isServerMuted`), for when LiveKit's own mute
@@ -928,6 +966,28 @@ impl LiveKitEngine {
     #[doc(hidden)]
     pub fn drop_room_for_test(&self) {
         self.inner.lose_room.notify_one();
+    }
+
+    /// Tests: mic publishes begun so far, and under way now.
+    #[doc(hidden)]
+    pub fn mic_publishes_for_test(&self) -> (u64, u64) {
+        (
+            self.inner.mic_publishes_started.load(Ordering::SeqCst),
+            self.inner.mic_publishes_in_flight.load(Ordering::SeqCst),
+        )
+    }
+
+    /// Tests: the next mic publish waits this long before it is sent (counted as under way), so
+    /// a grant can change while it is in flight.
+    #[doc(hidden)]
+    pub fn delay_next_mic_publish_for_test(&self, ms: u64) {
+        self.inner.delay_mic_publish_ms.store(ms, Ordering::SeqCst);
+    }
+
+    /// Tests: the next `count` mic publishes fail at once, as a publish that errors would.
+    #[doc(hidden)]
+    pub fn fail_mic_publishes_for_test(&self, count: u64) {
+        self.inner.fail_mic_publishes.store(count, Ordering::SeqCst);
     }
 
     /// The network came or went, or the machine woke (`available`: the network as the host knows
@@ -1499,6 +1559,7 @@ impl Inner {
         if room.is_some() {
             // A connected room holds the runtime, so this finds it rather than making one.
             *lock(&self.webrtc) = Arc::downgrade(&LkRuntime::instance());
+            *lock(&self.mic_reconcile) = Arc::new(tokio::sync::Mutex::new(()));
         }
         *self.room.write().unwrap_or_else(|p| p.into_inner()) = room;
     }
@@ -1684,26 +1745,8 @@ impl Inner {
         // A new room: a new mic publication, which no server has muted yet.
         self.server_muted.store(false, Ordering::SeqCst);
         self.mic_asked_muted.store(false, Ordering::SeqCst);
-        let source = lock(&self.mic_source).clone();
-        if let Some(source) = source {
-            let track =
-                LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
-            let preset = lock(&self.wanted).preset;
-            let (max_bitrate, dtx) = preset.encoding();
-            room.local_participant()
-                .publish_track(
-                    LocalTrack::Audio(track),
-                    TrackPublishOptions {
-                        source: TrackSource::Microphone,
-                        audio_encoding: Some(AudioEncoding { max_bitrate }),
-                        dtx,
-                        red: true,
-                        ..Default::default()
-                    },
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-        }
+        // Joining without the right to speak joins and listens; only other failures fail the join.
+        self.reconcile_mic(room).await?;
         self.send_deafen_metadata();
         self.apply_mic_state();
         let system_audio = lock(&self.system_audio)
@@ -2162,6 +2205,16 @@ impl Inner {
                     // subscribed to by hand, and every layer choice went with the old one.
                     lock(&self.applied_quality).clear();
                     self.apply_reception(true);
+                    // The new server session may have another idea of what we may publish.
+                    self.reconcile_in_background(room);
+                }
+                RoomEvent::ParticipantPermissionChanged {
+                    participant,
+                    permission,
+                } => {
+                    if participant.identity() == room.local_participant().identity() {
+                        self.own_permission_changed(room, permission.as_ref());
+                    }
                 }
                 RoomEvent::Disconnected { reason } => {
                     log::debug!("livekit room disconnected reason={reason:?}");
@@ -2228,6 +2281,166 @@ impl Inner {
         for (sid, pump) in pumps {
             pump.task.abort();
             self.notify_track_ended(&sid);
+        }
+    }
+
+    /// Makes the room's mic match what it lets us do: no publication where we may not speak
+    /// (the SDK keeps a publication the server dropped, and the mic would show open to no one),
+    /// one, muted if the mic should be closed, where we may. Dead camera, share and soundboard
+    /// publications go too (the soundboard's grant, source `unknown`, goes with the mic's), but
+    /// nothing of those restarts by itself.
+    ///
+    /// A publish the server refuses for lack of permission is no failure: the call goes on
+    /// listening. Any other publish failure is.
+    async fn reconcile_mic(&self, room: &Arc<Room>) -> Result<(), String> {
+        let gate = lock(&self.mic_reconcile).clone();
+        let _one_at_a_time = gate.lock().await;
+        let is_current = || {
+            self.current_room()
+                .is_some_and(|current| Arc::ptr_eq(&current, room))
+        };
+        if !is_current() {
+            return Ok(());
+        }
+        let local = room.local_participant();
+        let refused = std::mem::take(&mut *lock(&self.refused));
+        drop_refused_publications(&local, &refused).await;
+        if !mic_permitted(room) {
+            self.lose_mic();
+            return Ok(());
+        }
+        let has_mic = has_mic_publication(room);
+        let Some(source) = lock(&self.mic_source).clone() else {
+            return Ok(());
+        };
+        if has_mic {
+            return Ok(());
+        }
+        if self
+            .fail_mic_publishes
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err("the mic publish failed (test)".into());
+        }
+        let losses = self.mic_losses.load(Ordering::SeqCst);
+        self.mic_publishes_started.fetch_add(1, Ordering::SeqCst);
+        self.mic_publishes_in_flight.fetch_add(1, Ordering::SeqCst);
+        let delay = self.delay_mic_publish_ms.swap(0, Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        let track =
+            LocalAudioTrack::create_audio_track("microphone", RtcAudioSource::Native(source));
+        let (max_bitrate, dtx) = lock(&self.wanted).preset.encoding();
+        let published = local
+            .publish_track(
+                LocalTrack::Audio(track),
+                TrackPublishOptions {
+                    source: TrackSource::Microphone,
+                    audio_encoding: Some(AudioEncoding { max_bitrate }),
+                    dtx,
+                    red: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+        self.mic_publishes_in_flight.fetch_sub(1, Ordering::SeqCst);
+        // The permission can go while the publish is in flight (it then times out, or lands on
+        // a server that has just dropped it): look again.
+        let still_ours = is_current();
+        // Lost and back during the publish: this track may be dead, and the reconcile of that
+        // change, which waits for this one, publishes the next.
+        let permitted = mic_permitted(room) && self.mic_losses.load(Ordering::SeqCst) == losses;
+        match published {
+            Ok(_) if still_ours && permitted => {
+                // Muted or not as the mic should be; push-to-talk gets its key back.
+                self.release_forced_mute();
+                self.apply_mic_state();
+                Ok(())
+            }
+            Ok(publication) => {
+                if let Err(error) = local.unpublish_track(&publication.sid()).await {
+                    log::warn!("taking down the mic published without permission failed: {error}");
+                }
+                if still_ours {
+                    self.lose_mic();
+                }
+                Ok(())
+            }
+            Err(error) if still_ours && permitted => Err(error.to_string()),
+            Err(error) => {
+                log::debug!("the mic wasn't published, we may not speak: {error}");
+                if still_ours {
+                    self.lose_mic();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Reconciles from the event loop, which a publish (up to 10 s) must not block.
+    fn reconcile_in_background(self: &Arc<Self>, room: &Arc<Room>) {
+        let (this, room) = (self.clone(), room.clone());
+        tokio::spawn(async move {
+            if let Err(error) = this.reconcile_mic(&room).await {
+                log::warn!("publishing the mic failed: {error}");
+            }
+            this.publish_snapshot();
+        });
+    }
+
+    /// What the room lets us publish changed. Losing the mic shows at once: the mic is muted
+    /// before the (possibly slow) reconcile gets its turn.
+    ///
+    /// Goes by the event's permission, not the room's latest: the right can be back by now, but
+    /// the server has dropped the tracks all the same.
+    fn own_permission_changed(
+        self: &Arc<Self>,
+        room: &Arc<Room>,
+        permission: Option<&livekit_protocol::ParticipantPermission>,
+    ) {
+        // First: a publish finishing meanwhile must see the loss.
+        let lost = !may_publish(permission, ProtoSource::Microphone);
+        if lost {
+            self.mic_losses.fetch_add(1, Ordering::SeqCst);
+        }
+        lock(&self.refused).extend(refused_publications(&room.local_participant(), permission));
+        if lost {
+            self.lose_mic();
+        }
+        self.reconcile_in_background(room);
+    }
+
+    /// We may not speak: the mic shows muted and stays so when the right comes back (the user
+    /// unmutes), as after a moderator's mute.
+    fn lose_mic(&self) {
+        {
+            let mut wanted = lock(&self.wanted);
+            wanted.muted = true;
+            wanted.forced_mute = true;
+            wanted.muted_before_deafen = true;
+        }
+        self.apply_mic_state();
+        self.publish_snapshot();
+    }
+
+    /// We may speak again. In push-to-talk the bar's button doesn't unmute, so a `muted` the room
+    /// set must not outlive the lift, or the key stays dead; the mic still opens only while the
+    /// key is held. Otherwise the user unmutes.
+    fn release_forced_mute(&self) {
+        let mut wanted = lock(&self.wanted);
+        if !std::mem::take(&mut wanted.forced_mute) {
+            return;
+        }
+        if wanted.ptt_mode {
+            // Undeafening restores this: it must not leave the key dead.
+            wanted.muted_before_deafen = false;
+            if !wanted.deafened {
+                wanted.muted = false;
+            }
         }
     }
 
@@ -2303,8 +2516,11 @@ impl Inner {
         if server_muted {
             let mut wanted = lock(&self.wanted);
             wanted.muted = true;
+            wanted.forced_mute = true;
             // Undeafening mustn't bring back a mic the server shut.
             wanted.muted_before_deafen = true;
+        } else if self.current_room().is_none_or(|room| mic_permitted(&room)) {
+            self.release_forced_mute();
         }
         self.apply_mic_state();
         self.publish_snapshot();
@@ -3944,6 +4160,71 @@ fn outbound_video_mime(stats: &[livekit::webrtc::stats::RtcStats]) -> Option<Str
     })
 }
 
+fn has_mic_publication(room: &Room) -> bool {
+    room.local_participant()
+        .track_publications()
+        .values()
+        .any(|publication| publication.source() == TrackSource::Microphone)
+}
+
+fn mic_permitted(room: &Room) -> bool {
+    may_publish(
+        room.local_participant().permission().as_ref(),
+        ProtoSource::Microphone,
+    )
+}
+
+/// Whether the room lets us publish `source`. The soundboard's track has no source (`Unknown`),
+/// which the server checks like any other: the backend's grant lists it only for a member who
+/// may speak.
+fn may_publish_source(
+    permission: Option<&livekit_protocol::ParticipantPermission>,
+    source: TrackSource,
+) -> bool {
+    let source = match source {
+        TrackSource::Unknown => ProtoSource::Unknown,
+        TrackSource::Camera => ProtoSource::Camera,
+        TrackSource::Microphone => ProtoSource::Microphone,
+        TrackSource::Screenshare => ProtoSource::ScreenShare,
+        TrackSource::ScreenshareAudio => ProtoSource::ScreenShareAudio,
+    };
+    may_publish(permission, source)
+}
+
+/// Our publications that `permission` doesn't allow.
+fn refused_publications(
+    local: &livekit::participant::LocalParticipant,
+    permission: Option<&livekit_protocol::ParticipantPermission>,
+) -> Vec<TrackSid> {
+    local
+        .track_publications()
+        .values()
+        .filter(|publication| !may_publish_source(permission, publication.source()))
+        .map(|publication| publication.sid())
+        .collect()
+}
+
+/// Takes down our publications the room doesn't let us have, and the `refused` ones it didn't at
+/// some point since. The SDK keeps them (it drops the server's "track unpublished"), so they'd sit
+/// there dead, and `soundboard_published` and the mic would take them for working ones.
+async fn drop_refused_publications(
+    local: &livekit::participant::LocalParticipant,
+    refused: &[TrackSid],
+) {
+    let mut dead = refused_publications(local, local.permission().as_ref());
+    dead.extend_from_slice(refused);
+    for publication in local.track_publications().into_values() {
+        let (sid, source) = (publication.sid(), publication.source());
+        if !dead.contains(&sid) {
+            continue;
+        }
+        log::info!("dropping our {source:?} track {sid}: the room no longer lets us publish it");
+        if let Err(error) = local.unpublish_track(&sid).await {
+            log::warn!("dropping {source:?} failed: {error}");
+        }
+    }
+}
+
 async fn unpublish_source(room: &Room, source: TrackSource) {
     let local = room.local_participant();
     let sids: Vec<_> = local
@@ -3962,6 +4243,29 @@ async fn unpublish_source(room: &Room, source: TrackSource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The soundboard's track (source `unknown`) is in the grant only for a member who may speak.
+    #[test]
+    fn the_soundboard_follows_the_grant_like_every_source() {
+        let grant =
+            |can_publish, sources: &[ProtoSource]| livekit_protocol::ParticipantPermission {
+                can_publish,
+                can_publish_sources: sources.iter().map(|source| *source as i32).collect(),
+                ..Default::default()
+            };
+        let allowed = |permission: &livekit_protocol::ParticipantPermission| {
+            may_publish_source(Some(permission), TrackSource::Unknown)
+        };
+        assert!(may_publish_source(None, TrackSource::Unknown));
+        assert!(allowed(&grant(true, &[])));
+        assert!(allowed(&grant(
+            true,
+            &[ProtoSource::Microphone, ProtoSource::Unknown]
+        )));
+        assert!(!allowed(&grant(false, &[])));
+        // A mute or a role without the mic: video stays, the soundboard goes.
+        assert!(!allowed(&grant(true, &[ProtoSource::Camera])));
+    }
 
     /// Every call's room caps the publisher's estimator at 100 Mbps, which lifts libwebrtc's
     /// 5 Mbps probe ceiling (#1156); the rest is what the engine always asked for.

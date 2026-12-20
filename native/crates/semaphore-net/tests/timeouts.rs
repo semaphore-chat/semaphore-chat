@@ -192,3 +192,30 @@ async fn a_stuck_store_delays_callers_only_up_to_a_limit() {
     );
     assert_eq!(secrets.get(&stub.key()), None);
 }
+
+/// The older capture route answers once the clip is made: it gets the long read deadline, not the
+/// usual one (here 200 ms; an answer after 700 ms must still arrive).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_capture_on_the_old_route_outwaits_the_usual_read_deadline() {
+    use semaphore_core::backend::ReplayBackend;
+    const CAPTURE: &str = "post /api/livekit/replay/capture";
+    let stub = Stub::auth("a").await;
+    let (backend, _secrets) = backend(limits(Duration::from_millis(200), LONG));
+    signed_in(&backend, &stub).await;
+
+    stub.hold(CAPTURE);
+    let body: semaphore_wire::types::CaptureReplayDto = serde_json::from_value(
+        serde_json::json!({ "destination": "LIBRARY", "durationMinutes": 1 }),
+    )
+    .unwrap();
+    let call = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.livekit_controller_capture_replay(body).await }
+    });
+    until("the request", || stub.count(CAPTURE) == 1).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    stub.release(CAPTURE);
+    let result = call.await.unwrap();
+    // The stub's default answer is a 404: a response arrived, so no timeout cut the call short.
+    assert_eq!(result.unwrap_err().status, 404);
+}

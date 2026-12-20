@@ -191,6 +191,14 @@ pub enum ShellEvent {
         user_id: String,
         position: Point<Pixels>,
     },
+    /// A person's row in a voice room in the channel list was secondary-clicked: the owner
+    /// opens the participant menu for them at `position` (window coordinates), as a tile's does.
+    VoicePersonMenu {
+        community_id: String,
+        channel_id: String,
+        user_id: String,
+        position: Point<Pixels>,
+    },
     CreateCommunity,
     /// A member's row: their profile.
     OpenProfile {

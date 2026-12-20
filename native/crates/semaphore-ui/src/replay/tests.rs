@@ -858,12 +858,50 @@ mod preview {
             fake.handle()
                 .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
         });
-        assert_eq!(fake.calls(), [Call::Seek(40 * S)], "back to the start");
+        assert_eq!(
+            fake.calls(),
+            [Call::Seek(40 * S), Call::Play],
+            "back to the start and playing"
+        );
         assert_eq!(position(&rig, cx), 40 * S);
         // The buffer ending before a position reached the end (they come every 250 ms) loops too.
         fake.clear();
         rig.with(cx, |_, _, _| {
             fake.handle().emit(PlayerEvent::State(PlaybackState::Ended))
+        });
+        assert_eq!(fake.calls(), [Call::Seek(40 * S), Call::Play]);
+    }
+
+    #[gpui_kit::test]
+    fn a_pause_just_before_the_loop_point_stays_paused(cx: &mut TestAppContext) {
+        let fake = FakeOpener::new(
+            Script::video()
+                .at(40 * S, PlaybackState::Playing)
+                .slow_pause(),
+        );
+        let rig = timeline(cx, Some(&fake));
+        rig.click(cx, "trim-loop");
+        rig.click(cx, "trim-play-selection");
+        fake.clear();
+        rig.click(cx, "trim-play");
+        assert_eq!(fake.calls(), [Call::Pause]);
+        // The player still says playing, at the loop point: the pause must not be undone.
+        fake.clear();
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
+        });
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+        // The pause lands; then play starts from the selection's start again, and loops as before.
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::State(PlaybackState::Paused))
+        });
+        rig.click(cx, "trim-play");
+        fake.clear();
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
         });
         assert_eq!(fake.calls(), [Call::Seek(40 * S), Call::Play]);
     }
@@ -1124,6 +1162,39 @@ mod preview {
         rig.click(cx, "trim-preview-retry");
         assert_eq!(asks(&rig.events()), 1);
         assert!(!rig.has(cx, "trim-preview-error"));
+    }
+
+    #[gpui_kit::test]
+    fn an_unsupported_preview_shows_the_refusal_message(cx: &mut TestAppContext) {
+        let message = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
+        let fake = opened_at_start();
+        let rig = snapshot_timeline(cx, &fake);
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, Err(message.into()), cx))
+        });
+        assert!(rig.has(cx, "trim-snapshot-failed"));
+        let shown = rig.with(cx, |_, window, _| {
+            window
+                .find("replay-trim-alert-4")
+                .label()
+                .map(str::to_owned)
+        });
+        assert_eq!(shown.as_deref(), Some(message));
+
+        let fake = opened_at_start();
+        let rig = timeline(cx, Some(&fake));
+        rig.click(cx, "trim-refresh");
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, Err(message.into()), cx))
+        });
+        assert!(rig.has(cx, "trim-preview-error"));
+        let shown = rig.with(cx, |_, window, _| {
+            window
+                .find("replay-preview-alert")
+                .label()
+                .map(str::to_owned)
+        });
+        assert_eq!(shown.as_deref(), Some(message));
     }
 
     #[gpui_kit::test]

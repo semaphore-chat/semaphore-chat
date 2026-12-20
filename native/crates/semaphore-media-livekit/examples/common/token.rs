@@ -22,6 +22,23 @@ pub fn dev_token_publishing(
     name: &str,
     sources: Option<&[&str]>,
 ) -> String {
+    token_with_grant(room, identity, name, true, sources)
+}
+
+/// A subscribe-only token, as the backend's `publishGrantFor` gives someone who may send nothing
+/// (timed out, or no SPEAK, VIDEO or SCREEN_SHARE): `canPublish: false`.
+#[allow(dead_code)]
+pub fn dev_token_listening(room: &str, identity: &str, name: &str) -> String {
+    token_with_grant(room, identity, name, false, None)
+}
+
+fn token_with_grant(
+    room: &str,
+    identity: &str,
+    name: &str,
+    can_publish: bool,
+    sources: Option<&[&str]>,
+) -> String {
     let sources = sources.map_or(String::new(), |sources| {
         let quoted: Vec<String> = sources.iter().map(|s| format!("\"{s}\"")).collect();
         format!(r#","canPublishSources":[{}]"#, quoted.join(","))
@@ -31,7 +48,7 @@ pub fn dev_token_publishing(
         .expect("the clock is past 1970")
         .as_secs();
     let claims = format!(
-        r#"{{"iss":"{KEY}","sub":"{identity}","name":"{name}","nbf":{},"exp":{},"video":{{"room":"{room}","roomJoin":true,"canPublish":true,"canSubscribe":true,"canUpdateOwnMetadata":true{sources}}}}}"#,
+        r#"{{"iss":"{KEY}","sub":"{identity}","name":"{name}","nbf":{},"exp":{},"video":{{"room":"{room}","roomJoin":true,"canPublish":{can_publish},"canSubscribe":true,"canUpdateOwnMetadata":true{sources}}}}}"#,
         now - 5,
         now + 7200,
     );
