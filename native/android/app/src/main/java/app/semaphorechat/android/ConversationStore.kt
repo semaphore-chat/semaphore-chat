@@ -64,9 +64,17 @@ import uniffi.semaphore.TextSeg
 import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
 
+/** A message's words as plain text: `message_plain_text`, or a fake in a pure test. */
+typealias PlainText = (display: String, segs: List<TextSeg>) -> String
+
+/** Core's `message_plain_text`, for copy, pins and search. */
+val NativePlainText: PlainText = { display, segs -> uniffi.semaphore.messagePlainText(display, segs) }
+
 /** The chat's pure rules, from Rust through the FFI; a fake in the JVM's pure tests. */
 interface ChatRules {
     fun pieces(display: String, segs: List<TextSeg>): List<MessagePiece>
+    /** The words as plain text (`message_plain_text`): a custom emoji is `:name:`, not its blank placeholder. */
+    fun plainText(display: String, segs: List<TextSeg>): String
     fun typing(names: List<String>): String
     fun jump(newCount: Int): JumpLabel
     /** The dp box an image is drawn in (`image_box`). */
@@ -75,6 +83,7 @@ interface ChatRules {
     /** `semaphore_design::chat` and `semaphore_core::links`, through the FFI. */
     object Native : ChatRules {
         override fun pieces(display: String, segs: List<TextSeg>) = uniffi.semaphore.messagePieces(display, segs)
+        override fun plainText(display: String, segs: List<TextSeg>) = uniffi.semaphore.messagePlainText(display, segs)
         override fun typing(names: List<String>) = uniffi.semaphore.typingText(names)
         override fun jump(newCount: Int): JumpLabel =
             uniffi.semaphore.jumpText(newCount.coerceAtLeast(0).toUInt()).let { JumpLabel(it.text, it.name, it.counted) }
@@ -135,7 +144,9 @@ fun chatPiece(piece: MessagePiece, meId: String?, customEmoji: (String) -> Custo
         is SegKind.Link -> PieceKind.Link(kind.url)
         is SegKind.UserMention -> PieceKind.Mention(MentionTarget.User(kind.userId), mine = kind.userId == meId)
         is SegKind.SpecialMention -> PieceKind.Mention(MentionTarget.None, mine = kind.kind in EVERYONE)
-        is SegKind.ChannelMention -> PieceKind.Mention(MentionTarget.Channel(kind.channelId))
+        is SegKind.ChannelMention -> PieceKind.Mention(
+            kind.communityId?.let { MentionTarget.Channel(kind.channelId, it) } ?: MentionTarget.Hidden,
+        )
         is SegKind.CommunityMention, is SegKind.AliasMention -> PieceKind.Mention(MentionTarget.None)
         is SegKind.Emoji -> PieceKind.Emoji(kind.name, customEmoji(kind.emojiId)?.fileId)
         SegKind.CodeBlock -> PieceKind.CodeBlock
@@ -203,7 +214,7 @@ fun chatMessage(
         clientNonce = row.clientNonce,
         mine = row.mine,
         pinned = row.pinned,
-        copyText = row.display,
+        copyText = rules.plainText(row.display, row.segs),
         reactions = row.reactions.filter { it.count > 0u }.map { reactionModel(it, reactionLabel(it.emoji), customEmoji) },
         linkCards = if (row.removed) emptyList() else row.linkPreviews.map(::linkCardModel),
         gif = row.gif?.url?.takeIf { !row.removed },

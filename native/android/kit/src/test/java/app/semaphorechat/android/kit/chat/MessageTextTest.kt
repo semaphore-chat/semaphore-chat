@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.text.font.FontStyle
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -72,5 +73,24 @@ class MessageTextTest {
         assertTrue(drawn.getStringAnnotations(inlineTag, 0, drawn.length).isEmpty())
         // A picture loaded for one file never stands in for another.
         assertTrue(text(pieces, setOf("other")).getStringAnnotations(inlineTag, 0, drawn.length).isEmpty())
+    }
+
+    @Test
+    fun aHiddenChannelMentionIsQuietItalicAndNotPressable() {
+        val pieces = listOf(
+            ChatPiece("#private-channel", PieceKind.Mention(MentionTarget.Hidden)),
+            ChatPiece(" "),
+            ChatPiece("#dev", PieceKind.Mention(MentionTarget.Channel("ch-dev", "c-1"))),
+        )
+        val palette = STORY_THEMES.first().palette
+        val drawn = text(pieces, emptySet())
+        val hidden = drawn.spanStyles.first { it.start == 0 }.item
+        assertEquals(palette.textSecondary, hidden.color)
+        assertEquals(FontStyle.Italic, hidden.fontStyle)
+        assertTrue("no chip", hidden.background == Color.Unspecified)
+        // Only the visible mention carries a tap.
+        val links = drawn.getLinkAnnotations(0, drawn.length)
+        assertEquals(1, links.size)
+        assertEquals("#private-channel ".length, links.single().start)
     }
 }

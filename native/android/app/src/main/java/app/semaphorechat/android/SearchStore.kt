@@ -46,7 +46,7 @@ class CoreMessageSearch(private val core: SemaphoreCoreInterface) : MessageSearc
 }
 
 /** A result as its row shows it, or null for one with no id (it can't be jumped to). */
-fun searchItem(hit: SearchHit, withChannel: Boolean): SearchItem? {
+fun searchItem(hit: SearchHit, withChannel: Boolean, plainText: PlainText = NativePlainText): SearchItem? {
     val row = hit.row
     val id = row.id ?: return null
     return SearchItem(
@@ -56,7 +56,7 @@ fun searchItem(hit: SearchHit, withChannel: Boolean): SearchItem? {
         author = row.webhook?.name ?: row.author.displayName?.takeIf { it.isNotBlank() } ?: row.author.username,
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
         sentAtMs = row.sentAtMs,
-        text = if (row.removed) "" else previewLine(row.display),
+        text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),
         files = if (row.removed) 0 else row.attachments.size,
         channelName = hit.channelName?.takeIf { withChannel },
     )
@@ -74,6 +74,7 @@ class SearchStore(
     private val backend: MessageSearchBackend,
     private val scope: CoroutineScope,
     private val debounceMs: Long = MESSAGE_SEARCH_DEBOUNCE_MS,
+    private val plainText: PlainText = NativePlainText,
 ) {
     private val lock = Any()
     private val state = MutableStateFlow(SearchModel(inChannel = route.channelId != null))
@@ -164,7 +165,7 @@ class SearchStore(
                 LoadState.Loading -> SearchFace.Searching
                 is LoadState.Failed -> SearchFace.Failed(errorText(load.error.code, load.error.message))
                 LoadState.Ready -> {
-                    val shown = view.hits.mapNotNull { hit -> searchItem(hit, withChannel)?.let { it to hit } }
+                    val shown = view.hits.mapNotNull { hit -> searchItem(hit, withChannel, plainText)?.let { it to hit } }
                     hits = shown.associate { (item, hit) -> item.messageId to hit }
                     SearchFace.Results(shown.map { it.first })
                 }

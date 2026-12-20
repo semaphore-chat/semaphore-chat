@@ -40,6 +40,7 @@ class ConversationStoreSeenTest {
 
     private object FakeRules : ChatRules {
         override fun pieces(display: String, segs: List<TextSeg>) = listOf(MessagePiece(display, SegKind.Text, TextStyle(false, false, false, false)))
+        override fun plainText(display: String, segs: List<TextSeg>) = display
         override fun typing(names: List<String>) = names.joinToString()
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = 240f to 160f

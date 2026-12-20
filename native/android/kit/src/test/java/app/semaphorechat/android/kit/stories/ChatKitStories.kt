@@ -92,7 +92,7 @@ val RICH_PIECES = listOf(
     ChatPiece(" and "),
     ChatPiece("@me", PieceKind.Mention(MentionTarget.User("u-me"), mine = true)),
     ChatPiece(", see "),
-    ChatPiece("#design", PieceKind.Mention(MentionTarget.Channel("ch-design"))),
+    ChatPiece("#design", PieceKind.Mention(MentionTarget.Channel("ch-design", "c-1"))),
     ChatPiece(" and "),
     ChatPiece("https://lumen.studio/brief", PieceKind.Link("https://lumen.studio/brief")),
     ChatPiece(" "),
@@ -228,6 +228,43 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-message-text") {
         WithImages { ChatPage { Column(Modifier.padding(horizontal = Tokens.Space.Md)) { MessageText(RICH_PIECES) } } }
+    },
+    // A #channel mention: the channel's name when the reader can see it (tap opens it), and
+    // "#private-channel" in secondary colour and italic when they can't (no chip, no tap). A long
+    // name wraps with the words around it. Light and dark are the story themes.
+    Story("kit-message-text-channel-mentions") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                MessageText(
+                    listOf(
+                        ChatPiece("Visible: join "),
+                        ChatPiece("#design", PieceKind.Mention(MentionTarget.Channel("ch-design", "c-1"))),
+                        ChatPiece(" for the review."),
+                    ),
+                )
+                MessageText(
+                    listOf(
+                        ChatPiece("Hidden: it was moved to "),
+                        ChatPiece("#private-channel", PieceKind.Mention(MentionTarget.Hidden)),
+                        ChatPiece(", which you can't see."),
+                    ),
+                )
+                MessageText(
+                    listOf(
+                        ChatPiece("Long: "),
+                        ChatPiece(
+                            "#a-channel-name-that-keeps-going-well-past-the-end-of-the-line-on-a-phone",
+                            PieceKind.Mention(MentionTarget.Channel("ch-long", "c-1")),
+                        ),
+                        ChatPiece(" and then "),
+                        ChatPiece("#private-channel", PieceKind.Mention(MentionTarget.Hidden)),
+                        ChatPiece(" again, with "),
+                        ChatPiece("@me", PieceKind.Mention(MentionTarget.User("u-me"), mine = true)),
+                        ChatPiece(" beside them."),
+                    ),
+                )
+            }
+        }
     },
     // Custom emoji in a message's words: drawn as their picture at text size, with `:name:` while
     // one loads, when one fails and in a DM (no community list, so no picture). An emoji-only

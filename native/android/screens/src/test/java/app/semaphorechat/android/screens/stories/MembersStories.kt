@@ -40,6 +40,13 @@ private val MIXED = listOf(
     MemberItem("u-kai", "kai", online = false, status = "Back next week"),
 )
 
+/** A private channel's own members (core's `channel_members`): no roles, so Online and Offline only. */
+private val PRIVATE = listOf(
+    MemberItem("u-alex", "Alex", online = true, status = "Shipping the beta"),
+    MemberItem("u-priya", "Priya Raman", online = true),
+    MemberItem("u-ivan", "Ivan", online = false),
+)
+
 private const val LONG_NAME = "Someone With A Display Name Long Enough To Never Fit On One Phone Row"
 private const val LONG_ROLE = "Community Events Coordinator"
 
@@ -94,6 +101,8 @@ val MEMBERS_STORIES: List<Story> = listOf(
     Story("screen-members-empty") { Members(MembersModel(Load.Ready(emptyList()))) },
     Story("screen-members-loading") { Members(MembersModel(Load.Loading)) },
     Story("screen-members-error") { Members(MembersModel(Load.Failed("Service Unavailable (503)"))) },
+    Story("screen-members-private-ready") { Members(MembersModel(Load.Ready(PRIVATE))) },
+    Story("screen-members-private-failed") { Members(MembersModel(Load.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-members-long") { Members(MembersModel(Load.Ready(MANY))) },
     Story("screen-members-truncated") { Members(MembersModel(Load.Ready(MANY), truncated = true)) },
     Story("screen-members-pictures") {

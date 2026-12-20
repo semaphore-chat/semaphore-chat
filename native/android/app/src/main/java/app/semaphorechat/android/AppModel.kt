@@ -907,26 +907,19 @@ class AppModel(
     fun dmComposer(id: String): ComposerStore = store.dmComposer(id)
 
     /**
-     * A tapped #channel mention: opens it when it is a text channel of the community shown, or,
-     * where no community is shown (a DM, #999), of any community loaded here, over its home.
+     * A tapped #channel mention, which core resolved to [communityId]: a text channel of the
+     * community on screen opens as a channel tap does; anything else (a voice channel, another
+     * community, a DM on screen) goes as a channel link does, which says so when it can't be seen.
      */
-    fun openMentionedChannel(channelId: String) {
-        val shown = navigator.community
-        if (shown != null) {
-            val channels = (store.watch(shown).value as? Load.Ready)?.value ?: return
-            if (channels.text.any { it.id == channelId }) openChannel(channelId)
-            return
+    fun openMentionedChannel(communityId: String, channelId: String) {
+        if (navigator.community == communityId) {
+            val channels = (store.watch(communityId).value as? Load.Ready)?.value
+            if (channels != null && channels.text.any { it.id == channelId }) {
+                openChannel(channelId)
+                return
+            }
         }
-        val owner = communityOfTextChannel(channelId) ?: return
-        openChannelOver(owner, channelId)
-    }
-
-    /** The loaded community whose text channels include [channelId], if one does. */
-    private fun communityOfTextChannel(channelId: String): String? {
-        val communities = (store.communities.value as? Load.Ready)?.value ?: return null
-        return communities.firstOrNull { community ->
-            (store.watch(community.id).value as? Load.Ready)?.value?.text?.any { it.id == channelId } == true
-        }?.id
+        openChannelLink(communityId, channelId, null, null)
     }
 
     /** [channelId] over its community's home, as a notification opens it: Back goes home. */
