@@ -2,7 +2,8 @@
 
 use async_trait::async_trait;
 use semaphore_api::{Client, ResponseValue};
-use semaphore_core::backend::{BackendResult, SessionBackend};
+use semaphore_core::backend::{BackendResult, SessionBackend, SessionStorage};
+use semaphore_core::model::ServerInfo;
 use semaphore_wire::types as wire;
 
 use super::*;
@@ -44,6 +45,34 @@ impl SessionBackend for HttpBackend {
 
     fn has_stored_session(&self) -> bool {
         self.inner.lock().refresh.is_some()
+    }
+
+    fn session_storage(&self) -> SessionStorage {
+        self.inner.storage.get()
+    }
+
+    /// A client of its own, built for this one call: it carries the user agent and the timeouts of
+    /// every request and nothing else, and it shares no state with the session, so the server in
+    /// use, the tokens and the generation are untouched.
+    async fn probe_other(&self, server_url: String) -> BackendResult<ServerInfo> {
+        let url = server_url.trim_end_matches('/').to_owned();
+        let client = self
+            .inner
+            .build(&url, None)
+            .ok_or_else(|| failure("cannot build the HTTP client"))?;
+        let settings = match client.instance_controller_get_public_settings().await {
+            Ok(response) => response.into_inner(),
+            Err(error) => return Err(convert(error).await),
+        };
+        // As `Core::probe`: a server that can't say is set up as far as this client can tell.
+        let needs_setup = match client.onboarding_controller_get_status().await {
+            Ok(status) => status.into_inner().needs_setup,
+            Err(error) => {
+                log::info!("the other server's setup status: {}", convert(error).await);
+                false
+            }
+        };
+        Ok(ServerInfo::from_settings(url, &settings, needs_setup))
     }
 
     async fn auth_controller_login(

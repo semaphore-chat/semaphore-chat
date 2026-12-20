@@ -2,13 +2,12 @@
 
 use super::{REAUTHENTICATE_TIMEOUT_MS, jwt_expiry_ms};
 use crate::ConnectionState;
-use crate::backend::{BackendError, client_codes};
+use crate::backend::{BackendError, SessionStorage, client_codes};
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, user_view};
 use crate::links::{ServerScheme, canonical_server_url, split_server_input};
 use crate::model::{
-    ProbeOutcome, RegistrationMode, RestoreOutcome, ServerInfo, SessionState, SignOutReason,
-    ViewKey,
+    ProbeOutcome, RestoreOutcome, ServerInfo, SessionState, SignOutReason, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::realtime::RealtimeEvent;
@@ -343,28 +342,7 @@ impl Core {
                 false
             }
         };
-        let info = ServerInfo {
-            url,
-            name: Some(settings.name).filter(|name| !name.trim().is_empty()),
-            max_file_bytes: u64::try_from(settings.max_file_size_bytes)
-                .ok()
-                .filter(|bytes| *bytes > 0),
-            max_message_length: settings
-                .max_message_length
-                .and_then(|length| u32::try_from(length).ok())
-                .unwrap_or(0),
-            password_reset: settings.password_reset_enabled,
-            registration: match settings.registration_mode {
-                semaphore_wire::enums::RegistrationMode::Open => RegistrationMode::Open,
-                semaphore_wire::enums::RegistrationMode::Closed => RegistrationMode::Closed,
-                // Unknown modes ask for a code, as every mode does today.
-                _ => RegistrationMode::InviteOnly,
-            },
-            browser_sign_in: settings.desktop_browser_login,
-            app_browser_sign_in: settings.app_browser_login.unwrap_or(false),
-            gif_search: settings.gif_search_enabled,
-            needs_setup,
-        };
+        let info = ServerInfo::from_settings(url, &settings, needs_setup);
         self.write(|state, _| {
             if state.session_epoch != epoch || state.auth.server_url.as_deref() != Some(&info.url) {
                 return;
@@ -375,6 +353,54 @@ impl Core {
             }
         });
         Ok(Ok(info))
+    }
+
+    /// [`Self::check_server`] for a server other than the one in use, say before changing to it:
+    /// asked anonymously by a throwaway client (no token, no cookie, no name), so the session, the
+    /// server in use and every view stay as they are, whenever the answer arrives. A caller that
+    /// then wants the server calls [`Self::adopt_server`] with the `info`.
+    pub async fn test_server(&self, url: String) -> Result<ProbeOutcome, CoreError> {
+        let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        let url = canonical_server(&url)?;
+        Ok(match services.backend.probe_other(url).await {
+            Ok(info) => ProbeOutcome::Ok { info },
+            Err(error) => probe_failure(&error),
+        })
+    }
+
+    /// Makes the server a successful [`Self::test_server`] found the one in use, with no second
+    /// request: the backend is pointed at it, as `sign_in` does, and what it said is kept as the
+    /// probe's answer. Does nothing while signed in (sign out first), so a late call can't move a
+    /// live session to another server.
+    pub fn adopt_server(&self, info: ServerInfo) {
+        let Some(services) = self.services() else {
+            return;
+        };
+        if matches!(self.session(), SessionState::SignedIn { .. }) {
+            return;
+        }
+        services.backend.set_server_url(info.url.clone());
+        self.write(|state, _| {
+            if matches!(state.session, SessionState::SignedIn { .. }) {
+                return;
+            }
+            // A restore or sign-in still running is for the server left behind.
+            state.take_over_sign_in();
+            if state.auth.server_info.as_ref() != Some(&info) {
+                state.server_probed(&info);
+                state.view_changed(ViewKey::Session);
+            } else {
+                state.use_server(&info.url);
+            }
+        });
+    }
+
+    /// Whether this computer's password store holds the session: `Unknown` until the store has
+    /// been read or written.
+    pub fn session_storage(&self) -> SessionStorage {
+        self.services().map_or(SessionStorage::Unknown, |services| {
+            services.backend.session_storage()
+        })
     }
 
     /// What the last probe of the server in use said, if it has been probed.

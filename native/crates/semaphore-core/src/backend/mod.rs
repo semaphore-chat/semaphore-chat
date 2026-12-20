@@ -102,6 +102,19 @@ impl BackendError {
     }
 }
 
+/// Whether the secret store holds the session, as far as it has been tried (`Core::session_storage`).
+/// A store that has nothing for this server is not at fault: that reads `Stored`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionStorage {
+    /// Not read or written yet, or no store.
+    #[default]
+    Unknown,
+    /// The last read or write worked.
+    Stored,
+    /// The last read or write failed: the session is lost at exit.
+    Unavailable,
+}
+
 pub type BackendResult<T> = Result<T, BackendError>;
 
 /// Client-side codes for a status-0 [`BackendError`]: `semaphore_api::error`'s constants of the

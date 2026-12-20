@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
 
-use super::{BackendResult, unsupported};
+use super::{BackendResult, SessionStorage, unsupported};
+use crate::model::ServerInfo;
 
 /// Part of [`Backend`](super::Backend).
 #[async_trait]
@@ -15,6 +16,19 @@ pub trait SessionBackend: Send + Sync {
     /// without a password. `Core::restore_session` asks before refreshing.
     fn has_stored_session(&self) -> bool {
         false
+    }
+
+    /// Whether the session survives a restart: what the secret store did when it was last read
+    /// or written. `Unknown` until then, and for a backend with no store. Never waits on the store.
+    fn session_storage(&self) -> SessionStorage {
+        SessionStorage::Unknown
+    }
+
+    /// Asks `server_url` (canonical) about itself like the public settings and set-up calls do,
+    /// but as a throwaway client of its own: no token, cookie or user name goes out, and nothing
+    /// here changes the server in use or the session. For `Core::test_server`.
+    async fn probe_other(&self, _server_url: String) -> BackendResult<ServerInfo> {
+        Err(unsupported("testing another server"))
     }
 
     // Session

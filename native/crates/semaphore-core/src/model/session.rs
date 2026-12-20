@@ -59,6 +59,39 @@ pub struct ServerInfo {
     pub needs_setup: bool,
 }
 
+impl ServerInfo {
+    /// What a server's public settings and set-up status say, as the connect screen and the
+    /// session read them. `Core`'s probe and a backend's `probe_other` build it the same way.
+    pub fn from_settings(
+        url: String,
+        settings: &semaphore_wire::types::PublicSettingsResponseDto,
+        needs_setup: bool,
+    ) -> Self {
+        Self {
+            url,
+            name: Some(settings.name.clone()).filter(|name| !name.trim().is_empty()),
+            max_file_bytes: u64::try_from(settings.max_file_size_bytes)
+                .ok()
+                .filter(|bytes| *bytes > 0),
+            max_message_length: settings
+                .max_message_length
+                .and_then(|length| u32::try_from(length).ok())
+                .unwrap_or(0),
+            password_reset: settings.password_reset_enabled,
+            registration: match settings.registration_mode {
+                semaphore_wire::enums::RegistrationMode::Open => RegistrationMode::Open,
+                semaphore_wire::enums::RegistrationMode::Closed => RegistrationMode::Closed,
+                // Unknown modes ask for a code, as every mode does today.
+                _ => RegistrationMode::InviteOnly,
+            },
+            browser_sign_in: settings.desktop_browser_login,
+            app_browser_sign_in: settings.app_browser_login.unwrap_or(false),
+            gif_search: settings.gif_search_enabled,
+            needs_setup,
+        }
+    }
+}
+
 /// How `Core::check_server` went: what a connect screen says about the address typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeOutcome {

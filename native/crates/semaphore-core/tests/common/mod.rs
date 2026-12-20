@@ -281,6 +281,8 @@ pub struct FakeBackend {
     pub community_requests: AtomicU64,
     /// A session survives from an earlier run.
     pub stored_session: Mutex<bool>,
+    /// What the secret store last did, as `session_storage` says.
+    pub storage: Mutex<semaphore_core::backend::SessionStorage>,
     /// What a refresh fails with, while set.
     pub refresh_error: Mutex<Option<BackendError>>,
     /// Each upload: name, size, resource id.
@@ -430,6 +432,23 @@ impl SessionBackend for FakeBackend {
 
     fn has_stored_session(&self) -> bool {
         *self.stored_session.lock().unwrap()
+    }
+
+    fn session_storage(&self) -> semaphore_core::backend::SessionStorage {
+        *self.storage.lock().unwrap()
+    }
+
+    /// Scripted like the sign-in screen's probe, under its own op name (`probe_other`), and it
+    /// records the address asked but never `server_url`: the other server is not the one in use.
+    async fn probe_other(
+        &self,
+        server_url: String,
+    ) -> BackendResult<semaphore_core::model::ServerInfo> {
+        let settings: wire::PublicSettingsResponseDto =
+            self.w3.run("probe_other", &[server_url.as_str()]).await?;
+        Ok(semaphore_core::model::ServerInfo::from_settings(
+            server_url, &settings, false,
+        ))
     }
 
     async fn auth_controller_login(

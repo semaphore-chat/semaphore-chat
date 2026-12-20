@@ -4,9 +4,10 @@
 mod common;
 
 use common::*;
-use semaphore_core::backend::BackendError;
+use semaphore_core::backend::{BackendError, SessionStorage};
 use semaphore_core::model::{
-    LoadState, RegistrationMode, RestoreOutcome, SessionState, SignOutReason, ViewKey,
+    LoadState, ProbeOutcome, RegistrationMode, RestoreOutcome, ServerInfo, SessionState,
+    SignOutReason, ViewKey,
 };
 use semaphore_core::{ConnectionState, CoreEvent, NetworkState};
 use semaphore_wire::enums::ErrorCode;
@@ -809,4 +810,205 @@ async fn a_restore_that_replaces_another_and_finds_nothing_does_not_leave_it_sig
     });
     assert_eq!(outcome.unwrap(), RestoreOutcome::NoSession);
     assert_eq!(rig.core.session(), SessionState::SignedOut);
+}
+
+// ---- testing another server, and whether the session is stored ----
+
+const OTHER: &str = "http://other";
+
+fn other_answers(rig: &Rig) {
+    rig.backend
+        .w3
+        .answer("probe_other", public_settings("Other Place", "CLOSED"));
+}
+
+fn other_info() -> ServerInfo {
+    ServerInfo {
+        url: OTHER.into(),
+        name: Some("Other Place".into()),
+        registration: RegistrationMode::Closed,
+        ..ServerInfo::default()
+    }
+}
+
+/// Everything a test of another server must leave alone, in one comparable value.
+fn core_state(
+    rig: &Rig,
+) -> (
+    SessionState,
+    Option<ServerInfo>,
+    Option<SignOutReason>,
+    Option<String>,
+) {
+    (
+        rig.core.session(),
+        rig.core.server_info(),
+        rig.core.last_sign_out(),
+        rig.backend.server_url.lock().unwrap().clone(),
+    )
+}
+
+#[tokio::test]
+async fn test_server_changes_no_state() {
+    for signed_in in [false, true] {
+        let mut rig = Rig::new();
+        if signed_in {
+            rig = rig.signed_in().await;
+        }
+        other_answers(&rig);
+        rig.events.take();
+        let before = core_state(&rig);
+
+        let outcome = rig.core.test_server(OTHER.into()).await.unwrap();
+        let ProbeOutcome::Ok { info } = outcome else {
+            panic!("expected the server to answer: {outcome:?}");
+        };
+        assert_eq!(info.url, OTHER);
+        assert_eq!(info.name.as_deref(), Some("Other Place"));
+        assert_eq!(info.registration, RegistrationMode::Closed);
+
+        assert_eq!(core_state(&rig), before, "signed in: {signed_in}");
+        assert!(
+            rig.events.take().is_empty(),
+            "nothing is announced (signed in: {signed_in})"
+        );
+        assert_eq!(rig.backend.w3.count("public_settings"), 0);
+        assert_eq!(rig.backend.logged_out.load(Ordering::SeqCst), 0);
+        assert_eq!(rig.backend.w3.count("probe_other"), 1);
+    }
+}
+
+#[tokio::test]
+async fn test_server_says_what_a_failed_test_means() {
+    let rig = Rig::new().signed_in().await;
+    let before = core_state(&rig);
+    let failures = [
+        (error(0, "CLIENT_UNREACHABLE"), "unreachable"),
+        (error(0, "CLIENT_TLS"), "tls"),
+        (error(404, "NOT_FOUND"), "not semaphore"),
+        (error(500, "INTERNAL"), "failed"),
+    ];
+    for (failure, what) in failures {
+        rig.backend.w3.fail_next("probe_other", failure);
+        let outcome = rig.core.test_server(OTHER.into()).await.unwrap();
+        let ok = matches!(
+            (&outcome, what),
+            (ProbeOutcome::Unreachable { .. }, "unreachable")
+                | (ProbeOutcome::TlsRefused { .. }, "tls")
+                | (ProbeOutcome::NotSemaphore, "not semaphore")
+                | (ProbeOutcome::Failed { .. }, "failed")
+        );
+        assert!(ok, "{what}: {outcome:?}");
+    }
+    assert_eq!(core_state(&rig), before);
+    // An address that isn't one is refused before anything is sent.
+    assert!(
+        rig.core
+            .test_server("not a url at all".into())
+            .await
+            .is_err()
+    );
+    assert_eq!(rig.backend.w3.count("probe_other"), 4);
+}
+
+#[tokio::test]
+async fn adopt_server_does_nothing_while_signed_in() {
+    let rig = Rig::new().signed_in().await;
+    let before = core_state(&rig);
+    rig.events.take();
+    rig.core.adopt_server(other_info());
+    assert_eq!(core_state(&rig), before);
+    assert!(rig.events.take().is_empty());
+    assert!(matches!(rig.core.session(), SessionState::SignedIn { .. }));
+}
+
+#[tokio::test]
+async fn adopt_server_moves_a_signed_out_core_without_a_request() {
+    let rig = Rig::new();
+    other_answers(&rig);
+    let ProbeOutcome::Ok { info } = rig.core.test_server(OTHER.into()).await.unwrap() else {
+        panic!("the server answers");
+    };
+    rig.events.take();
+    rig.core.adopt_server(info.clone());
+
+    assert_eq!(rig.core.server_info(), Some(info));
+    assert_eq!(
+        rig.backend.server_url.lock().unwrap().as_deref(),
+        Some(OTHER)
+    );
+    assert_eq!(session_views(&rig.events.take()), 1);
+    // The one request was the test; adopting asked nothing.
+    assert_eq!(rig.backend.w3.count("probe_other"), 1);
+    assert_eq!(rig.backend.w3.count("public_settings"), 0);
+    // And signing in goes to the adopted server.
+    assert_eq!(
+        rig.core.register_requirements().mode,
+        RegistrationMode::Closed
+    );
+}
+
+#[tokio::test]
+async fn adopting_a_server_during_a_restore_drops_the_old_servers_session() {
+    let rig = Rig::new();
+    other_answers(&rig);
+    *rig.backend.stored_session.lock().unwrap() = true;
+    let ProbeOutcome::Ok { info } = rig.core.test_server(OTHER.into()).await.unwrap() else {
+        panic!("the server answers");
+    };
+    let release = rig.backend.w3.hold("refresh");
+    let restore = rig.core.restore_session("http://server".into());
+    let (outcome, ()) = tokio::join!(restore, async {
+        until_started(&rig, "refresh").await;
+        rig.core.adopt_server(info.clone());
+        assert_eq!(rig.core.session(), SessionState::SignedOut);
+        release.send(()).unwrap();
+    });
+    assert_eq!(outcome.unwrap(), RestoreOutcome::NoSession);
+    assert_eq!(rig.core.session(), SessionState::SignedOut);
+    assert_eq!(rig.core.server_info(), Some(info));
+    assert_eq!(connect_calls(&rig), 0);
+}
+
+#[tokio::test]
+async fn a_test_server_answer_after_a_sign_in_changes_nothing() {
+    let rig = Rig::new();
+    other_answers(&rig);
+    let release = rig.backend.w3.hold("probe_other");
+    let test = rig.core.test_server(OTHER.into());
+    let (outcome, ()) = tokio::join!(test, async {
+        until_started(&rig, "probe_other").await;
+        rig.core
+            .sign_in("http://server".into(), "me".into(), "pw".into())
+            .await
+            .unwrap();
+        rig.core.run_until_idle().await;
+        rig.events.take();
+        release.send(()).unwrap();
+    });
+    // Late, and still an answer for the caller to look at.
+    assert!(matches!(outcome.unwrap(), ProbeOutcome::Ok { .. }));
+    assert!(matches!(rig.core.session(), SessionState::SignedIn { .. }));
+    assert_eq!(
+        rig.backend.server_url.lock().unwrap().as_deref(),
+        Some("http://server")
+    );
+    assert_eq!(rig.core.server_info(), None);
+    assert!(rig.events.take().is_empty());
+    // Adopting that late answer would be refused too.
+    rig.core.adopt_server(other_info());
+    assert_eq!(
+        rig.backend.server_url.lock().unwrap().as_deref(),
+        Some("http://server")
+    );
+}
+
+#[tokio::test]
+async fn session_storage_is_what_the_backend_says() {
+    let rig = Rig::new();
+    assert_eq!(rig.core.session_storage(), SessionStorage::Unknown);
+    *rig.backend.storage.lock().unwrap() = SessionStorage::Unavailable;
+    assert_eq!(rig.core.session_storage(), SessionStorage::Unavailable);
+    *rig.backend.storage.lock().unwrap() = SessionStorage::Stored;
+    assert_eq!(rig.core.session_storage(), SessionStorage::Stored);
 }
