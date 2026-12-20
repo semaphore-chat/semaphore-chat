@@ -2,10 +2,13 @@ import { TestBed } from '@suites/unit';
 import { JwtStrategy } from './jwt.strategy';
 import { ConfigService } from '@nestjs/config';
 import { UnauthorizedException } from '@nestjs/common';
+import type { ArgumentsHost } from '@nestjs/common';
 import { DatabaseService } from '@/database/database.service';
 import { TokenBlacklistService } from './token-blacklist.service';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { createMockDatabase } from '@/test-utils';
+import { ApiExceptionFilter } from '@/common/filters/api-exception.filter';
+import { ErrorCode } from '@semaphore-chat/shared';
 
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
@@ -127,29 +130,64 @@ describe('JwtStrategy', () => {
         email: 'test@example.com',
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(mockUser);
+      mockDatabase.user.findUnique.mockResolvedValue(mockUser);
 
       const result = await strategy.validate(payload);
 
       expect(result).toEqual(mockUser);
-      expect(mockDatabase.user.findUniqueOrThrow).toHaveBeenCalledWith({
+      expect(mockDatabase.user.findUnique).toHaveBeenCalledWith({
         where: { id: 'user-123' },
         select: { ...PUBLIC_USER_SELECT, banned: true },
       });
     });
 
-    it('should throw error when user not found', async () => {
+    it('sends UNAUTHENTICATED for a deleted user', async () => {
+      const payload = {
+        sub: 'deleted-user',
+        username: 'ghost',
+      };
+
+      mockDatabase.user.findUnique.mockResolvedValue(null);
+
+      const error = await strategy.validate(payload).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+
+      const adapter = {
+        reply: jest.fn(),
+        end: jest.fn(),
+        isHeadersSent: jest.fn(() => false),
+      };
+      const filter = new ApiExceptionFilter();
+      Object.assign(filter, { httpAdapterHost: { httpAdapter: adapter } });
+      filter.catch(error, {
+        getType: () => 'http',
+        getArgByIndex: () => ({}),
+      } as unknown as ArgumentsHost);
+
+      expect(adapter.reply.mock.calls[0][1]).toMatchObject({
+        statusCode: 401,
+        message: 'Could not find user',
+        errorCode: ErrorCode.UNAUTHENTICATED,
+      });
+    });
+
+    it('does not turn a database error into a 401', async () => {
       const payload = {
         sub: 'non-existent-user',
         username: 'ghost',
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockRejectedValue(
-        new Error('User not found'),
+      mockDatabase.user.findUnique.mockRejectedValue(
+        new Error('database unavailable'),
       );
 
       await expect(strategy.validate(payload)).rejects.toThrow(
-        'User not found',
+        'database unavailable',
+      );
+      await expect(strategy.validate(payload)).rejects.not.toBeInstanceOf(
+        UnauthorizedException,
       );
     });
 
@@ -161,7 +199,7 @@ describe('JwtStrategy', () => {
       ];
 
       for (const user of users) {
-        mockDatabase.user.findUniqueOrThrow.mockResolvedValue(user);
+        mockDatabase.user.findUnique.mockResolvedValue(user);
 
         const result = await strategy.validate({
           sub: user.id,
@@ -169,7 +207,7 @@ describe('JwtStrategy', () => {
         });
 
         expect(result).toEqual(user);
-        expect(mockDatabase.user.findUniqueOrThrow).toHaveBeenCalledWith({
+        expect(mockDatabase.user.findUnique).toHaveBeenCalledWith({
           where: { id: user.id },
           select: { ...PUBLIC_USER_SELECT, banned: true },
         });
@@ -191,7 +229,7 @@ describe('JwtStrategy', () => {
         'Token has been revoked',
       );
       expect(mockTokenBlacklist.isRevoked).toHaveBeenCalledWith(payload);
-      expect(mockDatabase.user.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(mockDatabase.user.findUnique).not.toHaveBeenCalled();
     });
 
     it('should allow tokens that are not blacklisted', async () => {
@@ -208,7 +246,7 @@ describe('JwtStrategy', () => {
       };
 
       mockTokenBlacklist.isRevoked.mockResolvedValue(false);
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(mockUser);
+      mockDatabase.user.findUnique.mockResolvedValue(mockUser);
 
       const result = await strategy.validate(payload);
       expect(result).toEqual(mockUser);
@@ -226,7 +264,7 @@ describe('JwtStrategy', () => {
         email: 'actual@test.com',
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(mockUser);
+      mockDatabase.user.findUnique.mockResolvedValue(mockUser);
 
       const result = await strategy.validate(payload);
 
@@ -247,7 +285,7 @@ describe('JwtStrategy', () => {
         banned: true,
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(bannedUser);
+      mockDatabase.user.findUnique.mockResolvedValue(bannedUser);
 
       await expect(strategy.validate(payload)).rejects.toThrow(
         UnauthorizedException,
@@ -255,6 +293,42 @@ describe('JwtStrategy', () => {
       await expect(strategy.validate(payload)).rejects.toThrow(
         'Account has been banned',
       );
+    });
+
+    it('sends UNAUTHENTICATED for a banned user', async () => {
+      const payload = {
+        sub: 'banned-user-id',
+        username: 'banneduser',
+      };
+
+      mockDatabase.user.findUnique.mockResolvedValue({
+        id: 'banned-user-id',
+        username: 'banneduser',
+        banned: true,
+      });
+
+      const error = await strategy.validate(payload).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+
+      const adapter = {
+        reply: jest.fn(),
+        end: jest.fn(),
+        isHeadersSent: jest.fn(() => false),
+      };
+      const filter = new ApiExceptionFilter();
+      Object.assign(filter, { httpAdapterHost: { httpAdapter: adapter } });
+      filter.catch(error, {
+        getType: () => 'http',
+        getArgByIndex: () => ({}),
+      } as unknown as ArgumentsHost);
+
+      expect(adapter.reply.mock.calls[0][1]).toMatchObject({
+        statusCode: 401,
+        message: 'Account has been banned',
+        errorCode: ErrorCode.UNAUTHENTICATED,
+      });
     });
 
     it('should allow non-banned users', async () => {
@@ -269,7 +343,7 @@ describe('JwtStrategy', () => {
         banned: false,
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(activeUser);
+      mockDatabase.user.findUnique.mockResolvedValue(activeUser);
 
       const result = await strategy.validate(payload);
 
@@ -287,11 +361,11 @@ describe('JwtStrategy', () => {
         username: 'testuser',
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(mockUser);
+      mockDatabase.user.findUnique.mockResolvedValue(mockUser);
 
       await strategy.validate(payload);
 
-      const callArgs = mockDatabase.user.findUniqueOrThrow.mock.calls[0][0];
+      const callArgs = mockDatabase.user.findUnique.mock.calls[0][0];
 
       // Verify all PUBLIC_USER_SELECT fields are present
       expect(callArgs.select).toEqual(
@@ -328,7 +402,7 @@ describe('JwtStrategy', () => {
         username: 'testuser',
       };
 
-      mockDatabase.user.findUniqueOrThrow.mockResolvedValue(mockUser);
+      mockDatabase.user.findUnique.mockResolvedValue(mockUser);
 
       await strategy.validate(payload);
 

@@ -68,6 +68,10 @@ import {
   lockUserForTokenRotation,
 } from './session-lock.util';
 import { databaseNow } from './db-clock.util';
+import {
+  accountBannedException,
+  accountDeletedException,
+} from './account-status.util';
 
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -175,6 +179,9 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<LoginResponseDto> {
     const client = this.signInClient(req);
+    if (req.user.banned) {
+      throw accountBannedException();
+    }
     const deviceInfo = this.getDeviceInfo(req, client.clientType);
     // Refused if a password reset committed since the password was checked
     const { refreshToken, accessToken } =
@@ -320,11 +327,13 @@ export class AuthController {
     }
 
     const [user, jti, refreshIssuedAt, refreshIssuedAtMs] =
-      await this.authService.verifyRefreshToken(refreshToken);
+      await this.authService.verifyRefreshToken(refreshToken, {
+        reportDeletedAccount: true,
+      });
     // A banned user keeps their refresh tokens (unbanning restores the
     // session) but can't renew access while banned.
     if (user.banned) {
-      throw new UnauthorizedException('Account has been banned');
+      throw accountBannedException();
     }
     const deviceInfo = this.getDeviceInfo(
       req,
@@ -350,8 +359,11 @@ export class AuthController {
         // First: a revocation of the user's sessions either completes before
         // this rotation or waits for it and then deletes its new token too
         const locked = await lockUserForTokenRotation(tx, user.id);
-        if (!locked || locked.banned) {
-          throw new UnauthorizedException('Invalid refresh token');
+        if (!locked) {
+          throw accountDeletedException();
+        }
+        if (locked.banned) {
+          throw accountBannedException();
         }
         // Then the token: refreshes with the same token (tabs sharing a
         // cookie) go one at a time, so the ones after the first see it

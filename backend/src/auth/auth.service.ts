@@ -25,6 +25,10 @@ import { isSameClient } from './client-match.util';
 import { ClientType } from './client-type.util';
 import { databaseNow } from './db-clock.util';
 import {
+  accountBannedException,
+  accountDeletedException,
+} from './account-status.util';
+import {
   AuthAttemptLimiter,
   LOGIN_FAILURE_LIMIT,
   LOGIN_FAILURE_WINDOW_SECONDS,
@@ -221,6 +225,10 @@ export class AuthService {
         );
         throw new UnauthorizedException();
       }
+      if (current.banned) {
+        this.logger.warn(`Login refused: user ${user.id} is banned`);
+        throw accountBannedException();
+      }
       const { refreshToken, sessionId, replacedSessionIds } =
         await this.generateRefreshToken(
           user.id,
@@ -376,6 +384,7 @@ export class AuthService {
    */
   async verifyRefreshToken(
     refreshToken: string,
+    options: { reportDeletedAccount?: boolean } = {},
   ): Promise<[UserEntity, string, number?, number?]> {
     let payload:
       | { sub?: unknown; jti?: unknown; iat?: number; iatMs?: number }
@@ -404,6 +413,9 @@ export class AuthService {
     const user = await this.userService.findById(payload.sub);
 
     if (!user) {
+      if (options.reportDeletedAccount) {
+        throw accountDeletedException();
+      }
       throw new UnauthorizedException('Could not find user');
     }
 

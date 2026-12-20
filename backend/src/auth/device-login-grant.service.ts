@@ -15,6 +15,7 @@ import {
   RoomEvents,
 } from '@/rooms/room-subscription.events';
 import { AuthService, DeviceInfo } from './auth.service';
+import { isAccountBannedException } from './account-status.util';
 import {
   AccessTokenClaims,
   TokenBlacklistService,
@@ -212,10 +213,19 @@ export class DeviceLoginGrantService {
       return { ok: false, reason: 'approver-revoked' };
     }
 
-    const tokens = await this.authService.issueLoginTokens(
-      new UserEntity(user),
-      deviceInfo,
-    );
+    let tokens: { refreshToken: string; accessToken: string };
+    try {
+      tokens = await this.authService.issueLoginTokens(
+        new UserEntity(user),
+        deviceInfo,
+      );
+    } catch (error) {
+      // A ban landing after the read above is the same generic refusal
+      if (isAccountBannedException(error)) {
+        return { ok: false, reason: 'user-unavailable' };
+      }
+      throw error;
+    }
 
     // The user's other sessions hear about the new device
     const event: AuthDesktopSignInEvent = {
