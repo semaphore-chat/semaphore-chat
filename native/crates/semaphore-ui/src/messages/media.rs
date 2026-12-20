@@ -23,6 +23,8 @@ pub const IMAGE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// (`MAX_SIZED_PIXELS`), so no one picture can push the cache over and evict what is on screen
 /// (which reloads at once and redraws forever: W28 hung so while a banner could be 16 MB in a
 /// 16 MiB cache). Not lowered: a banner and a screen of avatars at scale 2 come near 16 MiB.
+/// A webhook's picture is asked with [`SizeHint::AVATAR_STILL`], so only its first frame is kept
+/// when cached: the list draws it still, and an animation would otherwise hold every frame.
 pub const SMALL_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 /// A cap on entries, because a failed or pending load holds no bytes but does hold an entry.
 const MAX_ENTRIES: usize = 4096;
@@ -36,6 +38,11 @@ pub trait MediaSource: 'static {
     fn attachment(&self, attachment: &AttachmentView) -> MediaRef;
     fn emoji(&self, emoji_id: &str) -> MediaRef;
     fn avatar(&self, file_id: &str) -> MediaRef;
+    /// A custom emoji's name (without colons), for a reaction chip's label and tooltip; `None`
+    /// when unknown.
+    fn emoji_name(&self, _emoji_id: &str) -> Option<String> {
+        None
+    }
     /// A link preview's image: a third-party URL. Nothing unless the app allows it, because
     /// loading one tells that site the viewer's address.
     fn link_image(&self, _url: &str) -> MediaRef {
@@ -71,6 +78,8 @@ pub struct SizeHint {
     pub width: u32,
     pub height: u32,
     pub fit: Fit,
+    /// Keep only the first frame of an animated picture before it is cached.
+    pub first_frame: bool,
 }
 
 /// How much bigger than its drawn size a shrunk picture stays. GPUI then always scales it down a
@@ -96,6 +105,15 @@ impl SizeHint {
     /// settings picture is 88. One size for all of them, so a person's avatar is one entry
     /// whatever draws it.
     pub const AVATAR: Self = Self::cover(88, 88, Some(1));
+    /// A webhook's picture in an avatar's box, drawn still: only its first frame is cached.
+    pub const AVATAR_STILL: Self = Self {
+        width: 88,
+        height: 88,
+        fit: Fit::Cover {
+            min_aspect: Some(1),
+        },
+        first_frame: true,
+    };
     /// Custom emoji: in text and reactions (about a line high) and the picker (24 at most).
     pub const EMOJI: Self = Self::contain(48, 48);
     /// An attachment in the list: fitted inside `IMAGE_MAX`.
@@ -115,6 +133,7 @@ impl SizeHint {
             width,
             height,
             fit: Fit::Contain,
+            first_frame: false,
         }
     }
 
@@ -123,6 +142,7 @@ impl SizeHint {
             width,
             height,
             fit: Fit::Cover { min_aspect },
+            first_frame: false,
         }
     }
 
@@ -138,7 +158,10 @@ impl SizeHint {
                         min_aspect: Some(min_aspect),
                     } => format!("c{min_aspect}"),
                 };
-                Resource::Embedded(format!("{path}#{}x{}{fit}", self.width, self.height).into())
+                let first = if self.first_frame { "!" } else { "" };
+                Resource::Embedded(
+                    format!("{path}#{}x{}{fit}{first}", self.width, self.height).into(),
+                )
             }
             other => other,
         }
@@ -203,6 +226,10 @@ fn split_hint(path: &str) -> Option<(&str, SizeHint, Option<f32>)> {
         None => (hint, None),
     };
     let (width, rest) = hint.split_once('x')?;
+    let (rest, first_frame) = match rest.strip_suffix('!') {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
     let (height, fit) = match rest.split_once('c') {
         Some((height, min_aspect)) => (
             height,
@@ -222,6 +249,7 @@ fn split_hint(path: &str) -> Option<(&str, SizeHint, Option<f32>)> {
             width: number(width)?,
             height: number(height)?,
             fit,
+            first_frame,
         },
         scale,
     ))
@@ -260,12 +288,155 @@ fn scaled_key(resource: &Resource, scale: f32) -> Resource {
     }
 }
 
-/// A still picture shrunk for `hint`'s box at `scale`, or the same picture when it is animated or
-/// right already. Runs in the load, on GPUI's background executor.
-fn shrink(image: Arc<RenderImage>, hint: SizeHint, scale: f32) -> Arc<RenderImage> {
-    if image.frame_count() != 1 {
-        return image;
+/// The biggest picture the composer decodes for a preview; a larger file keeps the paperclip.
+pub const PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
+/// The most pixels a preview may decode; beyond this the paperclip stays.
+const PREVIEW_MAX_PIXELS: u64 = 50_000_000;
+/// The decoder's allocation ceiling for one preview, with working-buffer headroom.
+const PREVIEW_MAX_ALLOC: u64 = PREVIEW_MAX_PIXELS * 8;
+
+/// A queued picture's preview: decoded once on the background executor and shrunk to cover a
+/// `side_px` square at `scale`, so only the small copy is kept (GPUI's global cache would keep the
+/// full-size decode of every photo). `None` when it can't be decoded or is over
+/// [`PREVIEW_MAX_BYTES`] or [`PREVIEW_MAX_PIXELS`]. An animated picture gives its first frame.
+pub fn thumbnail(
+    source: &crate::composer::AttachmentSource,
+    side_px: u32,
+    scale: f32,
+    cx: &mut App,
+) -> Task<Option<Arc<RenderImage>>> {
+    use crate::composer::AttachmentSource;
+    let hint = SizeHint::cover(side_px, side_px, None);
+    match source {
+        AttachmentSource::Path(path) if !is_svg(path) => {
+            let path = path.clone();
+            cx.background_spawn(async move {
+                let small =
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= PREVIEW_MAX_BYTES);
+                if !small {
+                    return None;
+                }
+                let file = std::fs::File::open(&path).ok()?;
+                let reader = image::ImageReader::new(std::io::BufReader::new(file))
+                    .with_guessed_format()
+                    .ok()?;
+                let image = decode_raster_reader(reader).ok().flatten()?;
+                Some(shrink(image, hint, scale))
+            })
+        }
+        AttachmentSource::Path(path) => {
+            let load = ImageAssetLoader::load(Resource::Path(path.as_path().into()), cx);
+            let path = path.clone();
+            cx.background_spawn(async move {
+                let small =
+                    std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= PREVIEW_MAX_BYTES);
+                if !small {
+                    return None;
+                }
+                let image = load.await.ok()?;
+                Some(shrink(first_frame(image)?, hint, scale))
+            })
+        }
+        AttachmentSource::Image(image) if image.format == ImageFormat::Svg => {
+            let (image, renderer) = (image.clone(), cx.svg_renderer());
+            cx.background_spawn(async move {
+                if image.bytes.len() as u64 > PREVIEW_MAX_BYTES {
+                    return None;
+                }
+                let image = image.to_image_data(renderer).ok()?;
+                Some(shrink(first_frame(image)?, hint, scale))
+            })
+        }
+        AttachmentSource::Image(image) => {
+            let image = image.clone();
+            cx.background_spawn(async move {
+                if image.bytes.len() as u64 > PREVIEW_MAX_BYTES {
+                    return None;
+                }
+                let format = raster_format(image.format)?;
+                let reader = image::ImageReader::with_format(
+                    std::io::Cursor::new(image.bytes.as_slice()),
+                    format,
+                );
+                let image = decode_raster_reader(reader).ok().flatten()?;
+                Some(shrink(image, hint, scale))
+            })
+        }
     }
+}
+
+fn is_svg(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
+fn raster_format(format: ImageFormat) -> Option<image::ImageFormat> {
+    Some(match format {
+        ImageFormat::Png => image::ImageFormat::Png,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Webp => image::ImageFormat::WebP,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        ImageFormat::Bmp => image::ImageFormat::Bmp,
+        ImageFormat::Tiff => image::ImageFormat::Tiff,
+        ImageFormat::Ico => image::ImageFormat::Ico,
+        ImageFormat::Pnm => image::ImageFormat::Pnm,
+        ImageFormat::Svg => return None,
+    })
+}
+
+/// Decodes the first frame of a raster picture after checking its pixel count, in BGRA with
+/// straight alpha as `RenderImage` expects. `Ok(None)` means over [`PREVIEW_MAX_PIXELS`].
+fn decode_raster_reader<R: std::io::BufRead + std::io::Seek>(
+    mut reader: image::ImageReader<R>,
+) -> image::ImageResult<Option<Arc<RenderImage>>> {
+    use image::ImageDecoder as _;
+
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(PREVIEW_MAX_ALLOC);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width).saturating_mul(u64::from(height)) > PREVIEW_MAX_PIXELS {
+        return Ok(None);
+    }
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let mut rgba = image.into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Ok(Some(Arc::new(RenderImage::new(vec![image::Frame::new(
+        rgba,
+    )]))))
+}
+
+/// `image` itself when it is still, else a picture of only its first frame (the others dropped).
+fn first_frame(image: Arc<RenderImage>) -> Option<Arc<RenderImage>> {
+    if image.frame_count() <= 1 {
+        return Some(image);
+    }
+    let size = image.size(0);
+    let bytes = image.as_bytes(0)?.to_vec();
+    let frame = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+}
+
+/// A picture shrunk for `hint`'s box at `scale`, or the same picture when it is animated and the
+/// hint doesn't ask for one frame. Runs in the load, on GPUI's background executor.
+fn shrink(image: Arc<RenderImage>, hint: SizeHint, scale: f32) -> Arc<RenderImage> {
+    let image = if image.frame_count() == 1 {
+        image
+    } else if !hint.first_frame {
+        return image;
+    } else {
+        // Before the cache holds it: a still is all this box draws.
+        match first_frame(image.clone()) {
+            Some(still) => still,
+            None => return image,
+        }
+    };
     let size = image.size(0);
     let (width, height) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     let Some(plan) = hint.plan(width, height, scale) else {
@@ -453,6 +624,10 @@ impl Media {
 /// common case must not walk anything.
 pub(crate) struct Ledger<K> {
     max_bytes: usize,
+    /// Entries kept at most, and the newest never evicted: [`MAX_ENTRIES`] and [`KEEP_NEWEST`]
+    /// unless a small cache (the picture viewer's) narrows both.
+    max_entries: usize,
+    keep: usize,
     bytes: usize,
     tick: u64,
     entries: HashMap<K, (u64, usize)>,
@@ -462,10 +637,27 @@ impl<K: Clone + Eq + Hash> Ledger<K> {
     pub fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes,
+            max_entries: MAX_ENTRIES,
+            keep: KEEP_NEWEST,
             bytes: 0,
             tick: 0,
             entries: HashMap::new(),
         }
+    }
+
+    /// A ledger that holds at most `max_entries`, whatever they weigh.
+    pub fn with_entries(max_bytes: usize, max_entries: usize) -> Self {
+        Self {
+            max_entries,
+            keep: max_entries.min(KEEP_NEWEST),
+            ..Self::new(max_bytes)
+        }
+    }
+
+    /// Forgets every entry, keeping the limits.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
     }
 
     pub fn bytes(&self) -> usize {
@@ -499,8 +691,8 @@ impl<K: Clone + Eq + Hash> Ledger<K> {
 
     /// The next entry to evict, if over budget, removed from the ledger.
     pub fn pop_victim(&mut self) -> Option<K> {
-        let over = self.bytes > self.max_bytes || self.entries.len() > MAX_ENTRIES;
-        if !over || self.entries.len() <= KEEP_NEWEST {
+        let over = self.bytes > self.max_bytes || self.entries.len() > self.max_entries;
+        if !over || self.entries.len() <= self.keep {
             return None;
         }
         let victim = self
@@ -531,8 +723,33 @@ impl LruImageCache {
         })
     }
 
+    /// A cache that keeps at most `max_entries` pictures, pending ones included (the viewer's).
+    pub fn with_entries(max_bytes: usize, max_entries: usize, cx: &mut App) -> Entity<Self> {
+        cx.new(|_| Self {
+            ledger: Ledger::with_entries(max_bytes, max_entries),
+            items: HashMap::new(),
+            evicted: 0,
+        })
+    }
+
     pub fn bytes(&self) -> usize {
         self.ledger.bytes()
+    }
+
+    /// How many pictures it holds, decoded or on their way.
+    pub fn entries(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Lets go of every picture and its GPU copy (a closed viewer, a sign-out).
+    pub fn release(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        DECODED_BYTES.fetch_sub(self.ledger.bytes(), Ordering::Relaxed);
+        self.ledger.clear();
+        for (_, item) in self.items.drain() {
+            if let Some(Ok(image)) = item.get() {
+                cx.drop_image(image, window.as_deref_mut());
+            }
+        }
     }
 }
 
@@ -700,6 +917,25 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
+    fn a_ledger_with_an_entry_cap_keeps_that_many_and_the_default_keeps_sixteen() {
+        let mut small = Ledger::with_entries(usize::MAX, 2);
+        for key in 0..5 {
+            small.touch(&key);
+        }
+        let mut evicted = Vec::new();
+        while let Some(victim) = small.pop_victim() {
+            evicted.push(victim);
+        }
+        evicted.sort();
+        assert_eq!(evicted, [0, 1, 2], "the newest two stay, pending or not");
+        let mut list = Ledger::new(usize::MAX);
+        for key in 0..KEEP_NEWEST {
+            list.touch(&key);
+        }
+        assert_eq!(list.pop_victim(), None, "the list's rule is unchanged");
+    }
+
+    #[test]
     fn the_ledger_evicts_oldest_first_down_to_the_budget() {
         let mut ledger = Ledger::new(100);
         for key in 0..20 {
@@ -811,6 +1047,12 @@ mod tests {
                 .sized(SizeHint::BANNER)
                 .resource(),
             Some(embedded("x#900x200c"))
+        );
+        let still = SizeHint::AVATAR_STILL.apply(embedded("hook"));
+        assert_eq!(still, embedded("hook#88x88c1!"));
+        assert_eq!(
+            sized(&still),
+            Some((embedded("hook"), SizeHint::AVATAR_STILL, None))
         );
     }
 
@@ -1027,6 +1269,19 @@ mod tests {
     }
 
     #[test]
+    fn an_animated_webhook_picture_is_cached_as_its_first_frame() {
+        let first = solid(50, 50, [1, 2, 3, 255]);
+        let animated = Arc::new(RenderImage::new(vec![
+            solid(50, 50, [1, 2, 3, 255]),
+            solid(50, 50, [4, 5, 6, 255]),
+        ]));
+        let still = shrink(animated.clone(), SizeHint::AVATAR_STILL, 1.);
+        assert_eq!(still.frame_count(), 1);
+        assert_eq!(still.size(0), animated.size(0));
+        assert_eq!(still.as_bytes(0), Some(first.buffer().as_raw().as_slice()));
+    }
+
+    #[test]
     fn small_and_animated_pictures_are_kept_as_they_are() {
         let little = Arc::new(RenderImage::new(vec![solid(50, 50, [1, 2, 3, 255])]));
         let kept = shrink(little.clone(), SizeHint::AVATAR, 2.);
@@ -1052,5 +1307,89 @@ mod tests {
             size: (1, 1),
         };
         assert!(shrink_frame(Some(&[0; 16]), 2, 2, outside).is_none());
+    }
+
+    fn decode_bytes(bytes: &[u8], format: image::ImageFormat) -> Option<Arc<RenderImage>> {
+        decode_raster_reader(image::ImageReader::with_format(
+            std::io::Cursor::new(bytes),
+            format,
+        ))
+        .expect("decoder")
+    }
+
+    fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend((data.len() as u32).to_be_bytes());
+        out.extend(kind);
+        out.extend(data);
+        let mut crc = !0u32;
+        for byte in kind.iter().chain(data) {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+        out
+    }
+
+    fn huge_png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        let mut ihdr = Vec::new();
+        ihdr.extend(width.to_be_bytes());
+        ihdr.extend(height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        out.extend(png_chunk(b"IHDR", &ihdr));
+        out.extend(png_chunk(
+            b"IDAT",
+            &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x01],
+        ));
+        out.extend(png_chunk(b"IEND", &[]));
+        out
+    }
+
+    #[test]
+    fn a_picture_over_the_pixel_cap_is_rejected_before_decoding() {
+        // 20,000 x 3,000 is 60 million pixels: over PREVIEW_MAX_PIXELS, and a valid header only.
+        let bytes = huge_png_header(20_000, 3_000);
+        let reader =
+            image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+        assert!(
+            matches!(decode_raster_reader(reader), Ok(None)),
+            "rejected before decoding"
+        );
+    }
+
+    #[test]
+    fn a_rotated_exif_jpeg_comes_out_upright() {
+        let bytes = include_bytes!(
+            "../../../../third_party/vendor/gpui-pre/examples/image/exif-orientation-rotate-180.jpg"
+        );
+        let image = decode_bytes(bytes, image::ImageFormat::Jpeg).expect("decoded");
+        assert_eq!(image.size(0), size(DevicePixels(16), DevicePixels(32)));
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(&bytes[..4], &[255, 255, 255, 255]);
+        assert_eq!(&bytes[(16 * 32 - 1) * 4..], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn red_stays_red_and_blue_stays_blue() {
+        let png = |pixel: [u8; 4]| {
+            let mut bytes = Vec::new();
+            let mut cursor = std::io::Cursor::new(&mut bytes);
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba(pixel)))
+                .write_to(&mut cursor, image::ImageFormat::Png)
+                .unwrap();
+            bytes
+        };
+        // RenderImage is BGRA: red and blue keep their channels in the right order.
+        let red = decode_bytes(&png([255, 0, 0, 255]), image::ImageFormat::Png).unwrap();
+        assert_eq!(&red.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+        let blue = decode_bytes(&png([0, 0, 255, 255]), image::ImageFormat::Png).unwrap();
+        assert_eq!(&blue.as_bytes(0).unwrap()[..4], &[255, 0, 0, 255]);
     }
 }

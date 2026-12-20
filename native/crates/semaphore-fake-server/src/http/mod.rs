@@ -347,9 +347,22 @@ async fn control(
             } else {
                 "dmGroupId"
             };
-            let (Some(target), Some(author)) = (field(target_field), field("authorId")) else {
-                return invalid(&format!("{target_field} and authorId are required"));
+            let Some(target) = field(target_field) else {
+                return invalid(&format!("{target_field} is required"));
             };
+            let author = field("authorId");
+            let webhook = match request.get("webhook") {
+                Some(value) => match serde_json::from_value(value.clone()) {
+                    Ok(webhook) => Some(webhook),
+                    Err(_) => return invalid("webhook does not match the contract"),
+                },
+                None => None,
+            };
+            if author.is_none() && webhook.is_none() {
+                return invalid(&format!(
+                    "{target_field}, authorId and text or spans are required"
+                ));
+            }
             let spans = match request.get("spans") {
                 Some(value) => {
                     match serde_json::from_value::<Vec<crate::messages::SendSpan>>(value.clone()) {
@@ -365,7 +378,9 @@ async fn control(
                     "{target_field}, authorId and text or spans are required"
                 ));
             };
-            if inner.scenario.user(author).is_none() {
+            if let Some(author) = author
+                && inner.scenario.user(author).is_none()
+            {
                 return invalid("authorId is not a user of the scenario");
             }
             let target = if name == "post_as" {
@@ -397,6 +412,7 @@ async fn control(
                     .map(|(id, name)| (id.to_owned(), name.to_owned())),
                 link_preview: request.get("linkPreview").cloned(),
                 mention,
+                webhook,
                 ..Default::default()
             };
             let message =
@@ -424,7 +440,7 @@ async fn control(
             let message = match crate::messages::post_as(
                 &inner,
                 crate::messages::PostTarget::Thread(parent),
-                author,
+                Some(author),
                 text,
                 broadcast,
                 Default::default(),

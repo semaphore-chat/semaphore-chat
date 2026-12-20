@@ -442,6 +442,8 @@ pub(crate) fn set_roles(
 ///   these roles there.
 /// - `sign_in_as { username, userId }`: a login as `username` becomes that scenario user, so a
 ///   second session can act as another member.
+/// - `set_channel_caps { channelId, post?, threadReply? }`: what that channel's capabilities
+///   report for `post` and `threadReply`, overriding the defaults.
 pub(crate) fn control(inner: &Inner, name: &str, request: &Value) -> Option<Response> {
     let field = |key: &str| request.get(key).and_then(Value::as_str);
     let invalid = |message: &str| Some(inner.error(400, "VALIDATION_FAILED", message, false));
@@ -471,6 +473,20 @@ pub(crate) fn control(inner: &Inner, name: &str, request: &Value) -> Option<Resp
                 return invalid("userId is not a user of the scenario");
             }
             allow_sign_in_as(inner, username, user_id);
+        }
+        "set_channel_caps" => {
+            let Some(channel_id) = field("channelId") else {
+                return invalid("channelId is required");
+            };
+            let post = request.get("post").and_then(Value::as_bool);
+            let thread_reply = request.get("threadReply").and_then(Value::as_bool);
+            if post.is_none() && thread_reply.is_none() {
+                return invalid("post or threadReply is required");
+            }
+            lock(&inner.faults).channel_caps.insert(
+                channel_id.to_owned(),
+                crate::ChannelCaps { post, thread_reply },
+            );
         }
         _ => return None,
     }

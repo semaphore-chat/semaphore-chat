@@ -250,6 +250,17 @@ impl Default for ListOptions {
     }
 }
 
+/// The warning in the delete-with-replies dialog.
+pub(super) fn delete_thread_text(replies: u32) -> String {
+    match replies {
+        0 => "Delete this message?".to_owned(),
+        1 => "This message has 1 reply in a thread. Deleting it deletes it too.".to_owned(),
+        _ => {
+            format!("This message has {replies} replies in a thread. Deleting it deletes them too.")
+        }
+    }
+}
+
 pub struct MessageList {
     pub(crate) shared: Rc<Shared>,
     pub(crate) list: ListState,
@@ -290,6 +301,9 @@ pub struct MessageList {
     menu: Option<(i64, Point<Pixels>)>,
     /// A moderator removing someone else's message: its seq, and the optional reason.
     remove: Option<(i64, Entity<InputState>)>,
+    /// The author deleting their own message that has thread replies: its seq. The server deletes
+    /// the replies with it, so a dialog asks first.
+    delete_thread: Option<i64>,
     /// A reset happened: if a row had focus, the list takes it at the next draw.
     refocus_after_reset: bool,
 }
@@ -558,6 +572,7 @@ impl MessageList {
             announce_timer: None,
             menu: None,
             remove: None,
+            delete_thread: None,
             refocus_after_reset: false,
         }
     }
@@ -826,15 +841,23 @@ impl MessageList {
                 }
             }
             MessageAction::Delete => {
-                let removal = self
+                let (removal, replies) = self
                     .shared
                     .rows
                     .borrow()
                     .by_seq(seq)
-                    .is_some_and(|row| delete_is_removal(row, self.shared.permissions.get()));
+                    .map(|row| {
+                        (
+                            delete_is_removal(row, self.shared.permissions.get()),
+                            row.reply_count,
+                        )
+                    })
+                    .unwrap_or_default();
                 if removal {
                     let reason = text_state(window, cx, false);
                     self.remove = Some((seq, reason));
+                } else if replies > 0 {
+                    self.delete_thread = Some(seq);
                 } else {
                     self.shared.staged_delete.set(Some(seq));
                 }
@@ -859,14 +882,36 @@ impl MessageList {
         self.remove.is_some()
     }
 
+    /// The seq of the message whose delete-with-replies dialog is open. Closed with its row.
+    pub fn delete_thread_open(&self) -> Option<i64> {
+        let seq = self.delete_thread?;
+        self.shared.rows.borrow().by_seq(seq).map(|_| seq)
+    }
+
     pub fn staged_delete(&self) -> Option<i64> {
         self.shared.staged_delete.get()
+    }
+
+    /// The staged delete's tick: if the row is still this author's own and now has replies, ask
+    /// in the thread dialog instead of deleting them unseen.
+    pub fn confirm_staged_delete(&mut self, seq: i64, cx: &mut Context<Self>) {
+        let needs_dialog = self.shared.rows.borrow().by_seq(seq).is_some_and(|row| {
+            !delete_is_removal(row, self.shared.permissions.get()) && row.reply_count > 0
+        });
+        if needs_dialog {
+            self.shared.staged_delete.set(None);
+            self.delete_thread = Some(seq);
+            cx.notify();
+        } else {
+            self.confirm_delete(seq, None, cx);
+        }
     }
 
     /// The staged delete's confirm, or the removal dialog's Remove.
     pub fn confirm_delete(&mut self, seq: i64, reason: Option<String>, cx: &mut Context<Self>) {
         self.shared.staged_delete.set(None);
         self.remove = None;
+        self.delete_thread = None;
         if let Some(message_id) = self.message_id(seq) {
             let reason = reason
                 .map(|reason| reason.trim().to_owned())
@@ -879,6 +924,7 @@ impl MessageList {
     pub fn cancel_delete(&mut self, cx: &mut Context<Self>) {
         self.shared.staged_delete.set(None);
         self.remove = None;
+        self.delete_thread = None;
         cx.notify();
     }
 
@@ -896,13 +942,64 @@ impl MessageList {
     fn escape(&mut self, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             self.close_menu(cx);
-        } else if self.remove.is_some() || self.shared.staged_delete.get().is_some() {
+        } else if self.remove.is_some()
+            || self.delete_thread.is_some()
+            || self.shared.staged_delete.get().is_some()
+        {
             self.cancel_delete(cx);
         } else if self.shared.selection.get().is_some() {
             self.set_selection(None, cx);
         } else {
             cx.propagate();
         }
+    }
+
+    /// "Delete message?" for the author's own message with replies: the server deletes them too.
+    fn render_delete_thread_dialog(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let seq = self.delete_thread_open()?;
+        let replies = self.shared.rows.borrow().by_seq(seq)?.reply_count;
+        let text = delete_thread_text(replies);
+        let confirm = if replies == 0 { "Delete" } else { "Delete all" };
+        Some(
+            Dialog::new("delete-thread-dialog", "Delete message?")
+                .on_close({
+                    let view = cx.weak_entity();
+                    move |_, cx| {
+                        view.update(cx, |list, cx| list.cancel_delete(cx)).ok();
+                    }
+                })
+                .body(
+                    div()
+                        .id("delete-thread-body")
+                        .test_support()
+                        .aria_label(text.clone())
+                        .child(text),
+                )
+                .action(
+                    KitButton::new("delete-thread-cancel", "Cancel")
+                        .ghost()
+                        .on_click({
+                            let view = cx.weak_entity();
+                            move |_, _, cx| {
+                                view.update(cx, |list, cx| list.cancel_delete(cx)).ok();
+                            }
+                        }),
+                )
+                .action(
+                    KitButton::new("delete-thread-confirm", confirm)
+                        .danger()
+                        .on_click({
+                            let view = cx.weak_entity();
+                            move |_, _, cx| {
+                                view.update(cx, |list, cx| list.confirm_delete(seq, None, cx))
+                                    .ok();
+                            }
+                        }),
+                ),
+        )
     }
 
     fn render_remove_dialog(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -1246,6 +1343,17 @@ impl MessageList {
         }
         let change = self.shared.rows.borrow_mut().apply(op);
         self.shared.prune_row_focus();
+        if let Some(seq) = self.delete_thread {
+            let stale = self
+                .shared
+                .rows
+                .borrow()
+                .by_seq(seq)
+                .is_none_or(|row| row.removed || row.id.is_none());
+            if stale {
+                self.delete_thread = None;
+            }
+        }
         // A deleted or removed message's player goes with it, and stops.
         self.shared
             .list_players
@@ -1649,6 +1757,15 @@ impl MessageList {
         {
             self.set_selection(None, cx);
         }
+        // As a terminal does: a mouse selection is what a middle click pastes elsewhere. Never
+        // empty, so a plain click leaves the last one alone.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
+            let text = self.selected_text();
+            if !text.is_empty() {
+                cx.write_to_primary(ClipboardItem::new_string(text));
+            }
+        }
         cx.notify();
     }
 
@@ -1912,6 +2029,7 @@ impl Render for MessageList {
             }
         });
         let remove_dialog = self.render_remove_dialog(cx);
+        let delete_thread_dialog = self.render_delete_thread_dialog(cx);
         let shared = self.shared.clone();
         let rows = list(self.list.clone(), move |ix, window, cx| {
             render_row(&shared, ix, window, cx)
@@ -1990,6 +2108,7 @@ impl Render for MessageList {
             .when(self.scrollbar, |root| root.vertical_scrollbar(&self.list))
             .children(menu)
             .children(remove_dialog)
+            .children(delete_thread_dialog)
             // The polite region new messages are read from. A fresh node per announcement (the
             // sequence number), so the same words twice are read twice.
             .children(self.announce.last().map(|said| {

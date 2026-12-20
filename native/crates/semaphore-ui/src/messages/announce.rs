@@ -10,7 +10,7 @@
 //! started (the view arms its timer then), and [`Announcer::flush`] is what a fired timer asks.
 //! The epoch makes a timer from before a reset say nothing.
 
-use super::seen::name_of;
+use super::row::author_label;
 use super::text;
 use crate::kit::{Said, Speaker};
 use semaphore_core::model::{ListOp, MessageRow, SendState};
@@ -121,12 +121,9 @@ impl Announcer {
     }
 }
 
-/// Who to name: a webhook's name, else the display name, else the username (`seen::name_of`).
+/// Who to name: `author_label`, so a webhook says " (APP)" outside its row.
 fn author(row: &MessageRow) -> String {
-    if let Some(webhook) = &row.webhook {
-        return webhook.name.clone();
-    }
-    name_of(&row.author).to_owned()
+    author_label(row).to_string()
 }
 
 /// The message as one line of text: what copy gives (`text::plain_text`), whitespace collapsed,
@@ -348,7 +345,7 @@ mod tests {
         append(&mut announcer, 0, vec![row]);
         assert_eq!(
             flush(&mut announcer).as_deref(),
-            Some("Deploy Bot: a release")
+            Some("Deploy Bot (APP): a release")
         );
     }
 

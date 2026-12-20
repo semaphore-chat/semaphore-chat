@@ -186,7 +186,14 @@ pub(crate) struct Shared {
 
 impl Shared {
     fn should_group(&self, previous: &MessageRow, row: &MessageRow) -> bool {
-        if row.author.id.is_empty() || row.author.id != previous.author.id {
+        // A webhook's posts have no author: they group by webhook id and name (an integration
+        // may post under any name), and never with a person's.
+        let same_poster = match (&previous.webhook, &row.webhook) {
+            (Some(a), Some(b)) => a.id == b.id && a.name == b.name,
+            (None, None) => !row.author.id.is_empty() && row.author.id == previous.author.id,
+            _ => false,
+        };
+        if !same_poster {
             return false;
         }
         let gap = row.sent_at_ms - previous.sent_at_ms;
@@ -469,7 +476,23 @@ impl Shared {
     }
 }
 
-pub(crate) fn author_name(row: &MessageRow) -> SharedString {
+/// A webhook's name without bidi or control characters (line breaks included), or `None` when
+/// none is left to show.
+fn webhook_name(row: &MessageRow) -> Option<SharedString> {
+    let webhook = row.webhook.as_ref()?;
+    let name: String = strip_bidi(&webhook.name)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    (!name.is_empty()).then(|| name.into())
+}
+
+/// Who a row shows as: a webhook's name first (its post has no author), else the display name or
+/// username. The one place that decides it, for rows, replies, search and pins.
+pub fn author_name(row: &MessageRow) -> SharedString {
+    if let Some(name) = webhook_name(row) {
+        return name;
+    }
     if row.author.id.is_empty() && row.author.username.is_empty() {
         return "[Deleted User]".into();
     }
@@ -484,6 +507,15 @@ pub(crate) fn author_name(row: &MessageRow) -> SharedString {
         })
         .to_owned()
         .into()
+}
+
+/// `author_name` for everywhere outside a message row, where the row's APP tag isn't drawn: a
+/// named webhook says " (APP)" after its name.
+pub fn author_label(row: &MessageRow) -> SharedString {
+    if let Some(name) = webhook_name(row) {
+        return format!("{name} (APP)").into();
+    }
+    author_name(row)
 }
 
 fn prepare(row: &MessageRow, shared: &Shared) -> Prepared {
@@ -721,31 +753,35 @@ fn render_uploads(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Vec<AnyEle
             upload.name.clone(),
         )
         .detail(file_size(upload.size_bytes));
+        // Remove in every state: it cancels a running upload too (core stops the request).
+        if let Some(nonce) = &row.client_nonce {
+            let remove_shared = shared.clone();
+            let remove_nonce = nonce.clone();
+            let upload_id = upload.id;
+            tile = tile.on_remove(move |_, cx| {
+                remove_shared.emit(
+                    MessageListEvent::RemoveUpload {
+                        client_nonce: remove_nonce.clone(),
+                        upload_id,
+                    },
+                    cx,
+                );
+            });
+        }
         match (&upload.failed, &row.client_nonce) {
             (Some(error), Some(nonce)) => {
-                let (retry_shared, remove_shared) = (shared.clone(), shared.clone());
-                let (retry_nonce, remove_nonce) = (nonce.clone(), nonce.clone());
+                let retry_shared = shared.clone();
+                let retry_nonce = nonce.clone();
                 let upload_id = upload.id;
-                tile = tile
-                    .error(error.message.clone())
-                    .on_retry(move |_, cx| {
-                        retry_shared.emit(
-                            MessageListEvent::RetryUpload {
-                                client_nonce: retry_nonce.clone(),
-                                upload_id,
-                            },
-                            cx,
-                        );
-                    })
-                    .on_remove(move |_, cx| {
-                        remove_shared.emit(
-                            MessageListEvent::RemoveUpload {
-                                client_nonce: remove_nonce.clone(),
-                                upload_id,
-                            },
-                            cx,
-                        );
-                    });
+                tile = tile.error(error.message.clone()).on_retry(move |_, cx| {
+                    retry_shared.emit(
+                        MessageListEvent::RetryUpload {
+                            client_nonce: retry_nonce.clone(),
+                            upload_id,
+                        },
+                        cx,
+                    );
+                });
             }
             _ => {
                 let fraction = if upload.size_bytes == 0 {
@@ -1114,6 +1150,10 @@ fn render_reactions(
     for (index, reaction) in row.reactions.iter().enumerate() {
         let key = part_key(row.seq, index);
         let seq = row.seq;
+        let custom_name = reaction
+            .emoji
+            .strip_prefix("custom:")
+            .and_then(|id| shared.media.source.emoji_name(id));
         let tooltip = shared
             .hovered_reaction
             .borrow()
@@ -1135,34 +1175,40 @@ fn render_reactions(
                         .absolute()
                         .left_0()
                         .bottom(px(CONTROL_SM + SPACE_XS))
-                        .child(render_reaction_tooltip(users.as_ref(), cx)),
+                        .child(render_reaction_tooltip(
+                            custom_name.as_deref(),
+                            users.as_ref(),
+                            cx,
+                        )),
                 )
             });
-        let (label, emoji_text, src): (String, String, Option<ImageSource>) = match reaction
-            .emoji
-            .strip_prefix("custom:")
-        {
-            Some(emoji_id) => {
-                let media = shared.media.source.emoji(emoji_id).sized(SizeHint::EMOJI);
-                let state = shared.media.resolve(media, CacheKind::Small, window, cx);
-                match state {
-                    MediaState::Ready(image) => (
-                        "Custom emoji".to_owned(),
-                        "\u{2753}".to_owned(),
-                        Some(ImageSource::Render(shared.still(image, window, cx))),
-                    ),
-                    // Its room, until the picture comes.
-                    MediaState::Loading => ("Custom emoji".to_owned(), "\u{2003}".to_owned(), None),
-                    // Unknown or deleted, as `CustomReactionLabel` shows it.
-                    MediaState::Failed => ("Custom emoji".to_owned(), "\u{2753}".to_owned(), None),
+        let (label, emoji_text, src): (String, String, Option<ImageSource>) =
+            match reaction.emoji.strip_prefix("custom:") {
+                Some(emoji_id) => {
+                    let media = shared.media.source.emoji(emoji_id).sized(SizeHint::EMOJI);
+                    let state = shared.media.resolve(media, CacheKind::Small, window, cx);
+                    // Unknown: "Custom emoji", as before.
+                    let name = custom_name
+                        .clone()
+                        .unwrap_or_else(|| "Custom emoji".to_owned());
+                    match state {
+                        MediaState::Ready(image) => (
+                            name,
+                            "\u{2753}".to_owned(),
+                            Some(ImageSource::Render(shared.still(image, window, cx))),
+                        ),
+                        // Its room, until the picture comes.
+                        MediaState::Loading => (name, "\u{2003}".to_owned(), None),
+                        // Unknown or deleted, as `CustomReactionLabel` shows it.
+                        MediaState::Failed => (name, "\u{2753}".to_owned(), None),
+                    }
                 }
-            }
-            None => (
-                semaphore_core::emoji::label(&reaction.emoji),
-                reaction.emoji.clone(),
-                None,
-            ),
-        };
+                None => (
+                    semaphore_core::emoji::label(&reaction.emoji),
+                    reaction.emoji.clone(),
+                    None,
+                ),
+            };
         let toggle_shared = shared.clone();
         let people_shared = shared.clone();
         let (message_id, emoji) = (row.id.clone(), reaction.emoji.clone());
@@ -1217,11 +1263,24 @@ fn render_reactions(
 }
 
 /// Who reacted: `+N more`, or `Loading...` until core has names.
-fn render_reaction_tooltip(users: Option<&ReactionUsers>, cx: &App) -> impl IntoElement {
+fn render_reaction_tooltip(
+    emoji_name: Option<&str>,
+    users: Option<&ReactionUsers>,
+    cx: &App,
+) -> impl IntoElement {
     let (names, more) = reaction_tooltip_lines(users);
+    // A custom emoji's name leads, as ":name:".
+    let title = emoji_name.map(|name| format!(":{name}:"));
     tip_box("reaction-tooltip", names.clone(), cx)
         .test_support()
         .whitespace_nowrap()
+        .when_some(title, |tip, title| {
+            tip.child(
+                div()
+                    .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
+                    .child(title),
+            )
+        })
         .child(names)
         .when_some(more, |tip, more| tip.child(div().italic().child(more)))
 }
@@ -1346,11 +1405,22 @@ pub(crate) fn render_row(
         .chain(render_seen(shared, &row, cx))
         .collect();
 
-    let avatar = row
-        .author
-        .avatar_file_id
-        .as_deref()
-        .map(|file_id| shared.media.source.avatar(file_id).sized(SizeHint::AVATAR))
+    // A webhook's picture is a third-party URL: only through `third_party`, so it is not asked for
+    // while remote pictures are off (the initial shows). A webhook has no profile picture file.
+    let avatar_media = match &row.webhook {
+        Some(webhook) => third_party::webhook_avatar(
+            shared.third_party.get(),
+            shared.media.source.as_ref(),
+            webhook,
+        )
+        .map(|media| media.sized(SizeHint::AVATAR_STILL)),
+        None => row
+            .author
+            .avatar_file_id
+            .as_deref()
+            .map(|file_id| shared.media.source.avatar(file_id).sized(SizeHint::AVATAR)),
+    };
+    let avatar = avatar_media
         .map(|media| shared.media.resolve(media, CacheKind::Small, window, cx))
         .and_then(|state| match state {
             MediaState::Ready(image) => Some(shared.still(image, window, cx)),
@@ -1448,7 +1518,9 @@ pub(crate) fn render_row(
             );
         });
     }
-    if !row.author.id.is_empty() {
+    if row.webhook.is_some() {
+        kit_row = kit_row.tag("APP");
+    } else if !row.author.id.is_empty() {
         let profile_shared = shared.clone();
         let user_id = row.author.id.clone();
         kit_row = kit_row.on_open_author(move |_, cx| {

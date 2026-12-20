@@ -8,7 +8,7 @@ use crate::kit::LiveElement as _;
 use crate::kit::{
     Avatar, AvatarSize, Button, IconButton, ListRow, PanelPane, RowSize, Skeleton, Variant, text,
 };
-use crate::messages::author_name;
+use crate::messages::author_label;
 use crate::shell::lounge::{Rows, focused};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -82,7 +82,7 @@ impl PinsPanel {
     ) -> AnyElement {
         let row = &pin.row;
         let message_id = row.id.clone().unwrap_or_default();
-        let name = author_name(row);
+        let name = author_label(row);
         let when = relative_time(now_ms, row.sent_at_ms);
         let secondary = pin_secondary(pin);
         let id = row_id(pin);

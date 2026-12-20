@@ -6,7 +6,7 @@ use super::{child_id, one_line};
 use crate::kit::controls::Button;
 use crate::kit::look::{ControlSize, focus_handle, focus_ring, shows_focus};
 use crate::kit::surface::{Surface, SurfaceScope, tint_base_token};
-use crate::kit::{Avatar, AvatarSize, Icon, ValueAction, with_tip};
+use crate::kit::{Avatar, AvatarSize, Icon, Pill, PillSize, ValueAction, with_tip};
 use crate::theme::SemTheme;
 use crate::theme::color::{blend, hsla_of};
 use gpui_kit::prelude::*;
@@ -62,6 +62,7 @@ pub struct RowFocus {
 pub struct MessageRow {
     id: ElementId,
     author: SharedString,
+    tag: Option<SharedString>,
     time: SharedString,
     time_label: Option<SharedString>,
     avatar: Option<ImageSource>,
@@ -100,6 +101,7 @@ impl MessageRow {
         Self {
             id: id.into(),
             author: author.into(),
+            tag: None,
             time: time.into(),
             time_label: None,
             avatar: None,
@@ -127,6 +129,13 @@ impl MessageRow {
             focus: None,
             on: None,
         }
+    }
+
+    /// A small tag after the author's name ("APP"), so a post by an integration is not taken for a
+    /// person's. The row's name carries it too, on a continued row as well, where it is not drawn.
+    pub fn tag(mut self, tag: impl Into<SharedString>) -> Self {
+        self.tag = Some(tag.into());
+        self
     }
 
     /// The full date and time, read after the short one: "Monday 3 March 2026, 8:19 PM".
@@ -489,6 +498,13 @@ impl RenderOnce for MessageRow {
                 .gap(px(SPACE_SM))
                 .min_w_0()
                 .child(name)
+                .children(self.tag.clone().map(|tag| {
+                    div()
+                        .id(child_id(&self.id, "tag"))
+                        .test_support()
+                        .flex_none()
+                        .child(Pill::new(tag).size(PillSize::Sm).on_surface(on))
+                }))
                 .child(timed(
                     &self.id,
                     &self.time,
@@ -613,7 +629,10 @@ impl RenderOnce for MessageRow {
             .test_support()
             .role(Role::Article)
             .aria_label(row_name(
-                &self.author,
+                &match &self.tag {
+                    Some(tag) => format!("{}, {tag}", self.author),
+                    None => self.author.to_string(),
+                },
                 &self.time,
                 self.time_label.as_deref(),
             ))

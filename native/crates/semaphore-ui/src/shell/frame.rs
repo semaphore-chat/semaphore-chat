@@ -6,7 +6,7 @@
 
 use super::lounge::ACCOUNT_MENU_LABEL;
 use super::lounge::inbox::unread_total;
-use super::lounge::lines::{CallStatus, Mic, around_count, group_members};
+use super::lounge::lines::{CallStatus, MemberGroups, Mic, around_count, group_members};
 use super::lounge::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityHome,
     CommunityLeft, CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, FootRow,
@@ -61,6 +61,15 @@ fn shown_name(display: Option<&str>, username: &str) -> String {
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(username)
         .to_owned()
+}
+
+/// The community's "N online": only once the list is in (even empty), never while loading or failed.
+pub(super) fn members_around(face: &Face, groups: &MemberGroups, truncated: bool) -> Option<u32> {
+    if matches!(face, Face::Ready | Face::Empty) {
+        around_count(groups, truncated)
+    } else {
+        None
+    }
 }
 
 impl Shell {
@@ -556,7 +565,7 @@ impl Shell {
                 Face::Error(error.message, Retry::new(self.retry(cx))),
             ),
         };
-        let around = around_count(&groups, truncated);
+        let around = members_around(&face, &groups, truncated);
         let (profile, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
         let menu_community = community_id.to_owned();
         MembersIsland::new(groups, face)

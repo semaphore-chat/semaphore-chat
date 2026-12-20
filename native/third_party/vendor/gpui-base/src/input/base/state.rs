@@ -2714,6 +2714,44 @@ impl<M: InputModeKind> InputBaseState<M> {
         (row, display_point.column + point.columns_past_line_end)
     }
 
+    /// Semaphore patch: a middle press pastes the primary selection at the pointer, on Linux.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub(super) fn on_middle_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.default_prevented() || !self.is_editable() {
+            return;
+        }
+        // A middle press during a left drag must not disturb the drag.
+        if self.selecting {
+            return;
+        }
+        let text: String = cx
+            .read_from_primary()
+            .map(|item| {
+                item.entries()
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        gpui::ClipboardEntry::String(string) => Some(string.text.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if text.is_empty() {
+            // Nothing to paste: leave focus and the caret where they are.
+            window.prevent_default();
+            return;
+        }
+        self.focus(window, cx);
+        let (offset, line_end_affinity, _) = self.resolve_mouse_position(event.position);
+        self.move_to_with_affinity(offset, None, line_end_affinity, cx);
+        self.insert_clipboard(ClipboardItem::new_string(text), window, cx);
+    }
+
     pub(super) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -2843,6 +2881,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         if self.active_selection().is_empty() {
             self.active_selection_mut().reversed = false;
+        }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if event.button == MouseButton::Left && self.selecting {
+            self.publish_primary(cx);
         }
         self.selecting = false;
         self.selected_word_range = None;
@@ -3164,6 +3206,16 @@ impl<M: InputModeKind> InputBaseState<M> {
             .iter()
             .map(|sel| self.text.slice(*sel).to_string())
             .collect()
+    }
+
+    /// Semaphore patch: write the selection to the primary selection, for a middle press elsewhere.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub(super) fn publish_primary(&self, cx: &mut Context<Self>) {
+        if !self.is_copyable() {
+            return;
+        }
+        let texts = self.selected_texts();
+        cx.write_to_primary(ClipboardItem::new_string(texts.join("\n")));
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -5258,7 +5310,13 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
             .on_mouse_up(
                 MouseButton::Right,
                 window.listener_for(&entity, InputBaseState::on_mouse_up),
-            )
+            );
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let element = element.on_mouse_down(
+            MouseButton::Middle,
+            window.listener_for(&entity, InputBaseState::on_middle_mouse_down),
+        );
+        let element = element
             .on_mouse_move(window.listener_for(&entity, InputBaseState::on_mouse_move))
             .on_scroll(window.listener_for(&entity, InputBaseState::on_scroll_wheel))
             .when(self.is_multi_line() && !self.disabled, |this| {

@@ -3080,3 +3080,170 @@ fn a_day_divider_mid_list_is_drawn_at_the_height_it_takes(cx: &mut TestAppContex
         );
     });
 }
+
+// ---- A webhook's name is the row's author. ----
+
+fn webhook_row(seq: i64, name: &str, text: &str) -> MessageRow {
+    // A webhook post has no author: core sends an empty one and the webhook beside it.
+    let mut row = message(seq, semaphore_core::model::UserView::default(), text);
+    row.webhook = Some(semaphore_core::model::WebhookView {
+        id: "wh-1".into(),
+        name: name.into(),
+        avatar_url: None,
+    });
+    row
+}
+
+#[test]
+fn a_webhook_post_is_named_after_the_webhook() {
+    use super::author_name;
+    let row = webhook_row(1, "Deploy bot", "shipped");
+    assert_eq!(author_name(&row).as_ref(), "Deploy bot");
+    // Whatever the empty author says, the webhook's name comes first.
+    let mut with_author = message(2, fixture::user("u-ava", "ava", Some("Ava Chen")), "x");
+    with_author.webhook = row.webhook.clone();
+    assert_eq!(author_name(&with_author).as_ref(), "Deploy bot");
+    // Without a name it falls back to the person, and a bare row is a deleted user.
+    let mut nameless = webhook_row(3, "", "x");
+    assert_eq!(author_name(&nameless).as_ref(), "[Deleted User]");
+    nameless.author = fixture::user("u-ava", "ava", Some("Ava Chen"));
+    assert_eq!(author_name(&nameless).as_ref(), "Ava Chen");
+    assert_eq!(
+        author_name(&message(4, fixture::user("u-b", "bo", None), "x")).as_ref(),
+        "bo"
+    );
+}
+
+#[test]
+fn a_webhooks_name_drops_bidi_and_control_characters() {
+    use super::{author_label, author_name};
+    let row = webhook_row(1, "Dep\u{202E}loy\nbot", "shipped");
+    assert_eq!(author_name(&row).as_ref(), "Deploybot");
+    assert_eq!(author_label(&row).as_ref(), "Deploybot (APP)");
+    // Nothing left to name: it falls back to a webhook without a name.
+    let nameless = webhook_row(2, "\u{202E}\n", "shipped");
+    assert_eq!(author_name(&nameless).as_ref(), "[Deleted User]");
+    assert_eq!(author_label(&nameless).as_ref(), "[Deleted User]");
+}
+
+#[gpui_kit::test]
+fn a_webhook_post_is_announced_under_the_webhooks_name(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, 1, 40);
+    scroll_to(&view, 2, 0., cx);
+    insert_at_end(&view, cx, vec![webhook_row(41, "Deploy bot", "shipped")]);
+    cx.executor().advance_clock(Duration::from_millis(2_000));
+    draw(cx);
+    let said = view
+        .read_with(cx, |view, _| view.announcement().cloned())
+        .expect("an announcement");
+    assert_eq!(said.text, "Deploy bot (APP): shipped");
+}
+
+#[gpui_kit::test]
+fn a_drag_across_a_custom_emoji_still_selects(cx: &mut TestAppContext) {
+    // The emoji has a tooltip box over it; it must not take the press or the drag.
+    let row = fixture::message(
+        1,
+        fixture::me(),
+        NOW_MS - 60_000,
+        Body::default()
+            .text("before ")
+            .emoji("e-1", "wave")
+            .text(" after"),
+    );
+    let (view, cx) = open_list(cx, vec![row], Rc::new(NoMedia));
+    let from = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 1, byte: 0 }))
+        .expect("painted");
+    let on_emoji = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 1, byte: 7 }))
+        .expect("painted")
+        + point(px(6.), px(0.));
+    let to = from + point(px(400.), px(0.));
+
+    // Across it.
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let text = selected(&view, cx);
+    assert!(
+        text.contains("before") && text.contains(":wave:") && text.contains("after"),
+        "{text:?}"
+    );
+
+    // Starting on it.
+    cx.simulate_mouse_down(on_emoji, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert!(selected(&view, cx).contains("after"));
+}
+
+// ---- A webhook's posts group by webhook and name, never with a person's. ----
+
+fn grouped(rows: Vec<MessageRow>, cx: &mut TestAppContext) -> Vec<bool> {
+    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    view.read_with(cx, |view, _| {
+        let rows = view.shared.rows.borrow();
+        (0..view.row_count())
+            .map(|ix| view.shared.decor_at(&rows, ix).grouped)
+            .collect()
+    })
+}
+
+fn hook_as(seq: i64, id: &str, name: &str) -> MessageRow {
+    let mut row = webhook_row(seq, name, "x");
+    row.webhook.as_mut().unwrap().id = id.into();
+    row
+}
+
+#[gpui_kit::test]
+fn one_webhook_under_one_name_groups(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        hook_as(2, "wh-1", "Deploy bot"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, true]);
+}
+
+#[gpui_kit::test]
+fn two_webhooks_with_the_same_name_do_not_group(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        hook_as(2, "wh-2", "Deploy bot"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, false]);
+}
+
+#[gpui_kit::test]
+fn one_webhook_under_two_names_does_not_group(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        hook_as(2, "wh-1", "Alerts"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, false]);
+}
+
+#[gpui_kit::test]
+fn a_person_and_a_webhook_never_group(cx: &mut TestAppContext) {
+    let person = |seq| message(seq, fixture::user("u-ava", "ava", Some("Ava Chen")), "x");
+    // Even a webhook post that still carries the person's id (as a bridge might).
+    let mut hook_with_author = person(2);
+    hook_with_author.webhook = hook_as(0, "wh-1", "Deploy bot").webhook;
+    assert_eq!(
+        grouped(vec![person(1), hook_with_author.clone()], cx),
+        [false, false]
+    );
+}
+
+#[gpui_kit::test]
+fn a_webhook_then_a_person_does_not_group(cx: &mut TestAppContext) {
+    let rows = vec![
+        hook_as(1, "wh-1", "Deploy bot"),
+        message(2, fixture::user("u-ava", "ava", Some("Ava Chen")), "x"),
+    ];
+    assert_eq!(grouped(rows, cx), [false, false]);
+}

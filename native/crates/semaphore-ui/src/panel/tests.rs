@@ -6,6 +6,7 @@ use super::*;
 // `gpui_kit::*` brings GPUI's `test` attribute in too, and it would win.
 use crate::messages::fixture::{self, Body, NOW_MS};
 use core::prelude::v1::test;
+use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
@@ -894,5 +895,76 @@ fn a_failed_unpin_moves_no_focus_later(cx: &mut TestAppContext) {
         focused,
         Some(true),
         "the failed unpin left nothing armed to move focus"
+    );
+}
+
+// ---- A webhook's name in the previews. ----
+
+fn webhook_row(seq: i64, text: &str) -> MessageRow {
+    let mut row = row(seq, text);
+    row.author = semaphore_core::model::UserView::default();
+    row.webhook = Some(semaphore_core::model::WebhookView {
+        id: "wh-1".into(),
+        name: "Deploy bot".into(),
+        avatar_url: None,
+    });
+    row
+}
+
+#[gpui_kit::test]
+fn a_search_hit_from_a_webhook_names_the_webhook(cx: &mut TestAppContext) {
+    let rig = SearchRig::new(cx);
+    rig.typed(cx, "deploy");
+    cx.executor().advance_clock(DEBOUNCE);
+    cx.run_until_parked();
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_results(
+                Here,
+                "deploy".into(),
+                ready(vec![SearchHit {
+                    row: webhook_row(1, "deploy done"),
+                    ..hit(1)
+                }]),
+                cx,
+            )
+        })
+    });
+    let found = rig.with(cx, |_, window, _| {
+        window
+            .try_find_by_label("Show the message from Deploy bot (APP): deploy done")
+            .is_some()
+    });
+    assert!(found, "the hit says who posted it");
+}
+
+#[gpui_kit::test]
+fn a_pin_from_a_webhook_names_the_webhook(cx: &mut TestAppContext) {
+    let rig = pins_rig(cx, false);
+    let pinned = webhook_row(7, "deploy done");
+    let id = pinned.id.clone().unwrap();
+    rig.with(cx, |_, cx| {
+        rig.panel.update(cx, |panel, cx| {
+            panel.set_pins(
+                PinnedList {
+                    state: LoadState::Ready,
+                    rows: vec![PinnedRow {
+                        row: pinned,
+                        parent_message_id: None,
+                    }],
+                },
+                false,
+                cx,
+            )
+        })
+    });
+    let label = rig.with(cx, |window, _| {
+        window.find(format!("pin-{id}")).label().map(str::to_owned)
+    });
+    assert!(
+        label
+            .as_deref()
+            .is_some_and(|label| label.starts_with("Show the message from Deploy bot (APP)")),
+        "{label:?}"
     );
 }

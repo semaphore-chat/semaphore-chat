@@ -11,7 +11,7 @@ use crate::kit::{
     Avatar, AvatarSize, Button, FieldShape, ListRow, PanelPane, Politeness, RowSize, Skeleton,
     Spinner, Tabs, TextField, Variant, announce, text,
 };
-use crate::messages::author_name;
+use crate::messages::author_label;
 use crate::shell::lounge::{Rows, focused};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -323,7 +323,7 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &hit.row;
-        let name = author_name(row);
+        let name = author_label(row);
         let channel = hit.channel_name.clone().filter(|_| community);
         let place = channel
             .as_ref()

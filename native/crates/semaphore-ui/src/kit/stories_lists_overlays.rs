@@ -511,14 +511,130 @@ fn message_options() -> Vec<MenuEntry> {
     ]
 }
 
+/// The eight quick reactions as a row, with the ones I already used drawn selected.
+fn reaction_row(mine: &[usize], off: &[usize]) -> MenuEntry {
+    const EMOJI: [(&str, &str); 8] = [
+        ("\u{1F44D}", "thumbs up"),
+        ("\u{1F44E}", "thumbs down"),
+        ("\u{2764}\u{FE0F}", "red heart"),
+        ("\u{1F602}", "face with tears of joy"),
+        ("\u{1F62E}", "face with open mouth"),
+        ("\u{1F622}", "crying face"),
+        ("\u{1F621}", "enraged face"),
+        ("\u{1F44F}", "clapping hands"),
+    ];
+    MenuEntry::row(
+        "quick-reactions",
+        "Quick reactions",
+        EMOJI.iter().enumerate().map(|(at, (glyph, name))| {
+            let used = mine.contains(&at);
+            MenuItem::new(
+                format!("react-{at}"),
+                if used {
+                    format!("Remove your {name} reaction")
+                } else {
+                    format!("React with {name}")
+                },
+                noop,
+            )
+            .glyph(*glyph)
+            .selected(used)
+            .disabled(off.contains(&at))
+        }),
+    )
+}
+
+/// The message options under a row of quick reactions.
+fn reaction_menu(row: Option<MenuEntry>) -> Vec<MenuEntry> {
+    let mut entries: Vec<MenuEntry> = row.into_iter().collect();
+    entries.push(MenuEntry::divider("reactions-divider"));
+    entries.extend(message_options());
+    entries
+}
+
+/// A menu with a row of quick reactions, open under its trigger on the page. `width` is the
+/// column it sits in; without it the menu is as wide as its content.
+fn menu_with_row(entries: Vec<MenuEntry>, width: Option<f32>, cx: &App) -> AnyElement {
+    div()
+        .child(page_behind(cx))
+        .child(
+            div()
+                .mt(px(SPACE_LG))
+                .child(open_menu_of(entries, Placement::BottomStart, width)),
+        )
+        .into_any_element()
+}
+
+fn menu_reaction_row(cx: &App) -> AnyElement {
+    menu_with_row(
+        reaction_menu(Some(reaction_row(&[0], &[]))),
+        Some(LAYOUT_LEFT_COLUMN),
+        cx,
+    )
+}
+
+/// The focused reaction is selected, and another selected reaction is not focused.
+fn menu_reaction_row_selected_focused(window: &mut Window, cx: &mut App) -> AnyElement {
+    // Send a key once the menu has focused its first item, so keyboard focus is the modality.
+    let sent = window.use_keyed_state("reaction-row-keyboard", cx, |_, _| false);
+    if !*sent.read(cx) {
+        sent.update(cx, |sent, _| *sent = true);
+        window.defer(cx, |window, cx| {
+            if let Ok(key) = Keystroke::parse("f13") {
+                window.dispatch_keystroke(key, cx);
+            }
+        });
+    }
+    menu_with_row(
+        reaction_menu(Some(reaction_row(&[0, 2], &[]))),
+        Some(LAYOUT_LEFT_COLUMN),
+        cx,
+    )
+}
+
+/// One reaction cannot be used: it is dimmed and the cursor skips it.
+fn menu_reaction_row_off(cx: &App) -> AnyElement {
+    menu_with_row(
+        reaction_menu(Some(reaction_row(&[], &[0, 3]))),
+        Some(LAYOUT_LEFT_COLUMN),
+        cx,
+    )
+}
+
+/// A row with nothing in it draws nothing: the menu is the plain one, with its first divider.
+fn menu_reaction_row_empty(cx: &App) -> AnyElement {
+    menu_with_row(
+        reaction_menu(Some(MenuEntry::row(
+            "quick-reactions",
+            "Quick reactions",
+            Vec::new(),
+        ))),
+        Some(LAYOUT_LEFT_COLUMN),
+        cx,
+    )
+}
+
+/// The menu at its own width: the row decides how wide it is.
+fn menu_reaction_row_narrow(cx: &App) -> AnyElement {
+    menu_with_row(reaction_menu(Some(reaction_row(&[2], &[]))), None, cx)
+}
+
 /// A trigger with its menu open on a side, as the owner anchors it.
 fn open_menu(placement: Placement) -> AnyElement {
-    let menu = Menu::new("Message options", message_options()).id("story-menu");
+    open_menu_of(message_options(), placement, Some(LAYOUT_LEFT_COLUMN))
+}
+
+fn open_menu_of(entries: Vec<MenuEntry>, placement: Placement, width: Option<f32>) -> AnyElement {
+    let menu = Menu::new("Message options", entries).id("story-menu");
     let anchored_menu = deferred(
         anchored()
             .anchor(placement.anchor())
             .snap_to_window_with_margin(px(LAYOUT_GUTTER))
-            .child(div().w(px(LAYOUT_LEFT_COLUMN)).child(menu)),
+            .child(
+                div()
+                    .when_some(width, |at, width| at.w(px(width)))
+                    .child(menu),
+            ),
     )
     .with_priority(1);
     let gap = px(super::ANCHOR_GAP);
@@ -884,6 +1000,37 @@ pub fn stories() -> Vec<Story> {
         static_story!("kit-menu-open", Mode::Dark, menu_open),
         static_story!("kit-menu-open-light", Mode::Light, menu_open),
         static_story!("kit-menu-placements", Mode::Dark, menu_placements),
+        static_story!("kit-menu-reaction-row", Mode::Dark, menu_reaction_row),
+        static_story!(
+            "kit-menu-reaction-row-light",
+            Mode::Light,
+            menu_reaction_row
+        ),
+        static_story!(
+            "kit-menu-reaction-row-narrow",
+            Mode::Dark,
+            menu_reaction_row_narrow
+        ),
+        static_story!(
+            "kit-menu-reaction-row-unavailable",
+            Mode::Dark,
+            menu_reaction_row_off
+        ),
+        static_story!(
+            "kit-menu-reaction-row-empty",
+            Mode::Dark,
+            menu_reaction_row_empty
+        ),
+        window_story!(
+            "kit-menu-reaction-row-selected-focused",
+            Mode::Dark,
+            |window, cx| menu_reaction_row_selected_focused(window, cx)
+        ),
+        window_story!(
+            "kit-menu-reaction-row-selected-focused-light",
+            Mode::Light,
+            |window, cx| menu_reaction_row_selected_focused(window, cx)
+        ),
         window_story!("kit-popover-open", Mode::Dark, |window, cx| popover_open(
             PopoverPadding::Lg,
             window,

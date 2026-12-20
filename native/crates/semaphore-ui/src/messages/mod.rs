@@ -54,13 +54,14 @@ pub use actions::{
 };
 pub use fonts::Fonts;
 pub use format::TimeFormat;
+pub(crate) use media::thumbnail;
 pub use media::{
     ARENA_MAX, CacheKind, IMAGE_BUDGET_BYTES, LruImageCache, Media, MediaRef, MediaSource,
     MediaState, NoMedia, SMALL_BUDGET_BYTES, SizeHint, decoded_image_bytes, trim_allocator,
     tune_allocator,
 };
 pub use row::ReplyPreview;
-pub(crate) use row::author_name;
+pub use row::{author_label, author_name};
 pub use selection::{Pos, Selection};
 pub use semaphore_core::commands::messages::OpenFailure;
 pub(crate) use text::plain_text_with_links;

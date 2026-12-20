@@ -165,26 +165,38 @@ async fn channel_permissions(
     let voice_out = timed_out_until.is_none();
     let pin = allows("PIN_MESSAGE");
     let delete_any = allows("DELETE_ANY_MESSAGE");
+    let caps_overrides = lock(&inner.faults).channel_caps.clone();
     let channels: Vec<ChannelCapabilitiesDto> = community
         .channels
         .iter()
-        .map(|channel| ChannelCapabilitiesDto {
-            attach: true,
-            channel_id: channel.id.clone(),
-            connect: true,
-            delete_any: Some(delete_any),
-            manage_permissions: true,
-            pin: Some(pin),
-            post: true,
-            posting_role_names: Vec::new(),
-            react: true,
-            see_removed: Some(delete_any),
-            share: voice_out,
-            speak: voice_out,
-            thread_reply: true,
-            timed_out_until,
-            video: voice_out,
-            view: true,
+        .map(|channel| {
+            let mut caps = ChannelCapabilitiesDto {
+                attach: true,
+                channel_id: channel.id.clone(),
+                connect: true,
+                delete_any: Some(delete_any),
+                manage_permissions: true,
+                pin: Some(pin),
+                post: true,
+                posting_role_names: Vec::new(),
+                react: true,
+                see_removed: Some(delete_any),
+                share: voice_out,
+                speak: voice_out,
+                thread_reply: true,
+                timed_out_until,
+                video: voice_out,
+                view: true,
+            };
+            if let Some(over) = caps_overrides.get(&channel.id) {
+                if let Some(post) = over.post {
+                    caps.post = post;
+                }
+                if let Some(thread_reply) = over.thread_reply {
+                    caps.thread_reply = thread_reply;
+                }
+            }
+            caps
         })
         .collect();
     json_response(

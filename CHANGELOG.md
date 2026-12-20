@@ -17,10 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Right-click someone in a voice room in the native desktop app's channel list for their menu.** It is the same menu as on their tile in the call view: profile, volume, Mute for Me, and the moderation you are allowed. It also works for rooms you are not in, where a volume is saved for the next time you share a call; Server Mute and the screen share volume need your own call.
 - **The native desktop call view remembers its layout and the "only people sharing" switch, and the floating card can shrink to a pill.** Grid, Sidebar or Spotlight, and whether only people sharing show, now come back after a restart instead of lasting until the app closes. The floating call card has a Minimise button: it becomes a small pill with the stream's name, a mark when its sound is off, and Expand. You keep hearing the stream and its picture is not received while the pill shows; click it or press Enter to expand. The pill drags to a corner and takes the arrow keys like the card, and whether it is minimised is remembered.
 - **The native desktop call view can show only the people sharing, and your own share is a tile.** A new button beside the layout buttons switches between everyone and only people with a camera or screen on (streams you haven't opened count, and if nobody shares, everyone shows). Your own screen share is now a normal tile in every layout, with Hide, Stop sharing and Fill window, instead of a small preview over the corner; your camera and your screen hide and come back separately.
+- **Middle-click paste on Linux in the native desktop app.** Middle-click in any text field pastes the text you last selected, at the pointer, and selecting text in a field or in the message list with the mouse makes it available to other apps. A password field never shares its text.
+- **Quick reactions in the right-click menu of a message (native desktop app).** The menu opens with a row of the eight quick reactions; one you already used is marked and pressing it takes your reaction away.
+- **Deleting your own message that has thread replies asks first (native desktop app).** A dialog says how many replies go with it, with Cancel and "Delete all".
+- **Cancel an upload in the native desktop app.** Remove is on every file being sent, not only a failed one: the upload stops and the next file starts.
+- **The native desktop app steps through a message's pictures in the viewer.** Opening a picture shows its name, "2 of 5" and Download and Close on top, with Previous and Next at the sides; Left and Right step too, and Download saves the picture on show. Escape, Close or a click beside the picture closes it.
+- **A picture waiting to be sent shows its thumbnail in the native desktop app.** The composer's file tray showed a paperclip for every file; a picture now shows a small preview next to its name and size (a picture that can't be read, or is over 25 MB or 50 megapixels, keeps the paperclip).
 
 ### Changed
 
 - **Watching someone from outside the native desktop call view keeps your layout.** The Watch row, the small picture and the floating card opened one stream alone, with everyone else out of view; they now open the layout you last chose, the grid by default. The layout buttons also stay in windows under 768 px wide.
+- **The Android app lets you remove an upload while it is waiting or in progress, not only after it fails.** The upload stops and the next file starts. A message left with no text, files or replies is deleted, as in the web app.
+- **@ and # suggestions in the native apps put the best match first.** An exact name comes first, then names that start with what you typed, with people ahead of groups and `@here`.
 
 ### Removed
 
@@ -31,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A failed edit in the native desktop app keeps what you typed.** The editor closed as soon as you pressed Save and, if the server refused, the new text was gone. It now stays open and busy until the server answers: on success it closes, on a refusal it keeps the text, mentions and removed files and shows the reason above the field, and Save tries again.
+- **The thread box in the native desktop app is closed when you may not reply.** It let you type in a channel where you have no permission, are timed out or blocked a DM, and only the server refused the reply. It now shows the same notice as the channel's own box, and keeps what you had typed.
+- **Webhook posts in the native desktop app show the webhook's name, not "[Deleted User]".** In the list, a reply banner, search results and pins. They also carry an "APP" tag, show the webhook's picture only when pictures from other sites are allowed, open no profile when pressed, and group only with the same webhook under the same name. A custom emoji reaction names the emoji.
+- **The native desktop app no longer shows "0 online" while the member list is loading or has failed.**
 - **The native apps' mic works again after a moderator's mute or a timeout ends.** LiveKit removes the mic when someone loses the right to speak, and the desktop app never sent a new one, so you looked unmuted and nobody heard you until you rejoined. It now sends a fresh, muted mic, and you unmute yourself; push to talk works again at once. On Android the mic opened by itself when the mute was lifted; it now stays muted until you unmute.
 - **You can join a voice channel to listen in the native desktop app.** Without the right to speak, or while a moderator's mute or a timeout held, joining failed.
 - **The mic button in the native desktop app says why it's off when you can't speak.** Without the right to speak, or during a timeout, it looked usable and did nothing. It is now greyed out, with "You can't speak here right now".

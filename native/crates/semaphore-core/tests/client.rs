@@ -591,6 +591,23 @@ fn voice_channel(id: &str) -> serde_json::Value {
     })
 }
 
+fn named_channel(id: &str, name: &str) -> serde_json::Value {
+    let mut channel = text_channel(id, 1);
+    channel["name"] = json!(name);
+    channel
+}
+
+fn search_member(id: &str, username: &str, display: Option<&str>) -> serde_json::Value {
+    json!({
+        "id": format!("m-{id}"), "userId": id, "communityId": "comm",
+        "joinedAt": "2026-09-22T18:00:00.000Z", "roles": [],
+        "user": {
+            "id": id, "username": username, "displayName": display, "role": "USER",
+            "avatarUrl": null,
+        },
+    })
+}
+
 fn text_channel(id: &str, position: i64) -> serde_json::Value {
     let mut channel = voice_channel(id);
     channel["type"] = json!("TEXT");
@@ -941,17 +958,27 @@ async fn mention_groups_follow_specials_and_rank_by_name() {
     assert_eq!(aliases[0].label, "1 member");
     assert_eq!(aliases[1].label, "3 members");
 
-    // People come after every group (the fake's member search answers Ava whatever the query).
+    // Equal ranks put people before groups: the fake's Ava is a contains match at rank 3 and
+    // comes before @bal, the group at the same rank.
     let kinds: Vec<MentionKind> = found.iter().map(|candidate| candidate.kind).collect();
-    let last_alias = kinds
-        .iter()
-        .rposition(|kind| *kind == MentionKind::Alias)
-        .unwrap();
-    let first_user = kinds
-        .iter()
-        .position(|kind| *kind == MentionKind::User)
-        .unwrap();
-    assert!(last_alias < first_user);
+    assert_eq!(
+        kinds,
+        [
+            MentionKind::Alias,
+            MentionKind::Alias,
+            MentionKind::Alias,
+            MentionKind::Alias,
+            MentionKind::User,
+            MentionKind::Alias
+        ]
+    );
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.insert_text.as_str())
+            .collect::<Vec<_>>(),
+        ["@al", "@alpha", "@alpine", "@alto", "@ava", "@bal"]
+    );
 
     // With no query the specials stay in front of the groups.
     let all = rig.core.mention_candidates("comm".into(), "@".into());
@@ -965,6 +992,97 @@ async fn mention_groups_follow_specials_and_rank_by_name() {
             MentionKind::Special,
             MentionKind::Alias
         ]
+    );
+}
+
+#[tokio::test]
+async fn mention_people_rank_best_match_first() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .answer("alias_groups", json!([summary_json("g-here", "here", 1)]));
+    *rig.backend.member_search_results.lock().unwrap() = Some(vec![
+        search_member("u-contain", "prefixex", Some("Prefix")),
+        search_member("u-display", "zed", Some("Extraordinary")),
+        search_member("u-start", "extra", Some("Something")),
+        search_member("u-contain2", "alex", Some("Alex")),
+        search_member("u-exact", "ex", Some("Ex")),
+    ]);
+    rig.core.mention_candidates("comm".into(), "@ex".into());
+    rig.core.run_until_idle().await;
+    let texts = |query: &str| {
+        rig.core
+            .mention_candidates("comm".into(), query.into())
+            .into_iter()
+            .map(|candidate| candidate.insert_text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        texts("@ex"),
+        ["@ex", "@extra", "@zed", "@alex", "@prefixex"]
+    );
+
+    // Typed in full, a special beats a person or a group that took its name: the composers read an
+    // unpicked `@here` from the first candidate. Short of that, people, then groups, then specials.
+    *rig.backend.member_search_results.lock().unwrap() =
+        Some(vec![search_member("u-here", "here", Some("Here"))]);
+    rig.core.mention_candidates("comm".into(), "@here".into());
+    rig.core.run_until_idle().await;
+    let found = rig.core.mention_candidates("comm".into(), "@here".into());
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.kind)
+            .collect::<Vec<_>>(),
+        [MentionKind::Special, MentionKind::User, MentionKind::Alias]
+    );
+    rig.core.mention_candidates("comm".into(), "@her".into());
+    rig.core.run_until_idle().await;
+    let found = rig.core.mention_candidates("comm".into(), "@her".into());
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.kind)
+            .collect::<Vec<_>>(),
+        [MentionKind::User, MentionKind::Alias, MentionKind::Special]
+    );
+
+    // A person whose handle starts with the needle beats a special that only contains it.
+    *rig.backend.member_search_results.lock().unwrap() =
+        Some(vec![search_member("u-eve", "eve", Some("Eve"))]);
+    rig.core.mention_candidates("comm".into(), "@e".into());
+    rig.core.run_until_idle().await;
+    assert_eq!(texts("@e")[0], "@eve");
+}
+
+#[tokio::test]
+async fn channel_mentions_rank_best_match_first() {
+    let rig = Rig::new().signed_in().await;
+    *rig.backend.channels.lock().unwrap() = vec![
+        named_channel("c-gen", "general"),
+        named_channel("c-alpine", "alpine"),
+        named_channel("c-aal", "aal"),
+        named_channel("c-cal", "cal"),
+        named_channel("c-alpha", "alpha"),
+        named_channel("c-al", "al"),
+    ];
+    rig.core.mention_candidates("comm".into(), "#al".into());
+    rig.core.run_until_idle().await;
+    let texts = |query: &str| {
+        rig.core
+            .mention_candidates("comm".into(), query.into())
+            .into_iter()
+            .map(|candidate| candidate.insert_text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        texts("#al"),
+        ["#al", "#alpha", "#alpine", "#aal", "#cal", "#general"]
+    );
+    // An empty query keeps the server's order.
+    assert_eq!(
+        texts("#"),
+        ["#general", "#alpine", "#aal", "#cal", "#alpha", "#al"]
     );
 }
 

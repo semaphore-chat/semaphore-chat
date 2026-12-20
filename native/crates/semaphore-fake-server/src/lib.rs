@@ -79,6 +79,13 @@ pub(crate) struct RouteFault {
     pub code: String,
 }
 
+/// What `set_channel_caps` overrides in a channel's capabilities: `None` leaves it as computed.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ChannelCaps {
+    pub post: Option<bool>,
+    pub thread_reply: Option<bool>,
+}
+
 #[derive(Default)]
 pub(crate) struct Faults {
     pub refuse_connections: bool,
@@ -95,6 +102,8 @@ pub(crate) struct Faults {
     pub fail_routes: HashMap<String, RouteFault>,
     /// How long a named operation's handler waits after its request arrives.
     pub delay_routes: HashMap<String, Duration>,
+    /// `set_channel_caps`: capabilities a channel reports, overriding what the roles say.
+    pub channel_caps: HashMap<String, ChannelCaps>,
     /// How long a named operation's response is held after its handler has run: the server has
     /// acted, the client hasn't heard yet.
     pub hold_responses: HashMap<String, Duration>,
