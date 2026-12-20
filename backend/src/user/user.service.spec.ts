@@ -400,9 +400,11 @@ describe('UserService', () => {
 
       await service.createUser('invite-code', 'user', 'password');
 
+      // In the sign-up transaction: the new user's row isn't committed yet
       expect(channelsService.addUserToGeneralChannel).toHaveBeenCalledWith(
         communityId,
         newUser.id,
+        mockDatabase,
       );
     });
 

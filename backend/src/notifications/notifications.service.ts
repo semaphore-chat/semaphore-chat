@@ -446,14 +446,17 @@ export class NotificationsService {
 
     if (eligibleUserIds.length === 0) return;
 
-    // Retry idempotency: exclude anyone who already has a CHANNEL_MESSAGE
-    // notification for this message from a prior (partial) attempt at this
-    // same BullMQ job. This runs against the CURRENT recipient list on every
+    // Retry idempotency: exclude anyone who already has a notification for
+    // this message from a prior (partial) attempt at this same BullMQ job,
+    // whatever its type (a @here mention, then offline, would otherwise be
+    // notified twice). THREAD_REPLY is made by a separate flow for the same
+    // reply message and is legitimately in addition to this one, so it
+    // doesn't count. This runs against the CURRENT recipient list on every
     // attempt, not just the in-run mention/DM dedupe above.
     const alreadyCreated = await this.databaseService.notification.findMany({
       where: {
         messageId: message.id,
-        type: NotificationType.CHANNEL_MESSAGE,
+        type: { not: NotificationType.THREAD_REPLY },
         userId: { in: eligibleUserIds },
       },
       select: { userId: true },

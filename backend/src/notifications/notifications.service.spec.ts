@@ -1303,6 +1303,33 @@ describe('NotificationsService', () => {
           expect.objectContaining({ userId: 'user-2' }),
         );
       });
+
+      it('the retry check counts a notification of any type for this message, but not THREAD_REPLY', async () => {
+        mockPublicChannel();
+        mockDatabase.membership.findMany.mockResolvedValue([
+          { userId: 'user-1' },
+        ]);
+        mockDatabase.userNotificationSettings.findMany.mockResolvedValue([
+          { userId: 'user-1', defaultChannelLevel: 'all' },
+        ]);
+        mockDatabase.channelNotificationOverride.findMany.mockResolvedValue([]);
+        // user-1 was notified for @here (SPECIAL_MENTION) by the first attempt
+        mockDatabase.notification.findMany.mockResolvedValueOnce([
+          { userId: 'user-1' },
+        ]);
+
+        await service.processMessageForNotifications(buildMessage() as any);
+
+        expect(mockDatabase.notification.findMany).toHaveBeenCalledWith({
+          where: {
+            messageId: 'msg-1',
+            type: { not: NotificationType.THREAD_REPLY },
+            userId: { in: ['user-1'] },
+          },
+          select: { userId: true },
+        });
+        expect(mockDatabase.notification.createMany).not.toHaveBeenCalled();
+      });
     });
 
     describe('retry idempotency across a partial-failure retry (BullMQ job)', () => {

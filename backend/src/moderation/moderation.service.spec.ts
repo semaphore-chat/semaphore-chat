@@ -113,6 +113,7 @@ describe('ModerationService', () => {
   /** The transaction kick and ban run their membership removal in. */
   const mockRemovalTransaction = () => {
     const mockTx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       threadSubscriber: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
@@ -149,6 +150,7 @@ describe('ModerationService', () => {
       membershipService.isMember.mockResolvedValue(true);
       mockDatabase.communityBan.findUnique.mockResolvedValue(null);
       const mockTx = {
+        $queryRaw: jest.fn().mockResolvedValue([]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -477,6 +479,7 @@ describe('ModerationService', () => {
 
     it('should ban a user successfully', async () => {
       const mockTx = {
+        $queryRaw: jest.fn().mockResolvedValue([]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -609,6 +612,7 @@ describe('ModerationService', () => {
     it('should allow temporary bans with expiry date', async () => {
       const expiresAt = new Date(Date.now() + 86400000); // 1 day from now
       const mockTx = {
+        $queryRaw: jest.fn().mockResolvedValue([]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -832,6 +836,7 @@ describe('ModerationService', () => {
 
     it('should kick a user successfully', async () => {
       const mockTx = {
+        $queryRaw: jest.fn().mockResolvedValue([]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },

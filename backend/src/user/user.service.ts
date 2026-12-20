@@ -201,6 +201,7 @@ export class UserService {
             await this.channelsService.addUserToGeneralChannel(
               communityId,
               createdUser.id,
+              tx,
             );
           } catch (error) {
             // Log error but don't fail user creation
