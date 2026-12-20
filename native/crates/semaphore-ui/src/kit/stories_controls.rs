@@ -5,8 +5,8 @@
 use super::look::{c, styled_text};
 use super::{
     Button, ButtonVariant, CheckState, Checkbox, ControlSize, FieldShape, IconButton,
-    IconButtonVariant, KeyCap, Orientation, RadioGroup, RadioOption, SelectField, Slider, Surface,
-    Switch, TabItem, Tabs, TextField, select_state, text_state,
+    IconButtonVariant, KeyCap, Orientation, PasswordField, RadioGroup, RadioOption, SelectField,
+    Slider, Surface, Switch, TabItem, Tabs, TextField, select_state, text_state,
 };
 use crate::stories::Story;
 use crate::theme::{DEFAULT_BASE, SemTheme, ThemeInput};
@@ -50,6 +50,7 @@ enum Which {
     TextFieldStates,
     TextFieldShapes,
     TextFieldNarrow,
+    PasswordFieldStates,
     SelectStates,
     SelectFocused,
     SelectLongOptions,
@@ -96,6 +97,11 @@ impl Controls {
                 cx,
             ),
             Which::TextFieldShapes => texts(&["", "Search"], window, cx),
+            Which::PasswordFieldStates => texts(
+                &["hunter2 hunter2", "hunter2 hunter2", "short", "hunter2"],
+                window,
+                cx,
+            ),
             Which::TextFieldNarrow => texts(
                 &["A display name long enough to need more room than it has"],
                 window,
@@ -478,6 +484,19 @@ impl Render for Controls {
                         .helper("A helper line that has to wrap onto several lines"),
                 )
                 .into_any_element(),
+            Which::PasswordFieldStates => column()
+                .w_full()
+                .max_w(px(360.))
+                .child(PasswordField::new("pw-hidden", &self.texts[0], "Password").helper("At least 12 characters"))
+                .child(PasswordField::new("pw-shown", &self.texts[1], "Password").visible(true))
+                .child(
+                    PasswordField::new("pw-error", &self.texts[2], "New password")
+                        .error(true)
+                        .helper("Use at least 12 characters"),
+                )
+                .child(PasswordField::new("pw-disabled", &self.texts[3], "Password").disabled(true))
+                .child(card(cx, PasswordField::new("pw-card", &self.texts[0], "On a card").on_surface(Surface::Fill)))
+                .into_any_element(),
             Which::SelectStates => column()
                 .w(px(360.))
                 .child(SelectField::new("sf-chosen", &self.selects[0], "Accent"))
@@ -588,6 +607,8 @@ const STORIES: &[(&str, Which)] = &[
     ("kit-text-field-states-light", Which::TextFieldStates),
     ("kit-text-field-shapes", Which::TextFieldShapes),
     ("kit-text-field-narrow", Which::TextFieldNarrow),
+    ("kit-password-field", Which::PasswordFieldStates),
+    ("kit-password-field-light", Which::PasswordFieldStates),
     ("kit-select-field-states", Which::SelectStates),
     ("kit-select-field-focused", Which::SelectFocused),
     ("kit-select-field-states-light", Which::SelectStates),
@@ -665,6 +686,8 @@ pub fn stories() -> Vec<Story> {
         story!("kit-text-field-states-tinted"),
         story!("kit-text-field-shapes"),
         story!("kit-text-field-narrow"),
+        story!("kit-password-field"),
+        story!("kit-password-field-light"),
         story!("kit-select-field-states"),
         story!("kit-select-field-states-light"),
         story!("kit-select-field-focused"),
