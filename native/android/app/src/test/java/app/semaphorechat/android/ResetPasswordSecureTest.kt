@@ -7,8 +7,6 @@
 
 package app.semaphorechat.android
 
-package app.semaphorechat.android
-
 import app.semaphorechat.android.screens.UserPageModel
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -66,6 +66,7 @@ import app.semaphorechat.android.screens.settingsMaxFileError
 import app.semaphorechat.android.screens.settingsNameError
 import app.semaphorechat.android.screens.settingsQuotaError
 import app.semaphorechat.android.screens.ChatFormat
+import app.semaphorechat.android.screens.defaultInvitePicks
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.fileSizeText
 import app.semaphorechat.android.screens.validUntil

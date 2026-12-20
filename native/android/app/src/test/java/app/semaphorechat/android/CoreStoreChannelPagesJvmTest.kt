@@ -46,6 +46,7 @@ class CoreStoreChannelPagesJvmTest {
         override fun communityMembers(communityId: String) = CommunityPeople(Load.Ready(emptyList()))
         override suspend fun addPrivateMember(channelId: String, userId: String) = Unit
         override suspend fun removePrivateMember(channelId: String, userId: String) = Unit
+        override fun canRemoveMembers(communityId: String) = true
         override fun webhooks(channelId: String): Load<List<WebhookItem>> = Load.Ready(listOf(WebhookItem("w1", "CI")))
         override suspend fun createWebhook(channelId: String, name: String, avatarUrl: String?) = "w2" to "https://chat.example/api/webhooks/w2/secret"
         override suspend fun deleteWebhook(channelId: String, webhookId: String) = Unit
