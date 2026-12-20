@@ -1209,6 +1209,10 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // Back at a width with the community's list, A starts its own share on the stage through its control.
     await a.page.setViewportSize({ width: 1440, height: 900 });
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
+    // This stack runs no replay recorder, so A's share can't start (503) or stop (404) a replay.
+    expectedErrors = new RegExp(
+      `\\[ReplayBuffer\\] Failed to start replay buffer: .*the replay recorder isn't running|\\[ReplayBuffer\\] Failed to stop replay buffer: .*No active replay found|${failedRequest(503)}|${failedRequest(404)}`,
+    );
     await roomControls(a.page).getByRole('button', { name: 'Share your screen' }).click();
     let sharing = true;
     try {

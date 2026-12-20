@@ -313,8 +313,12 @@ class FakeRoomGateway : RoomGateway {
         emit(RoomGateway.Event.Disconnected(reason, rejoinable, serverEnded))
     }
 
+    /** In a room: [snapshot] answers no permissions otherwise, as [LiveKitRoomGateway] does. */
+    private var inRoom = false
+
     /** What the room said about who is in it does not outlive the room. */
     private fun forgetRoom() {
+        inRoom = false
         speaking.clear()
         // The room's cleanup stops our tracks, which ends the share's projection.
         endShare()
@@ -336,6 +340,7 @@ class FakeRoomGateway : RoomGateway {
             )
             throw IllegalStateException("the room refused")
         }
+        inRoom = true
     }
 
     override fun disconnect() {
@@ -437,7 +442,11 @@ class FakeRoomGateway : RoomGateway {
         localName = localName,
         localSpeaking = localIdentity in speaking,
         localQuality = ConnectionQuality.GOOD,
-        permissions = RoomGateway.Permissions(canPublish, canPublishMicrophone ?: canPublish),
+        permissions = if (inRoom) {
+            RoomGateway.Permissions(canPublish, canPublishMicrophone ?: canPublish)
+        } else {
+            RoomGateway.Permissions(false)
+        },
         participants = participants.values.map { participant ->
             RoomGateway.Participant(
                 identity = participant.identity,

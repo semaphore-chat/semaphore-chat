@@ -294,7 +294,8 @@ pub struct LocalMediaView {
     /// permissions, as the media engine reports them. False until it has.
     pub may_camera: bool,
     pub may_share: bool,
-    /// W4: whether the room lets us send the mic: false while server-muted or without SPEAK.
+    /// W4: whether the room lets us send the mic: false while server-muted, timed out or without
+    /// SPEAK. `Core::set_muted(false)` is refused meanwhile.
     pub may_speak: bool,
     /// W4: the LiveKit sids of our screen share's tracks while it's published, for the replay
     /// buffer. The audio sid can come later than the video's.

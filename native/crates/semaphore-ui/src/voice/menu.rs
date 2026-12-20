@@ -1,12 +1,12 @@
-//! The menu on someone in a call (a right-click on their tile or their row in the channel list):
-//! the web's `VoiceUserContextMenu.tsx`.
+//! The menu on someone in a voice room (a right-click on their tile or their row in the channel
+//! list): the web's `VoiceUserContextMenu.tsx`.
 //!
 //! "View Profile" for anyone. For someone else: "Mute for Me" and a volume up to 200%, plus, while
 //! their screen share carries audio, a second slider for that audio alone (the web's
-//! `ScreenShareVolumeControl`). A moderator in a channel call also gets "Server Mute" (or
-//! "Server Unmute") and "Kick", as `VoiceModerationCaps` allows. Kick hands the member to the
-//! owner, who asks first with W5's moderation kick dialog (`moderation::ModerationDialog`, as
-//! `KickConfirmDialog.tsx`).
+//! `ScreenShareVolumeControl`; only in your own call). A moderator in a channel room also gets
+//! "Server Mute" (or "Server Unmute", only in your own call) and "Kick", as
+//! `VoiceModerationCaps` allows. Kick hands the member to the owner, who asks first with W5's
+//! moderation kick dialog (`moderation::ModerationDialog`, as `KickConfirmDialog.tsx`).
 //!
 //! The owner places it at the pointer (`set_position`), drops it on `Close`, and calls core for
 //! everything else. A refused server mute is the owner's to show (a toast): the menu has closed by
@@ -89,11 +89,11 @@ pub struct ParticipantMenuModel {
     pub volume_percent: u32,
     /// The same for the audio of their screen share, 0 to 200.
     pub screen_share_volume_percent: u32,
-    /// `Core::voice_moderation_caps(channel_id)`. Ignored outside a channel call.
+    /// `Core::voice_moderation_caps(channel_id)`. Server mute is shown only in your own call.
     pub caps: VoiceModerationCaps,
-    /// A channel call: moderation only makes sense in a community.
+    /// A channel room in a community: moderation only makes sense there.
     pub in_channel: bool,
-    /// Timeout and Ban, from `Core::moderation_target` in the call's community.
+    /// Timeout and Ban, from `Core::moderation_target` in the room's community.
     pub moderation: VoiceMenuModeration,
 }
 

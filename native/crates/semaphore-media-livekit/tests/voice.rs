@@ -11,11 +11,13 @@ mod server_api;
 mod token;
 
 use semaphore_core::model::VoiceStatus;
-use semaphore_core::platform::MediaEngine;
+use semaphore_core::platform::{CoreError, MediaEngine};
 use semaphore_media_livekit::audio::apm::AudioProcessing;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
 use semaphore_media_livekit::testing::{SpeakerTap, ToneMic};
-use semaphore_media_livekit::{EngineOptions, LiveKitEngine, MediaSnapshot};
+use semaphore_media_livekit::{EngineOptions, LiveKitEngine, MediaSnapshot, TokenSource};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -45,6 +47,20 @@ impl Peer {
     }
 
     async fn join_with(url: &str, room: &str, identity: &str, hz: f64, poll: Duration) -> Self {
+        let token = token::dev_token(room, identity, identity);
+        let (peer, joined) = Self::try_join(url, token, identity, hz, poll).await;
+        joined.expect("joins");
+        peer
+    }
+
+    /// Joins with the backend's token for someone who may publish less than everything.
+    async fn try_join(
+        url: &str,
+        token: String,
+        identity: &str,
+        hz: f64,
+        poll: Duration,
+    ) -> (Self, Result<(), CoreError>) {
         let io = VirtualIo::new();
         let mut tone = ToneMic::new(hz, AMPLITUDE);
         io.set_mic(Box::new(move |frame| tone.fill(frame)));
@@ -58,17 +74,14 @@ impl Peer {
             device_poll: poll,
             ..EngineOptions::default()
         });
-        let token = token::dev_token(room, identity, identity);
-        engine
-            .connect(url.to_owned(), token, 1)
-            .await
-            .expect("joins");
-        Self {
+        let joined = engine.connect(url.to_owned(), token, 1).await;
+        let peer = Self {
             engine,
             io,
             tap,
             identity: identity.to_owned(),
-        }
+        };
+        (peer, joined)
     }
 
     fn snapshot(&self) -> MediaSnapshot {
@@ -875,4 +888,583 @@ async fn stopping_a_sound_that_is_still_starting_cancels_it() {
         1,
         "one soundboard track"
     );
+}
+
+// What the backend leaves a member who may share video while a moderator's mute holds
+// (`publishGrantFor(caps, serverMuted)`): in a token's spelling, and in the admin API's.
+const NO_MIC_TOKEN: &[&str] = &["camera", "screen_share", "screen_share_audio"];
+const NO_MIC: &[&str] = &["CAMERA", "SCREEN_SHARE", "SCREEN_SHARE_AUDIO"];
+const POLL: Duration = Duration::from_millis(200);
+
+fn sfu_mics(url: &str, room: &str, identity: &str) -> usize {
+    server_api::track_sids(url, room, identity, "MICROPHONE").len()
+}
+
+/// CONNECT without SPEAK, or a running timeout: "Join to listen" must join, and listen.
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_who_may_publish_nothing_joins_to_listen() {
+    let url = server!();
+    let room = room_name("listenonly");
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    let started = Instant::now();
+    let token = token::dev_token_listening(&room, "a", "a");
+    let (a, joined) = Peer::try_join(&url, token, "a", 523.0, POLL).await;
+    println!(
+        "the listen-only join, after {} ms: {joined:?}",
+        started.elapsed().as_millis()
+    );
+    assert!(joined.is_ok(), "a listen-only join failed: {joined:?}");
+    assert!(!a.snapshot().voice.local.may_speak);
+    eventually("a hears b", WAIT, || a.tap.rms_at(743.0) > HEARD_RMS).await;
+    assert_eq!(sfu_mics(&url, &room, "a"), 0);
+    assert!(b.tap.rms_at(523.0) < SILENT_RMS);
+}
+
+/// Back into a channel where a moderator's mute still holds (it outlives the call): the token has
+/// video but no microphone. Once it's lifted, the user's unmute is heard without another join.
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_while_server_muted_listens_and_speaks_once_it_is_lifted() {
+    let url = server!();
+    let room = room_name("joinmuted");
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    let token = token::dev_token_publishing(&room, "a", "a", Some(NO_MIC_TOKEN));
+    let (a, joined) = Peer::try_join(&url, token, "a", 523.0, POLL).await;
+    println!("the server-muted join: {joined:?}");
+    assert!(joined.is_ok(), "a server-muted join failed: {joined:?}");
+    a.engine.set_server_muted(true);
+    eventually("a hears b", WAIT, || a.tap.rms_at(743.0) > HEARD_RMS).await;
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    a.engine.set_server_muted(false);
+    // The user unmutes once the lift shows: an unmute before it changes nothing.
+    eventually("a may speak again", WAIT, || {
+        a.snapshot().voice.local.may_speak
+    })
+    .await;
+    a.engine.set_muted(false);
+    eventually("b hears a once the mute is lifted", WAIT, || {
+        b.tap.rms_at(523.0) > HEARD_RMS
+    })
+    .await;
+}
+
+/// The backend's whole server mute (`livekit.controller.ts`, `muteParticipant`): it mutes the track
+/// and then takes the microphone out of the grant, for which LiveKit removes the track.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mic_is_heard_again_after_a_moderators_mute_is_lifted() {
+    let url = server!();
+    let room = room_name("modmute");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+
+    let mic = server_api::track_sids(&url, &room, "a", "MICROPHONE");
+    server_api::mute_published_track(&url, &room, "a", &mic[0], true);
+    server_api::update_publish_grant(&url, &room, "a", true, NO_MIC);
+    a.engine.set_server_muted(true);
+    eventually("the server removes a's mic track", WAIT, || {
+        sfu_mics(&url, &room, "a") == 0
+    })
+    .await;
+    // Out of b's buffers too, or the last of it would count as hearing a again.
+    eventually("b stops hearing a", WAIT, || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    a.engine.set_server_muted(false);
+    holds("nothing opens by itself", Duration::from_secs(1), || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+    a.engine.set_muted(false);
+    let deadline = Instant::now() + WAIT;
+    while b.tap.rms_at(523.0) < HEARD_RMS && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let voice = a.snapshot().voice;
+    println!(
+        "after the lift and the unmute: a shows muted={} may_speak={}, the server has {} mic track(s), b hears a at rms {:.0}",
+        voice.muted,
+        voice.local.may_speak,
+        sfu_mics(&url, &room, "a"),
+        b.tap.rms_at(523.0)
+    );
+    assert!(b.tap.rms_at(523.0) > HEARD_RMS, "a is unmuted and unheard");
+}
+
+/// A timeout and its end change only the grant: no track mute, and no server mute in presence.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mic_is_heard_again_after_a_timeout_ends() {
+    let url = server!();
+    let room = room_name("timeout");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("the server removes a's mic track", WAIT, || {
+        sfu_mics(&url, &room, "a") == 0
+    })
+    .await;
+    // Out of b's buffers too, or the last of it would count as hearing a again.
+    eventually("b stops hearing a", WAIT, || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    println!(
+        "timed out: a shows muted={}, while nobody can hear it",
+        a.snapshot().voice.muted
+    );
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("a may speak again", WAIT, || {
+        a.snapshot().voice.local.may_speak
+    })
+    .await;
+    // Muting and unmuting is all a user could try short of leaving.
+    a.engine.set_muted(true);
+    holds("a shows muted", Duration::from_millis(500), || {
+        a.snapshot().voice.muted
+    })
+    .await;
+    a.engine.set_muted(false);
+    let deadline = Instant::now() + WAIT;
+    while b.tap.rms_at(523.0) < HEARD_RMS && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    println!(
+        "after the timeout: a shows muted={}, the server has {} mic track(s), b hears a at rms {:.0}",
+        a.snapshot().voice.muted,
+        sfu_mics(&url, &room, "a"),
+        b.tap.rms_at(523.0)
+    );
+    assert!(b.tap.rms_at(523.0) > HEARD_RMS, "a is unmuted and unheard");
+}
+
+/// The backend's token for someone timed out, asked for again at each rejoin.
+struct ListeningTokens(String);
+
+impl TokenSource for ListeningTokens {
+    fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+        let token = token::dev_token_listening(&self.0, "a", "a");
+        Box::pin(async move { Ok(token) })
+    }
+}
+
+/// The room is lost during a timeout: the rejoin's token can't publish, and the call must go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejoin_during_a_timeout_keeps_listening() {
+    let url = server!();
+    let room = room_name("timeoutrejoin");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let _b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("a hears b", WAIT, || a.tap.rms_at(743.0) > HEARD_RMS).await;
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    a.engine
+        .set_token_source(Arc::new(ListeningTokens(room.clone())));
+    a.engine.drop_room_for_test();
+    let deadline = Instant::now() + WAIT;
+    while a.snapshot().rejoins == 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let snapshot = a.snapshot();
+    println!(
+        "the rejoin: rejoins={} status={:?} attempt={:?} last_error={:?}",
+        snapshot.rejoins, snapshot.voice.status, snapshot.rejoin_attempt, snapshot.last_error
+    );
+    assert_eq!(snapshot.rejoins, 1, "the rejoin never took");
+    eventually("a hears b again", WAIT, || a.tap.rms_at(743.0) > HEARD_RMS).await;
+}
+
+/// Push-to-talk has no unmute button, so a mute the room set mustn't outlive its lift: the key
+/// works again, and the mic stays shut until the key is held.
+#[tokio::test(flavor = "multi_thread")]
+async fn push_to_talk_works_again_once_a_timeout_ends() {
+    let url = server!();
+    let room = room_name("pttlift");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    a.engine.set_ptt_mode(true);
+    eventually("b hears nothing yet", WAIT, || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    a.engine.set_ptt_pressed(true);
+    holds(
+        "the key is dead meanwhile",
+        Duration::from_millis(500),
+        || b.tap.rms_at(523.0) < SILENT_RMS,
+    )
+    .await;
+    a.engine.set_ptt_pressed(false);
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    holds(
+        "closed until the key is held",
+        Duration::from_secs(1),
+        || b.tap.rms_at(523.0) < SILENT_RMS,
+    )
+    .await;
+    a.engine.set_ptt_pressed(true);
+    eventually("held: audible, with no unmute", WAIT, || {
+        b.tap.rms_at(523.0) > HEARD_RMS
+    })
+    .await;
+    a.engine.set_ptt_pressed(false);
+    eventually("released: silent", WAIT, || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+}
+
+/// The right to speak flapping while the mic is being published (a publish the server refuses
+/// takes 10 s to fail): whatever the order, the call ends up as the last grant says.
+#[tokio::test(flavor = "multi_thread")]
+async fn permission_lost_while_the_mic_is_being_published_leaves_no_mic() {
+    let url = server!();
+    let room = room_name("inflight");
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    let token = token::dev_token_listening(&room, "a", "a");
+    let (a, joined) = Peer::try_join(&url, token, "a", 523.0, POLL).await;
+    assert!(joined.is_ok(), "{joined:?}");
+    // The publish waits a moment before it is sent, so the loss lands while it is in flight and
+    // the server, which no longer allows it, never answers (the SDK's 10 s timeout).
+    a.engine.delay_next_mic_publish_for_test(1500);
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("a publish of the mic began", WAIT, || {
+        a.engine.mic_publishes_for_test().1 > 0
+    })
+    .await;
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    // The loss came while a publish was under way: the server never answers it.
+    assert!(
+        a.engine.mic_publishes_for_test().1 > 0,
+        "no publish was in flight when the right was lost"
+    );
+    // It ends by the SDK's 10 s timeout: wait for that, not a guess.
+    let began = Instant::now();
+    eventually("no publish is under way", Duration::from_secs(30), || {
+        a.engine.mic_publishes_for_test().1 == 0
+    })
+    .await;
+    println!(
+        "publishes begun: {}, the last one ended {} ms after the grant was lost",
+        a.engine.mic_publishes_for_test().0,
+        began.elapsed().as_millis()
+    );
+    // Nothing of a's is on the server, and it is still here.
+    holds("no mic comes back", Duration::from_secs(1), || {
+        sfu_mics(&url, &room, "a") == 0
+    })
+    .await;
+    assert_eq!(a.snapshot().voice.status, VoiceStatus::Connected);
+    assert!(a.snapshot().voice.muted);
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    a.engine.set_muted(false);
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+}
+
+/// The right to speak lost and back at once, with the mic on the server: LiveKit removed the
+/// track at each loss, however little of it the engine saw, so the mic must be a fresh one.
+#[tokio::test(flavor = "multi_thread")]
+async fn permission_lost_and_back_at_once_is_heard_after_the_unmute() {
+    let url = server!();
+    let room = room_name("fastflap");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+    // Different lengths of flapping end at different points of the republish.
+    for flaps in 1..=6 {
+        for _ in 0..flaps {
+            server_api::update_publish_grant(&url, &room, "a", false, &[]);
+            server_api::update_publish_grant(&url, &room, "a", true, &[]);
+        }
+        eventually("a shows muted and may speak", WAIT, || {
+            let voice = a.snapshot().voice;
+            voice.muted && voice.local.may_speak
+        })
+        .await;
+        eventually("b stops hearing a", WAIT, || {
+            b.tap.rms_at(523.0) < SILENT_RMS
+        })
+        .await;
+        // The last loss can still be on its way and mute a again, which a user sees and undoes.
+        let deadline = Instant::now() + WAIT;
+        let mut unmutes = 0;
+        while b.tap.rms_at(523.0) < HEARD_RMS && Instant::now() < deadline {
+            if a.snapshot().voice.muted {
+                a.engine.set_muted(false);
+                unmutes += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let voice = a.snapshot().voice;
+        println!(
+            "after {flaps} flap(s) and {unmutes} unmute(s): a shows muted={} may_speak={}, the server has {} mic track(s), b hears a at rms {:.0}",
+            voice.muted,
+            voice.local.may_speak,
+            sfu_mics(&url, &room, "a"),
+            b.tap.rms_at(523.0)
+        );
+        assert!(b.tap.rms_at(523.0) > HEARD_RMS, "a is unmuted and unheard");
+        eventually("one mic on the server", WAIT, || {
+            sfu_mics(&url, &room, "a") == 1
+        })
+        .await;
+    }
+}
+
+/// A role change takes the microphone out of the grant and nothing else: no track mute, no
+/// presence mute, so the engine has only the permission to go by.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_that_loses_and_regains_the_mic_is_heard_after_the_unmute() {
+    let url = server!();
+    let room = room_name("rolechange");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+
+    server_api::update_publish_grant(&url, &room, "a", true, NO_MIC);
+    eventually("a's mic is gone", WAIT, || sfu_mics(&url, &room, "a") == 0).await;
+    eventually("a shows muted and may not speak", WAIT, || {
+        let voice = a.snapshot().voice;
+        voice.muted && !voice.local.may_speak
+    })
+    .await;
+    eventually("b stops hearing a", WAIT, || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    holds("not open by itself", Duration::from_secs(1), || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+    a.engine.set_muted(false);
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+}
+
+/// The soundboard's track dies with the grant too: the first sound after the lift must come
+/// out on a fresh track, not on the dead one `soundboard_published` still sees.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_soundboard_plays_again_after_a_timeout_ends() {
+    let url = server!();
+    let room = room_name("soundlift");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    a.engine
+        .play_soundboard("s-1".into(), tone_wav(SOUND_HZ, 1.0))
+        .await
+        .expect("plays");
+    eventually("b hears the sound", WAIT, || {
+        b.tap.rms_at(SOUND_HZ) > HEARD_RMS
+    })
+    .await;
+
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    // Room for the reconcile that drops the dead track to finish.
+    eventually("b stops hearing the sound", WAIT, || {
+        b.tap.rms_at(SOUND_HZ) < SILENT_RMS
+    })
+    .await;
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("a may speak again", WAIT, || {
+        a.snapshot().voice.local.may_speak
+    })
+    .await;
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    a.engine
+        .play_soundboard("s-2".into(), tone_wav(SOUND_HZ, 2.0))
+        .await
+        .expect("plays");
+    eventually("b hears the sound again", WAIT, || {
+        b.tap.rms_at(SOUND_HZ) > HEARD_RMS
+    })
+    .await;
+}
+
+/// A user who presses unmute while timed out gets nothing from it: when the timeout ends, the mic
+/// is still shut, until an unmute after the lift.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unmute_while_timed_out_does_not_open_the_mic_at_the_lift() {
+    let url = server!();
+    let room = room_name("unmutetimeout");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    eventually("b stops hearing a", WAIT, || {
+        b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+    a.engine.set_muted(false);
+    assert!(a.snapshot().voice.muted, "the unmute opened a dead mic");
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    holds("silent, and shown muted", Duration::from_secs(1), || {
+        a.snapshot().voice.muted && b.tap.rms_at(523.0) < SILENT_RMS
+    })
+    .await;
+    a.engine.set_muted(false);
+    eventually("b hears a after the unmute", WAIT, || {
+        b.tap.rms_at(523.0) > HEARD_RMS
+    })
+    .await;
+}
+
+/// The soundboard track is in the grant as source `unknown`, only for a member who may speak:
+/// a role without the mic loses it too, and the sound after the lift must use a fresh track.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_soundboard_plays_again_after_a_role_without_the_mic_is_lifted() {
+    let url = server!();
+    let room = room_name("soundrole");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    a.engine
+        .play_soundboard("s-1".into(), tone_wav(SOUND_HZ, 1.0))
+        .await
+        .expect("plays");
+    eventually("b hears the sound", WAIT, || {
+        b.tap.rms_at(SOUND_HZ) > HEARD_RMS
+    })
+    .await;
+
+    server_api::update_publish_grant(&url, &room, "a", true, NO_MIC);
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    eventually("b stops hearing the sound", WAIT, || {
+        b.tap.rms_at(SOUND_HZ) < SILENT_RMS
+    })
+    .await;
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    a.engine
+        .play_soundboard("s-2".into(), tone_wav(SOUND_HZ, 2.0))
+        .await
+        .expect("plays");
+    eventually("b hears the sound again", WAIT, || {
+        b.tap.rms_at(SOUND_HZ) > HEARD_RMS
+    })
+    .await;
+}
+
+/// Push-to-talk, timed out, then deafened, then the lift, then undeafened: the key works and the
+/// mic stays shut until it is held.
+#[tokio::test(flavor = "multi_thread")]
+async fn push_to_talk_works_after_a_timeout_ends_while_deafened() {
+    let url = server!();
+    let room = room_name("pttdeaf");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    a.engine.set_ptt_mode(true);
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+    a.engine.set_deafened(true);
+
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("the mic is republished", WAIT, || {
+        sfu_mics(&url, &room, "a") == 1
+    })
+    .await;
+    a.engine.set_deafened(false);
+    holds(
+        "closed until the key is held",
+        Duration::from_secs(1),
+        || b.tap.rms_at(523.0) < SILENT_RMS,
+    )
+    .await;
+    a.engine.set_ptt_pressed(true);
+    eventually("held: audible, with no unmute", WAIT, || {
+        b.tap.rms_at(523.0) > HEARD_RMS
+    })
+    .await;
+    a.engine.set_ptt_pressed(false);
+}
+
+/// A publish that failed in the background (the server's answer lost, say) leaves no mic: the
+/// user's next unmute tries again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unmute_retries_a_mic_publish_that_failed() {
+    let url = server!();
+    let room = room_name("publishretry");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    server_api::update_publish_grant(&url, &room, "a", false, &[]);
+    eventually("a's mic is gone", WAIT, || sfu_mics(&url, &room, "a") == 0).await;
+    eventually("a may not speak", WAIT, || {
+        !a.snapshot().voice.local.may_speak
+    })
+    .await;
+
+    a.engine.fail_mic_publishes_for_test(1);
+    server_api::update_publish_grant(&url, &room, "a", true, &[]);
+    eventually("a may speak again", WAIT, || {
+        a.snapshot().voice.local.may_speak
+    })
+    .await;
+    holds(
+        "the failed publish leaves no mic",
+        Duration::from_secs(1),
+        || sfu_mics(&url, &room, "a") == 0,
+    )
+    .await;
+    a.engine.set_muted(false);
+    eventually("b hears a after the unmute", WAIT, || {
+        b.tap.rms_at(523.0) > HEARD_RMS
+    })
+    .await;
 }
