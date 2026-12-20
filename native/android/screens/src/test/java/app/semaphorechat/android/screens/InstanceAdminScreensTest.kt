@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -79,6 +81,7 @@ class InstanceAdminScreensTest {
         banned = false,
         storage = "1 GB of 10 GB",
         joined = "Joined Jan 1, 2026",
+        lastSeen = "Last seen Dec 18, 2026",
     )
 
     private val community = InstanceCommunityRow(
@@ -128,6 +131,28 @@ class InstanceAdminScreensTest {
         assertEquals(listOf<InstanceAdminSection>(), opened)
         rule.onNodeWithTag(InstanceAdminTags.section(InstanceAdminSection.Invites)).performClick()
         assertEquals(listOf(InstanceAdminSection.Invites), opened)
+    }
+
+    @Test
+    fun theBannedTileOpensBannedUsers() {
+        var banned = 0
+        val opened = mutableListOf<InstanceAdminSection>()
+        val tiles = listOf(
+            StatTile(StatKind.Banned, InstanceAdminText.TILE_BANNED, "3", InstanceAdminSection.Users),
+            StatTile(StatKind.Users, InstanceAdminText.TILE_USERS, "1,204", InstanceAdminSection.Users),
+        )
+        show {
+            InstanceDashboardScreen(
+                Load.Ready(DashboardModel(tiles = tiles)),
+                all,
+                DashboardActions(onOpen = { opened += it }, onOpenBanned = { banned++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("3").performClick()
+        rule.onNodeWithText("1,204").performClick()
+        assertEquals(1, banned)
+        assertEquals(listOf(InstanceAdminSection.Users), opened)
     }
 
     @Test
@@ -317,9 +342,77 @@ class InstanceAdminScreensTest {
             }
         }
         rule.onNodeWithText(InstanceAdminText.resetPasswordTitle("ada")).assertExists()
+        rule.onNodeWithText(InstanceAdminText.GENERATE).assertExists()
+        rule.onNodeWithText(InstanceAdminText.COPY).assertDoesNotExist()
         rule.onNode(field(InstanceAdminTags.RESET_PASSWORD), useUnmergedTree = true).performTextInput("short")
         rule.onNodeWithText(InstanceAdminText.PASSWORD_SHORT).assertExists()
+        rule.onNodeWithText(InstanceAdminText.COPY).assertExists()
         rule.onAllNodesWithText(InstanceAdminText.RESET_PASSWORD).filterToOne(hasClickAction() and !hasTestTag(InstanceAdminTags.action("password"))).assertIsNotEnabled()
+    }
+
+    @Test
+    fun thePasswordDialogGeneratesShowsAndCopies() {
+        var page by mutableStateOf(UserPageModel(user = Load.Ready(ada), panel = UserPanel.ResetPassword))
+        var generates = 0
+        var copies = 0
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    InstanceUserScreen(
+                        page,
+                        all,
+                        UserActions(
+                            onPassword = { page = page.copy(password = it) },
+                            onPasswordVisible = { page = page.copy(passwordVisible = it) },
+                            onGeneratePassword = {
+                                generates++
+                                page = page.copy(password = "aB3x9Qk2Lm7Pw4Rt", passwordVisible = true)
+                            },
+                            onCopyPassword = { copies++ },
+                        ),
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Show password").assertIsNotSelected()
+        rule.onNodeWithText(InstanceAdminText.GENERATE).performClick()
+        assertEquals(1, generates)
+        assertEquals(0, copies)
+        rule.onNodeWithContentDescription("Show password").assertIsSelected()
+        rule.onNodeWithText(InstanceAdminText.COPY).performClick()
+        assertEquals(1, copies)
+        rule.onAllNodesWithText(InstanceAdminText.RESET_PASSWORD).filterToOne(hasClickAction() and !hasTestTag(InstanceAdminTags.action("password"))).assertIsEnabled()
+        // The reveal toggle reports back to the caller.
+        rule.onNodeWithContentDescription("Show password").performClick()
+        assertTrue(!page.passwordVisible)
+    }
+
+    @Test
+    fun theUserPageShowsLastSeenOrNoActivity() {
+        show {
+            InstanceUserScreen(
+                UserPageModel(user = Load.Ready(ada)),
+                all,
+                UserActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText("Joined Jan 1, 2026").assertExists()
+        rule.onNodeWithText("Last seen Dec 18, 2026").assertExists()
+    }
+
+    @Test
+    fun aUserWithNoActivitySaysSo() {
+        show {
+            InstanceUserScreen(
+                UserPageModel(user = Load.Ready(ada.copy(lastSeen = null))),
+                all,
+                UserActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.NO_ACTIVITY).assertExists()
     }
 
     @Test
@@ -395,26 +488,55 @@ class InstanceAdminScreensTest {
     }
 
     @Test
-    fun theCreateDialogPicksTheCommunities() {
+    fun theCreateDialogPicksCommunitiesButNeedsNone() {
         val picked = mutableListOf<Pair<String, Boolean>>()
+        var submitted = 0
         val create = InviteCreateModel(
             communities = listOf(InviteCommunityChoice("c1", "Lumen")),
             picked = emptySet(),
-            tried = true,
         )
         show {
             InstanceInvitesScreen(
                 InstanceInvitesPage(create = create),
                 all,
-                InvitesActions(onCommunity = { id, on -> picked += id to on }, onSubmit = {}),
+                InvitesActions(onCommunity = { id, on -> picked += id to on }, onSubmit = { submitted++ }),
                 onBack = {},
             )
         }
         rule.onAllNodesWithText(InstanceAdminText.CREATE_INVITE)[0].assertExists()
         rule.onNodeWithText(InstanceAdminText.NEVER_EXPIRES).assertExists()
-        rule.onNodeWithText(InstanceAdminText.PICK_COMMUNITY).assertExists()
+        rule.onNodeWithText(InstanceAdminText.NO_COMMUNITY_PICKED).assertExists()
         rule.onNodeWithText("Lumen").performClick()
         assertEquals(listOf("c1" to true), picked)
+        val dialogCreate = rule.onAllNodesWithText(InstanceAdminText.CREATE_INVITE)
+            .filterToOne(
+                hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button) and
+                    !hasTestTag(InstanceAdminTags.INVITES_CREATE),
+            )
+        dialogCreate.assertIsEnabled()
+        dialogCreate.performClick()
+        assertEquals(1, submitted)
+    }
+
+    @Test
+    fun theCreateDialogWithNoCommunitiesSaysSo() {
+        val create = InviteCreateModel(communities = emptyList(), picked = emptySet())
+        show {
+            InstanceInvitesScreen(
+                InstanceInvitesPage(create = create),
+                all,
+                InvitesActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(InstanceAdminText.NO_COMMUNITIES).assertExists()
+        rule.onNodeWithText(InstanceAdminText.NO_COMMUNITY_PICKED).assertDoesNotExist()
+        rule.onAllNodesWithText(InstanceAdminText.CREATE_INVITE)
+            .filterToOne(
+                hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button) and
+                    !hasTestTag(InstanceAdminTags.INVITES_CREATE),
+            )
+            .assertIsEnabled()
     }
 
     @Test

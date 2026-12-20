@@ -106,6 +106,7 @@ import uniffi.semaphore.RegistrationMode
 import uniffi.semaphore.StorageRow as CoreStorageRow
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.generatePassword as coreGeneratePassword
 import uniffi.semaphore.instanceActionGroups
 
 /** The settings' saved values, as core reports them. */
@@ -158,6 +159,7 @@ interface InstanceAdminBackend {
     suspend fun banUser(userId: String)
     suspend fun unbanUser(userId: String)
     suspend fun resetUserPassword(userId: String, password: String)
+    fun generatePassword(): String
     suspend fun deleteUser(userId: String)
     suspend fun assignInstanceRole(userId: String, roleId: String)
     suspend fun unassignInstanceRole(userId: String, roleId: String)
@@ -382,6 +384,7 @@ internal fun userRow(row: AdminUserRow, form: ChatFormat): InstanceUserRow = Ins
     storage = "${fileSizeText(row.storageUsedBytes.toLong())} of ${fileSizeText(row.storageQuotaBytes.toLong())}",
     storageQuotaBytes = row.storageQuotaBytes.toLong(),
     joined = InstanceAdminText.joined(form.date(row.createdAtMs)),
+    lastSeen = row.lastSeenMs?.let { InstanceAdminText.lastSeen(form.date(it)) },
     actions = UserActionsModel(
         ban = notAllowed(row.actions.ban),
         unban = notAllowed(row.actions.unban),
@@ -542,6 +545,7 @@ class CoreInstanceAdmin(
     override suspend fun banUser(userId: String) = core.banUser(userId)
     override suspend fun unbanUser(userId: String) = core.unbanUser(userId)
     override suspend fun resetUserPassword(userId: String, password: String) = core.resetUserPassword(userId, password)
+    override fun generatePassword(): String = coreGeneratePassword()
     override suspend fun deleteUser(userId: String) = core.deleteUser(userId)
     override suspend fun assignInstanceRole(userId: String, roleId: String) = core.assignInstanceRole(userId, roleId)
     override suspend fun unassignInstanceRole(userId: String, roleId: String) = core.unassignInstanceRole(userId, roleId)
@@ -761,7 +765,12 @@ class InstanceAdminStore(
     /** The page went off screen (another page, or the activity for a rotation): keep its state. */
     fun close(section: InstanceAdminSection) {
         synchronized(lock) {
-            if (state.value.section == section) state.value = state.value.copy(section = null)
+            if (state.value.section != section) return
+            state.value = if (section == InstanceAdminSection.Invites) {
+                state.value.copy(section = null, invites = state.value.invites.copy(createdLink = null))
+            } else {
+                state.value.copy(section = null)
+            }
         }
     }
 
@@ -853,6 +862,28 @@ class InstanceAdminStore(
     }
 
     // ----- users ---------------------------------------------------------------------------------
+
+    /**
+     * Users picked from the list or the dashboard: no search, no filters. Not in [open], which also
+     * runs after a rotation and on the way back from a user's page, where the filters stay.
+     */
+    fun startUsers(): Unit = synchronized(lock) {
+        state.value = state.value.copy(users = state.value.users.copy(query = UsersQuery()))
+    }
+
+    /** The dashboard's Banned tile: Users filtered to banned users, with no search or role filter. */
+    fun openBannedUsers() {
+        synchronized(lock) {
+            state.value = state.value.copy(
+                section = InstanceAdminSection.Users,
+                users = state.value.users.copy(
+                    query = UsersQuery(status = UsersStatusFilter.Banned),
+                    moreError = null,
+                ),
+            )
+        }
+        readUsers()
+    }
 
     fun setSearch(text: String): Unit = synchronized(lock) {
         state.value = state.value.copy(users = state.value.users.copy(query = state.value.users.query.copy(search = text)))
@@ -946,6 +977,7 @@ class InstanceAdminStore(
                 panel = panel,
                 error = null,
                 password = if (panel == UserPanel.ResetPassword) "" else page.password,
+                passwordVisible = if (panel == UserPanel.ResetPassword) false else page.passwordVisible,
                 quota = if (panel == UserPanel.Quota) quota.toString() else page.quota,
             ),
         )
@@ -953,11 +985,40 @@ class InstanceAdminStore(
 
     fun cancelPanel(): Unit = synchronized(lock) {
         if (state.value.user.busy) return
-        state.value = state.value.copy(user = state.value.user.copy(panel = null, error = null, password = "", quota = "", notice = null))
+        state.value = state.value.copy(
+            user = state.value.user.copy(panel = null, error = null, password = "", passwordVisible = false, quota = "", notice = null),
+        )
     }
 
     fun setPassword(text: String): Unit = synchronized(lock) {
         state.value = state.value.copy(user = state.value.user.copy(password = text, error = null))
+    }
+
+    fun setPasswordVisible(visible: Boolean): Unit = synchronized(lock) {
+        state.value = state.value.copy(user = state.value.user.copy(passwordVisible = visible))
+    }
+
+    /** A generated password fills the field and shows it; the clipboard is untouched. */
+    fun generatePassword() {
+        val page = state.value.user
+        if (page.panel != UserPanel.ResetPassword || page.busy) return
+        val generated = try {
+            backend.generatePassword()
+        } catch (error: CoreException) {
+            synchronized(lock) {
+                val current = state.value.user
+                if (current.panel != UserPanel.ResetPassword) return
+                state.value = state.value.copy(user = current.copy(error = InstanceAdminText.GENERATE_FAILED))
+            }
+            return
+        }
+        synchronized(lock) {
+            val current = state.value.user
+            if (current.panel != UserPanel.ResetPassword || current.busy) return
+            state.value = state.value.copy(
+                user = current.copy(password = generated, passwordVisible = true, error = null),
+            )
+        }
     }
 
     fun setUserQuotaText(text: String): Unit = synchronized(lock) {
@@ -1029,6 +1090,7 @@ class InstanceAdminStore(
                 busyUsers -= id
                 if (state.value.openUserId != id) return@launch
                 val current = state.value.user
+                val passwordSent = panel == UserPanel.ResetPassword && failure == null
                 state.value = if (deleted) {
                     state.value.copy(openUserId = null, deletedUserId = id, user = UserPageModel())
                 } else {
@@ -1037,9 +1099,10 @@ class InstanceAdminStore(
                             busy = false,
                             panel = if (failure == null) null else panel,
                             error = failure?.let { failureText(it, InstanceAdminText.LOAD_FAILED) },
-                            notice = if (panel == UserPanel.ResetPassword && failure == null) InstanceAdminText.PASSWORD_RESET else null,
+                            notice = if (passwordSent) InstanceAdminText.PASSWORD_RESET else null,
                             // The typed password was sent: nothing keeps holding it.
-                            password = if (panel == UserPanel.ResetPassword && failure == null) "" else current.password,
+                            password = if (passwordSent) "" else current.password,
+                            passwordVisible = if (passwordSent) false else current.passwordVisible,
                         ),
                     )
                 }
@@ -1718,6 +1781,7 @@ class InstanceAdminStore(
                 invites = state.value.invites.copy(
                     create = InviteCreateModel(communities = communities, picked = picked),
                     error = null,
+                    createdLink = null,
                 ),
             )
         }
@@ -1747,18 +1811,12 @@ class InstanceAdminStore(
     fun submitCreate() {
         val create = state.value.invites.create ?: return
         if (create.busy || state.value.rights?.invitesCreate != true) return
-        val maxUses = parseMaxUses(create.maxUses).getOrElse {
-            synchronized(lock) { state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(tried = true))) }
-            return
-        }
-        if (create.picked.isEmpty()) {
-            synchronized(lock) { state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(tried = true))) }
-            return
-        }
-        synchronized(lock) { state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(busy = true, tried = true, error = null))) }
+        val maxUses = parseMaxUses(create.maxUses).getOrElse { return }
+        synchronized(lock) { state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(busy = true, error = null))) }
         scope.launch {
+            var created: String? = null
             val failure = try {
-                backend.createInvite(
+                created = backend.createInvite(
                     InviteDraftValues(
                         communityIds = create.communities.map { it.id }.filter { it in create.picked },
                         maxUses = maxUses,
@@ -1769,16 +1827,36 @@ class InstanceAdminStore(
             } catch (error: CoreException) {
                 error
             }
+            val link = created?.takeIf { failure == null }?.let(backend::inviteLink)
             synchronized(lock) {
                 val open = state.value.invites.create ?: return@launch
-                state.value = state.value.copy(
-                    invites = state.value.invites.copy(
-                        create = if (failure == null) null else open.copy(busy = false, error = failureText(failure, InstanceAdminText.LOAD_FAILED)),
-                    ),
-                )
+                if (failure != null) {
+                    state.value = state.value.copy(
+                        invites = state.value.invites.copy(
+                            create = open.copy(busy = false, error = failureText(failure, InstanceAdminText.LOAD_FAILED)),
+                        ),
+                    )
+                } else {
+                    val shown = state.value.section == InstanceAdminSection.Invites
+                    val copyLink = if (shown) link else null
+                    val current = state.value.invites
+                    state.value = state.value.copy(
+                        invites = current.copy(
+                            create = null,
+                            copied = if (copyLink != null) created ?: current.copied else current.copied,
+                            createdLink = copyLink,
+                        ),
+                    )
+                }
             }
             if (failure == null) readInvites()
         }
+    }
+
+    /** The host copied [InstanceInvitesPage.createdLink]: clear it so it is never copied twice. */
+    fun consumeCreatedLink(): Unit = synchronized(lock) {
+        if (state.value.invites.createdLink == null) return
+        state.value = state.value.copy(invites = state.value.invites.copy(createdLink = null))
     }
 
     fun markCopied(code: String) = synchronized(lock) {

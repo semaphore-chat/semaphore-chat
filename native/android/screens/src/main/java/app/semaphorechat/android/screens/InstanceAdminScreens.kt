@@ -45,6 +45,7 @@ import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
+import app.semaphorechat.android.kit.PasswordField
 import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.SelectField
@@ -59,6 +60,7 @@ import app.semaphorechat.android.kit.TabsVariant
 import app.semaphorechat.android.kit.TabItem
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
+import app.semaphorechat.android.kit.TextFieldContent
 import app.semaphorechat.android.kit.TextFieldType
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
@@ -199,6 +201,8 @@ fun InstanceDashboardScreen(
 /** What the dashboard's attention rows and tiles do. */
 class DashboardActions(
     val onOpen: (InstanceAdminSection) -> Unit = {},
+    /** The Banned tile: Users filtered to banned users. */
+    val onOpenBanned: () -> Unit = {},
     /** Storage's attention item, with the usage filter it asks for. */
     val onOpenStorage: (Int) -> Unit = {},
     val onOpenUrl: (String) -> Unit = {},
@@ -275,7 +279,14 @@ private fun Totals(model: DashboardModel, actions: DashboardActions) {
                         pair.forEach { tile ->
                             Card(
                                 modifier = Modifier.weight(1f),
-                                onClick = tile.section?.let { section -> { actions.onOpen(section) } },
+                                onClick = tile.section?.let { section ->
+                                    val click: () -> Unit = if (tile.kind == StatKind.Banned) {
+                                        { actions.onOpenBanned() }
+                                    } else {
+                                        { actions.onOpen(section) }
+                                    }
+                                    click
+                                },
                             ) {
                                 Icon(tile.kind.icon(), size = IconSize.Md)
                                 Text(tile.value, variant = TextVariant.Title)
@@ -515,6 +526,9 @@ class UserActions(
     val onCancel: () -> Unit = {},
     val onConfirm: () -> Unit = {},
     val onPassword: (String) -> Unit = {},
+    val onPasswordVisible: (Boolean) -> Unit = {},
+    val onGeneratePassword: () -> Unit = {},
+    val onCopyPassword: () -> Unit = {},
     val onQuota: (String) -> Unit = {},
     val onToggleRole: (String, Boolean) -> Unit = { _, _ -> },
     val onRetry: () -> Unit = {},
@@ -542,6 +556,7 @@ private fun UserHeader(row: InstanceUserRow) {
             Text(row.storage, variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
         Text(row.joined, variant = TextVariant.Meta, tone = TextTone.Secondary)
+        Text(row.lastSeen ?: InstanceAdminText.NO_ACTIVITY, variant = TextVariant.Meta, tone = TextTone.Secondary)
     }
 }
 
@@ -696,15 +711,36 @@ private fun ResetPasswordDialog(open: Boolean, page: UserPageModel, userName: St
         description = InstanceAdminText.THEIR_SESSIONS_END,
         content = {
             page.error?.let { Alert(AlertSeverity.Danger, it) }
-            TextField(
+            PasswordField(
                 page.password,
                 actions.onPassword,
                 label = InstanceAdminText.NEW_PASSWORD,
                 error = problem,
                 enabled = !page.busy,
-                type = TextFieldType.Password,
+                contentType = TextFieldContent.NewPassword,
+                visible = page.passwordVisible,
+                onVisibleChange = actions.onPasswordVisible,
                 modifier = Modifier.testTag(InstanceAdminTags.RESET_PASSWORD),
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Button(
+                    InstanceAdminText.GENERATE,
+                    onClick = actions.onGeneratePassword,
+                    variant = ButtonVariant.Soft,
+                    size = ButtonSize.Sm,
+                    enabled = !page.busy,
+                )
+                if (page.password.isNotEmpty()) {
+                    Button(
+                        InstanceAdminText.COPY,
+                        onClick = actions.onCopyPassword,
+                        variant = ButtonVariant.Ghost,
+                        size = ButtonSize.Sm,
+                        startIcon = Icons.Copy,
+                        enabled = !page.busy,
+                    )
+                }
+            }
         },
     ) {
         Button(InstanceAdminText.CANCEL, onClick = { if (!page.busy) actions.onCancel() }, variant = ButtonVariant.Ghost, fullWidth = true, enabled = !page.busy)
@@ -1512,9 +1548,9 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
                         )
                     }
                 }
-            }
-            if (create.tried && create.picked.isEmpty()) {
-                Text(InstanceAdminText.PICK_COMMUNITY, variant = TextVariant.Meta, tone = TextTone.Danger)
+                if (create.picked.isEmpty()) {
+                    Text(InstanceAdminText.NO_COMMUNITY_PICKED, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                }
             }
         },
     ) {
@@ -1525,7 +1561,7 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
             variant = ButtonVariant.Primary,
             fullWidth = true,
             loading = create.busy,
-            enabled = uses.isSuccess && create.picked.isNotEmpty(),
+            enabled = uses.isSuccess,
         )
     }
 }
