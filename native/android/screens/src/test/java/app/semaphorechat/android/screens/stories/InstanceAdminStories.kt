@@ -40,6 +40,7 @@ import app.semaphorechat.android.screens.InstanceStorageScreen
 import app.semaphorechat.android.screens.InstanceUserRow
 import app.semaphorechat.android.screens.InstanceUsersPage
 import app.semaphorechat.android.screens.InstanceUsersScreen
+import app.semaphorechat.android.screens.InviteCommunitiesState
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
@@ -493,6 +494,28 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
             InstanceInvitesPage(
                 Load.Ready(INVITES),
                 create = InviteCreateModel(communities = emptyList(), picked = emptySet()),
+            ),
+            ALL,
+            InvitesActions(),
+            onBack = {},
+        )
+    },
+    Story("instance-admin-invites-create-communities-loading") {
+        InstanceInvitesScreen(
+            InstanceInvitesPage(
+                Load.Ready(INVITES),
+                create = InviteCreateModel(communitiesState = InviteCommunitiesState.Loading),
+            ),
+            ALL,
+            InvitesActions(),
+            onBack = {},
+        )
+    },
+    Story("instance-admin-invites-create-communities-failed") {
+        InstanceInvitesScreen(
+            InstanceInvitesPage(
+                Load.Ready(INVITES),
+                create = InviteCreateModel(communitiesState = InviteCommunitiesState.Failed),
             ),
             ALL,
             InvitesActions(),

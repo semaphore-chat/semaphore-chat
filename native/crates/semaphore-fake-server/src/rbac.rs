@@ -323,6 +323,23 @@ pub(crate) fn guard(
     }
 }
 
+/// `RequiredAnyActions`: one of `actions` is enough.
+pub(crate) fn guard_any(
+    inner: &Inner,
+    user_id: &str,
+    community_id: &str,
+    actions: &[&str],
+) -> Result<(), Refusal> {
+    if actions
+        .iter()
+        .any(|action| allows(inner, user_id, community_id, action))
+    {
+        Ok(())
+    } else {
+        Err(guard_refusal())
+    }
+}
+
 /// A member's roles (W5-A's member lists can show them as they are now).
 #[allow(dead_code)]
 pub(crate) fn roles_of(inner: &Inner, community_id: &str, user_id: &str) -> Vec<RoleDto> {

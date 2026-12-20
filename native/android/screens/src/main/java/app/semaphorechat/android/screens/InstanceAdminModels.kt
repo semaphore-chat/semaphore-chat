@@ -283,7 +283,9 @@ object InstanceAdminText {
     const val NEVER_EXPIRES = "Never"
     const val AUTO_JOIN = "Join these communities"
     const val AUTO_JOIN_HELP = "New users will automatically join the selected communities"
-    const val NO_COMMUNITIES = "There are no communities yet. New people join this instance only."
+    const val NO_COMMUNITIES = "You're not in any communities yet. New people join this instance only."
+    const val COMMUNITIES_FAILED_TO_LOAD = "Couldn't load your communities. New people join this instance only."
+    const val LOADING_YOUR_COMMUNITIES = "Loading your communities"
     const val NO_COMMUNITY_PICKED = "No community picked. New people join this instance only."
     const val INVITE_CREATED_COPIED = "Invite created. Link copied."
     const val LOADING_INVITES = "Loading invites"
@@ -765,14 +767,29 @@ enum class InviteExpiryChoice(val label: String, val spanMs: Long?) {
 
 data class InviteCommunityChoice(val id: String, val name: String)
 
+/** How reading the admin's own communities went: the list is empty while it loads and after it fails. */
+enum class InviteCommunitiesState { Loading, Failed, Ready }
+
+/** The communities the invite may add people to, and the picks the admin's own change leaves alone. */
+fun defaultInvitePicks(communities: List<InviteCommunityChoice>): Set<String> {
+    val default = communities.firstOrNull { it.name.equals("default", ignoreCase = true) }
+    return if (default != null) setOf(default.id) else communities.map { it.id }.toSet()
+}
+
 data class InviteCreateModel(
     val maxUses: String = "",
     val expiry: InviteExpiryChoice = InviteExpiryChoice.Never,
     val picked: Set<String> = emptySet(),
     val communities: List<InviteCommunityChoice> = emptyList(),
+    val communitiesState: InviteCommunitiesState = InviteCommunitiesState.Ready,
+    /** The admin switched a community: a list that arrives later leaves their picks alone. */
+    val pickedByHand: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
-)
+) {
+    /** Still reading, with none to show: Create waits for them. */
+    val communitiesLoading: Boolean get() = communities.isEmpty() && communitiesState == InviteCommunitiesState.Loading
+}
 
 data class InstanceInvitesPage(
     val invites: Load<List<InstanceInviteRow>> = Load.Loading,

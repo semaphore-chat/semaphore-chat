@@ -133,6 +133,17 @@ fun canOpenChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
     rights.update || canDeleteChannel(channel, rights) || canManageMembers(channel, rights) || canManageWebhooks(channel, rights) ||
         canManagePermissions(channel)
 
+/** The Private switch's line once it has been moved off the saved state (the desktop's words); null: not moved. */
+fun privateMovedNote(channel: ChannelAdminItem, draftPrivate: Boolean): String? = when {
+    draftPrivate == channel.isPrivate -> null
+    !draftPrivate -> ChannelText.PRIVATE_MOVED_OFF
+    channel.name == "general" -> ChannelText.PRIVATE_MOVED_ON_GENERAL
+    else -> ChannelText.PRIVATE_MOVED_ON
+}
+
+/** Privacy changes with UPDATE_CHANNEL and the channel's MANAGE_CHANNEL_PERMISSIONS. */
+fun canChangePrivacy(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.update && channel.managePermissions == true
+
 /** Delete channel is offered with DELETE_CHANNEL, never on `general` (the web's `canDeleteChannel`). */
 fun canDeleteChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.delete && channel.name != "general"
 
@@ -292,6 +303,10 @@ object ChannelText {
     const val VOICE_DESCRIPTION = "Talk, share video and your screen."
     const val PRIVATE = "Private channel"
     const val PRIVATE_DESCRIPTION = "Only members you add can see it."
+    const val PRIVATE_MOVED_ON = "Only you and people already on its member list keep access. Add others under Private channels."
+    const val PRIVATE_MOVED_ON_GENERAL =
+        "Only you and people already on its member list keep access, and new members aren't added any more. Add others under Private channels."
+    const val PRIVATE_MOVED_OFF = "Everyone in the community will see it, including its past messages."
     const val PRIVATE_LOCKED = "You can't change who sees this channel."
     const val PRIVATE_CHECKING = "Checking your permissions…"
     const val NAME_EMPTY = "Enter a name for the channel."

@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
@@ -172,7 +174,12 @@ fun TextField(
                     contentDescription = label
                     if (required) stateDescription = KitText.REQUIRED
                     if (error != null) error(error)
-                    if (contentType != null) this.contentType = contentType.autofill
+                    if (contentType != null) {
+                        this.contentType = contentType.autofill
+                    } else if (type == TextFieldType.Password) {
+                        // No hint is not enough: a password-type field would still be guessed at.
+                        this.contentDataType = ContentDataType.None
+                    }
                 },
             decorationBox = { inner ->
                 Row(
@@ -229,8 +236,8 @@ fun PasswordField(
     enabled: Boolean = true,
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null,
-    /** A password being chosen (a new account, a reset), or the one being entered. */
-    contentType: TextFieldContent = TextFieldContent.Password,
+    /** A password being chosen (a new account, a reset), or the one being entered; null: not for Autofill. */
+    contentType: TextFieldContent? = TextFieldContent.Password,
     visible: Boolean? = null,
     onVisibleChange: ((Boolean) -> Unit)? = null,
 ) {

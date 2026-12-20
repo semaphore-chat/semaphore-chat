@@ -1114,6 +1114,25 @@ fn the_edit_switch_needs_manage_channel_permissions(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn losing_the_right_mid_edit_shows_the_channels_real_privacy(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps_with_private());
+    rig.click(cx, "channel-edit-staff");
+    rig.click(cx, "channel-edit-private");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| tab.set_caps(caps(), cx))
+    });
+    rig.with(cx, |_, window, _| {
+        let switch = window.find("channel-edit-private");
+        assert_eq!(switch.disabled(), Some(true));
+        assert_eq!(
+            switch.checked(),
+            Some(true),
+            "staff is private; the unsaved move is not shown"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn reopening_the_editor_starts_from_the_channel(cx: &mut TestAppContext) {
     let rig = channels_rig(cx, caps_with_private());
     rig.click(cx, "channel-edit-general");
@@ -1388,6 +1407,27 @@ fn private_channel_member_rights_act_separately(cx: &mut TestAppContext) {
             user_id: "ana".into(),
         }]
     );
+}
+
+#[gpui_kit::test]
+fn the_remove_confirm_closes_when_the_right_goes(cx: &mut TestAppContext) {
+    let rig = private_rig(
+        cx,
+        CommunityCaps {
+            remove_members: true,
+            ..CommunityCaps::default()
+        },
+    );
+    rig.click(cx, "private-remove-ana");
+    assert!(rig.has(cx, "private-remove-confirm"));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| tab.set_caps(CommunityCaps::default(), cx))
+    });
+    assert!(
+        !rig.has(cx, "private-remove-confirm"),
+        "the dialog goes with the right"
+    );
+    assert!(rig.events().is_empty());
 }
 
 #[gpui_kit::test]

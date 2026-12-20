@@ -717,7 +717,7 @@ private fun ResetPasswordDialog(open: Boolean, page: UserPageModel, userName: St
                 label = InstanceAdminText.NEW_PASSWORD,
                 error = problem,
                 enabled = !page.busy,
-                contentType = TextFieldContent.NewPassword,
+                contentType = null, // someone else's password: never offered to the admin's manager
                 visible = page.passwordVisible,
                 onVisibleChange = actions.onPasswordVisible,
                 modifier = Modifier.testTag(InstanceAdminTags.RESET_PASSWORD),
@@ -1535,8 +1535,15 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
             }
             Text(InstanceAdminText.AUTO_JOIN, variant = TextVariant.Name)
             Text(InstanceAdminText.AUTO_JOIN_HELP, variant = TextVariant.Meta, tone = TextTone.Secondary)
-            if (create.communities.isEmpty()) {
-                Text(InstanceAdminText.NO_COMMUNITIES, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            if (create.communitiesLoading) {
+                SectionSkeleton(InstanceAdminText.LOADING_YOUR_COMMUNITIES, 2)
+            } else if (create.communities.isEmpty()) {
+                val line = if (create.communitiesState == InviteCommunitiesState.Failed) {
+                    InstanceAdminText.COMMUNITIES_FAILED_TO_LOAD
+                } else {
+                    InstanceAdminText.NO_COMMUNITIES
+                }
+                Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     create.communities.forEach { community ->
@@ -1561,7 +1568,7 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
             variant = ButtonVariant.Primary,
             fullWidth = true,
             loading = create.busy,
-            enabled = uses.isSuccess,
+            enabled = uses.isSuccess && !create.communitiesLoading,
         )
     }
 }

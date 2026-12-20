@@ -95,6 +95,14 @@ val CHANNEL_SETTINGS_STORIES: List<Story> = listOf(
     Story("channel-edit-flagged") { Edit(EDIT.copy(draft = ChannelEdits("walks", 30, false), changes = 1, flagged = true)) },
     Story("channel-edit-saved") { Edit(EDIT.copy(notice = ChannelText.SAVED)) },
     Story("channel-edit-voice") { Edit(ChannelEditForm(CHANNELS[4], canEdit = true, canDelete = true)) },
+    // The Private switch moved: what changes, in the desktop's words.
+    Story("channel-edit-private-turned-on") { Edit(EDIT.copy(draft = ChannelEdits("photo-walks", 30, true), changes = 1)) },
+    Story("channel-edit-private-turned-off") {
+        Edit(ChannelEditForm(CHANNELS[3], ChannelEdits("mods-only", 0, false), canEdit = true, canDelete = true, changes = 1))
+    },
+    Story("channel-edit-general-turned-private") {
+        Edit(ChannelEditForm(CHANNELS[0], ChannelEdits("general", 0, true), canEdit = true, changes = 1))
+    },
     Story("channel-edit-private-locked") { Edit(EDIT.copy(channel = WALKS.copy(managePermissions = false))) },
     Story("channel-edit-private-checking") { Edit(EDIT.copy(channel = WALKS.copy(managePermissions = null))) },
     Story("channel-edit-delete-only") { Edit(EDIT.copy(canEdit = false)) },

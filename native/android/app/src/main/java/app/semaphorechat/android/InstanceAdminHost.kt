@@ -38,6 +38,7 @@ import app.semaphorechat.android.screens.InvitesActions
 import app.semaphorechat.android.screens.RoleActions
 import app.semaphorechat.android.screens.RolesActions
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.UserPageModel
 import app.semaphorechat.android.screens.SettingsActions
 import app.semaphorechat.android.screens.StorageActions
 import app.semaphorechat.android.screens.StorageFilter
@@ -120,6 +121,7 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
     when {
         route.userId != null -> {
             val context = LocalContext.current
+            SecureWindow(resetPasswordOnScreen(state.user))
             InstanceUserScreen(
                 page = state.user,
                 rights = safeRights,
@@ -320,3 +322,6 @@ private fun InvitesHost(
     }
     InstanceInvitesScreen(state.invites, rights, actions, onBack = model::back)
 }
+
+/** Someone else's new password, readable on screen: the window keeps out of screenshots and Recents. */
+internal fun resetPasswordOnScreen(page: UserPageModel): Boolean = page.passwordVisible && page.password.isNotEmpty()

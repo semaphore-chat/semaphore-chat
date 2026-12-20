@@ -22,6 +22,7 @@ import app.semaphorechat.android.screens.InstanceRights
 import app.semaphorechat.android.screens.InstanceStoragePage
 import app.semaphorechat.android.screens.InstanceSettingsForm
 import app.semaphorechat.android.screens.InstanceUserRow
+import app.semaphorechat.android.screens.InviteCommunitiesState
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
@@ -145,6 +146,7 @@ class InstanceAdminStoreTest {
         var actionGate: CompletableDeferred<Unit>? = null
         val drafts = mutableListOf<InviteDraftValues>()
         var inviteCommunities = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        var inviteCommunitiesState = InviteCommunitiesState.Ready
         var createFails = false
         var createGate: CompletableDeferred<Unit>? = null
         val deletedInvites = mutableListOf<String>()
@@ -277,7 +279,7 @@ class InstanceAdminStoreTest {
 
         override fun inviteLink(code: String) = "https://chat.example/#/join/$code"
 
-        override fun communities() = inviteCommunities
+        override fun communities() = InviteCommunitiesRead(inviteCommunities, inviteCommunitiesState)
 
         override fun adminCommunities(search: String): CommunitiesRead {
             communityReads++
@@ -713,6 +715,64 @@ class InstanceAdminStoreTest {
         store.open(InstanceAdminSection.Invites)
         store.openCreate()
         assertTrue(store.model.value.invites.create!!.picked.isEmpty())
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals(listOf(InviteDraftValues(emptyList(), null, null)), core.drafts)
+    }
+
+    @Test
+    fun whileTheCommunitiesLoadCreateWaitsAndTheListFillsInWithTheDefaultPicks() = runTest {
+        val core = FakeBackend().apply {
+            inviteCommunities = emptyList()
+            inviteCommunitiesState = InviteCommunitiesState.Loading
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        assertTrue(store.model.value.invites.create!!.communitiesLoading)
+        store.submitCreate()
+        advanceUntilIdle()
+        assertTrue("Create is off while they load", core.drafts.isEmpty())
+        core.inviteCommunities = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        core.inviteCommunitiesState = InviteCommunitiesState.Ready
+        store.refresh(setOf(ViewKey.Communities), false)
+        val create = store.model.value.invites.create!!
+        assertEquals(2, create.communities.size)
+        assertEquals(setOf("c2"), create.picked)
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals(listOf(InviteDraftValues(listOf("c2"), null, null)), core.drafts)
+    }
+
+    @Test
+    fun aListThatArrivesLateKeepsWhatTheAdminPicked() = runTest {
+        val core = FakeBackend().apply {
+            inviteCommunities = emptyList()
+            inviteCommunitiesState = InviteCommunitiesState.Failed
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        assertEquals(InviteCommunitiesState.Failed, store.model.value.invites.create!!.communitiesState)
+        store.toggleCommunity("c1", true)
+        core.inviteCommunities = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        core.inviteCommunitiesState = InviteCommunitiesState.Ready
+        store.refresh(setOf(ViewKey.Communities), false)
+        assertEquals(setOf("c1"), store.model.value.invites.create!!.picked)
+    }
+
+    @Test
+    fun communitiesThatFailedToLoadStillLetCreateWork() = runTest {
+        val core = FakeBackend().apply {
+            inviteCommunities = emptyList()
+            inviteCommunitiesState = InviteCommunitiesState.Failed
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
         store.submitCreate()
         advanceUntilIdle()
         assertEquals(listOf(InviteDraftValues(emptyList(), null, null)), core.drafts)

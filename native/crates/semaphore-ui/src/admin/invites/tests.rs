@@ -22,7 +22,7 @@ fn invites_rig(
         page.set_caps(caps, cx);
         page.set_clock(PanelClock::fixed(1_000), cx);
         page.set_link_base("https://chat.example.com/".into(), cx);
-        page.set_communities(communities(), cx);
+        page.set_communities(communities(), LoadState::Ready, cx);
         page.set_view(view, cx);
         page
     })
@@ -75,7 +75,7 @@ fn create_with_no_communities_at_all_sends_none(cx: &mut TestAppContext) {
         let mut page = InstanceInvitesPage::new(window, cx);
         page.set_caps(owner(), cx);
         page.set_clock(PanelClock::fixed(1_000), cx);
-        page.set_communities(Vec::new(), cx);
+        page.set_communities(Vec::new(), LoadState::Ready, cx);
         page.set_view(ready(), cx);
         page
     });
@@ -214,4 +214,96 @@ fn a_refused_create_keeps_the_form(cx: &mut TestAppContext) {
         })
     });
     assert!(rig.has(cx, "admin-invites-create-submit"));
+}
+
+fn lone_rig(
+    cx: &mut TestAppContext,
+    state: LoadState,
+) -> Rig<InstanceInvitesPage, super::InstanceInvitesEvent> {
+    rig(cx, 1200., move |window, cx| {
+        let mut page = InstanceInvitesPage::new(window, cx);
+        page.set_caps(owner(), cx);
+        page.set_clock(PanelClock::fixed(1_000), cx);
+        page.set_communities(Vec::new(), state, cx);
+        page.set_view(ready(), cx);
+        page
+    })
+}
+
+fn arrives(rig: &Rig<InstanceInvitesPage, super::InstanceInvitesEvent>, cx: &mut TestAppContext) {
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| {
+            page.set_communities(communities(), LoadState::Ready, cx)
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn while_the_communities_load_the_dialog_shows_the_loading_state_and_waits(
+    cx: &mut TestAppContext,
+) {
+    let rig = lone_rig(cx, LoadState::Loading);
+    rig.click(cx, "admin-invites-create");
+    assert!(rig.has(cx, "admin-invites-communities-loading"));
+    assert!(!rig.has(cx, "admin-invites-communities-empty"));
+    rig.click(cx, "admin-invites-create-submit");
+    assert!(rig.events().is_empty(), "Create is off until they are read");
+}
+
+#[gpui_kit::test]
+fn communities_that_failed_to_load_say_so_and_create_still_works(cx: &mut TestAppContext) {
+    let rig = lone_rig(cx, failed());
+    rig.click(cx, "admin-invites-create");
+    assert!(rig.has(cx, "admin-invites-communities-empty"));
+    assert!(!rig.has(cx, "admin-invites-communities-loading"));
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
+            community_ids: Vec::new(),
+            max_uses: None,
+            valid_until_ms: None,
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn communities_that_arrive_while_the_dialog_is_open_get_the_default_picks(cx: &mut TestAppContext) {
+    let rig = lone_rig(cx, LoadState::Loading);
+    rig.click(cx, "admin-invites-create");
+    arrives(&rig, cx);
+    assert!(!rig.has(cx, "admin-invites-communities-loading"));
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
+            community_ids: vec![
+                "c-northwind".into(),
+                "c-nightowl".into(),
+                "c-riverside".into(),
+                "c-archived".into()
+            ],
+            max_uses: None,
+            valid_until_ms: None,
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn communities_that_arrive_late_keep_what_the_person_picked(cx: &mut TestAppContext) {
+    let rig = lone_rig(cx, failed());
+    rig.click(cx, "admin-invites-create");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| page.pick_communities(&["c-nightowl"], cx))
+    });
+    arrives(&rig, cx);
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
+            community_ids: vec!["c-nightowl".into()],
+            max_uses: None,
+            valid_until_ms: None,
+        })]
+    );
 }

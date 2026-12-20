@@ -566,7 +566,10 @@ impl AppRoot {
                         continue;
                     };
                     let communities = core.communities();
-                    screen.update(cx, |screen, cx| screen.set_communities(communities, cx));
+                    let state = core.load_state(ViewKey::Communities);
+                    screen.update(cx, |screen, cx| {
+                        screen.set_communities(communities, state, cx)
+                    });
                 }
                 Feed::Roles => {
                     let Page::Roles(screen) = &page else {

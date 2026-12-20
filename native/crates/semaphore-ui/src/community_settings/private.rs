@@ -72,6 +72,10 @@ impl PrivateChannelsTab {
     }
 
     pub fn set_caps(&mut self, caps: CommunityCaps, cx: &mut Context<Self>) {
+        // The remove confirm goes with the right to remove.
+        if !caps.remove_members {
+            self.removing = None;
+        }
         self.caps = caps;
         cx.notify();
     }
@@ -421,14 +425,18 @@ impl Render for PrivateChannelsTab {
                         confirm
                             .update(cx, |tab, cx| {
                                 tab.removing = None;
-                                tab.send(
-                                    act(AdminActionKind::RemovePrivateMember, Some(&user_id)),
-                                    PrivateChannelsEvent::Remove {
-                                        channel_id: channel_id.clone(),
-                                        user_id: user_id.clone(),
-                                    },
-                                    cx,
-                                );
+                                if tab.caps.remove_members {
+                                    tab.send(
+                                        act(AdminActionKind::RemovePrivateMember, Some(&user_id)),
+                                        PrivateChannelsEvent::Remove {
+                                            channel_id: channel_id.clone(),
+                                            user_id: user_id.clone(),
+                                        },
+                                        cx,
+                                    );
+                                } else {
+                                    cx.notify();
+                                }
                             })
                             .ok();
                     },

@@ -1,5 +1,6 @@
 //! The instance invites stories: loading, empty, failed, ready with each status, forty long rows,
-//! the create dialog filled in, invalid, with no community picked, with none to pick, busy and
+//! the create dialog filled in, invalid, with no community picked, with none to pick, loading them,
+//! failing to load them, busy and
 //! refused, an invite just copied, a delete refused, a reader who may only list them, and the phone
 //! layout.
 //! `rigs/shot/scripts/ua4-admin-communities-invites.steps` renders them on a desktop (dark) and a
@@ -30,7 +31,7 @@ fn build_raw(
         page.set_clock(PanelClock::fixed(now()), cx);
         page.set_time(TimeFormat::fixed(now()), cx);
         page.set_link_base("https://chat.example.com".into(), cx);
-        page.set_communities(communities(), cx);
+        page.set_communities(communities(), LoadState::Ready, cx);
         page.set_view(view, cx);
         tweak(&mut page, window, cx);
         page
@@ -138,7 +139,19 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-invites-create-none-exist", |_, w, cx| {
             build(owner(), ready(), w, cx, |page, window, cx| {
-                page.set_communities(Vec::new(), cx);
+                page.set_communities(Vec::new(), LoadState::Ready, cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+            })
+        }),
+        ("admin-invites-create-loading", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.set_communities(Vec::new(), LoadState::Loading, cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+            })
+        }),
+        ("admin-invites-create-failed", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.set_communities(Vec::new(), failed(), cx);
                 page.open_create("", ExpiryPreset::Never, false, window, cx);
             })
         }),

@@ -38,6 +38,7 @@ import app.semaphorechat.android.screens.ROLE_NAME_MAX
 import app.semaphorechat.android.screens.RoleUserRow
 import app.semaphorechat.android.screens.StorageFilter
 import app.semaphorechat.android.screens.StorageRowModel
+import app.semaphorechat.android.screens.InviteCommunitiesState
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
@@ -146,6 +147,9 @@ data class SettingsPatchValues(
     val maxFileBytes: Long? = null,
 )
 
+/** The admin's own communities, and how reading them went. */
+data class InviteCommunitiesRead(val choices: List<InviteCommunityChoice>, val state: InviteCommunitiesState)
+
 /** The calls the instance admin pages make on core; a fake in the unit tests. */
 interface InstanceAdminBackend {
     /** The user's instance rights, or null until core knows them. */
@@ -167,7 +171,7 @@ interface InstanceAdminBackend {
     suspend fun createInvite(draft: InviteDraftValues): String
     suspend fun deleteInvite(code: String)
     fun inviteLink(code: String): String?
-    fun communities(): List<InviteCommunityChoice>
+    fun communities(): InviteCommunitiesRead
     fun adminCommunities(search: String): CommunitiesRead
     suspend fun loadMoreCommunities(search: String)
     fun community(communityId: String): Load<InstanceCommunityDetail>
@@ -572,8 +576,15 @@ class CoreInstanceAdmin(
     override suspend fun deleteInvite(code: String) = core.deleteInstanceInvite(code)
     override fun inviteLink(code: String) = core.inviteLink(code)
 
-    override fun communities(): List<InviteCommunityChoice> =
-        core.communities().map { InviteCommunityChoice(it.id, it.name) }
+    override fun communities(): InviteCommunitiesRead {
+        val choices = core.communities().map { InviteCommunityChoice(it.id, it.name) }
+        val state = when (core.loadState(ViewKey.Communities)) {
+            is LoadState.Failed -> InviteCommunitiesState.Failed
+            LoadState.Ready -> InviteCommunitiesState.Ready
+            LoadState.Loading -> InviteCommunitiesState.Loading
+        }
+        return InviteCommunitiesRead(choices, state)
+    }
 
     override fun adminCommunities(search: String): CommunitiesRead {
         val view: AdminCommunitiesView = core.adminCommunities(search)
@@ -812,7 +823,10 @@ class InstanceAdminStore(
             InstanceAdminSection.Communities -> {
                 if (all || views.any { it is ViewKey.AdminCommunities && it.search == current.communities.search }) readCommunities()
             }
-            InstanceAdminSection.Invites -> if (all || ViewKey.AdminInvites in views) readInvites()
+            InstanceAdminSection.Invites -> {
+                if (all || ViewKey.AdminInvites in views) readInvites()
+                if (all || ViewKey.Communities in views) readInviteCommunities()
+            }
             InstanceAdminSection.Roles -> if (all || ViewKey.InstanceRoles in views) readRoles()
             InstanceAdminSection.Storage -> {
                 if (all || views.any { it is ViewKey.AdminStorage && it.minPercent.toInt() == current.storage.filter.minPercent }) readStorage()
@@ -1773,15 +1787,32 @@ class InstanceAdminStore(
     }
 
     fun openCreate() {
-        val communities = backend.communities()
-        val default = communities.firstOrNull { it.name.equals("default", ignoreCase = true) }
+        val read = backend.communities()
         synchronized(lock) {
-            val picked = if (default != null) setOf(default.id) else communities.map { it.id }.toSet()
             state.value = state.value.copy(
                 invites = state.value.invites.copy(
-                    create = InviteCreateModel(communities = communities, picked = picked),
+                    create = InviteCreateModel(
+                        communities = read.choices,
+                        communitiesState = read.state,
+                        picked = defaultInvitePicks(read.choices),
+                    ),
                     error = null,
                     createdLink = null,
+                ),
+            )
+        }
+    }
+
+    /** The admin's communities changed while the dialog is open: fill them in, with the default picks unless they chose. */
+    private fun readInviteCommunities() {
+        if (state.value.invites.create == null) return
+        val read = backend.communities()
+        synchronized(lock) {
+            val create = state.value.invites.create ?: return
+            val picked = if (create.pickedByHand) create.picked else defaultInvitePicks(read.choices)
+            state.value = state.value.copy(
+                invites = state.value.invites.copy(
+                    create = create.copy(communities = read.choices, communitiesState = read.state, picked = picked),
                 ),
             )
         }
@@ -1805,12 +1836,12 @@ class InstanceAdminStore(
     fun toggleCommunity(id: String, on: Boolean) = synchronized(lock) {
         val create = state.value.invites.create ?: return
         val picked = if (on) create.picked + id else create.picked - id
-        state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(picked = picked, error = null)))
+        state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(picked = picked, pickedByHand = true, error = null)))
     }
 
     fun submitCreate() {
         val create = state.value.invites.create ?: return
-        if (create.busy || state.value.rights?.invitesCreate != true) return
+        if (create.busy || create.communitiesLoading || state.value.rights?.invitesCreate != true) return
         val maxUses = parseMaxUses(create.maxUses).getOrElse { return }
         synchronized(lock) { state.value = state.value.copy(invites = state.value.invites.copy(create = create.copy(busy = true, error = null))) }
         scope.launch {

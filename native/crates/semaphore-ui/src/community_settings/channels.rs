@@ -1019,7 +1019,12 @@ impl ChannelsTab {
             if let Some(error) = name_error {
                 name = name.helper(error);
             }
-            let on = editing.private.unwrap_or(channel.is_private);
+            // Without the right the unsaved switch is dropped: it shows what the channel is.
+            let on = if can_permissions {
+                editing.private.unwrap_or(channel.is_private)
+            } else {
+                channel.is_private
+            };
             let hint = if !can_permissions {
                 needs("Manage channel permissions")
             } else if on == channel.is_private {

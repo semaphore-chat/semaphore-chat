@@ -518,6 +518,30 @@ class InstanceAdminScreensTest {
         assertEquals(1, submitted)
     }
 
+    private fun createDialogButton() = rule.onAllNodesWithText(InstanceAdminText.CREATE_INVITE)
+        .filterToOne(
+            hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button) and
+                !hasTestTag(InstanceAdminTags.INVITES_CREATE),
+        )
+
+    @Test
+    fun theCreateDialogShowsTheLoadingStateAndKeepsCreateOffWhileCommunitiesLoad() {
+        val create = InviteCreateModel(communitiesState = InviteCommunitiesState.Loading)
+        show { InstanceInvitesScreen(InstanceInvitesPage(create = create), all, InvitesActions(), onBack = {}) }
+        rule.onNodeWithContentDescription(InstanceAdminText.LOADING_YOUR_COMMUNITIES).assertExists()
+        rule.onNodeWithText(InstanceAdminText.NO_COMMUNITIES).assertDoesNotExist()
+        createDialogButton().assertIsNotEnabled()
+    }
+
+    @Test
+    fun theCreateDialogSaysWhenTheCommunitiesFailedToLoadAndStillCreates() {
+        val create = InviteCreateModel(communitiesState = InviteCommunitiesState.Failed)
+        show { InstanceInvitesScreen(InstanceInvitesPage(create = create), all, InvitesActions(), onBack = {}) }
+        rule.onNodeWithText(InstanceAdminText.COMMUNITIES_FAILED_TO_LOAD).assertExists()
+        rule.onNodeWithText(InstanceAdminText.NO_COMMUNITIES).assertDoesNotExist()
+        createDialogButton().assertIsEnabled()
+    }
+
     @Test
     fun theCreateDialogWithNoCommunitiesSaysSo() {
         val create = InviteCreateModel(communities = emptyList(), picked = emptySet())
