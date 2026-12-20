@@ -14,7 +14,9 @@ import {
  * same numbers. These assert their effect on the registration DTO, which is
  * where the server enforces them.
  */
-async function errorsFor(partial: Partial<CreateUserDto>): Promise<ValidationError[]> {
+async function errorsFor(
+  partial: Partial<CreateUserDto>,
+): Promise<ValidationError[]> {
   const dto = plainToInstance(CreateUserDto, {
     username: 'alice',
     password: 'password',
@@ -29,11 +31,15 @@ function messagesOf(errors: ValidationError[]): string[] {
 
 describe('the shared credential rules in CreateUserDto', () => {
   it('accepts the shortest username and password', async () => {
-    expect(await errorsFor({ username: 'ab', password: '12345678' })).toHaveLength(0);
+    expect(
+      await errorsFor({ username: 'ab', password: '12345678' }),
+    ).toHaveLength(0);
   });
 
   it('accepts the longest username and password', async () => {
-    expect(await errorsFor({ username: 'a'.repeat(32), password: 'a'.repeat(128) })).toHaveLength(0);
+    expect(
+      await errorsFor({ username: 'a'.repeat(32), password: 'a'.repeat(128) }),
+    ).toHaveLength(0);
   });
 
   it('accepts letters, numbers, underscores and hyphens', async () => {
@@ -41,7 +47,9 @@ describe('the shared credential rules in CreateUserDto', () => {
   });
 
   it('rejects a username shorter than the minimum', async () => {
-    expect(messagesOf(await errorsFor({ username: 'a' }))).toContain(USERNAME_MIN_LENGTH_MESSAGE);
+    expect(messagesOf(await errorsFor({ username: 'a' }))).toContain(
+      USERNAME_MIN_LENGTH_MESSAGE,
+    );
   });
 
   it('rejects a username longer than the maximum', async () => {
@@ -63,8 +71,8 @@ describe('the shared credential rules in CreateUserDto', () => {
   });
 
   it('rejects a password longer than the maximum', async () => {
-    expect(messagesOf(await errorsFor({ password: 'a'.repeat(129) }))).toContain(
-      PASSWORD_MAX_LENGTH_MESSAGE,
-    );
+    expect(
+      messagesOf(await errorsFor({ password: 'a'.repeat(129) })),
+    ).toContain(PASSWORD_MAX_LENGTH_MESSAGE);
   });
 });

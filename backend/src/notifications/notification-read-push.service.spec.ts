@@ -9,6 +9,8 @@ import {
 } from './notification-read-push.service';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
+import { DatabaseService } from '@/database/database.service';
+import { createMockDatabase } from '@/test-utils';
 
 /**
  * The Redis commands this service uses, with MULTI running its queued
@@ -28,6 +30,9 @@ class FakeRedis {
   srem(key: string, member: string) {
     return this.sets.get(key)?.delete(member) ? 1 : 0;
   }
+  smembers(key: string) {
+    return [...(this.sets.get(key) ?? [])];
+  }
   scard(key: string) {
     return this.sets.get(key)?.size ?? 0;
   }
@@ -45,7 +50,14 @@ class FakeRedis {
   multi() {
     const ops: Array<() => unknown> = [];
     const chain: Record<string, unknown> = {};
-    for (const name of ['sadd', 'srem', 'scard', 'del', 'expire'] as const) {
+    for (const name of [
+      'sadd',
+      'srem',
+      'smembers',
+      'scard',
+      'del',
+      'expire',
+    ] as const) {
       chain[name] = (...args: unknown[]) => {
         ops.push(() =>
           (this[name] as (...a: unknown[]) => unknown).apply(this, args),
@@ -63,18 +75,25 @@ describe('NotificationReadPushService', () => {
   let service: NotificationReadPushService;
   let redis: FakeRedis;
   let push: Mocked<PushNotificationsService>;
+  let db: ReturnType<typeof createMockDatabase>;
 
   const userId = 'user-1';
   const shownKey = `notif_push:shown:${userId}`;
+  const newestReadAt = new Date('2026-01-02T03:04:05.678Z');
 
   beforeEach(async () => {
     redis = new FakeRedis();
+    db = createMockDatabase();
+    db.notification.findFirst.mockResolvedValue({ createdAt: newestReadAt });
+    db.notification.count.mockResolvedValue(0);
 
     const { unit, unitRef } = await TestBed.solitary(
       NotificationReadPushService,
     )
       .mock(REDIS_CLIENT)
       .final(redis)
+      .mock(DatabaseService)
+      .final(db)
       .compile();
     service = unit;
     push = unitRef.get(PushNotificationsService);
@@ -136,12 +155,12 @@ describe('NotificationReadPushService', () => {
     });
   });
 
-  describe('read', () => {
-    it('sends a high-urgency Android read push for a shown channel', async () => {
+  describe('conversationRead', () => {
+    it('sends a high-urgency Android read push with readUpTo for a shown channel', async () => {
       await service.pushed(userId, { channelId: 'ch-1' });
       push.sendToUser.mockClear();
 
-      await service.read(userId, { channelId: 'ch-1' });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
 
       expect(push.sendToUser).toHaveBeenCalledTimes(1);
       expect(push.sendToUser).toHaveBeenCalledWith(
@@ -153,6 +172,7 @@ describe('NotificationReadPushService', () => {
             type: 'NOTIFICATIONS_READ',
             v: 1,
             scope: 'channel',
+            readUpTo: newestReadAt.getTime(),
             channelId: 'ch-1',
           },
         },
@@ -165,11 +185,11 @@ describe('NotificationReadPushService', () => {
       expect(redis.sets.get(shownKey)?.size ?? 0).toBe(0);
     });
 
-    it('sends a directMessage read push for a shown DM', async () => {
+    it('sends a directMessage read push with readUpTo for a shown DM', async () => {
       await service.pushed(userId, { directMessageGroupId: 'dm-1' });
       push.sendToUser.mockClear();
 
-      await service.read(userId, { directMessageGroupId: 'dm-1' });
+      await service.conversationRead(userId, { directMessageGroupId: 'dm-1' });
 
       expect(push.sendToUser).toHaveBeenCalledWith(
         userId,
@@ -180,6 +200,7 @@ describe('NotificationReadPushService', () => {
             type: 'NOTIFICATIONS_READ',
             v: 1,
             scope: 'directMessage',
+            readUpTo: newestReadAt.getTime(),
             directMessageGroupId: 'dm-1',
           },
         },
@@ -187,11 +208,57 @@ describe('NotificationReadPushService', () => {
       );
     });
 
+    it('finds the newest read notification before counting unread ones', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(db.notification.findFirst).toHaveBeenCalledWith({
+        where: { userId, read: true, channelId: 'ch-1' },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      expect(db.notification.count).toHaveBeenCalledWith({
+        where: {
+          userId,
+          read: false,
+          dismissed: false,
+          channelId: 'ch-1',
+        },
+      });
+      expect(
+        db.notification.findFirst.mock.invocationCallOrder[0],
+      ).toBeLessThan(db.notification.count.mock.invocationCallOrder[0]);
+    });
+
+    it('sends nothing while an unread thread reply is left in the channel', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      db.notification.count.mockResolvedValue(1);
+
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(push.sendToUser).not.toHaveBeenCalled();
+      expect(redis.sets.get(shownKey)).toEqual(new Set(['channel:ch-1']));
+    });
+
+    it('sends nothing when no read notification is found', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      db.notification.findFirst.mockResolvedValue(null);
+
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(db.notification.count).not.toHaveBeenCalled();
+      expect(push.sendToUser).not.toHaveBeenCalled();
+      expect(redis.sets.get(shownKey)).toEqual(new Set(['channel:ch-1']));
+    });
+
     it('carries no notificationId or message content', async () => {
       await service.pushed(userId, { channelId: 'ch-1' });
       push.sendToUser.mockClear();
 
-      await service.read(userId, { channelId: 'ch-1' });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
 
       const payload = push.sendToUser.mock.calls[0][1];
       expect(payload).not.toHaveProperty('tag');
@@ -201,7 +268,7 @@ describe('NotificationReadPushService', () => {
     });
 
     it('sends nothing when the conversation was not shown', async () => {
-      await service.read(userId, { channelId: 'ch-1' });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
 
       expect(push.sendToUser).not.toHaveBeenCalled();
     });
@@ -210,8 +277,8 @@ describe('NotificationReadPushService', () => {
       await service.pushed(userId, { channelId: 'ch-1' });
       push.sendToUser.mockClear();
 
-      await service.read(userId, { channelId: 'ch-1' });
-      await service.read(userId, { channelId: 'ch-1' });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
 
       expect(push.sendToUser).toHaveBeenCalledTimes(1);
     });
@@ -221,10 +288,77 @@ describe('NotificationReadPushService', () => {
       push.sendToUser.mockClear();
       push.isEnabled.mockReturnValue(false);
 
-      await service.read(userId, { channelId: 'ch-1' });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
 
+      expect(db.notification.findFirst).not.toHaveBeenCalled();
       expect(redis.sets.get(shownKey)).toEqual(new Set(['channel:ch-1']));
       expect(push.sendToUser).not.toHaveBeenCalled();
+    });
+
+    it('does nothing without a conversation id', async () => {
+      await service.conversationRead(userId, {
+        channelId: null,
+        directMessageGroupId: null,
+      });
+
+      expect(db.notification.findFirst).not.toHaveBeenCalled();
+      expect(push.sendToUser).not.toHaveBeenCalled();
+    });
+
+    it('remembers a failed send and sends again on a later read', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      push.sendToUser.mockResolvedValueOnce({ sent: 0, failed: 1 });
+
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(push.sendToUser).toHaveBeenCalledTimes(1);
+      expect(redis.sets.get(shownKey)).toEqual(new Set(['channel:ch-1']));
+      expect(redis.ttls.get(shownKey)).toBe(
+        NOTIFICATION_READ_PUSH_SHOWN_TTL_SECONDS,
+      );
+
+      push.sendToUser.mockResolvedValueOnce({ sent: 1, failed: 0 });
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(push.sendToUser).toHaveBeenCalledTimes(2);
+      expect(redis.sets.get(shownKey)?.size ?? 0).toBe(0);
+    });
+
+    it('stays removed when no Android phone received the send', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      push.sendToUser.mockResolvedValueOnce({ sent: 0, failed: 0 });
+
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(redis.sets.get(shownKey)?.size ?? 0).toBe(0);
+    });
+
+    it('stays removed when at least one phone received the send', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      push.sendToUser.mockResolvedValueOnce({ sent: 1, failed: 1 });
+
+      await service.conversationRead(userId, { channelId: 'ch-1' });
+
+      expect(redis.sets.get(shownKey)?.size ?? 0).toBe(0);
+    });
+
+    it('logs a database failure with the user id and resolves without sending', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      db.notification.findFirst.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        service.conversationRead(userId, { channelId: 'ch-1' }),
+      ).resolves.toBeUndefined();
+
+      expect(push.sendToUser).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalled();
+      expect(String(log.mock.calls[0][0])).toContain(userId);
+      expect(String(log.mock.calls[0][0])).not.toContain('ch-1');
     });
 
     it('logs a Redis failure and resolves without sending', async () => {
@@ -236,7 +370,7 @@ describe('NotificationReadPushService', () => {
       });
 
       await expect(
-        service.read(userId, { channelId: 'ch-1' }),
+        service.conversationRead(userId, { channelId: 'ch-1' }),
       ).resolves.toBeUndefined();
 
       expect(push.sendToUser).not.toHaveBeenCalled();
@@ -251,7 +385,7 @@ describe('NotificationReadPushService', () => {
       const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
       await expect(
-        service.read(userId, { channelId: 'ch-1' }),
+        service.conversationRead(userId, { channelId: 'ch-1' }),
       ).resolves.toBeUndefined();
 
       expect(log).toHaveBeenCalled();
@@ -260,13 +394,18 @@ describe('NotificationReadPushService', () => {
   });
 
   describe('readAll', () => {
-    it('deletes the set and sends one all-read push when it had members', async () => {
+    it('deletes the set and sends one all-read push with readUpTo when it had members', async () => {
       await service.pushed(userId, { channelId: 'ch-1' });
       await service.pushed(userId, { directMessageGroupId: 'dm-1' });
       push.sendToUser.mockClear();
 
       await service.readAll(userId);
 
+      expect(db.notification.findFirst).toHaveBeenCalledWith({
+        where: { userId, read: true },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
       expect(redis.sets.has(shownKey)).toBe(false);
       expect(push.sendToUser).toHaveBeenCalledTimes(1);
       expect(push.sendToUser).toHaveBeenCalledWith(
@@ -278,6 +417,7 @@ describe('NotificationReadPushService', () => {
             type: 'NOTIFICATIONS_READ',
             v: 1,
             scope: 'all',
+            readUpTo: newestReadAt.getTime(),
           },
         },
         {
@@ -286,6 +426,17 @@ describe('NotificationReadPushService', () => {
           userAgentPrefix: NOTIFICATION_READ_PUSH_USER_AGENT_PREFIX,
         },
       );
+    });
+
+    it('sends nothing and keeps the set when no read notification is found', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      db.notification.findFirst.mockResolvedValue(null);
+
+      await service.readAll(userId);
+
+      expect(push.sendToUser).not.toHaveBeenCalled();
+      expect(redis.sets.get(shownKey)).toEqual(new Set(['channel:ch-1']));
     });
 
     it('sends nothing when no conversation was shown', async () => {
@@ -301,8 +452,45 @@ describe('NotificationReadPushService', () => {
 
       await service.readAll(userId);
 
+      expect(db.notification.findFirst).not.toHaveBeenCalled();
       expect(redis.sets.get(shownKey)).toEqual(new Set(['channel:ch-1']));
       expect(push.sendToUser).not.toHaveBeenCalled();
+    });
+
+    it('restores every member after a failed send and sends again on a later readAll', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      await service.pushed(userId, { directMessageGroupId: 'dm-1' });
+      push.sendToUser.mockClear();
+      push.sendToUser.mockResolvedValueOnce({ sent: 0, failed: 2 });
+
+      await service.readAll(userId);
+
+      expect(redis.sets.get(shownKey)).toEqual(
+        new Set(['channel:ch-1', 'dm:dm-1']),
+      );
+      expect(redis.ttls.get(shownKey)).toBe(
+        NOTIFICATION_READ_PUSH_SHOWN_TTL_SECONDS,
+      );
+
+      push.sendToUser.mockResolvedValueOnce({ sent: 2, failed: 0 });
+      await service.readAll(userId);
+
+      expect(push.sendToUser).toHaveBeenCalledTimes(2);
+      expect(redis.sets.has(shownKey)).toBe(false);
+    });
+
+    it('logs a database failure with the user id and resolves', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.sendToUser.mockClear();
+      const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      db.notification.findFirst.mockRejectedValue(new Error('db down'));
+
+      await expect(service.readAll(userId)).resolves.toBeUndefined();
+
+      expect(push.sendToUser).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalled();
+      expect(String(log.mock.calls[0][0])).toContain(userId);
+      expect(String(log.mock.calls[0][0])).not.toContain('ch-1');
     });
 
     it('logs a Redis failure and resolves', async () => {

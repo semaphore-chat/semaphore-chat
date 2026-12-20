@@ -753,6 +753,9 @@ export class NotificationsService {
             messageId: notification.messageId,
             parentMessageId: notification.parentMessageId,
             type: notification.type,
+            // Epoch ms; additive: older clients ignore it. Compared with a
+            // read push's readUpTo to keep newer messages.
+            sentAt: notification.createdAt.getTime(),
             ...(markReadToken ? { markReadToken } : {}),
           },
         },
@@ -766,6 +769,13 @@ export class NotificationsService {
           directMessageGroupId: notification.directMessageGroupId,
         });
       }
+
+      this.sendReadPush(userId, () =>
+        this.notificationReadPushService.conversationRead(userId, {
+          channelId: notification.channelId,
+          directMessageGroupId: notification.directMessageGroupId,
+        }),
+      );
 
       this.logger.debug(`Push notification sent to user ${userId}`);
     } catch (error) {
@@ -1092,28 +1102,13 @@ export class NotificationsService {
     // Emit WebSocket event to update other connected clients
     this.notificationsGateway.emitNotificationRead(userId, notificationId);
 
-    if (
-      !notification.read &&
-      (notification.channelId || notification.directMessageGroupId)
-    ) {
-      const remaining = await this.databaseService.notification.count({
-        where: {
-          userId,
-          read: false,
-          dismissed: false,
-          ...(notification.channelId
-            ? { channelId: notification.channelId }
-            : { directMessageGroupId: notification.directMessageGroupId }),
-        },
-      });
-      if (remaining === 0) {
-        this.sendReadPush(() =>
-          this.notificationReadPushService.read(userId, {
-            channelId: notification.channelId,
-            directMessageGroupId: notification.directMessageGroupId,
-          }),
-        );
-      }
+    if (!notification.read) {
+      this.sendReadPush(userId, () =>
+        this.notificationReadPushService.conversationRead(userId, {
+          channelId: notification.channelId,
+          directMessageGroupId: notification.directMessageGroupId,
+        }),
+      );
     }
 
     return updatedNotification;
@@ -1153,8 +1148,8 @@ export class NotificationsService {
       data: { read: true },
     });
 
-    this.sendReadPush(() =>
-      this.notificationReadPushService.read(userId, {
+    this.sendReadPush(userId, () =>
+      this.notificationReadPushService.conversationRead(userId, {
         channelId,
         directMessageGroupId,
       }),
@@ -1188,7 +1183,9 @@ export class NotificationsService {
       data: { read: true },
     });
 
-    this.sendReadPush(() => this.notificationReadPushService.readAll(userId));
+    this.sendReadPush(userId, () =>
+      this.notificationReadPushService.readAll(userId),
+    );
 
     if (result.count > 0) {
       this.notificationsGateway.emitNotificationsRead(userId, { scope: 'all' });
@@ -1198,9 +1195,12 @@ export class NotificationsService {
   }
 
   /** Not awaited: a slow or failing push service never holds up a read. */
-  private sendReadPush(send: () => Promise<void>): void {
+  private sendReadPush(userId: string, send: () => Promise<void>): void {
     void send().catch((error) =>
-      this.logger.error('Failed to send a notification read push', error),
+      this.logger.error(
+        `Failed to send a notification read push for user ${userId}`,
+        error,
+      ),
     );
   }
 
@@ -1224,7 +1224,8 @@ export class NotificationsService {
       data: { dismissed: true },
     });
 
-    // The list loses a row (the badge doesn't change: dismissal isn't a read).
+    // The list loses a row; dismissing an unread notification lowers the unread
+    // count too, since that count leaves dismissed rows out.
     this.notificationsGateway.emitNotificationDismissed(userId, notificationId);
 
     return dismissed;

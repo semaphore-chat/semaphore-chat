@@ -7,6 +7,7 @@ import {
 } from '@semaphore-chat/shared';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
+import { DatabaseService } from '@/database/database.service';
 
 /** How long a shown conversation is remembered. */
 export const NOTIFICATION_READ_PUSH_SHOWN_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -31,6 +32,7 @@ export class NotificationReadPushService {
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly pushNotificationsService: PushNotificationsService,
+    private readonly databaseService: DatabaseService,
   ) {}
 
   /** Remember that a conversation's notification was pushed to the user. */
@@ -43,12 +45,7 @@ export class NotificationReadPushService {
     if (!member) return;
 
     try {
-      const key = this.shownKey(userId);
-      await this.redis
-        .multi()
-        .sadd(key, member)
-        .expire(key, NOTIFICATION_READ_PUSH_SHOWN_TTL_SECONDS)
-        .exec();
+      await this.remember(userId, member);
     } catch (error) {
       this.logger.error(
         `Failed to record a shown notification push for user ${userId}`,
@@ -57,8 +54,8 @@ export class NotificationReadPushService {
     }
   }
 
-  /** Withdraw a conversation's pushed notifications if any were shown. */
-  async read(
+  /** Withdraw a conversation's pushed notifications once it is fully read. */
+  async conversationRead(
     userId: string,
     context: NotificationReadPushContext,
   ): Promise<void> {
@@ -66,20 +63,37 @@ export class NotificationReadPushService {
     const member = this.member(context);
     if (!member) return;
 
+    const conversation = context.channelId
+      ? { channelId: context.channelId }
+      : { directMessageGroupId: context.directMessageGroupId! };
+
     try {
+      const newestRead = await this.databaseService.notification.findFirst({
+        where: { userId, read: true, ...conversation },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      if (!newestRead) return;
+
+      // Find then count: a notification created in between makes the count 1;
+      // one created after the count is newer than readUpTo.
+      const unread = await this.databaseService.notification.count({
+        where: { userId, read: false, dismissed: false, ...conversation },
+      });
+      if (unread > 0) return;
+
       const removed = await this.redis.srem(this.shownKey(userId), member);
       if (removed !== 1) return;
 
-      if (context.channelId) {
-        await this.sendReadPush(userId, {
-          scope: 'channel',
-          channelId: context.channelId,
-        });
-      } else if (context.directMessageGroupId) {
-        await this.sendReadPush(userId, {
-          scope: 'directMessage',
-          directMessageGroupId: context.directMessageGroupId,
-        });
+      const result = await this.sendReadPush(userId, {
+        scope: context.channelId ? 'channel' : 'directMessage',
+        ...(context.channelId
+          ? { channelId: context.channelId }
+          : { directMessageGroupId: context.directMessageGroupId! }),
+        readUpTo: newestRead.createdAt.getTime(),
+      });
+      if (result && result.failed > 0 && result.sent === 0) {
+        await this.remember(userId, member);
       }
     } catch (error) {
       this.logger.error(
@@ -94,11 +108,25 @@ export class NotificationReadPushService {
     if (!this.pushNotificationsService.isEnabled()) return;
 
     try {
+      const newestRead = await this.databaseService.notification.findFirst({
+        where: { userId, read: true },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      if (!newestRead) return;
+
       const key = this.shownKey(userId);
-      const results = await this.redis.multi().scard(key).del(key).exec();
-      const shown = results?.[0]?.[1];
-      if (typeof shown !== 'number' || shown === 0) return;
-      await this.sendReadPush(userId, { scope: 'all' });
+      const results = await this.redis.multi().smembers(key).del(key).exec();
+      const members = results?.[0]?.[1];
+      if (!Array.isArray(members) || members.length === 0) return;
+
+      const result = await this.sendReadPush(userId, {
+        scope: 'all',
+        readUpTo: newestRead.createdAt.getTime(),
+      });
+      if (result && result.failed > 0 && result.sent === 0) {
+        await this.remember(userId, ...(members as string[]));
+      }
     } catch (error) {
       this.logger.error(
         `Failed to send a notification read-all push for user ${userId}`,
@@ -113,8 +141,9 @@ export class NotificationReadPushService {
       scope: NotificationReadPushScope;
       channelId?: string;
       directMessageGroupId?: string;
+      readUpTo: number;
     },
-  ): Promise<void> {
+  ): Promise<{ sent: number; failed: number }> {
     const payload: NotificationReadPushPayload = {
       title: '',
       body: '',
@@ -122,6 +151,7 @@ export class NotificationReadPushService {
         type: 'NOTIFICATIONS_READ',
         v: NOTIFICATION_READ_PUSH_VERSION,
         scope: target.scope,
+        readUpTo: target.readUpTo,
         ...(target.channelId ? { channelId: target.channelId } : {}),
         ...(target.directMessageGroupId
           ? { directMessageGroupId: target.directMessageGroupId }
@@ -130,11 +160,20 @@ export class NotificationReadPushService {
     };
     // High urgency: a slower read push could arrive after a newer message and
     // remove it.
-    await this.pushNotificationsService.sendToUser(userId, payload, {
+    return this.pushNotificationsService.sendToUser(userId, payload, {
       urgency: 'high',
       ttlSeconds: NOTIFICATION_READ_PUSH_TTL_SECONDS,
       userAgentPrefix: NOTIFICATION_READ_PUSH_USER_AGENT_PREFIX,
     });
+  }
+
+  private async remember(userId: string, ...members: string[]): Promise<void> {
+    const key = this.shownKey(userId);
+    await this.redis
+      .multi()
+      .sadd(key, ...members)
+      .expire(key, NOTIFICATION_READ_PUSH_SHOWN_TTL_SECONDS)
+      .exec();
   }
 
   private member(context: NotificationReadPushContext): string | null {

@@ -96,6 +96,12 @@ export interface NotificationReadPushPayload {
     type: 'NOTIFICATIONS_READ';
     v: number;
     scope: NotificationReadPushScope;
+    /**
+     * Epoch ms: createdAt of the newest notification the read covers. The
+     * phone removes pushed messages whose `sentAt` is at or before it, or
+     * whose `sentAt` is unknown.
+     */
+    readUpTo: number;
     channelId?: string;
     directMessageGroupId?: string;
   };
