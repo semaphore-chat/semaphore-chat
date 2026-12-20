@@ -97,7 +97,7 @@ fn assert_in_server_order(window: &Window) {
 }
 
 fn project_row(row: &Row) -> MessageRow {
-    project(row, "me", &mut |_| None, &HashMap::new())
+    project(row, "me", &mut |_| None, &HashMap::new(), &|_| None)
 }
 
 /// The list a UI holds, kept up to date only through the ops it is sent.

@@ -347,10 +347,23 @@ async fn control(
             } else {
                 "dmGroupId"
             };
-            let (Some(target), Some(author), Some(text)) =
-                (field(target_field), field("authorId"), field("text"))
-            else {
-                return invalid(&format!("{target_field}, authorId and text are required"));
+            let (Some(target), Some(author)) = (field(target_field), field("authorId")) else {
+                return invalid(&format!("{target_field} and authorId are required"));
+            };
+            let spans = match request.get("spans") {
+                Some(value) => {
+                    match serde_json::from_value::<Vec<crate::messages::SendSpan>>(value.clone()) {
+                        Ok(spans) if !spans.is_empty() => Some(spans),
+                        Ok(_) => return invalid("spans must not be empty"),
+                        Err(_) => return invalid("spans does not match the contract"),
+                    }
+                }
+                None => None,
+            };
+            let Some(text) = field("text").or_else(|| spans.is_some().then_some("")) else {
+                return invalid(&format!(
+                    "{target_field}, authorId and text or spans are required"
+                ));
             };
             if inner.scenario.user(author).is_none() {
                 return invalid("authorId is not a user of the scenario");
@@ -375,6 +388,7 @@ async fn control(
                 None => None,
             };
             let extras = crate::messages::PostExtras {
+                spans: spans.unwrap_or_default(),
                 emoji: request
                     .get("emoji")
                     .and_then(|emoji| {

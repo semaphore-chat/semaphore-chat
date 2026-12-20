@@ -115,6 +115,7 @@
 mod heap;
 mod thumbs;
 mod w13;
+mod w29;
 mod w5;
 mod w6;
 mod w7;
@@ -405,6 +406,8 @@ enum Condition {
     W9v(w9v::W9V),
     /// W13's (`w13.rs`, `w13_holds`): the updater.
     W13(w13::W13),
+    /// W29's (`w29.rs`, `w29_holds`): custom emoji resolution and what the server received.
+    W29(w29::W29),
 }
 
 /// W4's conditions.
@@ -820,6 +823,7 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["w9", rest @ ..] => Condition::W9(w9::parse(rest)?),
         ["w9v", rest @ ..] => Condition::W9v(w9v::parse(rest)?),
         ["w13", rest @ ..] => Condition::W13(w13::parse(rest)?),
+        ["w29", rest @ ..] => Condition::W29(w29::parse(rest)?),
         ["ringing", yes @ ("yes" | "no")] => Condition::W4(W4::Ringing(*yes == "yes")),
         ["ringing", dm] => Condition::W4(W4::RingingFor((*dm).into())),
         ["ring", state @ ("looping" | "stopped")] => {
@@ -2033,6 +2037,7 @@ impl Rig {
             Condition::W7T(thumbs) => return self.w7t_holds(thumbs),
             Condition::W9(w9) => return self.w9_holds(w9),
             Condition::W9v(w9v) => return self.w9v_holds(w9v),
+            Condition::W29(w29) => return self.w29_holds(w29),
             _ => {}
         }
         let app = self.app()?.clone();
@@ -2150,7 +2155,8 @@ impl Rig {
             | Condition::W7T(_)
             | Condition::W9(_)
             | Condition::W9v(_)
-            | Condition::W13(_) => unreachable!("answered above"),
+            | Condition::W13(_)
+            | Condition::W29(_) => unreachable!("answered above"),
             Condition::Attachments(text, count) => {
                 newest(&rows, text).is_some_and(|row| row.attachments.len() == *count)
             }

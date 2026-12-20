@@ -17,8 +17,8 @@ use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, SessionState, UserView, VoiceRoom,
-    VoiceStatus, VoiceView,
+    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, SessionState, UserView,
+    VoiceRoom, VoiceStatus, VoiceView,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -570,6 +570,237 @@ fn the_community_headers_members_button_replaces_an_open_side_panel(cx: &mut Tes
     view.update(cx, |shell, cx| shell.set_side_panel(None, cx));
     draw(cx);
     assert!(has(cx, "member-ana"), "the members replace the panel");
+}
+
+fn member(id: &str, online: bool) -> MemberRow {
+    MemberRow {
+        user: user(id),
+        status: None,
+        online,
+        display_role: None,
+    }
+}
+
+fn private_channel(id: &str, position: i32) -> ChannelRow {
+    ChannelRow {
+        is_private: true,
+        ..channel(id, ChannelKind::Text, position)
+    }
+}
+
+fn load_error<T>(message: &str) -> Load<T> {
+    Load::Failed(ErrorView {
+        code: "NETWORK".into(),
+        message: message.into(),
+        retryable: true,
+        retry_after_ms: None,
+    })
+}
+
+fn secret() -> Route {
+    Route::Channel {
+        community_id: "c1".into(),
+        channel_id: "secret".into(),
+    }
+}
+
+/// A community (`ana`) with a public and a private channel (`bob` in the private one), whose
+/// channel list and private members each load as the test asks.
+struct MembersSource {
+    channel_list: RefCell<Load<Vec<ChannelRow>>>,
+    channel_members: RefCell<Load<Vec<MemberRow>>>,
+    channel_list_reads: Cell<usize>,
+    channel_members_reads: Cell<usize>,
+}
+
+impl MembersSource {
+    fn new(channel_list: Load<Vec<ChannelRow>>, channel_members: Load<Vec<MemberRow>>) -> Self {
+        Self {
+            channel_list: RefCell::new(channel_list),
+            channel_members: RefCell::new(channel_members),
+            channel_list_reads: Cell::default(),
+            channel_members_reads: Cell::default(),
+        }
+    }
+
+    fn set_channel_list(&self, channels: Load<Vec<ChannelRow>>) {
+        *self.channel_list.borrow_mut() = channels;
+    }
+
+    fn set_channel_members(&self, members: Load<Vec<MemberRow>>) {
+        *self.channel_members.borrow_mut() = members;
+    }
+}
+
+impl ShellSource for MembersSource {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, _: &str) -> Load<Vec<ChannelRow>> {
+        self.channel_list_reads
+            .set(self.channel_list_reads.get() + 1);
+        self.channel_list.borrow().clone()
+    }
+    fn members(&self, _: &str) -> Load<Vec<MemberRow>> {
+        Load::Ready(vec![member("ana", true)])
+    }
+    fn channel_members(&self, _: &str) -> Load<Vec<MemberRow>> {
+        self.channel_members_reads
+            .set(self.channel_members_reads.get() + 1);
+        self.channel_members.borrow().clone()
+    }
+    fn rail_counts(&self) -> RailCounts {
+        RailCounts::default()
+    }
+    fn voice(&self) -> VoiceView {
+        VoiceView::default()
+    }
+    fn can_create_community(&self) -> bool {
+        true
+    }
+}
+
+fn channel_rows() -> Vec<ChannelRow> {
+    vec![
+        channel("general", ChannelKind::Text, 0),
+        private_channel("secret", 1),
+    ]
+}
+
+fn shows_couldnt_load_members(cx: &mut VisualTestContext, message: &str) -> bool {
+    let label = format!("Couldn't load members. {message}");
+    cx.update(|window, _| window.try_find_by_label(&label).is_some())
+        && has(cx, "members-load-error-action")
+}
+
+fn members_loading(cx: &mut VisualTestContext) -> bool {
+    !has(cx, "member-ana") && !has(cx, "member-bob") && !has(cx, "members-load-error-action")
+}
+
+#[gpui_kit::test]
+fn public_and_private_channels_show_their_own_members(cx: &mut TestAppContext) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(channel_rows()),
+        Load::Ready(vec![member("bob", true)]),
+    ));
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), source);
+    assert!(
+        has(cx, "member-ana"),
+        "a public channel lists the community"
+    );
+    assert!(!has(cx, "member-bob"));
+    click(cx, "channel-secret");
+    assert!(has(cx, "member-bob"), "a private channel lists its own");
+    assert!(!has(cx, "member-ana"));
+    click(cx, "channel-general");
+    assert!(has(cx, "member-ana"), "back to the community");
+    assert!(!has(cx, "member-bob"));
+}
+
+#[gpui_kit::test]
+fn a_channel_turning_private_and_public_again_while_open_switches_its_members(
+    cx: &mut TestAppContext,
+) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(vec![
+            channel("general", ChannelKind::Text, 0),
+            channel("secret", ChannelKind::Text, 1),
+        ]),
+        Load::Ready(vec![member("bob", true)]),
+    ));
+    let (_, cx, _, _) = shell_on(cx, 1280., secret(), source.clone());
+    assert!(has(cx, "member-ana"), "public: the community's members");
+    assert!(!has(cx, "member-bob"));
+    source.set_channel_list(Load::Ready(channel_rows()));
+    draw(cx);
+    assert!(has(cx, "member-bob"), "turned private: its own members");
+    assert!(!has(cx, "member-ana"));
+    source.set_channel_list(Load::Ready(vec![
+        channel("general", ChannelKind::Text, 0),
+        channel("secret", ChannelKind::Text, 1),
+    ]));
+    draw(cx);
+    assert!(has(cx, "member-ana"), "public again: the community's");
+    assert!(!has(cx, "member-bob"));
+}
+
+#[gpui_kit::test]
+fn a_loading_channel_list_shows_the_members_skeleton(cx: &mut TestAppContext) {
+    let source = Rc::new(MembersSource::new(
+        Load::Loading,
+        Load::Ready(vec![member("bob", true)]),
+    ));
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), source);
+    assert!(members_loading(cx), "the members panel shows its skeleton");
+    assert!(!has(cx, "member-ana"));
+    assert!(!has(cx, "member-bob"));
+}
+
+#[gpui_kit::test]
+fn a_failed_channel_list_shows_couldnt_load_members_and_try_again(cx: &mut TestAppContext) {
+    let source = Rc::new(MembersSource::new(
+        load_error("Couldn't reach the server"),
+        Load::Ready(vec![member("bob", true)]),
+    ));
+    let (_, cx, events, _) = shell_on(cx, 1280., general(), source.clone());
+    assert!(shows_couldnt_load_members(cx, "Couldn't reach the server"));
+    assert!(!has(cx, "member-ana"));
+    assert!(!has(cx, "member-bob"));
+    let reads = source.channel_list_reads.get();
+    click(cx, "members-load-error-action");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::Retry)),
+        1
+    );
+    assert!(
+        source.channel_list_reads.get() > reads,
+        "Try again reads the channel list again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_private_channels_loading_or_failed_members_never_show_the_community(cx: &mut TestAppContext) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(channel_rows()),
+        Load::Loading,
+    ));
+    let (_, cx, _, _) = shell_on(cx, 1280., secret(), source.clone());
+    assert!(members_loading(cx));
+    assert!(!has(cx, "member-ana"));
+    assert!(!has(cx, "member-bob"));
+    source.set_channel_members(load_error("The server didn't answer."));
+    draw(cx);
+    assert!(shows_couldnt_load_members(cx, "The server didn't answer."));
+    assert!(!has(cx, "member-ana"));
+    assert!(!has(cx, "member-bob"));
+}
+
+#[gpui_kit::test]
+fn a_private_channels_failed_members_offer_try_again_that_reads_again(cx: &mut TestAppContext) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(channel_rows()),
+        load_error("Forbidden"),
+    ));
+    let (_, cx, events, _) = shell_on(cx, 1280., secret(), source.clone());
+    assert!(shows_couldnt_load_members(cx, "Forbidden"));
+    assert!(!has(cx, "member-ana"));
+    let reads = source.channel_members_reads.get();
+    click(cx, "members-load-error-action");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::Retry)),
+        1
+    );
+    assert!(
+        source.channel_members_reads.get() > reads,
+        "Try again reads the channel members again"
+    );
+    source.set_channel_members(Load::Ready(vec![member("bob", true)]));
+    draw(cx);
+    assert!(has(cx, "member-bob"));
+    assert!(!has(cx, "member-ana"));
 }
 
 fn bounds_of(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {

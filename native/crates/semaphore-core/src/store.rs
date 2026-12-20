@@ -8,11 +8,13 @@
 //! **`seq`.** Spaced out, because a resync has to slot missed messages between rows that keep
 //! theirs: a selection is held by `seq`, and must survive a reconnect.
 
+use crate::cache::{QueryCache, keys};
 use crate::model::{
-    AttachmentKind, AttachmentView, ErrorView, LinkPreviewView, ListOp, MessageRow, ReactionView,
-    ReplyToView, SendState, TextStyle, UserView, WebhookView,
+    AttachmentKind, AttachmentView, ChannelRef, ErrorView, LinkPreviewView, ListOp, MessageRow,
+    ReactionView, ReplyToView, SendState, TextStyle, UserView, WebhookView,
 };
 use crate::text::{SpanInput, layout_spans};
+use semaphore_wire::enums::SpanType;
 use semaphore_wire::types::{MessageDto, ReactionDto, SpanDto};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -114,7 +116,10 @@ pub struct Window {
     pub epoch: u64,
     pub loading_older: bool,
     pub loading_newer: bool,
-    pub loading_first: bool,
+    /// The first page's load in flight: a second open waits on it for the real outcome, which the
+    /// loader publishes here when it ends. Dropped with the window, so a waiter can't hang.
+    pub first_load:
+        Option<tokio::sync::watch::Sender<Option<Result<(), crate::platform::CoreError>>>>,
     /// What the UI has, by `(seq, revision)`. `None` until the conversation is opened.
     shown: Option<Vec<(i64, u64)>>,
     send_reset: bool,
@@ -413,6 +418,22 @@ impl Window {
                 .as_ref()
                 .and_then(|reply| reply.author_id.as_deref());
             if dto.author_id.as_deref() == Some(author_id) || reply_author == Some(author_id) {
+                self.revisions += 1;
+                row.revision = self.revisions;
+            }
+        }
+    }
+
+    /// A channel list changed: rows mentioning a channel (or quoting one) draw their name from it,
+    /// so ask for them to be projected again.
+    pub fn touch_channel_mentions(&mut self) {
+        for row in &mut self.rows {
+            let dto = &row.message.dto;
+            let reply_has_channel = dto
+                .reply_to
+                .as_ref()
+                .is_some_and(|reply| has_channel_mention(&reply.spans));
+            if has_channel_mention(&dto.spans) || reply_has_channel {
                 self.revisions += 1;
                 row.revision = self.revisions;
             }
@@ -903,6 +924,29 @@ fn once_each(rows: Vec<MessageDto>) -> Vec<MessageDto> {
         .collect()
 }
 
+fn has_channel_mention(spans: &[SpanDto]) -> bool {
+    spans
+        .iter()
+        .any(|span| span.type_ == SpanType::ChannelMention)
+}
+
+/// The channel a reader can see by its id, from the community channel lists in the cache.
+pub fn channel_ref(cache: &QueryCache, channel_id: &str) -> Option<ChannelRef> {
+    cache
+        .keys_with_op(keys::CHANNELS)
+        .into_iter()
+        .find_map(|key| {
+            cache
+                .channels(&key)?
+                .iter()
+                .find(|channel| channel.id == channel_id)
+                .map(|channel| ChannelRef {
+                    community_id: channel.community_id.clone(),
+                    name: channel.name.clone(),
+                })
+        })
+}
+
 pub fn span_input(span: &SpanDto) -> SpanInput {
     SpanInput {
         kind: span.type_.as_str().into_owned(),
@@ -966,12 +1010,13 @@ pub fn project(
     me_id: &str,
     author: &mut dyn FnMut(&str) -> Option<UserView>,
     uploads: &std::collections::HashMap<String, Vec<crate::model::UploadView>>,
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
 ) -> MessageRow {
     let message = &row.message;
     let dto = &message.dto;
     let removed = dto.deleted_at.is_some();
     let spans: Vec<SpanInput> = dto.spans.iter().map(span_input).collect();
-    let (display, segs) = layout_spans(&spans);
+    let (display, segs) = layout_spans(&spans, channels);
     let mut view_of = |id: &Option<String>| {
         id.as_deref()
             .map(|id| {
@@ -993,7 +1038,17 @@ pub fn project(
                 reply
                     .spans
                     .iter()
-                    .filter_map(|span| span.text.as_deref())
+                    .map(|span| {
+                        if span.type_ == SpanType::ChannelMention {
+                            crate::text::resolve_channel_mention(
+                                span.channel_id.as_deref(),
+                                channels,
+                            )
+                            .0
+                        } else {
+                            span.text.clone().unwrap_or_default()
+                        }
+                    })
                     .collect()
             },
             deleted,

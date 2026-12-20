@@ -78,6 +78,19 @@ pub fn message_pieces(display: String, segs: Vec<TextSeg>) -> Vec<MessagePiece> 
     pieces
 }
 
+/// The plain text of a message: its pieces joined with an emoji's `:name:` instead of the blank
+/// display placeholder, and checked link labels. What copy, pins and search previews show.
+#[uniffi::export]
+pub fn message_plain_text(display: String, segs: Vec<TextSeg>) -> String {
+    message_pieces(display, segs)
+        .into_iter()
+        .map(|piece| match piece.kind {
+            SegKind::Emoji { name, .. } => format!(":{name}:"),
+            _ => piece.text,
+        })
+        .collect()
+}
+
 fn piece(text: &str, kind: SegKind, style: TextStyle) -> MessagePiece {
     match kind {
         SegKind::Link { url } => match semaphore_core::links::check_link(&url) {
@@ -359,6 +372,36 @@ mod tests {
             )],
         );
         assert_eq!(pieces[0].text, "javascript:gpj.exe");
+    }
+
+    #[test]
+    fn plain_text_names_emoji_and_checked_links() {
+        let placeholder = semaphore_core::text::EMOJI_PLACEHOLDER;
+        let display = format!("hi {placeholder} see https://аpple.com");
+        let emoji_start = display.find(placeholder).unwrap();
+        let emoji_end = emoji_start + placeholder.len_utf8();
+        let link_start = display.find("https").unwrap();
+        let text = message_plain_text(
+            display.clone(),
+            vec![
+                seg(emoji_start, SegKind::Text),
+                seg(
+                    emoji_end,
+                    SegKind::Emoji {
+                        emoji_id: "e1".into(),
+                        name: "wave".into(),
+                    },
+                ),
+                seg(link_start, SegKind::Text),
+                seg(
+                    display.len(),
+                    SegKind::Link {
+                        url: "https://аpple.com".into(),
+                    },
+                ),
+            ],
+        );
+        assert_eq!(text, "hi :wave: see https://xn--pple-43d.com/");
     }
 
     #[test]

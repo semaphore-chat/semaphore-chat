@@ -507,6 +507,9 @@ pub(crate) fn send(
 /// What a `post_as` message carries besides its text.
 #[derive(Default)]
 pub(crate) struct PostExtras {
+    /// The message's spans as given, instead of the plain text (and any emoji or mention) built
+    /// from `text`.
+    pub spans: Vec<SendSpan>,
     /// A custom emoji after the text: its id and name.
     pub emoji: Option<(String, String)>,
     /// A link preview, as the server's unfurler would have made it.
@@ -533,27 +536,32 @@ pub(crate) fn post_as(
     broadcast: bool,
     extras: PostExtras,
 ) -> Result<MessageDto, SendFailure> {
-    let mut spans = vec![span_from(&SendSpan {
-        kind: "PLAINTEXT".into(),
-        text: Some(text.to_owned()),
-        ..SendSpan::default()
-    })];
-    if let Some((id, name)) = &extras.emoji {
-        spans.push(span_from(&SendSpan {
-            kind: "EMOJI".into(),
-            text: Some(format!(":{name}:")),
-            emoji_id: Some(id.clone()),
+    let spans = if !extras.spans.is_empty() {
+        extras.spans.iter().map(span_from).collect()
+    } else {
+        let mut spans = vec![span_from(&SendSpan {
+            kind: "PLAINTEXT".into(),
+            text: Some(text.to_owned()),
             ..SendSpan::default()
-        }));
-    }
-    if let Some((user_id, username)) = &extras.mention {
-        spans.push(span_from(&SendSpan {
-            kind: "USER_MENTION".into(),
-            text: Some(format!("@{username}")),
-            user_id: Some(user_id.clone()),
-            ..SendSpan::default()
-        }));
-    }
+        })];
+        if let Some((id, name)) = &extras.emoji {
+            spans.push(span_from(&SendSpan {
+                kind: "EMOJI".into(),
+                text: Some(format!(":{name}:")),
+                emoji_id: Some(id.clone()),
+                ..SendSpan::default()
+            }));
+        }
+        if let Some((user_id, username)) = &extras.mention {
+            spans.push(span_from(&SendSpan {
+                kind: "USER_MENTION".into(),
+                text: Some(format!("@{username}")),
+                user_id: Some(user_id.clone()),
+                ..SendSpan::default()
+            }));
+        }
+        spans
+    };
     let link_previews = extras
         .link_preview
         .and_then(|preview| serde_json::from_value(preview).ok())

@@ -1097,6 +1097,7 @@ impl Core {
             crate::cache::keys::scoped(crate::cache::keys::MEMBERS, &community_id),
             crate::cache::keys::scoped(super::moderation::keys::LOGS, &community_id),
             super::moderation::key2(super::moderation::keys::USER_ROLES, &community_id, &user_id),
+            crate::cache::keys::op(super::community_admin::admin_keys::PRIVATE_MEMBERS),
         ];
         self.w5b_change(
             &[op],

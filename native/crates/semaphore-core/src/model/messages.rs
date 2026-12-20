@@ -11,6 +11,13 @@ pub struct TextStyle {
     pub code: bool,
 }
 
+/// A channel the reader can see, for resolving a `#channel` mention.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelRef {
+    pub community_id: String,
+    pub name: String,
+}
+
 /// What a run of the display string is. A kind this build doesn't know becomes `Text`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SegKind {
@@ -33,6 +40,8 @@ pub enum SegKind {
     },
     ChannelMention {
         channel_id: String,
+        /// `Some` when the reader can see the channel; `None` means hidden (`#private-channel`).
+        community_id: Option<String>,
     },
     /// One placeholder character in the display string, painted over with the emoji image.
     Emoji {

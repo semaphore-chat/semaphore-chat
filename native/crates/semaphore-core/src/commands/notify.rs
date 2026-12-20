@@ -22,7 +22,7 @@ use crate::model::{
 use crate::notify::{NotifyInput, Verdict, decide};
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
-use crate::store::span_input;
+use crate::store::{channel_ref, span_input};
 use crate::text::spans_to_text;
 use semaphore_wire::enums::{NotificationLevel, NotificationSoundType, NotificationType};
 use semaphore_wire::types as wire;
@@ -248,9 +248,10 @@ fn author_view(author: Option<&wire::NotificationAuthorDto>, author_id: &str) ->
     }
 }
 
-fn spans_text(spans: &[wire::SpanDto]) -> String {
+fn spans_text(cache: &crate::cache::QueryCache, spans: &[wire::SpanDto]) -> String {
     let inputs: Vec<_> = spans.iter().map(span_input).collect();
-    spans_to_text(&inputs, None)
+    let channel_name = |id: &str| channel_ref(cache, id).map(|channel| channel.name);
+    spans_to_text(&inputs, Some(&channel_name))
 }
 
 fn conversation_of(channel_id: &Option<String>, dm_id: &Option<String>) -> Option<Conversation> {
@@ -551,7 +552,7 @@ impl State {
         let text = event
             .message
             .as_ref()
-            .map(|message| spans_text(&message.spans))
+            .map(|message| spans_text(&self.cache, &message.spans))
             .unwrap_or_default();
         let in_channel = channel_name
             .as_ref()
@@ -713,7 +714,7 @@ impl State {
                     preview: row
                         .message
                         .as_ref()
-                        .map(|message| spans_text(&message.spans))
+                        .map(|message| spans_text(&self.cache, &message.spans))
                         .unwrap_or_default(),
                     created_at_ms: row.created_at.as_millisecond(),
                     read: self.notification_read_shown(row),

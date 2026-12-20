@@ -18,7 +18,7 @@ mod dms;
 pub mod gifs;
 pub mod instance_admin;
 pub(crate) mod local;
-mod messages;
+pub mod messages;
 pub(crate) mod moderation;
 pub(crate) mod notify;
 pub mod onboarding;
@@ -255,11 +255,16 @@ impl State {
     /// The views that show this query's loading or failed state: its [`view_for`], or for a query
     /// that fans out, every view reading it (the reconnect table's mapping).
     pub(crate) fn views_showing(&self, key: &QueryKey) -> Vec<ViewKey> {
-        if fans_out(key) {
+        let mut views = if fans_out(key) {
             self.views_reading(key)
         } else {
             view_for(key).into_iter().collect()
+        };
+        // The private members sheet joins the presence map, so its failure is its failed state.
+        if key.op() == keys::PRESENCE {
+            views.extend(self.private_member_views(None));
         }
+        views
     }
 
     pub(crate) fn user_or_stub(&self, id: &str) -> UserView {
@@ -335,6 +340,7 @@ impl State {
                 }
             }
             keys::CHANNELS => {
+                self.channel_mentions_changed();
                 self.view_changed(ViewKey::Communities);
                 self.view_changed(ViewKey::Channels { community_id: id });
             }
@@ -443,6 +449,36 @@ impl State {
         }
     }
 
+    /// A channel list changed: rows mentioning a channel (or quoting one) and the surfaces that
+    /// resolve names from the cache read again.
+    pub(crate) fn channel_mentions_changed(&mut self) {
+        for window in self.windows.values_mut() {
+            window.touch_channel_mentions();
+        }
+        for key in self.cache.keys_with_op(keys::PINS) {
+            if let Some(channel_id) = key.segments.get(1).cloned() {
+                self.view_changed(ViewKey::Pins { channel_id });
+            }
+        }
+        for op in [
+            keys::SEARCH_CHANNEL,
+            keys::SEARCH_DM,
+            keys::SEARCH_COMMUNITY,
+        ] {
+            for key in self.cache.keys_with_op(op) {
+                if let Some(view) = view_for(&key) {
+                    self.view_changed(view);
+                }
+            }
+        }
+        if self.cache.get(&keys::op(keys::NOTIFICATIONS)).is_some() {
+            self.view_changed(ViewKey::Notifications);
+        }
+        if self.cache.get(&keys::op(keys::DMS)).is_some() {
+            self.view_changed(ViewKey::DirectMessages);
+        }
+    }
+
     /// A member list that shows this user, or any if `None`, should read again.
     pub(crate) fn members_changed(&mut self, user_id: Option<&str>) {
         for key in self.cache.keys_with_op(keys::MEMBERS) {
@@ -455,6 +491,7 @@ impl State {
                 self.view_changed(ViewKey::Members { community_id });
             }
         }
+        self.private_members_changed(user_id);
     }
 
     /// `(on screen, still needs its first page)` after opening a conversation.

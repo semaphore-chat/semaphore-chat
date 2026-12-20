@@ -352,12 +352,15 @@ impl State {
             }
             ServerEvent::UserKicked(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
+                self.private_members_reread();
             }
             ServerEvent::MemberLeftCommunity(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
+                self.private_members_reread();
             }
             ServerEvent::UserBanned(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
+                self.private_members_reread();
             }
             ServerEvent::UserTimedOut(event) => {
                 self.w5b_moderated(&event.community_id, &event.user_id);
@@ -518,6 +521,10 @@ impl Core {
             reason: request.reason.filter(|r| !r.trim().is_empty()),
         };
         let (id, user) = (community_id.clone(), user_id.clone());
+        let mut refresh = Self::moderation_refresh(&community_id, &user_id);
+        refresh.push(shared::op(
+            crate::commands::community_admin::admin_keys::PRIVATE_MEMBERS,
+        ));
         self.w5b_change(
             &[Self::target_op(
                 &community_id,
@@ -532,7 +539,7 @@ impl Core {
                     .moderation_controller_ban_user(id, user, body)
                     .await
             },
-            &Self::moderation_refresh(&community_id, &user_id),
+            &refresh,
         )
         .await
         .map(|_| ())

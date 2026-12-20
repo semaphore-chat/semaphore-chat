@@ -160,13 +160,29 @@ pub struct TextStyle {
 #[uniffi::remote(Enum)]
 pub enum SegKind {
     Text,
-    Link { url: String },
-    UserMention { user_id: String },
-    SpecialMention { kind: String },
-    CommunityMention { community_id: String },
-    AliasMention { alias_id: String },
-    ChannelMention { channel_id: String },
-    Emoji { emoji_id: String, name: String },
+    Link {
+        url: String,
+    },
+    UserMention {
+        user_id: String,
+    },
+    SpecialMention {
+        kind: String,
+    },
+    CommunityMention {
+        community_id: String,
+    },
+    AliasMention {
+        alias_id: String,
+    },
+    ChannelMention {
+        channel_id: String,
+        community_id: Option<String>,
+    },
+    Emoji {
+        emoji_id: String,
+        name: String,
+    },
     CodeBlock,
 }
 
@@ -1451,7 +1467,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 150, "async exports found");
-        assert_eq!(syncs, 118, "sync exports found");
+        assert_eq!(syncs, 119, "sync exports found");
     }
 
     #[test]

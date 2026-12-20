@@ -444,6 +444,27 @@ fn many_channels(fixture: &mut Fixture) {
     }
 }
 
+/// A private channel (`resources`) with its own members, fewer than the community's.
+fn private_members(fixture: &mut Fixture) {
+    let community = fixture.first_community();
+    let Some(channel_id) = fixture
+        .channel_named(&community, "resources")
+        .map(|channel| {
+            channel.is_private = true;
+            channel.id.clone()
+        })
+    else {
+        return;
+    };
+    let mut members = fixture.members.get(&community).cloned().unwrap_or_default();
+    members.truncate(2);
+    if let Some(second) = members.get_mut(1) {
+        second.online = false;
+        second.status = None;
+    }
+    fixture.channel_members.insert(channel_id, members);
+}
+
 fn mark_unread(fixture: &mut Fixture) {
     let community = fixture.first_community();
     if let Some(channel) = fixture.channel_named(&community, "resources") {
@@ -740,6 +761,23 @@ pub fn stories() -> Vec<Story> {
         shell_story!("shell-reconnecting", connection: ConnectionState::Disconnected),
         shell_story!("shell-unread", edit: mark_unread),
         shell_story!("shell-members-open", members_open: true, phone_content: true),
+        shell_story!(
+            "shell-members-private",
+            channel: Some("resources"),
+            members_open: true,
+            phone_content: true,
+            edit: private_members,
+        ),
+        shell_story!(
+            "shell-members-private-failed",
+            channel: Some("resources"),
+            members_open: true,
+            phone_content: true,
+            edit: |fixture| {
+                private_members(fixture);
+                fixture.channel_members_state = Fake::Failed;
+            },
+        ),
         shell_story!("shell-channel-pane", phone_content: true),
         shell_story!("shell-side-panel", side_panel: true, phone_content: true),
         // A real thread in the side panel: the right island at wide, a drawer below.

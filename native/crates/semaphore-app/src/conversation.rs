@@ -19,12 +19,13 @@ use crate::runtime::Exec;
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::commands::messages::{OpenFailure, open_failure};
 use semaphore_core::model::{AttachmentView, DraftFile};
 use semaphore_core::model::{
     ChannelModeration, ChannelPermissions, ChannelRow, Conversation, ListOp, MentionCandidate,
     MessageRow, SessionState, ViewKey,
 };
-use semaphore_core::{Core, CoreEvent};
+use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent};
 use semaphore_ui::composer::{Availability, Composer, ComposerConfig, DraftStore, MentionSource};
 use semaphore_ui::kit::{ChatPane, Speaker, TypingLine, WidthRange, on_core_event};
 use semaphore_ui::messages::{
@@ -397,13 +398,7 @@ impl ConversationPane {
         } else {
             if unhidden {
                 // On screen again: core's conversation, and what's newest is read now.
-                let core = self.core.clone();
-                let opening = conversation.clone();
-                self.exec.fire(async move {
-                    if let Err(error) = core.open_conversation(opening).await {
-                        log::debug!("showing the conversation again: {error}");
-                    }
-                });
+                self.reopen(conversation.clone(), window, cx);
                 self.mark_read(cx);
             }
             if permissions_changed {
@@ -509,6 +504,10 @@ impl ConversationPane {
         let media: Rc<dyn semaphore_ui::messages::MediaSource> = self.media.clone();
         // The third-party media switch, as the preview fetcher has it (`media.rs`).
         let third_party = self.media.previews.allowed();
+        let direct_message = matches!(
+            self.conversation.as_ref(),
+            Some(Conversation::DirectMessage { .. })
+        );
         cx.new(|cx| {
             let mut list = MessageList::new(
                 ListData {
@@ -525,6 +524,7 @@ impl ConversationPane {
                 },
                 cx,
             );
+            list.set_direct_message(direct_message, cx);
             list.set_third_party_media(third_party, cx);
             list
         })
@@ -612,26 +612,74 @@ impl ConversationPane {
         self.refresh_moderation(cx);
         self.refresh_unread(cx);
 
+        let opening = conversation.clone();
+        self.reopen(opening, window, cx);
+        cx.notify();
+    }
+
+    /// Opens `conversation` in core and hands the answer to the same settlement path, whether the
+    /// conversation just opened, was shown again, or was retried.
+    pub(crate) fn reopen(
+        &mut self,
+        conversation: Conversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let core = self.core.clone();
         let opening = conversation.clone();
         self.exec.run(
             window,
             cx,
             async move { core.open_conversation(opening).await },
-            move |this, result, _, cx| {
-                if this.conversation.as_ref() != Some(&conversation) {
-                    return;
-                }
-                if let Err(error) = result {
-                    log::warn!("opening {conversation:?} failed: {error}");
-                }
-                if let Some(list) = &this.list {
-                    list.update(cx, |list, cx| list.set_status(ListStatus::Ready, cx));
-                }
-                this.flash_if_loaded(cx);
-            },
+            move |this, result, _, cx| this.open_settled(&conversation, result, cx),
         );
+    }
+
+    /// The first page's answer: ready, or the face that says why it couldn't load.
+    fn open_settled(
+        &mut self,
+        conversation: &Conversation,
+        result: Result<(), CoreError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation.as_ref() != Some(conversation) {
+            return;
+        }
+        let status = match result {
+            Ok(()) => ListStatus::Ready,
+            Err(error) => {
+                log::warn!("opening {conversation:?} failed: {error}");
+                ListStatus::Failed(open_failure(&error))
+            }
+        };
+        if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.set_status(status, cx));
+        }
+        self.flash_if_loaded(cx);
         cx.notify();
+    }
+
+    /// Try again on a failed first page: back to the skeleton, then open it again.
+    pub(crate) fn retry_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation.clone() else {
+            return;
+        };
+        if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.set_status(ListStatus::Loading, cx));
+        }
+        cx.notify();
+        self.reopen(conversation, window, cx);
+    }
+
+    /// The failure face the list is showing, if the first page failed with no rows.
+    fn load_failure(&self, cx: &App) -> Option<OpenFailure> {
+        let list = self.list.as_ref()?;
+        let list = list.read(cx);
+        if list.row_count() == 0 {
+            list.failure()
+        } else {
+            None
+        }
     }
 
     fn placeholder(&self) -> SharedString {
@@ -777,6 +825,24 @@ impl ConversationPane {
             {
                 self.thread_rows_changed(ops, cx);
                 self.flash_if_loaded(cx);
+            }
+            // A failed first page isn't in a resync (the window never loaded): retry it when
+            // the connection returns, as the old app does. Not while the pane is hidden: that
+            // would open the channel in core as the one on screen; `show` reopens it.
+            CoreEvent::ConnectionChanged {
+                state: ConnectionState::Connected,
+            } => {
+                if !self.hidden && self.load_failure(cx) == Some(OpenFailure::Other) {
+                    let window = self.window;
+                    let this = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        window
+                            .update(cx, |_, window, cx| {
+                                this.update(cx, |this, cx| this.retry_load(window, cx)).ok();
+                            })
+                            .ok();
+                    });
+                }
             }
             CoreEvent::ViewChanged {
                 view: ViewKey::UnreadMarker { conversation: of },
@@ -1095,12 +1161,17 @@ impl Render for ConversationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let notice = self.notice_element(cx);
         let picker = self.picker_element(cx);
-        let composer = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .children(notice)
-            .children(self.composer.clone());
+        // A failed load has no conversation to write in: the old app hides the composer.
+        let failed = self.load_failure(cx).is_some();
+        let composer = (!failed).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .children(notice)
+                .children(self.composer.clone())
+        });
+        let drop_composer = if failed { None } else { self.composer.clone() };
         // A phone's thread is a cover over the channel: the channel stays mounted underneath,
         // its scroll and its composer's draft kept, and nothing of it is painted or reachable.
         let cover: Option<AnyView> = WidthRange::current(window)
@@ -1122,14 +1193,14 @@ impl Render for ConversationPane {
         let jump = self.list.as_ref().and_then(|list| jump_control(list, cx));
         let mut pane = ChatPane::new("conversation-chat")
             .typing(TypingLine::new(self.typing_names()))
-            .composer(composer)
+            .when_some(composer, |pane, composer| pane.composer(composer))
             // Toasts sit at the foot of the messages, above the composer.
             .list_foot(semaphore_ui::kit::ToastAnchor::new())
             .when_some(self.list.clone(), |pane, list| pane.list(list))
             .when_some(cover, |pane, thread| pane.cover(thread))
             // Files dropped anywhere on the conversation go to its composer, which is drawn as
             // the drop target (or says why they can't go) while they are over it.
-            .when_some(self.composer.clone(), |pane, composer| {
+            .when_some(drop_composer, |pane, composer| {
                 let over = composer.clone();
                 pane.on_drop_files(move |paths, window, cx| {
                     let files = paths
@@ -1173,6 +1244,7 @@ mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
+    use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
 
     // ---- Typing signals: a start at most every 3 s, a stop after 5 s idle or at once on
@@ -1344,6 +1416,210 @@ mod tests {
 
         idle(cx, Duration::from_secs(30));
         assert_eq!(sent.borrow().len(), 2, "no second stop");
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_load_shows_the_failure_face_hides_the_composer_and_retries(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Failed {
+                    message: "FORBIDDEN (403): Missing permission".into(),
+                }),
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(failure, Some(OpenFailure::NoAccess));
+        cx.update_window(rig.window, |_, window, _| {
+            assert!(
+                window.try_find("composer").is_none(),
+                "the composer is hidden while the load failed"
+            );
+            assert!(window.try_find("messages-no-access").is_some());
+        })
+        .expect("window");
+
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.on_list_event(Which::Main, &MessageListEvent::RetryLoad, window, cx)
+            });
+        })
+        .expect("window");
+        rig.draw(cx);
+        let status = rig
+            .pane
+            .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status());
+        assert_eq!(status, ListStatus::Loading);
+        cx.update_window(rig.window, |_, window, _| {
+            assert!(
+                window.try_find("composer").is_some(),
+                "the composer comes back while the retry loads"
+            );
+        })
+        .expect("window");
+    }
+
+    #[gpui_kit::test]
+    fn a_retryable_failed_load_retries_on_reconnect_but_a_missing_channel_does_not(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+        });
+        rig.pane.update(cx, |pane, cx| {
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let status = rig
+            .pane
+            .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status());
+        assert_eq!(status, ListStatus::Loading, "retries Other on reconnect");
+
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Failed {
+                    message: "NOT_FOUND (404): Channel not found".into(),
+                }),
+                cx,
+            );
+        });
+        rig.pane.update(cx, |pane, cx| {
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(
+            failure,
+            Some(OpenFailure::NotFound),
+            "a missing channel is not retried on reconnect"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_retry_that_succeeds_shows_the_rows(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+        });
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| pane.retry_load(window, cx));
+        })
+        .expect("window");
+        let status = |cx: &mut TestAppContext| {
+            rig.pane
+                .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status())
+        };
+        assert_eq!(status(cx), ListStatus::Loading);
+        rig.pane
+            .update(cx, |pane, cx| pane.open_settled(&here, Ok(()), cx));
+        assert_eq!(status(cx), ListStatus::Ready);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(failure, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_pane_does_not_retry_a_failed_load_on_reconnect(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+            pane.hide(cx);
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let (status, failure) = rig.pane.read_with(cx, |pane, cx| {
+            let list = pane.list.as_ref().unwrap().read(cx);
+            (list.status(), list.failure())
+        });
+        assert_ne!(status, ListStatus::Loading, "no retry while hidden");
+        assert_eq!(failure, Some(OpenFailure::Other));
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_mention_navigation_event_goes_to_the_shell(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let sink = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&rig.pane, move |_, event: &PaneEvent, _| {
+                sink.borrow_mut().push(event.clone())
+            })
+            .detach();
+        });
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.on_list_event(
+                    Which::Main,
+                    &MessageListEvent::OpenChannel {
+                        community_id: "comm".into(),
+                        channel_id: "c-general".into(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .expect("window");
+        assert!(events.borrow().iter().any(|event| matches!(
+            event,
+            PaneEvent::Navigate {
+                community_id,
+                channel_id
+            } if community_id == "comm" && channel_id == "c-general"
+        )));
     }
 
     #[gpui_kit::test]

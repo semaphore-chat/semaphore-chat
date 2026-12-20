@@ -25,10 +25,12 @@ pub enum Fake {
 pub struct Fixture {
     pub views: ScenarioViews,
     pub members: HashMap<String, Vec<MemberRow>>,
+    pub channel_members: HashMap<String, Vec<MemberRow>>,
     pub counts: RailCounts,
     pub communities_state: Fake,
     pub channels_state: Fake,
     pub members_state: Fake,
+    pub channel_members_state: Fake,
     /// W5: what `me` may do in every community. `None`: the scenarios' `me`, an owner, may do
     /// everything.
     pub caps: Option<CommunityCaps>,
@@ -126,6 +128,21 @@ impl ShellSource for FixtureSource {
                 fixture
                     .members
                     .get(community_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+        }
+    }
+
+    fn channel_members(&self, channel_id: &str) -> Load<Vec<MemberRow>> {
+        let fixture = self.0.borrow();
+        match fixture.channel_members_state {
+            Fake::Loading => Load::Loading,
+            Fake::Failed => failed(),
+            Fake::Ready => Load::Ready(
+                fixture
+                    .channel_members
+                    .get(channel_id)
                     .cloned()
                     .unwrap_or_default(),
             ),

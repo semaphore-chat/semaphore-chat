@@ -718,6 +718,9 @@ async fn private_members(
         return not_found(&inner, "Channel not found");
     };
     tri!(allows(&inner, &actor, &community.id, "READ_MEMBER"));
+    if !admin::sees(&inner, &channel, &actor) {
+        return denied(&inner);
+    }
     if !channel.is_private {
         return forbidden(
             &inner,

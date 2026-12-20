@@ -160,10 +160,13 @@ pub fn plain_text(row: &MessageRow) -> String {
 /// A quote's text when the message it answers isn't loaded: core's plain text, segmented the way
 /// a message's words are, so a link reads as its checked label as it does in the message.
 pub fn quote_fallback(text: &str) -> String {
-    let (display, segs) = semaphore_core::text::layout_spans(&[semaphore_core::text::SpanInput {
-        text: Some(text.to_owned()),
-        ..Default::default()
-    }]);
+    let (display, segs) = semaphore_core::text::layout_spans(
+        &[semaphore_core::text::SpanInput {
+            text: Some(text.to_owned()),
+            ..Default::default()
+        }],
+        &|_| None,
+    );
     plain_text(&MessageRow {
         display,
         segs,
