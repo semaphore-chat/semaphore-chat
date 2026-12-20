@@ -1697,7 +1697,8 @@ impl AppRoot {
 mod tests {
     use super::*;
     use semaphore_core::model::{
-        ChannelKind, ParticipantView, UserView, VideoTrackView, VoiceEnded, VoiceView,
+        ChannelKind, LocalMediaView, ParticipantView, UserView, VideoTrackView, VoiceEnded,
+        VoiceView,
     };
     use std::prelude::rust_2024::test;
 
@@ -1733,6 +1734,10 @@ mod tests {
         let view = |status: VoiceStatus, room: bool| VoiceView {
             status,
             room: room.then(channel_room),
+            local: LocalMediaView {
+                may_speak: status == VoiceStatus::Connected,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         };
         // Connected, then a resume (Reconnecting), then Connected again: one task throughout,
@@ -1946,6 +1951,10 @@ mod tests {
             room: Some(channel_room()),
             status: VoiceStatus::Connected,
             participants,
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         }
     }
@@ -2002,6 +2011,10 @@ mod tests {
             }),
             status: VoiceStatus::Connected,
             participants: vec![person("pri", Some("cam-in-b"), None)],
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         });
         assert!(calls.watched.is_empty());
@@ -2138,6 +2151,10 @@ mod tests {
                 volume_percent: 80,
                 ..ParticipantView::default()
             }],
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         };
         let participant = room_menu_participant(
@@ -2217,6 +2234,10 @@ mod tests {
                 channel_id: "squad".into(),
                 community_id: Some("c-room".into()),
             }),
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         };
         assert!(

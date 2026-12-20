@@ -46,10 +46,11 @@ pub use menu::{
     toggled_volume,
 };
 pub use model::{
-    CallViewPrefs, NoController, PttState, QualityLevel, ShareLook, StageLayout, StageMode,
-    StageView, StreamKind, TileDemand, TileFilter, VoiceController, VoiceStageModel, Watch,
-    WatchSet, bar_subtitle, build_tiles, camera_label, display_name, drop_unpublished,
-    filter_tiles, grid_columns, mic_blocked_reason, published, screen_label,
+    CANNOT_SPEAK_REASON, CallViewPrefs, NoController, PttState, QualityLevel, ShareLook,
+    StageLayout, StageMode, StageView, StreamKind, TileDemand, TileFilter, VoiceController,
+    VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles, camera_label, cannot_speak,
+    display_name, drop_unpublished, filter_tiles, grid_columns, mic_blocked_reason, published,
+    screen_label,
 };
 pub use picker::{
     PickerModel, PickerSource, PickerState, SHARE_FPS, ShareDialogActions, ShareDialogModel,

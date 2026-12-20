@@ -141,6 +141,7 @@ impl Client {
                 local: LocalMediaView {
                     screen: LocalShare::On,
                     may_share: true,
+                    may_speak: true,
                     screen_tracks: Some(ShareTracks {
                         video_sid: video_sid.into(),
                         audio_sid: None,

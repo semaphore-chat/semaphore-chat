@@ -6,15 +6,16 @@ use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::kit::BehaviourRoot;
 use crate::voice::{
-    CallStats, PttState, QualityLevel, ShareLook, TileDemand, VoiceController, VoiceStageModel,
+    CANNOT_SPEAK_REASON, CallStats, PttState, QualityLevel, ShareLook, TileDemand, VoiceController,
+    VoiceStageModel,
 };
 use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
-    LocalShare, ParticipantView, UserView, VideoTrackView, VoiceEnded, VoiceJoinOptions, VoiceRoom,
-    VoiceStatus, VoiceView,
+    LocalMediaView, LocalShare, ParticipantView, UserView, VideoTrackView, VoiceEnded,
+    VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -46,6 +47,10 @@ fn stage(status: VoiceStatus) -> VoiceStageModel {
                 community_id: Some("c".into()),
             }),
             participants: vec![person("me", true), person("pri", false)],
+            local: LocalMediaView {
+                may_speak: status == VoiceStatus::Connected,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         },
         channel_name: "Squad Up".into(),
@@ -216,6 +221,79 @@ fn the_mic_says_why_it_can_do_nothing() {
     );
     // A moderator's mute closes the mic whatever you chose.
     assert!(!bar(|m| m.server_muted = true).live());
+}
+
+#[test]
+fn the_mic_is_blocked_when_connected_without_the_right_to_speak() {
+    use LineTone::*;
+    let reason = CANNOT_SPEAK_REASON;
+    let blocked = |status| {
+        let mut stage = stage(status);
+        stage.voice.local.may_speak = false;
+        CallBarModel::from_stage(&stage).expect("a call")
+    };
+    let connected = blocked(VoiceStatus::Connected);
+    assert!(connected.speak_blocked);
+    assert!(!connected.live());
+    assert_eq!(mic_unavailable_reason(&connected).as_deref(), Some(reason));
+    assert_eq!(text(&connected), Some((reason.to_owned(), Secondary, true)));
+    // Connecting and reconnecting: the engine hasn't reported yet, so the mic is not blocked.
+    for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
+        let model = blocked(status);
+        assert!(!model.speak_blocked, "{status:?}");
+        assert!(model.live(), "{status:?}");
+        assert_eq!(mic_unavailable_reason(&model), None, "{status:?}");
+        assert_ne!(
+            call_bar_line(&model).map(|line| line.text),
+            Some(reason.to_owned()),
+            "{status:?}"
+        );
+    }
+    // A moderator's mute comes first and keeps its wording.
+    let moderated = {
+        let mut stage = stage(VoiceStatus::Connected);
+        stage.voice.local.may_speak = false;
+        stage.voice.server_muted = true;
+        CallBarModel::from_stage(&stage).expect("a call")
+    };
+    assert!(!moderated.speak_blocked);
+    assert!(!moderated.live());
+    assert_eq!(
+        mic_unavailable_reason(&moderated).as_deref(),
+        Some("Muted by a moderator")
+    );
+    assert_eq!(
+        text(&moderated),
+        Some(("Muted by a moderator".to_owned(), Danger, true))
+    );
+    // Push to talk: the key is refused too, and the line says why instead of how to talk.
+    let ptt_blocked = {
+        let mut stage = stage(VoiceStatus::Connected);
+        stage.voice.local.may_speak = false;
+        stage.ptt = Some(PttState {
+            held: false,
+            key_label: "V".into(),
+        });
+        CallBarModel::from_stage(&stage).expect("a call")
+    };
+    assert!(ptt_blocked.speak_blocked);
+    assert!(!ptt_blocked.live());
+    assert_eq!(
+        mic_unavailable_reason(&ptt_blocked).as_deref(),
+        Some(reason)
+    );
+    assert_eq!(
+        text(&ptt_blocked),
+        Some((reason.to_owned(), Secondary, true))
+    );
+    // Allowed to speak: connected and normal.
+    let allowed = CallBarModel::from_stage(&stage(VoiceStatus::Connected)).expect("a call");
+    assert!(!allowed.speak_blocked && allowed.live());
+    assert_eq!(mic_unavailable_reason(&allowed), None);
+    assert_eq!(
+        text(&allowed),
+        Some(("Voice connected".to_owned(), Secondary, false))
+    );
 }
 
 fn track(sid: &str) -> VideoTrackView {
@@ -457,6 +535,51 @@ fn an_unavailable_mic_does_nothing_and_its_reason_is_the_line(cx: &mut TestAppCo
     rig.click(cx, "call-bar-mic");
     assert!(calls.calls().is_empty());
     assert_eq!(said(&rig, cx), ["Hold V to talk"]);
+}
+
+#[gpui_kit::test]
+fn a_blocked_mic_says_why_instead_of_unmuting(cx: &mut TestAppContext) {
+    let mut connected = stage(VoiceStatus::Connected);
+    connected.voice.local.may_speak = false;
+    connected.voice.muted = true;
+    let model = CallBarModel::from_stage(&connected).expect("a call");
+    let (rig, calls) = bar_rig(cx, model);
+    rig.click(cx, "call-bar-mic");
+    assert!(calls.calls().is_empty(), "the mic stays shut");
+    assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+    assert!(
+        rig.has(cx, "call-bar-line"),
+        "the reason is the line, in full"
+    );
+
+    // Push to talk: the same reason, not the key's instructions.
+    let mut ptt = connected.clone();
+    ptt.ptt = Some(PttState {
+        held: false,
+        key_label: "V".into(),
+    });
+    let model = CallBarModel::from_stage(&ptt).expect("a call");
+    let (rig, calls) = bar_rig(cx, model);
+    rig.click(cx, "call-bar-mic");
+    assert!(calls.calls().is_empty());
+    assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+
+    // Reconnecting is not blocked: a press mutes as usual.
+    let mut reconnecting = stage(VoiceStatus::Reconnecting);
+    reconnecting.voice.local.may_speak = false;
+    let model = CallBarModel::from_stage(&reconnecting).expect("a call");
+    let (rig, calls) = bar_rig(cx, model);
+    rig.click(cx, "call-bar-mic");
+    assert_eq!(calls.calls(), ["muted true"]);
+
+    // When may_speak comes back, the button works again.
+    let mut allowed = connected;
+    allowed.voice.local.may_speak = true;
+    let model = CallBarModel::from_stage(&allowed).expect("a call");
+    let (rig, calls) = bar_rig(cx, model);
+    assert!(!rig.has(cx, "call-bar-line"));
+    rig.click(cx, "call-bar-mic");
+    assert_eq!(calls.calls(), ["muted false"]);
 }
 
 #[gpui_kit::test]

@@ -17,8 +17,8 @@ use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, SessionState, UserView,
-    VoiceRoom, VoiceStatus, VoiceView,
+    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, SessionState,
+    UserView, VoiceRoom, VoiceStatus, VoiceView,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -1052,6 +1052,10 @@ fn call_voice() -> VoiceView {
             channel_id: "squad".into(),
             community_id: Some("c1".into()),
         }),
+        local: LocalMediaView {
+            may_speak: true,
+            ..LocalMediaView::default()
+        },
         ..VoiceView::default()
     }
 }

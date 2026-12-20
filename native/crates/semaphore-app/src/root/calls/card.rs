@@ -322,7 +322,7 @@ impl AppRoot {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-    use semaphore_core::model::{ParticipantView, VideoTrackView, VoiceRoom};
+    use semaphore_core::model::{LocalMediaView, ParticipantView, VideoTrackView, VoiceRoom};
 
     fn track(sid: &str) -> Option<VideoTrackView> {
         Some(VideoTrackView {
@@ -360,6 +360,10 @@ mod tests {
                 person("aiko", true, true),
                 person("gracie", true, false),
             ],
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         }
     }

@@ -3,8 +3,8 @@
 
 use super::{Load, MemberRow, RailCounts, ShellSource};
 use semaphore_core::model::{
-    ChannelRow, CommunityCaps, CommunityRow, ErrorView, ParticipantView, SessionState, UserView,
-    VoiceStatus, VoiceView,
+    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, ParticipantView,
+    SessionState, UserView, VoiceStatus, VoiceView,
 };
 use semaphore_core::scenario::ScenarioViews;
 use serde_json::Value;
@@ -254,6 +254,10 @@ impl Fixture {
             muted: true,
             deafened: false,
             participants,
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         };
     }

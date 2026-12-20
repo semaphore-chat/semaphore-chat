@@ -48,6 +48,10 @@ fn report(status: VoiceStatus, participants: Vec<ParticipantView>) -> VoiceView 
         status,
         channel_id: Some(ROOM.into()),
         participants,
+        local: LocalMediaView {
+            may_speak: status == VoiceStatus::Connected,
+            ..LocalMediaView::default()
+        },
         ..VoiceView::default()
     }
 }
@@ -537,6 +541,7 @@ fn sending(camera: bool, screen: bool) -> VoiceView {
             screen: on(screen),
             may_camera: true,
             may_share: true,
+            may_speak: true,
             ..LocalMediaView::default()
         },
         ..report(VoiceStatus::Connected, vec![seen("me")])
