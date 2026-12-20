@@ -39,14 +39,16 @@ export async function lockUserForTokenRotation(
  * either completes before the login issues its tokens, or waits for the
  * login to commit and then deletes them.
  * @returns The user's current password hash (compare it with the one the
- *   login checked), or null if the user no longer exists
+ *   login checked) and ban flag, or null if the user no longer exists
  */
 export async function lockUserForLogin(
   tx: Prisma.TransactionClient,
   userId: string,
-): Promise<{ hashedPassword: string } | null> {
-  const rows = await tx.$queryRaw<{ hashedPassword: string }[]>`
-    SELECT "hashedPassword" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
+): Promise<{ hashedPassword: string; banned: boolean } | null> {
+  const rows = await tx.$queryRaw<
+    { hashedPassword: string; banned: boolean }[]
+  >`
+    SELECT "hashedPassword", "banned" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
   return rows[0] ?? null;
 }
 

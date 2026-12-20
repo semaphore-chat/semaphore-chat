@@ -592,6 +592,21 @@ describe('CommunityService', () => {
       );
     });
 
+    it('deletes a community with a general channel', async () => {
+      const community = CommunityFactory.build();
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.channel.findMany.mockResolvedValue([
+        { id: 'general-id', name: 'general' },
+      ]);
+
+      await service.remove(community.id);
+
+      expect(mockDatabase.channel.deleteMany).toHaveBeenCalledWith({
+        where: { communityId: community.id },
+      });
+      expect(channelsService.remove).not.toHaveBeenCalled();
+    });
+
     it('should throw NotFoundException when community not found', async () => {
       mockDatabase.community.findUnique.mockResolvedValue(null);
 

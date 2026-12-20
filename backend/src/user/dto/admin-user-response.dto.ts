@@ -19,6 +19,10 @@ export class AdminUserEntity implements User {
   lastSeen: Date | null;
   displayName: string | null;
 
+  @Exclude()
+  @ApiHideProperty()
+  lastActiveAt: Date | null;
+
   // Profile fields
   bio: string | null;
   status: string | null;
@@ -42,5 +46,6 @@ export class AdminUserEntity implements User {
 
   constructor(partial: Partial<AdminUserEntity>) {
     Object.assign(this, partial);
+    this.lastSeen = partial.lastActiveAt ?? null;
   }
 }

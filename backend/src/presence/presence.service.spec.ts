@@ -11,6 +11,7 @@ describe('PresenceService', () => {
     membership: { findMany: jest.Mock };
     directMessageGroupMember: { findMany: jest.Mock };
     friendship: { findMany: jest.Mock };
+    user: { updateMany: jest.Mock };
   };
 
   beforeEach(async () => {
@@ -33,6 +34,7 @@ describe('PresenceService', () => {
       membership: { findMany: jest.fn().mockResolvedValue([]) },
       directMessageGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
       friendship: { findMany: jest.fn().mockResolvedValue([]) },
+      user: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
 
     const { unit } = await TestBed.solitary(PresenceService)
@@ -176,6 +178,72 @@ describe('PresenceService', () => {
       );
       expect(mockRedis.srem).toHaveBeenCalledTimes(1); // Only connection removal
       expect(mockRedis.del).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('touchLastActive', () => {
+    it('writes once for two heartbeats within the Redis window', async () => {
+      mockRedis.set.mockResolvedValueOnce('OK').mockResolvedValueOnce(null);
+
+      await service.touchLastActive('user-123');
+      await service.touchLastActive('user-123');
+
+      expect(mockRedis.set).toHaveBeenNthCalledWith(
+        1,
+        'presence:last-active:user-123',
+        '1',
+        'EX',
+        300,
+        'NX',
+      );
+      expect(mockRedis.set).toHaveBeenNthCalledWith(
+        2,
+        'presence:last-active:user-123',
+        '1',
+        'EX',
+        300,
+        'NX',
+      );
+      expect(mockDb.user.updateMany).toHaveBeenCalledTimes(1);
+      expect(mockDb.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'user-123' },
+        data: { lastActiveAt: expect.any(Date) },
+      });
+    });
+
+    it('forces a write and refreshes the Redis key on the last disconnect', async () => {
+      mockRedis.set.mockResolvedValue('OK');
+
+      await service.touchLastActive('user-123', true);
+
+      expect(mockRedis.set).toHaveBeenCalledWith(
+        'presence:last-active:user-123',
+        '1',
+        'EX',
+        300,
+      );
+      expect(mockDb.user.updateMany).toHaveBeenCalledTimes(1);
+      expect(mockDb.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'user-123' },
+        data: { lastActiveAt: expect.any(Date) },
+      });
+    });
+
+    it('logs the user id and does not throw when the database write fails', async () => {
+      mockRedis.set.mockResolvedValue('OK');
+      mockDb.user.updateMany.mockRejectedValue(new Error('db down'));
+      const loggerSpy = jest
+        .spyOn(service['logger'], 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.touchLastActive('user-123'),
+      ).resolves.toBeUndefined();
+
+      expect(loggerSpy).toHaveBeenCalledWith(
+        expect.stringContaining('user-123'),
+        expect.any(String),
+      );
     });
   });
 

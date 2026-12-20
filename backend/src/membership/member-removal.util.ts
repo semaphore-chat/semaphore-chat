@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { lockMembershipForRemoval } from '@/channels/channel-lock.util';
 
 /**
  * Everything a community membership owns, removed in the caller's transaction.
@@ -17,6 +18,11 @@ export async function removeCommunityMemberData(
   userId: string,
   communityId: string,
 ): Promise<void> {
+  // Locked first so a concurrent insert of a member-list row, which checks
+  // the membership under a shared lock, either commits before this runs
+  // (and is deleted below) or waits and finds the membership gone
+  await lockMembershipForRemoval(tx, userId, communityId);
+
   // Remove user from all channels in the community
   await tx.channelMembership.deleteMany({
     where: {

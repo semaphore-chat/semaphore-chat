@@ -19,6 +19,7 @@ export class UserFactory {
       avatarUrl: overrides.avatarUrl || null,
       bannerUrl: overrides.bannerUrl || null,
       lastSeen: overrides.lastSeen || null,
+      lastActiveAt: overrides.lastActiveAt ?? null,
       displayName: overrides.displayName || null,
       bio: overrides.bio || null,
       status: overrides.status || null,
@@ -69,6 +70,7 @@ export class UserFactory {
       bio: 'A complete test user',
       status: 'online',
       lastSeen: new Date('2024-06-15'),
+      lastActiveAt: new Date('2024-06-18'),
       ...overrides,
     });
   }

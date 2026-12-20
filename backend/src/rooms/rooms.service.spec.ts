@@ -33,6 +33,15 @@ describe('RoomsService', () => {
     service = unit;
     channelAccessService = unitRef.get(ChannelAccessService);
     channelAccessService.visibleChannelIds.mockResolvedValue([]);
+    // Default: nothing changed since the first read
+    channelAccessService.currentAccess.mockImplementation(
+      async (userId, communityIds) => ({
+        communityIds: new Set(communityIds),
+        channelIds: new Set(
+          await channelAccessService.visibleChannelIds(userId, communityIds),
+        ),
+      }),
+    );
     mockDatabase.membership.findMany.mockResolvedValue([]);
     mockDatabase.directMessageGroupMember.findMany.mockResolvedValue([]);
     mockDatabase.aliasGroupMember.findMany.mockResolvedValue([]);
@@ -70,8 +79,17 @@ describe('RoomsService', () => {
         'private-1',
       ]);
 
+      channelAccessService.currentAccess.mockResolvedValue({
+        communityIds: new Set(['community-1', 'community-2']),
+        channelIds: new Set(['ch-1', 'ch-2', 'private-1']),
+      });
+
       await service.joinAllUserRooms(client);
 
+      expect(channelAccessService.currentAccess).toHaveBeenCalledWith(userId, [
+        'community-1',
+        'community-2',
+      ]);
       expect(client.join).toHaveBeenCalledWith('community:community-1');
       expect(client.join).toHaveBeenCalledWith('community:community-2');
       // One visibility query across all the user's communities: a channel
@@ -85,6 +103,49 @@ describe('RoomsService', () => {
       expect(client.join).toHaveBeenCalledWith('ch-1');
       expect(client.join).toHaveBeenCalledWith('ch-2');
       expect(client.join).toHaveBeenCalledWith('private-1');
+    });
+
+    it('connect then hide: leaves the rooms of what is gone on the second read, and keeps the rest', async () => {
+      const client = createMockClient('user-123');
+      (client as any).leave = jest.fn().mockResolvedValue(undefined);
+      mockDatabase.membership.findMany.mockResolvedValue([
+        { communityId: 'community-1' },
+        { communityId: 'community-2' },
+      ]);
+      channelAccessService.visibleChannelIds.mockResolvedValue([
+        'ch-1',
+        'ch-2',
+        'ch-3',
+      ]);
+      // Held: answers only once the test lets the "hide" and the "removal" happen
+      let release!: (v: any) => void;
+      channelAccessService.currentAccess.mockReturnValue(
+        new Promise((r) => (release = r)),
+      );
+      mockDatabase.aliasGroupMember.findMany.mockResolvedValue([]);
+
+      const done = service.joinAllUserRooms(client);
+      await new Promise((r) => setImmediate(r));
+      expect(client.join).toHaveBeenCalledWith('ch-1');
+      release({
+        communityIds: new Set(['community-1']), // removed from community-2
+        channelIds: new Set(['ch-1']), // ch-2 hidden, ch-3 left with community-2
+      });
+      await done;
+
+      expect(client.leave).toHaveBeenCalledWith('community:community-2');
+      expect(client.leave).not.toHaveBeenCalledWith('community:community-1');
+      expect(client.leave).toHaveBeenCalledWith('ch-2');
+      expect(client.leave).toHaveBeenCalledWith('ch-3');
+      expect(client.leave).not.toHaveBeenCalledWith('ch-1');
+      // Alias groups are only read for communities the user still belongs to
+      expect(mockDatabase.aliasGroupMember.findMany).toHaveBeenCalledWith({
+        where: {
+          userId: 'user-123',
+          aliasGroup: { communityId: { in: ['community-1'] } },
+        },
+        select: { aliasGroupId: true },
+      });
     });
 
     it('does not read channels or channel memberships itself', async () => {

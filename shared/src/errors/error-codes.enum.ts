@@ -63,6 +63,12 @@ export enum ErrorCode {
   /** The invite reached its maximum number of uses. */
   INVITE_EXHAUSTED = 'INVITE_EXHAUSTED',
   INVITE_DISABLED = 'INVITE_DISABLED',
+
+  // Accounts
+  /** The account is banned. Sent only by sign-in and refresh. */
+  ACCOUNT_BANNED = 'ACCOUNT_BANNED',
+  /** The account was deleted. Sent only by refresh. */
+  ACCOUNT_DELETED = 'ACCOUNT_DELETED',
 }
 
 /**

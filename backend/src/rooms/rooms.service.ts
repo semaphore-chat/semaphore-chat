@@ -45,6 +45,25 @@ export class RoomsService {
       await client.join(RoomName.channel(channelId));
     }
 
+    // Read access again after the joins: a removal or a hide that committed
+    // meanwhile did its resync before these joins. A change that commits
+    // after this read does its own resync.
+    const now = await this.channelAccessService.currentAccess(
+      userId,
+      communityIds,
+    );
+    for (const communityId of communityIds) {
+      if (!now.communityIds.has(communityId)) {
+        await client.leave(RoomName.community(communityId));
+      }
+    }
+    for (const channelId of visibleChannelIds) {
+      if (!now.channelIds.has(channelId)) {
+        await client.leave(RoomName.channel(channelId));
+      }
+    }
+    const stillMember = communityIds.filter((c) => now.communityIds.has(c));
+
     // Join all DM groups
     const directMessages =
       await this.databaseService.directMessageGroupMember.findMany({
@@ -57,7 +76,7 @@ export class RoomsService {
 
     // Join all alias groups of communities the user is a member of
     const aliasGroups = await this.databaseService.aliasGroupMember.findMany({
-      where: { userId, aliasGroup: { communityId: { in: communityIds } } },
+      where: { userId, aliasGroup: { communityId: { in: stillMember } } },
       select: { aliasGroupId: true },
     });
     for (const ag of aliasGroups) {

@@ -993,6 +993,7 @@ describe('MembershipService', () => {
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
+        $queryRaw: jest.fn().mockResolvedValue([]),
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 5 }),
         },
@@ -1082,6 +1083,7 @@ describe('MembershipService', () => {
     // AUTHZ-4: the last holder of the top role can't leave
     describe('last top-role holder', () => {
       const removalTx = () => ({
+        $queryRaw: jest.fn().mockResolvedValue([]),
         threadSubscriber: { deleteMany: jest.fn() },
         channelMembership: { deleteMany: jest.fn() },
         aliasGroupMember: { deleteMany: jest.fn() },
@@ -1245,6 +1247,7 @@ describe('MembershipService', () => {
       mockDatabase.membership.findUniqueOrThrow.mockResolvedValue(membership);
 
       const mockTx = {
+        $queryRaw: jest.fn().mockResolvedValue([]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -1292,6 +1295,7 @@ describe('MembershipService', () => {
 
   describe('leave', () => {
     const leaveTx = () => ({
+      $queryRaw: jest.fn().mockResolvedValue([]),
       threadSubscriber: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },

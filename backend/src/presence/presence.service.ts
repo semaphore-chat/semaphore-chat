@@ -1,4 +1,4 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, Logger } from '@nestjs/common';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import Redis from 'ioredis';
 import { DatabaseService } from '@/database/database.service';
@@ -10,10 +10,14 @@ const ONLINE_USERS_SET = 'presence:online-users';
 const USER_PRESENCE_KEY_PREFIX = 'presence:user:';
 const USER_CONNECTIONS_KEY_PREFIX = 'presence:connections:';
 const USER_IDLE_KEY_PREFIX = 'presence:idle:';
+const USER_LAST_ACTIVE_KEY_PREFIX = 'presence:last-active:';
+const LAST_ACTIVE_TTL_SECONDS = 300; // 5 minutes
 const DEFAULT_TTL_SECONDS = 60; // 1 minute, can be adjusted
 
 @Injectable()
 export class PresenceService {
+  private readonly logger = new Logger(PresenceService.name);
+
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly databaseService: DatabaseService,
@@ -186,6 +190,38 @@ export class PresenceService {
     }
 
     return false; // User still has other connections
+  }
+
+  /**
+   * Record a user's last activity, at most once per five minutes unless forced
+   * (when their last connection closes). Never throws: the heartbeat and
+   * disconnect paths must not depend on it.
+   */
+  async touchLastActive(userId: string, force = false): Promise<void> {
+    try {
+      const key = USER_LAST_ACTIVE_KEY_PREFIX + userId;
+      if (force) {
+        await this.redis.set(key, '1', 'EX', LAST_ACTIVE_TTL_SECONDS);
+      } else {
+        const claimed = await this.redis.set(
+          key,
+          '1',
+          'EX',
+          LAST_ACTIVE_TTL_SECONDS,
+          'NX',
+        );
+        if (!claimed) return;
+      }
+      await this.databaseService.user.updateMany({
+        where: { id: userId },
+        data: { lastActiveAt: new Date() },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to update last active for user ${userId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 
   /**

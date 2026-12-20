@@ -71,6 +71,9 @@ export class PresenceGateway
     // Update idle state for this connection
     await this.presenceService.setConnectionIdle(userId, connectionId, idle);
 
+    // Not awaited: it must not delay the heartbeat, and it never throws
+    void this.presenceService.touchLastActive(userId);
+
     // Only broadcast if this is the user's first connection
     if (wentOnline) {
       await this.broadcastPresence(
@@ -119,6 +122,7 @@ export class PresenceGateway
 
       // Only broadcast if this was the user's last connection
       if (wentOffline) {
+        void this.presenceService.touchLastActive(userId, true);
         await this.broadcastPresence(
           ServerEvents.USER_OFFLINE,
           client.handshake.user,
