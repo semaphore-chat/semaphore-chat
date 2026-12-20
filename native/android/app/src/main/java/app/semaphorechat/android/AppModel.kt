@@ -70,7 +70,8 @@ private const val TAG = "SemaphoreModel"
 const val LINK_NO_ACCESS = "You don't have access to that, or it no longer exists."
 
 /**
- * Tells the model when the device gets a network, for as long as the handle it returns is open.
+ * Tells the model when the device gets a network, for as long as the handle it returns is open. The
+ * one it already has when the watch starts is not news.
  * The platform part is thin (a `ConnectivityManager` callback); the model's logic stays JVM-testable.
  */
 fun interface NetworkWatch {
@@ -78,6 +79,20 @@ fun interface NetworkWatch {
 
     companion object {
         val None = NetworkWatch { AutoCloseable { } }
+    }
+}
+
+/**
+ * Tells a network that came up from [alreadyThere], the one in use when the callback was
+ * registered: Android reports that one at once, which is no reason to try the server again.
+ */
+internal class NewNetworks(private var alreadyThere: Any?) {
+    @Synchronized
+    fun cameUp(network: Any): Boolean {
+        val known = network == alreadyThere
+        // Only the first report can be about it: later it went away and came back.
+        alreadyThere = null
+        return !known
     }
 }
 
@@ -239,11 +254,7 @@ class AppModel(
     init {
         // While the restore can't reach the server, a returning network or foreground retries it.
         scope.launch {
-            startState.collect {
-                val unreachable = it is StartState.Unreachable
-                watchNetwork(unreachable)
-                if (!unreachable) cancelRetryTimer()
-            }
+            startState.collect { watchNetwork() }
         }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
@@ -319,17 +330,25 @@ class AppModel(
      * user leaves for the sign-in screen does nothing.
      */
     private fun restore(server: String, retry: Boolean = false) {
+        // Core's number for this attempt, taken in the same step as ours: after "Sign in again" or a
+        // newer sign-in, core starts nothing for it.
+        var ticket = 0uL
         val attempt = synchronized(retryLock) {
             if (restoreRunning) return
             if (retry && startState.value !is StartState.Unreachable) return
             restoreRunning = true
+            retryTimer?.cancel()
+            retryTimer = null
             startState.value = StartState.Restoring(server)
+            ticket = core.restoreTicket()
             ++restoreAttempt
         }
         if (!retry) navigator.reset(Route.Start)
         scope.launch {
+            // Left for the sign-in screen before this ran: there is nothing to restore any more.
+            if (synchronized(retryLock) { restoreAttempt != attempt }) return@launch
             val outcome = try {
-                core.restoreSession(server)
+                core.restoreSessionWith(server, ticket)
             } catch (failure: CoreException) {
                 RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), true, null))
             }
@@ -447,14 +466,21 @@ class AppModel(
         }
     }
 
-    private fun watchNetwork(on: Boolean) = synchronized(networkLock) {
-        if (on) {
-            if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
-        } else {
-            networkHandle?.close()
-            networkHandle = null
-            networkRetry?.cancel()
-            networkRetry = null
+    /**
+     * One watch from the first unreachable start until the app is in or on the sign-in screen: a
+     * new one for each retry would hear of the network again and again. Reads the state as it is
+     * now, not as the collector saw it.
+     */
+    private fun watchNetwork() = synchronized(networkLock) {
+        when (startState.value) {
+            is StartState.Unreachable -> if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
+            is StartState.Restoring -> Unit
+            else -> {
+                networkHandle?.close()
+                networkHandle = null
+                networkRetry?.cancel()
+                networkRetry = null
+            }
         }
     }
 
@@ -468,13 +494,14 @@ class AppModel(
     }
 
     fun useAnotherServer() {
-        // "Sign in again": a restore still in flight must not write over the sign-in screen.
-        core.cancelRestore()
+        // "Sign in again": a restore still in flight must not write over the sign-in screen. The
+        // number moves first, so one that is only starting sees it and asks core for nothing.
         synchronized(retryLock) {
             restoreAttempt++
             restoreRunning = false
             startState.value = StartState.Starting
         }
+        core.cancelRestore()
         stopAutomaticRetry(resetFailures = true)
         auth.clearBrowserNote()
         toConnect(lastServer.orEmpty(), notice = null)

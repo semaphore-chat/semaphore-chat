@@ -104,11 +104,11 @@ class AppFlowJvmTest {
     private class CountingCore(private val core: SemaphoreCore, private val offline: Boolean = false) : SemaphoreCoreInterface by core {
         val restores = AtomicInteger()
 
-        override suspend fun restoreSession(serverUrl: String): RestoreOutcome {
+        override suspend fun restoreSessionWith(serverUrl: String, ticket: ULong): RestoreOutcome {
             restores.incrementAndGet()
             // A start with no network: the session is kept, not ended.
             if (offline) return RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("NETWORK", "offline", true, null))
-            return core.restoreSession(serverUrl)
+            return core.restoreSessionWith(serverUrl, ticket)
         }
     }
 
@@ -647,7 +647,8 @@ class AppFlowJvmTest {
         until("the unreachable start") { second.model.start.value is StartState.Unreachable }
         // "Try again" while it is still down stays here.
         second.model.retryRestore()
-        until("the retry to fail again") { second.model.start.value is StartState.Unreachable && network.registered.get() >= 1 }
+        until("the retry to fail again") { second.core.restores.get() >= 2 && second.model.start.value is StartState.Unreachable }
+        assertEquals("one watch, however many retries fail", 1, network.registered.get())
         assertEquals(Route.Start, second.model.navigator.top)
         // "Use another server": the connect screen, with the address filled in and the watch gone.
         second.model.useAnotherServer()
@@ -807,7 +808,7 @@ class AppFlowJvmTest {
             run.model.onPasswordChange("pw")
             run.model.signIn()
             until("the sign-in error") { run.model.signIn.value?.error != null }
-            assertEquals(SERVER_ERROR_FALLBACK, run.model.signIn.value?.error)
+            assertEquals("The server had a problem. Try again in a moment.", run.model.signIn.value?.error)
         } finally {
             run.close()
             proxy.close()

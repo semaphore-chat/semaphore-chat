@@ -570,8 +570,10 @@ object SemaphoreHost {
 
     /** [NetworkWatch] over the system's default-network callback: all the platform the model needs. */
     private fun connectivityWatch(connectivity: ConnectivityManager) = NetworkWatch { onAvailable ->
+        val networks = NewNetworks(connectivity.activeNetwork)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                if (!networks.cameUp(network)) return
                 AppLog.d(TAG, "network available")
                 onAvailable()
             }
