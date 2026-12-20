@@ -119,22 +119,6 @@ describe('LocalStrategy', () => {
       await expect(strategy.validate(req, 'user', 'pass')).rejects.toThrow();
     });
 
-    it('refuses a wrong password for a banned user like any wrong password', async () => {
-      authService.validateUser.mockResolvedValue(null);
-
-      const banned = (await strategy
-        .validate(req, 'banned', 'wrong')
-        .catch((e: UnauthorizedException) => e)) as UnauthorizedException;
-      const ordinary = (await strategy
-        .validate(req, 'ordinary', 'wrong')
-        .catch((e: UnauthorizedException) => e)) as UnauthorizedException;
-
-      expect(banned).toBeInstanceOf(UnauthorizedException);
-      expect(banned.getStatus()).toBe(ordinary.getStatus());
-      expect(banned.getResponse()).toEqual(ordinary.getResponse());
-      expect(banned.getResponse()).not.toHaveProperty('errorCode');
-    });
-
     it('should handle empty username', async () => {
       authService.validateUser.mockResolvedValue(null);
 

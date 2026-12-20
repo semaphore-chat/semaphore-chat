@@ -36,10 +36,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Token has been revoked');
     }
 
-    const user = await this.databaseService.user.findUniqueOrThrow({
+    const user = await this.databaseService.user.findUnique({
       where: { id: payload.sub },
       select: { ...PUBLIC_USER_SELECT, banned: true },
     });
+
+    if (!user) {
+      throw new UnauthorizedException('Could not find user');
+    }
 
     if (user.banned) {
       throw new UnauthorizedException('Account has been banned');

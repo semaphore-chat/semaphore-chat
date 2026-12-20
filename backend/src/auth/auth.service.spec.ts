@@ -1243,7 +1243,7 @@ describe('AuthService', () => {
     describe('sessions the sign-in replaces (same device id, #563)', () => {
       beforeEach(() => {
         mockDatabase.$queryRaw.mockResolvedValue([
-          { hashedPassword: '$2b$10$checked-hash' },
+          { hashedPassword: '$2b$10$checked-hash', banned: false },
         ]);
         (service.generateRefreshToken as jest.Mock).mockResolvedValue({
           refreshToken: 'new-refresh-token',
@@ -1299,7 +1299,7 @@ describe('AuthService', () => {
 
     it('issues both tokens when the password is still the one checked', async () => {
       mockDatabase.$queryRaw.mockResolvedValue([
-        { hashedPassword: '$2b$10$checked-hash' },
+        { hashedPassword: '$2b$10$checked-hash', banned: false },
       ]);
 
       const result = await service.issueLoginTokens(user, {
@@ -1322,7 +1322,7 @@ describe('AuthService', () => {
 
     it('hashes the refresh token before the transaction takes its locks', async () => {
       mockDatabase.$queryRaw.mockResolvedValue([
-        { hashedPassword: '$2b$10$checked-hash' },
+        { hashedPassword: '$2b$10$checked-hash', banned: false },
       ]);
 
       await service.issueLoginTokens(user, {});
@@ -1335,7 +1335,7 @@ describe('AuthService', () => {
 
     it('locks the user (shared) before it issues anything', async () => {
       mockDatabase.$queryRaw.mockResolvedValue([
-        { hashedPassword: '$2b$10$checked-hash' },
+        { hashedPassword: '$2b$10$checked-hash', banned: false },
       ]);
 
       await service.issueLoginTokens(user, {});
@@ -1343,7 +1343,7 @@ describe('AuthService', () => {
       expect(mockDatabase.$transaction).toHaveBeenCalled();
       expect(rawQueries()).toEqual([
         expect.stringMatching(
-          /SELECT "hashedPassword" FROM "User" WHERE "id" = \? FOR SHARE/,
+          /SELECT "hashedPassword", "banned" FROM "User" WHERE "id" = \? FOR SHARE/,
         ),
       ]);
       expect(mockDatabase.$queryRaw.mock.calls[0][1]).toBe(user.id);
@@ -1368,11 +1368,27 @@ describe('AuthService', () => {
       expect(service.login).not.toHaveBeenCalled();
     });
 
+    it('refuses with ACCOUNT_BANNED when the user was banned since the password check', async () => {
+      mockDatabase.$queryRaw.mockResolvedValue([
+        { hashedPassword: '$2b$10$checked-hash', banned: true },
+      ]);
+
+      const error = await service.issueLoginTokens(user, {}).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: 'ACCOUNT_BANNED',
+      });
+      expect(service.generateRefreshToken).not.toHaveBeenCalled();
+      expect(service.login).not.toHaveBeenCalled();
+    });
+
     it('signs the access token before the login commits', async () => {
       // A password reset waiting for the login sets its cutoff after the
       // commit: the access token must be older than that
       mockDatabase.$queryRaw.mockResolvedValue([
-        { hashedPassword: '$2b$10$checked-hash' },
+        { hashedPassword: '$2b$10$checked-hash', banned: false },
       ]);
       let committed = false;
       let committedWhenSigned: boolean | undefined;
