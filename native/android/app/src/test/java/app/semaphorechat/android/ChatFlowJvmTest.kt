@@ -409,9 +409,8 @@ class ChatFlowJvmTest {
             until("the typed mentions confirmed") { last()?.let { it.state == MessageState.Sent && words(it).startsWith("ping") } == true }
             control("delay_route", """{"operationId":"MembershipController_searchCommunityMembers","ms":0}""")
             val targets = last()!!.pieces.mapNotNull { (it.kind as? PieceKind.Mention)?.target }
-            assertEquals(listOf(MentionTarget.User(member.id)), targets)
-            // The #channel went as a channel mention (core draws a name-less channel mention as
-            // nothing yet: a reader-side gap, filed separately), so check what the server got.
+            // The #channel went as a channel mention, and reads back as one.
+            assertEquals(listOf(MentionTarget.User(member.id), MentionTarget.Channel(channelId)), targets)
             assertEquals(channelMentionsBefore + 1, channelMentionsSent())
             // "#" lists channels.
             composer.onDraftChange(TextFieldValue("#", TextRange(1)))
