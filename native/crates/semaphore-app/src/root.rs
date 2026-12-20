@@ -1243,11 +1243,22 @@ impl AppRoot {
                 server_url,
                 username,
                 password,
-            } => exec.fire(async move {
-                if let Err(error) = core.sign_in(server_url, username, password).await {
-                    log::warn!("signing in: {error}");
-                }
-            }),
+            } => {
+                // However it ends, the screen sends again: `reconcile` skips a session that is
+                // unchanged, so a second identical failure would leave the spinner on.
+                let auth = auth.downgrade();
+                exec.run(
+                    window,
+                    cx,
+                    async move { core.sign_in(server_url, username, password).await },
+                    move |_, result, _, cx| {
+                        if let Err(error) = result {
+                            log::warn!("signing in: {error}");
+                        }
+                        auth.update(cx, |auth, cx| auth.clear_busy(cx)).ok();
+                    },
+                );
+            }
             AuthEvent::ChangeServer => {
                 self.server = None;
                 auth.update(cx, |auth, cx| {
@@ -1492,6 +1503,7 @@ impl AppRoot {
         match event {
             ShellEvent::Retry => core.retry_failed(),
             ShellEvent::SignOut => self.sign_out(cx),
+            ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),
             ShellEvent::Navigated(route) => {
                 self.inbox_navigated(route, cx);

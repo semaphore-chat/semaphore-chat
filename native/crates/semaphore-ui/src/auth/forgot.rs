@@ -3,7 +3,9 @@
 //! whole URL or just the token) and opens the native reset screen with it.
 
 use super::{brand, card, event_link, page, title};
-use crate::kit::{Alert, Button, Severity, TextField, Variant, spacing, text, text_state};
+use crate::kit::{
+    Alert, Button, Severity, TextField, Variant, spacing, submit_on_enter, text, text_state,
+};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
@@ -26,9 +28,9 @@ pub use semaphore_core::auth_forms::{
 };
 
 pub struct ForgotPasswordScreen {
-    email: Entity<InputState>,
+    pub(super) email: Entity<InputState>,
     /// The pasted reset link or token, on the success card.
-    reset_link: Entity<InputState>,
+    pub(super) reset_link: Entity<InputState>,
     busy: bool,
     sent: bool,
     error: Option<String>,
@@ -47,10 +49,22 @@ impl ForgotPasswordScreen {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let email = text_state(window, cx, false);
         let reset_link = text_state(window, cx, false);
-        let _subscriptions = vec![
+        let mut _subscriptions = vec![
             cx.observe(&email, |_, _, cx| cx.notify()),
             cx.observe(&reset_link, |_, _, cx| cx.notify()),
         ];
+        _subscriptions.extend(submit_on_enter(
+            std::slice::from_ref(&email),
+            window,
+            cx,
+            |screen, _, cx| screen.submit(cx),
+        ));
+        _subscriptions.extend(submit_on_enter(
+            std::slice::from_ref(&reset_link),
+            window,
+            cx,
+            |screen, _, cx| screen.open_pasted_link(cx),
+        ));
         Self {
             email,
             reset_link,

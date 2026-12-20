@@ -1721,3 +1721,16 @@ fn the_leave_question_adds_the_call_when_in_one(cx: &mut TestAppContext) {
     assert_eq!(super::leave_description(false), super::LEAVE_DESCRIPTION);
     assert!(super::leave_description(true).ends_with("You'll also leave the voice call."));
 }
+
+#[gpui_kit::test]
+fn the_account_menu_opens_the_shortcuts(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell(cx, 1280., general());
+    click(cx, "user-card-menu");
+    assert!(has(cx, "account-shortcuts"));
+    click(cx, "account-shortcuts");
+    assert!(!has(cx, "account-menu"), "a choice closes the menu");
+    assert_eq!(
+        count(&events, |event| matches!(event, ShellEvent::OpenShortcuts)),
+        1
+    );
+}

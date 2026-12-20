@@ -36,7 +36,7 @@ pub use reset::{
 
 use crate::kit::{
     Alert, Button, ButtonSize, LiveElement, SelectField, Severity, Spinner, TextField, Variant,
-    link, select_state, spacing, text, text_state,
+    link, select_state, spacing, submit_on_enter, text, text_state,
 };
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::accesskit::Live;
@@ -67,7 +67,7 @@ fn scheme_index(scheme: ServerScheme) -> usize {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AuthEvent {
     /// U-freeze (US1): "Set it up in a browser": the owner opens `url` with the system's link
     /// handler (`ServerInfo::needs_setup`).
@@ -91,6 +91,39 @@ pub enum AuthEvent {
     ChangeServer,
     ForgotPassword,
     Register,
+}
+
+/// Written by hand so a log of an event never holds the password.
+impl std::fmt::Debug for AuthEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OpenInBrowser { url } => {
+                f.debug_struct("OpenInBrowser").field("url", url).finish()
+            }
+            Self::ConnectServer { url, name } => f
+                .debug_struct("ConnectServer")
+                .field("url", url)
+                .field("name", name)
+                .finish(),
+            Self::SignIn {
+                server_url,
+                username,
+                ..
+            } => f
+                .debug_struct("SignIn")
+                .field("server_url", server_url)
+                .field("username", username)
+                .finish_non_exhaustive(),
+            Self::BrowserSignIn { server_url } => f
+                .debug_struct("BrowserSignIn")
+                .field("server_url", server_url)
+                .finish(),
+            Self::CancelBrowserSignIn => f.write_str("CancelBrowserSignIn"),
+            Self::ChangeServer => f.write_str("ChangeServer"),
+            Self::ForgotPassword => f.write_str("ForgotPassword"),
+            Self::Register => f.write_str("Register"),
+        }
+    }
 }
 
 /// `BrowserLoginPhase` and `BrowserLoginError`.
@@ -159,6 +192,12 @@ pub struct AuthScreen {
     password: Entity<InputState>,
     /// What the host field says is wrong, shown after a blur or Connect.
     url_error: Option<String>,
+    /// A sign-in is on its way: Enter and the button send nothing more until the app calls
+    /// [`AuthScreen::clear_busy`].
+    busy: bool,
+    /// Under the username or password, until the next keystroke in that field.
+    username_error: Option<&'static str>,
+    password_error: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
     focus: FocusHandle,
     took_focus: bool,
@@ -197,10 +236,35 @@ impl AuthScreen {
             window,
             cx,
         );
-        let _subscriptions = vec![
+        let server_name = text_state(window, cx, false);
+        let username = text_state(window, cx, false);
+        let password = text_state(window, cx, true);
+        let mut _subscriptions = vec![
             cx.subscribe_in(&server_url, window, Self::on_server_url_event),
             cx.observe(&server_scheme, |_, _, cx| cx.notify()),
+            cx.subscribe(&username, |screen, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && screen.username_error.take().is_some() {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&password, |screen, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && screen.password_error.take().is_some() {
+                    cx.notify();
+                }
+            }),
         ];
+        _subscriptions.extend(submit_on_enter(
+            &[username.clone(), password.clone()],
+            window,
+            cx,
+            Self::submit_sign_in,
+        ));
+        _subscriptions.extend(submit_on_enter(
+            &[server_url.clone(), server_name.clone()],
+            window,
+            cx,
+            |screen, _, cx| screen.submit_server(cx),
+        ));
         Self {
             step,
             session: SessionState::SignedOut,
@@ -208,10 +272,13 @@ impl AuthScreen {
             setup_url: None,
             server_scheme,
             server_url,
-            server_name: text_state(window, cx, false),
-            username: text_state(window, cx, false),
-            password: text_state(window, cx, true),
+            server_name,
+            username,
+            password,
             url_error: None,
+            busy: false,
+            username_error: None,
+            password_error: None,
             _subscriptions,
             focus: cx.focus_handle(),
             took_focus: false,
@@ -281,6 +348,9 @@ impl AuthScreen {
     /// Connect: only a canonical address goes to the owner; anything else stays here as the
     /// field's error.
     fn submit_server(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.step, AuthStep::ServerUrl { testing: true, .. }) {
+            return;
+        }
         let input = ServerInput {
             scheme: self.selected_scheme(cx),
             host: self.server_url.read(cx).value().to_string(),
@@ -298,6 +368,49 @@ impl AuthScreen {
                 self.url_error = Some(error.to_string());
                 cx.notify();
             }
+        }
+    }
+
+    /// Sign in, for the button and Enter. Returns while a sign-in is on its way. An empty
+    /// username or password is named on its field, which takes focus, and nothing is sent.
+    pub(crate) fn submit_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let AuthStep::SignIn { server_url, .. } = &self.step else {
+            return;
+        };
+        let server_url = server_url.clone();
+        let username = self.username.read(cx).value().to_string();
+        let password = self.password.read(cx).value().to_string();
+        self.username_error = username.trim().is_empty().then_some("Enter your username.");
+        self.password_error = password.is_empty().then_some("Enter your password.");
+        if self.username_error.is_some() || self.password_error.is_some() {
+            let first = if self.username_error.is_some() {
+                &self.username
+            } else {
+                &self.password
+            };
+            first.update(cx, |field, cx| field.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        cx.emit(AuthEvent::SignIn {
+            server_url,
+            username,
+            password,
+        });
+    }
+
+    /// A sign-in ended, however it ended: the button and Enter send again. The app calls this
+    /// when `Core::sign_in` returns, since a second identical failure leaves the session as it
+    /// was and so never tells this screen.
+    pub fn clear_busy(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            self.busy = false;
+            cx.notify();
         }
     }
 
@@ -556,29 +669,18 @@ impl AuthScreen {
                 ))
         };
 
-        let (username_state, password_state) = (self.username.clone(), self.password.clone());
         let submit = {
             let view = view.clone();
-            let server_url = server_url.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let username = username_state.read(cx).value().to_string();
-                let password = password_state.read(cx).value().to_string();
-                let server_url = server_url.clone();
-                view.update(cx, |_, cx| {
-                    cx.emit(AuthEvent::SignIn {
-                        server_url,
-                        username,
-                        password,
-                    });
-                })
-                .ok();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                view.update(cx, |screen, cx| screen.submit_sign_in(window, cx))
+                    .ok();
             }
         };
         let browser_available = browser != BrowserLogin::Unavailable;
         let login = Button::new("auth-login", "Sign in")
             .text()
             .full_width()
-            .loading(signing_in)
+            .loading(signing_in || self.busy)
             .on_click(submit);
         let login = if browser_available {
             login.soft()
@@ -637,12 +739,22 @@ impl AuthScreen {
                     ))
                     .child(or_divider(&sem))
                 })
-                .child(div().w_full().mb(spacing(2.)).child(
-                    TextField::new("auth-username", &self.username, "Username").required(true),
-                ))
-                .child(div().w_full().mb(spacing(2.)).child(
-                    TextField::new("auth-password", &self.password, "Password").required(true),
-                ))
+                .child(
+                    div().w_full().mb(spacing(2.)).child(
+                        TextField::new("auth-username", &self.username, "Username")
+                            .required(true)
+                            .error(self.username_error.is_some())
+                            .when_some(self.username_error, |field, message| field.helper(message)),
+                    ),
+                )
+                .child(
+                    div().w_full().mb(spacing(2.)).child(
+                        TextField::new("auth-password", &self.password, "Password")
+                            .required(true)
+                            .error(self.password_error.is_some())
+                            .when_some(self.password_error, |field, message| field.helper(message)),
+                    ),
+                )
                 .child(div().w_full().mb(spacing(2.)).child(login))
                 .when(password_reset, |form| {
                     form.child(div().mb(spacing(1.)).child(link(
@@ -1061,6 +1173,15 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 window,
                 cx,
             )
+        }),
+        Story::new("auth-sign-in-empty-fields", |_, window, cx| {
+            cx.new(|cx| {
+                let mut screen = AuthScreen::new(sign_in(BrowserLogin::Idle, None), window, cx);
+                screen.username_error = Some("Enter your username.");
+                screen.password_error = Some("Enter your password.");
+                screen
+            })
+            .into()
         }),
         Story::new("auth-signing-in", |_, window, cx| {
             screen(

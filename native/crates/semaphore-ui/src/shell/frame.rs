@@ -710,6 +710,23 @@ impl Shell {
         }
         entries.push(
             item(
+                "account-shortcuts",
+                "Keyboard shortcuts",
+                LoungeIcon::Keyboard,
+                |_, _, cx| cx.emit(ShellEvent::OpenShortcuts),
+            )
+            .shortcut([
+                if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl"
+                },
+                "/",
+            ])
+            .into(),
+        );
+        entries.push(
+            item(
                 "account-about",
                 "About Semaphore Chat",
                 LoungeIcon::Info,
@@ -736,7 +753,7 @@ impl Shell {
         div()
             .id("account-menu")
             .test_support()
-            .w(px(240.))
+            .w(px(272.))
             .occlude()
             .on_mouse_down_out(move |_, _, cx| {
                 outside

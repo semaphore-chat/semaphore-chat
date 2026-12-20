@@ -1019,3 +1019,324 @@ fn the_forgot_card_takes_a_pasted_reset_link(cx: &mut TestAppContext) {
     rig.click(cx, "forgot-reset-open");
     assert_eq!(rig.events().len(), 1, "a bad link is refused");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Enter submits, and an empty sign-in names what is missing.
+
+use crate::dms::rig::Rig;
+use gpui_kit::component::input::InputState;
+use gpui_kit::test::TestInput;
+use gpui_kit::{Bounds, ElementInputHandler};
+
+/// Puts `text` in a field, as a paste would.
+fn fill<V: 'static, E: Clone + 'static>(
+    rig: &Rig<V, E>,
+    cx: &mut TestAppContext,
+    field: impl FnOnce(&V) -> Entity<InputState>,
+    text: &str,
+) {
+    let text = text.to_owned();
+    rig.with(cx, |view, window, cx| {
+        let field = field(view.read(cx));
+        field.update(cx, |field, cx| field.set_value(text, window, cx));
+    });
+}
+
+/// Focuses a field, then presses `key` in it.
+fn press_in<V: 'static, E: Clone + 'static>(
+    rig: &Rig<V, E>,
+    cx: &mut TestAppContext,
+    field: impl FnOnce(&V) -> Entity<InputState>,
+    key: &str,
+) {
+    rig.with(cx, |view, window, cx| {
+        let field = field(view.read(cx));
+        field.update(cx, |field, cx| field.focus(window, cx));
+    });
+    rig.with(cx, |_, window, cx| window.press(key, cx));
+}
+
+fn sign_in_rig(cx: &mut TestAppContext) -> Rig<AuthScreen, AuthEvent> {
+    rig(cx, 1280., |window, cx| {
+        AuthScreen::new(sign_in_step(), window, cx)
+    })
+}
+
+fn signed_in_as_ava(server_url: &str) -> AuthEvent {
+    AuthEvent::SignIn {
+        server_url: server_url.into(),
+        username: "ava".into(),
+        password: "hunter2hunter2".into(),
+    }
+}
+
+/// One window per case: a press goes to every open window.
+mod enter_submits_each_form {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn sign_in(cx: &mut TestAppContext) {
+        let rig = sign_in_rig(cx);
+        fill(&rig, cx, |s| s.username.clone(), "ava");
+        fill(&rig, cx, |s| s.password.clone(), "hunter2hunter2");
+        press_in(&rig, cx, |s| s.password.clone(), "enter");
+        assert_eq!(rig.events(), [signed_in_as_ava("https://chat.example.com")]);
+        rig.with(cx, |screen, _, cx| {
+            screen.update(cx, |screen, cx| screen.clear_busy(cx))
+        });
+        rig.clear();
+        press_in(&rig, cx, |s| s.username.clone(), "enter");
+        assert_eq!(rig.events(), [signed_in_as_ava("https://chat.example.com")]);
+    }
+
+    #[gpui_kit::test]
+    fn register(cx: &mut TestAppContext) {
+        let rig = rig(cx, 390., RegisterScreen::new);
+        rig.with(cx, |screen, window, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.preset("ava", "", "hunter2hunter2", "", window, cx);
+                screen.set_invite_code("WELCOME".into(), window, cx);
+            })
+        });
+        press_in(&rig, cx, |s| s.password.clone(), "enter");
+        assert_eq!(
+            rig.events(),
+            [RegisterEvent::Submit(form(
+                "ava",
+                None,
+                "hunter2hunter2",
+                "WELCOME"
+            ))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn forgot(cx: &mut TestAppContext) {
+        let rig = rig(cx, 390., ForgotPasswordScreen::new);
+        rig.with(cx, |screen, window, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.preset("ava@example.com", window, cx);
+                screen.set_server_url(Some("https://chat.example.com".into()), cx);
+            })
+        });
+        press_in(&rig, cx, |s| s.email.clone(), "enter");
+        assert_eq!(
+            rig.events(),
+            [ForgotEvent::Submit {
+                email: "ava@example.com".into()
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_pasted_reset_link(cx: &mut TestAppContext) {
+        let rig = rig(cx, 390., ForgotPasswordScreen::new);
+        rig.with(cx, |screen, window, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.set_sent(true, cx);
+                screen.set_server_url(Some("https://chat.example.com".into()), cx);
+                screen.preset_reset_link(
+                    "https://chat.example.com/reset-password?token=aB3x9Q2w",
+                    window,
+                    cx,
+                );
+            })
+        });
+        press_in(&rig, cx, |s| s.reset_link.clone(), "enter");
+        assert_eq!(
+            rig.events(),
+            [ForgotEvent::OpenReset {
+                token: "aB3x9Q2w".into()
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reset(cx: &mut TestAppContext) {
+        let rig = rig(cx, 390., |window, cx| {
+            ResetPasswordScreen::new(
+                Some("tok".into()),
+                Some("chat.example.com".into()),
+                window,
+                cx,
+            )
+        });
+        rig.with(cx, |screen, window, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.preset("hunter2hunter2", "hunter2hunter2", window, cx)
+            })
+        });
+        press_in(&rig, cx, |s| s.confirm.clone(), "enter");
+        assert_eq!(
+            rig.events(),
+            [ResetEvent::Submit {
+                token: "tok".into(),
+                password: "hunter2hunter2".into()
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_server_address(cx: &mut TestAppContext) {
+        let rig = rig(cx, 1280., |window, cx| {
+            AuthScreen::new(
+                AuthStep::ServerUrl {
+                    testing: false,
+                    error: None,
+                },
+                window,
+                cx,
+            )
+        });
+        fill(&rig, cx, |s| s.server_url.clone(), "chat.example.com");
+        press_in(&rig, cx, |s| s.server_url.clone(), "enter");
+        assert_eq!(
+            rig.events(),
+            [AuthEvent::ConnectServer {
+                url: "https://chat.example.com".into(),
+                name: None
+            }]
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn enter_with_shift_or_the_secondary_key_does_not_submit(cx: &mut TestAppContext) {
+    let rig = sign_in_rig(cx);
+    fill(&rig, cx, |s| s.username.clone(), "ava");
+    fill(&rig, cx, |s| s.password.clone(), "hunter2hunter2");
+    for key in ["shift-enter", "ctrl-enter"] {
+        press_in(&rig, cx, |s| s.password.clone(), key);
+        assert!(rig.events().is_empty(), "{key} sends nothing");
+    }
+    press_in(&rig, cx, |s| s.password.clone(), "enter");
+    assert_eq!(rig.events().len(), 1);
+}
+
+#[gpui_kit::test]
+fn enter_while_composing_does_not_submit(cx: &mut TestAppContext) {
+    let rig = sign_in_rig(cx);
+    fill(&rig, cx, |s| s.username.clone(), "ava");
+    fill(&rig, cx, |s| s.password.clone(), "hunter2hunter2");
+    let field = rig.with(cx, |screen, _, cx| screen.read(cx).username.clone());
+    let marked = rig.with(cx, |_, window, cx| {
+        let mut input = TestInput::new(
+            ElementInputHandler::new(Bounds::default(), field.clone()),
+            window,
+        );
+        input.compose_text(None, "にほん", Some(3..3), cx);
+        input.marked_text_range(cx)
+    });
+    assert!(marked.is_some(), "the field holds marked text");
+    press_in(&rig, cx, |s| s.username.clone(), "enter");
+    assert!(rig.events().is_empty(), "that Enter belongs to the IME");
+    // Committed, the next Enter submits.
+    rig.with(cx, |_, window, cx| {
+        let mut input = TestInput::new(
+            ElementInputHandler::new(Bounds::default(), field.clone()),
+            window,
+        );
+        input.commit_text("日本", cx);
+        assert_eq!(input.marked_text_range(cx), None);
+    });
+    press_in(&rig, cx, |s| s.username.clone(), "enter");
+    assert_eq!(rig.events().len(), 1);
+}
+
+#[gpui_kit::test]
+fn enter_twice_sends_one_request(cx: &mut TestAppContext) {
+    let rig = sign_in_rig(cx);
+    fill(&rig, cx, |s| s.username.clone(), "ava");
+    fill(&rig, cx, |s| s.password.clone(), "hunter2hunter2");
+    press_in(&rig, cx, |s| s.password.clone(), "enter");
+    press_in(&rig, cx, |s| s.password.clone(), "enter");
+    rig.click(cx, "auth-login");
+    assert_eq!(rig.events().len(), 1, "Enter and the button share one busy");
+    // The app ends the sign-in, however it ended: the next try goes out.
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| screen.clear_busy(cx))
+    });
+    rig.click(cx, "auth-login");
+    assert_eq!(rig.events().len(), 2);
+}
+
+#[gpui_kit::test]
+fn enter_on_the_server_address_waits_while_it_is_tested(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1280., |window, cx| {
+        AuthScreen::new(
+            AuthStep::ServerUrl {
+                testing: true,
+                error: None,
+            },
+            window,
+            cx,
+        )
+    });
+    fill(&rig, cx, |s| s.server_url.clone(), "chat.example.com");
+    press_in(&rig, cx, |s| s.server_url.clone(), "enter");
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn empty_fields_are_named_and_nothing_is_sent(cx: &mut TestAppContext) {
+    let rig = sign_in_rig(cx);
+    let state = |rig: &Rig<AuthScreen, AuthEvent>, cx: &mut TestAppContext| {
+        rig.with(cx, |screen, window, cx| {
+            let screen = screen.read(cx);
+            (
+                screen.username_error,
+                screen.password_error,
+                screen.username.read(cx).focus_handle(cx).is_focused(window),
+                screen.password.read(cx).focus_handle(cx).is_focused(window),
+                screen.busy,
+            )
+        })
+    };
+    rig.click(cx, "auth-login");
+    assert!(rig.events().is_empty());
+    assert_eq!(
+        state(&rig, cx),
+        (
+            Some("Enter your username."),
+            Some("Enter your password."),
+            true,
+            false,
+            false
+        ),
+        "both are named; the first takes focus; the screen is not busy"
+    );
+
+    // A username of spaces is empty. With the username in, only the password is named.
+    fill(&rig, cx, |s| s.username.clone(), "   ");
+    press_in(&rig, cx, |s| s.username.clone(), "enter");
+    assert_eq!(state(&rig, cx).0, Some("Enter your username."));
+    rig.with(cx, |_, window, cx| window.input("ava", cx));
+    assert_eq!(
+        state(&rig, cx).0,
+        None,
+        "typing clears that field's message"
+    );
+    assert_eq!(state(&rig, cx).1, Some("Enter your password."));
+    press_in(&rig, cx, |s| s.username.clone(), "enter");
+    assert!(rig.events().is_empty());
+    assert_eq!(
+        state(&rig, cx),
+        (None, Some("Enter your password."), false, true, false)
+    );
+
+    // Typing a key into the focused password clears its message; then it sends.
+    rig.with(cx, |_, window, cx| window.input("hunter2hunter2", cx));
+    assert_eq!(state(&rig, cx).1, None);
+    fill(&rig, cx, |s| s.username.clone(), "ava");
+    rig.click(cx, "auth-login");
+    assert_eq!(rig.events(), [signed_in_as_ava("https://chat.example.com")]);
+    assert!(state(&rig, cx).4, "busy once it is sent");
+}
+
+#[test]
+fn an_auth_event_debug_leaves_the_password_out() {
+    let text = format!("{:?}", signed_in_as_ava("https://chat.example.com"));
+    assert!(!text.contains("hunter2hunter2"), "{text}");
+    assert!(text.contains("https://chat.example.com"), "{text}");
+    assert!(text.contains("SignIn"), "{text}");
+}

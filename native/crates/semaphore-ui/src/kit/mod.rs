@@ -78,7 +78,7 @@ pub use display::{
     PillTone, Presence, ProgressTone, Severity, Skeleton, SkeletonLine, Spinner, StackPerson,
     Toast, ToastTone, count_words, reduced_motion, set_reduced_motion,
 };
-pub use fields::{FieldShape, SelectField, TextField, select_state, text_state};
+pub use fields::{FieldShape, SelectField, TextField, select_state, submit_on_enter, text_state};
 pub(crate) use fields::{label_row as field_label_row, message as field_message};
 pub use layout::{
     AppFrame, CallSlot, CallStack, PANE_MIN, PanelPane, PhonePane, SettingsLayout, SettingsPane,

@@ -11,7 +11,7 @@ use super::look::{Surface, c, focus_ring, stand_out_fill, styled_text};
 use crate::theme::SemTheme;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -24,6 +24,43 @@ use semaphore_design::{LoungeIcon, Palette};
 /// A text state for [`TextField`]. Hold it in your view: it is the field's value and focus.
 pub fn text_state(window: &mut Window, cx: &mut App, masked: bool) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).masked(masked))
+}
+
+/// Enter in any of these fields calls `submit`: the view's own button method, so its busy check
+/// is the one a click meets. A plain Enter only: not with Shift or the secondary key, and not
+/// while an input method has marked text in the field (that Enter commits the composition).
+/// Hold the subscriptions in the view.
+pub fn submit_on_enter<V: 'static>(
+    fields: &[Entity<InputState>],
+    window: &mut Window,
+    cx: &mut Context<V>,
+    submit: impl Fn(&mut V, &mut Window, &mut Context<V>) + Clone + 'static,
+) -> Vec<Subscription> {
+    fields
+        .iter()
+        .map(|field| {
+            let submit = submit.clone();
+            cx.subscribe_in(
+                field,
+                window,
+                move |view, field, event: &InputEvent, window, cx| {
+                    let InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } = event
+                    else {
+                        return;
+                    };
+                    let composing = field
+                        .update(cx, |field, cx| field.marked_text_range(window, cx))
+                        .is_some();
+                    if !composing {
+                        submit(view, window, cx);
+                    }
+                },
+            )
+        })
+        .collect()
 }
 
 /// A state for [`SelectField`] over a fixed list of labels.
