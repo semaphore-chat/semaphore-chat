@@ -4,8 +4,8 @@
 //! - **When.** In a call (not joining), away from the call view, on a window wider than a phone
 //!   and big enough for the narrowest card, while a watched stream is still published. Otherwise
 //!   no card, and the call surface draws its own picture as before.
-//! - **Which stream.** The call view's own (filling the window, spotlit, or pinned) while it is
-//!   watched; else the latest watched share; else the latest watched camera.
+//! - **Which stream.** The call view's own (filling the window, spotlit, or pinned, else the last one
+//!   opened from outside, as in Grid) while it is watched; else the latest watched share; else the latest watched camera.
 //! - **Asking for video.** The card shares the surface's `DemandKeeper` (the two never both draw
 //!   a picture): it asks for its stream at the card's size, and gives it back when it isn't drawn.
 //! - **Mute stream.** A share's volume to 0, remembering what it was (`Calls::muted_from`);
@@ -49,7 +49,8 @@ pub(super) fn pick_stream(
     if let Some(view) = view {
         let own = by_key(view.fill.as_ref())
             .or_else(|| by_key(view.spotlit.as_ref()).filter(|_| view.mode == StageMode::Spotlight))
-            .or_else(|| by_key(view.pinned.as_ref()).filter(|_| view.mode == StageMode::Sidebar));
+            .or_else(|| by_key(view.pinned.as_ref()).filter(|_| view.mode == StageMode::Sidebar))
+            .or_else(|| by_key(view.opened.as_ref()));
         if let Some(own) = own {
             return Some(own.clone());
         }
@@ -374,7 +375,7 @@ mod tests {
             "the share watched last"
         );
         let mut view = StageView::default();
-        view.spotlight(&cam("gracie").tile_key());
+        view.toggle_spotlight(&cam("gracie").tile_key());
         assert_eq!(
             pick_stream(&voice, &watched, &at, Some(&view)),
             Some(cam("gracie")),
@@ -394,11 +395,34 @@ mod tests {
             "a pin outside Sidebar doesn't count"
         );
         let mut view = StageView::default();
-        view.spotlight(&cam("ben").tile_key());
+        view.toggle_spotlight(&cam("ben").tile_key());
         assert_eq!(
             pick_stream(&voice, &watched, &at, Some(&view)),
             Some(scr("aiko")),
             "a spotlit stream that isn't watched doesn't count"
+        );
+        // Opened from outside while the layout is Grid: nothing is spotlit or pinned, and the card
+        // still follows it, but only while it is watched.
+        let mut view = StageView::default();
+        view.open(&scr("pri").tile_key());
+        assert_eq!(view.mode, StageMode::Grid);
+        assert_eq!(
+            pick_stream(&voice, &watched, &at, Some(&view)),
+            Some(scr("pri")),
+            "opened in Grid"
+        );
+        view.toggle_spotlight(&cam("gracie").tile_key());
+        assert_eq!(
+            pick_stream(&voice, &watched, &at, Some(&view)),
+            Some(cam("gracie")),
+            "a spotlit stream wins over the one opened"
+        );
+        let mut view = StageView::default();
+        view.open(&cam("ben").tile_key());
+        assert_eq!(
+            pick_stream(&voice, &watched, &at, Some(&view)),
+            Some(scr("aiko")),
+            "an opened stream that isn't watched doesn't count"
         );
         let cameras = vec![cam("pri"), cam("gracie")];
         assert_eq!(

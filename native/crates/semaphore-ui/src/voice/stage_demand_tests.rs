@@ -8,7 +8,10 @@
 
 use super::VideoPath;
 use super::frames::VideoFrames;
-use super::model::{StageMode, StreamKind, TileDemand, VoiceController, VoiceStageModel, Watch};
+use super::model::{
+    CallViewPrefs, StageMode, StreamKind, TileDemand, TileFilter, VoiceController, VoiceStageModel,
+    Watch,
+};
 use super::stage::VoiceStage;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -27,6 +30,8 @@ struct Recorder(
     Mutex<Vec<Vec<TileDemand>>>,
     Mutex<Vec<(Watch, bool)>>,
     Mutex<Vec<u32>>,
+    Mutex<Vec<CallViewPrefs>>,
+    Mutex<u32>,
 );
 
 impl Recorder {
@@ -51,6 +56,12 @@ impl VoiceController for Recorder {
     }
     fn set_screen_share_volume(&self, _: String, percent: u32) {
         self.2.lock().unwrap().push(percent);
+    }
+    fn remember_call_view(&self, prefs: CallViewPrefs) {
+        self.3.lock().unwrap().push(prefs);
+    }
+    fn toggle_screen_share(&self) {
+        *self.4.lock().unwrap() += 1;
     }
 }
 
@@ -113,6 +124,10 @@ fn open(cx: &mut TestAppContext) -> Open {
 }
 
 fn open_with(cx: &mut TestAppContext, model: VoiceStageModel) -> Open {
+    open_sized(cx, model, 1000., 700.)
+}
+
+fn open_sized(cx: &mut TestAppContext, model: VoiceStageModel, width: f32, height: f32) -> Open {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::init(cx);
@@ -123,7 +138,7 @@ fn open_with(cx: &mut TestAppContext, model: VoiceStageModel) -> Open {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: Point::default(),
-            size: size(px(1000.), px(700.)),
+            size: size(px(width), px(height)),
         })),
         ..Default::default()
     };
@@ -585,42 +600,367 @@ fn the_speaker_takes_keys_and_says_its_volume(cx: &mut TestAppContext) {
     assert!(named(cx, "Screen volume, muted. Unmute"));
 }
 
-/// Your hidden camera leaves the grid for the layout bar's pill, and Show brings it back.
-#[gpui_kit::test]
-fn the_hidden_pill_shows_and_show_brings_you_back(cx: &mut TestAppContext) {
+fn me_with(camera: bool, screen: bool) -> ParticipantView {
+    ParticipantView {
+        identity: "me".into(),
+        is_self: true,
+        camera: camera.then(|| VideoTrackView {
+            track_sid: "TR_me".into(),
+            width: 1280,
+            height: 720,
+        }),
+        screen_share: screen.then(|| VideoTrackView {
+            track_sid: "TR_me_screen".into(),
+            width: 1920,
+            height: 1080,
+        }),
+        ..Default::default()
+    }
+}
+
+fn with_me(me: ParticipantView) -> VoiceStageModel {
     let mut model = sharing();
-    model.voice.participants.insert(
-        0,
-        ParticipantView {
-            identity: "me".into(),
-            is_self: true,
-            camera: Some(VideoTrackView {
-                track_sid: "TR_me".into(),
-                width: 1280,
-                height: 720,
-            }),
-            ..Default::default()
-        },
-    );
-    let open = open_with(cx, model);
+    model.voice.participants.insert(0, me);
+    model
+}
+
+fn has(cx: &mut TestAppContext, open: &Open, id: &'static str) -> bool {
+    cx.update_window(open.window, |_, window, _| window.try_find(id).is_some())
+        .expect("window")
+}
+
+fn set_view(cx: &mut TestAppContext, open: &Open, view: super::model::StageView) {
+    let stage = stage_of(open, cx);
+    cx.update(|cx| stage.update(cx, |stage, cx| stage.set_view(view, cx)));
     draw(cx, open.window);
-    let has = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(open.window, |_, window, _| window.try_find(id).is_some())
-            .expect("window")
-    };
-    assert!(has(cx, "tile-me-camera") && !has(cx, "voice-self-hidden"));
-    let stage = stage_of(&open, cx);
+}
+
+fn view_of(cx: &mut TestAppContext, open: &Open) -> super::model::StageView {
+    let stage = stage_of(open, cx);
+    cx.update(|cx| stage.read(cx).view().clone())
+}
+
+/// Your hidden camera leaves the grid for the toolbar's pill, and Show brings it back.
+#[gpui_kit::test]
+fn the_hidden_camera_pill_shows_and_show_brings_it_back(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(true, false)));
+    draw(cx, open.window);
+    assert!(has(cx, &open, "tile-me-camera") && !has(cx, &open, "voice-self-hidden-camera"));
     let view = super::model::StageView {
         hide_camera: true,
         ..Default::default()
     };
-    cx.update(|cx| stage.update(cx, |stage, cx| stage.set_view(view, cx)));
+    set_view(cx, &open, view);
+    assert!(!has(cx, &open, "tile-me-camera") && has(cx, &open, "voice-self-hidden-camera"));
+    assert!(!has(cx, &open, "voice-self-hidden-screen"));
+    click(cx, &open, "voice-self-show-camera");
+    assert!(has(cx, &open, "tile-me-camera") && !has(cx, &open, "voice-self-hidden-camera"));
+    assert_eq!(view_of(cx, &open), super::model::StageView::default());
+}
+
+/// Each pill brings back only its own stream: hiding both leaves two pills, and Show on one
+/// leaves the other hidden.
+#[gpui_kit::test]
+fn each_hidden_pill_restores_only_its_own_stream(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(true, true)));
     draw(cx, open.window);
-    assert!(!has(cx, "tile-me-camera") && has(cx, "voice-self-hidden"));
-    click(cx, &open, "voice-self-show");
-    assert!(has(cx, "tile-me-camera") && !has(cx, "voice-self-hidden"));
-    assert_eq!(
-        cx.update(|cx| stage.read(cx).view().clone()),
-        super::model::StageView::default()
+    assert!(has(cx, &open, "tile-me-camera") && has(cx, &open, "tile-me-screen"));
+    let view = super::model::StageView {
+        hide_camera: true,
+        hide_screen: true,
+        ..Default::default()
+    };
+    set_view(cx, &open, view);
+    assert!(!has(cx, &open, "tile-me-camera") && !has(cx, &open, "tile-me-screen"));
+    assert!(
+        has(cx, &open, "voice-self-hidden-camera") && has(cx, &open, "voice-self-hidden-screen")
     );
+    click(cx, &open, "voice-self-show-screen");
+    assert!(has(cx, &open, "tile-me-screen") && !has(cx, &open, "tile-me-camera"));
+    assert!(
+        has(cx, &open, "voice-self-hidden-camera") && !has(cx, &open, "voice-self-hidden-screen")
+    );
+    let view = view_of(cx, &open);
+    assert!(view.hide_camera && !view.hide_screen);
+    click(cx, &open, "voice-self-show-camera");
+    assert!(has(cx, &open, "tile-me-camera") && has(cx, &open, "tile-me-screen"));
+}
+
+/// Your own screen is a tile that is asked for like any other, with Hide and Stop sharing; Stop
+/// sharing asks the app, and Hide leaves the pill.
+#[gpui_kit::test]
+fn your_own_screen_is_a_tile_with_hide_and_stop_sharing(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(false, true)));
+    draw(cx, open.window);
+    assert!(has(cx, &open, "tile-me-screen"));
+    assert!(
+        !has(cx, &open, "voice-self-share"),
+        "the floating preview is gone"
+    );
+    assert!(
+        open.recorder
+            .last()
+            .is_some_and(|demands| demands.iter().any(|d| d.track_sid == "TR_me_screen")),
+        "its tile asks for the preview: {:?}",
+        open.recorder.last()
+    );
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("me-screen".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    assert!(has(cx, &open, "tile-me-screen-unwatch") && has(cx, &open, "voice-stop-share"));
+    click(cx, &open, "voice-stop-share");
+    assert_eq!(*open.recorder.4.lock().unwrap(), 1);
+    click(cx, &open, "tile-me-screen-unwatch");
+    assert!(!has(cx, &open, "tile-me-screen") && has(cx, &open, "voice-self-hidden-screen"));
+    // Hidden, the preview isn't asked for.
+    assert!(
+        open.recorder
+            .last()
+            .is_some_and(|demands| demands.iter().all(|d| d.track_sid != "TR_me_screen")),
+        "{:?}",
+        open.recorder.last()
+    );
+}
+
+/// At 480x360 the layout buttons and the switch are still there, and so is the strip.
+#[gpui_kit::test]
+fn the_toolbar_is_there_in_a_small_window(cx: &mut TestAppContext) {
+    let open = open_sized(cx, with_me(me_with(true, false)), 480., 360.);
+    draw(cx, open.window);
+    for id in [
+        "voice-filter-sharing",
+        "voice-layout-grid",
+        "voice-layout-sidebar",
+        "voice-layout-spotlight",
+    ] {
+        assert!(has(cx, &open, id), "{id}");
+    }
+    click(cx, &open, "voice-layout-sidebar");
+    assert_eq!(view_of(cx, &open).mode, StageMode::Sidebar);
+    // The strip is narrower than the desktop's 200 px, so the large tile gets the room.
+    let strip = cx
+        .update_window(open.window, |_, window, _| {
+            window.find("voice-strip").bounds().size.width
+        })
+        .expect("window");
+    assert!(f32::from(strip) <= 120.5, "{strip:?}");
+}
+
+/// The layout buttons and the switch go to the app; a tile click doesn't; a call's start and a
+/// stream opened from outside follow the layout last chosen.
+#[gpui_kit::test]
+fn the_choices_are_remembered_and_streams_open_in_the_layout_chosen(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(true, false)));
+    draw(cx, open.window);
+    click(cx, &open, "tile-pri-screen");
+    assert!(
+        open.recorder.3.lock().unwrap().is_empty(),
+        "a tile click isn't saved"
+    );
+    click(cx, &open, "voice-layout-sidebar");
+    click(cx, &open, "voice-filter-sharing");
+    let saved = open.recorder.3.lock().unwrap().clone();
+    assert_eq!(
+        saved,
+        [
+            CallViewPrefs {
+                layout: StageMode::Sidebar,
+                tiles: TileFilter::Everyone
+            },
+            CallViewPrefs {
+                layout: StageMode::Sidebar,
+                tiles: TileFilter::Sharing
+            },
+        ]
+    );
+    // From outside the call view: in Sidebar, large.
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.focus_stream(&Watch::new("pri", StreamKind::Screen), cx)
+        })
+    });
+    let view = view_of(cx, &open);
+    assert_eq!(
+        (view.mode, view.pinned.as_deref()),
+        (StageMode::Sidebar, Some("pri-screen"))
+    );
+    // Leaving the call keeps what was chosen, and nothing else.
+    let mut gone = with_me(me_with(true, false));
+    gone.voice.status = VoiceStatus::Disconnected;
+    set_model(cx, &open, gone);
+    let view = view_of(cx, &open);
+    assert_eq!(view.prefs.tiles, TileFilter::Sharing);
+    assert_eq!((view.mode, view.pinned), (StageMode::Sidebar, None));
+    // The app hands saved choices to a new stage.
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_prefs(CallViewPrefs::default(), cx)
+        })
+    });
+    assert_eq!(view_of(cx, &open), super::model::StageView::default());
+}
+
+/// With the switch on, the person with no picture has no tile; it comes back when it is off.
+#[gpui_kit::test]
+fn the_switch_drops_avatars_from_the_stage(cx: &mut TestAppContext) {
+    let mut model = with_me(me_with(true, false));
+    model.voice.participants.push(ParticipantView {
+        identity: "quiet".into(),
+        ..Default::default()
+    });
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    assert!(has(cx, &open, "tile-quiet-avatar"));
+    click(cx, &open, "voice-filter-sharing");
+    assert!(!has(cx, &open, "tile-quiet-avatar") && has(cx, &open, "tile-me-camera"));
+    click(cx, &open, "voice-filter-sharing");
+    assert!(has(cx, &open, "tile-quiet-avatar"));
+}
+
+fn stage_hovered(cx: &mut TestAppContext, open: &Open) -> Option<String> {
+    let stage = stage_of(open, cx);
+    cx.update(|cx| stage.read(cx).hovered().map(str::to_owned))
+}
+
+/// Seven people, each sharing a screen they all watch.
+fn seven_sharing() -> VoiceStageModel {
+    let mut model = VoiceStageModel::default();
+    model.voice.status = VoiceStatus::Connected;
+    for id in ["a", "b", "c", "d", "e", "f", "g"] {
+        model.voice.participants.push(ParticipantView {
+            identity: id.into(),
+            screen_share: Some(VideoTrackView {
+                track_sid: format!("TR_{id}"),
+                width: 1920,
+                height: 1080,
+            }),
+            ..Default::default()
+        });
+        model.watched.insert(Watch::new(id, StreamKind::Screen));
+    }
+    model
+}
+
+/// On a phone with a long list, a stream opened from outside is scrolled to (so its picture is
+/// asked for), once: the person's own scrolling afterwards is left alone.
+#[gpui_kit::test]
+fn a_stream_opened_on_a_phone_list_scrolls_into_view_once(cx: &mut TestAppContext) {
+    let open = open_sized(cx, seven_sharing(), 390., 844.);
+    draw(cx, open.window);
+    let asks = |open: &Open, sid: &str| {
+        open.recorder
+            .last()
+            .is_some_and(|demands| demands.iter().any(|d| d.track_sid == sid))
+    };
+    assert!(
+        asks(&open, "TR_a") && !asks(&open, "TR_g"),
+        "{:?}",
+        open.recorder.last()
+    );
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.focus_stream(&Watch::new("g", StreamKind::Screen), cx)
+        })
+    });
+    draw(cx, open.window);
+    draw(cx, open.window);
+    assert!(asks(&open, "TR_g"), "{:?}", open.recorder.last());
+    // The person scrolls back up: later draws leave them there.
+    let scroll = cx.update(|cx| stage.read(cx).compact_scroll());
+    scroll.set_offset(Point::default());
+    draw(cx, open.window);
+    draw(cx, open.window);
+    assert_eq!(scroll.offset(), Point::default());
+    assert!(
+        asks(&open, "TR_a") && !asks(&open, "TR_g"),
+        "{:?}",
+        open.recorder.last()
+    );
+}
+
+/// Your own screen's Hide and Stop sharing are Tab stops although the tile isn't hovered.
+#[gpui_kit::test]
+fn tab_reaches_hide_on_your_own_screen_and_enter_hides_it(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(false, true)));
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    let focus = cx.update(|cx| stage.read(cx).own_hide_focus());
+    let mut reached = false;
+    for _ in 0..30 {
+        let found = cx
+            .update_window(open.window, |_, window, cx| {
+                window.focus_next(cx);
+                focus.contains_focused(window, cx)
+            })
+            .expect("window");
+        draw(cx, open.window);
+        if found {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reached Hide");
+    cx.update_window(open.window, |_, window, cx| {
+        window.activate_window();
+        window.press("enter", cx)
+    })
+    .expect("window");
+    draw(cx, open.window);
+    assert!(!has(cx, &open, "tile-me-screen") && has(cx, &open, "voice-self-hidden-screen"));
+}
+
+/// Hide your screen and show it again with the pointer elsewhere: its buttons don't come back
+/// showing by themselves.
+#[gpui_kit::test]
+fn a_tile_that_goes_away_forgets_the_pointer(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(true, true)));
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("me-screen".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    assert_eq!(stage_hovered(cx, &open).as_deref(), Some("me-screen"));
+    let hidden = super::model::StageView {
+        hide_screen: true,
+        ..Default::default()
+    };
+    set_view(cx, &open, hidden);
+    assert_eq!(stage_hovered(cx, &open), None);
+    set_view(cx, &open, super::model::StageView::default());
+    assert_eq!(stage_hovered(cx, &open), None);
+}
+
+#[gpui_kit::test]
+fn moving_to_another_room_forgets_the_pointer(cx: &mut TestAppContext) {
+    use semaphore_core::model::VoiceRoom;
+    let room = |id: &str| {
+        Some(VoiceRoom::Channel {
+            channel_id: id.into(),
+            community_id: None,
+        })
+    };
+    let mut in_a = sharing();
+    in_a.voice.room = room("a");
+    let open = open_with(cx, in_a.clone());
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_hovered(Some("pri-screen".into()), cx)
+        })
+    });
+    // The same stream is in the next room, so only the room change can drop it.
+    let mut in_b = in_a;
+    in_b.voice.room = room("b");
+    set_model(cx, &open, in_b);
+    assert_eq!(stage_hovered(cx, &open), None);
 }
