@@ -3114,6 +3114,18 @@ fn a_webhook_post_is_named_after_the_webhook() {
     );
 }
 
+#[test]
+fn a_webhooks_name_drops_bidi_and_control_characters() {
+    use super::{author_label, author_name};
+    let row = webhook_row(1, "Dep\u{202E}loy\nbot", "shipped");
+    assert_eq!(author_name(&row).as_ref(), "Deploybot");
+    assert_eq!(author_label(&row).as_ref(), "Deploybot (APP)");
+    // Nothing left to name: it falls back to a webhook without a name.
+    let nameless = webhook_row(2, "\u{202E}\n", "shipped");
+    assert_eq!(author_name(&nameless).as_ref(), "[Deleted User]");
+    assert_eq!(author_label(&nameless).as_ref(), "[Deleted User]");
+}
+
 #[gpui_kit::test]
 fn a_webhook_post_is_announced_under_the_webhooks_name(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, 1, 40);
@@ -3124,7 +3136,7 @@ fn a_webhook_post_is_announced_under_the_webhooks_name(cx: &mut TestAppContext) 
     let said = view
         .read_with(cx, |view, _| view.announcement().cloned())
         .expect("an announcement");
-    assert_eq!(said.text, "Deploy bot: shipped");
+    assert_eq!(said.text, "Deploy bot (APP): shipped");
 }
 
 #[gpui_kit::test]

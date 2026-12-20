@@ -3,12 +3,12 @@
 use super::fixture::{self, Body, NOW_MS};
 use super::format::TimeFormat;
 use super::media::NoMedia;
-use super::selection::Pos;
+use super::selection::{Pos, Selection};
 use super::view::{ListData, ListOptions, ListStatus, MessageList, MessageListEvent, init};
 use super::{ListPermissions, MessageAction};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
-use semaphore_core::model::{MessageRow, UnreadMarker};
+use semaphore_core::model::{ListOp, MessageRow, UnreadMarker};
 use std::cell::RefCell;
 use std::prelude::v1::test;
 use std::rc::Rc;
@@ -969,6 +969,7 @@ fn deleting_my_message_with_replies_asks_first_and_names_the_count(cx: &mut Test
         super::view::delete_thread_text(1),
         "This message has 1 reply in a thread. Deleting it deletes it too."
     );
+    assert_eq!(super::view::delete_thread_text(0), "Delete this message?");
     for replies in [3, 1] {
         let (view, cx, events) = open_rows(cx, thread_row(replies));
         view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
@@ -999,6 +1000,26 @@ fn the_thread_dialog_cancels_confirms_and_follows_the_count(cx: &mut TestAppCont
     assert!(events.borrow().is_empty());
 
     delete_mine(&view, cx);
+    let changed = thread_row(5);
+    view.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Replace {
+                index: 1,
+                rows: vec![changed[1].clone()],
+            },
+            cx,
+        )
+    });
+    draw(cx);
+    assert_eq!(
+        label_of(cx, "delete-thread-body").as_deref(),
+        Some("This message has 5 replies in a thread. Deleting it deletes them too.")
+    );
+    cx.update(|window, cx| window.click("delete-thread-cancel", cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+
+    delete_mine(&view, cx);
     cx.update(|window, cx| window.click("delete-thread-confirm", cx));
     draw(cx);
     assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
@@ -1006,6 +1027,130 @@ fn the_thread_dialog_cancels_confirms_and_follows_the_count(cx: &mut TestAppCont
         message_id: id(2),
         reason: None
     }));
+}
+
+#[gpui_kit::test]
+fn a_staged_delete_asks_in_the_thread_dialog_when_replies_arrive_before_the_tick(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, events) = open_rows(cx, thread_row(0));
+    view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+    delete_mine(&view, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.staged_delete()), Some(2));
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+
+    let replied = thread_row(1);
+    view.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Replace {
+                index: 1,
+                rows: vec![replied[1].clone()],
+            },
+            cx,
+        )
+    });
+    draw(cx);
+    cx.update(|window, cx| window.click("message-action-confirm-delete", cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.staged_delete()), None);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), Some(2));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|event| !matches!(event, MessageListEvent::Delete { .. })),
+        "nothing is deleted yet"
+    );
+    assert_eq!(
+        label_of(cx, "delete-thread-body").as_deref(),
+        Some("This message has 1 reply in a thread. Deleting it deletes it too.")
+    );
+
+    cx.update(|window, cx| window.click("delete-thread-confirm", cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+    assert!(events.borrow().contains(&MessageListEvent::Delete {
+        message_id: id(2),
+        reason: None
+    }));
+}
+
+#[gpui_kit::test]
+fn the_thread_dialog_offers_a_plain_delete_when_its_count_drops_to_zero(cx: &mut TestAppContext) {
+    let (view, cx, events) = open_rows(cx, thread_row(2));
+    view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+    delete_mine(&view, cx);
+    let quiet = thread_row(0);
+    view.update(cx, |list, cx| {
+        list.apply(
+            ListOp::Replace {
+                index: 1,
+                rows: vec![quiet[1].clone()],
+            },
+            cx,
+        )
+    });
+    draw(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), Some(2));
+    assert_eq!(
+        label_of(cx, "delete-thread-body").as_deref(),
+        Some("Delete this message?")
+    );
+    assert_eq!(
+        label_of(cx, "delete-thread-confirm").as_deref(),
+        Some("Delete")
+    );
+    cx.update(|window, cx| window.click("delete-thread-confirm", cx));
+    draw(cx);
+    assert!(events.borrow().contains(&MessageListEvent::Delete {
+        message_id: id(2),
+        reason: None
+    }));
+}
+
+#[gpui_kit::test]
+fn the_thread_dialog_closes_when_its_row_is_removed_and_escape_clears_selection(
+    cx: &mut TestAppContext,
+) {
+    for op in [
+        ListOp::Remove { index: 1, count: 1 },
+        ListOp::Replace {
+            index: 1,
+            rows: vec![{
+                let mut removed = thread_row(2);
+                removed[1].removed = true;
+                removed[1].revision += 1;
+                removed[1].clone()
+            }],
+        },
+    ] {
+        let (view, cx, events) = open_rows(cx, thread_row(2));
+        view.update(cx, |list, cx| list.set_permissions(MEMBER, cx));
+        delete_mine(&view, cx);
+        view.update(cx, |list, cx| list.apply(op, cx));
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.delete_thread_open()), None);
+        assert!(!has_id(cx, "delete-thread-cancel"));
+        let selection = Selection {
+            anchor: Pos { seq: 1, byte: 0 },
+            cursor: Pos { seq: 1, byte: 3 },
+        };
+        view.update(cx, |view, cx| view.set_selection(Some(selection), cx));
+        focus_list(&view, cx);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert_eq!(
+            view.read_with(cx, |v, _| v.selection()),
+            None,
+            "Escape isn't eaten by a stale dialog"
+        );
+        assert!(
+            events
+                .borrow()
+                .iter()
+                .all(|event| !matches!(event, MessageListEvent::Delete { .. }))
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -1081,13 +1226,34 @@ fn a_mouse_selection_is_written_to_the_primary_selection_on_release(cx: &mut Tes
     draw(cx);
     let selected = view.read_with(cx, |v, _| v.selected_text());
     assert!(!selected.is_empty());
+    let earlier = selected.clone();
     assert_eq!(primary(cx), Some(selected));
     let clipboard = cx.update(|_, cx| cx.read_from_clipboard());
     assert!(clipboard.is_none(), "the normal clipboard is not touched");
+
+    // Select All, extending with the keyboard and `set_selection` leave primary as it was.
+    view.update(cx, |view, cx| view.select_all(cx));
+    draw(cx);
+    assert_eq!(primary(cx).as_deref(), Some(earlier.as_str()));
+    focus_list(&view, cx);
+    cx.simulate_keystrokes("shift-left");
+    draw(cx);
+    assert_eq!(primary(cx).as_deref(), Some(earlier.as_str()));
+    view.update(cx, |view, cx| {
+        view.set_selection(
+            Some(Selection {
+                anchor: Pos { seq: 1, byte: 0 },
+                cursor: Pos { seq: 1, byte: 2 },
+            }),
+            cx,
+        )
+    });
+    draw(cx);
+    assert_eq!(primary(cx).as_deref(), Some(earlier.as_str()));
 
     // A plain click selects nothing and leaves primary as it was.
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
     draw(cx);
-    assert!(primary(cx).is_some_and(|text| !text.is_empty()));
+    assert_eq!(primary(cx).as_deref(), Some(earlier.as_str()));
 }

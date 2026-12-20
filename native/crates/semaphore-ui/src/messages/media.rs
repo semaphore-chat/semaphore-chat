@@ -23,6 +23,8 @@ pub const IMAGE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// (`MAX_SIZED_PIXELS`), so no one picture can push the cache over and evict what is on screen
 /// (which reloads at once and redraws forever: W28 hung so while a banner could be 16 MB in a
 /// 16 MiB cache). Not lowered: a banner and a screen of avatars at scale 2 come near 16 MiB.
+/// A webhook's picture is asked with [`SizeHint::AVATAR_STILL`], so only its first frame is kept
+/// when cached: the list draws it still, and an animation would otherwise hold every frame.
 pub const SMALL_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 /// A cap on entries, because a failed or pending load holds no bytes but does hold an entry.
 const MAX_ENTRIES: usize = 4096;
@@ -76,6 +78,8 @@ pub struct SizeHint {
     pub width: u32,
     pub height: u32,
     pub fit: Fit,
+    /// Keep only the first frame of an animated picture before it is cached.
+    pub first_frame: bool,
 }
 
 /// How much bigger than its drawn size a shrunk picture stays. GPUI then always scales it down a
@@ -101,6 +105,15 @@ impl SizeHint {
     /// settings picture is 88. One size for all of them, so a person's avatar is one entry
     /// whatever draws it.
     pub const AVATAR: Self = Self::cover(88, 88, Some(1));
+    /// A webhook's picture in an avatar's box, drawn still: only its first frame is cached.
+    pub const AVATAR_STILL: Self = Self {
+        width: 88,
+        height: 88,
+        fit: Fit::Cover {
+            min_aspect: Some(1),
+        },
+        first_frame: true,
+    };
     /// Custom emoji: in text and reactions (about a line high) and the picker (24 at most).
     pub const EMOJI: Self = Self::contain(48, 48);
     /// An attachment in the list: fitted inside `IMAGE_MAX`.
@@ -120,6 +133,7 @@ impl SizeHint {
             width,
             height,
             fit: Fit::Contain,
+            first_frame: false,
         }
     }
 
@@ -128,6 +142,7 @@ impl SizeHint {
             width,
             height,
             fit: Fit::Cover { min_aspect },
+            first_frame: false,
         }
     }
 
@@ -143,7 +158,10 @@ impl SizeHint {
                         min_aspect: Some(min_aspect),
                     } => format!("c{min_aspect}"),
                 };
-                Resource::Embedded(format!("{path}#{}x{}{fit}", self.width, self.height).into())
+                let first = if self.first_frame { "!" } else { "" };
+                Resource::Embedded(
+                    format!("{path}#{}x{}{fit}{first}", self.width, self.height).into(),
+                )
             }
             other => other,
         }
@@ -208,6 +226,10 @@ fn split_hint(path: &str) -> Option<(&str, SizeHint, Option<f32>)> {
         None => (hint, None),
     };
     let (width, rest) = hint.split_once('x')?;
+    let (rest, first_frame) = match rest.strip_suffix('!') {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
     let (height, fit) = match rest.split_once('c') {
         Some((height, min_aspect)) => (
             height,
@@ -227,6 +249,7 @@ fn split_hint(path: &str) -> Option<(&str, SizeHint, Option<f32>)> {
             width: number(width)?,
             height: number(height)?,
             fit,
+            first_frame,
         },
         scale,
     ))
@@ -265,12 +288,29 @@ fn scaled_key(resource: &Resource, scale: f32) -> Resource {
     }
 }
 
-/// A still picture shrunk for `hint`'s box at `scale`, or the same picture when it is animated or
-/// right already. Runs in the load, on GPUI's background executor.
+/// A picture shrunk for `hint`'s box at `scale`, or the same picture when it is animated and the
+/// hint doesn't ask for one frame. Runs in the load, on GPUI's background executor.
 fn shrink(image: Arc<RenderImage>, hint: SizeHint, scale: f32) -> Arc<RenderImage> {
-    if image.frame_count() != 1 {
-        return image;
-    }
+    let image = if image.frame_count() != 1 {
+        if !hint.first_frame {
+            return image;
+        }
+        // Only frame 0 before the cache holds it: a still is all this box draws.
+        let size = image.size(0);
+        let Some(bytes) = image.as_bytes(0) else {
+            return image;
+        };
+        let Some(buffer) = ::image::RgbaImage::from_raw(
+            size.width.0.max(0) as u32,
+            size.height.0.max(0) as u32,
+            bytes.to_vec(),
+        ) else {
+            return image;
+        };
+        Arc::new(RenderImage::new([::image::Frame::new(buffer)]))
+    } else {
+        image
+    };
     let size = image.size(0);
     let (width, height) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     let Some(plan) = hint.plan(width, height, scale) else {
@@ -817,6 +857,12 @@ mod tests {
                 .resource(),
             Some(embedded("x#900x200c"))
         );
+        let still = SizeHint::AVATAR_STILL.apply(embedded("hook"));
+        assert_eq!(still, embedded("hook#88x88c1!"));
+        assert_eq!(
+            sized(&still),
+            Some((embedded("hook"), SizeHint::AVATAR_STILL, None))
+        );
     }
 
     #[test]
@@ -1029,6 +1075,19 @@ mod tests {
             }
         }
         assert!(partial > 0, "the edge is partly transparent");
+    }
+
+    #[test]
+    fn an_animated_webhook_picture_is_cached_as_its_first_frame() {
+        let first = solid(50, 50, [1, 2, 3, 255]);
+        let animated = Arc::new(RenderImage::new(vec![
+            solid(50, 50, [1, 2, 3, 255]),
+            solid(50, 50, [4, 5, 6, 255]),
+        ]));
+        let still = shrink(animated.clone(), SizeHint::AVATAR_STILL, 1.);
+        assert_eq!(still.frame_count(), 1);
+        assert_eq!(still.size(0), animated.size(0));
+        assert_eq!(still.as_bytes(0), Some(first.buffer().as_raw().as_slice()));
     }
 
     #[test]

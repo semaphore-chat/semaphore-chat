@@ -252,10 +252,12 @@ impl Default for ListOptions {
 
 /// The warning in the delete-with-replies dialog.
 pub(super) fn delete_thread_text(replies: u32) -> String {
-    if replies == 1 {
-        "This message has 1 reply in a thread. Deleting it deletes it too.".to_owned()
-    } else {
-        format!("This message has {replies} replies in a thread. Deleting it deletes them too.")
+    match replies {
+        0 => "Delete this message?".to_owned(),
+        1 => "This message has 1 reply in a thread. Deleting it deletes it too.".to_owned(),
+        _ => {
+            format!("This message has {replies} replies in a thread. Deleting it deletes them too.")
+        }
     }
 }
 
@@ -890,6 +892,21 @@ impl MessageList {
         self.shared.staged_delete.get()
     }
 
+    /// The staged delete's tick: if the row is still this author's own and now has replies, ask
+    /// in the thread dialog instead of deleting them unseen.
+    pub fn confirm_staged_delete(&mut self, seq: i64, cx: &mut Context<Self>) {
+        let needs_dialog = self.shared.rows.borrow().by_seq(seq).is_some_and(|row| {
+            !delete_is_removal(row, self.shared.permissions.get()) && row.reply_count > 0
+        });
+        if needs_dialog {
+            self.shared.staged_delete.set(None);
+            self.delete_thread = Some(seq);
+            cx.notify();
+        } else {
+            self.confirm_delete(seq, None, cx);
+        }
+    }
+
     /// The staged delete's confirm, or the removal dialog's Remove.
     pub fn confirm_delete(&mut self, seq: i64, reason: Option<String>, cx: &mut Context<Self>) {
         self.shared.staged_delete.set(None);
@@ -945,6 +962,7 @@ impl MessageList {
         let seq = self.delete_thread_open()?;
         let replies = self.shared.rows.borrow().by_seq(seq)?.reply_count;
         let text = delete_thread_text(replies);
+        let confirm = if replies == 0 { "Delete" } else { "Delete all" };
         Some(
             Dialog::new("delete-thread-dialog", "Delete message?")
                 .on_close({
@@ -953,7 +971,13 @@ impl MessageList {
                         view.update(cx, |list, cx| list.cancel_delete(cx)).ok();
                     }
                 })
-                .body(text)
+                .body(
+                    div()
+                        .id("delete-thread-body")
+                        .test_support()
+                        .aria_label(text.clone())
+                        .child(text),
+                )
                 .action(
                     KitButton::new("delete-thread-cancel", "Cancel")
                         .ghost()
@@ -965,7 +989,7 @@ impl MessageList {
                         }),
                 )
                 .action(
-                    KitButton::new("delete-thread-confirm", "Delete all")
+                    KitButton::new("delete-thread-confirm", confirm)
                         .danger()
                         .on_click({
                             let view = cx.weak_entity();
@@ -1319,6 +1343,17 @@ impl MessageList {
         }
         let change = self.shared.rows.borrow_mut().apply(op);
         self.shared.prune_row_focus();
+        if let Some(seq) = self.delete_thread {
+            let stale = self
+                .shared
+                .rows
+                .borrow()
+                .by_seq(seq)
+                .is_none_or(|row| row.removed || row.id.is_none());
+            if stale {
+                self.delete_thread = None;
+            }
+        }
         // A deleted or removed message's player goes with it, and stops.
         self.shared
             .list_players

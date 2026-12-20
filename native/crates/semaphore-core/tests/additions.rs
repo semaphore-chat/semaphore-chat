@@ -1087,6 +1087,47 @@ async fn custom_emojis_read_with_their_file_ids() {
     assert_eq!(emojis[0].name, "wave");
 }
 
+#[tokio::test]
+async fn a_custom_emoji_is_looked_up_by_id_and_community() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.emojis.lock().unwrap().push(json!({
+        "id": "e1", "communityId": "comm", "name": "wave", "fileId": "f1",
+        "createdBy": null, "createdAt": "2026-09-22T18:00:00.000Z",
+    }));
+    // Like `custom_emojis`, it asks for the community's list when it isn't loaded yet.
+    assert!(
+        rig.core
+            .custom_emoji_by_id("comm".into(), "e1".into())
+            .is_none()
+    );
+    rig.settle().await;
+    let found = rig
+        .core
+        .custom_emoji_by_id("comm".into(), "e1".into())
+        .expect("e1 is loaded");
+    assert_eq!(found.name, "wave");
+    assert_eq!(found.file_id, "f1");
+    assert!(
+        rig.core
+            .custom_emoji_by_id("comm".into(), "missing".into())
+            .is_none()
+    );
+    // The cache is per community, as `custom_emojis`' is: another community reads its own.
+    assert!(
+        rig.core
+            .custom_emoji_by_id("other".into(), "e1".into())
+            .is_none()
+    );
+    rig.settle().await;
+    assert_eq!(
+        rig.core
+            .custom_emoji_by_id("other".into(), "e1".into())
+            .map(|emoji| emoji.name)
+            .as_deref(),
+        Some("wave")
+    );
+}
+
 /// NAT-3: a preview's link is opened with the OS handler on click, so only http(s) links stay;
 /// a server can't make a card open a share, a file or a protocol handler.
 #[tokio::test]

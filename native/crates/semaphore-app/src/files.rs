@@ -505,9 +505,7 @@ impl MediaSource for AppMedia {
         };
         let file_id = self
             .core
-            .custom_emojis(community)
-            .into_iter()
-            .find(|emoji| emoji.id == emoji_id)
+            .custom_emoji_by_id(community, emoji_id.to_owned())
             .map(|emoji| emoji.file_id);
         match file_id {
             Some(file_id) => self.fetch_file(file_path(&file_id, false), file_id, false),
@@ -518,9 +516,7 @@ impl MediaSource for AppMedia {
     fn emoji_name(&self, emoji_id: &str) -> Option<String> {
         let community = self.community.borrow().clone()?;
         self.core
-            .custom_emojis(community)
-            .into_iter()
-            .find(|emoji| emoji.id == emoji_id)
+            .custom_emoji_by_id(community, emoji_id.to_owned())
             .map(|emoji| emoji.name)
     }
 

@@ -274,6 +274,26 @@ impl Core {
         })
     }
 
+    /// One of a community's custom emoji by id, without copying the list. Same query and cache
+    /// key as [`Self::custom_emojis`].
+    pub fn custom_emoji_by_id(&self, community_id: String, emoji_id: String) -> Option<EmojiView> {
+        self.write(|state, _| {
+            let key = keys::scoped(keys::EMOJIS, &community_id);
+            state.ensure_query(key.clone());
+            state
+                .cache
+                .emojis(&key)
+                .into_iter()
+                .flatten()
+                .find(|emoji| emoji.id == emoji_id)
+                .map(|emoji| EmojiView {
+                    id: emoji.id.clone(),
+                    name: emoji.name.clone(),
+                    file_id: emoji.file_id.clone(),
+                })
+        })
+    }
+
     /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and
     /// `@channel`, the community's mention groups, then people, or its channels after `#`. A
     /// non-empty query ranks matches best first (see [`mention_rank`]), then people, groups and

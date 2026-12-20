@@ -403,6 +403,11 @@ async fn removing_before_the_ack_releases_the_slot_once_it_arrives() {
     rig.core.remove_upload(nonce, upload_id).await.unwrap();
     rig.sync();
     assert!(rig.rows.last().unwrap().uploads.is_empty());
+    assert_eq!(
+        rig.rows.last().unwrap().pending_attachments,
+        0,
+        "the removed file is not still uploading"
+    );
     assert!(rig.backend.attaches.lock().unwrap().is_empty());
 
     rig.realtime.ack_ok("real");
@@ -414,6 +419,47 @@ async fn removing_before_the_ack_releases_the_slot_once_it_arrives() {
     );
     assert!(rig.backend.uploads.lock().unwrap().is_empty());
     assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+    // The server's count wins once the message is its own again.
+    let mut updated = message_json("real", ME, "with files");
+    updated["pendingAttachments"] = json!(1);
+    rig.core
+        .ingest(event("updateMessage", json!({ "message": updated })));
+    rig.sync();
+    assert_eq!(rig.row("real").pending_attachments, 1);
+}
+
+#[tokio::test]
+async fn removing_a_file_from_a_failed_send_lowers_its_count() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10)]).await;
+    rig.realtime.ack(Ack::Now(Ok(vec![serde_json::json!({
+        "ok": false,
+        "error": { "errorCode": "RATE_LIMITED", "message": "slow down", "retryable": false }
+    })])));
+    rig.settle().await;
+    let row = rig.rows.last().unwrap();
+    assert!(matches!(row.send_state, SendState::Failed { .. }));
+    assert_eq!(row.pending_attachments, 1);
+    let upload_id = row.uploads[0].id;
+    rig.core
+        .remove_upload(nonce.clone(), upload_id)
+        .await
+        .unwrap();
+    rig.sync();
+    let row = rig.rows.last().unwrap();
+    assert!(row.uploads.is_empty());
+    assert_eq!(
+        row.pending_attachments, 0,
+        "the removed file is not still uploading"
+    );
+    assert!(rig.backend.attaches.lock().unwrap().is_empty());
+
+    rig.core.retry_send(nonce).await.unwrap();
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
 }
 
 #[tokio::test]

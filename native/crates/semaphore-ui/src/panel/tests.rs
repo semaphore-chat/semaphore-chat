@@ -932,7 +932,7 @@ fn a_search_hit_from_a_webhook_names_the_webhook(cx: &mut TestAppContext) {
     });
     let found = rig.with(cx, |_, window, _| {
         window
-            .try_find_by_label("Show the message from Deploy bot: deploy done")
+            .try_find_by_label("Show the message from Deploy bot (APP): deploy done")
             .is_some()
     });
     assert!(found, "the hit says who posted it");
@@ -964,7 +964,7 @@ fn a_pin_from_a_webhook_names_the_webhook(cx: &mut TestAppContext) {
     assert!(
         label
             .as_deref()
-            .is_some_and(|label| label.starts_with("Show the message from Deploy bot")),
+            .is_some_and(|label| label.starts_with("Show the message from Deploy bot (APP)")),
         "{label:?}"
     );
 }

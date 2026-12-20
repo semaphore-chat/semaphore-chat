@@ -476,15 +476,22 @@ impl Shared {
     }
 }
 
+/// A webhook's name without bidi or control characters (line breaks included), or `None` when
+/// none is left to show.
+fn webhook_name(row: &MessageRow) -> Option<SharedString> {
+    let webhook = row.webhook.as_ref()?;
+    let name: String = strip_bidi(&webhook.name)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    (!name.is_empty()).then(|| name.into())
+}
+
 /// Who a row shows as: a webhook's name first (its post has no author), else the display name or
 /// username. The one place that decides it, for rows, replies, search and pins.
 pub fn author_name(row: &MessageRow) -> SharedString {
-    if let Some(webhook) = row
-        .webhook
-        .as_ref()
-        .filter(|webhook| !webhook.name.is_empty())
-    {
-        return webhook.name.clone().into();
+    if let Some(name) = webhook_name(row) {
+        return name;
     }
     if row.author.id.is_empty() && row.author.username.is_empty() {
         return "[Deleted User]".into();
@@ -500,6 +507,15 @@ pub fn author_name(row: &MessageRow) -> SharedString {
         })
         .to_owned()
         .into()
+}
+
+/// `author_name` for everywhere outside a message row, where the row's APP tag isn't drawn: a
+/// named webhook says " (APP)" after its name.
+pub fn author_label(row: &MessageRow) -> SharedString {
+    if let Some(name) = webhook_name(row) {
+        return format!("{name} (APP)").into();
+    }
+    author_name(row)
 }
 
 fn prepare(row: &MessageRow, shared: &Shared) -> Prepared {
@@ -1396,15 +1412,15 @@ pub(crate) fn render_row(
             shared.third_party.get(),
             shared.media.source.as_ref(),
             webhook,
-        ),
+        )
+        .map(|media| media.sized(SizeHint::AVATAR_STILL)),
         None => row
             .author
             .avatar_file_id
             .as_deref()
-            .map(|file_id| shared.media.source.avatar(file_id)),
+            .map(|file_id| shared.media.source.avatar(file_id).sized(SizeHint::AVATAR)),
     };
     let avatar = avatar_media
-        .map(|media| media.sized(SizeHint::AVATAR))
         .map(|media| shared.media.resolve(media, CacheKind::Small, window, cx))
         .and_then(|state| match state {
             MediaState::Ready(image) => Some(shared.still(image, window, cx)),

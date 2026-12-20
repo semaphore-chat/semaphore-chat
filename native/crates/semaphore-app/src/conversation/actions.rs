@@ -15,7 +15,7 @@ use semaphore_ui::composer::{
 use semaphore_ui::emoji::{EmojiPick, EmojiPicker, EmojiPickerEvent};
 use semaphore_ui::kit::LiveElement;
 use semaphore_ui::kit::Toast;
-use semaphore_ui::messages::{MessageListEvent, author_name};
+use semaphore_ui::messages::{MessageListEvent, author_label};
 use semaphore_ui::theme::SemTheme as _;
 use std::time::Duration;
 
@@ -303,7 +303,7 @@ impl ConversationPane {
                 if let (Some(row), Some(composer)) = (row, self.composer.clone()) {
                     let reply = ReplyTarget {
                         message_id,
-                        author_name: author_name(&row).to_string(),
+                        author_name: author_label(&row).to_string(),
                         snippet: row.display.clone(),
                     };
                     composer.update(cx, |composer, cx| {
