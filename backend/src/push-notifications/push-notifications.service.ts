@@ -147,6 +147,11 @@ export interface PushSendOptions {
    * (RFC 8030 TTL). Defaults to 24 hours.
    */
   ttlSeconds?: number;
+  /**
+   * Send only to subscriptions whose user agent starts with this prefix.
+   * A subscription without a user agent never matches.
+   */
+  userAgentPrefix?: string;
 }
 
 export interface PushNotificationPayload {
@@ -475,7 +480,13 @@ export class PushNotificationsService implements OnModuleInit {
       return { sent: 0, failed: 0 };
     }
 
-    const subscriptions = await this.getUserSubscriptions(userId);
+    const allSubscriptions = await this.getUserSubscriptions(userId);
+    const prefix = options.userAgentPrefix;
+    const subscriptions = prefix
+      ? allSubscriptions.filter((subscription) =>
+          subscription.userAgent?.startsWith(prefix),
+        )
+      : allSubscriptions;
     if (subscriptions.length === 0) {
       return { sent: 0, failed: 0 };
     }

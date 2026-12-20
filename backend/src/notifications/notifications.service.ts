@@ -25,6 +25,7 @@ import { UpdateNotificationSettingsDto } from './dto/update-notification-setting
 import { UpdateChannelOverrideDto } from './dto/update-channel-override.dto';
 import { NotificationQueryDto } from './dto/notification-query.dto';
 import { NotificationsGateway } from './notifications.gateway';
+import { NotificationReadPushService } from './notification-read-push.service';
 import {
   PushNotificationsService,
   type PushUrgency,
@@ -98,6 +99,7 @@ export class NotificationsService {
     @Inject(forwardRef(() => NotificationsGateway))
     private readonly notificationsGateway: NotificationsGateway,
     private readonly pushNotificationsService: PushNotificationsService,
+    private readonly notificationReadPushService: NotificationReadPushService,
     private readonly presenceService: PresenceService,
     private readonly configService: ConfigService,
     private readonly channelAccessService: ChannelAccessService,
@@ -126,6 +128,8 @@ export class NotificationsService {
     // errors propagate here is what lets BullMQ retry the job instead of
     // silently losing the fan-out.
     const mentionedUserIds = new Set<string>();
+    // Personal and alias mentions win over @here/@channel for the same user.
+    const directlyMentioned = new Set<string>();
 
     // Only users who can see the channel may be notified about it
     // (ChannelAccessService): no names or content of hidden channels leak
@@ -137,6 +141,7 @@ export class NotificationsService {
     for (const span of message.spans) {
       if (span.type === SpanType.USER_MENTION && span.userId) {
         mentionedUserIds.add(span.userId);
+        directlyMentioned.add(span.userId);
       }
 
       // Handle @here and @channel special mentions
@@ -151,7 +156,10 @@ export class NotificationsService {
       // Handle alias group mentions
       if (span.type === SpanType.ALIAS_MENTION && span.aliasId) {
         const aliasMembers = await this.getAliasMentionUsers(span.aliasId);
-        aliasMembers.forEach((userId) => mentionedUserIds.add(userId));
+        aliasMembers.forEach((userId) => {
+          mentionedUserIds.add(userId);
+          directlyMentioned.add(userId);
+        });
       }
     }
 
@@ -187,9 +195,11 @@ export class NotificationsService {
     const mentionPromises = Array.from(mentionedUserIds).map((userId) =>
       this.createNotificationIfAllowed(
         userId,
-        message.channelId
-          ? NotificationType.USER_MENTION
-          : NotificationType.DIRECT_MESSAGE,
+        !message.channelId
+          ? NotificationType.DIRECT_MESSAGE
+          : directlyMentioned.has(userId)
+            ? NotificationType.USER_MENTION
+            : NotificationType.SPECIAL_MENTION,
         message,
       ),
     );
@@ -724,7 +734,7 @@ export class NotificationsService {
 
       const conversation = this.pushConversation(notification);
 
-      await this.pushNotificationsService.sendToUser(
+      const result = await this.pushNotificationsService.sendToUser(
         userId,
         {
           title,
@@ -748,6 +758,14 @@ export class NotificationsService {
         },
         { urgency: pushUrgency(notification.type) },
       );
+
+      // Only record conversations the push service actually delivered to.
+      if (!result || result.sent > 0) {
+        await this.notificationReadPushService.pushed(userId, {
+          channelId: notification.channelId,
+          directMessageGroupId: notification.directMessageGroupId,
+        });
+      }
 
       this.logger.debug(`Push notification sent to user ${userId}`);
     } catch (error) {
@@ -863,6 +881,10 @@ export class NotificationsService {
         return messageText
           ? `${authorName}: ${messageText}`
           : `${authorName} mentioned you`;
+      case NotificationType.SPECIAL_MENTION:
+        return messageText
+          ? `${authorName}: ${messageText}`
+          : `${authorName} mentioned everyone`;
       case NotificationType.DIRECT_MESSAGE:
         return messageText || 'New message';
       case NotificationType.CHANNEL_MESSAGE:
@@ -1038,7 +1060,7 @@ export class NotificationsService {
     access?: NotificationAccess,
   ): Promise<number> {
     return this.databaseService.notification.count({
-      where: await this.notificationFilter(userId, true, true, access),
+      where: await this.notificationFilter(userId, true, false, access),
     });
   }
 
@@ -1069,6 +1091,30 @@ export class NotificationsService {
 
     // Emit WebSocket event to update other connected clients
     this.notificationsGateway.emitNotificationRead(userId, notificationId);
+
+    if (
+      !notification.read &&
+      (notification.channelId || notification.directMessageGroupId)
+    ) {
+      const remaining = await this.databaseService.notification.count({
+        where: {
+          userId,
+          read: false,
+          dismissed: false,
+          ...(notification.channelId
+            ? { channelId: notification.channelId }
+            : { directMessageGroupId: notification.directMessageGroupId }),
+        },
+      });
+      if (remaining === 0) {
+        this.sendReadPush(() =>
+          this.notificationReadPushService.read(userId, {
+            channelId: notification.channelId,
+            directMessageGroupId: notification.directMessageGroupId,
+          }),
+        );
+      }
+    }
 
     return updatedNotification;
   }
@@ -1107,6 +1153,13 @@ export class NotificationsService {
       data: { read: true },
     });
 
+    this.sendReadPush(() =>
+      this.notificationReadPushService.read(userId, {
+        channelId,
+        directMessageGroupId,
+      }),
+    );
+
     // Reading the channel/DM read its mentions too: the user's other devices
     // refetch their badge (nothing was read when the count is zero).
     if (result.count > 0) {
@@ -1135,11 +1188,20 @@ export class NotificationsService {
       data: { read: true },
     });
 
+    this.sendReadPush(() => this.notificationReadPushService.readAll(userId));
+
     if (result.count > 0) {
       this.notificationsGateway.emitNotificationsRead(userId, { scope: 'all' });
     }
 
     return { count: result.count };
+  }
+
+  /** Not awaited: a slow or failing push service never holds up a read. */
+  private sendReadPush(send: () => Promise<void>): void {
+    void send().catch((error) =>
+      this.logger.error('Failed to send a notification read push', error),
+    );
   }
 
   /**
