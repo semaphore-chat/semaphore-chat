@@ -364,6 +364,9 @@ pub struct CallCard {
     clear: BottomClear,
     /// A drag that moved just ended on the card: the click that follows is its release.
     dragged: bool,
+    /// The pill was expanded by a click: ignore a click that continues that sequence (a count
+    /// above 1) until a fresh first click arrives.
+    click_guard: bool,
 }
 
 impl EventEmitter<CallCardEvent> for CallCard {}
@@ -387,6 +390,7 @@ impl CallCard {
             demands,
             clear: BottomClear::default(),
             dragged: false,
+            click_guard: false,
         }
     }
 
@@ -412,6 +416,7 @@ impl CallCard {
     /// The card stopped being drawn: a drag it had can't get its release, and the pointer has
     /// left. Forget both, so it comes back still.
     pub fn reset_transient(&mut self, cx: &mut Context<Self>) {
+        self.click_guard = false;
         if self.drag.is_some() || self.hovered {
             self.drag = None;
             self.hovered = false;
@@ -486,7 +491,11 @@ impl CallCard {
         let Some(max) = max_width(area) else {
             return;
         };
-        let width = self.place.width.clamp(CARD_MIN_WIDTH, max);
+        let width = if self.place.minimised {
+            self.place.width
+        } else {
+            self.place.width.clamp(CARD_MIN_WIDTH, max)
+        };
         let place = match drag.kind {
             DragKind::Move => {
                 let size = card_size(width, self.place.minimised);
@@ -500,9 +509,13 @@ impl CallCard {
                 }
             }
             DragKind::Resize => CardPlace {
-                width: resized(width, self.place.corner, drag.delta().0)
-                    .clamp(CARD_MIN_WIDTH, max)
-                    .round(),
+                width: if self.place.minimised {
+                    self.place.width
+                } else {
+                    resized(width, self.place.corner, drag.delta().0)
+                        .clamp(CARD_MIN_WIDTH, max)
+                        .round()
+                },
                 ..self.place
             },
         };
@@ -514,18 +527,22 @@ impl CallCard {
             return;
         }
         let said = if place.minimised != self.place.minimised {
-            if place.minimised {
+            Some(if place.minimised {
                 "The card is minimised to a pill. Press Enter to expand it".to_owned()
             } else {
                 "The card is expanded".to_owned()
-            }
+            })
         } else if place.corner != self.place.corner {
-            format!("Moved to the {}", place.corner.spoken())
+            Some(format!("Moved to the {}", place.corner.spoken()))
+        } else if !place.minimised {
+            Some(format!("{} pixels wide", place.width.round()))
         } else {
-            format!("{} pixels wide", place.width.round())
+            None
         };
         self.place = place;
-        announce(said, Politeness::Polite, window, cx);
+        if let Some(said) = said {
+            announce(said, Politeness::Polite, window, cx);
+        }
         cx.emit(CallCardEvent::Placed(place));
     }
 
@@ -552,6 +569,11 @@ impl CallCard {
             .area_size()
             .and_then(max_width)
             .unwrap_or(CARD_MAX_WIDTH);
+        if way.is_none() && minimised && event.keystroke.key == "enter" {
+            cx.stop_propagation();
+            self.set_minimised(false, window, cx);
+            return;
+        }
         let place = self.place;
         let next = match (way, event.keystroke.key.as_str()) {
             (Some(way), _) => CardPlace {
@@ -560,10 +582,6 @@ impl CallCard {
             },
             // The pill has no size to change.
             (None, "+" | "=" | "-") if minimised => return,
-            (None, "enter") if minimised => CardPlace {
-                minimised: false,
-                ..place
-            },
             (None, "+" | "=") => CardPlace {
                 width: (place.width + CARD_STEP).clamp(CARD_MIN_WIDTH, max),
                 ..place
@@ -584,6 +602,9 @@ impl CallCard {
     }
 
     fn set_minimised(&mut self, minimised: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = self.place.minimised != minimised;
+        self.dragged = false;
+        self.hovered = false;
         self.placed(
             CardPlace {
                 minimised,
@@ -592,6 +613,20 @@ impl CallCard {
             window,
             cx,
         );
+        if changed {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Whether `event` continues the click sequence that expanded the pill: a count above 1 is
+    /// ignored until a click with a count of 1 starts a new sequence.
+    fn swallows_click(&mut self, event: &ClickEvent) -> bool {
+        if event.click_count() <= 1 {
+            self.click_guard = false;
+            false
+        } else {
+            self.click_guard
+        }
     }
 
     fn controls(&self, label: &str, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -605,8 +640,11 @@ impl CallCard {
                 .small()
                 .variant(IconButtonVariant::Soft)
                 .selected(muted)
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_click(cx.listener(|card, event: &ClickEvent, _, cx| {
                     cx.stop_propagation();
+                    if card.swallows_click(event) {
+                        return;
+                    }
                     cx.emit(CallCardEvent::ToggleMute);
                 }))
         });
@@ -633,8 +671,11 @@ impl CallCard {
                 )
                 .small()
                 .variant(IconButtonVariant::Soft)
-                .on_click(cx.listener(|card, _, window, cx| {
+                .on_click(cx.listener(|card, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
+                    if card.swallows_click(event) {
+                        return;
+                    }
                     card.set_minimised(true, window, cx);
                 })),
             )
@@ -646,8 +687,11 @@ impl CallCard {
                 )
                 .small()
                 .variant(IconButtonVariant::Soft)
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_click(cx.listener(|card, event: &ClickEvent, _, cx| {
                     cx.stop_propagation();
+                    if card.swallows_click(event) {
+                        return;
+                    }
                     cx.emit(CallCardEvent::Open);
                 })),
             )
@@ -659,8 +703,11 @@ impl CallCard {
                 )
                 .small()
                 .variant(IconButtonVariant::Soft)
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_click(cx.listener(|card, event: &ClickEvent, _, cx| {
                     cx.stop_propagation();
+                    if card.swallows_click(event) {
+                        return;
+                    }
                     cx.emit(CallCardEvent::StopWatching);
                 })),
             )
@@ -725,10 +772,18 @@ impl CallCard {
                     card.start_drag(DragKind::Move, event.position, cx);
                 }),
             )
-            .on_click(cx.listener(|card, _: &ClickEvent, window, cx| {
-                // The release of a drag is no click.
-                if std::mem::take(&mut card.dragged) {
+            .on_click(cx.listener(|card, event: &ClickEvent, window, cx| {
+                if card.swallows_click(event) {
                     return;
+                }
+                // The release of a drag is no click; a key is never that release.
+                if event.is_keyboard() {
+                    card.dragged = false;
+                } else if std::mem::take(&mut card.dragged) {
+                    return;
+                }
+                if !event.is_keyboard() {
+                    card.click_guard = true;
                 }
                 card.set_minimised(false, window, cx);
             }))
@@ -764,10 +819,18 @@ impl CallCard {
                         )
                         .small()
                         .variant(IconButtonVariant::Soft)
-                        .on_click(cx.listener(|card, _, window, cx| {
-                            cx.stop_propagation();
-                            card.set_minimised(false, window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            |card, event: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                if card.swallows_click(event) {
+                                    return;
+                                }
+                                if !event.is_keyboard() {
+                                    card.click_guard = true;
+                                }
+                                card.set_minimised(false, window, cx);
+                            },
+                        )),
                     ),
             )
             .child(report)
@@ -1064,7 +1127,10 @@ impl Render for CallCard {
                     card.start_drag(DragKind::Move, event.position, cx);
                 }),
             )
-            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(|card, event: &ClickEvent, _, cx| {
+                if card.swallows_click(event) {
+                    return;
+                }
                 if event.click_count() == 2 {
                     cx.emit(CallCardEvent::Open);
                 }

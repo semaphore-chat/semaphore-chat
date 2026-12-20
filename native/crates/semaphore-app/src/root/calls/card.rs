@@ -89,6 +89,17 @@ pub(super) fn stored_card(place: &CardPlace) -> StoredCallCard {
     }
 }
 
+/// What screen readers hear when the card first shows: a card, or a pill whose picture is hidden.
+fn card_announcement(label: &str, minimised: bool) -> String {
+    if minimised {
+        format!(
+            "{label} is minimised to a pill. The picture is hidden. Tab to it and press Enter to show it"
+        )
+    } else {
+        format!("{label} plays in a card. Tab to it to move it")
+    }
+}
+
 /// Unmute's volume: what Mute took, or 100.
 pub(super) fn unmuted_volume(muted_from: Option<u32>) -> u32 {
     muted_from.filter(|percent| *percent > 0).unwrap_or(100)
@@ -217,7 +228,7 @@ impl AppRoot {
         if !self.calls.card_shown {
             self.calls.card_shown = true;
             announce(
-                format!("{label} plays in a card. Tab to it to move it"),
+                card_announcement(&label, place.minimised),
                 Politeness::Polite,
                 window,
                 cx,
@@ -491,6 +502,18 @@ mod tests {
             stored_place(Some(&null)),
             CardPlace::default(),
             "a null read back"
+        );
+    }
+
+    #[test]
+    fn a_card_and_a_minimised_pill_are_announced_with_their_own_words() {
+        assert_eq!(
+            card_announcement("dropbear · Screen", false),
+            "dropbear · Screen plays in a card. Tab to it to move it"
+        );
+        assert_eq!(
+            card_announcement("dropbear · Screen", true),
+            "dropbear · Screen is minimised to a pill. The picture is hidden. Tab to it and press Enter to show it"
         );
     }
 

@@ -700,7 +700,7 @@ fn the_pill_drags_to_a_corner_and_a_drag_is_no_click(cx: &mut TestAppContext) {
     );
 }
 
-/// A drag of the card keeps what else the place says: a card dragged never forgets it is a pill.
+/// A drag of the pill shows pill-sized dashed outlines: it is still a pill while it moves.
 #[gpui_kit::test]
 fn the_dashed_outlines_are_pill_sized_while_it_drags(cx: &mut TestAppContext) {
     let (rig, _) = card_rig(
@@ -722,4 +722,223 @@ fn the_dashed_outlines_are_pill_sized_while_it_drags(cx: &mut TestAppContext) {
         ),
         (PILL_WIDTH, PILL_HEIGHT)
     );
+}
+
+#[gpui_kit::test]
+fn a_double_click_on_the_pill_does_not_reach_the_card_beneath(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Screen, None, false),
+        pill_place(CardCorner::BottomRight),
+    );
+    rig.with(cx, |_, window, cx| {
+        window.double_click("call-card-pill", cx)
+    });
+    assert_eq!(
+        rig.events(),
+        [CallCardEvent::Placed(CardPlace::default())],
+        "the second click must not open the call view"
+    );
+    assert!(rig.has(cx, "call-card") && !rig.has(cx, "call-card-pill"));
+}
+
+#[gpui_kit::test]
+fn a_double_click_on_expand_does_not_stop_watching(cx: &mut TestAppContext) {
+    let (rig, log) = card_rig(
+        cx,
+        model(TileKind::Screen, None, true),
+        pill_place(CardCorner::TopRight),
+    );
+    rig.with(cx, |_, window, cx| {
+        window.double_click("call-card-expand", cx)
+    });
+    assert_eq!(
+        rig.events(),
+        [CallCardEvent::Placed(CardPlace {
+            corner: CardCorner::TopRight,
+            ..CardPlace::default()
+        })],
+        "the second click must not press Stop watching"
+    );
+    assert_eq!(log.borrow().len(), 1, "the stream is still watched");
+    rig.clear();
+    rig.click(cx, "call-card-stop");
+    assert_eq!(rig.events(), [CallCardEvent::StopWatching]);
+    rig.clear();
+    rig.with(cx, |_, window, cx| {
+        window.double_click("call-card-tile", cx)
+    });
+    assert_eq!(rig.events(), [CallCardEvent::Open]);
+}
+
+#[gpui_kit::test]
+fn minimise_and_expand_keep_the_keyboard_focus(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Camera, None, true),
+        CardPlace::default(),
+    );
+    rig.with(cx, |host, window, cx| {
+        let focus = host.read(cx).card.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    rig.with(cx, |_, window, cx| {
+        let mut tabs = 0;
+        while window.find("call-card-minimise").focused() != Some(true) {
+            window.press("tab", cx);
+            tabs += 1;
+            assert!(tabs < 5, "Tab reaches Minimise");
+        }
+        window.press("enter", cx);
+    });
+    assert!(rig.has(cx, "call-card-pill"));
+    assert_eq!(
+        rig.events(),
+        [CallCardEvent::Placed(pill_place(CardCorner::BottomRight))]
+    );
+    assert!(
+        rig.with(cx, |host, window, cx| {
+            host.read(cx).card.read(cx).focus.is_focused(window)
+        }),
+        "the pill keeps the focus"
+    );
+    rig.with(cx, |_, window, cx| window.press("enter", cx));
+    assert_eq!(
+        rig.events(),
+        [
+            CallCardEvent::Placed(pill_place(CardCorner::BottomRight)),
+            CallCardEvent::Placed(CardPlace::default()),
+        ]
+    );
+    assert!(rig.has(cx, "call-card"));
+}
+
+#[gpui_kit::test]
+fn expanding_from_the_keyboard_leaves_the_card_focused(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Camera, None, false),
+        pill_place(CardCorner::BottomRight),
+    );
+    rig.with(cx, |host, window, cx| {
+        let focus = host.read(cx).card.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        let mut tabs = 0;
+        while window.find("call-card-expand").focused() != Some(true) {
+            window.press("tab", cx);
+            tabs += 1;
+            assert!(tabs < 5, "Tab reaches Expand");
+        }
+        window.press("enter", cx);
+    });
+    assert_eq!(rig.events(), [CallCardEvent::Placed(CardPlace::default())]);
+    assert!(
+        rig.with(cx, |host, window, cx| {
+            host.read(cx).card.read(cx).focus.is_focused(window)
+        }),
+        "the expanded card has focus"
+    );
+}
+
+#[gpui_kit::test]
+fn a_minimised_card_never_takes_focus_by_itself(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Screen, None, false),
+        pill_place(CardCorner::TopLeft),
+    );
+    let elsewhere = cx.update(|cx| cx.focus_handle());
+    rig.with(cx, |host, window, cx| {
+        assert!(!host.read(cx).card.read(cx).focus.is_focused(window));
+        window.focus(&elsewhere, cx);
+        host.read(cx).card.clone().update(cx, |card, cx| {
+            let mut next = model(TileKind::Camera, None, false);
+            next.stream.sid = "s2".into();
+            card.set_model(next, cx);
+            card.set_place(pill_place(CardCorner::BottomRight), cx);
+        });
+        assert!(elsewhere.is_focused(window), "the message box keeps focus");
+        assert!(!host.read(cx).card.read(cx).focus.is_focused(window));
+    });
+}
+
+#[gpui_kit::test]
+fn a_pill_drag_keeps_the_cards_width_for_a_later_expand(cx: &mut TestAppContext) {
+    let wide = CardPlace {
+        width: CARD_MAX_WIDTH,
+        ..CardPlace::default()
+    };
+    let (rig, _) = card_rig(cx, model(TileKind::Screen, None, true), wide);
+    rig.click(cx, "call-card-minimise");
+    rig.clear();
+    cx.simulate_window_resize(rig.window, size(px(400.), px(800.)));
+    rig.with(cx, |_, _, _| ());
+    let from = bounds(&rig, cx, "call-card-pill").center();
+    rig.with(cx, move |_, window, cx| {
+        window.drag(from, point(px(100.), px(100.)), cx)
+    });
+    assert_eq!(
+        rig.events(),
+        [CallCardEvent::Placed(CardPlace {
+            corner: CardCorner::TopLeft,
+            width: CARD_MAX_WIDTH,
+            minimised: true,
+        })],
+        "the pill's drag keeps the width"
+    );
+    rig.clear();
+    cx.simulate_window_resize(rig.window, size(px(AREA.0), px(AREA.1)));
+    rig.with(cx, |_, _, _| ());
+    rig.click(cx, "call-card-expand");
+    assert_eq!(
+        rig.events(),
+        [CallCardEvent::Placed(CardPlace {
+            corner: CardCorner::TopLeft,
+            width: CARD_MAX_WIDTH,
+            minimised: false,
+        })]
+    );
+    let card = bounds(&rig, cx, "call-card");
+    assert_eq!(f32::from(card.size.width), CARD_MAX_WIDTH);
+}
+
+#[gpui_kit::test]
+fn a_drag_does_not_swallow_the_next_space_on_the_pill(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Camera, None, true),
+        CardPlace::default(),
+    );
+    let from = bounds(&rig, cx, "call-card").center();
+    rig.with(cx, move |_, window, cx| {
+        window.drag(from, point(px(300.), px(200.)), cx)
+    });
+    rig.click(cx, "call-card-minimise");
+    rig.clear();
+    rig.with(cx, |_, window, cx| window.press("space", cx));
+    assert_eq!(
+        rig.events(),
+        [CallCardEvent::Placed(CardPlace {
+            corner: CardCorner::TopLeft,
+            ..CardPlace::default()
+        })],
+        "Space expands the pill"
+    );
+}
+
+#[gpui_kit::test]
+fn expanding_by_keyboard_does_not_keep_the_controls_up(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Camera, None, false),
+        CardPlace::default(),
+    );
+    rig.with(cx, |_, window, cx| window.hover("call-card", cx));
+    assert!(rig.has(cx, "call-card-open"), "hovered: the controls show");
+    rig.click(cx, "call-card-minimise");
+    rig.with(cx, |_, window, cx| window.press("enter", cx));
+    let elsewhere = cx.update(|cx| cx.focus_handle());
+    rig.with(cx, |_, window, cx| window.focus(&elsewhere, cx));
+    assert!(rig.has(cx, "call-card"));
+    assert!(!rig.has(cx, "call-card-open"), "the stale hover is gone");
 }
