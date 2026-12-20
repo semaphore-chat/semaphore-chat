@@ -548,7 +548,7 @@ export class NotificationsService {
    * Retry idempotency: called for USER_MENTION/DIRECT_MESSAGE recipients
    * from processMessageForNotifications, which is invoked from a BullMQ job
    * whose errors propagate for retry. A prior attempt at this job may have
-   * already created this exact (userId, messageId, type) notification
+   * already created a (userId, messageId) notification
    * before a later recipient in the same Promise.all() batch threw. There's
    * no unique DB constraint on (userId, messageId, type) to enforce this at
    * the database level (see schema.prisma Notification model), so this is a
@@ -575,8 +575,18 @@ export class NotificationsService {
       return null;
     }
 
+    // Any type counts, not only this one: a retry may reach this user by
+    // another route than the failed attempt did (a @here mention, then
+    // offline). THREAD_REPLY is made by a separate flow for the same reply
+    // and is in addition, so it doesn't count. Within one run a user gets at
+    // most one notification (mention, DM and channel-message recipients
+    // exclude each other), so this never drops one that run should send.
     const existing = await this.databaseService.notification.findFirst({
-      where: { userId, messageId: message.id, type },
+      where: {
+        userId,
+        messageId: message.id,
+        type: { not: NotificationType.THREAD_REPLY },
+      },
       select: { id: true },
     });
     if (existing) {

@@ -32,6 +32,16 @@ describe('RoomSubscriptionHandler', () => {
     livekitService = unitRef.get(LivekitService);
     channelAccessService = unitRef.get(ChannelAccessService);
     channelAccessService.visibleChannelIds.mockResolvedValue([]);
+    // Default: nothing changed since the first read
+    channelAccessService.currentAccess.mockImplementation(
+      async (userId, communityIds) => ({
+        communityIds: new Set(communityIds),
+        channelIds: new Set(
+          await channelAccessService.visibleChannelIds(userId, communityIds),
+        ),
+      }),
+    );
+    channelAccessService.canViewChannel.mockResolvedValue(true);
 
     // Default: user not in any voice channel
     voicePresenceService.getUserVoiceChannels.mockResolvedValue([]);
@@ -47,6 +57,189 @@ describe('RoomSubscriptionHandler', () => {
 
   it('should be defined', () => {
     expect(handler).toBeDefined();
+  });
+
+  // =========================================================================
+  // Access that changes while sockets are being joined
+  // =========================================================================
+
+  /**
+   * A tiny socket model: which (user, room) pairs are joined, driven by the
+   * mocked WebsocketService. A promise the test holds decides when the second
+   * read of access answers, so the order of events is fixed without timers.
+   */
+  describe('access changes while sockets are being joined', () => {
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    let joined: Set<string>;
+    const flush = () => new Promise((r) => setImmediate(r));
+
+    beforeEach(() => {
+      joined = new Set();
+      const userOf = (room: string) => room.replace('user:', '');
+      websocketService.joinSocketsToRoom.mockImplementation(
+        (source: string, rooms: string | string[]) => {
+          for (const r of [rooms].flat()) joined.add(`${userOf(source)}|${r}`);
+        },
+      );
+      websocketService.removeSocketsFromRoom.mockImplementation(
+        (source: string, rooms: string | string[]) => {
+          for (const r of [rooms].flat())
+            joined.delete(`${userOf(source)}|${r}`);
+        },
+      );
+    });
+
+    it('join then hide: a channel hidden after the first read ends with the sockets out', async () => {
+      channelAccessService.visibleChannelIds.mockResolvedValue([
+        'ch-1',
+        'ch-2',
+      ]);
+      const second = deferred<{
+        communityIds: Set<string>;
+        channelIds: Set<string>;
+      }>();
+      channelAccessService.currentAccess.mockReturnValue(second.promise);
+
+      const done = handler.onMembershipCreated({
+        userId: 'u',
+        communityId: 'c',
+      });
+      await flush();
+      expect(joined).toContain('u|ch-1'); // joined, second read still pending
+      // ch-1 was hidden after the first read; its own resync ran before the join
+      second.resolve({
+        communityIds: new Set(['c']),
+        channelIds: new Set(['ch-2']),
+      });
+      await done;
+
+      expect(joined).not.toContain('u|ch-1');
+      expect(joined).toContain('u|ch-2');
+      expect(joined).toContain('u|community:c');
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'user:u',
+        ServerEvents.MEMBER_ADDED_TO_COMMUNITY,
+        { communityId: 'c', userId: 'u' },
+      );
+    });
+
+    it('join then removal: a membership gone after the first read leaves every room of the community', async () => {
+      channelAccessService.visibleChannelIds.mockResolvedValue(['ch-1']);
+      channelAccessService.currentAccess.mockResolvedValue({
+        communityIds: new Set(),
+        channelIds: new Set(),
+      });
+
+      await handler.onMembershipCreated({ userId: 'u', communityId: 'c' });
+
+      expect([...joined]).toEqual([]);
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+    });
+
+    it('add then remove: a channel membership that is gone after the join leaves the room and announces nothing', async () => {
+      const check = deferred<boolean>();
+      channelAccessService.canViewChannel.mockReturnValue(check.promise);
+
+      const done = handler.onChannelMembershipCreated({
+        userId: 'u',
+        channelId: 'ch',
+        communityId: 'c',
+      });
+      await flush();
+      expect(joined).toContain('u|ch');
+      check.resolve(false); // the removal committed after the insert, before the join
+      await done;
+
+      expect(joined).not.toContain('u|ch');
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+    });
+
+    it('add then a failed access check: fails closed, the socket leaves', async () => {
+      channelAccessService.canViewChannel.mockRejectedValue(new Error('db'));
+
+      await handler.onChannelMembershipCreated({
+        userId: 'u',
+        channelId: 'ch',
+        communityId: 'c',
+      });
+
+      expect(joined).not.toContain('u|ch');
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+    });
+
+    describe('syncChannelRoom (publish then hide)', () => {
+      const everyone = { everyone: true as const, communityId: 'c' };
+      const hidden = {
+        everyone: false as const,
+        communityId: 'c',
+        viewers: ['u1'],
+        nonViewers: ['u2'],
+      };
+
+      it('a hide that committed after the first read: the second read removes the non-viewers the everyone plan joined', async () => {
+        const second = deferred<any>();
+        channelAccessService.roomPlan
+          .mockResolvedValueOnce(everyone)
+          .mockReturnValueOnce(second.promise)
+          .mockResolvedValue(hidden);
+        // Joining the community room's sockets puts every member in the channel room
+        websocketService.joinSocketsToRoom.mockImplementation(
+          (source: string, rooms: string | string[]) => {
+            if (source === 'user:u1' || source === 'community:c') {
+              joined.add('u1|ch');
+            }
+            if (source === 'community:c') joined.add('u2|ch');
+            void rooms;
+          },
+        );
+
+        const done = handler.onChannelVisibilityChanged({
+          channelId: 'ch',
+          communityId: 'c',
+        });
+        await flush();
+        expect(joined).toContain('u2|ch'); // everyone plan applied, re-read pending
+        second.resolve(hidden); // the hide committed meanwhile
+        await done;
+
+        expect(joined).not.toContain('u2|ch');
+        expect(joined).toContain('u1|ch');
+      });
+
+      it('applies again at most 5 times, then logs an error with the channel id', async () => {
+        const error = jest.spyOn((handler as any).logger, 'error');
+        let n = 0;
+        channelAccessService.roomPlan.mockImplementation(() =>
+          Promise.resolve(
+            ++n % 2 === 1
+              ? hidden
+              : { ...hidden, viewers: ['u2'], nonViewers: ['u1'] },
+          ),
+        );
+
+        await handler.onChannelCreated({ channelId: 'ch', communityId: 'c' });
+
+        // 5 applies, each followed by a read; the 6th read differs from the 5th
+        expect(channelAccessService.roomPlan).toHaveBeenCalledTimes(6);
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('ch'));
+      });
+
+      it('stops after one round when the second read agrees', async () => {
+        channelAccessService.roomPlan.mockResolvedValue(hidden);
+
+        await handler.onChannelCreated({ channelId: 'ch', communityId: 'c' });
+
+        expect(channelAccessService.roomPlan).toHaveBeenCalledTimes(2);
+        expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+          'user:u2',
+          'ch',
+        );
+      });
+    });
   });
 
   // =========================================================================
@@ -724,8 +917,8 @@ describe('RoomSubscriptionHandler', () => {
   // =========================================================================
 
   describe('onChannelMembershipCreated', () => {
-    it('should join user to private channel room', () => {
-      handler.onChannelMembershipCreated({
+    it('should join user to private channel room', async () => {
+      await handler.onChannelMembershipCreated({
         userId: 'user-123',
         channelId: 'channel-456',
         communityId: 'community-789',
@@ -737,8 +930,8 @@ describe('RoomSubscriptionHandler', () => {
       );
     });
 
-    it('tells only that user their channel list changed', () => {
-      handler.onChannelMembershipCreated({
+    it('tells only that user their channel list changed', async () => {
+      await handler.onChannelMembershipCreated({
         userId: 'user-123',
         channelId: 'channel-456',
         communityId: 'community-789',

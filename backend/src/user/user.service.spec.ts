@@ -398,14 +398,74 @@ describe('UserService', () => {
         undefined,
       );
 
+      const order: string[] = [];
+      mockDatabase.$transaction.mockImplementation(async (cb: any) => {
+        const result = await cb(mockDatabase);
+        order.push('commit');
+        return result;
+      });
+      channelsService.addUserToGeneralChannel.mockImplementation(() => {
+        order.push('general');
+        return Promise.resolve();
+      });
+
       await service.createUser('invite-code', 'user', 'password');
 
-      // In the sign-up transaction: the new user's row isn't committed yet
+      // After the sign-up committed, in a transaction of its own (no tx arg)
       expect(channelsService.addUserToGeneralChannel).toHaveBeenCalledWith(
         communityId,
         newUser.id,
-        mockDatabase,
       );
+      expect(order).toEqual(['commit', 'general']);
+    });
+
+    it('does not fail the sign-up, nor skip the other communities, when adding to a general channel fails', async () => {
+      const invite = InstanceInviteFactory.build();
+      (invite as any).defaultCommunities = [
+        { id: 'dc-1', inviteId: invite.id, communityId: 'c-1' },
+        { id: 'dc-2', inviteId: invite.id, communityId: 'c-2' },
+      ];
+      const newUser = UserFactory.build();
+      mockDatabase.user.findFirst.mockResolvedValue(null);
+      mockDatabase.user.count.mockResolvedValue(1);
+      inviteService.validateInviteCode.mockResolvedValue(invite as any);
+      inviteService.redeemInviteWithTx.mockResolvedValue(invite as any);
+      mockDatabase.user.create.mockResolvedValue(newUser);
+      communityRolesService.getCommunityMemberRole.mockResolvedValue(
+        RoleFactory.buildMember(),
+      );
+      channelsService.addUserToGeneralChannel
+        .mockRejectedValueOnce(new Error('deadlock'))
+        .mockResolvedValueOnce(undefined);
+
+      const result = await service.createUser(
+        'invite-code',
+        'user',
+        'password',
+      );
+
+      expect(result).toEqual(newUser);
+      expect(channelsService.addUserToGeneralChannel).toHaveBeenCalledTimes(2);
+    });
+
+    it('adds nobody to a general channel when the sign-up transaction fails', async () => {
+      const invite = InstanceInviteFactory.build();
+      (invite as any).defaultCommunities = [
+        { id: 'dc-1', inviteId: invite.id, communityId: 'c-1' },
+      ];
+      mockDatabase.user.findFirst.mockResolvedValue(null);
+      mockDatabase.user.count.mockResolvedValue(1);
+      inviteService.validateInviteCode.mockResolvedValue(invite as any);
+      inviteService.redeemInviteWithTx.mockResolvedValue(invite as any);
+      mockDatabase.user.create.mockResolvedValue(UserFactory.build());
+      communityRolesService.getCommunityMemberRole.mockRejectedValue(
+        new Error('Role error'),
+      );
+
+      await expect(
+        service.createUser('invite-code', 'user', 'password'),
+      ).rejects.toThrow('Role error');
+      expect(channelsService.addUserToGeneralChannel).not.toHaveBeenCalled();
     });
 
     it('should assign Member role to user in default communities', async () => {
@@ -508,7 +568,7 @@ describe('UserService', () => {
       expect(result).toEqual(newUser);
     });
 
-    it('should not fail user creation if role assignment fails', async () => {
+    it('fails the sign-up if the Member role assignment fails (no false success)', async () => {
       const communityId = 'community-123';
       const invite = InstanceInviteFactory.build();
       (invite as any).defaultCommunities = [
@@ -526,13 +586,9 @@ describe('UserService', () => {
         new Error('Role error'),
       );
 
-      const result = await service.createUser(
-        'invite-code',
-        'user',
-        'password',
-      );
-
-      expect(result).toEqual(newUser);
+      await expect(
+        service.createUser('invite-code', 'user', 'password'),
+      ).rejects.toThrow('Role error');
     });
 
     it('flushes deferred epoch bumps only after the transaction commits', async () => {

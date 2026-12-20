@@ -47,6 +47,71 @@ describe('ChannelsService', () => {
   });
 
   describe('create', () => {
+    // The creator is a member of the community: every lock finds its row
+    beforeEach(() => {
+      mockDatabase.$queryRaw.mockResolvedValue([{ id: 'locked' }]);
+    });
+
+    const dto = (isPrivate: boolean) => ({
+      name: 'secret',
+      communityId: 'community-123',
+      type: ChannelType.TEXT,
+      isPrivate,
+    });
+    const arrange = (isPrivate: boolean) => {
+      const channel = ChannelFactory.build({ isPrivate, position: 0 });
+      mockDatabase.channel.aggregate.mockResolvedValue({
+        _max: { position: null },
+      });
+      mockDatabase.channel.create.mockResolvedValue(channel);
+      mockDatabase.channelMembership.create.mockResolvedValue({});
+      return channel;
+    };
+
+    it("writes the creator's row after locking the user and the membership", async () => {
+      const user = UserFactory.build();
+      arrange(true);
+      const order: string[] = [];
+      mockDatabase.$queryRaw.mockImplementation((s: TemplateStringsArray) => {
+        order.push(
+          s.join('?').includes('"User"') ? 'lock-user' : 'lock-membership',
+        );
+        return Promise.resolve([{ id: 'locked' }]);
+      });
+      mockDatabase.channelMembership.create.mockImplementation(() => {
+        order.push('row');
+        return Promise.resolve({});
+      });
+
+      await service.create(dto(true), user);
+
+      expect(order).toEqual(['lock-user', 'lock-membership', 'row']);
+    });
+
+    it('refuses with 403 and writes no row when the creator is no longer a member', async () => {
+      const user = UserFactory.build({ role: InstanceRole.USER });
+      arrange(true);
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+
+      await expect(service.create(dto(true), user)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
+      // The throw is inside the transaction, so the channel is rolled back too
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('lets an instance owner outside the community create the channel, without a row', async () => {
+      const user = UserFactory.build({ role: InstanceRole.OWNER });
+      const channel = arrange(true);
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+
+      const result = await service.create(dto(true), user);
+
+      expect(result).toEqual(channel);
+      expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
+    });
+
     it('should create a channel and add creator as member', async () => {
       const user = UserFactory.build();
       const createDto = {
@@ -379,11 +444,13 @@ describe('ChannelsService', () => {
         expect(upsertInTransaction).toBe(true);
         // Channel locked for the change first, then the membership (shared)
         const sql = lockSql();
-        expect(sql).toHaveLength(2);
+        expect(sql).toHaveLength(3);
         expect(sql[0]).toContain('"Channel"');
         expect(sql[0]).toContain('FOR UPDATE');
-        expect(sql[1]).toContain('"Membership"');
-        expect(sql[1]).toContain('FOR SHARE');
+        expect(sql[1]).toContain('"User"');
+        expect(sql[1]).toContain('FOR KEY SHARE');
+        expect(sql[2]).toContain('"Membership"');
+        expect(sql[2]).toContain('FOR SHARE');
         expect(mockDatabase.channelMembership.upsert).toHaveBeenCalledWith({
           where: {
             userId_channelId: { userId: manager.id, channelId },
@@ -398,7 +465,7 @@ describe('ChannelsService', () => {
 
         await service.update(channelId, { isPrivate: true }, owner);
 
-        expect(lockSql()[1]).toContain('"Membership"');
+        expect(lockSql()[1]).toContain('"User"');
         expect(mockDatabase.channelMembership.upsert).not.toHaveBeenCalled();
       });
 
@@ -850,48 +917,53 @@ describe('ChannelsService', () => {
     const general = () =>
       ChannelFactory.build({ name: 'general', communityId });
 
-    // $queryRaw answers the channel lock, then the membership lock
-    const locks = (channel: unknown, membership: unknown) =>
+    // $queryRaw answers the channel lock, the user lock, then the membership lock
+    const locks = (
+      channel: unknown,
+      membership: unknown,
+      user = [{ id: 'u' }],
+    ) =>
       mockDatabase.$queryRaw
         .mockResolvedValueOnce(channel)
+        .mockResolvedValueOnce(user)
         .mockResolvedValueOnce(membership);
 
-    it('adds the user under shared locks, channel first then membership', async () => {
+    it('adds the user under shared locks, in the order channel, user, membership', async () => {
       const channel = general();
       mockDatabase.channel.findFirst.mockResolvedValue(channel);
       locks([{ isPrivate: false }], [{ id: 'm' }]);
 
       await service.addUserToGeneralChannel(communityId, userId);
 
-      expect(mockDatabase.$queryRaw).toHaveBeenCalledTimes(2);
+      expect(mockDatabase.$queryRaw).toHaveBeenCalledTimes(3);
       const sql = mockDatabase.$queryRaw.mock.calls.map((c: any) =>
         c[0].join('?'),
       );
       expect(sql[0]).toContain('"Channel"');
       expect(sql[0]).toContain('FOR SHARE');
-      expect(sql[1]).toContain('"Membership"');
-      expect(sql[1]).toContain('FOR SHARE');
+      expect(sql[1]).toContain('"User"');
+      expect(sql[1]).toContain('FOR KEY SHARE');
+      expect(sql[2]).toContain('"Membership"');
+      expect(sql[2]).toContain('FOR SHARE');
       expect(mockDatabase.channelMembership.createMany).toHaveBeenCalledWith({
         data: [{ userId, channelId: channel.id }],
         skipDuplicates: true,
       });
     });
 
-    it("runs in the caller's transaction when given one, else opens its own", async () => {
-      const tx = createMockDatabase();
-      tx.channel.findFirst.mockResolvedValue(general());
-      tx.$queryRaw
-        .mockResolvedValueOnce([{ isPrivate: false }])
-        .mockResolvedValueOnce([{ id: 'm' }]);
-
-      await service.addUserToGeneralChannel(communityId, userId, tx as any);
-
-      expect(tx.channelMembership.createMany).toHaveBeenCalled();
-      expect(mockDatabase.$transaction).not.toHaveBeenCalled();
-
+    it('always runs in a transaction of its own', async () => {
       mockDatabase.channel.findFirst.mockResolvedValue(null);
       await service.addUserToGeneralChannel(communityId, userId);
       expect(mockDatabase.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('does nothing if the user row is gone', async () => {
+      mockDatabase.channel.findFirst.mockResolvedValue(general());
+      locks([{ isPrivate: false }], [{ id: 'm' }], []);
+
+      await service.addUserToGeneralChannel(communityId, userId);
+
+      expect(mockDatabase.channelMembership.createMany).not.toHaveBeenCalled();
     });
 
     it('does nothing if there is no general channel', async () => {

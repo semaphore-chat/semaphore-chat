@@ -1333,6 +1333,46 @@ describe('NotificationsService', () => {
     });
 
     describe('retry idempotency across a partial-failure retry (BullMQ job)', () => {
+      it("a retry that reaches a user by another route (a @here mention, then channel level 'all') does not notify them twice", async () => {
+        const message = MessageFactory.build({
+          id: 'msg-1',
+          channelId: 'channel-1',
+          authorId: 'author-1',
+          spans: [
+            {
+              type: SpanType.USER_MENTION,
+              userId: 'user-mention',
+              text: null,
+              specialKind: null,
+              communityId: null,
+              aliasId: null,
+            },
+          ],
+        } as any);
+        jest.spyOn(service, 'shouldNotify').mockResolvedValue(true);
+        channelAccessService.viewerUserIds.mockResolvedValue(['user-mention']);
+        channelAccessService.filterViewers.mockResolvedValue(['user-mention']);
+        // The failed attempt already made a notification of ANOTHER type
+        mockDatabase.notification.findFirst.mockImplementation(((args: any) =>
+          Promise.resolve(
+            args.where.type?.not === NotificationType.THREAD_REPLY
+              ? { id: 'made-by-the-first-attempt' }
+              : null,
+          )) as any);
+
+        await service.processMessageForNotifications(message as any);
+
+        expect(mockDatabase.notification.findFirst).toHaveBeenCalledWith({
+          where: {
+            userId: 'user-mention',
+            messageId: 'msg-1',
+            type: { not: NotificationType.THREAD_REPLY },
+          },
+          select: { id: true },
+        });
+        expect(mockDatabase.notification.create).not.toHaveBeenCalled();
+      });
+
       it('does not duplicate a notification created before the job failed, and emits WS only for the newly-created recipient on retry', async () => {
         const authorId = 'author-1';
         const channelId = 'channel-1';

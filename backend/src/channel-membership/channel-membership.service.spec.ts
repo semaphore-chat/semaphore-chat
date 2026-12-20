@@ -321,7 +321,7 @@ describe('ChannelMembershipService', () => {
         return { user, channel };
       };
 
-      it('checks and inserts in one transaction, channel then membership locked FOR SHARE', async () => {
+      it('checks and inserts in one transaction, locked in the order channel, user, membership', async () => {
         const { user, channel } = setup();
         const calls: string[] = [];
         mockDatabase.$transaction.mockImplementation(async (cb: any) => {
@@ -346,8 +346,11 @@ describe('ChannelMembershipService', () => {
         );
         expect(sql[0]).toContain('"Channel"');
         expect(sql[0]).toContain('FOR SHARE');
-        expect(sql[1]).toContain('"Membership"');
-        expect(sql[1]).toContain('FOR SHARE');
+        // Lock order: channel, user, membership
+        expect(sql[1]).toContain('"User"');
+        expect(sql[1]).toContain('FOR KEY SHARE');
+        expect(sql[2]).toContain('"Membership"');
+        expect(sql[2]).toContain('FOR SHARE');
         // The event goes out after the commit
         expect(calls).toEqual(['begin', 'insert', 'commit', 'emit']);
       });

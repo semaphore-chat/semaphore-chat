@@ -87,12 +87,24 @@ export class ChannelsService {
             position: newPosition,
           },
         });
-        await prisma.channelMembership.create({
-          data: {
-            userId: user.id,
-            channelId: channel.id,
-          },
-        });
+        // channel-visibility: the creator's member-list row is written under
+        // the membership lock, so a removal that overlaps the request either
+        // finds the row and deletes it, or makes this request stop here
+        if (await lockMembershipShared(prisma, user.id, channel.communityId)) {
+          await prisma.channelMembership.create({
+            data: {
+              userId: user.id,
+              channelId: channel.id,
+            },
+          });
+        } else if (user.role !== InstanceRole.OWNER) {
+          // As the RBAC guard would have refused; the throw rolls back the
+          // channel too
+          throw new ForbiddenException(
+            'You are not a member of this community',
+          );
+        }
+        // An instance owner may act without a membership: no row, as in update()
         return channel;
       });
       // Domain event: the RoomSubscriptionHandler joins the viewers' sockets
@@ -263,7 +275,8 @@ export class ChannelsService {
         // Public -> private is an @everyone view deny: it must not lock out
         // anyone ranked at or above the actor (peers included) unless they
         // are on the channel's member list already. Holders of the top
-        // role are exempt.
+        // role are exempt. These checks run outside the update's
+        // transaction, so they can be slightly outdated; we accept that.
         // channel-visibility: public -> private, checked by rank below
         if (updateChannelDto.isPrivate) {
           await this.assertPrivatizingKeepsHigherRanks(
@@ -458,58 +471,47 @@ export class ChannelsService {
   }
 
   /**
-   * Put a new community member on the public general channel's list.
-   * Runs in `tx` when given (a sign-up's transaction, whose rows aren't
-   * committed yet), else in its own.
+   * Put a community member on the public general channel's list, in a
+   * transaction of its own. Call it after the membership has committed (a
+   * sign-up's transaction can't be used: an error here would abort it).
    */
-  async addUserToGeneralChannel(
-    communityId: string,
-    userId: string,
-    tx?: Prisma.TransactionClient,
-  ) {
+  async addUserToGeneralChannel(communityId: string, userId: string) {
     try {
-      if (!tx) {
-        await this.databaseService.$transaction((own) =>
-          this.addUserToGeneralChannel(communityId, userId, own),
-        );
-        return;
-      }
+      await this.databaseService.$transaction(async (tx) => {
+        const general = await tx.channel.findFirst({
+          where: { communityId, name: GENERAL_CHANNEL_NAME },
+          select: { id: true },
+        });
+        // channel-visibility: locked so a concurrent visibility change waits
+        const locked = general
+          ? await lockChannel(tx, general.id, 'SHARE')
+          : null;
+        // channel-visibility: new members only join a public general
+        if (!general || !locked || locked.isPrivate) {
+          this.logger.warn(
+            `No public general channel found for community ${communityId}`,
+          );
+          return;
+        }
 
-      const general = await tx.channel.findFirst({
-        where: { communityId, name: GENERAL_CHANNEL_NAME },
-        select: { id: true },
-      });
-      // channel-visibility: locked so a concurrent visibility change waits
-      const locked = general
-        ? await lockChannel(tx, general.id, 'SHARE')
-        : null;
-      // channel-visibility: new members only join a public general
-      if (!general || !locked || locked.isPrivate) {
-        this.logger.warn(
-          `No public general channel found for community ${communityId}`,
-        );
-        return;
-      }
+        // Locked so a concurrent removal of the member waits
+        if (!(await lockMembershipShared(tx, userId, communityId))) {
+          this.logger.debug(
+            `User ${userId} is not a member of community ${communityId}`,
+          );
+          return;
+        }
 
-      // Locked so a concurrent removal of the member waits
-      if (!(await lockMembershipShared(tx, userId, communityId))) {
+        // channel-visibility: writes the member's row on the public general channel
+        await tx.channelMembership.createMany({
+          data: [{ userId, channelId: general.id }],
+          skipDuplicates: true,
+        });
+
         this.logger.debug(
-          `User ${userId} is not a member of community ${communityId}`,
+          `Added user ${userId} to general channel in community ${communityId}`,
         );
-        return;
-      }
-
-      // No statement here may fail on a duplicate: an error would abort the
-      // caller's transaction
-      // channel-visibility: writes the member's row on the public general channel
-      await tx.channelMembership.createMany({
-        data: [{ userId, channelId: general.id }],
-        skipDuplicates: true,
       });
-
-      this.logger.debug(
-        `Added user ${userId} to general channel in community ${communityId}`,
-      );
     } catch (error) {
       this.logger.error('Error adding user to general channel', error);
       throw error;
