@@ -230,9 +230,10 @@ export const handleNotificationsRead: SocketEventHandler<
 };
 
 /**
- * One notification was dismissed: the list loses the row (the badge does not
- * change, since a dismissal is not a read). Refetch both, like the bulk event,
- * so a client that filters dismissed rows server-side stays correct.
+ * One notification was dismissed: the list loses the row, and an unread
+ * dismissal lowers the badge count too, since the unread count leaves
+ * dismissed rows out. Refetch both, like the bulk event, so a client that
+ * filters dismissed rows server-side stays correct.
  */
 export const handleNotificationDismissed: SocketEventHandler<
   typeof ServerEvents.NOTIFICATION_DISMISSED

@@ -199,7 +199,7 @@ export const formatNotificationContent = (
 
     case NotificationType.SPECIAL_MENTION:
       return {
-        title: `${authorUsername} mentioned ${channelName ? `#${channelName}` : 'everyone'}`,
+        title: `${authorUsername} mentioned everyone${channelName ? ` in #${channelName}` : ''}`,
         body: messageText || 'New mention',
       };
 

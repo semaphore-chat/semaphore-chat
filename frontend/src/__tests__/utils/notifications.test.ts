@@ -43,14 +43,21 @@ describe('formatNotificationContent', () => {
   });
 
   describe('SPECIAL_MENTION', () => {
-    it('includes the author name in the title', () => {
+    it('names the author, everyone and the channel in the title', () => {
       const result = formatNotificationContent({
         type: NotificationType.SPECIAL_MENTION,
         authorUsername: 'bob',
         channelName: 'announcements',
       });
-      expect(result.title).toContain('bob');
-      expect(result.title).toContain('mentioned');
+      expect(result.title).toBe('bob mentioned everyone in #announcements');
+    });
+
+    it('omits the channel when channelName is not provided', () => {
+      const result = formatNotificationContent({
+        type: NotificationType.SPECIAL_MENTION,
+        authorUsername: 'bob',
+      });
+      expect(result.title).toBe('bob mentioned everyone');
     });
 
     it('falls back to "New mention" when messageText is missing', () => {

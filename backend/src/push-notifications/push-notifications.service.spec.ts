@@ -614,6 +614,96 @@ describe('PushNotificationsService', () => {
       expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
     });
 
+    it('sends only to subscriptions whose user agent starts with the given prefix', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-android',
+          userId,
+          endpoint: 'https://android.example.com',
+          userAgent: 'Semaphore-Android/1.2.3 (Android 15)',
+          keys: { p256dh: 'key1', auth: 'auth1' },
+        },
+        {
+          id: 'sub-browser',
+          userId,
+          endpoint: 'https://browser.example.com',
+          userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0',
+          keys: { p256dh: 'key2', auth: 'auth2' },
+        },
+        {
+          id: 'sub-no-user-agent',
+          userId,
+          endpoint: 'https://legacy.example.com',
+          userAgent: null,
+          keys: { p256dh: 'key3', auth: 'auth3' },
+        },
+      ]);
+      (webpush.sendNotification as jest.Mock).mockResolvedValue({});
+
+      const result = await service.sendToUser(userId, payload, {
+        userAgentPrefix: 'Semaphore-Android/',
+      });
+
+      expect(result).toEqual({ sent: 1, failed: 0 });
+      expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+      expect(webpush.sendNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ endpoint: 'https://android.example.com' }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('sends nothing when no subscription matches the user agent prefix', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-browser',
+          userId,
+          endpoint: 'https://browser.example.com',
+          userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0',
+          keys: { p256dh: 'key2', auth: 'auth2' },
+        },
+        {
+          id: 'sub-no-user-agent',
+          userId,
+          endpoint: 'https://legacy.example.com',
+          userAgent: null,
+          keys: { p256dh: 'key3', auth: 'auth3' },
+        },
+      ]);
+
+      const result = await service.sendToUser(userId, payload, {
+        userAgentPrefix: 'Semaphore-Android/',
+      });
+
+      expect(result).toEqual({ sent: 0, failed: 0 });
+      expect(webpush.sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('sends to Android and browser subscriptions alike when no prefix is given', async () => {
+      mockDatabase.pushSubscription.findMany.mockResolvedValue([
+        {
+          id: 'sub-android',
+          userId,
+          endpoint: 'https://android.example.com',
+          userAgent: 'Semaphore-Android/1.2.3 (Android 15)',
+          keys: { p256dh: 'key1', auth: 'auth1' },
+        },
+        {
+          id: 'sub-browser',
+          userId,
+          endpoint: 'https://browser.example.com',
+          userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0',
+          keys: { p256dh: 'key2', auth: 'auth2' },
+        },
+      ]);
+      (webpush.sendNotification as jest.Mock).mockResolvedValue({});
+
+      const result = await service.sendToUser(userId, payload);
+
+      expect(result).toEqual({ sent: 2, failed: 0 });
+      expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+    });
+
     it('sends aes128gcm with normal urgency by default', async () => {
       mockDatabase.pushSubscription.findMany.mockResolvedValue([
         {
