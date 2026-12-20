@@ -88,7 +88,7 @@ fn query_params(query: &HashMap<String, String>) -> Result<(usize, usize, bool, 
 }
 
 /// Newest first; `total` is the size of the page (the backend's `notifications.length`), and
-/// `unreadCount` counts every unread row of the user, dismissed ones too.
+/// `unreadCount` counts the user's unread undismissed rows.
 async fn list(
     State(inner): State<Arc<Inner>>,
     Query(query): Query<HashMap<String, String>>,

@@ -71,6 +71,8 @@ class NotifyFlowJvmTest {
         override fun withdraw(tag: String) {
             withdrawn += tag
         }
+        override fun withdrawRead(tag: String?, readUpToMs: Long?) = Unit
+        override fun withdrawAll() = Unit
         override fun clearAll() {
             cleared++
         }

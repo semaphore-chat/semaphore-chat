@@ -57,8 +57,9 @@ pub trait ShellSource {
         false
     }
     fn rail_counts(&self) -> RailCounts;
-    /// The channel mentions waiting for this user, the inbox's own count (`Core::inbox_mentions`).
-    /// Sources without one sum the communities' rows, so the dock and the inbox tabs agree.
+    /// The channel mentions waiting for this user, the inbox's own count
+    /// (`Core::inbox_unread().mentions`). Sources without one sum the communities' rows, so the
+    /// dock and the inbox tabs agree.
     fn inbox_mentions(&self, communities: &[CommunityRow]) -> u32 {
         super::lounge::lines::community_mentions(communities)
     }
@@ -153,7 +154,7 @@ impl ShellSource for CoreSource {
     }
 
     fn inbox_mentions(&self, _: &[CommunityRow]) -> u32 {
-        self.0.inbox_mentions()
+        self.0.inbox_unread().mentions
     }
 
     fn voice(&self) -> VoiceView {

@@ -162,9 +162,9 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Notifications | Older notifications; dismiss one | done: Mentions and All read older pages as the list nears its end (a spinner row; a failed page shows the server's words with Try again); a mention's long press or its options button opens a sheet with Mark as read (while unread) and Dismiss, which takes it off once the server agrees (no undo, as on web and desktop; the system notification stays, since a dismiss is not a read) | `screens/InboxScreen.kt` (`MentionOptionsSheet`), `app/InboxStore.kt` (`loadMore`, `dismiss`) | #1180 |
 | Notifications | System notifications for DMs, mentions and channels; tap opens | done | `app/Notifications.kt:224`, `app/MainActivity.kt:762` | |
 | Notifications | Reply and Mark as read actions; conversation style | done: Reply (inline text) and Mark as read on messaging-style notifications | `app/NotificationActions.kt`, `app/Notifications.kt:382` (#1210) | #1179 |
-| Notifications | Push (UnifiedPush) and the connection service | done | `app/Push.kt:721`, `app/ConnectionService.kt:35` | |
+| Notifications | Push (UnifiedPush) and the connection service | done; a chat read on another device takes its pushed notification down, also while the app is closed, and messages sent after the one read stay (#1367) | `app/Push.kt:721`, `app/ConnectionService.kt:35` | |
 | Notifications | Push setup and troubleshooting | done (Android only) | `screens/PushHelpScreens.kt:119`, `:216` | |
-| Notifications | Notification settings: sound, quiet hours, defaults | done | `screens/SettingsScreens.kt:301` | |
+| Notifications | Notification settings: quiet hours, defaults; sounds | done; sounds are chosen in Android's own notification settings, which a row opens (the in-app choice did nothing here) | `screens/SettingsScreens.kt:301` | |
 | Notifications | Bundled notification sounds | done: bundled DM, mention and channel sounds, quiet by ringer mode, in the v2 channels | `app/MessageChannels.kt:51` (#1210) | #1158 |
 | Notifications | A tap during sign-in can be lost | done: kept while the session is signed in but not yet marked | `app/AppModel.kt` (`openLink`) | #1052 |
 | Notifications | Auto-mark read on view | done (core) | `app/ConversationStore.kt:622` | |

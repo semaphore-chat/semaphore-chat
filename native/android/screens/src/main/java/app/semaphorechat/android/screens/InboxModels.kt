@@ -81,7 +81,7 @@ data class DmItem(
 )
 
 /** What kind of notification a mention row is (core's `NotificationKind`, less DMs and calls). */
-enum class MentionKind { Mention, ThreadReply, ChannelMessage }
+enum class MentionKind { Mention, Everyone, ThreadReply, ChannelMessage }
 
 /** A notification as a Mentions row (the web's `InboxMention`). */
 data class MentionItem(
@@ -231,6 +231,7 @@ fun dmTrailingLabel(dm: DmItem): String? = listOfNotNull(
 /** What a notification says happened, when it has no words of its own (the web's `TYPE_LINE`). */
 fun mentionTypeLine(kind: MentionKind): String = when (kind) {
     MentionKind.Mention -> "Mentioned you"
+    MentionKind.Everyone -> "Mentioned everyone"
     MentionKind.ThreadReply -> "Replied in a thread"
     MentionKind.ChannelMessage -> "New message"
 }
@@ -240,6 +241,16 @@ fun mentionTitle(author: String?, channelName: String?, kind: MentionKind): Stri
     val who = author ?: InboxText.SOMEONE
     if (channelName.isNullOrBlank()) return "$who ${mentionTypeLine(kind).lowercase()}"
     return if (kind == MentionKind.ThreadReply) "$who replied in #$channelName" else "$who in #$channelName"
+}
+
+/**
+ * The line under the title: the message. An `@here` or `@channel` says so first, since the title has
+ * no room for it beside the channel's name.
+ */
+fun mentionPreview(preview: String, channelName: String?, kind: MentionKind): String = when {
+    preview.isBlank() -> mentionTypeLine(kind)
+    kind == MentionKind.Everyone && !channelName.isNullOrBlank() -> "${mentionTypeLine(kind)}: $preview"
+    else -> preview
 }
 
 /** A conversation's header in its chat: the people's avatars and its subtitle. */

@@ -103,6 +103,26 @@ class SettingsScreensTest {
     }
 
     @Test
+    fun theSoundsRowOpensAndroidsNotificationSettings() {
+        var opened = 0
+        themed { NotificationsScreen(Load.Ready(NotificationsForm()), NotificationsActions(onOpenSystemSettings = { opened++ }), onBack = {}) }
+        rule.onNodeWithText(SettingsText.SOUNDS_IN_ANDROID_SETTINGS).performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun theSoundsRowIsHiddenWhileSoundsAreOff() {
+        themed {
+            NotificationsScreen(
+                Load.Ready(NotificationsForm(NotificationValues(playSound = false))),
+                NotificationsActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(SettingsText.SOUNDS_IN_ANDROID_SETTINGS).assertDoesNotExist()
+    }
+
+    @Test
     fun aFailedLoadOffersTryAgain() {
         var retried = 0
         themed { NotificationsScreen(Load.Failed("x"), NotificationsActions(onRetry = { retried++ }), onBack = {}) }

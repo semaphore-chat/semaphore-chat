@@ -562,6 +562,7 @@ impl Shell {
             CoreEvent::QueriesInvalidated { .. }
             | CoreEvent::MessagesChanged { .. }
             | CoreEvent::Notify { .. }
+            | CoreEvent::NotificationSound { .. }
             | CoreEvent::WithdrawNotifications { .. }
             | CoreEvent::DesktopSignedIn { .. }
             | CoreEvent::ReplayClipFinished { .. }

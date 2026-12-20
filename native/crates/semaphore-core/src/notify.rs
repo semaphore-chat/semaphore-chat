@@ -10,7 +10,8 @@
 //!
 //! 1. once per notification id (a reconnect can replay one);
 //! 2. not when already read, nor for this user's own message;
-//! 3. not when desktop notifications are off (`desktopEnabled`, which the web ignores);
+//! 3. not shown when desktop notifications are off (`desktopEnabled`, which the web ignores), but
+//!    its sound still plays when `playSound` is on (`Verdict::SoundOnly`);
 //! 4. DMs only with `dmNotifications`; a channel's level (its own, else the default): `Muted`
 //!    stops everything, `Mentions` stops channel messages; thread replies ignore the level;
 //! 5. not while the window is focused on that conversation (its channel or DM is the main view,
@@ -90,7 +91,9 @@ pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
     };
     let sound = match kind {
         NotificationKind::DirectMessage => NotifySound::Dm,
-        NotificationKind::Mention | NotificationKind::ThreadReply => NotifySound::Mention,
+        NotificationKind::Mention
+        | NotificationKind::MentionEveryone
+        | NotificationKind::ThreadReply => NotifySound::Mention,
         NotificationKind::ChannelMessage | NotificationKind::IncomingCall => NotifySound::Default,
     };
     Some(OsNotification {
@@ -117,6 +120,7 @@ pub fn from_push_payload(bytes: &[u8]) -> Option<OsNotification> {
         }),
         conversation_title: pushed_str(data, "conversationName").map(str::to_owned),
         is_group,
+        sent_at_ms: data.get("sentAt").and_then(Value::as_i64),
     })
 }
 
@@ -138,11 +142,20 @@ pub const DM_CALL_PUSH_VERSION: u64 = 1;
 /// ```
 ///
 /// The test push (`POST /api/push/test`) is `{"title", "body", "tag": "test-<ms>",
-/// "data": {"type": "TEST"}}` and becomes [`PushPayload::Test`].
+/// "data": {"type": "TEST"}}` and becomes [`PushPayload::Test`]. A read push is
+///
+/// ```text
+/// {"title": "", "body": "", "data": {"type": "NOTIFICATIONS_READ", "v": 1,
+///  "scope": "channel" | "directMessage" | "all", "readUpTo": <epoch ms>, "channelId"?,
+///  "directMessageGroupId"?}}
+/// ```
+///
+/// and becomes [`PushPayload::Read`] with the conversation's tag, or `None` for all.
 ///
 /// Compatibility: a call payload with a `v` above [`DM_CALL_PUSH_VERSION`] (or none) is dropped,
-/// as is an unknown `type` with no notification id. An unknown cancel `reason` still stops the
-/// ring. The same [`MAX_PUSH_PAYLOAD_BYTES`] cap applies, and nothing is logged.
+/// and a read payload with a `v` above 1 or a scope missing its id; as is an unknown `type` with
+/// no notification id. An unknown cancel `reason` still stops the ring. The same
+/// [`MAX_PUSH_PAYLOAD_BYTES`] cap applies, and nothing is logged.
 pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
     if bytes.len() > MAX_PUSH_PAYLOAD_BYTES {
         return None;
@@ -154,6 +167,7 @@ pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
         Some("DM_CALL_CANCEL") => {
             call_cancel(data).map(|cancel| PushPayload::CallCancel { cancel })
         }
+        Some("NOTIFICATIONS_READ") => read_push(data),
         Some("TEST") => Some(PushPayload::Test {
             title: payload.get("title").and_then(Value::as_str)?.to_owned(),
             body: payload
@@ -164,6 +178,33 @@ pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
         }),
         _ => from_push_payload(bytes).map(|notification| PushPayload::Message { notification }),
     }
+}
+
+/// The read push's schema version this build reads.
+const NOTIFICATIONS_READ_PUSH_VERSION: u64 = 1;
+
+fn read_push(data: &Value) -> Option<PushPayload> {
+    if !data
+        .get("v")
+        .and_then(Value::as_u64)
+        .is_some_and(|v| (1..=NOTIFICATIONS_READ_PUSH_VERSION).contains(&v))
+    {
+        return None;
+    }
+    let tag = match data.get("scope").and_then(Value::as_str) {
+        Some("channel") => Some(tag_for(&Conversation::Channel {
+            id: pushed_str(data, "channelId")?.to_owned(),
+        })?),
+        Some("directMessage") => Some(tag_for(&Conversation::DirectMessage {
+            id: pushed_str(data, "directMessageGroupId")?.to_owned(),
+        })?),
+        Some("all") => None,
+        _ => return None,
+    };
+    Some(PushPayload::Read {
+        tag,
+        read_up_to_ms: data.get("readUpTo").and_then(Value::as_i64),
+    })
 }
 
 /// The version check every call payload passes first: an integer no newer than this build's.
@@ -227,7 +268,8 @@ fn pushed_str<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
 fn kind_from_push(data: &Value) -> NotificationKind {
     match data.get("type").and_then(Value::as_str) {
         Some("DIRECT_MESSAGE") => NotificationKind::DirectMessage,
-        Some("USER_MENTION" | "SPECIAL_MENTION") => NotificationKind::Mention,
+        Some("USER_MENTION") => NotificationKind::Mention,
+        Some("SPECIAL_MENTION") => NotificationKind::MentionEveryone,
         Some("THREAD_REPLY") => NotificationKind::ThreadReply,
         _ => NotificationKind::ChannelMessage,
     }
@@ -271,7 +313,13 @@ pub enum Skip {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    Raise { sound: Option<NotifySound> },
+    Raise {
+        sound: Option<NotifySound>,
+    },
+    /// Desktop notifications are off, but the sound still plays.
+    SoundOnly {
+        sound: NotifySound,
+    },
     Skip(Skip),
 }
 
@@ -285,9 +333,6 @@ pub fn decide(input: &NotifyInput<'_>) -> Verdict {
     }
     if !input.me_id.is_empty() && input.author_id == input.me_id {
         return Verdict::Skip(Skip::Own);
-    }
-    if !settings.desktop_enabled {
-        return Verdict::Skip(Skip::DesktopOff);
     }
     match input.conversation {
         Conversation::DirectMessage { .. } => {
@@ -320,13 +365,21 @@ pub fn decide(input: &NotifyInput<'_>) -> Verdict {
     let sound = settings.play_sound.then_some(match settings.sound {
         NotifySound::Default => match input.kind {
             NotificationKind::DirectMessage => NotifySound::Dm,
-            NotificationKind::Mention | NotificationKind::ThreadReply => NotifySound::Mention,
+            NotificationKind::Mention
+            | NotificationKind::MentionEveryone
+            | NotificationKind::ThreadReply => NotifySound::Mention,
             NotificationKind::ChannelMessage | NotificationKind::IncomingCall => {
                 NotifySound::Default
             }
         },
         chosen => chosen,
     });
+    if !settings.desktop_enabled {
+        return match sound {
+            Some(sound) => Verdict::SoundOnly { sound },
+            None => Verdict::Skip(Skip::DesktopOff),
+        };
+    }
     Verdict::Raise { sound }
 }
 
@@ -544,7 +597,69 @@ mod tests {
                     },
                     ..case(DirectMessage, dm())
                 },
+                Verdict::SoundOnly {
+                    sound: NotifySound::Dm,
+                },
+            ),
+            (
+                "desktop notifications off, a mention",
+                Case {
+                    settings: NotificationSettings {
+                        desktop_enabled: false,
+                        ..Default::default()
+                    },
+                    ..case(Mention, channel())
+                },
+                Verdict::SoundOnly {
+                    sound: NotifySound::Mention,
+                },
+            ),
+            (
+                "desktop notifications off, sounds off",
+                Case {
+                    settings: NotificationSettings {
+                        desktop_enabled: false,
+                        play_sound: false,
+                        ..Default::default()
+                    },
+                    ..case(DirectMessage, dm())
+                },
                 skip(Skip::DesktopOff),
+            ),
+            (
+                "desktop notifications off, DND",
+                Case {
+                    settings: NotificationSettings {
+                        desktop_enabled: false,
+                        ..dnd(None, None, None)
+                    },
+                    ..case(Mention, channel())
+                },
+                skip(Skip::DoNotDisturb),
+            ),
+            (
+                "desktop notifications off, focused",
+                Case {
+                    settings: NotificationSettings {
+                        desktop_enabled: false,
+                        ..Default::default()
+                    },
+                    focused_on: Some(channel()),
+                    ..case(Mention, channel())
+                },
+                skip(Skip::Focused),
+            ),
+            (
+                "desktop notifications off, a muted channel",
+                Case {
+                    settings: NotificationSettings {
+                        desktop_enabled: false,
+                        ..Default::default()
+                    },
+                    level: Some(NotifyLevel::Muted),
+                    ..case(Mention, channel())
+                },
+                skip(Skip::ChannelLevel),
             ),
             (
                 "DM notifications off",
@@ -775,7 +890,7 @@ mod tests {
     fn every_push_type_maps_to_its_notification_kind() {
         let rows = [
             ("USER_MENTION", Mention),
-            ("SPECIAL_MENTION", Mention),
+            ("SPECIAL_MENTION", MentionEveryone),
             ("DIRECT_MESSAGE", DirectMessage),
             ("THREAD_REPLY", ThreadReply),
             ("CHANNEL_MESSAGE", ChannelMessage),
@@ -1132,6 +1247,97 @@ mod tests {
             from_push_payload(&message).map(|notification| PushPayload::Message { notification })
         );
         assert!(parse_push(&message).is_some());
+    }
+
+    fn read_push_bytes(scope: &str, channel: Option<&str>, dm: Option<&str>) -> Vec<u8> {
+        let mut data = serde_json::json!({
+            "type": "NOTIFICATIONS_READ",
+            "v": 1,
+            "scope": scope,
+            "readUpTo": 1_790_000_000_000_i64,
+        });
+        if let Some(id) = channel {
+            data["channelId"] = Value::String(id.into());
+        }
+        if let Some(id) = dm {
+            data["directMessageGroupId"] = Value::String(id.into());
+        }
+        serde_json::json!({"title": "", "body": "", "data": data})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn a_read_push_names_its_conversation_or_all() {
+        assert_eq!(
+            parse_push(&read_push_bytes("channel", Some(PUSH_CHANNEL), None)),
+            Some(PushPayload::Read {
+                tag: Some(format!("channel:{PUSH_CHANNEL}")),
+                read_up_to_ms: Some(1_790_000_000_000),
+            })
+        );
+        assert_eq!(
+            parse_push(&read_push_bytes("directMessage", None, Some(PUSH_DM))),
+            Some(PushPayload::Read {
+                tag: Some(format!("dm:{PUSH_DM}")),
+                read_up_to_ms: Some(1_790_000_000_000),
+            })
+        );
+        assert_eq!(
+            parse_push(&read_push_bytes("all", None, None)),
+            Some(PushPayload::Read {
+                tag: None,
+                read_up_to_ms: Some(1_790_000_000_000)
+            })
+        );
+        assert_eq!(
+            parse_push(br#"{"data":{"type":"NOTIFICATIONS_READ","v":1,"scope":"all"}}"#),
+            Some(PushPayload::Read {
+                tag: None,
+                read_up_to_ms: None
+            }),
+            "no cut-off: everything goes"
+        );
+        assert_eq!(
+            parse_push(&read_push_bytes("channel", None, Some(PUSH_DM))),
+            None,
+            "a channel scope without its id"
+        );
+        assert_eq!(
+            parse_push(&read_push_bytes("directMessage", Some(PUSH_CHANNEL), None)),
+            None,
+            "a direct message scope without its id"
+        );
+        assert_eq!(
+            parse_push(&read_push_bytes("unknown", None, None)),
+            None,
+            "an unknown scope"
+        );
+        for v in [Value::from(2), Value::from(0), Value::Null] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "data": {"type": "NOTIFICATIONS_READ", "v": v, "scope": "all"}
+            }))
+            .unwrap();
+            assert_eq!(parse_push(&bytes), None, "v={v}");
+        }
+        let no_v = br#"{"data":{"type":"NOTIFICATIONS_READ","scope":"all"}}"#;
+        assert_eq!(parse_push(no_v), None, "no v");
+    }
+
+    #[test]
+    fn a_message_push_says_when_it_was_sent() {
+        let sent_at = |extra: &str| {
+            let body = format!(
+                r#"{{"title":"aiko","body":"hi","data":{{"notificationId":"n1","channelId":"{PUSH_CHANNEL}"{extra}}}}}"#
+            );
+            from_push_payload(body.as_bytes()).unwrap().sent_at_ms
+        };
+        assert_eq!(
+            sent_at(r#","sentAt":1790000000000"#),
+            Some(1_790_000_000_000)
+        );
+        assert_eq!(sent_at(""), None, "an older server");
+        assert_eq!(sent_at(r#","sentAt":"soon""#), None, "not a number");
     }
 
     #[test]

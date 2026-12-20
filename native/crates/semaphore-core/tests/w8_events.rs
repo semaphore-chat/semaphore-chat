@@ -155,7 +155,7 @@ fn withdrawn(events: &[CoreEvent]) -> Vec<String> {
     events
         .iter()
         .filter_map(|event| match event {
-            CoreEvent::WithdrawNotifications { tag } => Some(tag.clone()),
+            CoreEvent::WithdrawNotifications { tag, .. } => Some(tag.clone()),
             _ => None,
         })
         .collect()

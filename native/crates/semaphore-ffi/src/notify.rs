@@ -12,6 +12,7 @@ use semaphore_core::model::{
 #[uniffi::remote(Enum)]
 pub enum NotificationKind {
     Mention,
+    MentionEveryone,
     DirectMessage,
     ChannelMessage,
     ThreadReply,
@@ -108,6 +109,8 @@ pub struct OsNotification {
     pub conversation_title: Option<String>,
     #[uniffi(default = false)]
     pub is_group: bool,
+    #[uniffi(default = None)]
+    pub sent_at_ms: Option<i64>,
 }
 
 #[uniffi::export]
@@ -237,10 +240,23 @@ pub struct PushedCallCancel {
 
 #[uniffi::remote(Enum)]
 pub enum PushPayload {
-    Message { notification: OsNotification },
-    CallRing { ring: PushedCallRing },
-    CallCancel { cancel: PushedCallCancel },
-    Test { title: String, body: String },
+    Message {
+        notification: OsNotification,
+    },
+    CallRing {
+        ring: PushedCallRing,
+    },
+    CallCancel {
+        cancel: PushedCallCancel,
+    },
+    Test {
+        title: String,
+        body: String,
+    },
+    Read {
+        tag: Option<String>,
+        read_up_to_ms: Option<i64>,
+    },
 }
 
 #[uniffi::remote(Record)]
@@ -288,5 +304,25 @@ mod tests {
             Some("00000000-0000-4000-8000-0000000000f2")
         );
         assert!(from_push_payload(b"not a payload".to_vec()).is_none());
+    }
+
+    #[test]
+    fn a_read_push_crosses_the_ffi_with_its_tag() {
+        let payload = br#"{"title":"","body":"","data":{"type":"NOTIFICATIONS_READ","v":1,"scope":"channel","channelId":"c1","readUpTo":5}}"#;
+        assert_eq!(
+            parse_push(payload.to_vec()),
+            Some(PushPayload::Read {
+                tag: Some("channel:c1".into()),
+                read_up_to_ms: Some(5),
+            })
+        );
+        let all = br#"{"data":{"type":"NOTIFICATIONS_READ","v":1,"scope":"all"}}"#;
+        assert_eq!(
+            parse_push(all.to_vec()),
+            Some(PushPayload::Read {
+                tag: None,
+                read_up_to_ms: None
+            })
+        );
     }
 }

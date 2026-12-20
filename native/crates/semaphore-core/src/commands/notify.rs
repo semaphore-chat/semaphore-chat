@@ -20,7 +20,7 @@ use crate::model::{
     NotificationSettingsView, NotifyLevel, NotifySound, OsNotification, UserView, ViewKey,
 };
 use crate::notify::{NotifyInput, Verdict, decide};
-use crate::platform::{CoreError, CoreEvent};
+use crate::platform::{CoreError, CoreEvent, ReadMark};
 use crate::resync::unavailable;
 use crate::store::{channel_ref, span_input};
 use crate::text::spans_to_text;
@@ -45,7 +45,7 @@ pub(crate) struct W2State {
     /// `notificationRead` for it arrived meanwhile (the server has spoken: no rollback).
     pending_reads: HashMap<String, PendingRead>,
     /// A mark-all on its way: the badge and the count show 0 meanwhile.
-    all_read_pending: Option<u64>,
+    pub(crate) all_read_pending: Option<u64>,
     /// Settings changes on their way, oldest first.
     settings_overlays: Vec<(u64, NotificationSettingsPatch)>,
     /// The newest settings change the cache holds the answer to.
@@ -58,7 +58,7 @@ pub(crate) struct W2State {
     /// Notification ids raised lately, oldest first.
     raised: VecDeque<String>,
     /// Tags with a notification up, so a read takes them down.
-    raised_tags: HashSet<String>,
+    pub(crate) raised_tags: HashSet<String>,
     /// What was last told to the server about idleness.
     pub idle: bool,
     /// The last read mark acted on. A DM's mark arrives twice (to this user, and to the group with
@@ -127,9 +127,8 @@ fn sound_to_wire(sound: NotifySound) -> NotificationSoundType {
 
 pub(crate) fn kind_from_wire(kind: &NotificationType) -> NotificationKind {
     match kind {
-        NotificationType::UserMention | NotificationType::SpecialMention => {
-            NotificationKind::Mention
-        }
+        NotificationType::UserMention => NotificationKind::Mention,
+        NotificationType::SpecialMention => NotificationKind::MentionEveryone,
         NotificationType::DirectMessage => NotificationKind::DirectMessage,
         NotificationType::ThreadReply => NotificationKind::ThreadReply,
         // The wire contract: a type this build doesn't know is a channel message.
@@ -393,7 +392,7 @@ impl State {
     }
 
     /// After the server changed read state without saying so.
-    fn recount_notifications(&mut self) {
+    pub(crate) fn recount_notifications(&mut self) {
         let key = keys::op(keys::NOTIFICATION_COUNT);
         if self.invalidate(&key).is_empty() {
             self.ensure_query(key);
@@ -525,9 +524,20 @@ impl State {
             thread_conversation: self.thread_conversation.as_ref(),
             now_ms: now,
         });
-        let Verdict::Raise { sound } = verdict else {
-            log::debug!("not raising {}: {verdict:?}", event.notification_id);
-            return;
+        let sound = match verdict {
+            Verdict::Raise { sound } => sound,
+            Verdict::SoundOnly { sound } => {
+                self.w2.raised.push_back(event.notification_id.clone());
+                if self.w2.raised.len() > RAISED_KEPT {
+                    self.w2.raised.pop_front();
+                }
+                self.push_event(CoreEvent::NotificationSound { sound });
+                return;
+            }
+            Verdict::Skip(_) => {
+                log::debug!("not raising {}: {verdict:?}", event.notification_id);
+                return;
+            }
         };
         let Some(tag) = tag_for(&conversation) else {
             return;
@@ -577,6 +587,10 @@ impl State {
             NotificationKind::Mention => {
                 (format!("{author} mentioned you{in_channel}"), "New mention")
             }
+            NotificationKind::MentionEveryone => (
+                format!("{author} mentioned everyone{in_channel}"),
+                "New mention",
+            ),
             NotificationKind::DirectMessage => (
                 dm_name.clone().unwrap_or_else(|| author.clone()),
                 "New message",
@@ -616,6 +630,7 @@ impl State {
                 sender: Some(author_view(event.author.as_ref(), &event.author_id)),
                 conversation_title,
                 is_group,
+                sent_at_ms: Some(event.created_at.as_millisecond()),
             },
         });
     }
@@ -639,19 +654,24 @@ impl State {
     }
 
     /// This user read a channel or DM, here or on another device. The server marked its mentions
-    /// and messages read and said nothing about them.
-    pub(crate) fn w2_on_context_read(&mut self, conversation: &Conversation, last_read: &str) {
-        let mark = (conversation.clone(), last_read.to_owned());
-        if self.w2.last_context_read.as_ref() == Some(&mark) {
-            return;
+    /// and messages read and said nothing about them. False: this read was handled already (a DM's
+    /// receipt comes twice).
+    pub(crate) fn w2_on_context_read(
+        &mut self,
+        conversation: &Conversation,
+        mark: &ReadMark,
+    ) -> bool {
+        let seen = (conversation.clone(), mark.message_id.clone());
+        if self.w2.last_context_read.as_ref() == Some(&seen) {
+            return false;
         }
-        self.w2.last_context_read = Some(mark);
+        self.w2.last_context_read = Some(seen);
         let key = keys::op(keys::NOTIFICATIONS);
         self.note_direct_update(&key);
         let (channel, dm) = match conversation {
             Conversation::Channel { id } => (Some(id.as_str()), None),
             Conversation::DirectMessage { id } => (None, Some(id.as_str())),
-            Conversation::Thread { .. } => return,
+            Conversation::Thread { .. } => return true,
         };
         let mut changed = false;
         if let Some(pages) = self.cache.notifications_mut(&key) {
@@ -671,10 +691,72 @@ impl State {
             self.notifications_changed();
         }
         self.recount_notifications();
-        if let Some(tag) = tag_for(conversation)
-            && self.w2.raised_tags.remove(&tag)
-        {
-            self.push_event(CoreEvent::WithdrawNotifications { tag });
+        // Reading a channel leaves its thread replies unread. The server sends no read push while
+        // one is, so a pushed notification stays here too.
+        let reply_unread = self.cache.notifications(&key).is_some_and(|pages| {
+            pages.rows.iter().any(|row| {
+                row.type_ == NotificationType::ThreadReply
+                    && !self.notification_read_shown(row)
+                    && conversation_of(&row.channel_id, &row.direct_message_group_id).as_ref()
+                        == Some(conversation)
+            })
+        });
+        let raised = tag_for(conversation).is_some_and(|tag| self.w2.raised_tags.contains(&tag));
+        if raised || !reply_unread {
+            self.w2_withdraw_conversation(conversation, Some(mark.clone()));
+        }
+        true
+    }
+
+    /// The unread notifications of a DM, its `mentionCount`; 0 for a channel.
+    pub(crate) fn dm_mentions(&self, conversation: &Conversation) -> i64 {
+        let Conversation::DirectMessage { id } = conversation else {
+            return 0;
+        };
+        self.cache
+            .unread_counts(&keys::op(keys::UNREAD))
+            .into_iter()
+            .flatten()
+            .find(|count| count.direct_message_group_id.as_deref() == Some(id))
+            .map_or(0, |count| count.mention_count)
+    }
+
+    /// A DM's `mentionCount` went down by `read`. The notification count holds those too, so it
+    /// goes down with it: until it is read again, the difference (`inbox_unread`) would show them
+    /// as mentions. The caller has it read again.
+    pub(crate) fn dm_mentions_read(&mut self, read: i64) {
+        if read <= 0 {
+            return;
+        }
+        let key = keys::op(keys::NOTIFICATION_COUNT);
+        self.note_direct_update(&key);
+        if let Some(count) = self.cache.notification_count_mut(&key) {
+            *count = (*count - read).max(0);
+            self.badge_changed();
+        }
+    }
+
+    /// Every notification was read, here or on another device: both counts say so at once, and the
+    /// pop-ups this process raised go.
+    pub(crate) fn all_notifications_read(&mut self) {
+        let key = keys::op(keys::NOTIFICATION_COUNT);
+        self.note_direct_update(&key);
+        if let Some(count) = self.cache.notification_count_mut(&key) {
+            *count = 0;
+        }
+        let key = keys::op(keys::UNREAD);
+        self.note_direct_update(&key);
+        if let Some(counts) = self.cache.unread_counts_mut(&key) {
+            for count in counts {
+                count.mention_count = 0;
+            }
+        }
+        self.mention_notifications.clear();
+        self.invalidate(&key);
+        self.recount_notifications();
+        self.badge_changed();
+        for tag in std::mem::take(&mut self.w2.raised_tags) {
+            self.push_event(CoreEvent::WithdrawNotifications { tag, read: None });
         }
     }
 
@@ -736,6 +818,20 @@ impl State {
         self.cache
             .notification_count(&keys::op(keys::NOTIFICATION_COUNT))
             .map_or(0, |count| (*count).max(0) as u32)
+    }
+
+    /// Takes down a channel's or DM's OS notifications, also ones this process didn't raise (a push).
+    /// `read` is how far a receipt says it was read; `None`: the conversation is being looked at.
+    pub(crate) fn w2_withdraw_conversation(
+        &mut self,
+        conversation: &Conversation,
+        read: Option<ReadMark>,
+    ) {
+        let Some(tag) = tag_for(conversation) else {
+            return;
+        };
+        self.w2.raised_tags.remove(&tag);
+        self.push_event(CoreEvent::WithdrawNotifications { tag, read });
     }
 
     /// Loading until it arrives, failed if the last read failed.
@@ -984,9 +1080,7 @@ impl Core {
                         row.read = true;
                     }
                 }
-                for tag in std::mem::take(&mut state.w2.raised_tags) {
-                    state.push_event(CoreEvent::WithdrawNotifications { tag });
-                }
+                state.all_notifications_read();
             }
             state.notifications_changed();
             state.badge_changed();
@@ -995,8 +1089,18 @@ impl Core {
         result.map(|_| ())
     }
 
-    /// Takes it off the list once the server agrees.
+    /// Marks an unread row read first, then takes it off the list once the server agrees.
     pub async fn dismiss_notification(&self, notification_id: String) -> Result<(), CoreError> {
+        let unread = self.read(|state| {
+            state
+                .cache
+                .notifications(&keys::op(keys::NOTIFICATIONS))
+                .and_then(|pages| pages.rows.iter().find(|row| row.id == notification_id))
+                .is_some_and(|row| !row.read)
+        });
+        if unread {
+            self.mark_notification_read(notification_id.clone()).await?;
+        }
         let (services, epoch) = self.begin("notifications")?;
         let result = services
             .backend
@@ -1241,13 +1345,10 @@ impl Core {
         })
     }
 
-    /// The tray and dock badge: unread notifications, as the web's `useAppBadge`. 0 when signed
-    /// out. `ViewKey::Badge` says when to read again.
+    /// The tray, dock and Inbox badge: unread DMs plus mentions. 0 when signed out.
+    /// `ViewKey::Badge` says when to read again.
     pub fn badge_count(&self) -> u32 {
-        self.write(|state, _| {
-            state.ensure_query(keys::op(keys::NOTIFICATION_COUNT));
-            state.badge()
-        })
+        self.inbox_unread().total
     }
 
     pub(crate) async fn send_idle(&self, idle: bool) {
@@ -1322,7 +1423,10 @@ mod kind_tests {
     fn every_wire_type_maps_to_its_notification_kind() {
         let rows = [
             (NotificationType::UserMention, NotificationKind::Mention),
-            (NotificationType::SpecialMention, NotificationKind::Mention),
+            (
+                NotificationType::SpecialMention,
+                NotificationKind::MentionEveryone,
+            ),
             (
                 NotificationType::DirectMessage,
                 NotificationKind::DirectMessage,

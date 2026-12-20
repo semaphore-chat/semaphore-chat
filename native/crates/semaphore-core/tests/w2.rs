@@ -182,11 +182,31 @@ fn viewed(events: &[CoreEvent], wanted: &ViewKey) -> bool {
         .any(|event| matches!(event, CoreEvent::ViewChanged { view } if view == wanted))
 }
 
+fn withdrawn(events: &[CoreEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::WithdrawNotifications { tag, .. } => Some(tag.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn notifies(events: &[CoreEvent]) -> Vec<semaphore_core::model::OsNotification> {
     events
         .iter()
         .filter_map(|event| match event {
             CoreEvent::Notify { notification } => Some(notification.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn played_sounds(events: &[CoreEvent]) -> Vec<NotifySound> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::NotificationSound { sound } => Some(*sound),
             _ => None,
         })
         .collect()
@@ -1009,8 +1029,12 @@ async fn a_dismissed_notification_leaves_the_centre() {
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.notifications().rows.len(), 2);
     rig.backend.w2.answer(
+        "mark_read",
+        notification("n-1", "USER_MENTION", Some(CHANNEL), None, true),
+    );
+    rig.backend.w2.answer(
         "dismiss",
-        notification("n-1", "USER_MENTION", Some(CHANNEL), None, false),
+        notification("n-1", "USER_MENTION", Some(CHANNEL), None, true),
     );
     rig.core.dismiss_notification("n-1".into()).await.unwrap();
     let ids: Vec<String> = rig
@@ -1021,6 +1045,166 @@ async fn a_dismissed_notification_leaves_the_centre() {
         .map(|row| row.id)
         .collect();
     assert_eq!(ids, vec!["n-2"]);
+}
+
+#[tokio::test]
+async fn dismissing_an_unread_notification_reads_it_first() {
+    let rig = w2_rig().await;
+    script_notifications(
+        &rig,
+        vec![notification(
+            "n-1",
+            "USER_MENTION",
+            Some(CHANNEL),
+            None,
+            false,
+        )],
+    );
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.answer(
+        "mark_read",
+        notification("n-1", "USER_MENTION", Some(CHANNEL), None, true),
+    );
+    rig.backend.w2.answer(
+        "dismiss",
+        notification("n-1", "USER_MENTION", Some(CHANNEL), None, true),
+    );
+    rig.core.dismiss_notification("n-1".into()).await.unwrap();
+    let calls: Vec<String> = rig
+        .backend
+        .w2
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("mark_read ") || call.starts_with("dismiss "))
+        .collect();
+    assert_eq!(
+        calls,
+        ["mark_read n-1".to_owned(), "dismiss n-1".to_owned()]
+    );
+    assert!(rig.core.notifications().rows.is_empty());
+}
+
+#[tokio::test]
+async fn dismissing_a_read_notification_only_dismisses_it() {
+    let rig = w2_rig().await;
+    script_notifications(
+        &rig,
+        vec![notification(
+            "n-1",
+            "USER_MENTION",
+            Some(CHANNEL),
+            None,
+            true,
+        )],
+    );
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.answer(
+        "dismiss",
+        notification("n-1", "USER_MENTION", Some(CHANNEL), None, true),
+    );
+    rig.core.dismiss_notification("n-1".into()).await.unwrap();
+    assert_eq!(rig.backend.w2.count("mark_read"), 0);
+    assert_eq!(rig.backend.w2.count("dismiss"), 1);
+    assert!(rig.core.notifications().rows.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_read_leaves_the_dismissed_row() {
+    let rig = w2_rig().await;
+    script_notifications(
+        &rig,
+        vec![notification(
+            "n-1",
+            "USER_MENTION",
+            Some(CHANNEL),
+            None,
+            false,
+        )],
+    );
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.fail_next("mark_read", server_error());
+    rig.backend.w2.answer(
+        "dismiss",
+        notification("n-1", "USER_MENTION", Some(CHANNEL), None, true),
+    );
+    assert!(rig.core.dismiss_notification("n-1".into()).await.is_err());
+    assert_eq!(rig.backend.w2.count("dismiss"), 0);
+    let rows = rig.core.notifications().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "n-1");
+    assert!(!rows[0].read);
+}
+
+#[tokio::test]
+async fn a_special_mention_is_mentioned_everyone_with_the_same_fallback() {
+    let rig = w2_rig().await;
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    rig.events.take();
+    rig.core.ingest(new_notification(
+        "n-1",
+        "SPECIAL_MENTION",
+        Some(CHANNEL),
+        None,
+        ALICE,
+    ));
+    let raised = notifies(&rig.events.take());
+    assert_eq!(raised.len(), 1);
+    assert_eq!(raised[0].kind, NotificationKind::MentionEveryone);
+    assert_eq!(raised[0].title, "Alice mentioned everyone in #general");
+    assert_eq!(raised[0].body, "hello there");
+    assert_eq!(raised[0].sound, Some(NotifySound::Mention));
+
+    let mut blank = new_notification("n-2", "SPECIAL_MENTION", Some(CHANNEL), None, ALICE);
+    if let semaphore_core::realtime::RealtimeEvent::Event { payload, .. } = &mut blank {
+        payload["message"]["spans"] = json!([]);
+    }
+    rig.core.ingest(blank);
+    let raised = notifies(&rig.events.take());
+    assert_eq!(raised[0].body, "New mention");
+}
+
+#[tokio::test]
+async fn with_popups_off_a_sound_plays_once_per_id_and_no_notification_is_raised() {
+    let rig = w2_rig().await;
+    rig.backend.w2.answer(
+        "settings",
+        settings_json(json!({ "desktopEnabled": false })),
+    );
+    rig.core.invalidate(&semaphore_core::QueryKey::new(&[
+        "notificationsControllerGetSettings",
+    ]));
+    rig.core.run_until_idle().await;
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    rig.events.take();
+    rig.core.ingest(new_notification(
+        "n-1",
+        "USER_MENTION",
+        Some(CHANNEL),
+        None,
+        ALICE,
+    ));
+    rig.core.ingest(new_notification(
+        "n-1",
+        "USER_MENTION",
+        Some(CHANNEL),
+        None,
+        ALICE,
+    ));
+    let events = rig.events.take();
+    assert_eq!(
+        played_sounds(&events),
+        vec![NotifySound::Mention],
+        "one sound per id"
+    );
+    assert!(
+        notifies(&events).is_empty(),
+        "no notification with pop-ups off"
+    );
 }
 
 #[tokio::test]
@@ -1373,7 +1557,7 @@ async fn mark_all_shows_zero_meanwhile_and_withdraws_what_was_raised() {
     });
     result.unwrap();
     let events = rig.events.take();
-    assert!(events.iter().any(|event| matches!(event, CoreEvent::WithdrawNotifications { tag } if *tag == format!("dm:{GROUP}"))));
+    assert!(events.iter().any(|event| matches!(event, CoreEvent::WithdrawNotifications { tag, .. } if *tag == format!("dm:{GROUP}"))));
     assert!(viewed(&events, &ViewKey::Badge));
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.badge_count(), 0);
@@ -1411,7 +1595,7 @@ async fn reading_a_conversation_reads_its_notifications_and_withdraws_them() {
         }),
     ));
     let events = rig.events.take();
-    assert!(events.iter().any(|event| matches!(event, CoreEvent::WithdrawNotifications { tag } if *tag == format!("dm:{GROUP}"))));
+    assert!(events.iter().any(|event| matches!(event, CoreEvent::WithdrawNotifications { tag, .. } if *tag == format!("dm:{GROUP}"))));
     let rows = rig.core.notifications().rows;
     assert!(
         rows.iter()
@@ -1455,6 +1639,81 @@ async fn reading_a_conversation_reads_its_notifications_and_withdraws_them() {
             .unwrap()
             .read
     );
+}
+
+#[tokio::test]
+async fn reading_a_conversation_withdraws_even_with_no_raised_notification() {
+    let rig = w2_rig().await;
+    script_notifications(
+        &rig,
+        vec![notification(
+            "n-1",
+            "DIRECT_MESSAGE",
+            None,
+            Some(GROUP),
+            false,
+        )],
+    );
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    rig.events.take();
+    let mark = event(
+        "readReceiptUpdated",
+        json!({
+            "channelId": null, "directMessageGroupId": GROUP, "lastReadMessageId": "msg-n-1",
+            "lastReadAt": "2026-09-22T18:40:00.000Z",
+        }),
+    );
+    rig.core.ingest(mark.clone());
+    assert_eq!(withdrawn(&rig.events.take()), [format!("dm:{GROUP}")]);
+    rig.core.ingest(mark);
+    assert!(
+        withdrawn(&rig.events.take()).is_empty(),
+        "the same mark again says nothing"
+    );
+}
+
+#[tokio::test]
+async fn opening_and_focusing_withdraw_only_when_focused() {
+    let rig = w2_rig().await;
+    rig.core.set_focused(false);
+    rig.core.open_conversation(channel()).await.unwrap();
+    assert!(
+        withdrawn(&rig.events.take()).is_empty(),
+        "not while unfocused"
+    );
+    rig.core.set_focused(true);
+    assert_eq!(
+        withdrawn(&rig.events.take()),
+        [format!("channel:{CHANNEL}")]
+    );
+    rig.core.set_focused(false);
+    assert!(
+        withdrawn(&rig.events.take()).is_empty(),
+        "losing focus withdraws nothing"
+    );
+
+    rig.core.set_focused(true);
+    rig.events.take();
+    rig.core
+        .open_conversation(Conversation::DirectMessage { id: GROUP.into() })
+        .await
+        .unwrap();
+    assert_eq!(withdrawn(&rig.events.take()), [format!("dm:{GROUP}")]);
+}
+
+#[tokio::test]
+async fn opening_a_thread_does_not_withdraw_its_channels_notifications() {
+    let rig = w2_rig().await;
+    rig.core.open_conversation(channel()).await.unwrap();
+    rig.events.take();
+    rig.core
+        .open_conversation(Conversation::Thread {
+            parent_message_id: "parent-1".into(),
+        })
+        .await
+        .unwrap();
+    assert!(withdrawn(&rig.events.take()).is_empty());
 }
 
 #[tokio::test]

@@ -6,8 +6,9 @@
 use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    Conversation, ListOp, MediaDiagnostics, OsNotification, RemovalCause, ScreenShareRequest,
-    ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand, ViewKey, WatchedStream,
+    Conversation, ListOp, MediaDiagnostics, NotifySound, OsNotification, RemovalCause,
+    ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand, ViewKey,
+    WatchedStream,
 };
 use async_trait::async_trait;
 
@@ -26,7 +27,17 @@ pub enum CoreError {
     Refused { code: String, message: String },
 }
 
+/// How far a conversation was read: the newest message read, and when its reader read it (not when
+/// it was sent, so a message can be newer than `message_id` and older than `at_ms`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadMark {
+    pub message_id: String,
+    pub at_ms: i64,
+}
+
 /// Pushed out of core to whatever UI is attached.
+// The FFI mirrors this enum field by field, so its one large payload can't be boxed.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     ConnectionChanged {
@@ -49,10 +60,17 @@ pub enum CoreEvent {
     Notify {
         notification: OsNotification,
     },
+    /// Desktop notifications are off but sounds are on (`notify::decide`): play this sound. A
+    /// notification that does show carries its own sound in [`Self::Notify`].
+    NotificationSound {
+        sound: NotifySound,
+    },
     /// The conversation behind this tag was read: take its notifications down
-    /// (`Notifier::withdraw`).
+    /// (`Notifier::withdraw`). `read` is how far, when a read receipt said so: a platform that
+    /// shows a conversation's messages one by one keeps the newer ones.
     WithdrawNotifications {
         tag: String,
+        read: Option<ReadMark>,
     },
     /// A desktop app signed in to this account through a browser approval (`desktopSignIn`): warn,
     /// as the web does, "If this wasn't you, change your password". `ip_address` is the new

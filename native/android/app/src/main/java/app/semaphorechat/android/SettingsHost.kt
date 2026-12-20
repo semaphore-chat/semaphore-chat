@@ -111,13 +111,15 @@ fun SettingsHost(
     when (section) {
         SettingsSection.Notifications -> {
             val form by settings.notifications.form.collectOnMain()
-            val actions = remember(settings) {
+            val context = LocalContext.current
+            val actions = remember(settings, context) {
                 NotificationsActions(
                     onChange = settings.notifications::change,
                     onReset = settings.notifications::discard,
                     onSave = settings.notifications::save,
                     onRetry = model.store::retry,
                     onFlag = settings.notifications::flag,
+                    onOpenSystemSettings = { PushIntents.open(context, PushIntents.appNotificationSettings(context)) },
                 )
             }
             val (delivery, deliveryActions) = rememberDelivery(model)

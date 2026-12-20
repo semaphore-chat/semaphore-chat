@@ -51,7 +51,6 @@ import app.semaphorechat.android.screens.SettingsListScreen
 import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SignOutDialog
 import app.semaphorechat.android.screens.SignOutPhase
-import app.semaphorechat.android.screens.SoundChoice
 import app.semaphorechat.android.screens.InputModeChoice
 import app.semaphorechat.android.screens.MicQualityChoice
 import app.semaphorechat.android.screens.VoiceSettingsActions
@@ -79,9 +78,9 @@ private fun notifications(form: NotificationsForm = NotificationsForm()) = Load.
 private fun Notifications(form: Load<NotificationsForm>) = NotificationsScreen(form, NotificationsActions(), none)
 
 private val DIRTY = NotificationsForm(
-    values = NotificationValues(channelLevel = ChannelLevel.All, doNotDisturb = true, sound = SoundChoice.Mention),
+    values = NotificationValues(channelLevel = ChannelLevel.All, doNotDisturb = true),
     dirty = true,
-    changes = 3,
+    changes = 2,
 )
 
 @Composable

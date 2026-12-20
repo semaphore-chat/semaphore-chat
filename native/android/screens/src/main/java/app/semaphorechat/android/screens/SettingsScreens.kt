@@ -421,12 +421,12 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
             enabled = enabled,
         )
         if (values.playSound) {
-            RadioGroup(
-                label = SettingsText.SOUND,
-                value = values.sound.name,
-                onValueChange = { edit(values.copy(sound = SoundChoice.valueOf(it))) },
-                options = SoundChoice.entries.map { RadioOption(it.name, it.label) },
+            ListRow(
+                SettingsText.SOUNDS_IN_ANDROID_SETTINGS,
+                leading = { Icon(Icons.Volume2, size = IconSize.Md) },
+                chevron = true,
                 enabled = enabled,
+                onClick = actions.onOpenSystemSettings,
             )
         }
     }

@@ -836,7 +836,7 @@ async fn the_unread_count_comes_from_the_same_store() {
     assert_eq!(count["count"], 6);
     let (_, list) = get(&client, &base, "/api/notifications").await;
     assert_eq!(list["unreadCount"], 6);
-    // Dismissing doesn't read: the count is unchanged.
+    // Dismissing an unread row leaves it out of the count, as the real server does.
     post(
         &client,
         &base,
@@ -848,7 +848,7 @@ async fn the_unread_count_comes_from_the_same_store() {
     )
     .await;
     let (_, count) = get(&client, &base, "/api/notifications/unread-count").await;
-    assert_eq!(count["count"], 6);
+    assert_eq!(count["count"], 5);
 }
 
 #[tokio::test]
@@ -1884,4 +1884,44 @@ async fn control_friend_request_as_is_a_received_request_me_can_accept() {
         .await;
         assert_eq!(status, 400);
     }
+}
+
+/// Clients take the DMs' mention counts off the notification count, so the two must agree.
+#[tokio::test]
+async fn a_dms_mention_count_is_its_unread_notifications() {
+    let (_server, client, base) = showcase().await;
+    let (_, list) = get(&client, &base, "/api/notifications?limit=100").await;
+    let (_, counts) = get(&client, &base, "/api/read-receipts/unread-counts").await;
+    let mut with_mentions = 0;
+    for count in counts.as_array().unwrap() {
+        let Some(dm) = count["directMessageGroupId"].as_str() else {
+            continue;
+        };
+        let unread = list["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                row["directMessageGroupId"] == dm
+                    && row["read"] == false
+                    && row["dismissed"] == false
+                    && row["type"] != "THREAD_REPLY"
+            })
+            .count();
+        assert_eq!(count["mentionCount"], unread, "{dm}");
+        with_mentions += usize::from(unread > 0);
+    }
+    assert!(with_mentions > 0, "the showcase has an unread DM");
+
+    let (status, _) = post(&client, &base, "/api/notifications/read-all", Value::Null).await;
+    assert!((200..300).contains(&status), "{status}");
+    let (_, counts) = get(&client, &base, "/api/read-receipts/unread-counts").await;
+    assert!(
+        counts
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|count| count["directMessageGroupId"].is_string())
+            .all(|count| count["mentionCount"] == 0)
+    );
 }

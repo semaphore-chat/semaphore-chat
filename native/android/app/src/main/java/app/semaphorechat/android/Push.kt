@@ -785,6 +785,10 @@ class SemaphorePushService : PushService() {
                 PushTestProbe.arrived()
                 AppLog.i(TAG, "a test push arrived")
             }
+            is PushPayload.Read -> {
+                AppLog.d(TAG, "push received kind=read tag=${payload.tag ?: "all"}")
+                notifier.withdrawRead(payload.tag, payload.readUpToMs)
+            }
         }
     }
 

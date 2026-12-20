@@ -15,7 +15,6 @@ import app.semaphorechat.android.screens.ProfileForm
 import app.semaphorechat.android.screens.SessionConfirm
 import app.semaphorechat.android.screens.SettingsText
 import app.semaphorechat.android.screens.SignOutPhase
-import app.semaphorechat.android.screens.SoundChoice
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -244,13 +243,13 @@ class SettingsStoreTest {
     fun saveSendsTheWholeFormWithTheDevicesTimeZone() = runTest {
         val backend = FakeBackend()
         val store = notifications(backend, "America/Denver").also { it.read() }
-        store.change(store.ready().values.copy(channelLevel = ChannelLevel.All, sound = SoundChoice.DirectMessage, doNotDisturb = true, dndStart = "23:00"))
+        store.change(store.ready().values.copy(channelLevel = ChannelLevel.All, doNotDisturb = true, dndStart = "23:00"))
         store.save()
         runCurrent()
         val sent = backend.notifyPatches.single()
         assertEquals(true, sent.desktopEnabled)
         assertEquals(NotifyLevel.ALL, sent.defaultLevel)
-        assertEquals(NotifySound.DM, sent.sound)
+        assertNull("the desktop's sound choice stays", sent.sound)
         assertEquals(true, sent.dnd)
         assertEquals("23:00", sent.dndStart)
         assertEquals("08:00", sent.dndEnd)
@@ -261,6 +260,11 @@ class SettingsStoreTest {
         // The next edit takes the notice away.
         store.change(store.ready().values.copy(enabled = false))
         assertNull(store.ready().notice)
+    }
+
+    @Test
+    fun thePatchLeavesTheSoundChoiceAlone() {
+        assertNull(notificationPatch(NotificationValues(), "UTC").sound)
     }
 
     @Test

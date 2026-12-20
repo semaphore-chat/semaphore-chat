@@ -143,6 +143,62 @@ fn a_dm_notification_is_not_a_mention_row() {
     assert!(!is_mention_notification(&dms_only));
     assert_eq!(mention_item(&dms_only), None);
     assert!(inbox_rows(InboxTab::Mentions, &[], &[dms_only]).is_empty());
+    let dm_message = notification(
+        "n-dm-msg",
+        NotificationKind::ChannelMessage,
+        None,
+        NOW,
+        false,
+    );
+    assert!(!is_mention_notification(&dm_message));
+    let call = notification(
+        "n-call",
+        NotificationKind::IncomingCall,
+        Some("ch-general"),
+        NOW,
+        false,
+    );
+    assert!(!is_mention_notification(&call));
+}
+
+#[test]
+fn a_mention_of_everyone_says_so_under_the_channels_name() {
+    let mut row = notification(
+        "n-all",
+        NotificationKind::MentionEveryone,
+        Some("ch-general"),
+        NOW,
+        false,
+    );
+    row.preview = "lunch?".into();
+    let item = mention_item(&row).expect("a mentions row");
+    assert_eq!(item.title, "aiko in #general");
+    assert_eq!(item.preview, "Mentioned everyone: lunch?");
+    assert!(item.is_mention);
+    row.preview = String::new();
+    assert_eq!(mention_item(&row).unwrap().preview, "Mentioned everyone");
+    row.preview = "lunch?".into();
+    row.channel_name = None;
+    let item = mention_item(&row).unwrap();
+    assert_eq!(item.title, "aiko mentioned everyone");
+    assert_eq!(item.preview, "lunch?");
+}
+
+#[test]
+fn a_dm_thread_reply_is_a_mention_row() {
+    let mut reply = notification(
+        "n-dm-reply",
+        NotificationKind::ThreadReply,
+        None,
+        NOW,
+        false,
+    );
+    reply.parent_message_id = Some("p".into());
+    assert!(is_mention_notification(&reply));
+    let item = mention_item(&reply).expect("a DM thread reply is a mentions row");
+    assert_eq!(item.title, "aiko replied in a thread");
+    assert_eq!(item.parent_message_id.as_deref(), Some("p"));
+    assert!(!item.is_mention);
 }
 
 #[test]
@@ -448,4 +504,120 @@ fn the_friends_row_opens_friends_and_load_more_asks_for_a_page(cx: &mut TestAppC
     let rig = inbox_rig(cx, 0, false);
     assert!(rig.has(cx, "inbox-friends"), "there with no requests too");
     assert!(!rig.has(cx, "inbox-more"), "no more pages, no row");
+}
+
+fn empty_rig(
+    cx: &mut TestAppContext,
+    tab: InboxTab,
+    has_more: bool,
+) -> Rig<InboxLeft, InboxLeftEvent> {
+    rig(cx, 360., move |_, cx| {
+        let mut left = InboxLeft::new(cx);
+        left.tab = tab;
+        left.dms = DmList {
+            state: LoadState::Ready,
+            rows: Vec::new(),
+        };
+        left.notifications = NotificationList {
+            state: LoadState::Ready,
+            rows: Vec::new(),
+            unread_count: 0,
+            has_more,
+        };
+        left
+    })
+}
+
+#[gpui_kit::test]
+fn an_empty_all_or_mentions_tab_with_more_draws_load_more(cx: &mut TestAppContext) {
+    for tab in [InboxTab::All, InboxTab::Mentions] {
+        let rig = empty_rig(cx, tab, true);
+        assert!(rig.has(cx, "inbox-more"), "{tab:?} has a Load more row");
+        assert!(!rig.has(cx, "inbox-empty"), "{tab:?} shows no empty text");
+        rig.click(cx, "inbox-more");
+        assert_eq!(rig.events(), [InboxLeftEvent::LoadMore]);
+    }
+    let rig = empty_rig(cx, InboxTab::Messages, true);
+    assert!(!rig.has(cx, "inbox-more"), "Messages has no older pages");
+    assert!(rig.has(cx, "inbox-empty"));
+    let rig = empty_rig(cx, InboxTab::Mentions, false);
+    assert!(rig.has(cx, "inbox-empty"));
+    assert!(!rig.has(cx, "inbox-more"));
+}
+
+#[gpui_kit::test]
+fn mark_all_shows_with_mention_rows_and_follows_the_count(cx: &mut TestAppContext) {
+    let count_only = rig(cx, 360., |_, cx| {
+        let mut left = InboxLeft::new(cx);
+        left.tab = InboxTab::Mentions;
+        left.notifications = NotificationList {
+            state: LoadState::Ready,
+            rows: Vec::new(),
+            unread_count: 0,
+            has_more: false,
+        };
+        left.mention_count = 2;
+        left
+    });
+    assert!(
+        count_only.has(cx, "inbox-mark-all"),
+        "shown by the count alone"
+    );
+    count_only.click(cx, "inbox-mark-all");
+    assert_eq!(count_only.events(), [InboxLeftEvent::MarkAllRead]);
+
+    let rows_only = rig(cx, 360., |_, cx| {
+        let mut left = InboxLeft::new(cx);
+        left.tab = InboxTab::Mentions;
+        left.notifications = NotificationList {
+            state: LoadState::Ready,
+            rows: vec![notification(
+                "n-1",
+                NotificationKind::Mention,
+                Some("ch-general"),
+                NOW,
+                true,
+            )],
+            unread_count: 0,
+            has_more: false,
+        };
+        left.mention_count = 0;
+        left
+    });
+    assert!(
+        rows_only.has(cx, "inbox-mark-all"),
+        "shown with a mention row"
+    );
+    rows_only.click(cx, "inbox-mark-all");
+    assert!(
+        rows_only.events().is_empty(),
+        "disabled while the count is zero"
+    );
+}
+
+#[gpui_kit::test]
+fn a_mentions_dismiss_does_not_open_it_and_is_in_the_tab_order(cx: &mut TestAppContext) {
+    let rig = inbox_rig(cx, 0, false);
+    rig.click(cx, "mention-dismiss-n-1");
+    assert_eq!(
+        rig.events(),
+        [InboxLeftEvent::DismissMention {
+            notification_id: "n-1".into()
+        }],
+        "the X dismisses and does not open the mention"
+    );
+
+    rig.clear();
+    rig.with(cx, |_, window, _| window.activate_window());
+    let mut reached = false;
+    for _ in 0..32 {
+        rig.with(cx, |_, window, cx| window.focus_next(cx));
+        if rig.with(cx, |_, window, _| {
+            window.find("mention-dismiss-n-1").focused() == Some(true)
+        }) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "the dismiss button takes Tab");
 }

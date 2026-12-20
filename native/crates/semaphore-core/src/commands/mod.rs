@@ -426,6 +426,8 @@ impl State {
                 }
             }
             keys::UNREAD => {
+                // The badge counts unread DMs, so it changes even when the notification count landed first.
+                self.view_changed(ViewKey::Badge);
                 self.reading_counts_arrived();
                 self.w2_dms_touched();
                 self.view_changed(ViewKey::Communities);

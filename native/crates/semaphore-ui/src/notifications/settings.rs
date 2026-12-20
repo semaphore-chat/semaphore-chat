@@ -29,6 +29,10 @@ const SOUNDS: [(NotifySound, &str); 3] = [
     (NotifySound::Dm, "Direct message"),
 ];
 
+/// What a fresh Do Not Disturb switch fills in, as the web's placeholders.
+pub const DEFAULT_DND_START: &str = "22:00";
+pub const DEFAULT_DND_END: &str = "08:00";
+
 /// `HH:mm`, 24-hour, as the server keeps the DND hours.
 pub fn valid_time(value: &str) -> bool {
     let Some((hours, minutes)) = value.split_once(':') else {
@@ -102,6 +106,23 @@ impl SettingsForm {
         } else {
             self.draft.dnd_end = value;
         }
+    }
+
+    /// The Do Not Disturb switch: a fresh switch fills the default hours, and turning it back off
+    /// before saving clears them again, so on-then-off is not a change.
+    pub fn set_dnd(&mut self, on: bool) {
+        let defaults = self.draft.dnd_start.as_deref() == Some(DEFAULT_DND_START)
+            && self.draft.dnd_end.as_deref() == Some(DEFAULT_DND_END);
+        if on {
+            if !self.saved.dnd && self.draft.dnd_start.is_none() && self.draft.dnd_end.is_none() {
+                self.draft.dnd_start = Some(DEFAULT_DND_START.to_owned());
+                self.draft.dnd_end = Some(DEFAULT_DND_END.to_owned());
+            }
+        } else if self.saved.dnd_start.is_none() && self.saved.dnd_end.is_none() && defaults {
+            self.draft.dnd_start = None;
+            self.draft.dnd_end = None;
+        }
+        self.draft.dnd = on;
     }
 
     pub fn error(&self) -> Option<SettingsError> {
@@ -198,6 +219,8 @@ impl NotificationSettingsSection {
             end,
             sound,
             saving: false,
+            sent: None,
+            save_failed: false,
             local_timezone: None,
             call_sounds: None,
             scroll: ScrollHandle::new(),
@@ -214,6 +237,7 @@ impl NotificationSettingsSection {
     ) {
         if let InputEvent::Change = event {
             let value = field.read(cx).value().to_string();
+            self.save_failed = false;
             self.form.set_time(start, &value);
             cx.notify();
         }
@@ -226,6 +250,10 @@ impl NotificationSettingsSection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The optimistic view arrives while the save is in flight; `save_finished` owns it then.
+        if self.saving {
+            return;
+        }
         let was_dirty = self.form.is_dirty();
         self.state = view.state;
         self.form.load(view.settings);
@@ -238,6 +266,36 @@ impl NotificationSettingsSection {
     /// A save is on its way.
     pub fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
         self.saving = saving;
+        cx.notify();
+    }
+
+    /// The save's answer: a success takes the fresh view as saved, unless an edit landed while
+    /// it was on its way; a failure keeps the draft and says so.
+    pub fn save_finished(
+        &mut self,
+        ok: bool,
+        view: NotificationSettingsView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.saving = false;
+        self.state = view.state;
+        let unchanged = self.sent.as_ref() == Some(&self.form.draft);
+        self.sent = None;
+        let settings = view.settings;
+        if ok {
+            if unchanged {
+                self.form.draft = settings.clone();
+                self.form.saved = settings;
+                self.sync_fields(window, cx);
+            } else {
+                self.form.saved = settings;
+            }
+            self.save_failed = false;
+        } else {
+            self.form.saved = settings;
+            self.save_failed = true;
+        }
         cx.notify();
     }
 
@@ -256,11 +314,12 @@ impl NotificationSettingsSection {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut NotificationSettings),
     ) {
+        self.save_failed = false;
         f(&mut self.form.draft);
         cx.notify();
     }
 
-    fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let start = time_text(&self.form.draft.dnd_start).to_owned();
         let end = time_text(&self.form.draft.dnd_end).to_owned();
         self.start
@@ -281,12 +340,15 @@ impl NotificationSettingsSection {
             return;
         }
         if let Ok(patch) = self.form.patch(self.local_timezone.as_deref()) {
+            self.sent = Some(self.form.draft.clone());
+            self.save_failed = false;
             cx.emit(SettingsEvent::Save(patch));
         }
     }
 
     fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.form.discard();
+        self.save_failed = false;
         self.sync_fields(window, cx);
         cx.notify();
     }
@@ -337,6 +399,14 @@ impl Render for NotificationSettingsSection {
             };
         let bar = (matches!(self.state, LoadState::Ready) && self.form.is_dirty()).then(|| {
             let error = self.form.error();
+            let danger = error.is_some() || self.save_failed;
+            let message = error
+                .map(SettingsError::message)
+                .unwrap_or(if self.save_failed {
+                    "Couldn't save. Try again."
+                } else {
+                    "Unsaved notification settings"
+                });
             div()
                 .id("notification-settings-bar")
                 .test_support()
@@ -354,17 +424,15 @@ impl Render for NotificationSettingsSection {
                 .border_color(sem.role.hairline)
                 .bg(sem.role.surface)
                 .child(
-                    text(
-                        Variant::Body2,
-                        error
-                            .map(SettingsError::message)
-                            .unwrap_or("Unsaved notification settings"),
-                    )
-                    .text_color(if error.is_some() {
-                        sem.role.danger
-                    } else {
-                        sem.role.text_secondary
-                    }),
+                    text(Variant::Body2, message)
+                        .id("notification-settings-bar-message")
+                        .test_support()
+                        .aria_label(message)
+                        .text_color(if danger {
+                            sem.role.danger
+                        } else {
+                            sem.role.text_secondary
+                        }),
                 )
                 .child(
                     div()
@@ -545,14 +613,26 @@ impl NotificationSettingsSection {
                 )
             })
             .children(self.call_sounds_block(cx));
+        let dnd_switch = {
+            let view = view.clone();
+            Switch::new("notification-dnd", "Do Not Disturb", draft.dnd)
+                .label_hidden()
+                .on_change(move |on, window, cx| {
+                    view.update(cx, |section, cx| {
+                        section.save_failed = false;
+                        section.form.set_dnd(on);
+                        section.sync_fields(window, cx);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+        };
         let dnd = div()
             .flex()
             .flex_col()
             .gap(spacing(2.))
             .child(switch_row(
-                toggle("notification-dnd", "Do Not Disturb", draft.dnd, |d, on| {
-                    d.dnd = on
-                }),
+                dnd_switch,
                 "Do Not Disturb",
                 "No notifications between these times, in this device's time zone.",
                 cx,
