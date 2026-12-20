@@ -19259,7 +19259,9 @@
           "INVITE_NOT_FOUND",
           "INVITE_EXPIRED",
           "INVITE_EXHAUSTED",
-          "INVITE_DISABLED"
+          "INVITE_DISABLED",
+          "ACCOUNT_BANNED",
+          "ACCOUNT_DELETED"
         ]
       },
       "SendAckErrorDto": {

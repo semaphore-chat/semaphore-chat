@@ -253,6 +253,8 @@ pub mod enums {
             InviteExpired = "INVITE_EXPIRED",
             InviteExhausted = "INVITE_EXHAUSTED",
             InviteDisabled = "INVITE_DISABLED",
+            AccountBanned = "ACCOUNT_BANNED",
+            AccountDeleted = "ACCOUNT_DELETED",
         }
     }
 
