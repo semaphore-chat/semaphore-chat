@@ -72,13 +72,14 @@ wait core watching 0
 wait core surface shown
 tick 100
 snap 02-live-surface
-# Watch opens the DM's call with her camera alone (Spotlight).
+# Watch opens the DM's call in the layout last chosen (Grid), her camera among the tiles.
 click call-watch-0
 wait core watching 1
 wait core route dm/$ID(dm-priya)
 wait core surface hidden
 wait core no-element call-card
-wait core spotlit camera $ID(u-priya)
+wait core stage-mode grid
+wait core element tile-$ID(u-priya)-camera
 # Elsewhere again, her picture in the card; its X stops it.
 click community-$ID(c-couch)
 click channel-$ID(cc-general)

@@ -98,12 +98,12 @@ pub use media::{
     media_tile_breakpoints, media_tile_label, media_tile_status_label,
 };
 pub use media_viewer::{MediaViewer, MediaViewerCloseReason, MediaViewerItem};
+pub(crate) use overlays::type_text;
 pub use overlays::{
     ANCHOR_GAP, Dialog, DialogCloseReason, DialogSize, Menu, MenuCloseReason, MenuEntry, MenuItem,
     MenuTone, Paper, Placement, Popover, PopoverPadding, PopoverPanel, SecondaryTone, Tip,
     with_tip,
 };
-pub(crate) use overlays::{overlay_surface, type_text};
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};
