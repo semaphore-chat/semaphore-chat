@@ -118,6 +118,8 @@ pub enum AuthEvent {
         server_url: String,
         username: String,
         password: String,
+        /// The number this attempt started under ([`AuthScreen::clear_busy`]).
+        number: u64,
     },
     BrowserSignIn {
         server_url: String,
@@ -146,11 +148,13 @@ impl std::fmt::Debug for AuthEvent {
             Self::SignIn {
                 server_url,
                 username,
+                number,
                 ..
             } => f
                 .debug_struct("SignIn")
                 .field("server_url", server_url)
                 .field("username", username)
+                .field("number", number)
                 .finish_non_exhaustive(),
             Self::BrowserSignIn { server_url } => f
                 .debug_struct("BrowserSignIn")
@@ -234,8 +238,10 @@ pub struct AuthScreen {
     /// What the host field says is wrong, shown after a blur or Connect.
     url_error: Option<String>,
     /// A sign-in is on its way: Enter and the button send nothing more until the app calls
-    /// [`AuthScreen::clear_busy`].
+    /// [`AuthScreen::clear_busy`] for its number or [`AuthScreen::stop_waiting`].
     busy: bool,
+    /// Numbers each submitted sign-in, so an older one ending leaves a newer one waiting.
+    sign_in: u64,
     /// The system's password store failed, so this session won't be there at the next start.
     password_store_unavailable: bool,
     /// Under the username or password, until the next keystroke in that field.
@@ -321,6 +327,7 @@ impl AuthScreen {
             password,
             url_error: None,
             busy: false,
+            sign_in: 0,
             password_store_unavailable: false,
             username_error: None,
             password_error: None,
@@ -437,19 +444,32 @@ impl AuthScreen {
             cx.notify();
             return;
         }
+        self.sign_in += 1;
+        let number = self.sign_in;
         self.busy = true;
         cx.notify();
         cx.emit(AuthEvent::SignIn {
             server_url,
             username,
             password,
+            number,
         });
     }
 
     /// A sign-in ended, however it ended: the button and Enter send again. The app calls this
     /// when `Core::sign_in` returns, since a second identical failure leaves the session as it
-    /// was and so never tells this screen.
-    pub fn clear_busy(&mut self, cx: &mut Context<Self>) {
+    /// was and so never tells this screen. An end for an older number leaves a newer spinner.
+    pub fn clear_busy(&mut self, number: u64, cx: &mut Context<Self>) {
+        if self.busy && number == self.sign_in {
+            self.busy = false;
+            cx.notify();
+        }
+    }
+
+    /// Stops waiting for a sign-in (the screen is leaving): clears the spinner and makes every
+    /// running attempt's end stale.
+    pub fn stop_waiting(&mut self, cx: &mut Context<Self>) {
+        self.sign_in += 1;
         if self.busy {
             self.busy = false;
             cx.notify();

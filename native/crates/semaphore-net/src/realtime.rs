@@ -31,8 +31,10 @@ impl TokenSource for BackendTokens {
     async fn refresh(&self) -> Refresh {
         match self.0.refresh_access_token().await {
             Ok(token) => Refresh::Refreshed(token),
-            // The same words as the rig: the server refused the session.
-            Err(error) if matches!(error.status, 401 | 403) => Refresh::Rejected,
+            // The same words as the rig: the server refused the session; only its code travels.
+            Err(error) if matches!(error.status, 401 | 403) => {
+                Refresh::Rejected(error.code.as_str().into_owned())
+            }
             Err(_) => Refresh::Unavailable,
         }
     }

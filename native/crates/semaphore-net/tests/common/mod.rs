@@ -75,6 +75,8 @@ struct Shared {
     requests: Mutex<Vec<Request>>,
     /// Requests to these routes wait here until released, or for good if never.
     held: Mutex<HashMap<String, watch::Sender<bool>>>,
+    /// Routes whose next request waits, once, until released.
+    held_once: Mutex<HashMap<String, (watch::Sender<bool>, bool)>>,
 }
 
 pub struct Stub {
@@ -101,13 +103,24 @@ impl Stub {
                         return;
                     };
                     shared.requests.lock().unwrap().push(request.clone());
-                    let held = shared
-                        .held
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .find(|(route, _)| request.is(route))
-                        .map(|(_, gate)| gate.subscribe());
+                    let once = {
+                        let mut once = shared.held_once.lock().unwrap();
+                        once.iter_mut()
+                            .find(|(route, (_, used))| !*used && request.is(route))
+                            .map(|(_, (gate, used))| {
+                                *used = true;
+                                gate.subscribe()
+                            })
+                    };
+                    let held = once.or_else(|| {
+                        shared
+                            .held
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .find(|(route, _)| request.is(route))
+                            .map(|(_, gate)| gate.subscribe())
+                    });
                     if let Some(mut gate) = held {
                         let _ = gate.wait_for(|released| *released).await;
                     }
@@ -138,8 +151,21 @@ impl Stub {
             .insert(route.to_owned(), gate);
     }
 
+    /// Holds only the next request to `route`; later ones go straight through.
+    pub fn hold_once(&self, route: &str) {
+        let (gate, _) = watch::channel(false);
+        self.shared
+            .held_once
+            .lock()
+            .unwrap()
+            .insert(route.to_owned(), (gate, false));
+    }
+
     pub fn release(&self, route: &str) {
         if let Some(gate) = self.shared.held.lock().unwrap().remove(route) {
+            gate.send_replace(true);
+        }
+        if let Some((gate, _)) = self.shared.held_once.lock().unwrap().remove(route) {
             gate.send_replace(true);
         }
     }

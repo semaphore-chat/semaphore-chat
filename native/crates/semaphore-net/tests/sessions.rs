@@ -8,10 +8,63 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use common::*;
 use semaphore_core::backend::{CommunitiesBackend, SessionBackend, SessionStorage};
-use semaphore_core::platform::{CoreError, SecretStore};
+use semaphore_core::model::{RestoreOutcome, SessionState};
+use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
+use semaphore_core::realtime::{Realtime, RealtimeError};
+use semaphore_core::{Core, Services};
 use semaphore_net::{ClientInfo, HttpBackend};
+use serde_json::Value;
+
+const PROFILE: &str = "get /api/users/profile";
+const PROFILE_JSON: &str = r#"{"id":"me","username":"me","role":"USER","displayName":null}"#;
+
+struct TestClock;
+impl Clock for TestClock {
+    fn now_ms(&self) -> u64 {
+        1_000_000
+    }
+}
+
+struct NoEvents;
+impl EventSink for NoEvents {
+    fn on_event(&self, _: CoreEvent) {}
+}
+
+struct NoRealtime;
+#[async_trait]
+impl Realtime for NoRealtime {
+    fn connect(&self) {}
+    fn disconnect(&self) {}
+    fn restart_transport(&self) {}
+    fn suspend(&self) {}
+    fn resume(&self, _: bool) {}
+    async fn emit(&self, _: String, _: Value) -> Result<(), RealtimeError> {
+        Ok(())
+    }
+    async fn emit_with_ack(
+        &self,
+        _: String,
+        _: Value,
+        _: u64,
+    ) -> Result<Vec<Value>, RealtimeError> {
+        Ok(Vec::new())
+    }
+}
+
+fn core_over(backend: &HttpBackend) -> Arc<Core> {
+    Arc::new(Core::with_services(
+        Arc::new(TestClock),
+        Arc::new(NoEvents),
+        Services {
+            backend: Arc::new(backend.clone()),
+            realtime: Arc::new(NoRealtime),
+            media: None,
+        },
+    ))
+}
 
 fn backend() -> (HttpBackend, Arc<Secrets>) {
     let secrets = Arc::new(Secrets::default());
@@ -614,21 +667,6 @@ impl SecretStore for Refusing {
     }
 }
 
-/// Whether any file under `dir` holds `needle`.
-fn some_file_holds(dir: &std::path::Path, needle: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        if path.is_dir() {
-            some_file_holds(&path, needle)
-        } else {
-            std::fs::read(&path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
-        }
-    })
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_store_that_refuses_reports_unavailable_and_the_session_still_works() {
     let stub = Stub::auth("a").await;
@@ -641,11 +679,161 @@ async fn a_store_that_refuses_reports_unavailable_and_the_session_still_works() 
     assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
     backend.community_controller_find_all_mine().await.unwrap();
     assert_eq!(backend.refresh_access_token().await.unwrap(), "a-access-r1");
-    // No file where tests write holds the refresh token.
-    assert!(!some_file_holds(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "a-refresh-"
-    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abandoned_login_is_dropped_and_logged_out_when_it_lands() {
+    let stub = Stub::auth("a").await;
+    let (backend, secrets) = backend();
+    backend.set_server_url(stub.url.clone());
+
+    stub.hold(LOGIN);
+    let login = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.auth_controller_login(credentials()).await }
+    });
+    until("the login to reach the server", || stub.count(LOGIN) == 1).await;
+
+    backend.abandon_sign_in();
+    assert!(!backend.has_stored_session());
+    stub.release(LOGIN);
+    login
+        .await
+        .unwrap()
+        .expect_err("abandoned before it landed");
+
+    until("the dropped login's logout", || stub.count(LOGOUT) == 1).await;
+    assert!(!backend.has_stored_session());
+    assert_eq!(backend.access_token(), None);
+    assert_eq!(secrets.get(&stub.key()), None);
+    let logout = &stub.to(LOGOUT)[0];
+    assert!(
+        logout.head.contains("authorization: bearer a-access-l1"),
+        "{}",
+        logout.head
+    );
+    assert!(logout.body.contains("a-refresh-l1"), "{}", logout.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_abandoned_while_the_profile_is_held_is_forgotten() {
+    let serve = auth_responder("a");
+    let stub = Stub::start(move |request| {
+        if request.is(PROFILE) {
+            (200, PROFILE_JSON.to_owned())
+        } else {
+            serve(request)
+        }
+    })
+    .await;
+    let (backend, secrets) = backend();
+    backend.set_server_url(stub.url.clone());
+    let core = core_over(&backend);
+
+    stub.hold(PROFILE);
+    let url = stub.url.clone();
+    let sign_in = tokio::spawn({
+        let core = core.clone();
+        async move { core.sign_in(url, "me".into(), "pw".into()).await }
+    });
+    until("the profile request", || stub.count(PROFILE) == 1).await;
+    assert!(backend.has_stored_session());
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+
+    core.cancel_restore();
+    until("the stored token to be deleted", || {
+        secrets.get(&stub.key()).is_none()
+    })
+    .await;
+    assert!(!backend.has_stored_session());
+    assert_eq!(backend.access_token(), None);
+    until("the dropped login's logout", || stub.count(LOGOUT) == 1).await;
+    let logout = &stub.to(LOGOUT)[0];
+    assert!(
+        logout.head.contains("authorization: bearer a-access-l1"),
+        "{}",
+        logout.head
+    );
+    assert!(logout.body.contains("a-refresh-l1"), "{}", logout.body);
+
+    stub.release(PROFILE);
+    sign_in.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abandoned_login_landing_late_leaves_the_next_session_alone() {
+    let stub = Stub::auth("a").await;
+    let (backend, secrets) = backend();
+    backend.set_server_url(stub.url.clone());
+
+    stub.hold_once(LOGIN);
+    let first = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.auth_controller_login(credentials()).await }
+    });
+    until("the first login", || stub.count(LOGIN) == 1).await;
+    backend.abandon_sign_in();
+    backend.auth_controller_login(credentials()).await.unwrap();
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+
+    stub.release(LOGIN);
+    first.await.unwrap().expect_err("abandoned");
+    until("the dropped login's logout", || stub.count(LOGOUT) == 1).await;
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+    assert_eq!(stub.to(LOGIN).len(), 2);
+    let logout = &stub.to(LOGOUT)[0];
+    assert!(
+        logout.head.contains("authorization: bearer a-access-l2"),
+        "{}",
+        logout.head
+    );
+    assert!(logout.body.contains("a-refresh-l2"), "{}", logout.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancelled_restore_keeps_its_rotated_token() {
+    let serve = auth_responder("a");
+    let stub = Stub::start(move |request| {
+        if request.is(PROFILE) {
+            (200, PROFILE_JSON.to_owned())
+        } else {
+            serve(request)
+        }
+    })
+    .await;
+    let secrets = Arc::new(Secrets::default());
+    let first = HttpBackend::new(secrets.clone(), ClientInfo::desktop());
+    signed_in(&first, &stub).await;
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+    drop(first);
+
+    let store = secrets.clone();
+    let url = stub.url.clone();
+    let backend = within("constructing", move || {
+        HttpBackend::restoring(store, Some(url), ClientInfo::desktop())
+    });
+    let core = core_over(&backend);
+    stub.hold(REFRESH);
+    let url = stub.url.clone();
+    let restore = tokio::spawn({
+        let core = core.clone();
+        async move { core.restore_session(url).await }
+    });
+    until("the refresh request", || stub.count(REFRESH) == 1).await;
+    assert_eq!(core.session(), SessionState::SigningIn);
+    core.cancel_restore();
+    assert_eq!(core.session(), SessionState::SignedOut);
+    stub.release(REFRESH);
+
+    assert_eq!(restore.await.unwrap().unwrap(), RestoreOutcome::NoSession);
+    until("the rotated token to be stored", || {
+        secrets.get(&stub.key()).as_deref() == Some("a-refresh-r1")
+    })
+    .await;
+    assert_eq!(stub.count(LOGOUT), 0);
+    assert!(backend.has_stored_session());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

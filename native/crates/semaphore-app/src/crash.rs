@@ -59,7 +59,10 @@ pub fn newest_report(dir: &Path) -> Option<PathBuf> {
 /// - A marker that can't be read, or that isn't a report's name: nothing is unseen, and the marker
 ///   is written again, so a broken one never shows the notice at every start.
 pub fn unseen_report(dir: &Path) -> Option<PathBuf> {
-    let newest = newest_report(dir)?;
+    let Some(newest) = newest_report(dir) else {
+        mark_empty_seen(dir);
+        return None;
+    };
     let name = newest.file_name()?.to_str()?.to_owned();
     match std::fs::read(dir.join(SEEN)) {
         Ok(bytes) => match std::str::from_utf8(&bytes).map(str::trim) {
@@ -98,9 +101,22 @@ pub fn mark_seen(dir: &Path) {
         .and_then(|name| name.to_str())
         .map(str::to_owned)
     else {
+        mark_empty_seen(dir);
         return;
     };
     if let Err(error) = std::fs::write(dir.join(SEEN), name) {
+        log::warn!("marking the crash report seen: {:?}", error.kind());
+    }
+}
+
+/// No report exists yet: with no marker, write one that is a report's name and sorts before every
+/// real one, so the first report from a later run counts as new however old it is.
+fn mark_empty_seen(dir: &Path) {
+    let marker = dir.join(SEEN);
+    if marker.exists() {
+        return;
+    }
+    if let Err(error) = std::fs::write(marker, format!("{PREFIX}.txt")) {
         log::warn!("marking the crash report seen: {:?}", error.kind());
     }
 }
@@ -428,7 +444,9 @@ mod tests {
     fn a_new_report_is_unseen_until_it_is_marked() {
         let dir = TempDir::new();
         assert_eq!(unseen_report(&dir.0), None, "no report, no notice");
-        assert!(!dir.0.join(SEEN).exists(), "nothing to mark");
+        // A marker written before any report exists, so the first one is always news.
+        let marker = fs::read_to_string(dir.0.join(SEEN)).unwrap();
+        assert!(is_report_name(&marker), "{marker:?}");
         let first = report(&dir.0, "20260101-000000-000");
         assert_eq!(unseen_report(&dir.0), Some(first.clone()));
         // Said once: not marked yet, so a second read still finds it ...
@@ -476,6 +494,41 @@ mod tests {
         let fresh = report(&other.0, "20260101-000000-000");
         age(&fresh, DAY / 2);
         assert_eq!(unseen_report(&other.0), Some(fresh));
+    }
+
+    #[test]
+    fn a_first_start_with_no_reports_leaves_a_marker_before_every_report() {
+        for through_mark_seen in [false, true] {
+            let dir = TempDir::new();
+            if through_mark_seen {
+                mark_seen(&dir.0);
+            } else {
+                assert_eq!(unseen_report(&dir.0), None);
+            }
+            let marker = fs::read_to_string(dir.0.join(SEEN)).unwrap();
+            assert!(is_report_name(&marker), "{marker:?}");
+            let old = report(&dir.0, "20250101-000000-000");
+            let name = old.file_name().unwrap().to_str().unwrap().to_owned();
+            assert!(marker.as_str() < name.as_str(), "{marker:?} < {name:?}");
+            age(&old, DAY * 2);
+            // The marker was written before reports existed, so even an old later report is new.
+            assert_eq!(unseen_report(&dir.0), Some(old));
+        }
+    }
+
+    #[test]
+    fn a_first_start_with_an_old_report_and_no_marker_stays_silent() {
+        let dir = TempDir::new();
+        let old = report(&dir.0, "20250101-000000-000");
+        age(&old, DAY * 2);
+        assert_eq!(unseen_report(&dir.0), None);
+        assert_eq!(
+            fs::read_to_string(dir.0.join(SEEN)).unwrap(),
+            old.file_name().unwrap().to_str().unwrap()
+        );
+        // A newer report is still news.
+        let fresh = report(&dir.0, "20260102-000000-000");
+        assert_eq!(unseen_report(&dir.0), Some(fresh));
     }
 
     #[test]

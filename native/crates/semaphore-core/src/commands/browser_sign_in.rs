@@ -292,9 +292,19 @@ impl Core {
         Ok(url)
     }
 
-    /// Stops waiting for the browser. Nothing once the code is being redeemed.
+    /// Stops waiting for the browser. During a redeem the login is abandoned and the result
+    /// made stale.
     pub fn cancel_browser_sign_in(&self) {
-        self.write(|state, _| state.end_attempt());
+        if self.read(|state| matches!(state.auth.browser, BrowserSignInView::Redeeming)) {
+            let _ = self.supersede_sign_in(|state| {
+                state.auth.browser = BrowserSignInView::Idle;
+                state.view_changed(ViewKey::BrowserSignIn);
+                state.take_over_sign_in();
+                Some(())
+            });
+        } else {
+            self.write(|state, _| state.end_attempt());
+        }
     }
 
     /// `ViewKey::BrowserSignIn` says when to read again.
@@ -489,7 +499,14 @@ impl Core {
         let Some(services) = self.services().cloned() else {
             return;
         };
-        let attempt = self.write(|state, _| state.take_over_sign_in());
+        let attempt = self
+            .supersede_sign_in(|state| {
+                state.sign_out_reason = None;
+                let attempt = state.take_over_sign_in();
+                state.sign_in_is_new = true;
+                Some(attempt)
+            })
+            .expect("a redeem always changes state");
         let body = match (code.expose().parse(), verifier.expose().parse()) {
             (Ok(code), Ok(code_verifier)) => wire::DesktopLoginTokenRequestDto {
                 code,

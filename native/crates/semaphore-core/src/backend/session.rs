@@ -18,6 +18,11 @@ pub trait SessionBackend: Send + Sync {
         false
     }
 
+    /// The sign-in that is running, or that just landed and that core hasn't taken, is not wanted:
+    /// whatever it brought is dropped, from the store too. Never called for a restore, whose
+    /// rotated token must be kept.
+    fn abandon_sign_in(&self) {}
+
     /// Whether the session survives a restart: what the secret store did when it was last read
     /// or written. `Unknown` until then, and for a backend with no store. Never waits on the store.
     fn session_storage(&self) -> SessionStorage {

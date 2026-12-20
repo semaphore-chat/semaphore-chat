@@ -221,12 +221,12 @@ fn a_second_identical_failure_clears_the_spinner(cx: &mut TestAppContext) {
         )
     });
     let screen = window.root(cx).expect("screen");
-    let sent = Rc::new(RefCell::new(0));
+    let sent = Rc::new(RefCell::new(Vec::new()));
     let count = sent.clone();
     cx.update(|cx| {
         cx.subscribe(&screen, move |_, event: &AuthEvent, _| {
-            if matches!(event, AuthEvent::SignIn { .. }) {
-                *count.borrow_mut() += 1;
+            if let AuthEvent::SignIn { number, .. } = event {
+                count.borrow_mut().push(*number);
             }
         })
         .detach();
@@ -256,20 +256,22 @@ fn a_second_identical_failure_clears_the_spinner(cx: &mut TestAppContext) {
         window.input("hunter2hunter2", cx);
         window.press("enter", cx);
     });
-    assert_eq!(*sent.borrow(), 1);
+    assert_eq!(sent.borrow().len(), 1);
+    let first = sent.borrow()[0];
     assert!(busy(cx), "the sign-in is on its way");
 
     // The first failure changes the session: the screen is told, then the sign-in ends.
     screen.update(cx, |screen, cx| screen.set_session(failed_sign_in(), cx));
-    sign_in_ended(&weak, &Ok(()), cx);
+    sign_in_ended(&weak, first, &Ok(()), cx);
     assert!(!busy(cx));
     assert!(text_shown(cx, "Wrong username or password."));
 
     // The second is the same failure: `reconcile` sees no change and tells the screen nothing.
     on_screen(cx, &|window, cx| window.press("enter", cx));
-    assert_eq!(*sent.borrow(), 2, "Enter sends again");
+    assert_eq!(sent.borrow().len(), 2, "Enter sends again");
+    let second = sent.borrow()[1];
     assert!(busy(cx));
-    sign_in_ended(&weak, &Ok(()), cx);
+    sign_in_ended(&weak, second, &Ok(()), cx);
     assert!(
         !busy(cx),
         "the spinner is off, with no session change to say so"
@@ -278,10 +280,11 @@ fn a_second_identical_failure_clears_the_spinner(cx: &mut TestAppContext) {
 
     // However it ends, even when core refused to start it.
     on_screen(cx, &|window, cx| window.press("enter", cx));
-    assert_eq!(*sent.borrow(), 3);
+    assert_eq!(sent.borrow().len(), 3);
+    let third = sent.borrow()[2];
     let refused = Err(CoreError::Failed {
         message: "no".into(),
     });
-    sign_in_ended(&weak, &refused, cx);
+    sign_in_ended(&weak, third, &refused, cx);
     assert!(!busy(cx));
 }

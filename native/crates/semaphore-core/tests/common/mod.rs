@@ -250,6 +250,8 @@ pub struct FakeBackend {
     pub access_token: Mutex<String>,
     pub server_url: Mutex<Option<String>>,
     pub logged_out: AtomicU64,
+    /// How many times core told the backend to abandon a sign-in.
+    pub abandoned: AtomicU64,
     pub refreshes: AtomicU64,
     /// Every member, in order. Served a page at a time, with a token while more remain.
     pub members: Mutex<Vec<Value>>,
@@ -442,6 +444,10 @@ impl SessionBackend for FakeBackend {
         *self.storage.lock().unwrap()
     }
 
+    fn abandon_sign_in(&self) {
+        self.abandoned.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Scripted like the sign-in screen's probe, under its own op name (`probe_other`), and it
     /// records the address asked but never `server_url`: the other server is not the one in use.
     async fn probe_other(
@@ -494,6 +500,11 @@ impl SessionBackend for FakeBackend {
         &self,
         _: wire::LogoutRequestDto,
     ) -> BackendResult<wire::LogoutResponseDto> {
+        let gate = self.w3.gates.lock().unwrap().remove("logout");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("logout".into());
+            let _ = gate.await;
+        }
         self.logged_out.fetch_add(1, Ordering::SeqCst);
         decoded(json!({ "message": "bye" }))
     }

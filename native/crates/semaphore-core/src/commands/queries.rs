@@ -360,7 +360,7 @@ impl Core {
                     return false;
                 }
                 log::warn!("the server refused the session: {error}");
-                state.end_session(SignOutReason::Expired);
+                state.end_session(SignOutReason::from_wire(&error.code.as_str()));
                 true
             });
             if lost && let Some(services) = self.services() {

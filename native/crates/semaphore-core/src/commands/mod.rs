@@ -36,9 +36,10 @@ mod soundboard;
 mod voice;
 
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
-use crate::client::{Effect, State, user_view};
+use crate::client::{Core, Effect, State, user_view};
 use crate::model::{
-    Conversation, ErrorView, SessionState, SignOutReason, UserView, ViewKey, VoiceView,
+    BrowserSignInView, Conversation, ErrorView, SessionState, SignOutReason, UserView, ViewKey,
+    VoiceView,
 };
 use crate::platform::CoreError;
 use semaphore_wire::types as wire;
@@ -207,12 +208,35 @@ fn core_error_view(error: &CoreError) -> ErrorView {
     }
 }
 
+impl Core {
+    /// Runs `change`, which supersedes any sign-in or restore running, and then tells the backend
+    /// to abandon it when a new sign-in was still running before the change (never a restore,
+    /// never a signed-in session). `change` returning `None` declines and changes nothing. Call
+    /// before the new attempt talks to the backend, and never under core's lock.
+    pub(crate) fn supersede_sign_in<R>(
+        &self,
+        change: impl FnOnce(&mut State) -> Option<R>,
+    ) -> Option<R> {
+        let (result, abandon) = self.write(|state, _| {
+            let abandon = state.new_sign_in_running();
+            let result = change(state);
+            let changed = result.is_some();
+            (result, abandon && changed)
+        });
+        if abandon && let Some(services) = self.services() {
+            services.backend.abandon_sign_in();
+        }
+        result
+    }
+}
+
 impl State {
     /// Makes a sign-in or restore that is still running stale, and returns the new attempt's
     /// number. The stale one writes nothing when it ends, so its `SigningIn` is taken back here:
     /// a new attempt that ends without a session would leave the app waiting for ever.
     pub(crate) fn take_over_sign_in(&mut self) -> u64 {
         self.sign_in_attempt += 1;
+        self.sign_in_is_new = false;
         if matches!(self.session, SessionState::SigningIn) {
             self.session = SessionState::SignedOut;
             self.view_changed(ViewKey::Session);
@@ -220,10 +244,24 @@ impl State {
         self.sign_in_attempt
     }
 
+    /// Whether a new sign-in is running and the backend may hold a login for it: a password
+    /// sign-in still `SigningIn`, or a browser sign-in being redeemed. A restore's token must be
+    /// kept, and a signed-in session is not running.
+    pub(crate) fn new_sign_in_running(&self) -> bool {
+        self.sign_in_is_new
+            && (matches!(self.session, SessionState::SigningIn)
+                || matches!(self.auth.browser, BrowserSignInView::Redeeming))
+    }
+
     /// A session the server ended or refused: forgotten, with the reason the sign-in screen says.
-    /// The server's `sessionTerminated` reason, if one came, wins over `fallback`.
+    /// The server's `sessionTerminated` reason, if one came, wins over `fallback`, unless it only
+    /// says the session expired: then `fallback` may know why it can't be renewed.
     pub(crate) fn end_session(&mut self, fallback: SignOutReason) {
-        let reason = self.termination.take().unwrap_or(fallback);
+        let reason = self
+            .termination
+            .take()
+            .filter(|reason| *reason != SignOutReason::Expired)
+            .unwrap_or(fallback);
         self.reset_signed_out();
         self.sign_out_reason = Some(reason);
     }
@@ -231,6 +269,7 @@ impl State {
     /// Everything a session leaves behind, forgotten. Sign-out and a lost session both end here.
     pub(crate) fn reset_signed_out(&mut self) {
         self.termination = None;
+        self.sign_in_is_new = false;
         let call_live = self.voice.channel_id.is_some() || self.voice.room.is_some();
         self.w4_signed_out();
         self.cache.clear();

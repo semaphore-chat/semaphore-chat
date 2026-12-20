@@ -529,6 +529,19 @@ async fn a_rest_401_after_session_terminated_keeps_the_reason() {
 }
 
 #[tokio::test]
+async fn an_expired_token_does_not_hide_why_the_refresh_was_refused() {
+    let rig = Rig::new().signed_in().await;
+    rig.core.ingest(terminated("TOKEN_EXPIRED"));
+    *rig.backend.communities_error.lock().unwrap() = Some(error(401, "ACCOUNT_BANNED"));
+    rig.core.invalidate(&semaphore_core::cache::keys::op(
+        semaphore_core::cache::keys::COMMUNITIES,
+    ));
+    rig.core.communities();
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.last_sign_out(), Some(SignOutReason::Banned));
+}
+
+#[tokio::test]
 async fn auth_lost_says_the_terminated_reason_unless_it_brings_its_own() {
     let rig = Rig::new().signed_in().await;
     rig.core.ingest(terminated("ACCOUNT_BANNED"));
@@ -1011,4 +1024,198 @@ async fn session_storage_is_what_the_backend_says() {
     assert_eq!(rig.core.session_storage(), SessionStorage::Unavailable);
     *rig.backend.storage.lock().unwrap() = SessionStorage::Stored;
     assert_eq!(rig.core.session_storage(), SessionStorage::Stored);
+}
+
+#[tokio::test]
+async fn abandon_is_called_only_for_a_running_new_sign_in() {
+    // Cancelling a password sign-in abandons it once.
+    let rig = Rig::new();
+    let release = rig.backend.w3.hold("login");
+    let sign_in = rig
+        .core
+        .sign_in("http://server".into(), "me".into(), "pw".into());
+    let (result, ()) = tokio::join!(sign_in, async {
+        until_started(&rig, "login").await;
+        assert_eq!(rig.core.session(), SessionState::SigningIn);
+        rig.core.cancel_restore();
+        assert_eq!(rig.backend.abandoned.load(Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+
+    // Cancelling a restore never abandons it: its rotated token must be kept.
+    let rig = Rig::new();
+    *rig.backend.stored_session.lock().unwrap() = true;
+    let release = rig.backend.w3.hold("refresh");
+    let restore = rig.core.restore_session("http://server".into());
+    let (outcome, ()) = tokio::join!(restore, async {
+        until_started(&rig, "refresh").await;
+        assert_eq!(rig.core.session(), SessionState::SigningIn);
+        rig.core.cancel_restore();
+        assert_eq!(rig.backend.abandoned.load(Ordering::SeqCst), 0);
+        release.send(()).unwrap();
+    });
+    assert_eq!(outcome.unwrap(), RestoreOutcome::NoSession);
+
+    // Cancelling while signed in abandons nothing.
+    let rig = Rig::new().signed_in().await;
+    rig.core.cancel_restore();
+    assert_eq!(rig.backend.abandoned.load(Ordering::SeqCst), 0);
+
+    // A new sign-in over a running one abandons the old one once.
+    let rig = Rig::new();
+    let release = rig.backend.w3.hold("login");
+    let first = rig
+        .core
+        .sign_in("http://server".into(), "me".into(), "pw".into());
+    let (first_result, ()) = tokio::join!(first, async {
+        until_started(&rig, "login").await;
+        rig.core
+            .sign_in("http://server".into(), "me".into(), "pw".into())
+            .await
+            .unwrap();
+        assert_eq!(rig.backend.abandoned.load(Ordering::SeqCst), 1);
+        release.send(()).unwrap();
+    });
+    first_result.unwrap();
+}
+
+#[tokio::test]
+async fn a_new_sign_in_restore_or_adopt_forgets_the_last_reason() {
+    // Ended as banned, a sign-in starts, then is cancelled: no stale reason.
+    let rig = Rig::new().signed_in().await;
+    rig.core
+        .ingest(semaphore_core::realtime::RealtimeEvent::AuthLost {
+            reason: Some("ACCOUNT_BANNED".into()),
+        });
+    assert_eq!(rig.core.last_sign_out(), Some(SignOutReason::Banned));
+    let release = rig.backend.w3.hold("login");
+    let sign_in = rig
+        .core
+        .sign_in("http://server".into(), "me".into(), "pw".into());
+    let (result, ()) = tokio::join!(sign_in, async {
+        until_started(&rig, "login").await;
+        rig.core.cancel_restore();
+        assert_eq!(rig.core.last_sign_out(), None);
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+
+    // The same over adopt_server.
+    let rig = Rig::new().signed_in().await;
+    rig.core
+        .ingest(semaphore_core::realtime::RealtimeEvent::AuthLost {
+            reason: Some("ACCOUNT_BANNED".into()),
+        });
+    let release = rig.backend.w3.hold("login");
+    let sign_in = rig
+        .core
+        .sign_in("http://server".into(), "me".into(), "pw".into());
+    let (result, ()) = tokio::join!(sign_in, async {
+        until_started(&rig, "login").await;
+        rig.core.adopt_server(other_info());
+        assert_eq!(rig.core.last_sign_out(), None);
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+
+    // A restore forgets it too as it starts; a refusal still sets its own.
+    let rig = Rig::new();
+    rig.core
+        .ingest(semaphore_core::realtime::RealtimeEvent::AuthLost {
+            reason: Some("ACCOUNT_BANNED".into()),
+        });
+    assert_eq!(rig.core.last_sign_out(), Some(SignOutReason::Banned));
+    *rig.backend.stored_session.lock().unwrap() = true;
+    *rig.backend.refresh_error.lock().unwrap() = Some(error(401, "ACCOUNT_DELETED"));
+    let outcome = rig
+        .core
+        .restore_session("http://server".into())
+        .await
+        .unwrap();
+    assert_eq!(outcome, RestoreOutcome::Refused);
+    assert_eq!(rig.core.last_sign_out(), Some(SignOutReason::Deleted));
+}
+
+#[tokio::test]
+async fn a_rest_401_takes_its_reason_from_the_code() {
+    for (code, expected) in [
+        ("ACCOUNT_BANNED", SignOutReason::Banned),
+        ("ACCOUNT_DELETED", SignOutReason::Deleted),
+        ("PASSWORD_CHANGED", SignOutReason::PasswordChanged),
+        ("SOMETHING_NEW", SignOutReason::Expired),
+        ("UNAUTHENTICATED", SignOutReason::Expired),
+    ] {
+        let rig = Rig::new();
+        *rig.backend.communities_error.lock().unwrap() = Some(error(401, code));
+        let rig = rig.signed_in().await;
+        rig.core.run_until_idle().await;
+        assert_eq!(rig.core.session(), SessionState::SignedOut, "{code}");
+        assert_eq!(rig.core.last_sign_out(), Some(expected), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn restore_session_with_a_stale_ticket_changes_nothing() {
+    let rig = Rig::new();
+    *rig.backend.stored_session.lock().unwrap() = true;
+    *rig.backend.server_url.lock().unwrap() = Some("http://server".into());
+    let ticket = rig.core.restore_ticket();
+    rig.core.cancel_restore();
+    let outcome = rig
+        .core
+        .restore_session_with("http://other".into(), ticket)
+        .await
+        .unwrap();
+    assert_eq!(outcome, RestoreOutcome::NoSession);
+    assert_eq!(rig.backend.refreshes.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.backend.w3.count("refresh"), 0);
+    assert_eq!(
+        rig.backend.server_url.lock().unwrap().as_deref(),
+        Some("http://server")
+    );
+    assert_eq!(rig.core.session(), SessionState::SignedOut);
+
+    // With no cancel since the ticket was taken, the restore runs.
+    let rig = Rig::new();
+    *rig.backend.stored_session.lock().unwrap() = true;
+    let ticket = rig.core.restore_ticket();
+    let outcome = rig
+        .core
+        .restore_session_with("http://server".into(), ticket)
+        .await
+        .unwrap();
+    assert_eq!(outcome, RestoreOutcome::SignedIn);
+    assert!(matches!(rig.core.session(), SessionState::SignedIn { .. }));
+}
+
+#[tokio::test]
+async fn a_sign_out_that_ends_late_leaves_the_new_session_alone() {
+    let rig = Rig::new().signed_in().await;
+    let release = rig.backend.w3.hold("logout");
+    let logout = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.sign_out().await }
+    });
+    until_started(&rig, "logout").await;
+    rest_401(&rig).await;
+    assert_eq!(rig.core.session(), SessionState::SignedOut);
+    *rig.backend.communities_error.lock().unwrap() = None;
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    assert!(matches!(rig.core.session(), SessionState::SignedIn { .. }));
+    let connects = connect_calls(&rig);
+    release.send(()).unwrap();
+    logout.await.unwrap().unwrap();
+
+    assert!(matches!(rig.core.session(), SessionState::SignedIn { .. }));
+    assert_eq!(connect_calls(&rig), connects);
+    let calls = rig.realtime.calls();
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("connect"),
+        "{calls:?}"
+    );
 }

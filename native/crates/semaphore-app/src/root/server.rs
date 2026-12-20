@@ -421,6 +421,7 @@ impl AppRoot {
         self.cancel_restore(cx);
         let current = self.server.as_ref().map(|(url, _)| url.clone());
         auth.update(cx, |auth, cx| {
+            auth.stop_waiting(cx);
             auth.set_step(
                 AuthStep::ServerUrl {
                     testing: false,

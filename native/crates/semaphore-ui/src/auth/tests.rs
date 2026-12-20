@@ -1063,11 +1063,19 @@ fn sign_in_rig(cx: &mut TestAppContext) -> Rig<AuthScreen, AuthEvent> {
     })
 }
 
-fn signed_in_as_ava(server_url: &str) -> AuthEvent {
+fn signed_in_as_ava(server_url: &str, number: u64) -> AuthEvent {
     AuthEvent::SignIn {
         server_url: server_url.into(),
         username: "ava".into(),
         password: "hunter2hunter2".into(),
+        number,
+    }
+}
+
+fn sign_in_number(event: &AuthEvent) -> u64 {
+    match event {
+        AuthEvent::SignIn { number, .. } => *number,
+        other => panic!("expected a sign-in, got {other:?}"),
     }
 }
 
@@ -1081,13 +1089,19 @@ mod enter_submits_each_form {
         fill(&rig, cx, |s| s.username.clone(), "ava");
         fill(&rig, cx, |s| s.password.clone(), "hunter2hunter2");
         press_in(&rig, cx, |s| s.password.clone(), "enter");
-        assert_eq!(rig.events(), [signed_in_as_ava("https://chat.example.com")]);
+        assert_eq!(
+            rig.events(),
+            [signed_in_as_ava("https://chat.example.com", 1)]
+        );
         rig.with(cx, |screen, _, cx| {
-            screen.update(cx, |screen, cx| screen.clear_busy(cx))
+            screen.update(cx, |screen, cx| screen.clear_busy(1, cx))
         });
         rig.clear();
         press_in(&rig, cx, |s| s.username.clone(), "enter");
-        assert_eq!(rig.events(), [signed_in_as_ava("https://chat.example.com")]);
+        assert_eq!(
+            rig.events(),
+            [signed_in_as_ava("https://chat.example.com", 2)]
+        );
     }
 
     #[gpui_kit::test]
@@ -1255,10 +1269,43 @@ fn enter_twice_sends_one_request(cx: &mut TestAppContext) {
     assert_eq!(rig.events().len(), 1, "Enter and the button share one busy");
     // The app ends the sign-in, however it ended: the next try goes out.
     rig.with(cx, |screen, _, cx| {
-        screen.update(cx, |screen, cx| screen.clear_busy(cx))
+        screen.update(cx, |screen, cx| screen.clear_busy(1, cx))
     });
     rig.click(cx, "auth-login");
     assert_eq!(rig.events().len(), 2);
+}
+
+#[gpui_kit::test]
+fn an_old_sign_ins_end_leaves_a_newer_ones_spinner(cx: &mut TestAppContext) {
+    let rig = sign_in_rig(cx);
+    fill(&rig, cx, |s| s.username.clone(), "ava");
+    fill(&rig, cx, |s| s.password.clone(), "hunter2hunter2");
+    press_in(&rig, cx, |s| s.password.clone(), "enter");
+    let first = sign_in_number(&rig.events()[0]);
+    assert!(rig.with(cx, |screen, _, cx| screen.read(cx).is_busy()));
+
+    // The screen stops waiting (Change server) and the form sends a newer sign-in at once.
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| screen.stop_waiting(cx))
+    });
+    assert!(!rig.with(cx, |screen, _, cx| screen.read(cx).is_busy()));
+    rig.clear();
+    press_in(&rig, cx, |s| s.password.clone(), "enter");
+    assert_eq!(rig.events().len(), 1);
+    let second = sign_in_number(&rig.events()[0]);
+    assert_ne!(first, second);
+    assert!(rig.with(cx, |screen, _, cx| screen.read(cx).is_busy()));
+
+    // The old attempt ending is stale; the newer spinner stays.
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| screen.clear_busy(first, cx))
+    });
+    assert!(rig.with(cx, |screen, _, cx| screen.read(cx).is_busy()));
+    // Its own end clears it.
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| screen.clear_busy(second, cx))
+    });
+    assert!(!rig.with(cx, |screen, _, cx| screen.read(cx).is_busy()));
 }
 
 #[gpui_kit::test]
@@ -1330,13 +1377,16 @@ fn empty_fields_are_named_and_nothing_is_sent(cx: &mut TestAppContext) {
     assert_eq!(state(&rig, cx).1, None);
     fill(&rig, cx, |s| s.username.clone(), "ava");
     rig.click(cx, "auth-login");
-    assert_eq!(rig.events(), [signed_in_as_ava("https://chat.example.com")]);
+    assert_eq!(
+        rig.events(),
+        [signed_in_as_ava("https://chat.example.com", 1)]
+    );
     assert!(state(&rig, cx).4, "busy once it is sent");
 }
 
 #[test]
 fn an_auth_event_debug_leaves_the_password_out() {
-    let text = format!("{:?}", signed_in_as_ava("https://chat.example.com"));
+    let text = format!("{:?}", signed_in_as_ava("https://chat.example.com", 1));
     assert!(!text.contains("hunter2hunter2"), "{text}");
     assert!(text.contains("https://chat.example.com"), "{text}");
     assert!(text.contains("SignIn"), "{text}");

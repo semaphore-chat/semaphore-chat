@@ -130,17 +130,19 @@ fn wait_then<V: 'static>(
     })
 }
 
-/// A sign-in ended, however it ended: the screen sends again. `reconcile` skips a session that is
-/// unchanged, so a second identical failure would otherwise leave the spinner on.
+/// A sign-in ended, however it ended: the screen sends again under the number it started under.
+/// `reconcile` skips a session that is unchanged, so a second identical failure would otherwise
+/// leave the spinner on.
 pub(super) fn sign_in_ended<C: AppContext>(
     auth: &WeakEntity<AuthScreen>,
+    number: u64,
     result: &Result<(), CoreError>,
     cx: &mut C,
 ) {
     if let Err(error) = result {
         log::warn!("signing in: {error}");
     }
-    auth.update(cx, |auth, cx| auth.clear_busy(cx)).ok();
+    auth.update(cx, |auth, cx| auth.clear_busy(number, cx)).ok();
 }
 
 /// What start-up keeps on the root.
@@ -179,10 +181,11 @@ impl AppRoot {
         }
         let core = services.core.clone();
         let asked = url.clone();
+        let ticket = core.restore_ticket();
         services.exec.run(
             window,
             cx,
-            async move { core.restore_session(asked).await },
+            async move { core.restore_session_with(asked, ticket).await },
             move |this, outcome, window, cx| this.restore_done(attempt, url, outcome, window, cx),
         );
         cx.notify();

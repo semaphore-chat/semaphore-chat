@@ -145,6 +145,10 @@ pub(crate) struct State {
     /// sign-out or `cancel_restore`: a result that finds another number here is stale and writes
     /// nothing.
     pub sign_in_attempt: u64,
+    /// Whether the attempt numbered `sign_in_attempt` is a new sign-in (password, registration
+    /// that signs in, or browser redeem), not a restore. Superseding it abandons any login the
+    /// backend holds; a restore's rotated token must be kept.
+    pub sign_in_is_new: bool,
     pub windows: HashMap<Conversation, Window>,
     pub main_conversation: Option<Conversation>,
     pub thread_conversation: Option<Conversation>,
@@ -233,6 +237,7 @@ impl State {
             sign_out_reason: None,
             termination: None,
             sign_in_attempt: 0,
+            sign_in_is_new: false,
             windows: HashMap::new(),
             main_conversation: None,
             thread_conversation: None,

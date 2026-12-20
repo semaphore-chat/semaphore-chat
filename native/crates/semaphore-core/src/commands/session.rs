@@ -68,15 +68,19 @@ impl Core {
         let server_url = canonical_server(&server_url)?;
         // A password sign-in replaces a browser sign-in still waiting.
         self.cancel_browser_sign_in();
-        let attempt = self.write(|state, _| {
-            state.sign_in_attempt += 1;
-            state.termination = None;
-            state.session = SessionState::SigningIn;
-            state.view_changed(ViewKey::Session);
-            state.reading.server_url = Some(server_url.clone());
-            state.use_server(&server_url);
-            state.sign_in_attempt
-        });
+        let attempt = self
+            .supersede_sign_in(|state| {
+                state.sign_in_attempt += 1;
+                state.sign_in_is_new = true;
+                state.sign_out_reason = None;
+                state.termination = None;
+                state.session = SessionState::SigningIn;
+                state.view_changed(ViewKey::Session);
+                state.reading.server_url = Some(server_url.clone());
+                state.use_server(&server_url);
+                Some(state.sign_in_attempt)
+            })
+            .expect("a sign-in always changes state");
         services.backend.set_server_url(server_url);
         let body = wire::LoginRequestDto { password, username };
         let signed_in = async {
@@ -118,6 +122,7 @@ impl Core {
                 return None;
             }
             state.termination = None;
+            state.sign_in_is_new = false;
             let me = user_view(&profile);
             state.me = Some(me.clone());
             state.session = SessionState::SignedIn { me };
@@ -147,21 +152,45 @@ impl Core {
         true
     }
 
+    /// The ticket for starting a restore now: pass it to [`Self::restore_session_with`], after
+    /// any cancel or new attempt it would let the restore be dropped before it changes anything.
+    pub fn restore_ticket(&self) -> u64 {
+        self.read(|state| state.sign_in_attempt)
+    }
+
     /// Resumes the session stored for `server_url` at an earlier run, with no password: the
     /// backend refreshes it, then core reads the profile and connects, as `sign_in` does. A refused
     /// session is forgotten and the session says why (`last_sign_out`). An unreachable server
     /// keeps it, signed out for now, for the caller to offer a retry.
     pub async fn restore_session(&self, server_url: String) -> Result<RestoreOutcome, CoreError> {
+        let ticket = self.restore_ticket();
+        self.restore_session_with(server_url, ticket).await
+    }
+
+    /// [`Self::restore_session`], allowed to start only while the attempt number is still
+    /// `ticket` ([`Self::restore_ticket`]). A cancel or new attempt since then leaves
+    /// `RestoreOutcome::NoSession` without changing anything or pointing the backend anywhere.
+    pub async fn restore_session_with(
+        &self,
+        server_url: String,
+        ticket: u64,
+    ) -> Result<RestoreOutcome, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("restoring a session"))?
             .clone();
         let server_url = canonical_server(&server_url)?;
-        let attempt = self.write(|state, _| {
+        let Some(attempt) = self.supersede_sign_in(|state| {
+            if state.sign_in_attempt != ticket {
+                return None;
+            }
+            state.sign_out_reason = None;
             state.reading.server_url = Some(server_url.clone());
             state.use_server(&server_url);
-            state.take_over_sign_in()
-        });
+            Some(state.take_over_sign_in())
+        }) else {
+            return Ok(RestoreOutcome::NoSession);
+        };
         services.backend.set_server_url(server_url.clone());
         if !services.backend.has_stored_session() {
             return Ok(RestoreOutcome::NoSession);
@@ -237,11 +266,14 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("signing out"))?
             .clone();
+        let epoch = self.read(|state| state.session_epoch);
         // A restore or sign-in still running is stale from here on, and a reason the session
         // heard of is not this sign-out's.
-        self.write(|state, _| {
+        let _ = self.supersede_sign_in(|state| {
             state.sign_in_attempt += 1;
+            state.sign_in_is_new = false;
             state.termination = None;
+            Some(())
         });
         // W4: a replay buffer the server keeps for us is stopped while the session can still say
         // so. A session that expired can't, and the server ends the buffer with the share (its
@@ -256,11 +288,17 @@ impl Core {
                 log::warn!("stopping the replay buffer on sign-out: {error}");
             }
         }
+        if self.read(|state| state.session_epoch != epoch) {
+            return Ok(());
+        }
         // Before the session goes: leaving tells the server, and a call mustn't outlive a sign-out.
         if self.read(|state| state.voice.channel_id.is_some() || state.voice.room.is_some())
             && let Err(error) = self.leave_voice().await
         {
             log::warn!("leaving voice on sign-out: {error}");
+        }
+        if self.read(|state| state.session_epoch != epoch) {
+            return Ok(());
         }
         services.realtime.disconnect();
         let body = wire::LogoutRequestDto {
@@ -268,6 +306,9 @@ impl Core {
         };
         if let Err(error) = services.backend.auth_controller_logout(body).await {
             log::warn!("logout failed, signing out here anyway: {error}");
+        }
+        if self.read(|state| state.session_epoch != epoch) {
+            return Ok(());
         }
         self.write(|state, _| {
             state.reset_signed_out();
@@ -281,8 +322,9 @@ impl Core {
     /// caller to offer "sign in again" or a retry. Nothing while signed in. The request itself
     /// isn't aborted (the session would stay at `SigningIn`), only made stale.
     pub fn cancel_restore(&self) {
-        self.write(|state, _| {
+        let _ = self.supersede_sign_in(|state| {
             state.take_over_sign_in();
+            Some(())
         });
     }
 
@@ -379,11 +421,11 @@ impl Core {
         if matches!(self.session(), SessionState::SignedIn { .. }) {
             return;
         }
-        services.backend.set_server_url(info.url.clone());
-        self.write(|state, _| {
+        let adopted = self.supersede_sign_in(|state| {
             if matches!(state.session, SessionState::SignedIn { .. }) {
-                return;
+                return None;
             }
+            state.sign_out_reason = None;
             // A restore or sign-in still running is for the server left behind.
             state.take_over_sign_in();
             if state.auth.server_info.as_ref() != Some(&info) {
@@ -392,7 +434,11 @@ impl Core {
             } else {
                 state.use_server(&info.url);
             }
+            Some(())
         });
+        if adopted.is_some() {
+            services.backend.set_server_url(info.url);
+        }
     }
 
     /// Whether this computer's password store holds the session: `Unknown` until the store has

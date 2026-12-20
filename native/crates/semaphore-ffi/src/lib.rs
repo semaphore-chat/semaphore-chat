@@ -1196,10 +1196,26 @@ impl SemaphoreCore {
             .await
     }
 
+    /// The ticket for starting a restore now, to pass to [`Self::restore_session_with`].
+    pub fn restore_ticket(&self) -> u64 {
+        self.sync(move |core| core.restore_ticket())
+    }
+
     /// Resumes the session stored for `server_url` at an earlier run, with no password. A host
     /// that remembers the last server (`semaphore-mobile`) calls this at start.
     pub async fn restore_session(&self, server_url: String) -> Result<RestoreOutcome, CoreError> {
         self.run(move |core| async move { core.restore_session(server_url).await })
+            .await
+    }
+
+    /// [`Self::restore_session`], starting only while the attempt number is still `ticket`
+    /// ([`Self::restore_ticket`]); a cancel or new attempt since then changes nothing.
+    pub async fn restore_session_with(
+        &self,
+        server_url: String,
+        ticket: u64,
+    ) -> Result<RestoreOutcome, CoreError> {
+        self.run(move |core| async move { core.restore_session_with(server_url, ticket).await })
             .await
     }
 
@@ -1498,8 +1514,8 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 150, "async exports found");
-        assert_eq!(syncs, 121, "sync exports found");
+        assert_eq!(asyncs, 151, "async exports found");
+        assert_eq!(syncs, 122, "sync exports found");
     }
 
     #[test]

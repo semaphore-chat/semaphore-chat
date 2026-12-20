@@ -115,6 +115,54 @@ impl Drop for Services {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_services(
+    backend: HttpBackend,
+    clock: Arc<dyn Clock>,
+    activity: Arc<Activity>,
+) -> (Services, Arc<Core>) {
+    let runtime = net_runtime();
+    let realtime = SocketRealtime::new(SocketConfig::new("unused"), backend.clone());
+    let (events_sender, _events) = async_channel::unbounded();
+    let sink = Arc::new(ChannelSink {
+        sender: events_sender,
+        activity: activity.clone(),
+    });
+    let core = Arc::new(Core::with_services(
+        clock,
+        sink,
+        CoreServices {
+            backend: Arc::new(backend.clone()),
+            realtime: realtime.clone(),
+            media: None,
+        },
+    ));
+    realtime.attach((*core).clone());
+    let engine = Arc::new(LiveKitEngine::new(EngineOptions {
+        audio_io: Arc::new(semaphore_media_livekit::audio::virtual_io::VirtualIo::new()),
+        openh264_from_env: false,
+        ..EngineOptions::default()
+    }));
+    let frames = Arc::new(FramesSink::default());
+    let screens: Arc<dyn ScreenCapture> = Arc::new(DesktopScreenCapture);
+    let audio: Arc<dyn AudioIo> =
+        Arc::new(semaphore_media_livekit::audio::virtual_io::VirtualIo::new());
+    let services = Services {
+        core: core.clone(),
+        exec: Exec::new(runtime.handle().clone(), activity).without_foreground(),
+        backend,
+        last_server: None,
+        data_dir: PathBuf::new(),
+        engine,
+        frames,
+        screens,
+        audio,
+        realtime,
+        runtime: Some(runtime),
+    };
+    (services, core)
+}
+
 pub struct Started {
     pub services: async_channel::Receiver<Services>,
     pub events: async_channel::Receiver<CoreEvent>,

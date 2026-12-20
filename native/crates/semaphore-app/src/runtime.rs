@@ -43,11 +43,25 @@ impl Activity {
 pub struct Exec {
     handle: tokio::runtime::Handle,
     activity: Arc<Activity>,
+    /// Tests whose root has no GPUI foreground task: results stay undelivered.
+    #[cfg(test)]
+    foreground: bool,
 }
 
 impl Exec {
     pub fn new(handle: tokio::runtime::Handle, activity: Arc<Activity>) -> Self {
-        Self { handle, activity }
+        Self {
+            handle,
+            activity,
+            #[cfg(test)]
+            foreground: true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_foreground(mut self) -> Self {
+        self.foreground = false;
+        self
     }
 
     pub fn handle(&self) -> &tokio::runtime::Handle {
@@ -113,6 +127,10 @@ impl Exec {
             activity.bump();
         });
         let abort = spawned.abort_handle();
+        #[cfg(test)]
+        if !self.foreground {
+            return abort;
+        }
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(result) = receiver.recv().await {
                 this.update_in(cx, |this, window, cx| done(this, result, window, cx))

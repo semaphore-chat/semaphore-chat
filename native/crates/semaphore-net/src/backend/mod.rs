@@ -86,6 +86,11 @@ struct Session {
     /// Moves on at a sign-out, a server change and a new login. What started under an older one
     /// has lost its session, and drops its result.
     generation: u64,
+    /// Numbers each login and browser redeem as it starts, so one that lands after an abandon (or
+    /// after another login) is dropped and logged out on the server.
+    sign_in: u64,
+    /// The number of the login whose session this is, once it has landed.
+    established_by: Option<u64>,
     /// Counts finished refreshes, so a caller that started before one can tell it ran.
     epoch: u64,
     last_refresh: Option<Result<Token, BackendError>>,
@@ -113,6 +118,7 @@ impl Session {
     fn next_generation(&mut self) {
         self.generation += 1;
         self.last_refresh = None;
+        self.established_by = None;
     }
 }
 
@@ -425,8 +431,40 @@ impl Inner {
         state.access = None;
         state.refresh = None;
         state.authed = state.anon.clone();
+        state.established_by = None;
         let key = secret_key(state.server_url.as_deref()?);
         self.store(StoreOp::Delete { key })
+    }
+
+    /// Logs out a login that was dropped (landed late, or landed and then abandoned), on a client
+    /// of its own for the server it went to and with its own tokens. Best effort, never touching
+    /// the current session; a failure is logged by kind, never with a token.
+    fn log_out_dropped(&self, url: Option<String>, access: Token, refresh: Option<Token>) {
+        let Some(url) = url else {
+            return;
+        };
+        let Some(client) = self.build(&url, Some(&access)) else {
+            log::warn!("logging out a dropped sign-in: cannot build the HTTP client");
+            return;
+        };
+        let refresh = refresh.map(|token| token.0);
+        let limit = self.timeouts.refresh_total;
+        let work = async move {
+            match timeout(limit, send_logout(&client, refresh)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) if is_rejection(&error) => log::warn!(
+                    "logging out a dropped sign-in was refused: status={}",
+                    error.status
+                ),
+                Ok(Err(error)) => log::warn!(
+                    "logging out a dropped sign-in failed: status={} retryable={}",
+                    error.status,
+                    error.retryable
+                ),
+                Err(_) => log::warn!("logging out a dropped sign-in timed out"),
+            }
+        };
+        spawn_detached(work);
     }
 
     /// One refresh, on behalf of `generation`. The caller holds the gate, and is a task of its
@@ -626,6 +664,28 @@ async fn send_logout(
     match client.auth_controller_logout(&body).await {
         Ok(value) => Ok(value.into_inner()),
         Err(error) => Err(convert(error).await),
+    }
+}
+
+/// Runs a best-effort task on the current runtime, or on a small runtime of its own when called
+/// from a thread without one (a UI thread cancelling a sign-in).
+fn spawn_detached(work: impl Future<Output = ()> + Send + 'static) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(work);
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("semaphore-logout".into())
+        .spawn(move || {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(work);
+            }
+        });
+    if let Err(error) = spawned {
+        log::warn!("logging out a dropped sign-in: cannot start a thread: {error}");
     }
 }
 

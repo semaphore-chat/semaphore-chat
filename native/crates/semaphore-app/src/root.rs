@@ -1198,13 +1198,14 @@ impl AppRoot {
                 server_url,
                 username,
                 password,
+                number,
             } => {
                 let auth = auth.downgrade();
                 exec.run(
                     window,
                     cx,
                     async move { core.sign_in(server_url, username, password).await },
-                    move |_, result, _, cx| startup::sign_in_ended(&auth, &result, cx),
+                    move |_, result, _, cx| startup::sign_in_ended(&auth, number, &result, cx),
                 );
             }
             AuthEvent::ChangeServer => self.open_connect_step(auth, window, cx),
