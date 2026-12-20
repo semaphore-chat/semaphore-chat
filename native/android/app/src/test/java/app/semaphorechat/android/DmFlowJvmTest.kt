@@ -46,7 +46,6 @@ import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationList
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
-import uniffi.semaphore.SessionState
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
@@ -86,15 +85,10 @@ class DmFlowJvmTest {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
     }
 
-    /**
-     * Core with the inbox's two list reads counted; every other call is core's own. [sessions] is
-     * the burst marker: the collector reads the session on every burst it applies, whether or not
-     * the burst re-reads the inbox.
-     */
+    /** Core with the inbox's two list reads counted; every other call is core's own. */
     private class CountingCore(private val core: SemaphoreCore) : SemaphoreCoreInterface by core {
         val dmLists = AtomicInteger()
         val notificationLists = AtomicInteger()
-        val sessions = AtomicInteger()
 
         override fun dmList(): DmList {
             dmLists.incrementAndGet()
@@ -104,11 +98,6 @@ class DmFlowJvmTest {
         override fun notifications(): NotificationList {
             notificationLists.incrementAndGet()
             return core.notifications()
-        }
-
-        override fun session(): SessionState {
-            sessions.incrementAndGet()
-            return core.session()
         }
     }
 
@@ -363,13 +352,13 @@ class DmFlowJvmTest {
         // fetched beside it and may land later, each a real DM-list change (and a re-read).
         val storeEvents = Channel<CoreEvent>(Channel.UNLIMITED)
         val forward = scope.launch { for (event in pipe.events) storeEvents.send(event) }
-        val store = CoreStore(counted, scope, storeEvents)
+        val fence = CollectorFence()
+        val store = CoreStore(counted, scope, storeEvents, fence)
         val typing = CoreEvent.ViewChanged(ViewKey.Typing(Conversation.Channel("c-not-shown")))
-        /** Sends [typing] and waits until the collector has applied the burst it is in. */
+        /** Sends [typing] and waits until the collector is done with it, and with all before it. */
         fun applyTyping() {
-            val sessionsBefore = counted.sessions.get()
             storeEvents.trySend(typing)
-            until("the collector applied the burst") { counted.sessions.get() > sessionsBefore }
+            fence.pass { storeEvents.trySend(it) }
         }
         try {
             runBlocking { core.signIn(url, "me", "pw") }

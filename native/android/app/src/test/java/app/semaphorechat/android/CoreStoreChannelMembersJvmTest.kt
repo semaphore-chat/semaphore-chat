@@ -81,7 +81,6 @@ class CoreStoreChannelMembersJvmTest {
         val presence = AtomicReference<LoadState>(LoadState.Ready)
         val privateView = AtomicReference(ChannelMembersView(LoadState.Loading, emptyList()))
         val privateReads = AtomicInteger()
-        val channelReads = AtomicInteger()
         val retries = AtomicInteger()
         val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("me", "me", null, null)))
     }
@@ -97,10 +96,7 @@ class CoreStoreChannelMembersJvmTest {
             is ViewKey.Members -> world.communityState.get()
             else -> LoadState.Ready
         }
-        override fun channels(communityId: String): List<ChannelRow> {
-            world.channelReads.incrementAndGet()
-            return world.rows.get()
-        }
+        override fun channels(communityId: String): List<ChannelRow> = world.rows.get()
         override fun members(communityId: String): MemberList? = world.communityList.get()?.let { MemberList(it, truncated = false) }
         override fun membersPresence(): LoadState = world.presence.get()
         override fun channelMembers(channelId: String): ChannelMembersView {
@@ -112,7 +108,8 @@ class CoreStoreChannelMembersJvmTest {
         }
     }
 
-    private val store = CoreStore(core, scope, pipe.events)
+    private val fence = CollectorFence()
+    private val store = CoreStore(core, scope, pipe.events, fence)
 
     init {
         world.rows.set(listOf(channel("secret", private = true), channel("general", private = false)))
@@ -134,17 +131,14 @@ class CoreStoreChannelMembersJvmTest {
         .also { store.forgetChannelMembers(channel, it) }.value.members
 
     /**
-     * Waits until [state] has followed an event. Opening a sheet queues one more read on the
-     * collector, which would otherwise pick up the change a test makes next, whatever its event does.
+     * Makes a change, says so, and waits until the collector is done with it. Opening a sheet queues
+     * one more read there, which would otherwise pick up the change a test makes next, whatever its
+     * event does.
      */
-    private fun settle(state: StateFlow<MembersModel>, event: ViewKey, change: () -> Unit) {
-        val before = ids(state)
+    private fun settle(event: ViewKey, change: () -> Unit) {
         change()
         pipe.onEvent(CoreEvent.ViewChanged(event))
-        until("the sheet to settle") { ids(state) != before }
-        pipe.onEvent(CoreEvent.ViewChanged(event))
-        val reads = world.channelReads.get()
-        until("the collector to be idle") { world.channelReads.get() > reads }
+        fence.pass(pipe::onEvent)
     }
 
     private fun ids(state: StateFlow<MembersModel>): List<String>? = (state.value.members as? Load.Ready)?.value?.map { it.id }
@@ -189,7 +183,7 @@ class CoreStoreChannelMembersJvmTest {
     @Test
     fun aChannelTurningPrivateWhileTheSheetIsOpenSwitchesToItsOwnList() {
         val state = store.watchChannelMembers(community, "general")
-        settle(state, ViewKey.Members(community)) { world.communityList.set(listOf(member("me"), member("outsider"))) }
+        settle(ViewKey.Members(community)) { world.communityList.set(listOf(member("me"), member("outsider"))) }
         assertEquals(listOf("me", "outsider"), ids(state))
         world.rows.set(listOf(channel("general", private = true)))
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Channels(community)))
@@ -199,7 +193,7 @@ class CoreStoreChannelMembersJvmTest {
     @Test
     fun signingOutWithTheSheetOpenEmptiesIt() {
         val state = store.watchChannelMembers(community, "secret")
-        settle(state, ViewKey.PrivateMembers("secret")) { world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")))) }
+        settle(ViewKey.PrivateMembers("secret")) { world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")))) }
         assertEquals(listOf("me"), ids(state))
         world.session.set(SessionState.SignedOut)
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))

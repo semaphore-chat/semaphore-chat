@@ -285,7 +285,8 @@ class AuthFlowJvmTest {
             val code = Regex("\"code\":\"([A-Za-z0-9_-]{43})\"").find(answer)!!.groupValues[1]
             model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=$code&state=${param(query, "state")}")
             until("the Lounge after the browser's code") { model.navigator.top is Route.Community }
-            assertEquals(BrowserSignIn.Idle, model.auth.browser.value)
+            // The session and the attempt are separate flows: the attempt's end can land just after.
+            until("the attempt to be over") { model.auth.browser.value == BrowserSignIn.Idle }
             // Signed in: a late code is for nobody, and leaves no note for a later sign-out.
             model.auth.finishBrowserSignIn("$BROWSER_SIGN_IN_LINK?code=$code&state=${param(query, "state")}")
             model.auth.browserSignInExpired()
