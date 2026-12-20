@@ -7,6 +7,7 @@ use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::model::{AdminActionKind, AdminActionOutcome, AdminActionState};
 use semaphore_core::model::{
     AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelPreset, ChannelRow, CommunityCaps,
@@ -121,6 +122,20 @@ fn channel_names_are_required_and_at_most_a_hundred() {
     ] {
         assert_eq!(check_channel_name(&name).is_ok(), ok, "{name:?}");
     }
+}
+
+#[test]
+fn general_cannot_be_deleted() {
+    let all = CommunityCaps {
+        delete_channel: true,
+        ..CommunityCaps::default()
+    };
+    assert!(!can_delete_channel("general", &all));
+    assert!(can_delete_channel("General", &all));
+    assert!(can_delete_channel("general-chat", &all));
+    assert!(can_delete_channel("staff", &all));
+    assert!(!can_delete_channel("staff", &CommunityCaps::default()));
+    assert!(!can_delete_channel("general", &CommunityCaps::default()));
 }
 
 #[test]
@@ -514,6 +529,21 @@ fn tabs_lock_without_their_permission() {
             "{private:?}"
         );
     }
+    for reader in [
+        CommunityCaps {
+            timeout: true,
+            ..CommunityCaps::default()
+        },
+        CommunityCaps {
+            view_moderation_log: true,
+            ..CommunityCaps::default()
+        },
+    ] {
+        assert!(
+            CommunityTab::Moderation.locked(&reader).is_none(),
+            "{reader:?}"
+        );
+    }
     assert_eq!(first_open_tab(&none), CommunityTab::Overview);
 }
 
@@ -820,6 +850,13 @@ fn channels_rig(cx: &mut TestAppContext, caps: CommunityCaps) -> Rig<ChannelsTab
     })
 }
 
+fn caps_with_private() -> CommunityCaps {
+    CommunityCaps {
+        manage_channel_permissions: true,
+        ..caps()
+    }
+}
+
 #[gpui_kit::test]
 fn channels_move_within_their_group(cx: &mut TestAppContext) {
     let rig = channels_rig(cx, caps());
@@ -959,12 +996,244 @@ fn editing_renames_and_keeps_the_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_edit_switch_sends_is_private(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps_with_private());
+    rig.click(cx, "channel-edit-staff");
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("channel-edit-private").checked()
+        }),
+        Some(true)
+    );
+    rig.click(cx, "channel-edit-private");
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("channel-edit-private").checked()
+        }),
+        Some(false)
+    );
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: false,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+
+    let general = channels_rig(cx, caps_with_private());
+    general.click(cx, "channel-edit-general");
+    general.click(cx, "channel-edit-private");
+    general.click(cx, "channel-edit-submit");
+    assert_eq!(
+        general.events().last(),
+        Some(&ChannelsEvent::Update {
+            channel_id: "general".into(),
+            draft: ChannelDraft {
+                name: "general".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 30,
+            }
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn renaming_a_channel_leaves_its_privacy_alone(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps_with_private());
+    rig.click(cx, "channel-edit-staff");
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("channel-edit-private").checked()
+        }),
+        Some(true)
+    );
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |tab, cx| tab.set_edit_name("design", window, cx))
+    });
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "design".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn the_edit_switch_needs_manage_channel_permissions(cx: &mut TestAppContext) {
+    let rig = channels_rig(
+        cx,
+        CommunityCaps {
+            manage_channel_permissions: false,
+            ..caps()
+        },
+    );
+    rig.click(cx, "channel-edit-staff");
+    rig.with(cx, |_, window, _| {
+        let switch = window.find("channel-edit-private");
+        assert_eq!(switch.disabled(), Some(true));
+        assert_eq!(switch.checked(), Some(true));
+    });
+    rig.click(cx, "channel-edit-private");
+    rig.with(cx, |_, window, _| {
+        assert_eq!(
+            window.find("channel-edit-private").checked(),
+            Some(true),
+            "a disabled switch changes nothing"
+        );
+    });
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn reopening_the_editor_starts_from_the_channel(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps_with_private());
+    rig.click(cx, "channel-edit-general");
+    rig.click(cx, "channel-edit-private");
+    rig.click(cx, "channel-edit-cancel");
+    assert!(!rig.has(cx, "channel-edit-submit"));
+    rig.click(cx, "channel-edit-lounge");
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("channel-edit-private").checked()
+        }),
+        Some(false)
+    );
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "lounge".into(),
+            draft: ChannelDraft {
+                name: "lounge".into(),
+                kind: ChannelKind::Voice,
+                is_private: false,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn an_untouched_switch_follows_the_channel(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps_with_private());
+    rig.click(cx, "channel-edit-staff");
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("channel-edit-private").checked()
+        }),
+        Some(true)
+    );
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            tab.set_channels(
+                LoadState::Ready,
+                vec![
+                    channel("general", ChannelKind::Text, 0, false),
+                    channel("staff", ChannelKind::Text, 1, false),
+                    channel("lounge", ChannelKind::Voice, 2, false),
+                ],
+                cx,
+            )
+        })
+    });
+    assert_eq!(
+        rig.with(cx, |_, window, _| {
+            window.find("channel-edit-private").checked()
+        }),
+        Some(false)
+    );
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: false,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn general_has_no_delete_button(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    assert!(!rig.has(cx, "channel-delete-general"));
+    assert!(!rig.has(cx, "channel-delete-general-locked"));
+    assert!(rig.has(cx, "channel-delete-staff"));
+
+    let no_rights = channels_rig(cx, CommunityCaps::default());
+    assert!(!no_rights.has(cx, "channel-delete-general"));
+    assert!(!no_rights.has(cx, "channel-delete-general-locked"));
+    assert!(no_rights.has(cx, "channel-delete-staff-locked"));
+}
+
+#[gpui_kit::test]
+fn deleting_rechecks_the_name_when_confirmed(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-delete-staff");
+    assert!(rig.has(cx, "channel-delete-confirm"));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            let mut renamed = channel("staff", ChannelKind::Text, 1, true);
+            renamed.name = "general".into();
+            tab.set_channels(
+                LoadState::Ready,
+                vec![
+                    channel("general", ChannelKind::Text, 0, false),
+                    renamed,
+                    channel("lounge", ChannelKind::Voice, 2, false),
+                ],
+                cx,
+            )
+        })
+    });
+    rig.clear();
+    rig.click(cx, "channel-delete-confirm");
+    assert!(rig.events().is_empty());
+    assert!(!rig.has(cx, "channel-delete-confirm"));
+}
+
+#[gpui_kit::test]
 fn channel_actions_without_the_right_send_nothing(cx: &mut TestAppContext) {
     let rig = channels_rig(cx, CommunityCaps::default());
     for id in [
         "channel-down-general",
         "channel-edit-general",
-        "channel-delete-general",
+        "channel-delete-staff",
         "channel-create",
     ] {
         rig.click(cx, id);

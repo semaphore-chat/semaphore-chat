@@ -1426,6 +1426,119 @@ pub(crate) fn stories() -> Vec<Story> {
                 |tab, window, cx| tab.open_edit("c-lounge", false, window, cx),
             )
         }),
+        ("community-settings-channels-edit-private-on", |_, w, cx| {
+            channels_tab(
+                LoadState::Ready,
+                channels(),
+                caps_owner(),
+                AdminOp::default(),
+                w,
+                cx,
+                |tab, window, cx| {
+                    tab.open_edit("c-random", false, window, cx);
+                    tab.set_edit_private(true, cx);
+                    tab.set_webhooks(
+                        webhooks(LoadState::Ready, 1, AdminOp::default()),
+                        window,
+                        cx,
+                    );
+                },
+            )
+        }),
+        (
+            "community-settings-channels-edit-private-off",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    channels(),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.open_edit("c-staff", false, window, cx);
+                        tab.set_edit_private(false, cx);
+                        tab.set_webhooks(
+                            webhooks(LoadState::Ready, 1, AdminOp::default()),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-private-general",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    channels(),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.open_edit("c-general", false, window, cx);
+                        tab.set_edit_private(true, cx);
+                        tab.set_webhooks(
+                            webhooks(LoadState::Ready, 1, AdminOp::default()),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-private-locked",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    channels(),
+                    CommunityCaps {
+                        manage_channel_permissions: false,
+                        ..caps_owner()
+                    },
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.open_edit("c-general", false, window, cx);
+                        tab.set_webhooks(
+                            webhooks(LoadState::Ready, 1, AdminOp::default()),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-private-refused",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    channels(),
+                    caps_owner(),
+                    erred(
+                        K::UpdateChannel,
+                        Some("c-random"),
+                        "Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.",
+                    ),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.open_edit("c-random", false, window, cx);
+                        tab.set_edit_private(true, cx);
+                        tab.set_webhooks(
+                            webhooks(LoadState::Ready, 1, AdminOp::default()),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+            },
+        ),
         (
             "community-settings-channels-edit-permissions",
             |_, w, cx| {

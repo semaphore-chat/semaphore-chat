@@ -1,15 +1,16 @@
 //! The channels tab, after `ChannelManagement.tsx`: text and voice channels in their groups, moved
-//! one place at a time within a group, created (`CreateChannelDialog.tsx`), renamed and deleted.
-//! The edit dialog (`EditChannelDialog.tsx`) renames only; a text channel's webhooks live in it
-//! (`WebhookManagement.tsx`), and its Permissions tab is the roles lane's override editor (a slot).
+//! one place at a time within a group, created (`CreateChannelDialog.tsx`), renamed, made private or
+//! public and deleted. The edit dialog (`EditChannelDialog.tsx`) holds the name and privacy; a text
+//! channel's webhooks live in it (`WebhookManagement.tsx`), and its Permissions tab is the roles
+//! lane's override editor (a slot).
 
 use super::common::{
     Confirm, action_icon, empty_line, list, loading_rows, locked_button, locked_note, mono, phone,
     server_error, settings_group, settings_page, settings_row, tone_chip,
 };
 use super::rules::{
-    Outcome, Pending, act, check_channel_name, check_webhook_name, date_label, failure, needs,
-    preset_label, running, running_of,
+    GENERAL_CHANNEL, Outcome, Pending, act, can_delete_channel, check_channel_name,
+    check_webhook_name, date_label, failure, needs, preset_label, running, running_of,
 };
 use crate::kit::IconButtonVariant;
 use crate::kit::{
@@ -79,6 +80,8 @@ struct Editing {
     channel_id: String,
     tab: EditTab,
     tried: bool,
+    /// `None` until the switch is moved; then what it was set to.
+    private: Option<bool>,
 }
 
 pub struct ChannelsTab {
@@ -116,6 +119,27 @@ fn kind_label(kind: ChannelKind) -> &'static str {
         ChannelKind::Voice => "Voice Channel",
         _ => "Text Channel",
     }
+}
+
+/// The private switch with what it does, in the create and the edit dialog.
+fn private_switch(
+    id: impl Into<ElementId>,
+    on: bool,
+    hint: impl Into<SharedString>,
+    disabled: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Switch {
+    Switch::new(id, "Private Channel", on)
+        .description(hint)
+        .disabled(disabled)
+        .on_change(on_change)
+}
+
+/// The edit dialog's tallest body: what the window leaves beside the title and the buttons (which
+/// stack on a phone), so those never leave the window.
+fn edit_body_height(window: &Window, narrow: bool) -> Pixels {
+    let (most, chrome) = if narrow { (520., 240.) } else { (600., 180.) };
+    (window.viewport_size().height - px(chrome)).min(px(most))
 }
 
 impl ChannelsTab {
@@ -293,6 +317,29 @@ impl ChannelsTab {
         self.deleting = Some(channel_id.to_owned());
     }
 
+    /// Fills the edit dialog's name, for tests.
+    #[cfg(test)]
+    pub(crate) fn set_edit_name(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.to_owned();
+        self.edit_name
+            .update(cx, |field, cx| field.set_value(name, window, cx));
+        cx.notify();
+    }
+
+    /// Moves the edit dialog's private switch, for stories.
+    #[cfg(feature = "stories")]
+    pub(crate) fn set_edit_private(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.as_mut() {
+            editing.private = Some(on);
+        }
+        cx.notify();
+    }
+
     fn send(&mut self, action: AdminAction, event: ChannelsEvent, cx: &mut Context<Self>) {
         self.pending.push(Pending::new(action, &self.op));
         cx.emit(event);
@@ -321,6 +368,7 @@ impl ChannelsTab {
             channel_id: channel_id.clone(),
             tab: EditTab::General,
             tried: false,
+            private: None,
         });
         self.webhooks = WebhooksView {
             channel_id: channel_id.clone(),
@@ -366,6 +414,7 @@ impl ChannelsTab {
         }
         editing.tried = true;
         let channel_id = editing.channel_id.clone();
+        let chosen_private = editing.private;
         let name = self.edit_name.read(cx).value().trim().to_owned();
         let Some(channel) = self.channels.iter().find(|c| c.id == channel_id) else {
             return;
@@ -374,11 +423,16 @@ impl ChannelsTab {
             cx.notify();
             return;
         }
-        // The edit renames only: the kind is fixed, privacy and slowmode stay as they are.
+        // The kind and slowmode are fixed; privacy changes only with the right to manage it.
+        let private = if self.caps.manage_channel_permissions {
+            chosen_private.unwrap_or(channel.is_private)
+        } else {
+            channel.is_private
+        };
         let draft = ChannelDraft {
             name,
             kind: channel.kind,
-            is_private: channel.is_private,
+            is_private: private,
             slowmode_seconds: channel.slowmode_seconds,
         };
         self.send(
@@ -446,6 +500,7 @@ impl ChannelsTab {
             .map(|error| error.message.clone());
         let update_locked = (!self.caps.update_channel).then(|| needs("Edit channels"));
         let delete_locked = (!self.caps.delete_channel).then(|| needs("Delete channels"));
+        let show_delete = channel.name != GENERAL_CHANNEL;
         let id = channel.id.clone();
         let (up, down, edit, delete) = (id.clone(), id.clone(), id.clone(), id.clone());
         let icon = if channel.kind == ChannelKind::Voice {
@@ -537,18 +592,20 @@ impl ChannelsTab {
                     Some(IconButtonVariant::Soft),
                     cx.listener(move |tab, _, window, cx| tab.start_edit(edit.clone(), window, cx)),
                 ))
-                .child(action_icon(
-                    format!("channel-delete-{id}"),
-                    LoungeIcon::Trash2,
-                    format!("Delete {}", channel.name),
-                    delete_locked,
-                    deleting_this,
-                    Some(IconButtonVariant::Danger),
-                    cx.listener(move |tab, _, _, cx| {
-                        tab.deleting = Some(delete.clone());
-                        cx.notify();
-                    }),
-                )),
+                .when(show_delete, |actions| {
+                    actions.child(action_icon(
+                        format!("channel-delete-{id}"),
+                        LoungeIcon::Trash2,
+                        format!("Delete {}", channel.name),
+                        delete_locked,
+                        deleting_this,
+                        Some(IconButtonVariant::Danger),
+                        cx.listener(move |tab, _, _, cx| {
+                            tab.deleting = Some(delete.clone());
+                            cx.notify();
+                        }),
+                    ))
+                }),
         );
         match row_error {
             None => row.into_any_element(),
@@ -674,38 +731,20 @@ impl ChannelsTab {
                             )
                             .child(kinds),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(
-                                Switch::new("channel-create-private", "Private Channel", private)
-                                    .label_hidden()
-                                    .disabled(busy)
-                                    .on_change(move |on, _, cx| {
-                                        toggle
-                                            .update(cx, |tab, cx| {
-                                                tab.create_private = on;
-                                                cx.notify();
-                                            })
-                                            .ok();
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        text(Variant::Body1, "Private Channel")
-                                            .text_color(sem.role.text),
-                                    )
-                                    .child(
-                                        text(Variant::Caption, "Only members you add can see it.")
-                                            .text_color(sem.role.text_secondary),
-                                    ),
-                            ),
-                    ),
+                    .child(private_switch(
+                        "channel-create-private",
+                        private,
+                        "Only members you add can see it.",
+                        busy,
+                        move |on, _, cx| {
+                            toggle
+                                .update(cx, |tab, cx| {
+                                    tab.create_private = on;
+                                    cx.notify();
+                                })
+                                .ok();
+                        },
+                    )),
             )
             .action(
                 Button::new("channel-create-cancel", "Cancel")
@@ -934,6 +973,7 @@ impl ChannelsTab {
         let close = cx.weak_entity();
         let cancel = cx.weak_entity();
         let submit = cx.weak_entity();
+        let toggle = cx.weak_entity();
         let narrow = phone(window);
         let mut dialog = Dialog::new(
             "edit-channel-dialog",
@@ -942,7 +982,7 @@ impl ChannelsTab {
         .width(600.);
         let body = div()
             .id("channel-edit-body")
-            .max_h(px(if narrow { 520. } else { 600. }))
+            .max_h(edit_body_height(window, narrow))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -971,12 +1011,46 @@ impl ChannelsTab {
             if let Some(error) = name_error {
                 name = name.helper(error);
             }
+            let on = editing.private.unwrap_or(channel.is_private);
+            let hint = if !can_permissions {
+                needs("Manage channel permissions")
+            } else if on == channel.is_private {
+                "Only members you add can see it.".to_owned()
+            } else if on {
+                if channel.name == GENERAL_CHANNEL {
+                    "Only you and people already on its member list keep access, and new members aren't added any more. Add others under Private Channels.".to_owned()
+                } else {
+                    "Only you and people already on its member list keep access. Add others under Private Channels.".to_owned()
+                }
+            } else {
+                "Everyone in the community will see it, including its past messages.".to_owned()
+            };
+            let private = private_switch(
+                "channel-edit-private",
+                on,
+                hint,
+                busy || !can_permissions,
+                move |on, _, cx| {
+                    toggle
+                        .update(cx, |tab, cx| {
+                            if !tab.caps.manage_channel_permissions {
+                                return;
+                            }
+                            if let Some(editing) = tab.editing.as_mut() {
+                                editing.private = Some(on);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                },
+            );
             let webhooks = (channel.kind != ChannelKind::Voice).then(|| self.webhooks_section(cx));
             dialog = dialog
                 .body(
                     body.pt(spacing(1.))
                         .children(server_error(update_error.as_ref()))
                         .child(name)
+                        .child(private)
                         .children(webhooks),
                 )
                 .action(
@@ -1116,11 +1190,20 @@ impl ChannelsTab {
                         confirm
                             .update(cx, |tab, cx| {
                                 tab.deleting = None;
-                                tab.send(
-                                    act(AdminActionKind::DeleteChannel, Some(&id)),
-                                    ChannelsEvent::Delete { channel_id: id.clone() },
-                                    cx,
-                                );
+                                let allowed = tab
+                                    .channels
+                                    .iter()
+                                    .find(|c| c.id == id)
+                                    .is_some_and(|c| can_delete_channel(&c.name, &tab.caps));
+                                if allowed {
+                                    tab.send(
+                                        act(AdminActionKind::DeleteChannel, Some(&id)),
+                                        ChannelsEvent::Delete { channel_id: id.clone() },
+                                        cx,
+                                    );
+                                } else {
+                                    cx.notify();
+                                }
                             })
                             .ok();
                     },

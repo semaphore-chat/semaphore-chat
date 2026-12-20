@@ -17,7 +17,7 @@ use super::account::ProfileFrom;
 use super::roles::member_user;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{RemovalCause, UserView, ViewKey};
+use semaphore_core::model::{CommunityCaps, RemovalCause, UserView, ViewKey};
 use semaphore_ui::moderation::{
     ModerationDialog, ModerationDialogEvent, ModerationMenu, ModerationMenuEvent, ModerationTab,
     ModerationTabEvent, RemovedNotice, RemovedNoticeEvent,
@@ -168,6 +168,17 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
         _ => {}
     }
     out
+}
+
+/// Whether a tab feed is a read these caps allow: a read is what fetches.
+fn tab_reads(feed: &Feed, caps: &CommunityCaps) -> bool {
+    match feed {
+        Feed::TabCaps => true,
+        Feed::TabBans => caps.view_bans,
+        Feed::TabTimeouts => caps.reads_timeouts(),
+        Feed::TabLog => caps.view_moderation_log,
+        _ => false,
+    }
 }
 
 /// How long until a timeout ending at `until_ms` should be reported over, by core's clock at
@@ -344,13 +355,14 @@ impl AppRoot {
                 let c = tab.community_id.clone();
                 let caps = core.community_permissions(c.clone()).caps;
                 // Only what these caps may read: a read is what fetches.
+                if !tab_reads(&feed, &caps) {
+                    return;
+                }
                 tab.view.update(cx, |v, cx| match feed {
                     Feed::TabCaps => v.set_caps(caps, cx),
-                    Feed::TabBans if caps.view_bans => v.set_bans(core.bans(c), cx),
-                    Feed::TabTimeouts if caps.view_bans => v.set_timeouts(core.timeouts(c), cx),
-                    Feed::TabLog if caps.view_moderation_log => {
-                        v.set_log(core.moderation_log(c), cx)
-                    }
+                    Feed::TabBans => v.set_bans(core.bans(c), cx),
+                    Feed::TabTimeouts => v.set_timeouts(core.timeouts(c), cx),
+                    Feed::TabLog => v.set_log(core.moderation_log(c), cx),
                     _ => {}
                 });
             }
@@ -713,6 +725,31 @@ enum Kind {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_timeout_only_tab_reads_timeouts_and_never_bans() {
+        let timeout_only = CommunityCaps {
+            timeout: true,
+            ..CommunityCaps::default()
+        };
+        assert!(tab_reads(&Feed::TabCaps, &timeout_only));
+        assert!(tab_reads(&Feed::TabTimeouts, &timeout_only));
+        assert!(!tab_reads(&Feed::TabBans, &timeout_only));
+        assert!(!tab_reads(&Feed::TabLog, &timeout_only));
+        let bans = CommunityCaps {
+            view_bans: true,
+            ..CommunityCaps::default()
+        };
+        assert!(tab_reads(&Feed::TabBans, &bans));
+        assert!(tab_reads(&Feed::TabTimeouts, &bans));
+        let log_only = CommunityCaps {
+            view_moderation_log: true,
+            ..CommunityCaps::default()
+        };
+        assert!(tab_reads(&Feed::TabLog, &log_only));
+        assert!(!tab_reads(&Feed::TabTimeouts, &log_only));
+        assert!(!tab_reads(&Feed::TabBans, &log_only));
+    }
 
     #[test]
     fn feeds_follow_what_is_open() {

@@ -355,6 +355,15 @@ pub fn preset_label(preset: ChannelPreset) -> Option<&'static str> {
     }
 }
 
+/// The channel new members are added to, by its exact name.
+pub const GENERAL_CHANNEL: &str = "general";
+
+/// Whether the delete button is offered: "general" can't be deleted (new members are added to
+/// it), and deleting needs DELETE_CHANNEL. The exact, case-sensitive name, as the server checks it.
+pub fn can_delete_channel(name: &str, caps: &CommunityCaps) -> bool {
+    name != GENERAL_CHANNEL && caps.delete_channel
+}
+
 // ---- Why something is turned off. ----
 
 /// The reason a disabled control gives: the permission, by the web's `ACTION_LABELS` name.
@@ -439,7 +448,10 @@ impl CommunityTab {
             Self::Roles => (caps.read_roles, "View roles"),
             Self::MentionGroups => (caps.read_alias_groups, "View mention groups"),
             Self::Emoji => (caps.manage_emoji, "Manage custom emojis"),
-            Self::Moderation => (caps.view_bans || caps.view_moderation_log, "View ban list"),
+            Self::Moderation => (
+                caps.reads_timeouts() || caps.view_moderation_log,
+                "View ban list",
+            ),
             Self::Soundboard => (caps.read_sounds, "View soundboard sounds"),
         };
         (!open).then(|| needs(label))
