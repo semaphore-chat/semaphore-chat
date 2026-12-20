@@ -8,14 +8,50 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
-use semaphore_core::auth_forms::{RegisterField, ResetErrors};
+use semaphore_core::auth_forms::{RegisterField, ResetErrors, SignInProblem};
 use semaphore_core::links::{ServerInput, ServerScheme};
 use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, CreatedCommunity, ErrorView, InviteJoin,
     InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity, LoadState, NewCommunity,
-    ProbeOutcome, RegisterForm, RegisterRequirements, RegistrationMode, ServerInfo,
+    ProbeOutcome, RegisterForm, RegisterRequirements, RegistrationMode, ServerInfo, SignOutReason,
     SkippedInviteCommunity,
 };
+
+/// Why a sign-in failed: `semaphore_core::auth_forms::SignInProblem`.
+#[uniffi::remote(Enum)]
+pub enum SignInProblem {
+    WrongCredentials,
+    RateLimited,
+    Unreachable,
+    Tls,
+    Banned,
+    Server,
+}
+
+/// What a failed sign-in means, by the error's code only.
+#[uniffi::export]
+pub fn sign_in_problem(error: ErrorView) -> SignInProblem {
+    semaphore_core::auth_forms::sign_in_problem(&error)
+}
+
+/// The sentence for a sign-in problem.
+#[uniffi::export]
+pub fn sign_in_problem_text(problem: SignInProblem) -> String {
+    semaphore_core::auth_forms::sign_in_problem_text(problem).to_owned()
+}
+
+/// What the sign-in screen says about why the last session ended; `None` for a sign-out the user
+/// asked for.
+#[uniffi::export]
+pub fn sign_out_notice(reason: SignOutReason) -> Option<String> {
+    semaphore_core::auth_forms::sign_out_notice(reason).map(str::to_owned)
+}
+
+/// How long to wait before the next try at restoring a session after `failures` failed ones.
+#[uniffi::export]
+pub fn retry_delay(failures: u32, retry_after_ms: Option<u64>) -> std::time::Duration {
+    semaphore_core::auth_forms::retry_delay(failures, retry_after_ms)
+}
 
 /// The connect screen's scheme dropdown: `semaphore_core::links::ServerScheme`.
 #[uniffi::remote(Enum)]

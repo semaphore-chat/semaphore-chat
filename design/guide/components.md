@@ -415,6 +415,12 @@ is not a live region: an error that appears after a submit is read out when the
 field gets focus again, not when it appears. Move focus to the first invalid
 field after a failed submit.
 
+**Enter submits.** In a single-line field inside a form, a plain Enter does what
+the form's own button does, so a click and Enter meet the same busy check. Shift+Enter
+and Ctrl/Cmd+Enter do not submit, and neither does Enter while an input method is
+composing text. (The web gets this from its `<form>`; the native kit has
+`submit_on_enter`.)
+
 Stories: `kit-text-field--states`, `kit-text-field--shapes`,
 `kit-text-field--multiline`, `kit-text-field--narrow`,
 `kit-text-field--states-light`, `kit-text-field--states-tinted`.

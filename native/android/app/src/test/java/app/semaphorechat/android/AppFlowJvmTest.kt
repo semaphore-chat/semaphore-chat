@@ -32,11 +32,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -101,11 +104,11 @@ class AppFlowJvmTest {
     private class CountingCore(private val core: SemaphoreCore, private val offline: Boolean = false) : SemaphoreCoreInterface by core {
         val restores = AtomicInteger()
 
-        override suspend fun restoreSession(serverUrl: String): RestoreOutcome {
+        override suspend fun restoreSessionWith(serverUrl: String, ticket: ULong): RestoreOutcome {
             restores.incrementAndGet()
             // A start with no network: the session is kept, not ended.
             if (offline) return RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("NETWORK", "offline", true, null))
-            return core.restoreSession(serverUrl)
+            return core.restoreSessionWith(serverUrl, ticket)
         }
     }
 
@@ -262,6 +265,8 @@ class AppFlowJvmTest {
         /** As SemaphoreHost wires them: CoreStore's clears ignored, the session's ends clearing. */
         notifications: SessionNotifications? = null,
         offline: Boolean = false,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+        inForeground: () -> Boolean = { true },
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -273,7 +278,7 @@ class AppFlowJvmTest {
                 null,
             )
         }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
         val store = notifications?.let { CoreStore(host.core(), scope, pipe.events, notifier = it.forStore) }
             ?: CoreStore(host.core(), scope, pipe.events)
         val core = CountingCore(host.core(), offline)
@@ -290,6 +295,7 @@ class AppFlowJvmTest {
                 },
                 onRestoredSignedOut = { notifications?.sessionEnded() },
                 networkDebounceMs = 100,
+                inForeground = inForeground,
             ),
             scope,
             pipe,
@@ -306,6 +312,18 @@ class AppFlowJvmTest {
             check(System.nanoTime() < deadline) { "timed out waiting for $what" }
             Thread.sleep(10)
         }
+    }
+
+    /** Waits for [condition], running the virtual clock's current tasks (and the core's callbacks). */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun pumpUntil(scheduler: TestCoroutineScheduler, what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + flowTimeoutMs * 1_000_000
+        while (!condition()) {
+            scheduler.runCurrent()
+            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(5)
+        }
+        scheduler.runCurrent()
     }
 
     private fun control(name: String, body: String) {
@@ -435,7 +453,7 @@ class AppFlowJvmTest {
         other.close()
         val third = launch(dir, secrets, last)
         until("sign-in after the refusal") { third.model.navigator.top == Route.SignIn }
-        assertEquals(SESSION_ENDED, third.model.signIn.value?.notice)
+        assertEquals("Your session ended. Sign in again.", third.model.signIn.value?.notice)
         assertEquals(url, third.model.signIn.value?.server?.url)
         third.close()
     }
@@ -542,12 +560,18 @@ class AppFlowJvmTest {
         until("the other device's session") { other.host.core().session() is SessionState.SignedIn }
         assertTrue(runBlocking { other.host.core().revokeOtherSessions() } >= 1u)
         other.close()
+        // The socket says why before the REST call ends the session: events arrive in order, so once
+        // a later one shows, `sessionTerminated` is in core.
+        val channel = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d12"
+        val typist = "7d0c5a52-6b0e-4d53-9c35-5f1f3a1f0b77"
+        control("emit", """{"event":"userTyping","payload":{"channelId":"$channel","userId":"$typist","isTyping":true}}""")
+        until("the event after the revoke") { run.host.core().typingUsers(Conversation.Channel(channel)).isNotEmpty() }
         // The running app finds out on its next authenticated call (a 401, then a refused refresh).
         until("sign-in after the revoke") {
             runCatching { runBlocking { run.host.core().file("any-file", false) } }
             run.model.navigator.top == Route.SignIn
         }
-        assertEquals(SESSION_ENDED, run.model.signIn.value?.notice)
+        assertEquals("This device was signed out from another device. Sign in again.", run.model.signIn.value?.notice)
         assertEquals(url, run.model.signIn.value?.server?.url)
         assertNull(run.model.server)
         run.close()
@@ -623,7 +647,8 @@ class AppFlowJvmTest {
         until("the unreachable start") { second.model.start.value is StartState.Unreachable }
         // "Try again" while it is still down stays here.
         second.model.retryRestore()
-        until("the retry to fail again") { second.model.start.value is StartState.Unreachable && network.registered.get() >= 1 }
+        until("the retry to fail again") { second.core.restores.get() >= 2 && second.model.start.value is StartState.Unreachable }
+        assertEquals("one watch, however many retries fail", 1, network.registered.get())
         assertEquals(Route.Start, second.model.navigator.top)
         // "Use another server": the connect screen, with the address filled in and the watch gone.
         second.model.useAnotherServer()
@@ -637,6 +662,130 @@ class AppFlowJvmTest {
         Thread.sleep(400)
         assertEquals(Route.Connect, second.model.navigator.top)
         second.close()
+    }
+
+    @Test
+    fun aBannedRestoreSaysWhyOnSignIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-banned").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, url)
+        first.close()
+
+        control("fail_route", """{"operationId":"AuthController_refresh","status":401,"code":"ACCOUNT_BANNED"}""")
+        val second = launch(dir, secrets, last)
+        try {
+            until("sign-in after the ban") { second.model.navigator.top == Route.SignIn }
+            assertEquals("You were signed out because this account was banned.", second.model.signIn.value?.notice)
+            assertEquals(url, second.model.signIn.value?.server?.url)
+        } finally {
+            second.close()
+        }
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun aTimedRetrySignsIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-timed").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val proxy = Proxy(URI(server!!))
+        val port = proxy.port
+        val first = launch(dir, secrets, last)
+        runBlocking { first.host.core().signIn(proxy.url, "me", "pw") }
+        until("the first session") { first.host.core().session() is SessionState.SignedIn }
+        first.close()
+        proxy.close()
+
+        val scheduler = TestCoroutineScheduler()
+        val second = launch(dir, secrets, last, dispatcher = StandardTestDispatcher(scheduler))
+        try {
+            val state = { second.model.start.value }
+            pumpUntil(scheduler, "the unreachable start") { state() is StartState.Unreachable }
+            assertEquals("the launch's restore", 1, second.core.restores.get())
+
+            // The server is back before the timer fires: the retry still waits for core's delay.
+            val back = Proxy(URI(server), port)
+            try {
+                scheduler.advanceTimeBy(1_999)
+                scheduler.runCurrent()
+                assertEquals("no retry before the 2 s delay", 1, second.core.restores.get())
+                assertTrue(state() is StartState.Unreachable)
+
+                scheduler.advanceTimeBy(1)
+                scheduler.runCurrent()
+                pumpUntil(scheduler, "the restored Lounge") { (second.model.navigator.top as? Route.Community)?.id != null }
+                assertEquals("one timed retry", 2, second.core.restores.get())
+
+                // Signing in stops the timer.
+                scheduler.advanceTimeBy(60_000)
+                scheduler.runCurrent()
+                assertEquals("no retry after signing in", 2, second.core.restores.get())
+            } finally {
+                back.close()
+            }
+        } finally {
+            second.close()
+        }
+    }
+
+    /** Runs [body] on an app whose server went away before its start, on a virtual clock. */
+    private fun unreachableStart(
+        inForeground: () -> Boolean = { true },
+        body: (Run, TestCoroutineScheduler) -> Unit,
+    ) {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-unreachable").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val proxy = Proxy(URI(server!!))
+        val first = launch(dir, secrets, last)
+        runBlocking { first.host.core().signIn(proxy.url, "me", "pw") }
+        until("the first session") { first.host.core().session() is SessionState.SignedIn }
+        first.close()
+        proxy.close()
+
+        val scheduler = TestCoroutineScheduler()
+        val run = launch(dir, secrets, last, dispatcher = StandardTestDispatcher(scheduler), inForeground = inForeground)
+        try {
+            pumpUntil(scheduler, "the unreachable start") { run.model.start.value is StartState.Unreachable }
+            body(run, scheduler)
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun signingInAgainStopsTheRetries() = unreachableStart { run, scheduler ->
+        run.model.useAnotherServer()
+        scheduler.advanceTimeBy(120_000)
+        scheduler.runCurrent()
+        run.model.retryRestore()
+        scheduler.runCurrent()
+        assertEquals("only the launch's restore", 1, run.core.restores.get())
+        assertEquals(Route.Connect, run.model.navigator.top)
+        assertEquals(StartState.Starting, run.model.start.value)
+    }
+
+    @Test
+    fun aHiddenAppRetriesOnlyOnceItIsBackOnScreen() {
+        var visible = true
+        unreachableStart(inForeground = { visible }) { run, scheduler ->
+            visible = false
+            run.model.appBackgrounded()
+            scheduler.advanceTimeBy(120_000)
+            scheduler.runCurrent()
+            assertEquals("no retry while hidden", 1, run.core.restores.get())
+
+            visible = true
+            run.model.appForegrounded()
+            scheduler.advanceTimeBy(101)
+            pumpUntil(scheduler, "the retry on return") { run.core.restores.get() == 2 }
+        }
     }
 
     @Test
@@ -659,7 +808,7 @@ class AppFlowJvmTest {
             run.model.onPasswordChange("pw")
             run.model.signIn()
             until("the sign-in error") { run.model.signIn.value?.error != null }
-            assertEquals(SERVER_ERROR_FALLBACK, run.model.signIn.value?.error)
+            assertEquals("The server had a problem. Try again in a moment.", run.model.signIn.value?.error)
         } finally {
             run.close()
             proxy.close()

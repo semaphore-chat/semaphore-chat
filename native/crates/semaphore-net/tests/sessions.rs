@@ -8,9 +8,63 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use common::*;
-use semaphore_core::backend::{CommunitiesBackend, SessionBackend};
+use semaphore_core::backend::{CommunitiesBackend, SessionBackend, SessionStorage};
+use semaphore_core::model::{RestoreOutcome, SessionState};
+use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
+use semaphore_core::realtime::{Realtime, RealtimeError};
+use semaphore_core::{Core, Services};
 use semaphore_net::{ClientInfo, HttpBackend};
+use serde_json::Value;
+
+const PROFILE: &str = "get /api/users/profile";
+const PROFILE_JSON: &str = r#"{"id":"me","username":"me","role":"USER","displayName":null}"#;
+
+struct TestClock;
+impl Clock for TestClock {
+    fn now_ms(&self) -> u64 {
+        1_000_000
+    }
+}
+
+struct NoEvents;
+impl EventSink for NoEvents {
+    fn on_event(&self, _: CoreEvent) {}
+}
+
+struct NoRealtime;
+#[async_trait]
+impl Realtime for NoRealtime {
+    fn connect(&self) {}
+    fn disconnect(&self) {}
+    fn restart_transport(&self) {}
+    fn suspend(&self) {}
+    fn resume(&self, _: bool) {}
+    async fn emit(&self, _: String, _: Value) -> Result<(), RealtimeError> {
+        Ok(())
+    }
+    async fn emit_with_ack(
+        &self,
+        _: String,
+        _: Value,
+        _: u64,
+    ) -> Result<Vec<Value>, RealtimeError> {
+        Ok(Vec::new())
+    }
+}
+
+fn core_over(backend: &HttpBackend) -> Arc<Core> {
+    Arc::new(Core::with_services(
+        Arc::new(TestClock),
+        Arc::new(NoEvents),
+        Services {
+            backend: Arc::new(backend.clone()),
+            realtime: Arc::new(NoRealtime),
+            media: None,
+        },
+    ))
+}
 
 fn backend() -> (HttpBackend, Arc<Secrets>) {
     let secrets = Arc::new(Secrets::default());
@@ -588,4 +642,378 @@ async fn flush_waits_for_writes_already_queued() {
     assert!(flushed);
     assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
     login.await.unwrap().unwrap();
+}
+
+/// A store that refuses everything, as a keyring with no service running does.
+struct Refusing;
+
+impl SecretStore for Refusing {
+    fn load(&self, _: String) -> Result<Option<String>, CoreError> {
+        Err(CoreError::Failed {
+            message: "no secret service".into(),
+        })
+    }
+
+    fn save(&self, _: String, _: String) -> Result<(), CoreError> {
+        Err(CoreError::Failed {
+            message: "no secret service".into(),
+        })
+    }
+
+    fn delete(&self, _: String) -> Result<(), CoreError> {
+        Err(CoreError::Failed {
+            message: "no secret service".into(),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_store_that_refuses_reports_unavailable_and_the_session_still_works() {
+    let stub = Stub::auth("a").await;
+    let backend = HttpBackend::new(Arc::new(Refusing), ClientInfo::desktop());
+    assert_eq!(backend.session_storage(), SessionStorage::Unknown);
+
+    signed_in(&backend, &stub).await;
+    assert_eq!(backend.session_storage(), SessionStorage::Unavailable);
+    // The session lives on in memory.
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    backend.community_controller_find_all_mine().await.unwrap();
+    assert_eq!(backend.refresh_access_token().await.unwrap(), "a-access-r1");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abandoned_login_is_dropped_and_logged_out_when_it_lands() {
+    let stub = Stub::auth("a").await;
+    let (backend, secrets) = backend();
+    backend.set_server_url(stub.url.clone());
+
+    stub.hold(LOGIN);
+    let login = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.auth_controller_login(credentials()).await }
+    });
+    until("the login to reach the server", || stub.count(LOGIN) == 1).await;
+
+    backend.abandon_sign_in();
+    assert!(!backend.has_stored_session());
+    stub.release(LOGIN);
+    login
+        .await
+        .unwrap()
+        .expect_err("abandoned before it landed");
+
+    until("the dropped login's logout", || stub.count(LOGOUT) == 1).await;
+    assert!(!backend.has_stored_session());
+    assert_eq!(backend.access_token(), None);
+    assert_eq!(secrets.get(&stub.key()), None);
+    let logout = &stub.to(LOGOUT)[0];
+    assert!(
+        logout.head.contains("authorization: bearer a-access-l1"),
+        "{}",
+        logout.head
+    );
+    assert!(logout.body.contains("a-refresh-l1"), "{}", logout.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_abandoned_while_the_profile_is_held_is_forgotten() {
+    let serve = auth_responder("a");
+    let stub = Stub::start(move |request| {
+        if request.is(PROFILE) {
+            (200, PROFILE_JSON.to_owned())
+        } else {
+            serve(request)
+        }
+    })
+    .await;
+    let (backend, secrets) = backend();
+    backend.set_server_url(stub.url.clone());
+    let core = core_over(&backend);
+
+    stub.hold(PROFILE);
+    let url = stub.url.clone();
+    let sign_in = tokio::spawn({
+        let core = core.clone();
+        async move { core.sign_in(url, "me".into(), "pw".into()).await }
+    });
+    until("the profile request", || stub.count(PROFILE) == 1).await;
+    assert!(backend.has_stored_session());
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+
+    core.cancel_restore();
+    until("the stored token to be deleted", || {
+        secrets.get(&stub.key()).is_none()
+    })
+    .await;
+    assert!(!backend.has_stored_session());
+    assert_eq!(backend.access_token(), None);
+    until("the dropped login's logout", || stub.count(LOGOUT) == 1).await;
+    let logout = &stub.to(LOGOUT)[0];
+    assert!(
+        logout.head.contains("authorization: bearer a-access-l1"),
+        "{}",
+        logout.head
+    );
+    assert!(logout.body.contains("a-refresh-l1"), "{}", logout.body);
+
+    stub.release(PROFILE);
+    sign_in.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abandoned_login_landing_late_leaves_the_next_session_alone() {
+    let stub = Stub::auth("a").await;
+    let (backend, secrets) = backend();
+    backend.set_server_url(stub.url.clone());
+
+    stub.hold_once(LOGIN);
+    let first = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.auth_controller_login(credentials()).await }
+    });
+    until("the first login", || stub.count(LOGIN) == 1).await;
+    backend.abandon_sign_in();
+    backend.auth_controller_login(credentials()).await.unwrap();
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+
+    stub.release(LOGIN);
+    first.await.unwrap().expect_err("abandoned");
+    until("the dropped login's logout", || stub.count(LOGOUT) == 1).await;
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+    assert_eq!(stub.to(LOGIN).len(), 2);
+    let logout = &stub.to(LOGOUT)[0];
+    assert!(
+        logout.head.contains("authorization: bearer a-access-l2"),
+        "{}",
+        logout.head
+    );
+    assert!(logout.body.contains("a-refresh-l2"), "{}", logout.body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancelled_restore_keeps_its_rotated_token() {
+    let serve = auth_responder("a");
+    let stub = Stub::start(move |request| {
+        if request.is(PROFILE) {
+            (200, PROFILE_JSON.to_owned())
+        } else {
+            serve(request)
+        }
+    })
+    .await;
+    let secrets = Arc::new(Secrets::default());
+    let first = HttpBackend::new(secrets.clone(), ClientInfo::desktop());
+    signed_in(&first, &stub).await;
+    assert_eq!(secrets.get(&stub.key()).as_deref(), Some("a-refresh-l1"));
+    drop(first);
+
+    let store = secrets.clone();
+    let url = stub.url.clone();
+    let backend = within("constructing", move || {
+        HttpBackend::restoring(store, Some(url), ClientInfo::desktop())
+    });
+    let core = core_over(&backend);
+    stub.hold(REFRESH);
+    let url = stub.url.clone();
+    let restore = tokio::spawn({
+        let core = core.clone();
+        async move { core.restore_session(url).await }
+    });
+    until("the refresh request", || stub.count(REFRESH) == 1).await;
+    assert_eq!(core.session(), SessionState::SigningIn);
+    core.cancel_restore();
+    assert_eq!(core.session(), SessionState::SignedOut);
+    stub.release(REFRESH);
+
+    assert_eq!(restore.await.unwrap().unwrap(), RestoreOutcome::NoSession);
+    until("the rotated token to be stored", || {
+        secrets.get(&stub.key()).as_deref() == Some("a-refresh-r1")
+    })
+    .await;
+    assert_eq!(stub.count(LOGOUT), 0);
+    assert!(backend.has_stored_session());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_store_that_cannot_be_read_at_start_reports_unavailable() {
+    let stub = Stub::auth("a").await;
+    let url = stub.url.clone();
+    let backend = within("constructing", move || {
+        HttpBackend::restoring(Arc::new(Refusing), Some(url), ClientInfo::desktop())
+    });
+    // The store thread has finished its read by the time the constructor returns.
+    assert_eq!(backend.session_storage(), SessionStorage::Unavailable);
+    backend.set_server_url(stub.url.clone());
+    assert!(!backend.has_stored_session());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_store_is_not_unavailable() {
+    let stub = Stub::auth("a").await;
+    let secrets = Arc::new(Secrets::default());
+    let store = secrets.clone();
+    let url = stub.url.clone();
+    let restored = within("constructing", move || {
+        HttpBackend::restoring(store, Some(url), ClientInfo::desktop())
+    });
+    // Nothing stored for the server: a first run, not a fault.
+    assert_eq!(restored.session_storage(), SessionStorage::Stored);
+
+    // A backend that has read nothing says so, and a save that works says Stored.
+    let (fresh, _) = backend();
+    assert_eq!(fresh.session_storage(), SessionStorage::Unknown);
+    signed_in(&fresh, &stub).await;
+    assert_eq!(fresh.session_storage(), SessionStorage::Stored);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reading_the_storage_state_does_not_wait_for_a_slow_store() {
+    let stub = Stub::auth("a").await;
+    let (backend, secrets) = backend();
+    let _unblock = Unblock(secrets.clone());
+    backend.set_server_url(stub.url.clone());
+    secrets.block_saves();
+    let login = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.auth_controller_login(credentials()).await }
+    });
+    until("the save to reach the store", || secrets.waiting() == 1).await;
+
+    let held = backend.clone();
+    let seen = within("session_storage", move || held.session_storage());
+    assert_eq!(seen, SessionStorage::Unknown, "the save has not finished");
+
+    secrets.unblock();
+    login.await.unwrap().unwrap();
+    assert_eq!(backend.session_storage(), SessionStorage::Stored);
+}
+
+/// What `Core::test_server` needs of a server: public settings and its set-up status.
+fn settings_responder(
+    name: &'static str,
+) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
+    move |request| {
+        if request.is("get /api/instance/settings/public") {
+            (
+                200,
+                format!(
+                    r#"{{"name":"{name}","maxFileSizeBytes":2048,"passwordResetEnabled":true,"registrationMode":"CLOSED","desktopBrowserLogin":false,"gifSearchEnabled":false}}"#
+                ),
+            )
+        } else if request.is("get /api/onboarding/status") {
+            (
+                200,
+                r#"{"needsSetup":false,"hasUsers":true,"setupTokenRequired":true}"#.to_owned(),
+            )
+        } else {
+            (
+                404,
+                r#"{"statusCode":404,"message":"none","errorCode":"NOT_FOUND","retryable":false}"#
+                    .to_owned(),
+            )
+        }
+    }
+}
+
+/// Testing a server before changing to it: the session in use, its tokens and its stored token
+/// stay as they were, and the other server is sent nothing that says who this is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn testing_another_server_keeps_the_session() {
+    let stub = Stub::auth("a").await;
+    let other = Stub::start(settings_responder("Other")).await;
+    let (backend, secrets) = backend();
+    signed_in(&backend, &stub).await;
+    let stored_before = secrets.get(&stub.key());
+    assert_eq!(stored_before.as_deref(), Some("a-refresh-l1"));
+    let log_before = secrets.log();
+
+    // A refresh begun before the test: a switch would drop its answer.
+    stub.hold(REFRESH);
+    let refresh = tokio::spawn({
+        let backend = backend.clone();
+        async move { backend.refresh_access_token().await }
+    });
+    until("the refresh to reach the server", || {
+        stub.count(REFRESH) == 1
+    })
+    .await;
+
+    let info = backend.probe_other(other.url.clone()).await.unwrap();
+    assert_eq!(info.url, other.url);
+    assert_eq!(info.name.as_deref(), Some("Other"));
+    assert_eq!(info.max_file_bytes, Some(2048));
+    assert!(info.password_reset);
+    assert_eq!(
+        info.registration,
+        semaphore_core::model::RegistrationMode::Closed
+    );
+
+    // The session in use is as it was.
+    assert_eq!(backend.server_url().as_deref(), Some(stub.url.as_str()));
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    assert!(backend.has_stored_session());
+    assert_eq!(secrets.get(&stub.key()), stored_before);
+    assert_eq!(secrets.log(), log_before, "the store was not touched");
+    assert_eq!(secrets.get(&format!("refresh-token:{}", other.url)), None);
+    // The generation didn't move: the refresh in flight still lands, and its token is the one
+    // in use.
+    stub.release(REFRESH);
+    assert_eq!(refresh.await.unwrap().unwrap(), "a-access-r1");
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-r1"));
+    backend.community_controller_find_all_mine().await.unwrap();
+
+    // The other server got only the two public calls, with nothing to say who this is.
+    let sent = other.requests();
+    assert_eq!(
+        sent.len(),
+        2,
+        "{:?}",
+        sent.iter().map(|r| &r.head).collect::<Vec<_>>()
+    );
+    for request in &sent {
+        for header in ["authorization", "cookie", "x-device-id", "x-device-name"] {
+            assert!(
+                !request.head.contains(&format!("\n{header}:")),
+                "{header} sent to the other server: {}",
+                request.head
+            );
+        }
+        assert!(request.body.is_empty(), "{}", request.body);
+        assert!(!request.head.contains("a-access"), "{}", request.head);
+        assert!(!request.head.contains("a-refresh"), "{}", request.head);
+    }
+    // And the first server heard nothing of the other.
+    assert!(stub.to(LOGIN).len() == 1 && stub.count(LOGOUT) == 0);
+}
+
+/// A failed test of another server says why and, like a good one, leaves the session alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failing_test_of_another_server_keeps_the_session() {
+    let stub = Stub::auth("a").await;
+    let other = Stub::start(|_| {
+        (
+            503,
+            r#"{"statusCode":503,"message":"down","errorCode":"SERVICE_UNAVAILABLE","retryable":true}"#
+                .to_owned(),
+        )
+    })
+    .await;
+    let (backend, _secrets) = backend();
+    signed_in(&backend, &stub).await;
+
+    let error = backend.probe_other(other.url.clone()).await.unwrap_err();
+    assert_eq!(error.status, 503);
+    // A server with no such route is not a Semaphore one.
+    let not_semaphore = Stub::auth("c").await;
+    let error = backend
+        .probe_other(not_semaphore.url.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, 404);
+
+    assert_eq!(backend.server_url().as_deref(), Some(stub.url.as_str()));
+    assert_eq!(backend.access_token().as_deref(), Some("a-access-l1"));
+    backend.community_controller_find_all_mine().await.unwrap();
 }

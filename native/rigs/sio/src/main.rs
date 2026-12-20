@@ -69,12 +69,20 @@ impl TokenSource for HttpTokens {
                     None => Refresh::Unavailable,
                 }
             }
-            Ok(response) if matches!(response.status().as_u16(), 401 | 403) => Refresh::Rejected,
+            Ok(response) if matches!(response.status().as_u16(), 401 | 403) => {
+                let body: Value = response.json().await.unwrap_or(Value::Null);
+                let code = body
+                    .get("errorCode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                Refresh::Rejected(code)
+            }
             _ => Refresh::Unavailable,
         };
         let name = match &outcome {
             Refresh::Refreshed(_) => "refreshed",
-            Refresh::Rejected => "rejected",
+            Refresh::Rejected(_) => "rejected",
             Refresh::Unavailable => "unavailable",
         };
         let _ = self

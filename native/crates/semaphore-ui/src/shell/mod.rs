@@ -174,6 +174,8 @@ pub enum ShellEvent {
     OpenInbox,
     /// Sign out, after the user confirmed it.
     SignOut,
+    /// The account menu's Keyboard shortcuts: the owner opens the shortcut sheet.
+    OpenShortcuts,
     /// The account menu's About Semaphore Chat.
     OpenAbout,
     OpenCommunitySettings {

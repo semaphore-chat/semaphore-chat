@@ -1598,7 +1598,7 @@ impl Rig {
             }),
             save_path: Some({
                 let saves = self.saves.clone();
-                Rc::new(move |_: &str, _: &mut App| Task::ready(saves.borrow_mut().pop_front()))
+                Rc::new(move |_: &str, _: &mut App| Task::ready(Ok(saves.borrow_mut().pop_front())))
             }),
             pick_files: Some({
                 let picks = self.picks.clone();
@@ -1612,6 +1612,7 @@ impl Rig {
             keep_awake: Some(self.keep_awake.clone()),
             // The scenario's link images come from the fake server on 127.0.0.1.
             media_allow_private: true,
+            crash_report: None,
             // W13: the loopback feed, or nothing to check (the shipped default).
             update: match &self.update {
                 Some(feed) => semaphore_app::update::UpdateStart::On(Box::new(

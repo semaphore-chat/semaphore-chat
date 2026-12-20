@@ -43,7 +43,6 @@ use semaphore_ui::settings::{
     SettingsShellEvent, SettingsTab, ShareQuality, VoiceLimits, VoiceSettingsEvent,
     VoiceVideoSettings, VoiceVideoState,
 };
-use std::path::PathBuf;
 
 /// How often the mic test's meter is fed while a test runs.
 const MIC_TEST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -1318,18 +1317,6 @@ impl AppRoot {
         self.refresh_desktop_tab(cx);
     }
 
-    /// The folder "Export logs" starts in: the user's Downloads, or their home folder when there
-    /// is no Downloads folder.
-    fn downloads_dir() -> PathBuf {
-        let Some(user) = directories::UserDirs::new() else {
-            return std::env::temp_dir();
-        };
-        match user.download_dir() {
-            Some(downloads) if downloads.is_dir() => downloads.to_path_buf(),
-            _ => user.home_dir().to_path_buf(),
-        }
-    }
-
     /// What the export's `about.txt` says: the version, OS, level and debug mode.
     fn logs_about(&self) -> String {
         let debug =
@@ -1349,7 +1336,7 @@ impl AppRoot {
     /// Downloads and opens that folder. The outcome is logged and shown under the button.
     fn export_logs(&mut self, cx: &mut Context<Self>) {
         let logs = crate::logging::logs_dir(&self.config.data_dir);
-        let downloads = Self::downloads_dir();
+        let downloads = crate::files::downloads_dir();
         let name = crate::logging::export_file_name(std::time::SystemTime::now());
         let about = self.logs_about();
         let prompt = cx.prompt_for_new_path(&downloads, Some(&name));
@@ -1423,7 +1410,7 @@ impl AppRoot {
         &mut self,
         _: &Entity<DesktopAppSettings>,
         event: &DesktopAppEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match *event {
@@ -1438,11 +1425,8 @@ impl AppRoot {
             }
             DesktopAppEvent::SetDebugLogging(on) => self.set_debug_logging(on, cx),
             DesktopAppEvent::ExportLogs => self.export_logs(cx),
-            // Another server: sign out here, then the server step.
-            DesktopAppEvent::ChangeServer => {
-                self.server = None;
-                self.sign_out(cx);
-            }
+            // Another server: the dialog tests it first (`server.rs`).
+            DesktopAppEvent::ChangeServer => self.open_change_server(window, cx),
         }
     }
 

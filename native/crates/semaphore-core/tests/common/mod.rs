@@ -250,6 +250,8 @@ pub struct FakeBackend {
     pub access_token: Mutex<String>,
     pub server_url: Mutex<Option<String>>,
     pub logged_out: AtomicU64,
+    /// How many times core told the backend to abandon a sign-in.
+    pub abandoned: AtomicU64,
     pub refreshes: AtomicU64,
     /// Every member, in order. Served a page at a time, with a token while more remain.
     pub members: Mutex<Vec<Value>>,
@@ -285,6 +287,8 @@ pub struct FakeBackend {
     pub community_requests: AtomicU64,
     /// A session survives from an earlier run.
     pub stored_session: Mutex<bool>,
+    /// What the secret store last did, as `session_storage` says.
+    pub storage: Mutex<semaphore_core::backend::SessionStorage>,
     /// What a refresh fails with, while set.
     pub refresh_error: Mutex<Option<BackendError>>,
     /// Each upload: name, size, resource id.
@@ -436,10 +440,40 @@ impl SessionBackend for FakeBackend {
         *self.stored_session.lock().unwrap()
     }
 
+    fn session_storage(&self) -> semaphore_core::backend::SessionStorage {
+        *self.storage.lock().unwrap()
+    }
+
+    fn abandon_sign_in(&self) {
+        self.abandoned.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Scripted like the sign-in screen's probe, under its own op name (`probe_other`), and it
+    /// records the address asked but never `server_url`: the other server is not the one in use.
+    async fn probe_other(
+        &self,
+        server_url: String,
+    ) -> BackendResult<semaphore_core::model::ServerInfo> {
+        let settings: wire::PublicSettingsResponseDto =
+            self.w3.run("probe_other", &[server_url.as_str()]).await?;
+        Ok(semaphore_core::model::ServerInfo::from_settings(
+            server_url, &settings, false,
+        ))
+    }
+
     async fn auth_controller_login(
         &self,
         _: wire::LoginRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
+        // Only a held login is recorded (`w3.hold("login")`), so a test can wait for it to start.
+        let gate = self.w3.gates.lock().unwrap().remove("login");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("login".into());
+            let _ = gate.await;
+        }
+        if let Some(error) = self.w3.errors.lock().unwrap().remove("login") {
+            return Err(error);
+        }
         if *self.login_fails.lock().unwrap() {
             return Err(refused());
         }
@@ -451,6 +485,11 @@ impl SessionBackend for FakeBackend {
         _: wire::RefreshRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         self.refreshes.fetch_add(1, Ordering::SeqCst);
+        let gate = self.w3.gates.lock().unwrap().remove("refresh");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("refresh".into());
+            let _ = gate.await;
+        }
         if let Some(error) = self.refresh_error.lock().unwrap().clone() {
             return Err(error);
         }
@@ -461,6 +500,11 @@ impl SessionBackend for FakeBackend {
         &self,
         _: wire::LogoutRequestDto,
     ) -> BackendResult<wire::LogoutResponseDto> {
+        let gate = self.w3.gates.lock().unwrap().remove("logout");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("logout".into());
+            let _ = gate.await;
+        }
         self.logged_out.fetch_add(1, Ordering::SeqCst);
         decoded(json!({ "message": "bye" }))
     }

@@ -26,6 +26,7 @@
 mod jobs;
 
 use super::AppRoot;
+use super::downloads::Download;
 use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -497,8 +498,18 @@ impl AppRoot {
                 let weak = dialog.downgrade();
                 let session = Rc::downgrade(&self.replay.session);
                 cx.spawn_in(window, async move |this, cx| {
-                    let Some(path) = chosen.await else {
-                        return;
+                    let path = match chosen.await {
+                        Ok(Some(path)) => path,
+                        // Cancelled: silent.
+                        Ok(None) => return,
+                        Err(error) => {
+                            log::warn!("the save window: {error}");
+                            this.update(cx, |root, cx| {
+                                root.show_failure_toast(semaphore_ui::downloads::NO_DIALOG, cx)
+                            })
+                            .ok();
+                            return;
+                        }
                     };
                     this.update_in(cx, |root, window, cx| {
                         if session.upgrade().is_some() {
@@ -696,7 +707,9 @@ impl AppRoot {
                 }
                 files::write_file(path, download.bytes)
                     .await
-                    .map_err(|message| CoreError::Failed { message })
+                    .map_err(|reason| CoreError::Failed {
+                        message: format!("couldn't save the replay: {reason:?}"),
+                    })
             },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
@@ -775,65 +788,32 @@ impl AppRoot {
                 if self.replay.downloading.contains(&clip_id) {
                     return;
                 }
-                let chosen = files::ask_save_path(&filename, cx);
-                let session = Rc::downgrade(&self.replay.session);
-                cx.spawn_in(window, async move |this, cx| {
-                    let Some(path) = chosen.await else {
-                        return;
-                    };
-                    this.update_in(cx, |root, window, cx| {
-                        if session.upgrade().is_some() {
-                            root.download_clip(clip_id, file_id, path, window, cx);
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
+                let mut download = Download::new(&filename, &file_id);
+                download.toast_id = Some(REPLAY_TOAST.to_owned());
+                download.clip = Some((clip_id, Rc::downgrade(&self.replay.session)));
+                self.download(download, cx);
             }
             ClipEvent::Share { clip_id } => self.open_share(clip_id, window, cx),
             ClipEvent::Retry => core.retry_failed(),
         }
     }
 
-    fn download_clip(
+    /// A clip's row shows "downloading" from the moment its save starts until it ends.
+    pub(super) fn mark_clip_downloading(
         &mut self,
-        clip_id: String,
-        file_id: String,
-        path: std::path::PathBuf,
-        window: &mut Window,
+        download: &Download,
+        on: bool,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
+        let Some((clip_id, _)) = &download.clip else {
             return;
         };
-        self.replay.downloading.push(clip_id.clone());
+        if on {
+            self.replay.downloading.push(clip_id.clone());
+        } else {
+            self.replay.downloading.retain(|id| id != clip_id);
+        }
         self.push_downloading(cx);
-        let session = Rc::downgrade(&self.replay.session);
-        exec.run(
-            window,
-            cx,
-            async move {
-                let bytes = core
-                    .file(file_id, false)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                files::write_file(path, bytes).await
-            },
-            move |root, result, _, cx| {
-                if session.upgrade().is_none() {
-                    return;
-                }
-                root.replay.downloading.retain(|id| id != &clip_id);
-                root.push_downloading(cx);
-                if let Err(error) = result {
-                    log::warn!("downloading a clip: {error}");
-                    root.show_failure_toast("Failed to download clip", cx);
-                }
-            },
-        );
     }
 
     fn push_downloading(&mut self, cx: &mut Context<Self>) {

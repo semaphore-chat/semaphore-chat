@@ -4,7 +4,8 @@
 
 use super::{brand, card, event_link, page, title};
 use crate::kit::{
-    Alert, Button, LiveElement, Severity, TextField, Variant, spacing, text, text_state,
+    Alert, Button, LiveElement, Severity, TextField, Variant, spacing, submit_on_enter, text,
+    text_state,
 };
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -35,7 +36,7 @@ pub struct ResetPasswordScreen {
     /// The host of the server the reset is sent to, shown on the card.
     server_host: Option<String>,
     password: Entity<InputState>,
-    confirm: Entity<InputState>,
+    pub(super) confirm: Entity<InputState>,
     busy: bool,
     success: bool,
     error: Option<String>,
@@ -56,10 +57,16 @@ impl ResetPasswordScreen {
     ) -> Self {
         let password = text_state(window, cx, true);
         let confirm = text_state(window, cx, true);
-        let _subscriptions = vec![
+        let mut _subscriptions = vec![
             cx.observe(&password, |_, _, cx| cx.notify()),
             cx.observe(&confirm, |_, _, cx| cx.notify()),
         ];
+        _subscriptions.extend(submit_on_enter(
+            &[password.clone(), confirm.clone()],
+            window,
+            cx,
+            |screen, _, cx| screen.submit(cx),
+        ));
         Self {
             token,
             server_host,

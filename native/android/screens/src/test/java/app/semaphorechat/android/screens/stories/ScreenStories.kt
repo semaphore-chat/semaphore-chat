@@ -153,14 +153,43 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect-session-ended") {
         Connect(ConnectState(url = "https://chat.lumen.studio", notice = "Your session ended. Sign in again."))
     },
+    Story("screen-connect-banned") {
+        Connect(ConnectState(url = "https://chat.lumen.studio", notice = "You were signed out because this account was banned."))
+    },
+    Story("screen-connect-password-changed") {
+        Connect(
+            ConnectState(
+                url = "https://chat.lumen.studio",
+                notice = "Your password was changed, so you were signed out. Sign in with the new password.",
+            ),
+        )
+    },
+    Story("screen-connect-signed-out-elsewhere") {
+        Connect(ConnectState(url = "https://chat.lumen.studio", notice = "This device was signed out from another device. Sign in again."))
+    },
     Story("screen-sign-in") { SignIn(SignInState(SERVER)) },
     Story("screen-sign-in-filled") { SignIn(SignInState(SERVER, username = "alexk", password = "hunter2")) },
     Story("screen-sign-in-busy") { SignIn(SignInState(SERVER, username = "alexk", password = "hunter2", busy = true)) },
     Story("screen-sign-in-error") {
-        SignIn(SignInState(SERVER, username = "alexk", error = "Invalid username or password"))
+        SignIn(SignInState(SERVER, username = "alexk", error = "Wrong username or password."))
     },
     Story("screen-sign-in-session-ended") {
         SignIn(SignInState(SERVER, username = "alexk", notice = "Your session ended. Sign in again."))
+    },
+    Story("screen-sign-in-banned") {
+        SignIn(SignInState(SERVER, username = "alexk", notice = "You were signed out because this account was banned."))
+    },
+    Story("screen-sign-in-password-changed") {
+        SignIn(
+            SignInState(
+                SERVER,
+                username = "alexk",
+                notice = "Your password was changed, so you were signed out. Sign in with the new password.",
+            ),
+        )
+    },
+    Story("screen-sign-in-signed-out-elsewhere") {
+        SignIn(SignInState(SERVER, username = "alexk", notice = "This device was signed out from another device. Sign in again."))
     },
     Story("screen-sign-in-insecure") { SignIn(SignInState(PLAIN_SERVER)) },
     Story("screen-sign-in-long-name") {

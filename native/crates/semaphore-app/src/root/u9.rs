@@ -810,7 +810,7 @@ impl AppRoot {
         }
     }
 
-    fn u9_toggle_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn u9_toggle_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.u9.sheet.is_some() {
             self.u9.sheet = None;
             cx.notify();

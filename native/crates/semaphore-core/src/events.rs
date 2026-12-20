@@ -11,7 +11,7 @@
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
 use crate::lifecycle::ConnectionState;
-use crate::model::{Conversation, SignOutReason, UserView, ViewKey};
+use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey};
 use crate::platform::ReadMark;
 use crate::realtime::RealtimeEvent;
 use crate::store::Window;
@@ -853,8 +853,14 @@ impl State {
             }
             ServerEvent::UserOnline(event) => self.on_presence(&event.user_id, true),
             ServerEvent::UserOffline(event) => self.on_presence(&event.user_id, false),
-            // These have no cache handler on the web either.
-            ServerEvent::SessionTerminated(_) => {}
+            // The reason is kept for the end of the session: it picks which of our sentences the
+            // sign-in screen says, and ends nothing (the refused refresh does). Only a live
+            // session has one; the last event wins.
+            ServerEvent::SessionTerminated(event) => {
+                if matches!(self.session, SessionState::SignedIn { .. }) {
+                    self.termination = Some(SignOutReason::from_wire(&event.reason.as_str()));
+                }
+            }
             // W4: the buffer the trim timeline reads grew.
             ServerEvent::EgressSegmentsReady(_) => {
                 self.invalidate(&keys::op(keys::REPLAY_SESSION));
@@ -1005,6 +1011,8 @@ impl State {
         match event {
             RealtimeEvent::Connected { .. } => {
                 log::debug!("socket connected");
+                // The session survived whatever the server said about ending it.
+                self.termination = None;
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
@@ -1047,8 +1055,15 @@ impl State {
                     "session lost: {}",
                     reason.as_deref().unwrap_or("no reason given")
                 );
-                self.reset_signed_out();
-                self.sign_out_reason = Some(SignOutReason::Expired);
+                // Its own reason, when it is one of ours, wins over a `sessionTerminated` one.
+                let own = reason
+                    .as_deref()
+                    .map(SignOutReason::from_wire)
+                    .filter(|own| *own != SignOutReason::Expired);
+                if own.is_some() {
+                    self.termination = own;
+                }
+                self.end_session(SignOutReason::Expired);
             }
             RealtimeEvent::Reauthenticated { result } => {
                 match serde_json::from_value::<ReauthenticateResultDto>(result) {

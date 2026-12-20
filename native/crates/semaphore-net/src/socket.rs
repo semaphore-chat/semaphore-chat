@@ -44,10 +44,24 @@ const SESSION_REFRESH_DELAYS: [Duration; 3] = [
 
 pub enum Refresh {
     Refreshed(String),
-    /// The server refused the session (401 or 403): signed out.
-    Rejected,
+    /// The server refused the session (401 or 403), with its refusal code (never its message):
+    /// signed out.
+    Rejected(String),
     /// Network or server error: worth retrying.
     Unavailable,
+}
+
+/// The `sessionTerminated` reasons this client knows; any other is not one of ours.
+fn is_known_end_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "TOKEN_EXPIRED"
+            | "LOGGED_OUT"
+            | "SESSION_REVOKED"
+            | "PASSWORD_CHANGED"
+            | "ACCOUNT_BANNED"
+            | "ACCOUNT_DELETED"
+    )
 }
 
 /// Where tokens come from. Keeping this outside the socket keeps the refresh mechanism, which is
@@ -564,9 +578,14 @@ impl Actor {
                     log::debug!("socket session refresh ok");
                     return;
                 }
-                Refresh::Rejected => {
+                Refresh::Rejected(code) => {
                     log::debug!("socket session refresh rejected");
-                    let reason = self.session_end_reason.take();
+                    // An expired token is why we refreshed, not why the server refused.
+                    let reason = self
+                        .session_end_reason
+                        .take()
+                        .filter(|reason| is_known_end_reason(reason) && reason != "TOKEN_EXPIRED")
+                        .or_else(|| (!code.is_empty()).then_some(code));
                     self.emit_event(SocketEvent::AuthLost { reason });
                     self.want = Want::Stopped;
                     return;
@@ -698,10 +717,7 @@ impl Actor {
                     .map(str::to_owned);
                 // The server's own words never reach the log: a known reason, or `other`.
                 let reason = match self.session_end_reason.as_deref() {
-                    Some(
-                        known @ ("TOKEN_EXPIRED" | "LOGGED_OUT" | "SESSION_REVOKED"
-                        | "PASSWORD_CHANGED" | "ACCOUNT_BANNED" | "ACCOUNT_DELETED"),
-                    ) => known,
+                    Some(known) if is_known_end_reason(known) => known,
                     Some(_) => "other",
                     None => "unknown",
                 };
@@ -726,7 +742,7 @@ impl Actor {
             refreshing.store(false, Ordering::SeqCst);
             match &refreshed {
                 Refresh::Refreshed(_) => log::debug!("socket token refresh ok"),
-                Refresh::Rejected => log::debug!("socket token refresh rejected"),
+                Refresh::Rejected(_) => log::debug!("socket token refresh rejected"),
                 Refresh::Unavailable => log::debug!("socket token refresh unavailable"),
             }
             // A failure is left to the expiry: the server ends the session and
@@ -1212,7 +1228,9 @@ mod tests {
             }
             let next = self.script.lock().unwrap().pop_front();
             match next {
-                Some("rejected") => Refresh::Rejected,
+                Some("rejected") => Refresh::Rejected("UNAUTHENTICATED".into()),
+                Some("rejected_banned") => Refresh::Rejected("ACCOUNT_BANNED".into()),
+                Some("rejected_unknown") => Refresh::Rejected("SOMETHING_NEW".into()),
                 Some("unavailable") => Refresh::Unavailable,
                 _ => {
                     *self.token.lock().unwrap() = "fresh".into();
@@ -1321,7 +1339,9 @@ mod tests {
         );
         assert_eq!(
             next_event(&mut events).await,
-            SocketEvent::AuthLost { reason: None }
+            SocketEvent::AuthLost {
+                reason: Some("UNAUTHENTICATED".into())
+            }
         );
         assert_eq!(tokens.calls(), 1);
         assert_no_connection(&listener).await;
@@ -1332,14 +1352,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_refresh_carries_its_code_when_no_known_reason_came_first() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tokens = ScriptedTokens::new(&["rejected_banned"]);
+        let (_client, mut events) = start_client(&listener, tokens, |_| {});
+        accept_refusing(&listener, "AUTH_FAILED").await;
+        assert_eq!(
+            next_event(&mut events).await,
+            SocketEvent::ConnectError {
+                message: "AUTH_FAILED".into()
+            }
+        );
+        assert_eq!(
+            next_event(&mut events).await,
+            SocketEvent::AuthLost {
+                reason: Some("ACCOUNT_BANNED".into())
+            }
+        );
+        assert_no_connection(&listener).await;
+
+        // An unknown code still travels as it is; core reads it as Expired.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tokens = ScriptedTokens::new(&["rejected_unknown"]);
+        let (_client, mut events) = start_client(&listener, tokens, |_| {});
+        accept_refusing(&listener, "AUTH_FAILED").await;
+        assert_eq!(
+            next_event(&mut events).await,
+            SocketEvent::ConnectError {
+                message: "AUTH_FAILED".into()
+            }
+        );
+        assert_eq!(
+            next_event(&mut events).await,
+            SocketEvent::AuthLost {
+                reason: Some("SOMETHING_NEW".into())
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn auth_lost_after_session_terminated_carries_the_servers_reason() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let tokens = ScriptedTokens::new(&["rejected"]);
+        let tokens = ScriptedTokens::new(&["rejected_banned"]);
         let (_client, mut events) = start_client(&listener, tokens, |_| {});
         let (mut ws, _) = accept_live(&listener).await;
 
         ws.send(Message::text(
-            r#"42["sessionTerminated",{"reason":"REVOKED"}]"#,
+            r#"42["sessionTerminated",{"reason":"ACCOUNT_DELETED"}]"#,
         ))
         .await
         .unwrap();
@@ -1352,10 +1411,40 @@ mod tests {
         assert_eq!(
             lost,
             SocketEvent::AuthLost {
-                reason: Some("REVOKED".into())
+                reason: Some("ACCOUNT_DELETED".into())
             }
         );
         assert_no_connection(&listener).await;
+    }
+
+    #[tokio::test]
+    async fn auth_lost_with_no_known_server_reason_uses_the_refusal_code() {
+        // Not one of ours, and one that only says why we refreshed.
+        for told in ["REVOKED", "TOKEN_EXPIRED"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let tokens = ScriptedTokens::new(&["rejected_banned"]);
+            let (_client, mut events) = start_client(&listener, tokens, |_| {});
+            let (mut ws, _) = accept_live(&listener).await;
+
+            ws.send(Message::text(format!(
+                r#"42["sessionTerminated",{{"reason":"{told}"}}]"#
+            )))
+            .await
+            .unwrap();
+            ws.send(Message::text("41")).await.unwrap();
+
+            let lost = event_where(&mut events, |event| {
+                matches!(event, SocketEvent::AuthLost { .. })
+            })
+            .await;
+            assert_eq!(
+                lost,
+                SocketEvent::AuthLost {
+                    reason: Some("ACCOUNT_BANNED".into())
+                }
+            );
+            assert_no_connection(&listener).await;
+        }
     }
 
     #[tokio::test]

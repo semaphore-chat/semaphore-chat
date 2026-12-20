@@ -74,6 +74,8 @@ pub fn all() -> Vec<Story> {
         crate::admin::stories(),
         crate::gifs::stories(),
         crate::shortcuts::stories(),
+        crate::crash_notice::stories(),
+        crate::downloads::stories(),
     ]
     .into_iter()
     .flatten()

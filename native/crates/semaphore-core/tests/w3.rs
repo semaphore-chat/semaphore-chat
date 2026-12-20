@@ -12,7 +12,7 @@ use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, BrowserSignInFailure, BrowserSignInView, DraftFile,
     ImageChange, LoadState, NewCommunity, ProfileImage, ProfilePatch, RegisterForm,
-    RegistrationMode, Rgb, SessionState, ThemeIntensity, ThemeMode, ViewKey,
+    RegistrationMode, RestoreOutcome, Rgb, SessionState, ThemeIntensity, ThemeMode, ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent, LoopbackPage};
 use semaphore_wire::enums::ErrorCode;
@@ -366,6 +366,34 @@ async fn app_rig(app: Option<bool>) -> AppBrowser {
 
 fn app_link(code: &str, state: &str) -> String {
     format!("app.semaphorechat.android://sign-in?code={code}&state={state}")
+}
+
+#[tokio::test]
+async fn a_refused_app_link_during_a_restore_does_not_leave_the_app_signing_in() {
+    let b = app_rig(Some(true)).await;
+    let core = &b.rig.core;
+    let url = core.start_app_browser_sign_in().await.unwrap();
+    let link = app_link(CODE, &query(&url, "state"));
+    *b.rig.backend.stored_session.lock().unwrap() = true;
+    let release = b.rig.backend.w3.hold("refresh");
+    b.rig
+        .backend
+        .w3
+        .fail_next("redeem", error(401, "UNAUTHENTICATED"));
+    let restore = core.restore_session("http://server".into());
+    let (outcome, ()) = tokio::join!(restore, async {
+        until(|| b.rig.backend.w3.count("refresh") > 0).await;
+        assert_eq!(core.session(), SessionState::SigningIn);
+        assert!(core.finish_browser_sign_in(link).await);
+        assert!(matches!(
+            core.browser_sign_in(),
+            BrowserSignInView::Failed { .. }
+        ));
+        assert_eq!(core.session(), SessionState::SignedOut);
+        release.send(()).unwrap();
+    });
+    assert_eq!(outcome.unwrap(), RestoreOutcome::NoSession);
+    assert_eq!(core.session(), SessionState::SignedOut);
 }
 
 #[tokio::test]
@@ -781,7 +809,7 @@ async fn reset_password_redeems_its_token_without_a_session_or_storage() {
         })
     );
 
-    // A server that can't be reached is the same `Failed`, with its message.
+    // A server that fails is the same `Failed`, in our words, not the server's.
     rig.backend
         .w3
         .fail_next("reset_password", error(503, "UNAVAILABLE"));
@@ -790,7 +818,7 @@ async fn reset_password_redeems_its_token_without_a_session_or_storage() {
             .reset_password("tok".into(), "a new password".into())
             .await,
         Err(CoreError::Failed {
-            message: "UNAVAILABLE from the server".into()
+            message: "The server had a problem. Try again in a moment.".into()
         })
     );
 

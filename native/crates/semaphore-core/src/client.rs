@@ -136,6 +136,19 @@ pub(crate) struct State {
     pub retry_seed: u64,
     /// Why the last session ended. Cleared by the next sign-in.
     pub sign_out_reason: Option<SignOutReason>,
+    /// Why the server said it is ending the live session (`sessionTerminated`), until the session
+    /// ends and takes it (`end_session`). The reason only picks which of our sentences is shown;
+    /// it ends nothing. Forgotten by a connect, a sign-in and a sign-out, so a reason the session
+    /// survived is never shown later.
+    pub termination: Option<SignOutReason>,
+    /// Numbers every way a session starts (sign-in, restore, browser redeem), and ends with a
+    /// sign-out or `cancel_restore`: a result that finds another number here is stale and writes
+    /// nothing.
+    pub sign_in_attempt: u64,
+    /// Whether the attempt numbered `sign_in_attempt` is a new sign-in (password, registration
+    /// that signs in, or browser redeem), not a restore. Superseding it abandons any login the
+    /// backend holds; a restore's rotated token must be kept.
+    pub sign_in_is_new: bool,
     pub windows: HashMap<Conversation, Window>,
     pub main_conversation: Option<Conversation>,
     pub thread_conversation: Option<Conversation>,
@@ -222,6 +235,9 @@ impl State {
             failed_queries: FailedQueries::default(),
             retry_seed: 0,
             sign_out_reason: None,
+            termination: None,
+            sign_in_attempt: 0,
+            sign_in_is_new: false,
             windows: HashMap::new(),
             main_conversation: None,
             thread_conversation: None,

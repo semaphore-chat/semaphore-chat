@@ -1256,7 +1256,7 @@ pub fn pane_on_dm(pane: &ConversationPane, dm_id: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::settings::SettingsStore;
     use crate::sounds::Sounds;
@@ -1430,6 +1430,7 @@ mod tests {
             restart: None,
             keep_awake: None,
             media_allow_private: false,
+            crash_report: None,
         }
     }
 
@@ -1452,7 +1453,10 @@ mod tests {
             landed: false,
             about: None,
             about_subscription: None,
+            crash_notice: Default::default(),
+            server_change: Default::default(),
             restore: super::super::Restore::Idle,
+            startup: Default::default(),
             remembered: None,
             os_watcher: None,
             voice: None,
@@ -1490,13 +1494,13 @@ mod tests {
         }
     }
 
-    struct AppRig {
-        window: gpui_kit::AnyWindowHandle,
-        root: Entity<AppRoot>,
+    pub(in crate::root) struct AppRig {
+        pub window: gpui_kit::AnyWindowHandle,
+        pub root: Entity<AppRoot>,
         notifier: Arc<RecordingNotifier>,
     }
 
-    fn app_rig(cx: &mut TestAppContext, with_shell: bool) -> AppRig {
+    pub(in crate::root) fn app_rig(cx: &mut TestAppContext, with_shell: bool) -> AppRig {
         cx.update(|cx| {
             gpui_kit::init(cx);
             semaphore_ui::theme::init(cx);

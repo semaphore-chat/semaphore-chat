@@ -30,13 +30,14 @@
 
 use std::fmt;
 use std::future::Future;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
 use futures_util::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use semaphore_api::{ByteStream, Client, Error, ResponseValue, from_progenitor};
-use semaphore_core::backend::{BackendError, BackendResult};
-use semaphore_core::platform::SecretStore;
+use semaphore_core::backend::{BackendError, BackendResult, SessionStorage};
+use semaphore_core::platform::{CoreError, SecretStore};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types as wire;
 use tokio::sync::oneshot;
@@ -85,6 +86,11 @@ struct Session {
     /// Moves on at a sign-out, a server change and a new login. What started under an older one
     /// has lost its session, and drops its result.
     generation: u64,
+    /// Numbers each login and browser redeem as it starts, so one that lands after an abandon (or
+    /// after another login) is dropped and logged out on the server.
+    sign_in: u64,
+    /// The number of the login whose session this is, once it has landed.
+    established_by: Option<u64>,
     /// Counts finished refreshes, so a caller that started before one can tell it ran.
     epoch: u64,
     last_refresh: Option<Result<Token, BackendError>>,
@@ -112,6 +118,7 @@ impl Session {
     fn next_generation(&mut self) {
         self.generation += 1;
         self.last_refresh = None;
+        self.established_by = None;
     }
 }
 
@@ -142,20 +149,66 @@ struct StoreJob {
 /// Resolves when a queued store write has finished.
 type Stored = Option<oneshot::Receiver<()>>;
 
+/// What the store thread last saw, readable without waiting on it: a [`SessionStorage`] as a byte.
+#[derive(Default)]
+struct StorageState(AtomicU8);
+
+impl StorageState {
+    fn set(&self, storage: SessionStorage) {
+        self.0.store(storage as u8, Ordering::SeqCst);
+    }
+
+    fn get(&self) -> SessionStorage {
+        match self.0.load(Ordering::SeqCst) {
+            x if x == SessionStorage::Stored as u8 => SessionStorage::Stored,
+            x if x == SessionStorage::Unavailable as u8 => SessionStorage::Unavailable,
+            _ => SessionStorage::Unknown,
+        }
+    }
+
+    /// A read or write of the session's token: it worked, or it didn't. A missing entry is a
+    /// success.
+    fn saw<T>(&self, result: &Result<T, CoreError>) {
+        self.set(if result.is_ok() {
+            SessionStorage::Stored
+        } else {
+            SessionStorage::Unavailable
+        });
+    }
+}
+
+/// What a store failure was, for the log: never its text, which a keyring may fill with names.
+fn error_kind(error: &CoreError) -> &'static str {
+    match error {
+        CoreError::Unavailable { .. } => "unavailable",
+        CoreError::Failed { .. } => "failed",
+        CoreError::Cancelled { .. } => "cancelled",
+        CoreError::Refused { .. } => "refused",
+    }
+}
+
 /// The one thread that touches the store. Reads the device id first, and the refresh token stored
 /// for `server`, for [`HttpBackend::new`].
 fn run_store(
     secrets: Arc<dyn SecretStore>,
     server: Option<String>,
+    storage: Arc<StorageState>,
     startup: mpsc::Sender<Startup>,
     jobs: mpsc::Receiver<StoreJob>,
 ) {
     let device_id = load_device_id(secrets.as_ref());
-    let stored = server.and_then(|url| match secrets.load(secret_key(&url)) {
-        Ok(token) => token.filter(|token| !token.is_empty()).map(Token),
-        Err(error) => {
-            log::warn!("cannot read the stored session, so this start signs in again: {error}");
-            None
+    let stored = server.and_then(|url| {
+        let loaded = secrets.load(secret_key(&url));
+        storage.saw(&loaded);
+        match loaded {
+            Ok(token) => token.filter(|token| !token.is_empty()).map(Token),
+            Err(error) => {
+                log::warn!(
+                    "cannot read the stored session ({}), so this start signs in again",
+                    error_kind(&error)
+                );
+                None
+            }
         }
     });
     let _ = startup.send(Startup { device_id, stored });
@@ -165,13 +218,21 @@ fn run_store(
                 let _ = flushed.send(());
             }
             StoreOp::Save { key, value } => {
-                if let Err(error) = secrets.save(key, value) {
-                    log::warn!("the refresh token was not stored, so it is lost on exit: {error}");
+                let saved = secrets.save(key, value);
+                storage.saw(&saved);
+                if let Err(error) = saved {
+                    log::warn!(
+                        "the refresh token was not stored ({}), so it is lost on exit",
+                        error_kind(&error)
+                    );
                 }
             }
             StoreOp::Delete { key } => {
                 if let Err(error) = secrets.delete(key) {
-                    log::warn!("the stored refresh token was not deleted: {error}");
+                    log::warn!(
+                        "the stored refresh token was not deleted ({})",
+                        error_kind(&error)
+                    );
                 }
             }
         }
@@ -202,6 +263,8 @@ struct Inner {
     /// The host's answer to "who is this", sent on every request and every sign-in.
     client: ClientInfo,
     timeouts: Timeouts,
+    /// Set by the store thread, read by [`SessionBackend::session_storage`].
+    storage: Arc<StorageState>,
     state: Mutex<Session>,
     /// The session stored at the last run: its server and refresh token, until `set_server_url`
     /// takes it up for that server.
@@ -368,8 +431,40 @@ impl Inner {
         state.access = None;
         state.refresh = None;
         state.authed = state.anon.clone();
+        state.established_by = None;
         let key = secret_key(state.server_url.as_deref()?);
         self.store(StoreOp::Delete { key })
+    }
+
+    /// Logs out a login that was dropped (landed late, or landed and then abandoned), on a client
+    /// of its own for the server it went to and with its own tokens. Best effort, never touching
+    /// the current session; a failure is logged by kind, never with a token.
+    fn log_out_dropped(&self, url: Option<String>, access: Token, refresh: Option<Token>) {
+        let Some(url) = url else {
+            return;
+        };
+        let Some(client) = self.build(&url, Some(&access)) else {
+            log::warn!("logging out a dropped sign-in: cannot build the HTTP client");
+            return;
+        };
+        let refresh = refresh.map(|token| token.0);
+        let limit = self.timeouts.refresh_total;
+        let work = async move {
+            match timeout(limit, send_logout(&client, refresh)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) if is_rejection(&error) => log::warn!(
+                    "logging out a dropped sign-in was refused: status={}",
+                    error.status
+                ),
+                Ok(Err(error)) => log::warn!(
+                    "logging out a dropped sign-in failed: status={} retryable={}",
+                    error.status,
+                    error.retryable
+                ),
+                Err(_) => log::warn!("logging out a dropped sign-in timed out"),
+            }
+        };
+        spawn_detached(work);
     }
 
     /// One refresh, on behalf of `generation`. The caller holds the gate, and is a task of its
@@ -572,6 +667,28 @@ async fn send_logout(
     }
 }
 
+/// Runs a best-effort task on the current runtime, or on a small runtime of its own when called
+/// from a thread without one (a UI thread cancelling a sign-in).
+fn spawn_detached(work: impl Future<Output = ()> + Send + 'static) {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(work);
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("semaphore-logout".into())
+        .spawn(move || {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(work);
+            }
+        });
+    if let Err(error) = spawned {
+        log::warn!("logging out a dropped sign-in: cannot start a thread: {error}");
+    }
+}
+
 impl HttpBackend {
     /// `secrets` keeps the refresh token between runs, keyed per server URL, and this install's
     /// device id. `client` is who this install says it is: the desktop app passes
@@ -618,11 +735,13 @@ impl HttpBackend {
         let (store, jobs) = mpsc::channel();
         let (startup_sender, startup) = mpsc::channel();
         let asked = server.clone();
+        let storage = Arc::new(StorageState::default());
+        let thread_storage = storage.clone();
         // A thread rather than the runtime's blocking pool: a store stuck at a prompt must not
         // hold up the runtime shutting down, and this runs before a runtime need exist.
         std::thread::Builder::new()
             .name("semaphore-secrets".into())
-            .spawn(move || run_store(secrets, asked, startup_sender, jobs))
+            .spawn(move || run_store(secrets, asked, thread_storage, startup_sender, jobs))
             .expect("the OS starts a thread for the secret store");
         let Startup { device_id, stored } = startup.recv().unwrap_or_else(|_| Startup {
             device_id: uuid::Uuid::new_v4(),
@@ -634,6 +753,7 @@ impl HttpBackend {
                 device_id,
                 client,
                 timeouts,
+                storage,
                 state: Mutex::new(Session::default()),
                 stored: Mutex::new(server.zip(stored)),
                 refresh_gate: Arc::new(tokio::sync::Mutex::new(())),

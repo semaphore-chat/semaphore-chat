@@ -1,0 +1,90 @@
+# Changing server in the real app. The "other" server is the same fake server under its other name
+# (localhost for 127.0.0.1): another address to the app, so it signs out of one and in to the other.
+app 1280 1400
+wait idle
+click auth-connect
+wait core session signed-out within 5
+wait idle
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+
+# 1. A server that doesn't answer: said in the dialog, and the session is untouched.
+click user-card-menu
+click account-settings
+click settings-tab-desktop
+wait core route settings/desktop
+click desktop-change-server
+wait core element change-server-url
+wait idle
+shot 01-dialog
+click change-server-url
+press ctrl-a
+type "localhost:1"
+click change-server-submit
+wait core element change-server-error
+expect core session signed-in
+expect stored-session yes
+shot 02-no-answer
+
+# 2. Cancel, and the same address again: still signed in.
+click change-server-cancel
+wait core no-element change-server-url
+expect core session signed-in
+click desktop-change-server
+wait core element change-server-url
+click change-server-submit
+wait core no-element change-server-url
+expect core session signed-in
+
+# 3. The other server: signed out of the first (which is told), with no notice, and on to the
+#    sign-in screen under the name just typed.
+click desktop-change-server
+wait core element change-server-url
+click change-server-url
+press ctrl-a
+type "localhost:3999"
+click change-server-name
+press ctrl-a
+type "Homebase"
+click change-server-submit
+wait core session signed-out
+wait core element auth-change-server
+wait core requests AuthController_logout >= 1
+expect stored-session no
+wait idle
+shot 03-other-server
+
+# 4. Signed in there: the name is kept with its address, over a restart too.
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+expect settings /server_name/name Homebase
+expect settings /server_name/url "http://localhost:3999"
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+click user-card-menu
+click account-sign-out
+wait core element confirm-run
+click confirm-run
+wait core session signed-out
+wait core element auth-change-server
+
+# 5. From the sign-in screen: Cancel goes back to the server in use.
+click auth-change-server
+wait core element auth-server-cancel
+wait idle
+shot 04-connect-step
+click auth-server-cancel
+wait core element auth-change-server
+wait idle
+shot 05-cancelled

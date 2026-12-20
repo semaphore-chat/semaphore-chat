@@ -257,7 +257,7 @@ wait core session signed-in
 expect stored-session yes
 server fail_route "{\"operationId\": \"AuthController_refresh\", \"status\": 401, \"code\": \"UNAUTHENTICATED\"}"
 restart
-wait core label "Your session has expired. Please sign in again."
+wait core label "Your session ended. Sign in again."
 expect core session signed-out
 expect stored-session no
 wait idle

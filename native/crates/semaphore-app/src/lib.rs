@@ -103,6 +103,9 @@ pub struct AppConfig {
     /// rig sets it (its fake server, which serves the scenario's link images, is on 127.0.0.1);
     /// `main` always passes `false`, and no setting or environment variable reaches it.
     pub media_allow_private: bool,
+    /// The crash report the last run left that was not shown yet (`crash::unseen_report`): the
+    /// start shows the crash notice for it. `None` in tests and rigs.
+    pub crash_report: Option<PathBuf>,
 }
 
 /// `AppConfig::open_url`.
@@ -128,9 +131,9 @@ pub type RestartApp = std::rc::Rc<
     dyn Fn(&semaphore_platform_desktop::update::ReadyAction, &mut App) -> Result<(), String>,
 >;
 
-/// `AppConfig::save_path`: given the suggested file name, where to save it, or `None` when
-/// cancelled.
-pub type SavePath = std::rc::Rc<dyn Fn(&str, &mut App) -> Task<Option<PathBuf>>>;
+/// `AppConfig::save_path`: given the suggested file name, where to save it: `Ok(None)` when the
+/// user cancelled (silent), `Err` when the dialog couldn't open.
+pub type SavePath = std::rc::Rc<dyn Fn(&str, &mut App) -> Task<Result<Option<PathBuf>, String>>>;
 
 /// The process's file picker, save dialog and browser, from the config: `AppRoot::new` installs
 /// them.
@@ -154,7 +157,7 @@ pub fn pick_files(request: PickRequest, cx: &mut App) -> Task<Option<Vec<PathBuf
 
 /// Asks where to save a download called `name` (made safe first), with the save dialog the
 /// config chose.
-pub fn ask_save_path(name: &str, cx: &mut App) -> Task<Option<PathBuf>> {
+pub fn ask_save_path(name: &str, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
     let save = cx
         .try_global::<Seams>()
         .map(|seams| seams.save_path.clone())
@@ -162,14 +165,15 @@ pub fn ask_save_path(name: &str, cx: &mut App) -> Task<Option<PathBuf>> {
     save(&files::safe_file_name(name), cx)
 }
 
-/// The system's save dialog, through GPUI, from the home folder.
+/// The system's save dialog, through GPUI, starting in Downloads ([`files::downloads_dir`]).
 pub fn system_save_path() -> SavePath {
     std::rc::Rc::new(|name: &str, cx: &mut App| {
-        let directory = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        let chosen = cx.prompt_for_new_path(&directory, Some(name));
-        cx.spawn(async move |_| chosen.await.ok().and_then(Result::ok).flatten())
+        let chosen = cx.prompt_for_new_path(&files::downloads_dir(), Some(name));
+        cx.spawn(async move |_| match chosen.await {
+            Ok(Ok(path)) => Ok(path),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(error.to_string()),
+        })
     })
 }
 
@@ -263,7 +267,7 @@ mod open_tests {
         let (u, p) = (urls.clone(), paths.clone());
         cx.set_global(Seams {
             pick_files: Rc::new(|_, _| Task::ready(None)),
-            save_path: Rc::new(|_, _| Task::ready(None)),
+            save_path: Rc::new(|_, _| Task::ready(Ok(None))),
             open_url: Rc::new(move |url: &str, _: &mut App| u.borrow_mut().push(url.to_owned())),
             open_path: Rc::new(move |path: &std::path::Path, _: &mut App| {
                 p.borrow_mut().push(path.to_owned())

@@ -200,8 +200,10 @@ fn main() -> ExitCode {
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    // A panic in a previous run left a report: say so here and do nothing else with it.
-    if let Some(report) = semaphore_app::crash::newest_report(&log_dir) {
+    // A panic in a previous run left a report that wasn't shown yet: read it before anything
+    // writes a new one. The crash notice marks it seen when it is shown.
+    let crash_report = semaphore_app::crash::unseen_report(&log_dir);
+    if let Some(report) = &crash_report {
         log::warn!(
             "a crash report from a previous run is at {}",
             report.display()
@@ -342,6 +344,7 @@ fn main() -> ExitCode {
                 )),
                 // Pictures from other sites never load from private addresses in the app.
                 media_allow_private: false,
+                crash_report,
             };
             let bounds =
                 semaphore_app::desktop::opening_bounds(config.settings.get().window.as_ref(), cx);
@@ -391,5 +394,7 @@ fn main() -> ExitCode {
     if let Some(answering) = answering {
         answering.release();
     }
+    // A clean end: the panics this run survived (a background thread's) are not a crash.
+    semaphore_app::crash::mark_seen(&log_dir);
     ExitCode::SUCCESS
 }

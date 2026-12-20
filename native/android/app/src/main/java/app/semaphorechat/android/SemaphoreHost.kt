@@ -248,6 +248,8 @@ object SemaphoreHost {
         session?.voice?.foregrounded()
         // A ring moves from the notification into the app.
         session?.incoming?.setForeground(true)
+        // An unreachable restore tries again now that the app is on screen.
+        session?.model?.appForegrounded()
         if (resume == null) return
         resume.host.core().resume()
         // The views went stale while the socket was closed; read them again.
@@ -268,6 +270,8 @@ object SemaphoreHost {
             session
         } ?: return
         val core = started.host.core()
+        // No restore retry runs in the background.
+        started.model.appBackgrounded()
         // A ring moves from the app to the call notification.
         started.incoming.setForeground(false)
         // The call details sheet is live numbers: no refresh loop while nothing shows it.
@@ -500,6 +504,7 @@ object SemaphoreHost {
             remoteContent = remoteContent,
             pictures = pictures,
             recents = FileRecentConversations(java.io.File(app.filesDir, "recent-conversations")),
+            inForeground = { SemaphoreHost.inForeground },
         )
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
@@ -565,8 +570,10 @@ object SemaphoreHost {
 
     /** [NetworkWatch] over the system's default-network callback: all the platform the model needs. */
     private fun connectivityWatch(connectivity: ConnectivityManager) = NetworkWatch { onAvailable ->
+        val networks = NewNetworks(connectivity.activeNetwork)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                if (!networks.cameUp(network)) return
                 AppLog.d(TAG, "network available")
                 onAvailable()
             }

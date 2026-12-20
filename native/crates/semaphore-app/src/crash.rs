@@ -8,7 +8,11 @@
 //!   and a backtrace when one is available. It has no environment dump and no user data; the
 //!   message goes through the same redaction as a log line.
 //! - `crash-<UTC time>-<pid>.txt` files in the log folder; the newest [`KEPT`] are kept.
-//! - The next start only logs that a previous report exists (see `main.rs`): no dialog.
+//! - The next start shows the crash notice for the newest report that wasn't shown yet
+//!   ([`unseen_report`]). The marker file [`SEEN`] holds the name of the newest report already
+//!   seen; names sort by time. A clean exit marks the run's own reports seen ([`mark_seen`]), so a
+//!   panic in a background thread that the app survived isn't called a crash. Nothing here can
+//!   stop the start: an unreadable folder or marker just means no notice.
 
 use std::io::Write as _;
 use std::panic::PanicHookInfo;
@@ -34,11 +38,91 @@ pub fn install(dir: &Path) {
     }));
 }
 
+/// The marker file in the log folder: the name of the newest report that was already shown (or
+/// that a clean exit passed). Not a `.txt`, so it is never taken for a report.
+pub const SEEN: &str = "crash-seen";
+/// On the first start with a marker's help, a report older than this is not news.
+const FRESH: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// The newest report in `dir`, for the start-up line. `None` when there is none.
 pub fn newest_report(dir: &Path) -> Option<PathBuf> {
     let mut reports = reports(dir);
     reports.sort();
     reports.pop()
+}
+
+/// The newest report in `dir` that was not shown yet, `None` when there is none.
+///
+/// - A marker names the newest report seen: a newer one is unseen.
+/// - No marker (the first start after the update): only a report under 24 hours old counts; the
+///   rest are marked seen.
+/// - A marker that can't be read, or that isn't a report's name: nothing is unseen, and the marker
+///   is written again, so a broken one never shows the notice at every start.
+pub fn unseen_report(dir: &Path) -> Option<PathBuf> {
+    let Some(newest) = newest_report(dir) else {
+        mark_empty_seen(dir);
+        return None;
+    };
+    let name = newest.file_name()?.to_str()?.to_owned();
+    match std::fs::read(dir.join(SEEN)) {
+        Ok(bytes) => match std::str::from_utf8(&bytes).map(str::trim) {
+            Ok(seen) if is_report_name(seen) => (name.as_str() > seen).then_some(newest),
+            _ => {
+                mark_seen(dir);
+                None
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let fresh = std::fs::metadata(&newest)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age < FRESH);
+            if fresh {
+                Some(newest)
+            } else {
+                mark_seen(dir);
+                None
+            }
+        }
+        Err(_) => {
+            mark_seen(dir);
+            None
+        }
+    }
+}
+
+/// Marks the newest report in `dir` as seen. A failure (a folder that can't be written) is only
+/// logged by kind: with no marker, the notice can show again while the report is fresh.
+pub fn mark_seen(dir: &Path) {
+    let Some(name) = newest_report(dir)
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+    else {
+        mark_empty_seen(dir);
+        return;
+    };
+    if let Err(error) = std::fs::write(dir.join(SEEN), name) {
+        log::warn!("marking the crash report seen: {:?}", error.kind());
+    }
+}
+
+/// No report exists yet: with no marker, write one that is a report's name and sorts before every
+/// real one, so the first report from a later run counts as new however old it is.
+fn mark_empty_seen(dir: &Path) {
+    let marker = dir.join(SEEN);
+    if marker.exists() {
+        return;
+    }
+    if let Err(error) = std::fs::write(marker, format!("{PREFIX}.txt")) {
+        log::warn!("marking the crash report seen: {:?}", error.kind());
+    }
+}
+
+fn is_report_name(name: &str) -> bool {
+    name.starts_with(PREFIX) && name.ends_with(".txt")
 }
 
 fn reports(dir: &Path) -> Vec<PathBuf> {
@@ -51,7 +135,7 @@ fn reports(dir: &Path) -> Vec<PathBuf> {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(".txt"))
+                .is_some_and(is_report_name)
         })
         .collect()
 }
@@ -337,5 +421,138 @@ mod tests {
                 .0
                 .ends_with("crash-20260101-000000-000-7.txt")
         );
+    }
+
+    fn report(dir: &Path, stamp: &str) -> PathBuf {
+        let path = dir.join(format!("{PREFIX}{stamp}-1.txt"));
+        fs::write(&path, "report").unwrap();
+        path
+    }
+
+    fn age(path: &Path, by: std::time::Duration) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - by)
+            .unwrap();
+    }
+
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+    #[test]
+    fn a_new_report_is_unseen_until_it_is_marked() {
+        let dir = TempDir::new();
+        assert_eq!(unseen_report(&dir.0), None, "no report, no notice");
+        // A marker written before any report exists, so the first one is always news.
+        let marker = fs::read_to_string(dir.0.join(SEEN)).unwrap();
+        assert!(is_report_name(&marker), "{marker:?}");
+        let first = report(&dir.0, "20260101-000000-000");
+        assert_eq!(unseen_report(&dir.0), Some(first.clone()));
+        // Said once: not marked yet, so a second read still finds it ...
+        assert_eq!(unseen_report(&dir.0), Some(first.clone()));
+        // ... and after the notice marks it, it doesn't come back.
+        mark_seen(&dir.0);
+        assert_eq!(unseen_report(&dir.0), None);
+        assert_eq!(
+            fs::read_to_string(dir.0.join(SEEN)).unwrap(),
+            first.file_name().unwrap().to_str().unwrap()
+        );
+        // A later crash is news again.
+        let second = report(&dir.0, "20260102-000000-000");
+        assert_eq!(unseen_report(&dir.0), Some(second));
+    }
+
+    #[test]
+    fn a_clean_exit_hides_a_panic_the_run_survived() {
+        let dir = TempDir::new();
+        mark_seen(&dir.0);
+        // A background thread panicked, the app went on and ended cleanly.
+        report(&dir.0, "20260101-000000-000");
+        mark_seen(&dir.0);
+        assert_eq!(unseen_report(&dir.0), None, "not a crash");
+        // A panic with no clean exit after it is one.
+        let crash = report(&dir.0, "20260101-000100-000");
+        assert_eq!(unseen_report(&dir.0), Some(crash));
+    }
+
+    #[test]
+    fn at_the_first_start_only_a_fresh_report_counts() {
+        let dir = TempDir::new();
+        let old = report(&dir.0, "20250101-000000-000");
+        age(&old, DAY * 2);
+        // No marker, an old report: not news, and marked so.
+        assert_eq!(unseen_report(&dir.0), None);
+        assert_eq!(
+            fs::read_to_string(dir.0.join(SEEN)).unwrap(),
+            old.file_name().unwrap().to_str().unwrap()
+        );
+        assert_eq!(unseen_report(&dir.0), None);
+
+        // No marker, a report from this morning: shown.
+        let other = TempDir::new();
+        let fresh = report(&other.0, "20260101-000000-000");
+        age(&fresh, DAY / 2);
+        assert_eq!(unseen_report(&other.0), Some(fresh));
+    }
+
+    #[test]
+    fn a_first_start_with_no_reports_leaves_a_marker_before_every_report() {
+        for through_mark_seen in [false, true] {
+            let dir = TempDir::new();
+            if through_mark_seen {
+                mark_seen(&dir.0);
+            } else {
+                assert_eq!(unseen_report(&dir.0), None);
+            }
+            let marker = fs::read_to_string(dir.0.join(SEEN)).unwrap();
+            assert!(is_report_name(&marker), "{marker:?}");
+            let old = report(&dir.0, "20250101-000000-000");
+            let name = old.file_name().unwrap().to_str().unwrap().to_owned();
+            assert!(marker.as_str() < name.as_str(), "{marker:?} < {name:?}");
+            age(&old, DAY * 2);
+            // The marker was written before reports existed, so even an old later report is new.
+            assert_eq!(unseen_report(&dir.0), Some(old));
+        }
+    }
+
+    #[test]
+    fn a_first_start_with_an_old_report_and_no_marker_stays_silent() {
+        let dir = TempDir::new();
+        let old = report(&dir.0, "20250101-000000-000");
+        age(&old, DAY * 2);
+        assert_eq!(unseen_report(&dir.0), None);
+        assert_eq!(
+            fs::read_to_string(dir.0.join(SEEN)).unwrap(),
+            old.file_name().unwrap().to_str().unwrap()
+        );
+        // A newer report is still news.
+        let fresh = report(&dir.0, "20260102-000000-000");
+        assert_eq!(unseen_report(&dir.0), Some(fresh));
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_used_is_seen_and_never_a_loop() {
+        // Not UTF-8, not a report's name, empty: each is repaired and says nothing.
+        for broken in [&[0xff, 0xfe, 0x00][..], b"garbage", b""] {
+            let dir = TempDir::new();
+            let report = report(&dir.0, "20260101-000000-000");
+            fs::write(dir.0.join(SEEN), broken).unwrap();
+            assert_eq!(unseen_report(&dir.0), None, "{broken:?}");
+            assert_eq!(unseen_report(&dir.0), None, "{broken:?}, the next start");
+            assert_eq!(
+                fs::read_to_string(dir.0.join(SEEN)).unwrap(),
+                report.file_name().unwrap().to_str().unwrap()
+            );
+        }
+        // A marker that can't be read or rewritten at all (a folder): still nothing, every time.
+        let dir = TempDir::new();
+        report(&dir.0, "20260101-000000-000");
+        fs::create_dir(dir.0.join(SEEN)).unwrap();
+        assert_eq!(unseen_report(&dir.0), None);
+        assert_eq!(unseen_report(&dir.0), None);
+        // A log folder that isn't there: nothing, no panic.
+        assert_eq!(unseen_report(&dir.0.join("missing")), None);
+        mark_seen(&dir.0.join("missing"));
     }
 }

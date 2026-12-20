@@ -253,6 +253,37 @@ pub struct Settings {
     /// The call view's layout and "only show people sharing" switch, as last chosen. `None`: the
     /// grid, everyone.
     pub call_view: Option<StoredCallView>,
+    /// The name the person gave the server they use, for that server only (`url` is the address in
+    /// `last-server`); written after sign-in. It is a field of its own, not a second line of
+    /// `last-server`, so older builds still read that file, and it needs no new `version`.
+    #[serde(deserialize_with = "lenient_server_name")]
+    pub server_name: Option<SavedServerName>,
+}
+
+/// A name entry that doesn't read is no name, and never costs the rest of the settings.
+fn lenient_server_name<'de, D>(deserializer: D) -> Result<Option<SavedServerName>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok().flatten())
+}
+
+/// A server's name as the person typed it, with the server it was typed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedServerName {
+    pub url: String,
+    pub name: String,
+}
+
+impl Settings {
+    /// The name saved for this server: none for any other address.
+    pub fn name_for(&self, url: &str) -> Option<&str> {
+        self.server_name
+            .as_ref()
+            .filter(|saved| saved.url == url)
+            .map(|saved| saved.name.as_str())
+    }
 }
 
 /// The app's sounds on this device.
@@ -324,6 +355,7 @@ impl Default for Settings {
             device_dictionaries: BTreeMap::new(),
             call_card: None,
             call_view: None,
+            server_name: None,
         }
     }
 }
@@ -837,6 +869,52 @@ mod tests {
             let stored = store.get().call_card.clone().expect("read");
             assert!(stored.width == 320. || stored.width == 0., "{card}");
             assert!(!dir.0.join("settings.json.corrupt").exists(), "{card}");
+        }
+    }
+
+    /// The server's name is saved with its address, for that address only; a file from before it
+    /// existed, or with an entry that doesn't read, loads without one and keeps the rest.
+    #[test]
+    fn the_server_name_survives_a_restart_and_belongs_to_its_server() {
+        let dir = TempDir::new();
+        std::fs::write(dir.file(), r#"{"version":4,"close_to_tray":false}"#).unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        assert_eq!(store.get().server_name, None, "an old file has no name");
+        assert!(!store.get().close_to_tray);
+        store
+            .update(|s| {
+                s.server_name = Some(SavedServerName {
+                    url: "https://chat.example.com".into(),
+                    name: "Ladle".into(),
+                })
+            })
+            .unwrap();
+        let again = SettingsStore::load(&dir.0);
+        assert_eq!(
+            again.get().version,
+            CURRENT_VERSION,
+            "the version is the same"
+        );
+        assert_eq!(
+            again.get().name_for("https://chat.example.com"),
+            Some("Ladle"),
+            "it survives a restart"
+        );
+        assert_eq!(
+            again.get().name_for("https://other.example.org"),
+            None,
+            "a name for another address is ignored"
+        );
+        for bad in [r#"{"url":5}"#, r#""Ladle""#, "7", "null"] {
+            std::fs::write(
+                dir.file(),
+                format!(r#"{{"version":4,"close_to_tray":false,"server_name":{bad}}}"#),
+            )
+            .unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert_eq!(store.get().server_name, None, "{bad}");
+            assert!(!store.get().close_to_tray, "{bad}: the rest kept");
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{bad}");
         }
     }
 
