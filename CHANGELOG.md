@@ -21,7 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Change server asks first in the native desktop app.** The dialog tests the new address before it signs you out, can be cancelled until then, and lets you name the server. The sign-in screen's "Change server" has Cancel too, and the name is kept over a restart. (#PRN)
 - **A note after a crash in the native desktop app.** The next start says that the app closed unexpectedly and offers the folder with the report. Nothing is sent. (#PRN)
 - **Keyboard shortcuts in the account menu** of the native desktop app. (#PRN)
-
 - **Make an existing channel private or public in the native desktop app.** Edit Channel has the Private Channel switch, with what changes for whom. (#1371, #1374)
 - **Reset a user's password with a password you can see (native desktop and Android).** The field has a show button, and Generate fills in a strong password that you can copy. The password is dropped when the dialog closes. (#1374)
 - **Last seen in the native admin user list.** Each user shows when they joined and when they were last seen, or "No activity recorded". Only admins see it. (#1372, #1374)
