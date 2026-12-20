@@ -2,10 +2,13 @@ import { TestBed } from '@suites/unit';
 import { JwtStrategy } from './jwt.strategy';
 import { ConfigService } from '@nestjs/config';
 import { UnauthorizedException } from '@nestjs/common';
+import type { ArgumentsHost } from '@nestjs/common';
 import { DatabaseService } from '@/database/database.service';
 import { TokenBlacklistService } from './token-blacklist.service';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { createMockDatabase } from '@/test-utils';
+import { ApiExceptionFilter } from '@/common/filters/api-exception.filter';
+import { ErrorCode } from '@semaphore-chat/shared';
 
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
@@ -255,6 +258,42 @@ describe('JwtStrategy', () => {
       await expect(strategy.validate(payload)).rejects.toThrow(
         'Account has been banned',
       );
+    });
+
+    it('sends UNAUTHENTICATED for a banned user', async () => {
+      const payload = {
+        sub: 'banned-user-id',
+        username: 'banneduser',
+      };
+
+      mockDatabase.user.findUniqueOrThrow.mockResolvedValue({
+        id: 'banned-user-id',
+        username: 'banneduser',
+        banned: true,
+      });
+
+      const error = await strategy.validate(payload).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+
+      const adapter = {
+        reply: jest.fn(),
+        end: jest.fn(),
+        isHeadersSent: jest.fn(() => false),
+      };
+      const filter = new ApiExceptionFilter();
+      Object.assign(filter, { httpAdapterHost: { httpAdapter: adapter } });
+      filter.catch(error, {
+        getType: () => 'http',
+        getArgByIndex: () => ({}),
+      } as unknown as ArgumentsHost);
+
+      expect(adapter.reply.mock.calls[0][1]).toMatchObject({
+        statusCode: 401,
+        message: 'Account has been banned',
+        errorCode: ErrorCode.UNAUTHENTICATED,
+      });
     });
 
     it('should allow non-banned users', async () => {

@@ -24,6 +24,7 @@ import { RefreshTokenGraceService } from './refresh-token-grace.service';
 import { isSameClient } from './client-match.util';
 import { ClientType } from './client-type.util';
 import { databaseNow } from './db-clock.util';
+import { ErrorCode } from '@semaphore-chat/shared';
 import {
   AuthAttemptLimiter,
   LOGIN_FAILURE_LIMIT,
@@ -376,6 +377,7 @@ export class AuthService {
    */
   async verifyRefreshToken(
     refreshToken: string,
+    options: { reportDeletedAccount?: boolean } = {},
   ): Promise<[UserEntity, string, number?, number?]> {
     let payload:
       | { sub?: unknown; jti?: unknown; iat?: number; iatMs?: number }
@@ -404,7 +406,15 @@ export class AuthService {
     const user = await this.userService.findById(payload.sub);
 
     if (!user) {
-      throw new UnauthorizedException('Could not find user');
+      throw new UnauthorizedException(
+        'Could not find user',
+        options.reportDeletedAccount
+          ? {
+              description: 'Unauthorized',
+              errorCode: ErrorCode.ACCOUNT_DELETED,
+            }
+          : undefined,
+      );
     }
 
     return [new UserEntity(user), payload.jti, payload.iat, payload.iatMs];

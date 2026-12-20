@@ -184,6 +184,25 @@ describe('AuthService', () => {
       ).resolves.toBeInstanceOf(UserEntity);
     });
 
+    it('counts a wrong password for a banned account like any other', async () => {
+      jest
+        .spyOn(userService, 'findByUsername')
+        .mockResolvedValue(
+          UserFactory.build({ username: 'owner', banned: true }),
+        );
+
+      for (let i = 0; i < LOGIN_FAILURE_LIMIT; i++) {
+        expect(
+          await limited.validateUser('owner', 'guess', ATTACKER),
+        ).toBeNull();
+      }
+      mockBcrypt.compare.mockClear();
+      await expect(
+        limited.validateUser('owner', 'right', ATTACKER),
+      ).rejects.toMatchObject({ status: 429 });
+      expect(bcrypt.compare).not.toHaveBeenCalled();
+    });
+
     it('fails open when Redis is down', async () => {
       redis.get.mockRejectedValue(new Error('down'));
       redis.incr.mockRejectedValue(new Error('down'));
@@ -614,9 +633,30 @@ describe('AuthService', () => {
       });
       jest.spyOn(userService, 'findById').mockResolvedValue(null);
 
-      await expect(service.verifyRefreshToken('valid-token')).rejects.toThrow(
-        UnauthorizedException,
-      );
+      const error = await service
+        .verifyRefreshToken('valid-token')
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getResponse()).not.toHaveProperty('errorCode');
+    });
+
+    it('codes a deleted account with ACCOUNT_DELETED only when asked', async () => {
+      jest.spyOn(jwtService, 'verifyAsync').mockResolvedValue({
+        sub: 'nonexistent-user-id',
+        jti: 'jti-123',
+      });
+      jest.spyOn(userService, 'findById').mockResolvedValue(null);
+
+      const error = await service
+        .verifyRefreshToken('valid-token', { reportDeletedAccount: true })
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: 'ACCOUNT_DELETED',
+      });
     });
 
     // A refresh token that fails verification is a refused session (401),

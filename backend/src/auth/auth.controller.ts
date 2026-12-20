@@ -175,6 +175,12 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<LoginResponseDto> {
     const client = this.signInClient(req);
+    if (req.user.banned) {
+      throw new UnauthorizedException('Account has been banned', {
+        description: 'Unauthorized',
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
+    }
     const deviceInfo = this.getDeviceInfo(req, client.clientType);
     // Refused if a password reset committed since the password was checked
     const { refreshToken, accessToken } =
@@ -320,11 +326,16 @@ export class AuthController {
     }
 
     const [user, jti, refreshIssuedAt, refreshIssuedAtMs] =
-      await this.authService.verifyRefreshToken(refreshToken);
+      await this.authService.verifyRefreshToken(refreshToken, {
+        reportDeletedAccount: true,
+      });
     // A banned user keeps their refresh tokens (unbanning restores the
     // session) but can't renew access while banned.
     if (user.banned) {
-      throw new UnauthorizedException('Account has been banned');
+      throw new UnauthorizedException('Account has been banned', {
+        description: 'Unauthorized',
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
     }
     const deviceInfo = this.getDeviceInfo(
       req,
