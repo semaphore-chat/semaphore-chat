@@ -61,6 +61,9 @@ pub struct TrimPreview {
     looping: bool,
     /// A loop's seek back is on its way: positions at the end until it lands don't seek again.
     wrapping: bool,
+    /// A pause was asked for and the player hasn't reported it yet: its position events still say
+    /// playing, and looping on them would undo the pause.
+    pause_asked: bool,
     _inbox: Task<()>,
 }
 
@@ -101,6 +104,7 @@ impl TrimPreview {
             end,
             looping: false,
             wrapping: false,
+            pause_asked: false,
             _inbox: task,
         };
         preview.sync(cx);
@@ -199,8 +203,12 @@ impl TrimPreview {
     /// Play or pause. Play at the selection's end starts it again, rather than stopping at once.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         match self.playback.phase {
-            Phase::Playing | Phase::Buffering => self.playback.pause(),
+            Phase::Playing | Phase::Buffering => {
+                self.pause_asked = true;
+                self.playback.pause();
+            }
             Phase::Paused | Phase::Ended => {
+                self.pause_asked = false;
                 if self.playback.position + SELECTION_END_SLACK >= self.end {
                     self.playback.seek(self.start);
                 }
@@ -216,6 +224,7 @@ impl TrimPreview {
         if !self.playback.phase.is_open() {
             return;
         }
+        self.pause_asked = false;
         self.playback.seek(self.start);
         self.playback.play();
         self.commanded(cx);
@@ -229,6 +238,7 @@ impl TrimPreview {
             at,
         ));
         self.wrapping = false;
+        self.pause_asked = false;
         self.playback.open();
         self.commanded(cx);
     }
@@ -259,21 +269,35 @@ impl TrimPreview {
             self.wrapping = false;
         }
         if self.playback.phase.is_playing() {
+            if self.pause_asked {
+                cx.notify();
+                return;
+            }
             match selection_step(position, self.start, self.end, self.looping) {
                 Some(SelectionAction::SeekTo(start)) if !self.wrapping => {
                     self.wrapping = true;
                     self.playback.seek(start);
+                    // The player may have reached the end before the seek landed: play on.
+                    self.playback.play();
                 }
                 Some(SelectionAction::Pause) => self.playback.pause(),
                 _ => {}
             }
-        } else if self.playback.phase == Phase::Ended && self.looping && !self.wrapping {
+        } else if self.playback.phase == Phase::Ended
+            && self.looping
+            && !self.wrapping
+            && !self.pause_asked
+        {
             // The buffer ended before a position reached the selection's end (positions come
             // every 250 ms): the end all the same, and the player stopped there, so play on.
             self.wrapping = true;
             let start = self.start;
             self.playback.seek(start);
             self.playback.play();
+        }
+        // The player says it isn't playing: the pause landed.
+        if !self.playback.phase.is_playing() {
+            self.pause_asked = false;
         }
         cx.notify();
     }

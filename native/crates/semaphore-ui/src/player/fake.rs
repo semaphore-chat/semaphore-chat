@@ -37,6 +37,8 @@ pub struct Script {
     pub buffered: Vec<Range<f32>>,
     /// A frame of this colour lands on the surface when opened (video only).
     pub colour: Option<[u8; 3]>,
+    /// `pause()` doesn't report Paused: a player whose pause lands after the next position.
+    pub slow_pause: bool,
 }
 
 impl Script {
@@ -54,6 +56,7 @@ impl Script {
             position: Duration::ZERO,
             buffered: vec![0.0..0.35],
             colour: Some([38, 98, 160]),
+            slow_pause: false,
         }
     }
 
@@ -89,6 +92,11 @@ impl Script {
     pub fn at(mut self, position: Duration, on_play: PlaybackState) -> Self {
         self.position = position;
         self.on_play = on_play;
+        self
+    }
+
+    pub fn slow_pause(mut self) -> Self {
+        self.slow_pause = true;
         self
     }
 
@@ -222,6 +230,7 @@ impl PlayerOpener for FakeOpener {
             calls: self.calls.clone(),
             opened,
             on_play: script.on_play,
+            slow_pause: script.slow_pause,
         })
     }
 }
@@ -233,6 +242,7 @@ pub struct FakePlayer {
     calls: Arc<Mutex<Vec<Call>>>,
     opened: bool,
     on_play: PlaybackState,
+    slow_pause: bool,
 }
 
 impl FakePlayer {
@@ -259,7 +269,7 @@ impl MediaPlayer for FakePlayer {
 
     fn pause(&self) {
         self.log(Call::Pause);
-        if self.opened {
+        if self.opened && !self.slow_pause {
             (self.events)(PlayerEvent::State(PlaybackState::Paused));
         }
     }

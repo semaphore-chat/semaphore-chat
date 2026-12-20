@@ -231,6 +231,7 @@ pub enum ReplaySnapshotResult {
 pub enum QueuedCapture {
     Queued { job_id: String },
     SnapshotGone { message: String },
+    Saved { clip: CapturedClip },
 }
 
 #[uniffi::remote(Enum)]

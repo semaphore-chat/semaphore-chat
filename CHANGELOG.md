@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A private channel's member list in the native desktop app shows only the people who can read it.** It listed the whole community.
 - **The native desktop app says so when a channel's messages can't load.** It showed "No messages yet"; it now shows "Couldn't load messages" with Try again and retries when the connection returns, or says that the channel wasn't found or that you don't have access.
 - **A timeout, role change or permission change that lands while a community's permissions are still loading now shows in the native apps.** If the event arrived before the first permissions answer, that older answer was kept, so the composer stayed open for a timed-out user until something else made the app read the permissions again. A read that is still on its way when such a change arrives, or when the app connects or reconnects, is now read once more when it lands (#1062). (#1217)
+- **The native desktop app captures replay clips on older servers.** If a server lacks the async capture route or records the old way, the app captures through the old route instead of failing, and says when the server can't show a preview for trimming. (#1346)
+- **A looping replay preview in the native desktop app no longer stops at the end of the selection.** It stopped when the player reached the end before its jump back to the start landed. (#1346)
 - **The Android app no longer shows an empty channel list for a moment when a community first loads.** The list could be read just before it arrived and its "loaded" state just after, so an empty list was shown as loaded until the next update (#1053). (#1217)
 
 ## [0.13.4] - 2026-12-08
