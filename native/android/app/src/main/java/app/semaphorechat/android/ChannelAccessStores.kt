@@ -40,6 +40,8 @@ interface ChannelAccessBackend {
     fun communityMembers(communityId: String): CommunityPeople
     suspend fun addPrivateMember(channelId: String, userId: String)
     suspend fun removePrivateMember(channelId: String, userId: String)
+    /** The user's right to remove people from private channels in [communityId]. */
+    fun canRemoveMembers(communityId: String): Boolean
     fun webhooks(channelId: String): Load<List<WebhookItem>>
     /** The new webhook's id and URL (the URL is in this answer only). */
     suspend fun createWebhook(channelId: String, name: String, avatarUrl: String?): Pair<String, String>
@@ -73,6 +75,7 @@ class CoreChannelAccess(private val core: SemaphoreCoreInterface) : ChannelAcces
 
     override suspend fun addPrivateMember(channelId: String, userId: String) = core.addPrivateMember(channelId, userId)
     override suspend fun removePrivateMember(channelId: String, userId: String) = core.removePrivateMember(channelId, userId)
+    override fun canRemoveMembers(communityId: String) = communityRights(core.communityPermissions(communityId))?.removePrivateMembers == true
 
     override fun webhooks(channelId: String): Load<List<WebhookItem>> {
         val view = core.webhooks(channelId)
@@ -98,6 +101,8 @@ data class ChannelMembersState(
     val confirmRemove: PersonRow? = null,
     val removing: Boolean = false,
     val removeError: String? = null,
+    /** The right to remove people: the question goes with it, and confirming checks it again. */
+    val canRemove: Boolean = true,
 ) {
     fun page(channel: ChannelAdminItem): ChannelMembersModel {
         val inside = (members as? Load.Ready)?.value
@@ -128,13 +133,24 @@ class ChannelMembersStore(
         val members = backend.privateMembers(channelId)
         val community = backend.communityMembers(communityId)
         state.update { it.copy(members = members, community = community.people, truncated = community.truncated) }
+        readRights()
+    }
+
+    private fun readRights() {
+        val can = backend.canRemoveMembers(communityId)
+        // A remove already on its way keeps its question until it lands.
+        state.update { it.copy(canRemove = can, confirmRemove = if (can || it.removing) it.confirmRemove else null, removeError = if (can || it.removing) it.removeError else null) }
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
         val mine = views.any {
             (it is ViewKey.PrivateMembers && it.channelId == channelId) || (it is ViewKey.Members && it.communityId == communityId)
         }
-        if (requested || mine || ViewKey.Session in views) read()
+        if (requested || mine || ViewKey.Session in views) {
+            read()
+        } else if (views.any { it is ViewKey.CommunityPermissions && it.communityId == communityId }) {
+            readRights()
+        }
     }
 
     fun setQuery(query: String) = state.update { it.copy(query = query) }
@@ -169,6 +185,7 @@ class ChannelMembersStore(
         state.update {
             val person = it.confirmRemove
             if (it.removing || person == null) return@update it
+            if (!it.canRemove) return@update it.copy(confirmRemove = null, removeError = null)
             target = person
             it.copy(removing = true, removeError = null)
         }

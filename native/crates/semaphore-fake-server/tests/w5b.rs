@@ -759,6 +759,33 @@ async fn overrides_work_on_a_channel_made_at_runtime() {
     assert_eq!(status, 404);
 }
 
+/// As the backend's `RequiredAnyActions(VIEW_BAN_LIST, TIMEOUT_USER)` on the timeout list: a
+/// moderator who can only set timeouts reads who is timed out, not the bans.
+#[tokio::test]
+async fn a_timeout_only_moderator_reads_the_timeouts_but_not_the_bans() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let (status, role) = post(
+        &client,
+        &base,
+        &format!("/api/roles/community/{couch}"),
+        json!({ "name": "Timer", "position": 15, "actions": ["TIMEOUT_USER", "READ_MEMBER"] }),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let role = role["id"].as_str().unwrap().to_owned();
+    server.act_as(&couch, Some(&id("u-marcus")), &[&role]);
+    let bearer = bearer_for(&client, &base, "marcus", &id("u-marcus")).await;
+    let read = |path: String| {
+        let (client, base, bearer) = (client.clone(), base.clone(), bearer.clone());
+        async move { send(&client, reqwest::Method::GET, &base, &path, &bearer, None).await }
+    };
+    let (status, body) = read(format!("/api/moderation/timeouts/{couch}")).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _) = read(format!("/api/moderation/bans/{couch}")).await;
+    assert_eq!(status, 403);
+}
+
 #[tokio::test]
 async fn moderate_as_acts_with_the_moderators_own_checks_and_events() {
     let (server, client, base) = showcase().await;

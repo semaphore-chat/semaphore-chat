@@ -427,6 +427,23 @@ class CommunityChannelsStoreTest {
     }
 
     @Test
+    fun losingTheRightToChangePrivacyShowsAndSavesTheChannelsRealState() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openEditor("clips")
+        store.setPrivate("clips", true)
+        assertTrue(store.form("clips").draft.isPrivate)
+        core.list[1] = ChannelAdminItem("clips", "clips", managePermissions = false)
+        store.read()
+        assertFalse(store.form("clips").canChangePrivate)
+        assertFalse(store.form("clips").draft.isPrivate)
+        store.setSlowmode("clips", 60)
+        store.save("clips")
+        advanceUntilIdle()
+        assertFalse(core.updates.single().second.isPrivate)
+    }
+
+    @Test
     fun deletingFromTheEditorRemovesTheChannel() = runTest {
         val core = FakeBackend()
         val store = store(core)

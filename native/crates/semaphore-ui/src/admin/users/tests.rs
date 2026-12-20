@@ -1,14 +1,16 @@
 //! The admin users page in a window: the filters and their debounce, the page's foot, the menu's
 //! allowed and off items, every dialog's event, and how a dialog waits on its change.
 
-use super::{SEARCH_DEBOUNCE, UsersEvent, UsersPage};
+use super::{NewPassword, SEARCH_DEBOUNCE, UsersEvent, UsersPage};
 use crate::dms::rig::{Rig, rig};
 use crate::messages::TimeFormat;
 use crate::messages::fixture::NOW_MS;
 use core::prelude::v1::test;
+use gpui_kit::component::input::Copy;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::*;
+use semaphore_core::CoreError;
 use semaphore_core::model::{
     AdminAction, AdminActionKind as K, AdminActionOutcome, AdminActionState, AdminNotAllowed as NA,
     AdminOp, AdminUserActions, AdminUserQuery, AdminUserRolesView, AdminUserRow, AdminUserView,
@@ -441,7 +443,7 @@ fn reset_password_sends_it(cx: &mut TestAppContext) {
         rig.events(),
         [UsersEvent::ResetPassword {
             user_id: "u-maple".into(),
-            password: "correct horse".into()
+            password: NewPassword("correct horse".into())
         }]
     );
 }
@@ -575,4 +577,231 @@ fn a_refused_change_stays_in_its_dialog(cx: &mut TestAppContext) {
         }],
         "no page error, no close"
     );
+}
+
+// ---- Generating, copying and forgetting the new password. ----
+
+const GENERATED: &str = "Tr0ub4dor&3xyzQ!";
+const SENTINEL: &str = "sentinel";
+
+fn fixed_password() -> Result<String, CoreError> {
+    Ok(GENERATED.to_owned())
+}
+
+fn no_random_source() -> Result<String, CoreError> {
+    Err(CoreError::Failed {
+        message: "no random source".into(),
+    })
+}
+
+/// The reset dialog open on Maple, with this generator and a known clipboard.
+fn reset_dialog(
+    cx: &mut TestAppContext,
+    generator: fn() -> Result<String, CoreError>,
+) -> Rig<UsersPage, UsersEvent> {
+    let rig = users_rig(cx, ready());
+    rig.with(cx, |page, _, cx| {
+        page.update(cx, |page, _| page.generator = generator)
+    });
+    open_menu(&rig, cx, maple());
+    rig.click(cx, "admin-user-reset-password");
+    rig.with(cx, |_, window, cx| {
+        window.activate_window();
+        cx.write_to_clipboard(ClipboardItem::new_string(SENTINEL.into()));
+    });
+    rig
+}
+
+fn clipboard(cx: &mut TestAppContext) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// The field's text, whether it is masked, and whether the page says it shows. A masked input
+/// keeps its text off the clipboard, so masking is read by copying the selection and seeing
+/// whether anything arrived; the clipboard is put back after.
+fn password_field(
+    rig: &Rig<UsersPage, UsersEvent>,
+    cx: &mut TestAppContext,
+) -> (String, bool, bool) {
+    let before = cx.read_from_clipboard();
+    let field = rig.with(cx, |page, window, cx| {
+        let field = page.read(cx).password.clone();
+        cx.write_to_clipboard(ClipboardItem::new_string("probe".into()));
+        field.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+        field
+    });
+    rig.with(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(Copy), cx)
+    });
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let (value, visible) = rig.with(cx, |page, _, cx| {
+        (
+            field.read(cx).value().to_string(),
+            page.read(cx).password_visible,
+        )
+    });
+    if let Some(before) = before {
+        cx.write_to_clipboard(before);
+    }
+    // An empty field copies nothing either way: it counts as masked when nothing was copied.
+    let masked = copied.as_deref() == Some("probe");
+    (value, masked, visible)
+}
+
+#[gpui_kit::test]
+fn generate_fills_and_shows_the_password_and_enables_reset(cx: &mut TestAppContext) {
+    let rig = reset_dialog(cx, fixed_password);
+    assert_eq!(password_field(&rig, cx), (String::new(), true, false));
+    assert!(
+        !rig.has(cx, "admin-reset-password-copy"),
+        "nothing to copy yet"
+    );
+    rig.click(cx, "admin-reset-password-save");
+    assert!(rig.events().is_empty(), "nothing typed, nothing sent");
+
+    rig.click(cx, "admin-reset-password-generate");
+    assert_eq!(password_field(&rig, cx), (GENERATED.into(), false, true));
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some(SENTINEL),
+        "generating leaves the clipboard alone"
+    );
+
+    rig.click(cx, "admin-reset-password-save");
+    assert_eq!(
+        rig.events(),
+        [UsersEvent::ResetPassword {
+            user_id: "u-maple".into(),
+            password: NewPassword(GENERATED.into())
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn copy_appears_with_text_and_writes_the_clipboard(cx: &mut TestAppContext) {
+    let rig = reset_dialog(cx, fixed_password);
+    assert!(!rig.has(cx, "admin-reset-password-copy"));
+    type_password(&rig, cx, "typed by hand");
+    assert!(
+        rig.has(cx, "admin-reset-password-copy"),
+        "any text can be copied"
+    );
+    rig.click(cx, "admin-reset-password-generate");
+    assert!(!rig.has(cx, "admin-reset-password-copied"));
+    assert_eq!(clipboard(cx).as_deref(), Some(SENTINEL));
+
+    rig.click(cx, "admin-reset-password-copy");
+    assert_eq!(clipboard(cx).as_deref(), Some(GENERATED));
+    assert!(rig.has(cx, "admin-reset-password-copied"));
+}
+
+#[gpui_kit::test]
+fn a_failed_generate_says_so_and_changes_nothing(cx: &mut TestAppContext) {
+    let rig = reset_dialog(cx, no_random_source);
+    rig.click(cx, "admin-reset-password-generate");
+    assert!(rig.has(cx, "admin-reset-password-generate-failed"));
+    rig.with(cx, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label("Couldn't generate a password. Try again.")
+                .is_some()
+        );
+    });
+    assert_eq!(password_field(&rig, cx), (String::new(), true, false));
+    assert_eq!(clipboard(cx).as_deref(), Some(SENTINEL));
+    rig.click(cx, "admin-reset-password-save");
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn closing_forgets_the_password_and_masks_the_field(cx: &mut TestAppContext) {
+    let rig = reset_dialog(cx, fixed_password);
+    rig.click(cx, "admin-reset-password-generate");
+    rig.click(cx, "admin-reset-password-copy");
+    assert_eq!(password_field(&rig, cx), (GENERATED.into(), false, true));
+
+    rig.click(cx, "admin-reset-password-cancel");
+    // Not reopened: the value is gone as soon as the dialog is.
+    assert_eq!(password_field(&rig, cx), (String::new(), true, false));
+
+    open_menu(&rig, cx, maple());
+    rig.click(cx, "admin-user-reset-password");
+    assert_eq!(password_field(&rig, cx), (String::new(), true, false));
+    assert!(!rig.has(cx, "admin-reset-password-copied"));
+    assert!(!rig.has(cx, "admin-reset-password-generate-failed"));
+    assert!(!rig.has(cx, "admin-reset-password-copy"));
+}
+
+#[gpui_kit::test]
+fn a_successful_reset_forgets_the_password_and_masks_the_field(cx: &mut TestAppContext) {
+    let rig = reset_dialog(cx, fixed_password);
+    rig.click(cx, "admin-reset-password-generate");
+    rig.click(cx, "admin-reset-password-save");
+    assert_eq!(rig.events().len(), 1);
+    feed_user(
+        &rig,
+        cx,
+        user_view(maple(), ended(K::SetUserPassword, "u-maple", 1, None)),
+    );
+    assert_eq!(rig.events().last(), Some(&UsersEvent::CloseUser));
+    assert_eq!(password_field(&rig, cx), (String::new(), true, false));
+}
+
+#[gpui_kit::test]
+fn the_server_refusing_keeps_the_dialog_and_its_text(cx: &mut TestAppContext) {
+    let rig = reset_dialog(cx, fixed_password);
+    rig.click(cx, "admin-reset-password-generate");
+    rig.click(cx, "admin-reset-password-save");
+    feed_user(
+        &rig,
+        cx,
+        user_view(
+            maple(),
+            ended(K::SetUserPassword, "u-maple", 1, Some("Not allowed")),
+        ),
+    );
+    assert!(rig.has(cx, "admin-reset-password-field"));
+    assert_eq!(password_field(&rig, cx), (GENERATED.into(), false, true));
+}
+
+#[test]
+fn a_reset_event_never_prints_the_password() {
+    let event = UsersEvent::ResetPassword {
+        user_id: "u-maple".into(),
+        password: NewPassword("hunter2-hunter2".into()),
+    };
+    let printed = format!(
+        "{event:?} {event:#?} {:?}",
+        NewPassword("hunter2-hunter2".into())
+    );
+    assert!(!printed.contains("hunter2"), "{printed}");
+    assert!(printed.contains("NewPassword(..)"), "{printed}");
+}
+
+// ---- The rows' dates. ----
+
+#[gpui_kit::test]
+fn a_row_shows_when_they_joined_and_were_last_seen(cx: &mut TestAppContext) {
+    let rig = users_rig_rows(cx, vec![maple()]);
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find_by_label("Joined Oct 1, 2025").is_some());
+        assert!(window.try_find_by_label("Last seen Nov 4, 2026").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn a_row_with_no_activity_says_so(cx: &mut TestAppContext) {
+    let quiet = AdminUserRow {
+        last_seen_ms: None,
+        ..maple()
+    };
+    let rig = users_rig_rows(cx, vec![quiet]);
+    rig.with(cx, |_, window, _| {
+        assert!(window.try_find_by_label("No activity recorded").is_some());
+        assert!(window.try_find_by_label("Joined Oct 1, 2025").is_some());
+        assert!(window.try_find_by_label("Last seen Nov 4, 2026").is_none());
+    });
 }

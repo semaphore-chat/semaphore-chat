@@ -8,15 +8,18 @@
 //! a view this page is never fed, so nothing here can follow it. Its dialog sends and closes; a
 //! refusal shows on the storage page, as it does on the web.
 
-use super::{Panel, UsersEvent, UsersPage};
+use super::{NewPassword, Panel, UsersEvent, UsersPage};
 use crate::community_settings::common::{field_error, loading_rows, server_error, who};
 use crate::community_settings::rules::{act, failure, js_len, running};
-use crate::kit::{Alert, Button, ButtonSize, Dialog, Severity, TextField, Variant, spacing, text};
+use crate::kit::{
+    Alert, Button, ButtonSize, Dialog, PasswordField, Severity, TextField, Variant, spacing, text,
+};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, AdminUserRow, InstanceRoleRef, LoadState};
+use semaphore_design::LoungeIcon;
 use std::rc::Rc;
 
 /// A dialog button's handler: a click, or the dialog's own close request.
@@ -78,9 +81,16 @@ impl UsersPage {
         self.pending = None;
         self.error = None;
         match panel {
-            Panel::ResetPassword => self
-                .password
-                .update(cx, |field, cx| field.set_value("", window, cx)),
+            Panel::ResetPassword => {
+                self.password.update(cx, |field, cx| {
+                    field.set_value("", window, cx);
+                    field.set_masked(true, window, cx);
+                });
+                self.password_visible = false;
+                self.password_copied = false;
+                self.password_failed = false;
+                self.clear_password = false;
+            }
             Panel::Quota => {
                 let gib = self
                     .open_row()
@@ -91,6 +101,32 @@ impl UsersPage {
             }
             _ => {}
         }
+        cx.notify();
+    }
+
+    /// Generate: a password into the field, shown, and nothing on the clipboard.
+    pub(super) fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.password_copied = false;
+        match (self.generator)() {
+            Ok(password) => {
+                self.password_failed = false;
+                self.password_visible = true;
+                self.password
+                    .update(cx, |field, cx| field.set_value(password, window, cx));
+            }
+            Err(_) => self.password_failed = true,
+        }
+        cx.notify();
+    }
+
+    /// Copy: what the field holds goes on the clipboard, and the dialog says so.
+    pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
+        let password = self.password.read(cx).value().to_string();
+        if password.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(password));
+        self.password_copied = true;
         cx.notify();
     }
 
@@ -195,16 +231,77 @@ impl UsersPage {
                                 .text_color(sem.role.text_secondary),
                         )
                         .child(
-                            TextField::new(
+                            PasswordField::new(
                                 "admin-reset-password-field",
                                 &self.password,
                                 "New password",
                             )
                             .disabled(busy)
-                            .error(invalid.is_some()),
+                            .error(invalid.is_some())
+                            .visible(self.password_visible)
+                            .on_visibility({
+                                let page = cx.weak_entity();
+                                move |visible, _, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.password_visible = visible;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }
+                            }),
                         )
-                        .children(invalid.map(|message| {
-                            inline_error("admin-reset-password-error", message, cx)
+                        .children(
+                            invalid.map(|message| {
+                                inline_error("admin-reset-password-error", message, cx)
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(spacing(1.))
+                                .child(
+                                    Button::new("admin-reset-password-generate", "Generate")
+                                        .soft()
+                                        .size(ButtonSize::Sm)
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|page, _, window, cx| {
+                                            page.generate(window, cx)
+                                        })),
+                                )
+                                .children((!typed.is_empty()).then(|| {
+                                    Button::new("admin-reset-password-copy", "Copy")
+                                        .ghost()
+                                        .size(ButtonSize::Sm)
+                                        .start_icon(LoungeIcon::Copy)
+                                        .on_click(cx.listener(|page, _, _, cx| page.copy(cx)))
+                                })),
+                        )
+                        .children(self.password_copied.then(|| {
+                            div()
+                                .id("admin-reset-password-copied")
+                                .test_support()
+                                .role(Role::Status)
+                                .aria_label("Copied to clipboard.")
+                                .child(
+                                    text(Variant::Caption, "Copied to clipboard.")
+                                        .text_color(sem.role.positive),
+                                )
+                        }))
+                        .children(self.password_failed.then(|| {
+                            div()
+                                .id("admin-reset-password-generate-failed")
+                                .test_support()
+                                .role(Role::Alert)
+                                .aria_label("Couldn't generate a password. Try again.")
+                                .child(
+                                    text(
+                                        Variant::Caption,
+                                        "Couldn't generate a password. Try again.",
+                                    )
+                                    .text_color(sem.role.danger),
+                                )
                         })),
                 )
                 .action(
@@ -553,7 +650,10 @@ impl UsersPage {
                 }
                 self.send(
                     AdminActionKind::SetUserPassword,
-                    UsersEvent::ResetPassword { user_id, password },
+                    UsersEvent::ResetPassword {
+                        user_id,
+                        password: NewPassword(password),
+                    },
                     cx,
                 );
             }

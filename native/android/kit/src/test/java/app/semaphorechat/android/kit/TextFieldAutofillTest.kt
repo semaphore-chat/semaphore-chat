@@ -4,6 +4,7 @@ package app.semaphorechat.android.kit
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -45,5 +46,22 @@ class TextFieldAutofillTest {
         rule.onNodeWithContentDescription("New password").assert(holds(ContentType.NewPassword))
         rule.onNodeWithContentDescription("Email").assert(holds(ContentType.EmailAddress))
         rule.onNodeWithContentDescription("Search").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentType))
+    }
+
+    @Test
+    fun aPasswordFieldWithNoContentTypeIsMarkedNotForAutofill() {
+        rule.setContent {
+            SemaphoreTheme(palette = STORY_THEMES.first().palette) {
+                KitRoot {
+                    Column {
+                        PasswordField("", {}, label = "Theirs", contentType = null)
+                        PasswordField("", {}, label = "Mine")
+                    }
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Theirs").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentType))
+        rule.onNodeWithContentDescription("Theirs").assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDataType, ContentDataType.None))
+        rule.onNodeWithContentDescription("Mine").assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, ContentType.Password))
     }
 }

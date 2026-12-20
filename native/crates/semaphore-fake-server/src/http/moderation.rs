@@ -718,7 +718,14 @@ async fn timeouts(
     Path(community_id): Path<String>,
 ) -> Response {
     let actor = inner.user_of(super::bearer_token(&headers));
-    let result = rbac::guard(&inner, &actor, &community_id, &["VIEW_BAN_LIST"]).map(|()| {
+    // As the real server: a ban-list viewer and a timeout-only moderator both see who is timed out.
+    let result = rbac::guard_any(
+        &inner,
+        &actor,
+        &community_id,
+        &["VIEW_BAN_LIST", "TIMEOUT_USER"],
+    )
+    .map(|()| {
         let now = inner.now();
         let mut rows: Vec<(String, rbac::Timeout)> =
             rbac::community(&inner, &community_id, |state, _| {

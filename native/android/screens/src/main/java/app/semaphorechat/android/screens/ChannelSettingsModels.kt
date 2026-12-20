@@ -96,8 +96,10 @@ data class ChannelRights(
     val create: Boolean = false,
     val update: Boolean = false,
     val delete: Boolean = false,
-    /** CREATE_MEMBER and DELETE_MEMBER: a private channel's Members. */
-    val members: Boolean = false,
+    /** CREATE_MEMBER: a private channel's Add members. */
+    val addMembers: Boolean = false,
+    /** DELETE_MEMBER: a private channel's Remove. */
+    val removeMembers: Boolean = false,
     /** MANAGE_WEBHOOKS: a text channel's Webhooks. */
     val webhooks: Boolean = false,
 ) {
@@ -106,14 +108,16 @@ data class ChannelRights(
             create = rights?.createChannel == true,
             update = rights?.updateChannel == true,
             delete = rights?.deleteChannel == true,
-            members = rights?.managePrivateMembers == true,
+            addMembers = rights?.addPrivateMembers == true,
+            removeMembers = rights?.removePrivateMembers == true,
             webhooks = rights?.manageWebhooks == true,
         )
     }
 }
 
-/** A private channel's Members is offered with the members right. */
-fun canManageMembers(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.members && channel.isPrivate
+/** A private channel's Members is offered with either member right. */
+fun canManageMembers(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
+    (rights.addMembers || rights.removeMembers) && channel.isPrivate
 
 /** A text channel's Webhooks is offered with MANAGE_WEBHOOKS (voice rooms have none). */
 fun canManageWebhooks(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.webhooks && channel.type == ChannelType.Text
@@ -128,6 +132,17 @@ fun canManagePermissions(channel: ChannelAdminItem): Boolean = channel.managePer
 fun canOpenChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
     rights.update || canDeleteChannel(channel, rights) || canManageMembers(channel, rights) || canManageWebhooks(channel, rights) ||
         canManagePermissions(channel)
+
+/** The Private switch's line once it has been moved off the saved state (the desktop's words); null: not moved. */
+fun privateMovedNote(channel: ChannelAdminItem, draftPrivate: Boolean): String? = when {
+    draftPrivate == channel.isPrivate -> null
+    !draftPrivate -> ChannelText.PRIVATE_MOVED_OFF
+    channel.name == "general" -> ChannelText.PRIVATE_MOVED_ON_GENERAL
+    else -> ChannelText.PRIVATE_MOVED_ON
+}
+
+/** Privacy changes with UPDATE_CHANNEL and the channel's MANAGE_CHANNEL_PERMISSIONS. */
+fun canChangePrivacy(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.update && channel.managePermissions == true
 
 /** Delete channel is offered with DELETE_CHANNEL, never on `general` (the web's `canDeleteChannel`). */
 fun canDeleteChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.delete && channel.name != "general"
@@ -235,7 +250,7 @@ data class ChannelEditForm(
     /** UPDATE_CHANNEL: without it the fields show disabled, with why. */
     val canEdit: Boolean = false,
     val canDelete: Boolean = false,
-    /** A private channel, and the members right: the Members row. */
+    /** A private channel, and either member right: the Members row. */
     val canMembers: Boolean = false,
     /** A text channel, and MANAGE_WEBHOOKS: the Webhooks row. */
     val canWebhooks: Boolean = false,
@@ -288,6 +303,10 @@ object ChannelText {
     const val VOICE_DESCRIPTION = "Talk, share video and your screen."
     const val PRIVATE = "Private channel"
     const val PRIVATE_DESCRIPTION = "Only members you add can see it."
+    const val PRIVATE_MOVED_ON = "Only you and people already on its member list keep access. Add others under Private channels."
+    const val PRIVATE_MOVED_ON_GENERAL =
+        "Only you and people already on its member list keep access, and new members aren't added any more. Add others under Private channels."
+    const val PRIVATE_MOVED_OFF = "Everyone in the community will see it, including its past messages."
     const val PRIVATE_LOCKED = "You can't change who sees this channel."
     const val PRIVATE_CHECKING = "Checking your permissions…"
     const val NAME_EMPTY = "Enter a name for the channel."
@@ -371,6 +390,10 @@ data class ChannelMembersModel(
     val confirmRemove: PersonRow? = null,
     val removing: Boolean = false,
     val removeError: String? = null,
+    /** CREATE_MEMBER: the Add group shows. */
+    val canAdd: Boolean = true,
+    /** DELETE_MEMBER: each row's remove button shows. */
+    val canRemove: Boolean = true,
 )
 
 class ChannelMembersActions(

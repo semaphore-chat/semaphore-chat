@@ -22,6 +22,7 @@ import app.semaphorechat.android.screens.InstanceRights
 import app.semaphorechat.android.screens.InstanceStoragePage
 import app.semaphorechat.android.screens.InstanceSettingsForm
 import app.semaphorechat.android.screens.InstanceUserRow
+import app.semaphorechat.android.screens.InviteCommunitiesState
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
@@ -35,8 +36,11 @@ import app.semaphorechat.android.screens.StorageFilter
 import app.semaphorechat.android.screens.UserActions
 import app.semaphorechat.android.screens.UserActionsModel
 import app.semaphorechat.android.screens.UserPanel
+import app.semaphorechat.android.screens.ChatFormat
 import app.semaphorechat.android.screens.UsersQuery
+import app.semaphorechat.android.screens.UsersStatusFilter
 import app.semaphorechat.android.screens.sections
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
@@ -44,12 +48,16 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.semaphore.AdminUserActions
 import uniffi.semaphore.AdminUserQuery
+import uniffi.semaphore.AdminUserRow
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
 
 /** The instance admin store over a fake core: rights, each page, every action and its failure. */
@@ -130,12 +138,17 @@ class InstanceAdminStoreTest {
         val deletes = mutableListOf<String>()
         val owners = mutableListOf<Pair<String, Boolean>>()
         val passwords = mutableListOf<Pair<String, String>>()
+        var generated = "aB3x9Qk2Lm7Pw4Rt"
+        var generateFails = false
         val assigned = mutableListOf<Pair<String, String>>()
         val unassigned = mutableListOf<Pair<String, String>>()
         var actionFails = false
         var actionGate: CompletableDeferred<Unit>? = null
         val drafts = mutableListOf<InviteDraftValues>()
+        var inviteCommunities = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        var inviteCommunitiesState = InviteCommunitiesState.Ready
         var createFails = false
+        var createGate: CompletableDeferred<Unit>? = null
         val deletedInvites = mutableListOf<String>()
         var deleteFails = false
         var patches = mutableListOf<SettingsPatchValues>()
@@ -228,6 +241,11 @@ class InstanceAdminStoreTest {
             passwords += userId to password
         }
 
+        override fun generatePassword(): String {
+            if (generateFails) throw CoreException.Failed("no random source")
+            return generated
+        }
+
         override suspend fun deleteUser(userId: String) {
             action()
             deletes += userId
@@ -246,6 +264,7 @@ class InstanceAdminStoreTest {
         override fun invites(rights: InstanceRights) = invites
 
         override suspend fun createInvite(draft: InviteDraftValues): String {
+            createGate?.await()
             action(gate = false)
             if (createFails) throw CoreException.Refused("FORBIDDEN", "That invite is not allowed")
             drafts += draft
@@ -260,7 +279,7 @@ class InstanceAdminStoreTest {
 
         override fun inviteLink(code: String) = "https://chat.example/#/join/$code"
 
-        override fun communities() = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        override fun communities() = InviteCommunitiesRead(inviteCommunities, inviteCommunitiesState)
 
         override fun adminCommunities(search: String): CommunitiesRead {
             communityReads++
@@ -506,6 +525,44 @@ class InstanceAdminStoreTest {
     }
 
     @Test
+    fun generatingAPasswordFillsAndShowsItAndClearingHidesIt() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.ResetPassword)
+        store.generatePassword()
+        assertEquals("aB3x9Qk2Lm7Pw4Rt", store.model.value.user.password)
+        assertTrue(store.model.value.user.passwordVisible)
+        store.setPasswordVisible(false)
+        assertFalse(store.model.value.user.passwordVisible)
+        store.generatePassword()
+        store.cancelPanel()
+        assertEquals("", store.model.value.user.password)
+        assertFalse(store.model.value.user.passwordVisible)
+        store.askPanel(UserPanel.ResetPassword)
+        store.generatePassword()
+        store.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf("u1" to "aB3x9Qk2Lm7Pw4Rt"), core.passwords)
+        assertEquals("", store.model.value.user.password)
+        assertFalse(store.model.value.user.passwordVisible)
+    }
+
+    @Test
+    fun aFailedGenerateSaysSoAndKeepsTheField() = runTest {
+        val core = FakeBackend().apply { generateFails = true }
+        val store = InstanceAdminStore(core, this)
+        store.openUser("u1")
+        store.askPanel(UserPanel.ResetPassword)
+        store.setPassword("typed-password")
+        store.setPasswordVisible(true)
+        store.generatePassword()
+        assertEquals(InstanceAdminText.GENERATE_FAILED, store.model.value.user.error)
+        assertEquals("typed-password", store.model.value.user.password)
+        assertTrue(store.model.value.user.passwordVisible)
+    }
+
+    @Test
     fun ownerAndPasswordChangesGoThroughTheirDialogs() = runTest {
         val core = FakeBackend()
         val store = InstanceAdminStore(core, this)
@@ -564,6 +621,61 @@ class InstanceAdminStoreTest {
     }
 
     @Test
+    fun theBannedTileOpensUsersFilteredAndOtherOpensAreNot() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Dashboard)
+        store.openBannedUsers()
+        assertEquals(InstanceAdminSection.Users, store.model.value.section)
+        assertEquals(UsersQuery(status = UsersStatusFilter.Banned), store.model.value.users.query)
+        assertEquals(UsersStatusFilter.Banned, core.queries.last().status)
+        store.open(InstanceAdminSection.Dashboard)
+        store.startUsers()
+        store.open(InstanceAdminSection.Users)
+        assertEquals(UsersQuery(), store.model.value.users.query)
+        assertEquals(UsersQuery(), core.queries.last())
+    }
+
+    @Test
+    fun aRotationOrComingBackFromAUserKeepsTheFilters() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.openBannedUsers()
+        // What the host does for a rotation: the page goes and comes back.
+        store.close(InstanceAdminSection.Users)
+        store.open(InstanceAdminSection.Users)
+        assertEquals(UsersQuery(status = UsersStatusFilter.Banned), store.model.value.users.query)
+        // And for a user's page opened from the list, then Back.
+        store.close(InstanceAdminSection.Users)
+        store.openUser("u1")
+        store.closeUser()
+        store.open(InstanceAdminSection.Users)
+        assertEquals(UsersQuery(status = UsersStatusFilter.Banned), store.model.value.users.query)
+        assertEquals(UsersStatusFilter.Banned, core.queries.last().status)
+    }
+
+    @Test
+    fun lastSeenComesFromCoreAndIsAbsentWhenThereIsNoActivity() = runTest {
+        val format = ChatFormat(ZoneId.of("UTC"), use24Hour = true) { 0L }
+        val coreRow = AdminUserRow(
+            user = UserView("u1", "ada", "Ada Lovelace", null),
+            email = null,
+            isOwner = false,
+            banned = false,
+            bannedAtMs = null,
+            createdAtMs = 0L,
+            lastSeenMs = 0L,
+            storageUsedBytes = 0uL,
+            storageQuotaBytes = 0uL,
+            actions = AdminUserActions(null, null, null, null, null, null, null),
+        )
+        assertEquals("Last seen Jan 1, 1970", userRow(coreRow, format).lastSeen)
+        assertNull(userRow(coreRow.copy(lastSeenMs = null), format).lastSeen)
+    }
+
+    @Test
     fun anInviteIsMadeForThePickedCommunitiesWithTheChosenExpiry() = runTest {
         val core = FakeBackend()
         val store = InstanceAdminStore(core, this)
@@ -582,6 +694,123 @@ class InstanceAdminStoreTest {
     }
 
     @Test
+    fun anInviteWithNoCommunityJoinsTheInstanceOnly() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        store.toggleCommunity("c2", false)
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals(listOf(InviteDraftValues(emptyList(), null, null)), core.drafts)
+        assertNull(store.model.value.invites.create)
+    }
+
+    @Test
+    fun anInviteWithNoCommunitiesToPickJoinsTheInstanceOnly() = runTest {
+        val core = FakeBackend().apply { inviteCommunities = emptyList() }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        assertTrue(store.model.value.invites.create!!.picked.isEmpty())
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals(listOf(InviteDraftValues(emptyList(), null, null)), core.drafts)
+    }
+
+    @Test
+    fun whileTheCommunitiesLoadCreateWaitsAndTheListFillsInWithTheDefaultPicks() = runTest {
+        val core = FakeBackend().apply {
+            inviteCommunities = emptyList()
+            inviteCommunitiesState = InviteCommunitiesState.Loading
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        assertTrue(store.model.value.invites.create!!.communitiesLoading)
+        store.submitCreate()
+        advanceUntilIdle()
+        assertTrue("Create is off while they load", core.drafts.isEmpty())
+        core.inviteCommunities = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        core.inviteCommunitiesState = InviteCommunitiesState.Ready
+        store.refresh(setOf(ViewKey.Communities), false)
+        val create = store.model.value.invites.create!!
+        assertEquals(2, create.communities.size)
+        assertEquals(setOf("c2"), create.picked)
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals(listOf(InviteDraftValues(listOf("c2"), null, null)), core.drafts)
+    }
+
+    @Test
+    fun aListThatArrivesLateKeepsWhatTheAdminPicked() = runTest {
+        val core = FakeBackend().apply {
+            inviteCommunities = emptyList()
+            inviteCommunitiesState = InviteCommunitiesState.Failed
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        assertEquals(InviteCommunitiesState.Failed, store.model.value.invites.create!!.communitiesState)
+        store.toggleCommunity("c1", true)
+        core.inviteCommunities = listOf(InviteCommunityChoice("c1", "Lumen"), InviteCommunityChoice("c2", "Default"))
+        core.inviteCommunitiesState = InviteCommunitiesState.Ready
+        store.refresh(setOf(ViewKey.Communities), false)
+        assertEquals(setOf("c1"), store.model.value.invites.create!!.picked)
+    }
+
+    @Test
+    fun communitiesThatFailedToLoadStillLetCreateWork() = runTest {
+        val core = FakeBackend().apply {
+            inviteCommunities = emptyList()
+            inviteCommunitiesState = InviteCommunitiesState.Failed
+        }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals(listOf(InviteDraftValues(emptyList(), null, null)), core.drafts)
+    }
+
+    @Test
+    fun aNewInviteCopiesItsLinkUntilConsumed() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        store.submitCreate()
+        advanceUntilIdle()
+        assertEquals("new", store.model.value.invites.copied)
+        assertEquals("https://chat.example/#/join/new", store.model.value.invites.createdLink)
+        store.consumeCreatedLink()
+        assertNull(store.model.value.invites.createdLink)
+    }
+
+    @Test
+    fun anInviteCreatedAfterLeavingInvitesIsNotCopied() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val core = FakeBackend().apply { createGate = gate }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Invites)
+        store.openCreate()
+        store.submitCreate()
+        runCurrent()
+        store.close(InstanceAdminSection.Invites)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(store.model.value.invites.createdLink)
+        assertNull(store.model.value.invites.copied)
+    }
+
+    @Test
     fun aRefusedInviteStaysInTheDialogWithWhy() = runTest {
         val core = FakeBackend().apply { createFails = true }
         val store = InstanceAdminStore(core, this)
@@ -593,6 +822,8 @@ class InstanceAdminStoreTest {
         val create = store.model.value.invites.create!!
         assertTrue(create.error!!.contains("not allowed"))
         assertTrue(!create.busy)
+        assertNull(store.model.value.invites.createdLink)
+        assertNull(store.model.value.invites.copied)
     }
 
     @Test

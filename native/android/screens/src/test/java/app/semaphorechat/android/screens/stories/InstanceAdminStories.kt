@@ -40,6 +40,7 @@ import app.semaphorechat.android.screens.InstanceStorageScreen
 import app.semaphorechat.android.screens.InstanceUserRow
 import app.semaphorechat.android.screens.InstanceUsersPage
 import app.semaphorechat.android.screens.InstanceUsersScreen
+import app.semaphorechat.android.screens.InviteCommunitiesState
 import app.semaphorechat.android.screens.InviteCommunityChoice
 import app.semaphorechat.android.screens.InviteCreateModel
 import app.semaphorechat.android.screens.InviteExpiryChoice
@@ -92,6 +93,7 @@ private fun user(
     email: String? = null,
     owner: Boolean = false,
     banned: Boolean = false,
+    lastSeen: String? = "Last seen Dec 18, 2026",
     actions: UserActionsModel = UserActionsModel(),
 ) = InstanceUserRow(
     id = id,
@@ -102,6 +104,7 @@ private fun user(
     banned = banned,
     storage = "1.2 GB of 50 GB",
     joined = "Joined Nov 3, 2025",
+    lastSeen = lastSeen,
     actions = actions,
 )
 
@@ -361,6 +364,7 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     Story("instance-admin-users-long") { users(InstanceUsersPage(rows = Load.Ready(List(14) { i -> user("u$i", "user$i", "A Long Display Name Number $i", "user$i@example.com") }))) },
     // One user.
     Story("instance-admin-user") { userPage(UserPageModel(user = Load.Ready(ADA), roles = Load.Ready(InstanceRolesModel()))) },
+    Story("instance-admin-user-no-activity") { userPage(UserPageModel(user = Load.Ready(ADA.copy(lastSeen = null)))) },
     Story("instance-admin-user-banned") { userPage(UserPageModel(user = Load.Ready(BANNED))) },
     Story("instance-admin-user-owner") { userPage(UserPageModel(user = Load.Ready(ADA.copy(isOwner = true)))) },
     Story("instance-admin-user-blocked") {
@@ -416,6 +420,16 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     Story("instance-admin-user-owner-dialog") { userPage(UserPageModel(user = Load.Ready(ADA), panel = UserPanel.Owner)) },
     Story("instance-admin-user-owner-dialog-remove") { userPage(UserPageModel(user = Load.Ready(ADA.copy(isOwner = true)), panel = UserPanel.Owner)) },
     Story("instance-admin-user-password") { userPage(UserPageModel(user = Load.Ready(ADA), panel = UserPanel.ResetPassword)) },
+    Story("instance-admin-user-password-generated") {
+        userPage(
+            UserPageModel(
+                user = Load.Ready(ADA),
+                panel = UserPanel.ResetPassword,
+                password = "aB3x9Qk2Lm7Pw4Rt",
+                passwordVisible = true,
+            ),
+        )
+    },
     Story("instance-admin-user-password-short") {
         userPage(UserPageModel(user = Load.Ready(ADA), panel = UserPanel.ResetPassword, password = "short"))
     },
@@ -461,11 +475,58 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
             onBack = {},
         )
     },
+    Story("instance-admin-invites-create-no-community") {
+        InstanceInvitesScreen(
+            InstanceInvitesPage(
+                Load.Ready(INVITES),
+                create = InviteCreateModel(
+                    communities = listOf(InviteCommunityChoice("c1", "Lumen Studio"), InviteCommunityChoice("c2", "Design Guild")),
+                    picked = emptySet(),
+                ),
+            ),
+            ALL,
+            InvitesActions(),
+            onBack = {},
+        )
+    },
+    Story("instance-admin-invites-create-none-exist") {
+        InstanceInvitesScreen(
+            InstanceInvitesPage(
+                Load.Ready(INVITES),
+                create = InviteCreateModel(communities = emptyList(), picked = emptySet()),
+            ),
+            ALL,
+            InvitesActions(),
+            onBack = {},
+        )
+    },
+    Story("instance-admin-invites-create-communities-loading") {
+        InstanceInvitesScreen(
+            InstanceInvitesPage(
+                Load.Ready(INVITES),
+                create = InviteCreateModel(communitiesState = InviteCommunitiesState.Loading),
+            ),
+            ALL,
+            InvitesActions(),
+            onBack = {},
+        )
+    },
+    Story("instance-admin-invites-create-communities-failed") {
+        InstanceInvitesScreen(
+            InstanceInvitesPage(
+                Load.Ready(INVITES),
+                create = InviteCreateModel(communitiesState = InviteCommunitiesState.Failed),
+            ),
+            ALL,
+            InvitesActions(),
+            onBack = {},
+        )
+    },
     Story("instance-admin-invites-create-invalid") {
         InstanceInvitesScreen(
             InstanceInvitesPage(
                 Load.Ready(INVITES),
-                create = InviteCreateModel(maxUses = "x", communities = listOf(InviteCommunityChoice("c1", "Lumen Studio")), tried = true),
+                create = InviteCreateModel(maxUses = "x", communities = listOf(InviteCommunityChoice("c1", "Lumen Studio"))),
             ),
             ALL,
             InvitesActions(),

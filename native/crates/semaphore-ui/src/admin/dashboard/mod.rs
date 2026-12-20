@@ -37,10 +37,12 @@ mod tests;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DashboardEvent {
-    /// An attention item's action or a tile: open an admin page (Storage with its filter).
+    /// An attention item's action or a tile: open an admin page (Storage with its usage filter,
+    /// Users with its Status filter: `Some(true)` is the Banned tile's).
     Open {
         page: AdminPage,
         storage_min_percent: Option<u32>,
+        users_banned: Option<bool>,
     },
     /// The LiveKit item's "Setup guide": open the URL in the browser.
     OpenUrl(String),
@@ -125,6 +127,8 @@ struct Tile {
     value: u64,
     icon: LoungeIcon,
     page: Option<AdminPage>,
+    /// Opens the page on its banned users only.
+    banned: bool,
 }
 
 fn tiles(stats: &InstanceStats) -> [Tile; 6] {
@@ -135,6 +139,7 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             value: stats.total_users,
             icon: LoungeIcon::Users,
             page: Some(AdminPage::Users),
+            banned: false,
         },
         Tile {
             id: "admin-tile-communities",
@@ -142,6 +147,7 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             value: stats.total_communities,
             icon: LoungeIcon::LayoutGrid,
             page: Some(AdminPage::Communities),
+            banned: false,
         },
         Tile {
             id: "admin-tile-channels",
@@ -150,6 +156,7 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             // The web's Chat icon; in this icon set it draws the same as Message, so Forum tells them apart.
             icon: LoungeIcon::MessagesSquare,
             page: Some(AdminPage::Communities),
+            banned: false,
         },
         Tile {
             id: "admin-tile-messages",
@@ -157,6 +164,7 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             value: stats.total_messages,
             icon: LoungeIcon::MessageSquare,
             page: None,
+            banned: false,
         },
         Tile {
             id: "admin-tile-invites",
@@ -164,14 +172,15 @@ fn tiles(stats: &InstanceStats) -> [Tile; 6] {
             value: stats.active_invites,
             icon: LoungeIcon::Link,
             page: Some(AdminPage::Invites),
+            banned: false,
         },
         Tile {
             id: "admin-tile-banned",
             label: "Banned users",
             value: stats.banned_users,
             icon: LoungeIcon::Ban,
-            // Gap: the web opens Users filtered to banned users; the frozen `Open` event has no users filter.
             page: Some(AdminPage::Users),
+            banned: true,
         },
     ]
 }
@@ -309,6 +318,7 @@ impl DashboardPage {
                 DashboardEvent::Open {
                     page: *page,
                     storage_min_percent: *storage_min_percent,
+                    users_banned: None,
                 },
                 page_locked(&self.caps, *page),
             ),
@@ -468,6 +478,7 @@ impl DashboardPage {
         let sem = cx.sem().clone();
         let locked = tile.page.and_then(|page| page_locked(&self.caps, page));
         let opens = tile.page.filter(|_| locked.is_none());
+        let banned = tile.banned;
         let chevron = || design_icon(LoungeIcon::ChevronRight, 24., sem.role.text_dim);
         let icon = design_icon(tile.icon, 24., sem.role.text_secondary);
         let words = div()
@@ -522,6 +533,7 @@ impl DashboardPage {
                                 cx.emit(DashboardEvent::Open {
                                     page,
                                     storage_min_percent: None,
+                                    users_banned: banned.then_some(true),
                                 })
                             })
                             .ok();
@@ -561,6 +573,7 @@ impl DashboardPage {
                         cx.emit(DashboardEvent::Open {
                             page: AdminPage::Storage,
                             storage_min_percent: None,
+                            users_banned: None,
                         })
                     })
                 })

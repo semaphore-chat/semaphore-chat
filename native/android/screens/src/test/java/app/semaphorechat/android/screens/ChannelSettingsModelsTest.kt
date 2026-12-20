@@ -120,18 +120,30 @@ class ChannelSettingsModelsTest {
     fun membersAreForPrivateChannelsAndWebhooksForTextOnes() {
         val hidden = ChannelAdminItem("p", "secret", isPrivate = true)
         val voice = ChannelAdminItem("v", "Lounge", ChannelType.Voice)
-        val rights = ChannelRights(members = true, webhooks = true)
+        val rights = ChannelRights(addMembers = true, webhooks = true)
         assertTrue(canManageMembers(hidden, rights))
         assertFalse(canManageMembers(text[0], rights))
         assertTrue(canManageWebhooks(text[0], rights))
         assertFalse(canManageWebhooks(voice, rights))
         assertFalse(canManageWebhooks(text[0], ChannelRights(update = true)))
+        // Either member right reaches a private channel's Members, and only with one of them.
+        val addOnly = ChannelRights(addMembers = true)
+        val removeOnly = ChannelRights(removeMembers = true)
+        assertTrue(canManageMembers(hidden, addOnly))
+        assertTrue(canManageMembers(hidden, removeOnly))
+        assertFalse(canManageMembers(text[0], removeOnly))
+        assertFalse(canManageMembers(hidden, ChannelRights(update = true)))
+        assertTrue(ChannelsPageModel(rights = addOnly).actionable(hidden))
+        assertTrue(ChannelsPageModel(rights = removeOnly).actionable(hidden))
+        assertFalse(ChannelsPageModel(rights = removeOnly).actionable(text[0]))
         // A webhooks-only user can open a text channel, not a voice room.
         assertTrue(canOpenChannel(text[0], ChannelRights(webhooks = true)))
         assertFalse(canOpenChannel(voice, ChannelRights(webhooks = true)))
         assertTrue(ChannelsPageModel(rights = ChannelRights(webhooks = true)).actionable(text[1]))
-        val of = ChannelRights.of(CommunityRights(managePrivateMembers = true, manageWebhooks = true))
-        assertTrue(of.members && of.webhooks && !of.update)
+        val of = ChannelRights.of(CommunityRights(addPrivateMembers = true, manageWebhooks = true))
+        assertTrue(of.addMembers && !of.removeMembers && of.webhooks && !of.update)
+        val ofRemove = ChannelRights.of(CommunityRights(removePrivateMembers = true))
+        assertTrue(ofRemove.removeMembers && !ofRemove.addMembers)
     }
 
     @Test

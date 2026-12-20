@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.RadioGroup
+import app.semaphorechat.android.kit.PasswordField
 import app.semaphorechat.android.kit.RadioOption
 import app.semaphorechat.android.kit.SelectField
 import app.semaphorechat.android.kit.SelectOption
@@ -36,6 +37,17 @@ private val MODES = listOf(RadioOption("light", "Light"), RadioOption("dark", "D
 private fun percent(value: Float) = "${value.toInt()}%"
 
 val CONTROL_KIT_STORIES: List<Story> = listOf(
+    Story("kit-password-field") {
+        Page {
+            PasswordField("hunter2 hunter2", noneString, "Password", helper = "At least 12 characters")
+            PasswordField("hunter2 hunter2", noneString, "Password", visible = true)
+            PasswordField("short", noneString, "New password", error = "Use at least 12 characters", visible = false)
+            PasswordField("hunter2", noneString, "Password", enabled = false)
+            Card {
+                PasswordField("hunter2 hunter2", noneString, "On a card", visible = true)
+            }
+        }
+    },
     Story("kit-switch-states") {
         Page {
             Switch(true, none, "Notifications", description = "Show notifications for new messages and mentions.")

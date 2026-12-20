@@ -26,6 +26,7 @@ fn open(page: AdminPage, storage_min_percent: Option<u32>) -> DashboardEvent {
     DashboardEvent::Open {
         page,
         storage_min_percent,
+        users_banned: None,
     }
 }
 
@@ -88,7 +89,11 @@ fn tile_opens_its_page(cx: &mut TestAppContext) {
             open(AdminPage::Communities, None),
             open(AdminPage::Communities, None),
             open(AdminPage::Invites, None),
-            open(AdminPage::Users, None),
+            DashboardEvent::Open {
+                page: AdminPage::Users,
+                storage_min_percent: None,
+                users_banned: Some(true),
+            },
         ]
     );
     // The same on a phone.
@@ -110,6 +115,28 @@ fn tile_without_access_emits_nothing(cx: &mut TestAppContext) {
         rig.click(cx, tile);
     }
     assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_banned_tile_opens_users_filtered_to_banned_and_no_other_tile_filters(
+    cx: &mut TestAppContext,
+) {
+    let rig = page_rig(cx, 1200., owner(), healthy());
+    rig.click(cx, "admin-tile-banned");
+    rig.click(cx, "admin-tile-users");
+    rig.click(cx, "admin-tile-invites");
+    assert_eq!(
+        rig.events(),
+        [
+            DashboardEvent::Open {
+                page: AdminPage::Users,
+                storage_min_percent: None,
+                users_banned: Some(true),
+            },
+            open(AdminPage::Users, None),
+            open(AdminPage::Invites, None),
+        ]
+    );
 }
 
 #[gpui_kit::test]

@@ -48,7 +48,17 @@ impl Core {
                         state.seed_users_from_members(pages, now);
                     }
                     let search = matches!(value, CacheValue::MemberSearch(_));
+                    let lost = match &value {
+                        CacheValue::Channels(new) if key.op() == keys::CHANNELS => {
+                            state.w5a_lost_channels(&key, new, dirty)
+                        }
+                        _ => Vec::new(),
+                    };
                     state.cache.set(key.clone(), value, now);
+                    for channel_id in lost {
+                        state
+                            .w5a_drop_channel(key.segments.get(1).map_or("", |id| id), &channel_id);
+                    }
                     state.failed_queries.remove(&key);
                     log::debug!("query fetch ok op={}", key.op());
                     if search {

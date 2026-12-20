@@ -133,14 +133,18 @@ fun ChannelMembersScreen(model: ChannelMembersModel, actions: ChannelMembersActi
                                 person.name,
                                 secondary = person.handle,
                                 leading = { PersonAvatar(person) },
-                                trailing = {
-                                    IconButton(
-                                        Icons.X,
-                                        label = PrivateMembersText.removeLabel(person.name),
-                                        onClick = { actions.onAskRemove(person) },
-                                        size = ButtonSize.Sm,
-                                        modifier = Modifier.testTag(ChannelAccessTags.remove(person.id)),
-                                    )
+                                trailing = if (model.canRemove) {
+                                    {
+                                        IconButton(
+                                            Icons.X,
+                                            label = PrivateMembersText.removeLabel(person.name),
+                                            onClick = { actions.onAskRemove(person) },
+                                            size = ButtonSize.Sm,
+                                            modifier = Modifier.testTag(ChannelAccessTags.remove(person.id)),
+                                        )
+                                    }
+                                } else {
+                                    null
                                 },
                                 modifier = Modifier.testTag(ChannelAccessTags.member(person.id)),
                             )
@@ -150,7 +154,7 @@ fun ChannelMembersScreen(model: ChannelMembersModel, actions: ChannelMembersActi
             }
         }
         // Adding waits for the members: who can be added depends on them.
-        if (model.members is Load.Ready) SettingsGroup(PrivateMembersText.ADD) {
+        if (model.canAdd && model.members is Load.Ready) SettingsGroup(PrivateMembersText.ADD) {
             TextField(
                 model.query,
                 actions.onQuery,

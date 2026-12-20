@@ -95,6 +95,21 @@ class ChannelAccessScreensTest {
     }
 
     @Test
+    fun withOneMemberRightOnlyThatActionShows() {
+        val model = mutableStateOf(
+            ChannelMembersModel(secret, Load.Ready(listOf(ada)), Load.Ready(listOf(bob)), canAdd = true, canRemove = false),
+        )
+        show { ChannelMembersScreen(model.value, ChannelMembersActions(), onBack = {}) }
+        rule.onNodeWithTag(ChannelAccessTags.SEARCH).assertExists()
+        rule.onNodeWithTag(ChannelAccessTags.add("bob")).performScrollTo().assertExists()
+        rule.onAllNodesWithTag(ChannelAccessTags.remove("ada")).assertCountEquals(0)
+        model.value = model.value.copy(canAdd = false, canRemove = true)
+        rule.onAllNodesWithTag(ChannelAccessTags.SEARCH).assertCountEquals(0)
+        rule.onAllNodesWithTag(ChannelAccessTags.add("bob")).assertCountEquals(0)
+        rule.onNodeWithTag(ChannelAccessTags.remove("ada")).assertExists()
+    }
+
+    @Test
     fun aRefusedRemoveShowsTheServersWordsInTheQuestion() {
         show {
             ChannelMembersScreen(

@@ -355,6 +355,15 @@ pub fn preset_label(preset: ChannelPreset) -> Option<&'static str> {
     }
 }
 
+/// The channel new members are added to, by its exact name.
+pub const GENERAL_CHANNEL: &str = "general";
+
+/// Whether the delete button is offered: "general" can't be deleted (new members are added to
+/// it), and deleting needs DELETE_CHANNEL. The exact, case-sensitive name, as the server checks it.
+pub fn can_delete_channel(name: &str, caps: &CommunityCaps) -> bool {
+    name != GENERAL_CHANNEL && caps.delete_channel
+}
+
 // ---- Why something is turned off. ----
 
 /// The reason a disabled control gives: the permission, by the web's `ACTION_LABELS` name.
@@ -435,11 +444,14 @@ impl CommunityTab {
                 caps.create_channel || caps.update_channel || caps.delete_channel,
                 "Create channels",
             ),
-            Self::PrivateChannels => (caps.manage_private_members, "Add members"),
+            Self::PrivateChannels => (caps.add_members || caps.remove_members, "Add members"),
             Self::Roles => (caps.read_roles, "View roles"),
             Self::MentionGroups => (caps.read_alias_groups, "View mention groups"),
             Self::Emoji => (caps.manage_emoji, "Manage custom emojis"),
-            Self::Moderation => (caps.view_bans || caps.view_moderation_log, "View ban list"),
+            Self::Moderation => (
+                caps.reads_timeouts() || caps.view_moderation_log,
+                "View ban list",
+            ),
             Self::Soundboard => (caps.read_sounds, "View soundboard sounds"),
         };
         (!open).then(|| needs(label))
@@ -466,7 +478,6 @@ pub fn opens_settings(caps: &CommunityCaps) -> bool {
         create_channel,
         update_channel,
         delete_channel,
-        manage_private_members,
         manage_channel_permissions,
         read_roles: _,
         create_role,
@@ -475,6 +486,7 @@ pub fn opens_settings(caps: &CommunityCaps) -> bool {
         assign_roles,
         read_members: _,
         add_members,
+        remove_members,
         read_alias_groups: _,
         create_alias_group,
         update_alias_group,
@@ -499,13 +511,13 @@ pub fn opens_settings(caps: &CommunityCaps) -> bool {
         || create_channel
         || update_channel
         || delete_channel
-        || manage_private_members
         || manage_channel_permissions
         || create_role
         || update_role
         || delete_role
         || assign_roles
         || add_members
+        || remove_members
         || create_alias_group
         || update_alias_group
         || delete_alias_group

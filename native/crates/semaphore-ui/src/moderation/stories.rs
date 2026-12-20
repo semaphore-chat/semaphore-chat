@@ -241,7 +241,7 @@ fn caps(view_bans: bool, view_log: bool) -> CommunityCaps {
         ban: true,
         unban: true,
         kick: true,
-        timeout: true,
+        timeout: view_bans,
         view_bans,
         view_moderation_log: view_log,
         ..CommunityCaps::default()
@@ -868,6 +868,19 @@ pub(crate) fn stories() -> Vec<Story> {
         ("moderation-tab-lists-only", |_, w, cx| {
             tab(
                 caps(true, false),
+                some_bans(),
+                some_timeouts(),
+                log(every_kind(), 57),
+                w,
+                cx,
+            )
+        }),
+        ("moderation-tab-timeouts-only", |_, w, cx| {
+            tab(
+                CommunityCaps {
+                    timeout: true,
+                    ..CommunityCaps::default()
+                },
                 some_bans(),
                 some_timeouts(),
                 log(every_kind(), 57),
