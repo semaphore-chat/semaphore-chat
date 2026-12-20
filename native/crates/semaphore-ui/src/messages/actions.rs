@@ -327,7 +327,7 @@ pub(crate) fn toolbar_buttons(
             .on_click(move |_, window, cx| {
                 focus_after_press(&confirm, seq, window, cx);
                 let view = confirm.view.borrow().clone();
-                view.update(cx, |list, cx| list.confirm_delete(seq, None, cx))
+                view.update(cx, |list, cx| list.confirm_staged_delete(seq, cx))
                     .ok();
             })
             .into_any_element(),

@@ -1531,6 +1531,6 @@ pub(crate) mod tests {
             let composer = pane.composer.as_ref().expect("composer").read(cx);
             composer.reply().map(|reply| reply.author_name.clone())
         });
-        assert_eq!(name.as_deref(), Some("Deploy bot"));
+        assert_eq!(name.as_deref(), Some("Deploy bot (APP)"));
     }
 }

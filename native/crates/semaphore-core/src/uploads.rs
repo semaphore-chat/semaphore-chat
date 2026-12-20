@@ -378,7 +378,7 @@ impl Core {
         upload_id: u64,
     ) -> Result<(), CoreError> {
         self.write(|state, _| {
-            let message_id = {
+            let (message_id, optimistic) = {
                 let Some(job) = state.uploads.get_mut(&client_nonce) else {
                     return;
                 };
@@ -386,15 +386,29 @@ impl Core {
                     Some(file) if !file.attaching => {}
                     _ => return,
                 }
+                let before_ack = job.message_id.is_none();
+                let optimistic =
+                    before_ack.then(|| (job.conversation.clone(), job.client_id.clone()));
                 job.files.retain(|file| file.id != upload_id);
-                if job.message_id.is_none() {
+                if before_ack {
                     job.owed_releases.push(upload_id);
-                    None
+                    (None, optimistic)
                 } else {
-                    job.message_id.clone()
+                    (job.message_id.clone(), optimistic)
                 }
             };
             let Some(message_id) = message_id else {
+                // Before the ack the row is this client's own optimistic one: take the removed
+                // file's slot off its count so it isn't read as someone else's upload. Once the
+                // ack is in, the server's count is what the row shows.
+                if let Some((conversation, client_id)) = optimistic
+                    && let Some(window) = state.windows.get_mut(&conversation)
+                {
+                    window.edit(&client_id, |dto| {
+                        dto.pending_attachments =
+                            dto.pending_attachments.map(|count| (count - 1).max(0));
+                    });
+                }
                 state.touch_upload_row(&client_nonce);
                 return;
             };
