@@ -239,6 +239,10 @@ pub struct FakeBackend {
     /// The next unread-counts read waits for this.
     pub unread_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channels: Mutex<Vec<Value>>,
+    /// What the next channel-list read fails with, while set.
+    pub channels_error: Mutex<Option<BackendError>>,
+    /// Holds the next channel-list read until this fires.
+    pub channels_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channel_requests: AtomicU64,
     pub presence_requests: AtomicU64,
     pub user_requests: AtomicU64,
@@ -509,7 +513,15 @@ impl CommunitiesBackend for FakeBackend {
         _: String,
     ) -> BackendResult<Vec<wire::ChannelDto>> {
         self.channel_requests.fetch_add(1, Ordering::SeqCst);
-        decoded(Value::Array(self.channels.lock().unwrap().clone()))
+        let channels = self.channels.lock().unwrap().clone();
+        let gate = self.channels_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        if let Some(error) = self.channels_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        decoded(Value::Array(channels))
     }
 
     async fn channel_permissions_controller_get_my_community_channel_permissions(

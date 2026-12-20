@@ -18,6 +18,7 @@ pub mod lifecycle;
 pub mod links;
 pub mod model;
 pub mod notify;
+pub mod password;
 mod pkce;
 pub mod platform;
 pub mod player;
