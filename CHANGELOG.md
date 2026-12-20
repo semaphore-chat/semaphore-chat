@@ -17,11 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Make an existing channel private or public in the native desktop app.** Edit Channel has the Private Channel switch, with what changes for whom. (#1371, #PRN)
-- **Reset a user's password with a password you can see (native desktop and Android).** The field has a show button, and Generate fills in a strong password that you can copy. The password is dropped when the dialog closes. (#PRN)
-- **Last seen in the native admin user list.** Each user shows when they joined and when they were last seen, or "No activity recorded". Only admins see it. (#1372, #PRN)
-- **Create an instance invite with no community in the native apps,** and its link is copied when it is created. (#PRN)
-- **The Banned number on the native admin dashboard opens the banned users.** (#PRN)
+- **Make an existing channel private or public in the native desktop app.** Edit Channel has the Private Channel switch, with what changes for whom. (#1371, #1374)
+- **Reset a user's password with a password you can see (native desktop and Android).** The field has a show button, and Generate fills in a strong password that you can copy. The password is dropped when the dialog closes. (#1374)
+- **Last seen in the native admin user list.** Each user shows when they joined and when they were last seen, or "No activity recorded". Only admins see it. (#1372, #1374)
+- **Create an instance invite with no community in the native apps,** and its link is copied when it is created. (#1374)
+- **The Banned number on the native admin dashboard opens the banned users.** (#1374)
 
 - **Dismiss a mention in the native desktop app's Inbox.** Every row on All and Mentions has a Dismiss button. Dismissing an unread one marks it read first. (#1370)
 - **Reading a chat on another device clears its notification on your Android phone, even while the app is closed.** Messages that arrived after the one you read stay. Needs this version of both the server and the app. (#1367, #1370)
@@ -37,8 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **The native settings follow each right on its own.** With only the right to add people to a private channel, or only the right to remove them, you get that action instead of neither. People who can time someone out but not see the ban list now get the Timeouts list. (#PRN)
-- **The `general` channel can't be deleted.** New members start there. The server refuses it, and the native desktop app no longer offers it. You can still rename it. (#1371, #PRN)
+- **The native settings follow each right on its own.** With only the right to add people to a private channel, or only the right to remove them, you get that action instead of neither. People who can time someone out but not see the ban list now get the Timeouts list. (#1374)
+- **The `general` channel can't be deleted.** New members start there. The server refuses it, and the native desktop app no longer offers it. You can still rename it. (#1371, #1374)
 - **The Inbox number in the native desktop app counts everything unread: DMs, mentions and replies.** The tray shows the same number, so it now keeps counting unread DMs after "Mark all read". A reply in a DM's thread gets a row on Mentions. (#1370)
 - **Sounds play in the native desktop app when desktop notifications are off.** They are two separate switches, as in the web app. If you turned notifications off for silence, turn sounds off too. (#1370)
 - **Turning on Do Not Disturb in the native desktop app fills in 22:00 to 08:00.** Before, it silently meant all day; clear both times for that. (#1370)
@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Making a channel private no longer locks you out of it.** The person who does it is now put on its member list. (#1371)
 - **`@here` notifies the people who are online.** It notified nobody. (#1371)
-- **The Edit Channel dialog in the native desktop app keeps its buttons in view in a short window.** (#PRN)
+- **The Edit Channel dialog in the native desktop app keeps its buttons in view in a short window.** (#1374)
 - **Signing up with an invite says so when it fails.** In a rare case it answered as if it had worked and no account existed. (#1371)
 - **A failed save of notification settings in the native desktop app says so and keeps your changes.** They were dropped without a message. (#1370)
 - **Opening a chat in the native apps also clears notifications that arrived as a push.** (#1370)
