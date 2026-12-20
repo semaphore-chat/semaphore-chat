@@ -17,6 +17,7 @@ use crate::kit::{
     Button, IconButton, Menu, MenuCloseReason, MenuItem, SecondaryTone, Variant, spacing, text,
 };
 use crate::theme::SemTheme;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{AdminActionKind, AdminNotAllowed, AdminOp, AdminUserRow, LoadState};
@@ -239,13 +240,29 @@ impl UsersPage {
             .whitespace_nowrap()
             .flex_shrink_0()
             .text_color(sem.role.text_secondary);
-        let joined = text(
-            Variant::Body2,
-            format!("Joined {}", date_label(&self.time, person.created_at_ms)),
-        )
-        .whitespace_nowrap()
-        .flex_shrink_0()
-        .text_color(sem.role.text_secondary);
+        // Two lines: when they joined, and when they were last active. Nothing recorded, an older
+        // server or a user who never connected, says so. On a phone the lines wrap with the chips.
+        let last_seen = match person.last_seen_ms {
+            Some(ms) => format!("Last seen {}", date_label(&self.time, ms)),
+            None => "No activity recorded".to_owned(),
+        };
+        let line = |id: &'static str, label: String| {
+            text(Variant::Body2, label.clone())
+                .id(SharedString::from(format!("{id}-{user_id}")))
+                .test_support()
+                .aria_label(label)
+                .when(!narrow, |line| line.whitespace_nowrap())
+                .text_color(sem.role.text_secondary)
+        };
+        let joined = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(line(
+                "admin-user-joined",
+                format!("Joined {}", date_label(&self.time, person.created_at_ms)),
+            ))
+            .child(line("admin-user-last-seen", last_seen));
         // A phone's row is one column: the chips and the figures go under the name.
         let content = if narrow {
             div()

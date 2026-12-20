@@ -29,7 +29,7 @@ use semaphore_ui::admin::layout::{AdminNav, AdminShell, AdminShellEvent};
 use semaphore_ui::admin::roles::{InstanceRolesEvent, InstanceRolesPage};
 use semaphore_ui::admin::settings::{InstanceSettingsEvent, InstanceSettingsPage};
 use semaphore_ui::admin::storage::{StorageEvent, StoragePage};
-use semaphore_ui::admin::users::{UsersEvent, UsersPage};
+use semaphore_ui::admin::users::{NewPassword, UsersEvent, UsersPage};
 use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::nav::Route;
 
@@ -751,10 +751,12 @@ impl AppRoot {
                     async move { core.delete_user(user_id).await },
                 )
             }
-            UsersEvent::ResetPassword { user_id, password } => self
-                .admin_command("resetting a password", async move {
-                    core.reset_user_password(user_id, password).await
-                }),
+            UsersEvent::ResetPassword {
+                user_id,
+                password: NewPassword(password),
+            } => self.admin_command("resetting a password", async move {
+                core.reset_user_password(user_id, password).await
+            }),
             UsersEvent::SetOwner { user_id, owner } => self
                 .admin_command("changing the owner role", async move {
                     core.set_user_owner(user_id, owner).await

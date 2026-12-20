@@ -1,8 +1,9 @@
 //! The admin users stories: the list in each state it can be in (loading, empty, failed, long,
 //! one more page on its way, the filters set), the per-user menu with everything allowed, with each
 //! reason core gives, and for the user themselves, the ban and confirm dialogs busy and refused,
-//! the reset-password form empty, too short and refused, the instance-role dialog loading, full and
-//! with a role on its way, the storage quota, and the phone layout with its menu open.
+//! the reset-password form empty, too short, refused, generated, copied and with no random source,
+//! the instance-role dialog loading, full and with a role on its way, the storage quota, and the
+//! phone layout with its menu open. One user has no recorded activity.
 //! `rigs/shot/scripts/ua3-admin-users.steps` renders them all on a desktop and a phone.
 
 use super::{Panel, UsersPage};
@@ -122,7 +123,11 @@ fn people() -> Vec<AdminUserRow> {
             10,
             actions(),
         ),
-        row("u-quill", "quill", None, false, false, 0.4, 10, actions()),
+        // Never seen: the row says "No activity recorded".
+        AdminUserRow {
+            last_seen_ms: None,
+            ..row("u-quill", "quill", None, false, false, 0.4, 10, actions())
+        },
         row(
             "u-harbor",
             "harbor_mod",
@@ -350,6 +355,17 @@ fn self_row() -> AdminUserRow {
             ..actions()
         },
     )
+}
+
+/// The password the stories generate: a fixed one, so a render is the same every time.
+fn story_password() -> Result<String, semaphore_core::CoreError> {
+    Ok("Tr0ub4dor&3xyzQ!".to_owned())
+}
+
+fn no_random_source() -> Result<String, semaphore_core::CoreError> {
+    Err(semaphore_core::CoreError::Failed {
+        message: "no random source".into(),
+    })
 }
 
 // ---- Builders. ----
@@ -631,6 +647,46 @@ pub(crate) fn stories() -> Vec<Story> {
                     page.password.update(cx, |field, cx| {
                         field.set_value("a-new-password", window, cx)
                     });
+                },
+            )
+        }),
+        ("admin-users-reset-password-generated", |_, w, cx| {
+            dialog(
+                Panel::ResetPassword,
+                people().into_iter().nth(1).expect("a second user"),
+                AdminOp::default(),
+                w,
+                cx,
+                |page, window, cx| {
+                    page.generator = story_password;
+                    page.generate(window, cx);
+                },
+            )
+        }),
+        ("admin-users-reset-password-copied", |_, w, cx| {
+            dialog(
+                Panel::ResetPassword,
+                people().into_iter().nth(1).expect("a second user"),
+                AdminOp::default(),
+                w,
+                cx,
+                |page, window, cx| {
+                    page.generator = story_password;
+                    page.generate(window, cx);
+                    page.copy(cx);
+                },
+            )
+        }),
+        ("admin-users-reset-password-generate-failed", |_, w, cx| {
+            dialog(
+                Panel::ResetPassword,
+                people().into_iter().nth(1).expect("a second user"),
+                AdminOp::default(),
+                w,
+                cx,
+                |page, window, cx| {
+                    page.generator = no_random_source;
+                    page.generate(window, cx);
                 },
             )
         }),
