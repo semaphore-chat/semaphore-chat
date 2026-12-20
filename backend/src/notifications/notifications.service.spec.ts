@@ -383,7 +383,7 @@ describe('NotificationsService', () => {
       expect(mockDatabase.notification.create).toHaveBeenCalledTimes(3);
     });
 
-    it('notifies only recently seen viewers for @here', async () => {
+    it('notifies only online viewers for @here', async () => {
       const channelId = 'channel-1';
       const message = MessageFactory.build({
         channelId,
@@ -404,8 +404,10 @@ describe('NotificationsService', () => {
         'user-1',
         'user-2',
       ]);
-      // DB-level lastSeen filter returns only the online viewer
-      mockDatabase.user.findMany.mockResolvedValue([{ id: 'user-1' }]);
+      presenceService.areOnline.mockResolvedValue({
+        'user-1': true,
+        'user-2': false,
+      });
       // CHANNEL_MESSAGE fan-out for the other viewer: nobody opted in
       mockDatabase.notification.findMany.mockResolvedValue([]);
       mockDatabase.userNotificationSettings.findMany.mockResolvedValue([]);
@@ -430,13 +432,94 @@ describe('NotificationsService', () => {
           }),
         }),
       );
-      expect(mockDatabase.user.findMany).toHaveBeenCalledWith({
-        where: {
-          id: { in: ['user-1', 'user-2'] },
-          lastSeen: { gt: expect.any(Date) },
-        },
-        select: { id: true },
+      expect(presenceService.areOnline).toHaveBeenCalledWith([
+        'user-1',
+        'user-2',
+      ]);
+    });
+
+    it('notifies nobody for @here when nobody is online', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'here',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'user-1',
+        'user-2',
+      ]);
+      presenceService.areOnline.mockResolvedValue({
+        'user-1': false,
+        'user-2': false,
       });
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('leaves out the author for @here', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'here',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'author-1',
+        'user-1',
+      ]);
+      presenceService.areOnline.mockResolvedValue({
+        'author-1': true,
+        'user-1': true,
+      });
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+      mockDatabase.notification.create.mockImplementation((args) =>
+        Promise.resolve(NotificationFactory.build(args.data)),
+      );
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).toHaveBeenCalledTimes(1);
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            type: NotificationType.SPECIAL_MENTION,
+          }),
+        }),
+      );
+      expect(mockDatabase.notification.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: 'author-1' }),
+        }),
+      );
     });
 
     it('creates SPECIAL_MENTION notifications for @channel and leaves out the author', async () => {

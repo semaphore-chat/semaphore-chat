@@ -25,6 +25,8 @@ import { RoomName } from '@/common/utils/room-name.util';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
 
+export const GENERAL_CHANNEL_NAME = 'general';
+
 @Injectable()
 export class ChannelsService {
   private readonly logger = new Logger(ChannelsService.name);
@@ -151,7 +153,7 @@ export class ChannelsService {
     );
     if (userIds.some((u) => !inChannel.has(u))) {
       throw new ForbiddenException(
-        'Making this channel private would hide it from members ranked at or above you; add them to it first or ask an admin',
+        'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
       );
     }
   }
@@ -277,9 +279,34 @@ export class ChannelsService {
         }
       }
 
-      const updated = await this.databaseService.channel.update({
-        where: { id },
-        data: updateChannelDto,
+      const updated = await this.databaseService.$transaction(async (tx) => {
+        const channel = await tx.channel.update({
+          where: { id },
+          data: updateChannelDto,
+        });
+        // channel-visibility: keeps the actor on the member list after hiding it
+        if (before && !before.isPrivate && channel.isPrivate) {
+          const membership = await tx.membership.findUnique({
+            where: {
+              userId_communityId: {
+                userId: actor.id,
+                communityId: before.communityId,
+              },
+            },
+            select: { id: true },
+          });
+          if (membership) {
+            // channel-visibility: writes the actor's own membership row
+            await tx.channelMembership.upsert({
+              where: {
+                userId_channelId: { userId: actor.id, channelId: id },
+              },
+              create: { userId: actor.id, channelId: id, addedBy: actor.id },
+              update: {},
+            });
+          }
+        }
+        return channel;
       });
 
       // channel-visibility: detects a privacy toggle, then resyncs via ChannelAccessService
@@ -330,6 +357,12 @@ export class ChannelsService {
 
     if (!channel) {
       throw new NotFoundException('Channel not found');
+    }
+
+    if (channel.name === GENERAL_CHANNEL_NAME) {
+      throw new ForbiddenException(
+        "The general channel can't be deleted: new members are added to it.",
+      );
     }
 
     // Notify before deletion so clients still have the room subscription;
@@ -389,7 +422,7 @@ export class ChannelsService {
     try {
       const channel = await prisma.channel.create({
         data: {
-          name: 'general',
+          name: GENERAL_CHANNEL_NAME,
           communityId,
           type: ChannelType.TEXT,
           // channel-visibility: a write (the default channel is public)
@@ -417,7 +450,9 @@ export class ChannelsService {
       const generalChannel = await this.databaseService.channel.findFirst({
         where: {
           communityId,
-          name: 'general',
+          name: GENERAL_CHANNEL_NAME,
+          // channel-visibility: new members only join a public general
+          isPrivate: false,
         },
       });
 

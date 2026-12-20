@@ -308,7 +308,7 @@ describe('ChannelsService', () => {
         await expect(
           service.update(channelId, { isPrivate: true }, manager),
         ).rejects.toThrow(
-          'Making this channel private would hide it from members ranked at or above you; add them to it first or ask an admin',
+          'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
         );
         expect(mockDatabase.channel.update).not.toHaveBeenCalled();
         expect(permissionsService.usersRankedAtOrAbove).toHaveBeenCalledWith(
@@ -331,6 +331,88 @@ describe('ChannelsService', () => {
         await service.update(channelId, { isPrivate: true }, manager);
 
         expect(mockDatabase.channel.update).toHaveBeenCalled();
+      });
+
+      it('keeps the person who made it private on the member list', async () => {
+        channelAccessService.channelMemberIds.mockResolvedValue([
+          'admin-user',
+          'peer-mod',
+        ]);
+        mockDatabase.membership.findUnique.mockResolvedValue({
+          id: 'membership-1',
+        });
+        let inTransaction = false;
+        let upsertInTransaction = false;
+        mockDatabase.$transaction.mockImplementation(async (cb) => {
+          inTransaction = true;
+          const result = await cb(mockDatabase);
+          inTransaction = false;
+          return result;
+        });
+        mockDatabase.channelMembership.upsert.mockImplementation(() => {
+          upsertInTransaction = inTransaction;
+          return Promise.resolve({});
+        });
+        eventEmitter.emitAsync.mockImplementation(() => {
+          expect(inTransaction).toBe(false);
+          return Promise.resolve([]);
+        });
+
+        await service.update(channelId, { isPrivate: true }, manager);
+
+        expect(upsertInTransaction).toBe(true);
+        expect(mockDatabase.membership.findUnique).toHaveBeenCalledWith({
+          where: {
+            userId_communityId: {
+              userId: manager.id,
+              communityId: 'community-1',
+            },
+          },
+          select: { id: true },
+        });
+        expect(mockDatabase.channelMembership.upsert).toHaveBeenCalledWith({
+          where: {
+            userId_channelId: { userId: manager.id, channelId },
+          },
+          create: { userId: manager.id, channelId, addedBy: manager.id },
+          update: {},
+        });
+      });
+
+      it('adds no row for an owner outside the community', async () => {
+        mockDatabase.membership.findUnique.mockResolvedValue(null);
+
+        await service.update(channelId, { isPrivate: true }, owner);
+
+        expect(mockDatabase.membership.findUnique).toHaveBeenCalledWith({
+          where: {
+            userId_communityId: {
+              userId: owner.id,
+              communityId: 'community-1',
+            },
+          },
+          select: { id: true },
+        });
+        expect(mockDatabase.channelMembership.upsert).not.toHaveBeenCalled();
+      });
+
+      it("adds no row when the flag doesn't change", async () => {
+        mockDatabase.channel.findUnique.mockResolvedValue({
+          isPrivate: true,
+          communityId: 'community-1',
+        });
+        mockDatabase.channel.update.mockResolvedValue(
+          ChannelFactory.build({ id: channelId, isPrivate: true }),
+        );
+
+        await service.update(
+          channelId,
+          { name: 'renamed', isPrivate: true },
+          manager,
+        );
+
+        expect(mockDatabase.membership.findUnique).not.toHaveBeenCalled();
+        expect(mockDatabase.channelMembership.upsert).not.toHaveBeenCalled();
       });
 
       it('is allowed for a top-role holder without checking the member list', async () => {
@@ -552,6 +634,38 @@ describe('ChannelsService', () => {
         NotFoundException,
       );
     });
+
+    it('refuses to delete general', async () => {
+      const channel = ChannelFactory.build({ name: 'general' });
+      mockDatabase.channel.findUnique.mockResolvedValue(channel);
+
+      await expect(service.remove(channel.id)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.remove(channel.id)).rejects.toThrow(
+        "The general channel can't be deleted: new members are added to it.",
+      );
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+      expect(mockDatabase.$transaction).not.toHaveBeenCalled();
+      expect(mockDatabase.channel.delete).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('deletes General', async () => {
+      const channel = ChannelFactory.build({ name: 'General' });
+      mockDatabase.channel.findUnique.mockResolvedValue(channel);
+      mockDatabase.channel.delete.mockResolvedValue(channel);
+
+      await service.remove(channel.id);
+
+      expect(mockDatabase.channel.delete).toHaveBeenCalledWith({
+        where: { id: channel.id },
+      });
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.CHANNEL_DELETED,
+        { channelId: channel.id },
+      );
+    });
   });
 
   describe('createDefaultGeneralChannel', () => {
@@ -668,6 +782,7 @@ describe('ChannelsService', () => {
         where: {
           communityId,
           name: 'general',
+          isPrivate: false,
         },
       });
       expect(mockDatabase.channelMembership.create).toHaveBeenCalledWith({
@@ -686,6 +801,24 @@ describe('ChannelsService', () => {
 
       await service.addUserToGeneralChannel(communityId, userId);
 
+      expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
+    });
+
+    it("doesn't add a new member to a private general", async () => {
+      const communityId = 'community-123';
+      const userId = 'user-456';
+
+      mockDatabase.channel.findFirst.mockResolvedValue(null);
+
+      await service.addUserToGeneralChannel(communityId, userId);
+
+      expect(mockDatabase.channel.findFirst).toHaveBeenCalledWith({
+        where: {
+          communityId,
+          name: 'general',
+          isPrivate: false,
+        },
+      });
       expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
     });
 

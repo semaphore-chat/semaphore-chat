@@ -274,7 +274,7 @@ export class NotificationsService {
 
   /**
    * Get users for special mentions (@here, @channel): the channel's viewers
-   * (ChannelAccessService), and for @here only those seen recently.
+   * (ChannelAccessService), and for @here only those online.
    */
   private async getSpecialMentionUsers(
     channelViewers: string[] | null,
@@ -287,16 +287,8 @@ export class NotificationsService {
     }
 
     if (specialKind === 'here') {
-      // @here - only online members (users with recent lastSeen)
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      const online = await this.databaseService.user.findMany({
-        where: {
-          id: { in: channelViewers },
-          lastSeen: { gt: fiveMinutesAgo },
-        },
-        select: { id: true },
-      });
-      return online.map((u) => u.id);
+      const online = await this.presenceService.areOnline(channelViewers);
+      return channelViewers.filter((id) => online[id]);
     }
 
     return [];
