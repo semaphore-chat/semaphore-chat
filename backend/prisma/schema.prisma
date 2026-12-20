@@ -307,6 +307,7 @@ model User {
   avatarUrl      String?
   bannerUrl      String?
   lastSeen       DateTime?
+  lastActiveAt   DateTime? // Last activity, shown to admins only (as lastSeen)
   displayName    String?
 
   // Profile fields
