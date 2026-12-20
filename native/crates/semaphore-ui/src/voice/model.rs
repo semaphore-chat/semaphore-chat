@@ -1,7 +1,7 @@
 //! What the voice UI draws and what it can ask for. `VoiceView` is core's; the rest is here because
 //! it's the app's (quality and rejoin from the engine, push-to-talk).
 
-use semaphore_core::model::{LocalShare, ParticipantView, VideoTrackView, VoiceView};
+use semaphore_core::model::{LocalShare, ParticipantView, VideoTrackView, VoiceStatus, VoiceView};
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -342,10 +342,24 @@ pub trait VoiceController: Send + Sync {
     fn remember_call_view(&self, _prefs: CallViewPrefs) {}
 }
 
-/// W4: why the mic can't be turned on, when it can't: a moderator's server mute. (`may_speak` is
-/// false until the engine reports, and fakes never do, so it doesn't block the button on its own.)
+/// What the mic says when the call won't let us speak: no SPEAK permission, or a timeout.
+pub const CANNOT_SPEAK_REASON: &str = "You can't speak here right now";
+
+/// The call won't let us speak: connected, the room refuses the mic (no SPEAK permission, or a
+/// timeout), and no moderator's server mute, which has its own reason and comes first. False
+/// while connecting or rejoining, when the engine hasn't reported `may_speak` yet.
+pub fn cannot_speak(voice: &VoiceView) -> bool {
+    voice.status == VoiceStatus::Connected && !voice.local.may_speak && !voice.server_muted
+}
+
+/// W4: why the mic can't be turned on, when it can't: a moderator's server mute first, else the
+/// call not letting us speak (no SPEAK permission, or a timeout). Not while connecting or
+/// rejoining, when the engine hasn't reported `may_speak` yet.
 pub fn mic_blocked_reason(voice: &VoiceView) -> Option<&'static str> {
-    voice.server_muted.then_some("A moderator muted you")
+    if voice.server_muted {
+        return Some("A moderator muted you");
+    }
+    cannot_speak(voice).then_some(CANNOT_SPEAK_REASON)
 }
 
 /// How a camera or screen button looks, from core's `LocalShare` and the call's permission.

@@ -64,6 +64,7 @@ fn connected() -> CallBarModel {
         transmitting: false,
         mode: MicMode::Toggle,
         server_muted: false,
+        speak_blocked: false,
         deafened: false,
         talking: None,
         sharing_screen: false,
@@ -335,6 +336,9 @@ pub fn stories() -> Vec<Story> {
         story!("shell-call-bar-server-muted", || scene(|bar| bar
             .server_muted =
             true)),
+        story!("shell-call-bar-cannot-speak", || scene(|bar| {
+            bar.speak_blocked = true;
+        })),
         story!("shell-call-bar-deafened", || scene(|bar| {
             bar.muted = true;
             bar.deafened = true;

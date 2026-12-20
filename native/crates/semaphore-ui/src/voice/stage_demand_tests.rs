@@ -104,6 +104,7 @@ impl Open {
 fn sharing() -> VoiceStageModel {
     let mut model = VoiceStageModel::default();
     model.voice.status = VoiceStatus::Connected;
+    model.voice.local.may_speak = true;
     model.voice.participants = vec![ParticipantView {
         identity: "pri".into(),
         screen_share: Some(VideoTrackView {
@@ -831,6 +832,7 @@ fn stage_hovered(cx: &mut TestAppContext, open: &Open) -> Option<String> {
 fn seven_sharing() -> VoiceStageModel {
     let mut model = VoiceStageModel::default();
     model.voice.status = VoiceStatus::Connected;
+    model.voice.local.may_speak = true;
     for id in ["a", "b", "c", "d", "e", "f", "g"] {
         model.voice.participants.push(ParticipantView {
             identity: id.into(),

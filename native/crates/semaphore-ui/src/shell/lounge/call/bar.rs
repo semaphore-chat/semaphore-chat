@@ -24,8 +24,8 @@ use crate::kit::{
 };
 use crate::theme::SemTheme;
 use crate::voice::{
-    CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar, VoiceController,
-    VoiceStageModel, camera_label, screen_label, soundboard_anchor,
+    CANNOT_SPEAK_REASON, CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar,
+    VoiceController, VoiceStageModel, camera_label, cannot_speak, screen_label, soundboard_anchor,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -67,6 +67,9 @@ pub struct CallBarModel {
     pub transmitting: bool,
     pub mode: MicMode,
     pub server_muted: bool,
+    /// The call won't let you speak: connected and `may_speak` is false (no SPEAK permission, or
+    /// timed out), with no moderator's mute (which wins).
+    pub speak_blocked: bool,
     pub deafened: bool,
     /// Who else is talking, first in the list.
     pub talking: Option<String>,
@@ -125,6 +128,7 @@ impl CallBarModel {
             transmitting,
             mode,
             server_muted: voice.server_muted,
+            speak_blocked: cannot_speak(voice),
             deafened: voice.deafened,
             talking,
             sharing_screen: voice.local.screen == LocalShare::On,
@@ -138,6 +142,9 @@ impl CallBarModel {
 
     /// The mic is sending: unmuted, or the push-to-talk key held.
     pub fn live(&self) -> bool {
+        if self.speak_blocked {
+            return false;
+        }
         match self.mode {
             MicMode::Toggle => !self.muted && !self.server_muted,
             MicMode::PushToTalk { .. } => self.transmitting,
@@ -179,6 +186,9 @@ pub fn call_bar_line(model: &CallBarModel) -> Option<CallBarLine> {
     }
     if model.server_muted {
         return line("Muted by a moderator", Danger, true);
+    }
+    if model.speak_blocked {
+        return line(CANNOT_SPEAK_REASON, Secondary, true);
     }
     let live = model.live();
     // Mute doesn't undeafen: unmuting while deafened leaves you talking without hearing anyone.
@@ -257,6 +267,9 @@ fn key_name(key: &str) -> &str {
 pub fn mic_unavailable_reason(model: &CallBarModel) -> Option<String> {
     if model.server_muted {
         return Some("Muted by a moderator".into());
+    }
+    if model.speak_blocked {
+        return Some(CANNOT_SPEAK_REASON.into());
     }
     if let MicMode::PushToTalk { key } = &model.mode {
         return Some(format!("Hold {} to talk", key_name(key)));

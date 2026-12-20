@@ -766,6 +766,7 @@ async fn the_engines_playing_sound_shows_in_the_voice_view_and_the_soundboard() 
         status: VoiceStatus::Connected,
         local: LocalMediaView {
             soundboard: sound.map(Into::into),
+            may_speak: true,
             ..LocalMediaView::default()
         },
         ..VoiceView::default()
@@ -829,6 +830,7 @@ fn sharing(tracks: Option<ShareTracks>, audio: bool) -> VoiceView {
             },
             screen_tracks: tracks,
             may_share: true,
+            may_speak: true,
             ..LocalMediaView::default()
         },
         ..VoiceView::default()
@@ -3286,6 +3288,7 @@ async fn a_share_that_ends_on_its_own_is_heard_stopping() {
             status: VoiceStatus::Connected,
             local: LocalMediaView {
                 may_share: true,
+                may_speak: true,
                 ..LocalMediaView::default()
             },
             ..VoiceView::default()
