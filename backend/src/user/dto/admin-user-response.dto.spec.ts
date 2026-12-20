@@ -63,6 +63,22 @@ describe('AdminUserEntity', () => {
       expect(plain.storageUsedBytes).toBe(0);
     });
 
+    it('derives lastSeen from lastActiveAt and hides lastActiveAt', () => {
+      const lastActiveAt = new Date('2026-12-18T12:00:00.000Z');
+      const user = new AdminUserEntity({
+        id: 'user-123',
+        username: 'testuser',
+        lastActiveAt,
+        storageQuotaBytes: BigInt(0),
+        storageUsedBytes: BigInt(0),
+      });
+
+      const plain = instanceToPlain(user);
+
+      expect(plain.lastSeen).toEqual(lastActiveAt);
+      expect(plain).not.toHaveProperty('lastActiveAt');
+    });
+
     it('should exclude hashedPassword from serialization', () => {
       const user = new AdminUserEntity({
         id: 'user-123',

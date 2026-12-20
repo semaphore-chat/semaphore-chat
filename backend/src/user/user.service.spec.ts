@@ -1012,6 +1012,16 @@ describe('UserService', () => {
         }),
       );
     });
+
+    it('loads whole rows, so a last activity that is there is never shown as none', async () => {
+      mockDatabase.user.findMany.mockResolvedValue([]);
+
+      await service.findAllAdmin(50);
+
+      const [query] = mockDatabase.user.findMany.mock.calls[0];
+      expect(query).not.toHaveProperty('select');
+      expect(query).not.toHaveProperty('omit');
+    });
   });
 
   describe('updateProfile', () => {

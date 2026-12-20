@@ -307,6 +307,7 @@ model User {
   avatarUrl      String?
   bannerUrl      String?
   lastSeen       DateTime?
+  lastActiveAt   DateTime? // Last time connected (idle counts), shown to admins only (as lastSeen)
   displayName    String?
 
   // Profile fields
