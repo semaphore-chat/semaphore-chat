@@ -1244,16 +1244,16 @@ impl VoiceStage {
                 .px(px(SPACE_XS))
         };
         for tile in &others {
-            let slot = if stacked {
-                // Two columns, with the gap shared between them.
+            let picture = self.tile(tile, Place::Strip, narrow, cx);
+            strip = strip.child(if stacked {
+                // Two columns, with the gap shared between them. The tile is exactly its picture,
+                // as large as the slot's width and height allow, so its marks and buttons sit on
+                // the picture and it never overflows the slot, however wide the window.
                 div()
                     .w(relative(0.5))
                     .h(px(PHONE_ROW_HEIGHT))
                     .flex_shrink_0()
-                    .px(px(SPACE_XS))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .child(biggest_box(Some(picture.into_any_element())))
             } else {
                 div()
                     .w_full()
@@ -1261,8 +1261,8 @@ impl VoiceStage {
                     .flex()
                     .items_center()
                     .justify_center()
-            };
-            strip = strip.child(slot.child(self.tile(tile, Place::Strip, narrow, cx)));
+                    .child(picture)
+            });
         }
         let main_tile = focused
             .first()

@@ -616,6 +616,7 @@ pub fn stories() -> Vec<Story> {
             |card| card.place = CardPlace {
                 corner: CardCorner::TopLeft,
                 width: CARD_MIN_WIDTH,
+                ..CardPlace::default()
             }
         )),
         story!("shell-call-card-max", || with_card(
@@ -651,6 +652,27 @@ pub fn stories() -> Vec<Story> {
             scene.extras.soundboard = true;
             scene
         }),
+        // Minimised to a pill: the stream goes on, with no picture.
+        story!("shell-call-card-minimised", || with_card(
+            vec![screen(true)],
+            |card| card.place.minimised = true
+        )),
+        story!("shell-call-card-minimised-light", || light(with_card(
+            vec![screen(true)],
+            |card| card.place.minimised = true
+        ))),
+        story!("shell-call-card-minimised-long-name", || with_card(
+            vec![tile(
+                "long-screen",
+                "a-person-with-a-very-long-display-name",
+                TileKind::Screen,
+                true,
+            )],
+            |card| {
+                card.place.minimised = true;
+                card.model.stream.audio_muted = Some(true);
+            }
+        )),
         story!("shell-call-card-long-name", || with_card(
             vec![tile(
                 "long-screen",
