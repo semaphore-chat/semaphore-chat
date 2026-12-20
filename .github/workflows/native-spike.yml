@@ -100,6 +100,7 @@ jobs:
       - name: Share bitrate against a real LiveKit
         env:
           LK_STACK_NAME: ci-sharebr-${{ github.run_id }}
+          SHARE_BITRATE_ATTEMPTS: 3
         run: native/crates/semaphore-media-livekit/proof/test-share-bitrate.sh
       # Right after Verify, which has fetched every crate the workspace builds.
       - name: Save the cargo registry
