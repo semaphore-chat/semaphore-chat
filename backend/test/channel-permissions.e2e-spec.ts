@@ -973,6 +973,26 @@ describe('Channel permissions (e2e)', () => {
       });
     });
 
+    it('a top-role non-member keeps access after making a channel private and can make it public again', async () => {
+      const channelId = await createChannel('cp-top-role-private', false);
+      expect(
+        await db.channelMembership.count({
+          where: { channelId, userId: id.manager },
+        }),
+      ).toBe(0);
+
+      await as('manager')
+        .patch(`/api/channels/${channelId}`, { isPrivate: true })
+        .expect(200);
+
+      await as('manager').get(`/api/channels/${channelId}`).expect(200);
+      await as('manager').get(`/api/messages/channel/${channelId}`).expect(200);
+
+      await as('manager')
+        .patch(`/api/channels/${channelId}`, { isPrivate: false })
+        .expect(200);
+    });
+
     it('thread subscriptions are dropped when a channel goes private', async () => {
       const root = await post('owner', generalId, 'thread root').expect(201);
       const rootId = (root.body as { id: string }).id;

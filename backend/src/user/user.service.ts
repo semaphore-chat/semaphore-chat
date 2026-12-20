@@ -153,64 +153,52 @@ export class UserService {
     // PermissionsCacheService — bumping pre-commit races concurrent readers).
     const pendingBumps: EpochBump[] = [];
 
-    const user = await this.databaseService.$transaction(async (tx) => {
-      const lowerName = username.toLowerCase();
-      const createdUser = await tx.user.create({
-        data: {
-          username: lowerName,
-          displayName: lowerName,
-          email,
-          hashedPassword,
-          verified,
-          role,
-        },
-      });
-
-      // An open registration without a code joins no communities: the invite
-      // is the only thing that adds a new user to any.
-      let defaultCommunityIds: string[] = [];
-      if (invite) {
-        const updatedInvite =
-          await this.instanceInviteService.redeemInviteWithTx(
-            tx,
-            invite.code,
-            createdUser.id,
-          );
-
-        if (!updatedInvite) {
-          throw new NotFoundException('Failed to redeem invite.');
-        }
-
-        // Add user to default communities specified in the invite
-        defaultCommunityIds = updatedInvite.defaultCommunities.map(
-          (dc) => dc.communityId,
-        );
-      }
-      if (defaultCommunityIds.length > 0) {
-        await tx.membership.createMany({
-          data: defaultCommunityIds.map((communityId) => ({
-            userId: createdUser.id,
-            communityId,
-          })),
+    const { createdUser: user, defaultCommunityIds: joinedCommunityIds } =
+      await this.databaseService.$transaction(async (tx) => {
+        const lowerName = username.toLowerCase();
+        const createdUser = await tx.user.create({
+          data: {
+            username: lowerName,
+            displayName: lowerName,
+            email,
+            hashedPassword,
+            verified,
+            role,
+          },
         });
 
-        // Add user to general channel and assign Member role in each community
-        for (const communityId of defaultCommunityIds) {
-          try {
-            // Add to general channel
-            await this.channelsService.addUserToGeneralChannel(
-              communityId,
+        // An open registration without a code joins no communities: the invite
+        // is the only thing that adds a new user to any.
+        let defaultCommunityIds: string[] = [];
+        if (invite) {
+          const updatedInvite =
+            await this.instanceInviteService.redeemInviteWithTx(
+              tx,
+              invite.code,
               createdUser.id,
             );
-          } catch (error) {
-            // Log error but don't fail user creation
-            this.logger.warn(
-              `Failed to add user ${createdUser.id} to general channel in community ${communityId}:`,
-              error,
-            );
+
+          if (!updatedInvite) {
+            throw new NotFoundException('Failed to redeem invite.');
           }
 
-          try {
+          // Add user to default communities specified in the invite
+          defaultCommunityIds = updatedInvite.defaultCommunities.map(
+            (dc) => dc.communityId,
+          );
+        }
+        if (defaultCommunityIds.length > 0) {
+          await tx.membership.createMany({
+            data: defaultCommunityIds.map((communityId) => ({
+              userId: createdUser.id,
+              communityId,
+            })),
+          });
+
+          // Assign the Member role in each community. A failure here must
+          // fail the sign-up: Postgres has aborted the transaction by then, so
+          // swallowing it would commit nothing and still answer 201.
+          for (const communityId of defaultCommunityIds) {
             // Assign Member role to the user
             let memberRole =
               await this.communityRolesService.getCommunityMemberRole(
@@ -249,23 +237,33 @@ export class UserService {
                 `Failed to create or find member role for community ${communityId}`,
               );
             }
-          } catch (error) {
-            this.logger.warn(
-              `Failed to assign default member role to user ${createdUser.id} in community ${communityId}`,
-              error,
-            );
-            // Don't fail user creation for this
           }
         }
-      }
 
-      return createdUser;
-    });
+        return { createdUser, defaultCommunityIds };
+      });
 
     // Transaction committed — flush the deferred epoch bumps. On rollback
     // this line is never reached, which is correct (nothing changed in the
     // DB). executeBumps never throws (fail-open, logged).
     await this.permissionsCacheService.executeBumps(pendingBumps);
+
+    // The general channel's member-list row goes in after the commit, one
+    // transaction per community: a failed statement there would abort the
+    // sign-up's own transaction, and the sign-up is already done without it.
+    for (const communityId of joinedCommunityIds) {
+      try {
+        await this.channelsService.addUserToGeneralChannel(
+          communityId,
+          user.id,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Failed to add user ${user.id} to general channel in community ${communityId}:`,
+          error,
+        );
+      }
+    }
 
     return user;
   }

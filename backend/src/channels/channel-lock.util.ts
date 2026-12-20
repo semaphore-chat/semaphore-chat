@@ -1,0 +1,89 @@
+import { Prisma } from '@prisma/client';
+
+/**
+ * Row locks that serialize writes to who is on a private channel's member
+ * list with the changes those writes depend on (the channel's visibility, the
+ * user's community membership).
+ *
+ * Lock order everywhere: the channel row, then the User row, then the
+ * community Membership row. A path that takes only some of them keeps to that
+ * order, so these paths can't deadlock each other.
+ *
+ * The User row comes before the Membership because deleting an account locks
+ * the User row (exclusive) and then, through the cascade, its Membership rows,
+ * while a member-list insert would otherwise lock the Membership and then wait
+ * for the User row (foreign key): a cycle. Taking the User row (FOR KEY SHARE,
+ * which the insert's foreign key needs anyway) first makes the account
+ * deletion wait or finish first. Removing a member
+ * (removeCommunityMemberData) takes the same User key share before the
+ * Membership FOR UPDATE: it inserts rows that reference the user later on (the
+ * moderation log), which would otherwise wait for an account deletion that
+ * waits for the Membership. It takes no channel lock, which is the order's
+ * first step, so it can't close a cycle with the insert path. Paths that
+ * insert a Membership row (joining, sign-up, creating a community) hold
+ * nothing else first.
+ *
+ * - Changing a channel's visibility locks the channel FOR UPDATE.
+ * - Inserting a member-list row locks the channel and the membership FOR
+ *   SHARE (inserts don't wait for each other), then checks both.
+ * - Removing a community member locks the membership FOR UPDATE, so an insert
+ *   that checked it either commits first (and the removal deletes its row) or
+ *   waits and then finds the membership gone.
+ */
+
+/**
+ * Lock a channel row.
+ * @param mode UPDATE for a visibility change, SHARE for an insert that
+ *   depends on the visibility
+ * @returns The locked row's visibility, or null if the channel is gone
+ */
+export async function lockChannel(
+  tx: Prisma.TransactionClient,
+  channelId: string,
+  mode: 'UPDATE' | 'SHARE',
+): Promise<{ isPrivate: boolean } | null> {
+  // channel-visibility: reads the visibility flag under a row lock
+  const rows =
+    mode === 'UPDATE'
+      ? await tx.$queryRaw<{ isPrivate: boolean }[]>`
+    SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`
+      : await tx.$queryRaw<{ isPrivate: boolean }[]>`
+    SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR SHARE`;
+  return rows[0] ?? null;
+}
+
+/**
+ * Lock a user's User row (key share) and then their community Membership row
+ * (shared), in the order documented above.
+ * @returns Whether the user and the membership exist
+ */
+export async function lockMembershipShared(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  communityId: string,
+): Promise<boolean> {
+  const users = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "User" WHERE "id" = ${userId} FOR KEY SHARE`;
+  if (users.length === 0) return false;
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Membership"
+    WHERE "userId" = ${userId} AND "communityId" = ${communityId} FOR SHARE`;
+  return rows.length > 0;
+}
+
+/**
+ * Lock a user's User row (key share) and then their community Membership row
+ * (exclusive), for removing it. A user row that is gone is skipped: the
+ * membership went with it.
+ */
+export async function lockMembershipForRemoval(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  communityId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "User" WHERE "id" = ${userId} FOR KEY SHARE`;
+  await tx.$queryRaw`
+    SELECT "id" FROM "Membership"
+    WHERE "userId" = ${userId} AND "communityId" = ${communityId} FOR UPDATE`;
+}

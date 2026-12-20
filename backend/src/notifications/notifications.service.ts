@@ -274,7 +274,7 @@ export class NotificationsService {
 
   /**
    * Get users for special mentions (@here, @channel): the channel's viewers
-   * (ChannelAccessService), and for @here only those seen recently.
+   * (ChannelAccessService), and for @here only those online.
    */
   private async getSpecialMentionUsers(
     channelViewers: string[] | null,
@@ -287,16 +287,8 @@ export class NotificationsService {
     }
 
     if (specialKind === 'here') {
-      // @here - only online members (users with recent lastSeen)
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      const online = await this.databaseService.user.findMany({
-        where: {
-          id: { in: channelViewers },
-          lastSeen: { gt: fiveMinutesAgo },
-        },
-        select: { id: true },
-      });
-      return online.map((u) => u.id);
+      const online = await this.presenceService.areOnline(channelViewers);
+      return channelViewers.filter((id) => online[id]);
     }
 
     return [];
@@ -454,14 +446,17 @@ export class NotificationsService {
 
     if (eligibleUserIds.length === 0) return;
 
-    // Retry idempotency: exclude anyone who already has a CHANNEL_MESSAGE
-    // notification for this message from a prior (partial) attempt at this
-    // same BullMQ job. This runs against the CURRENT recipient list on every
+    // Retry idempotency: exclude anyone who already has a notification for
+    // this message from a prior (partial) attempt at this same BullMQ job,
+    // whatever its type (a @here mention, then offline, would otherwise be
+    // notified twice). THREAD_REPLY is made by a separate flow for the same
+    // reply message and is legitimately in addition to this one, so it
+    // doesn't count. This runs against the CURRENT recipient list on every
     // attempt, not just the in-run mention/DM dedupe above.
     const alreadyCreated = await this.databaseService.notification.findMany({
       where: {
         messageId: message.id,
-        type: NotificationType.CHANNEL_MESSAGE,
+        type: { not: NotificationType.THREAD_REPLY },
         userId: { in: eligibleUserIds },
       },
       select: { userId: true },
@@ -553,7 +548,7 @@ export class NotificationsService {
    * Retry idempotency: called for USER_MENTION/DIRECT_MESSAGE recipients
    * from processMessageForNotifications, which is invoked from a BullMQ job
    * whose errors propagate for retry. A prior attempt at this job may have
-   * already created this exact (userId, messageId, type) notification
+   * already created a (userId, messageId) notification
    * before a later recipient in the same Promise.all() batch threw. There's
    * no unique DB constraint on (userId, messageId, type) to enforce this at
    * the database level (see schema.prisma Notification model), so this is a
@@ -580,8 +575,18 @@ export class NotificationsService {
       return null;
     }
 
+    // Any type counts, not only this one: a retry may reach this user by
+    // another route than the failed attempt did (a @here mention, then
+    // offline). THREAD_REPLY is made by a separate flow for the same reply
+    // and is in addition, so it doesn't count. Within one run a user gets at
+    // most one notification (mention, DM and channel-message recipients
+    // exclude each other), so this never drops one that run should send.
     const existing = await this.databaseService.notification.findFirst({
-      where: { userId, messageId: message.id, type },
+      where: {
+        userId,
+        messageId: message.id,
+        type: { not: NotificationType.THREAD_REPLY },
+      },
       select: { id: true },
     });
     if (existing) {
