@@ -80,7 +80,11 @@ WORK="$UIR/work"
 META="$UIR/meta"
 # The image sets CARGO_TARGET_DIR; its volume is shared by every build of this checkout, so the
 # base worktree's build is incremental against the head's.
-RIG=/cache/target/debug/rig-shot
+# Each side renders from its own copy of rig-shot: any other build of this checkout (cargo test
+# --workspace) replaces the one in debug/, and the base would then be drawn with the head's code.
+BUILT_RIG=/cache/target/debug/rig-shot
+BASE_RIG=/cache/target/ui-review/rig-shot-base
+HEAD_RIG=/cache/target/ui-review/rig-shot-head
 export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}"
 
 SIZE_NAMES=()
@@ -113,9 +117,11 @@ in_native() {
   "$IN_IMAGE" bash -c 'cd "$1" || exit 1; shift; exec "$@"' _ "$dir" "$@"
 }
 
-build_rig() { # <native-dir>
+build_rig() { # <native-dir> <copy-to>
   local output
-  if ! output="$(in_native "$1" cargo build -q -p rig-shot 2>&1)"; then
+  # shellcheck disable=SC2016 # $1 and $2 expand in the container's bash, not here
+  if ! output="$(in_native "$1" bash -c 'cargo build -q -p rig-shot && install -D "$1" "$2"' \
+    _ "$BUILT_RIG" "$2" 2>&1)"; then
     printf '%s\n' "$output" >&2
     die "cargo build -p rig-shot failed in ${1#"$REPO_ROOT"/}"
   fi
@@ -196,8 +202,8 @@ check_patterns() { # <head-ids-file> [<base-ids-file>]
 
 RENDER_ERRORS=()
 
-render_side() { # <native-dir> <ids-file> <out-root> <label>
-  local dir="$1" ids="$2" root="$3" label="$4"
+render_side() { # <native-dir> <ids-file> <out-root> <label> <rig-shot>
+  local dir="$1" ids="$2" root="$3" label="$4" rig="$5"
   local index size width height steps output line generic
   for index in "${!SIZE_NAMES[@]}"; do
     size="${SIZE_NAMES[index]}"
@@ -212,7 +218,7 @@ render_side() { # <native-dir> <ids-file> <out-root> <label>
     [[ -s "$steps" ]] || continue
     log "rendering $label at $size ($(grep -c '^story ' "$steps") stories, $SHARDS shards) ..."
     generic=0
-    if ! output="$(in_native "$dir" bash "$RENDER" "$steps" "$root/$size" "$WORK/$label-$size" "$SHARDS" "$RIG" 2>&1)"; then
+    if ! output="$(in_native "$dir" bash "$RENDER" "$steps" "$root/$size" "$WORK/$label-$size" "$SHARDS" "$rig" 2>&1)"; then
       while IFS= read -r line; do
         case "$line" in
           "ui-review-render: failed "*) RENDER_ERRORS+=("$label/$size: ${line#ui-review-render: failed }") ;;
@@ -257,10 +263,10 @@ if (( HAS_BASE )); then
     git -C "$REPO_ROOT" worktree add --detach --quiet "$BASE_DIR" "$MERGE_BASE"
     BASE_WORKTREE=1
     log "building rig-shot for the base ..."
-    build_rig "$BASE_DIR/native"
-    in_native "$BASE_DIR/native" "$RIG" --list >"$BASE_ALL"
+    build_rig "$BASE_DIR/native" "$BASE_RIG"
+    in_native "$BASE_DIR/native" "$BASE_RIG" --list >"$BASE_ALL"
     select_stories "$BASE_ALL" >"$BASE_SELECTED"
-    render_side "$BASE_DIR/native" "$BASE_SELECTED" "$SHOTS/base" base
+    render_side "$BASE_DIR/native" "$BASE_SELECTED" "$SHOTS/base" base "$BASE_RIG"
     printf '%s\n' "$MERGE_BASE" >"$META/base-sha"
     printf '%s\n' "${STORIES:-<all>}" >"$META/base-filter"
     printf '%s\n' "$SIZES" >"$META/base-sizes"
@@ -275,8 +281,8 @@ fi
 HEAD_ALL="$META/head-stories.txt"
 HEAD_SELECTED="$META/head-selected.txt"
 log "building rig-shot for the working tree ..."
-build_rig "$NATIVE"
-in_native "$NATIVE" "$RIG" --list >"$HEAD_ALL"
+build_rig "$NATIVE" "$HEAD_RIG"
+in_native "$NATIVE" "$HEAD_RIG" --list >"$HEAD_ALL"
 select_stories "$HEAD_ALL" >"$HEAD_SELECTED"
 check_patterns "$HEAD_ALL" "$BASE_ALL"
 if [[ ! -s "$HEAD_SELECTED" && ! -s "$BASE_SELECTED" ]]; then
@@ -284,8 +290,8 @@ if [[ ! -s "$HEAD_SELECTED" && ! -s "$BASE_SELECTED" ]]; then
 fi
 
 rm -rf "$SHOTS/head" "$SHOTS/head2"
-render_side "$NATIVE" "$HEAD_SELECTED" "$SHOTS/head" head
-render_side "$NATIVE" "$HEAD_SELECTED" "$SHOTS/head2" head2
+render_side "$NATIVE" "$HEAD_SELECTED" "$SHOTS/head" head "$HEAD_RIG"
+render_side "$NATIVE" "$HEAD_SELECTED" "$SHOTS/head2" head2 "$HEAD_RIG"
 
 # ---------------------------------------------------------------- comparing
 
@@ -296,7 +302,7 @@ python3 "$REPORT" jobs \
 
 : >"$WORK/compare.tsv"
 log "comparing $(wc -l <"$WORK/jobs.tsv" | tr -d ' ') shots ..."
-if ! in_native "$NATIVE" "$RIG" --compare "$WORK/jobs.tsv" \
+if ! in_native "$NATIVE" "$HEAD_RIG" --compare "$WORK/jobs.tsv" \
   --composites "$OUT/composites" --fuzz "$FUZZ" --threads "$SHARDS" >"$WORK/compare.tsv"; then
   log "the comparison could not read every shot — see the report"
 fi
