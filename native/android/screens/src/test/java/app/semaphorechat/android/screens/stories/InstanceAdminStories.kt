@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.AttentionLevel
 import app.semaphorechat.android.screens.AttentionRow
@@ -323,6 +324,12 @@ private fun editor(
 )
 
 val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
+    Story("screen-instance-admin-wide", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}, selected = InstanceAdminSection.Dashboard) },
+            content = { dashboard(DashboardModel(tiles = TILES, attention = ATTENTION, storage = STORAGE)) },
+        )
+    },
     // The section list.
     Story("instance-admin-list") { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}) },
     Story("instance-admin-list-some") {

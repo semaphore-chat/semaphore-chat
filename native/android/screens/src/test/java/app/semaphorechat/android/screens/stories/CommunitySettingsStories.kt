@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsListScreen
@@ -86,6 +87,12 @@ private fun Sheet(model: InviteSheetModel) = InviteSheet(open = true, model = mo
 private fun Invites(model: InvitesPageModel) = InvitesScreen(model, InvitesPageActions(), onBack = {})
 
 val COMMUNITY_SETTINGS_STORIES: List<Story> = listOf(
+    Story("screen-community-settings-wide", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { CommunitySettingsListScreen(LUMEN, CommunitySection.entries, onOpen = {}, onBack = {}, selected = CommunitySection.Overview) },
+            content = { Overview(OVERVIEW) },
+        )
+    },
     // Invite people.
     Story("invite-sheet-making") { Sheet(InviteSheetModel(LUMEN)) },
     Story("invite-sheet") { Sheet(InviteSheetModel(LUMEN, link = READY)) },

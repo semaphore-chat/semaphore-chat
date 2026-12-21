@@ -1451,9 +1451,9 @@ class AppModel(
     /** Back has somewhere to go inside the app at [range] (else the platform takes it). */
     fun canBack(range: WidthRange = widthRange.value): Boolean = navigator.canBack(backRange(range))
 
-    /** Two panes' Back rules apply to the Lounge; settings are a full screen at every width for now. */
+    /** Two panes' Back rules apply to the Lounge and to settings; the sign-in screens are one column. */
     private fun backRange(range: WidthRange): WidthRange =
-        if (frameOf(navigator.stack.value) is Frame.Lounge) range else WidthRange.Phone
+        if (frameOf(navigator.stack.value) is Frame.Single) WidthRange.Phone else range
 
     companion object {
         fun summaryOf(info: ServerInfo) = ServerSummary(

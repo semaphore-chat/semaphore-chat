@@ -31,6 +31,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +79,8 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.layout.LocalDetailBeside
+import app.semaphorechat.android.kit.layout.LocalInPane
 import app.semaphorechat.android.kit.personColour
 
 /** Test tags of the settings' controls, for the device test. */
@@ -94,11 +100,47 @@ object SettingsTags {
     const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
 
+private class Frame4(
+    val title: String,
+    val onBack: () -> Unit,
+    val dirty: Boolean,
+    val onFlag: () -> Unit,
+    val content: @Composable () -> Unit,
+)
+
+/**
+ * What the open section's frame tells the settings list beside it (Compact and Wide): whether it
+ * holds unsaved changes. Tapping another section while it does asks the section first, the same
+ * unsaved-changes question the system Back raises, so nothing typed is lost silently.
+ */
+class SettingsGuard {
+    private var current: (() -> Pair<Boolean, () -> Unit>)? = null
+
+    internal fun register(read: () -> Pair<Boolean, () -> Unit>): () -> Unit {
+        current = read
+        return { if (current === read) current = null }
+    }
+
+    /** `true` when the open page has unsaved changes: it has flagged them, and the caller must stay. */
+    fun blocked(): Boolean {
+        val (dirty, flag) = current?.invoke() ?: return false
+        if (dirty) flag()
+        return dirty
+    }
+}
+
+/** Provided to the content pane only, so the list's own frame never registers as the open page. */
+val LocalSettingsGuard = compositionLocalOf<SettingsGuard?> { null }
+
+/** The page being drawn is a first-level section with its list beside it: it hides its Back arrow. */
+val LocalFirstLevelBeside = compositionLocalOf { false }
+
 /**
  * A settings screen's frame: an island with a Back header (the web's phone settings template:
  * Back, then the section's name), the scrolling [content], and the unsaved-changes [bar] under
  * it when a section has one. With [dirty] the system Back and the header's Back flag the bar
- * ([onFlag]) and stay, as the web does (it never drops a draft silently).
+ * ([onFlag]) and stay, as the web does (it never drops a draft silently). In a settings layout's
+ * pane the pane is the island, and a first-level section has no Back arrow: its list is beside it.
  */
 @Composable
 internal fun SettingsFrame(
@@ -110,19 +152,51 @@ internal fun SettingsFrame(
     content: @Composable () -> Unit,
 ) {
     BackHandler(enabled = dirty, onBack = onFlag)
+    val guard = LocalSettingsGuard.current
+    val latest by rememberUpdatedState(dirty to onFlag)
+    DisposableEffect(guard) {
+        val unregister = guard?.register { latest }
+        onDispose { unregister?.invoke() }
+    }
+    val showBack = !(LocalFirstLevelBeside.current && LocalDetailBeside.current)
+    val current by rememberUpdatedState(Frame4(title, onBack, dirty, onFlag, content))
+    // One composition of the header and the body, moved between the pane and the whole-window
+    // frame: a width change keeps the section's scroll position and what it holds.
+    val header = remember {
+        movableContentOf { back: Boolean ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                if (back) IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (current.dirty) current.onFlag else current.onBack)
+                Box(Modifier.weight(1f)) { Text(current.title, variant = TextVariant.Title, heading = true, truncate = true) }
+            }
+        }
+    }
+    val body = remember {
+        movableContentOf { modifier: Modifier ->
+            Column(
+                modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
+            ) { current.content() }
+        }
+    }
+    if (LocalInPane.current) {
+        // The nav pane's island pads itself; the content pane's has none.
+        val inset = if (LocalDetailBeside.current) Tokens.Space.Md else Tokens.Space.None
+        Column(Modifier.fillMaxSize().padding(inset), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Column(Modifier.weight(1f)) {
+                header(showBack)
+                body(Modifier.weight(1f))
+            }
+            bar?.invoke()
+        }
+        return
+    }
     Column(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
     ) {
         Island(modifier = Modifier.weight(1f), padding = SurfacePadding.Md) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (dirty) onFlag else onBack)
-                Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
-            }
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
-            ) { content() }
+            header(showBack)
+            body(Modifier.weight(1f))
         }
         bar?.invoke()
     }
@@ -183,6 +257,8 @@ fun SettingsListScreen(
     /** The user holds any instance admin action: Settings offers the instance admin (#1191). */
     instanceAdmin: Boolean = false,
     onInstanceAdmin: () -> Unit = {},
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: SettingsSection? = null,
 ) {
     SettingsFrame(SettingsText.TITLE, onBack) {
         if (account != null) {
@@ -203,6 +279,7 @@ fun SettingsListScreen(
                     size = app.semaphorechat.android.kit.ListRowSize.Lg,
                     leading = { Icon(section.icon(), size = IconSize.Md) },
                     chevron = true,
+                    selected = section == selected,
                     onClick = { onOpen(section) },
                     modifier = Modifier.testTag("settings-row-${section.name}"),
                 )

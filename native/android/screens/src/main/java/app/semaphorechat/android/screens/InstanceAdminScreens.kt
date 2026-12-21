@@ -130,6 +130,8 @@ fun InstanceAdminListScreen(
     rights: InstanceRights?,
     onOpen: (InstanceAdminSection) -> Unit,
     onBack: () -> Unit,
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: InstanceAdminSection? = null,
 ) {
     SettingsFrame(InstanceAdminText.TITLE, onBack) {
         if (rights == null) {
@@ -146,6 +148,7 @@ fun InstanceAdminListScreen(
                     leading = { Icon(section.icon(), size = IconSize.Md) },
                     chevron = locked == null,
                     enabled = locked == null,
+                    selected = section == selected,
                     onClick = { onOpen(section) },
                     modifier = Modifier.testTag(InstanceAdminTags.section(section)),
                 )

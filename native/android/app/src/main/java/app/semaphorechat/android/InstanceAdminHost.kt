@@ -38,6 +38,7 @@ import app.semaphorechat.android.screens.InvitesActions
 import app.semaphorechat.android.screens.RoleActions
 import app.semaphorechat.android.screens.RolesActions
 import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SettingsGuard
 import app.semaphorechat.android.screens.UserPageModel
 import app.semaphorechat.android.screens.SettingsActions
 import app.semaphorechat.android.screens.StorageActions
@@ -55,7 +56,15 @@ import app.semaphorechat.android.screens.sections
  * nothing left the admin closes (Settings is Back's place).
  */
 @Composable
-fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (String) -> Unit = {}) {
+fun InstanceAdminHost(
+    model: AppModel,
+    route: Route.InstanceAdmin,
+    openWeb: (String) -> Unit = {},
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: InstanceAdminSection? = null,
+    /** Asked before the list leaves the open page: a page with unsaved changes flags them and stays. */
+    guard: SettingsGuard? = null,
+) {
     val store = model.store.instanceAdmin
     val state by store.model.collectOnMain()
     val rights = state.rights
@@ -184,8 +193,14 @@ fun InstanceAdminHost(model: AppModel, route: Route.InstanceAdmin, openWeb: (Str
         )
         route.section == null -> InstanceAdminListScreen(
             rights = rights,
-            onOpen = openSection,
-            onBack = model::back,
+            onOpen = { section ->
+                if (guard?.blocked() != true) {
+                    if (section == InstanceAdminSection.Users) store.startUsers()
+                    model.navigator.openSectionFromList(Route.InstanceAdmin(section))
+                }
+            },
+            onBack = { if (guard?.blocked() != true) model.back() },
+            selected = selected,
         )
         route.section == InstanceAdminSection.Dashboard -> InstanceDashboardScreen(
             dashboard = state.dashboard,
