@@ -106,7 +106,7 @@
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.15.0",
     "hls.js": "^1.7.5",
-    "jsdom": "^30.1.2",
+    "jsdom": "^31.3.0",
     "livekit-client": "2.22.3",
     "msw": "^3.0.10",
     "pixelmatch": "^7.2.0",
