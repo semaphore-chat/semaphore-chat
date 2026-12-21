@@ -67,6 +67,8 @@ pub(crate) struct ThreadView {
     pub parent_loaded: bool,
     /// The server's reply count (`ThreadInfo`), for the separator under the parent.
     pub reply_count: u32,
+    /// The last load of the replies failed: the pane says so.
+    pub replies_failed: bool,
     /// A reply to tint once it arrives (a jump to a thread reply).
     pub flash: Option<String>,
     /// The search result this thread was opened from: closing the thread gives it focus back.
@@ -616,6 +618,7 @@ impl ConversationPane {
             rows: vec![parent],
             parent_loaded,
             reply_count,
+            replies_failed: false,
             flash: None,
             from_result: None,
             opener: None,
@@ -640,6 +643,23 @@ impl ConversationPane {
             let composer = thread.composer.clone();
             composer.update(cx, |composer, cx| composer.focus(window, cx));
         }
+        self.load_replies(conversation, window, cx);
+    }
+
+    /// Opens the thread's conversation in core, which fetches its replies; a failure is said in
+    /// the pane, with Try again.
+    fn load_replies(
+        &mut self,
+        conversation: Conversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(thread) = &mut self.thread {
+            thread.replies_failed = false;
+            thread
+                .pane
+                .update(cx, |pane, cx| pane.set_replies_failed(false, cx));
+        }
         let core = self.core.clone();
         let opening = conversation.clone();
         self.exec.run(
@@ -647,14 +667,18 @@ impl ConversationPane {
             cx,
             async move { core.open_conversation(opening).await },
             move |this, result, _, cx| {
-                let Some(thread) = &this.thread else {
+                let Some(thread) = &mut this.thread else {
                     return;
                 };
                 if thread.conversation != conversation {
                     return;
                 }
                 if let Err(error) = result {
-                    this.report("opening the thread", &error, cx);
+                    log::warn!("opening the thread failed: {error}");
+                    thread.replies_failed = true;
+                    thread
+                        .pane
+                        .update(cx, |pane, cx| pane.set_replies_failed(true, cx));
                 }
             },
         );
@@ -726,7 +750,7 @@ impl ConversationPane {
             ThreadPaneEvent::Retry => {
                 self.core.retry_failed();
                 self.refresh_thread_info(&parent_id, cx);
-                // The replies come back from core's own retry; a parent the channel had not
+                // Replies that failed are asked for again here; a parent the channel had not
                 // loaded needs the channel opened at it, which sends its rows and fills row 0.
                 let target = self.thread.as_ref().and_then(|thread| {
                     retry_parent_target(
@@ -735,6 +759,14 @@ impl ConversationPane {
                         &thread.parent_id,
                     )
                 });
+                let replies = self
+                    .thread
+                    .as_ref()
+                    .filter(|thread| thread.replies_failed)
+                    .map(|thread| thread.conversation.clone());
+                if let Some(conversation) = replies {
+                    self.load_replies(conversation, window, cx);
+                }
                 if let Some((conversation, message_id)) = target {
                     let core = self.core.clone();
                     self.command("loading the original message", window, cx, async move {
@@ -819,6 +851,15 @@ impl ConversationPane {
         let Some(parent) = thread.rows.first().cloned() else {
             return;
         };
+        // Replies that came another way (the connection returning) answer a failed load.
+        let replies_came = ops.iter().any(|op| {
+            matches!(op, ListOp::Reset { rows } | ListOp::Insert { rows, .. } if !rows.is_empty())
+        });
+        if replies_came && std::mem::take(&mut thread.replies_failed) {
+            thread
+                .pane
+                .update(cx, |pane, cx| pane.set_replies_failed(false, cx));
+        }
         let ops = thread_ops(&parent, ops);
         for op in &ops {
             thread
