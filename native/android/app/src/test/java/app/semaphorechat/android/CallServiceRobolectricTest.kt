@@ -24,6 +24,7 @@ import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -626,6 +627,57 @@ class CallServiceRobolectricTest {
         idle()
         assertEquals(1, controls.resumes)
         assertTrue(controls.mutes.isEmpty())
+    }
+
+    @Test
+    fun aRestartForTheMicWhileHeldKeepsTheCallOnHold() {
+        val service = build()
+        service.onStartCommand(startIntent(micAllowed = false, muted = true, onHold = true), 0, 1)
+        CallService.start(app, "Design standup", micAllowed = true, muted = true, onHold = true)
+        val restart = checkNotNull(shadowOf(app).nextStartedService)
+        assertTrue(restart.getBooleanExtra(CallService.EXTRA_MIC_ALLOWED, false))
+        assertTrue(restart.getBooleanExtra(CallService.EXTRA_ON_HOLD, false))
+        service.onStartCommand(restart, 0, 2)
+
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertEquals("On hold", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertNotNull(resumeLabel(shown))
+    }
+
+    @Test
+    fun aRefusedOrTimedOutResumeIsLoggedWithoutTheCall() = runTest {
+        val platform = FakeTelecomPlatform()
+        val controller = TelecomCallController(
+            platform = platform,
+            core = NoCoreActions(),
+            scope = backgroundScope,
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+        val logs = mutableListOf<String>()
+        AppLog.installSink { _, _, message -> logs += message }
+        try {
+            controller.update(
+                TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1),
+            )
+            runCurrent()
+            assertTrue(platform.fireSetInactive("dm-1") == true)
+            runCurrent()
+            val handle = platform.handle("dm-1")!!
+
+            handle.setActiveResult = false
+            controller.resume("dm-1")
+            runCurrent()
+            handle.hangSetActive = true
+            controller.resume("dm-1")
+            runCurrent()
+            advanceTimeBy(TelecomCallController.TELECOM_MS + 1)
+            runCurrent()
+
+            assertEquals(2, logs.count { it.contains("resume") })
+            assertTrue(logs.none { it.contains("dm-1") })
+        } finally {
+            AppLog.installSink(null)
+        }
     }
 
     @Test

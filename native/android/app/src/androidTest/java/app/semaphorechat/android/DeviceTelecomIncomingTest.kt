@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.CallStatus
@@ -28,6 +29,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -67,13 +69,24 @@ class DeviceTelecomIncomingTest {
     private val fakePackage = testContext.packageName
     private val timeoutMs = DeviceSignIn.timeoutMs
 
+    /**
+     * How often the call screen came up. Counted as it happens: it closes as soon as the call is
+     * joined, a tenth of a second after it opened, so a look at what is on screen now can miss it.
+     */
+    private val callScreens = AtomicInteger()
+    private val countCallScreens = ActivityLifecycleCallback { activity, stage ->
+        if (activity is IncomingCallActivity && stage == Stage.RESUMED) callScreens.incrementAndGet()
+    }
+
     @Before
     fun initNativeLib() {
         NativeLib.init(context)
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(countCallScreens)
     }
 
     @After
     fun leaveNothingBehind() {
+        ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(countCallScreens)
         send(Intent(FakeDistributor.ACTION_SET_RESPOND).setPackage(fakePackage).putExtra(FakeDistributor.EXTRA_RESPOND, false))
         shell("input keyevent KEYCODE_WAKEUP")
         context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
@@ -177,12 +190,20 @@ class DeviceTelecomIncomingTest {
         }
     }
 
-    private fun resumedActivities(): List<String> {
-        val names = mutableListOf<String>()
-        instrumentation.runOnMainSync {
-            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).forEach { names += it.javaClass.simpleName }
+    /**
+     * [until], for a screen the system opens by itself: it does that only while the phone is asleep
+     * or locked, so a timeout says which it was, and what the app did last.
+     */
+    private fun untilScreen(what: String, condition: () -> Boolean) {
+        try {
+            until(what, condition = condition)
+        } catch (timedOut: AssertionError) {
+            val power = shell("dumpsys power").lines().filter { "mWakefulness=" in it }.take(1)
+            val keyguard = shell("dumpsys window").lines().filter { "mShowingDream" in it || "isKeyguardShowing" in it || "KeyguardShowing=" in it }.take(3)
+            val log = shell("logcat -d -v time -s SemaphoreTelecom:* SemaphoreRing:*").lines().filter { it.isNotBlank() }.takeLast(12)
+            val state = (power + keyguard).joinToString("; ") { it.trim() }
+            throw AssertionError("${timedOut.message}\nphone: $state\n${log.joinToString("\n")}", timedOut)
         }
-        return names
     }
 
     private fun evidence(label: String) {
@@ -238,6 +259,8 @@ class DeviceTelecomIncomingTest {
                 until("in the background") { !SemaphoreHost.inForeground }
                 shell("input keyevent KEYCODE_SLEEP")
 
+                val screensBefore = callScreens.get()
+
                 // 1. A ring: our call is RINGING in Telecom.
                 control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
                 pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
@@ -245,7 +268,7 @@ class DeviceTelecomIncomingTest {
                 Log.i(TAG, "[$order] dumpsys telecom, ringing: ${telecomCalls().joinToString(" | ") { it.trim() }}")
                 until("the ring service") { dm in RingService.holding() }
                 if (screenFirst) {
-                    until("the ring's own screen") { "IncomingCallActivity" in resumedActivities() }
+                    untilScreen("the ring's own screen") { callScreens.get() > screensBefore }
                     Log.i(TAG, "[$order] the ring's full-screen screen is resumed")
                 }
                 shell("dumpsys power").lines().filter { it.contains("mWakefulness=") }.take(1).forEach { Log.i(TAG, "[$order] power: ${it.trim()}") }
@@ -253,7 +276,7 @@ class DeviceTelecomIncomingTest {
 
                 // 2. The headset button answers: the Answering screen joins.
                 shell("input keyevent KEYCODE_HEADSETHOOK")
-                until("the answering screen") { "IncomingCallActivity" in resumedActivities() }
+                untilScreen("the answering screen") { callScreens.get() > screensBefore }
                 until("joined the DM call") {
                     session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
                 }

@@ -488,6 +488,7 @@ open class CallService : Service() {
             micAllowed: Boolean,
             muted: Boolean = false,
             cameraOn: Boolean = false,
+            onHold: Boolean = false,
         ): Boolean = synchronized(commands) {
             startsOwed.incrementAndGet()
             try {
@@ -496,7 +497,8 @@ open class CallService : Service() {
                         .putExtra(EXTRA_ROOM, room)
                         .putExtra(EXTRA_MIC_ALLOWED, micAllowed)
                         .putExtra(EXTRA_MUTED, muted)
-                        .putExtra(EXTRA_CAMERA, cameraOn),
+                        .putExtra(EXTRA_CAMERA, cameraOn)
+                        .putExtra(EXTRA_ON_HOLD, onHold),
                 )
                 // Null: the system dropped the start without a word, so none is owed.
                 if (started == null) {

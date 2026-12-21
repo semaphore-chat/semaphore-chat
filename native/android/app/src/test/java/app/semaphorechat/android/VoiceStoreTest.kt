@@ -294,12 +294,22 @@ class VoiceStoreTest {
         /** The camera state each start was told about. */
         val startCameras = mutableListOf<Boolean>()
 
+        /** The hold state each start was told about. */
+        val startHolds = mutableListOf<Boolean>()
+
         /** False: Android refused the start. */
         var accepts = true
 
-        override suspend fun start(room: String, micAllowed: Boolean, muted: Boolean, cameraOn: Boolean): Boolean {
+        override suspend fun start(
+            room: String,
+            micAllowed: Boolean,
+            muted: Boolean,
+            cameraOn: Boolean,
+            onHold: Boolean,
+        ): Boolean {
             log += "start"
             startCameras += cameraOn
+            startHolds += onHold
             starts += Triple(room, micAllowed, muted)
             return accepts
         }
@@ -1999,7 +2009,8 @@ class VoiceStoreTest {
             assertTrue("model shows the hold", call.onHold)
             assertTrue("held muted", call.muted)
             assertTrue("held deafened", call.deafened)
-            assertEquals("dm-priya", held.controller.onHold.value)
+            assertEquals("dm-priya", held.controller.onHold.value?.dmGroupId)
+            assertEquals(MuteState(mutedBefore, deafenedBefore), held.controller.onHold.value?.before)
             assertEquals(1, held.actions.holds)
             assertEquals(true, held.platform.holdUpdates.lastOrNull())
 
@@ -2070,6 +2081,115 @@ class VoiceStoreTest {
         assertFalse(held.voice.call.value!!.muted)
         assertFalse(held.voice.call.value!!.deafened)
         assertFalse(held.voice.call.value!!.onHold)
+    }
+
+    @Test
+    fun aHeldCallThatEndedCanBeRetriedWithTheMuteItHadBeforeTheHold() = runTest {
+        val held = heldDm(mutedBefore = false, deafenedBefore = true)
+        assertTrue(held.core.view.muted && held.core.view.deafened)
+
+        held.controller.update(TelecomInputs(room = null))
+        held.core.view = disconnected(
+            ended = VoiceEnded(
+                VoiceRoom.Dm("dm-priya"),
+                whileReconnecting = false,
+                error = "dropped",
+                options = VoiceJoinOptions(muted = true, deafened = true),
+            ),
+        )
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals(
+            "the ended options keep what the user had before the hold",
+            VoiceJoinOptions(muted = false, deafened = true),
+            held.voice.ended.value?.options,
+        )
+
+        held.voice.retry()
+        runCurrent()
+        assertEquals(
+            "dm-priya" to VoiceJoinOptions(muted = false, deafened = true),
+            held.core.dmJoins.last(),
+        )
+    }
+
+    @Test
+    fun allowingTheMicWhileHeldKeepsCoreMutedAndTheServiceOnHold() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = firstTime)
+        runCurrent()
+        voice.permissionResult(micGranted = false)
+        runCurrent()
+        assertFalse(voice.call.value!!.micAllowed)
+
+        val telecom = FakeTelecomPlatform()
+        val actions = FakeCoreActions(core)
+        val controller = TelecomCallController(
+            platform = telecom,
+            core = actions,
+            scope = backgroundScope,
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+        voice.telecom = controller
+        controller.update(
+            TelecomInputs(room = DmCallRef("dm-priya"), dmName = "Priya", connected = true, othersInRoom = 1),
+        )
+        runCurrent()
+        assertTrue(telecom.fireSetInactive("dm-priya") == true)
+        runCurrent()
+        assertTrue(voice.call.value!!.onHold)
+        val mutes = core.mutes.size
+
+        voice.requestMic()
+        runCurrent()
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+
+        assertTrue("the mic is allowed now", voice.call.value!!.micAllowed)
+        assertTrue("the call is still held", voice.call.value!!.onHold)
+        assertEquals("restarted with the mic and the hold", Triple("Priya", true, true), platform.starts.last())
+        assertEquals(true, platform.startHolds.last())
+        assertTrue("core stays muted while held", core.view.muted)
+        assertTrue("core stays deafened while held", core.view.deafened)
+        assertEquals("no unmute during the hold", mutes, core.mutes.size)
+
+        assertTrue(telecom.fireSetActive("dm-priya") == true)
+        runCurrent()
+        assertFalse(voice.call.value!!.onHold)
+        assertTrue("resume restores the mute before the hold", core.view.muted)
+        assertFalse(core.view.deafened)
+    }
+
+    @Test
+    fun theOthersInThePublishedRoomAreZeroWhileAJoinMovesToAnotherCall() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        core.view = connected(
+            participants = listOf(
+                participant("u-me", "Me", self = true),
+                participant("u-sam", "Sam"),
+            ),
+        ).copy(channelId = null, room = VoiceRoom.Dm("dm-priya"))
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertEquals(1, voice.othersInPublishedRoom())
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        core.joinGate = gate
+        voice.pressDmJoin("dm-sam", "Sam", video = false, permissions = allGranted)
+        runCurrent()
+        assertEquals(DmCallRef("dm-sam"), voice.room.value)
+        assertEquals(DmCallRef("dm-priya"), voice.currentRoom())
+        assertEquals("the last call's people are not the new call's", 0, voice.othersInPublishedRoom())
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(DmCallRef("dm-sam"), voice.currentRoom())
+        assertEquals(0, voice.othersInPublishedRoom())
     }
 
     @Test
@@ -2221,6 +2341,44 @@ class VoiceStoreTest {
         assertNull(voice.room.value)
         assertNull("nothing failed", voice.joinError.value)
         assertEquals("its service goes", 1, platform.stops)
+    }
+
+    @Test
+    fun aRetryLeftWhileItJoinsLeavesNoErrorAndNothingToRetry() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        core.view = disconnected(
+            ended = VoiceEnded(
+                VoiceRoom.Dm("dm-priya"),
+                whileReconnecting = false,
+                error = "dropped",
+                options = VoiceJoinOptions(muted = false, deafened = false),
+            ),
+        )
+        events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertNotNull(voice.ended.value)
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        core.joinGate = gate
+        voice.retry()
+        runCurrent()
+        assertEquals("the retry joined core", 2, core.dmJoins.size)
+        voice.leaveDm("dm-priya")
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertNull("nothing is said about a call that was hung up", voice.joinError.value)
+        assertNull("nothing to retry", voice.ended.value)
+        assertNull(voice.call.value)
+        assertNull(voice.room.value)
+        assertEquals("core was left after the join landed", 1, core.leaves)
+        voice.retryJoin()
+        runCurrent()
+        assertEquals("no second join", 2, core.dmJoins.size)
     }
 
     @Test
