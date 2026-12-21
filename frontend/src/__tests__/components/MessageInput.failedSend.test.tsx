@@ -163,23 +163,6 @@ describe('MessageInput — a failed send in a detached list', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('resends unchanged restored text and files with the same nonce, changed text with a new one', async () => {
-    const { user, sent, attach } = setup();
-    await attach('notes.pdf');
-    await user.type(input(), 'again{Enter}');
-    await waitFor(() => expect(sent).toHaveLength(1));
-    await answer(sent[0], refused);
-
-    await user.type(input(), '{Enter}');
-    await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1].payload.clientNonce).toBe(sent[0].payload.clientNonce);
-    await answer(sent[1], refused);
-
-    await user.type(input(), '!{Enter}');
-    await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2].payload.clientNonce).not.toBe(sent[0].payload.clientNonce);
-  });
-
   it('writes nothing back once the session that sent it has ended', async () => {
     const { user, sent, queryClient, unmount } = setup();
     await user.type(input(), 'private{Enter}');

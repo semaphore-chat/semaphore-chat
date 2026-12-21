@@ -24,7 +24,6 @@ export function composerDraftStorageKey(draftKey: string): string {
 export function clearComposerDrafts(): void {
   sessionGeneration += 1;
   restoredTexts.clear();
-  retries.clear();
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const key = sessionStorage.key(i);
@@ -81,31 +80,6 @@ function register<T>(registry: Map<string, Set<T>>, key: string, entry: T): () =
   };
 }
 
-/** What a resend must match to be the same message as the one that failed. */
-export interface SendContent {
-  text: string;
-  files: readonly File[];
-  replyToId?: string;
-}
-
-const retries = new Map<string, SendContent & { clientNonce: string }>();
-
-/**
- * The nonce of the last failed send from this composer, when what is being sent now is exactly it: the server then
- * returns the message it may already have saved instead of creating a second one. Forgotten either way.
- */
-export function takeRetryNonce(draftKey: string, content: SendContent): string | undefined {
-  const last = retries.get(draftKey);
-  retries.delete(draftKey);
-  const same =
-    last &&
-    last.text === content.text &&
-    last.replyToId === content.replyToId &&
-    last.files.length === content.files.length &&
-    last.files.every((file, i) => file === content.files[i]);
-  return same ? last.clientNonce : undefined;
-}
-
 /**
  * Call when a send starts; call the result if it fails with no optimistic row to show that on (a list detached from
  * the live edge, #833). The text goes before whatever the composer holds now, on its own line, after any failed text
@@ -115,9 +89,8 @@ export function takeRetryNonce(draftKey: string, content: SendContent): string |
 export function beginComposerSend(draftKey: string) {
   const sent = ++sendCount;
   const generation = sessionGeneration;
-  return (text: string, files: File[] = [], retry?: { clientNonce: string; replyToId?: string }): void => {
+  return (text: string, files: File[] = []): void => {
     if (generation !== sessionGeneration) return;
-    if (retry) retries.set(draftKey, { text, files, ...retry });
     if (files.length > 0) activeFileTrays.get(draftKey)?.forEach((restore) => restore(files));
     if (!text) return;
 

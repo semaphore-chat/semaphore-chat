@@ -245,10 +245,10 @@ export async function sendMessageWithAttachments({
   payload,
   files,
   send,
-}: SendMessageWithAttachmentsOptions): Promise<SendMessageResult & { clientNonce?: string }> {
+}: SendMessageWithAttachmentsOptions): Promise<SendMessageResult> {
   const { queryClient } = runtime;
   const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
-  const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX, payload.clientNonce ?? undefined);
+  const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX);
   const wirePayload: NewMessagePayload = { ...payload, clientNonce, attachments: [], pendingAttachments: files.length };
   register(runtime, clientId, files, flattenText(payload.spans).trim() !== "");
 
@@ -293,8 +293,7 @@ export async function sendMessageWithAttachments({
     runtime.notifyError?.(describeError(result.error, "Failed to send message"));
     forget(clientId);
   }
-  // The nonce is for a caller resending a message that no row can retry.
-  return detached && !result.success ? { ...result, clientNonce } : result;
+  return result;
 }
 
 export interface SendUnlistedWithAttachmentsOptions {

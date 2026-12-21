@@ -8,7 +8,7 @@ import { describeError, sendMessageWithAttachments } from "../utils/attachmentSe
 import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
 import { findSavedByNonce, messagesQueryKeyFor, type MessagesInfiniteData } from "../utils/optimisticSend";
 import { isDeletedWhileSending } from "../utils/sendAck";
-import { beginComposerSend, takeRetryNonce } from "./useComposerDraft";
+import { beginComposerSend } from "./useComposerDraft";
 import type { Span } from "../types/message.type";
 
 interface UseMessageFileUploadOptions {
@@ -53,8 +53,6 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
 
   const handleSendMessage = async (messageContent: string, spans: Span[], files?: File[], replyToId?: string) => {
     const restore = beginComposerSend(draftKey);
-    const content = { text: messageContent, files: files ?? [], replyToId };
-    const retryNonce = takeRetryNonce(draftKey, content);
     const msg = {
       ...(contextType === VoiceSessionType.Channel
         ? { channelId: contextId }
@@ -66,7 +64,6 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
       reactions: [],
       sentAt: new Date().toISOString(),
       ...(replyToId ? { replyToId } : {}),
-      ...(retryNonce ? { clientNonce: retryNonce } : {}),
     };
 
     // In a list detached from the live edge there is no optimistic row to show
@@ -91,8 +88,7 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
         send: rawSendMessage,
       });
       if (detached && !result.success && !isDeletedWhileSending(result.error)) {
-        const { clientNonce } = result;
-        restore(messageContent, files, clientNonce ? { clientNonce, replyToId } : undefined);
+        restore(messageContent, files);
       }
       return;
     }
@@ -103,7 +99,7 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
     // An ack can time out for a message the server did save.
     if (clientNonce && findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)) return;
     onError(describeError(result.error, "Failed to send message"));
-    restore(messageContent, [], clientNonce ? { clientNonce, replyToId } : undefined);
+    restore(messageContent);
   };
 
   return { handleSendMessage };

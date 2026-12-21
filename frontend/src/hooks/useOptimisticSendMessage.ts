@@ -81,7 +81,7 @@ export function useOptimisticSendMessage(
       // edge (prependMessageToInfinite would no-op anyway, but skipping here
       // also avoids creating a 'pending'/'failed' row that would never be
       // visible until a reset — see the doc comment above).
-      const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX, payload.clientNonce ?? undefined);
+      const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX);
       const wirePayload: NewMessagePayload = { ...payload, clientNonce };
 
       if (isDetachedFromLiveEdge(existing)) {
