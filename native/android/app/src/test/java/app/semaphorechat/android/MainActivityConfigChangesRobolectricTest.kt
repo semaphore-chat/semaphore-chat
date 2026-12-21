@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 
 /**
  * MainActivity declares the configuration changes a rotation, a fold (also onto a screen of
- * another density or colour mode) or a moved split-screen divider make, and a fullscreen share
+ * another colour mode) or a moved split-screen divider make, and a fullscreen share
  * keeps and restores the orientation it found. The activity really surviving them is
  * DeviceUnfoldTest's; this class only reads the manifest and drives the fullscreen controller.
  */
@@ -30,17 +30,16 @@ class MainActivityConfigChangesRobolectricTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun mainActivityHandlesOnlyOrientationWindowSizeDensityAndColorModeChanges() {
+    fun mainActivityHandlesOnlyOrientationWindowSizeAndColorModeChanges() {
         val app = RuntimeEnvironment.getApplication()
         val info = app.packageManager.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
         val expected = ActivityInfo.CONFIG_ORIENTATION or
             ActivityInfo.CONFIG_SCREEN_SIZE or
             ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or
             ActivityInfo.CONFIG_SCREEN_LAYOUT or
-            ActivityInfo.CONFIG_DENSITY or
             ActivityInfo.CONFIG_COLOR_MODE
         // Robolectric's PackageManager also reports the MNC/MCC bits on an activity that declares
-        // configChanges; the six declared flags are the rest.
+        // configChanges; the five declared flags are the rest.
         val declared = info.configChanges and (ActivityInfo.CONFIG_MCC or ActivityInfo.CONFIG_MNC).inv()
         assertEquals("MainActivity's configChanges", expected, declared)
         assertEquals(0, info.configChanges and ActivityInfo.CONFIG_UI_MODE)

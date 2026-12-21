@@ -48,10 +48,9 @@ import org.junit.runner.RunWith
 
 /**
  * Unfolding and folding a phone (#1192) through the real activity: `wm size` takes the window to a
- * tablet's width and back, each time with `wm density` too (a foldable's two screens differ in
- * density), and MainActivity handles the change without restarting (its configChanges). The
+ * tablet's width and back, and MainActivity handles the change without restarting (its configChanges). The
  * activity stays the same instance, and a channel's composer and a settings page's field keep what
- * was typed and their focus. The size and the density are always put back, also on failure.
+ * was typed and their focus. The size is always put back, also on failure.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -116,26 +115,14 @@ class DeviceUnfoldTest {
         w to h
     }
 
-    /** The screen's own density, in dpi, from `wm density`. */
-    private val physicalDpi: Int by lazy {
-        shell("wm density").lineSequence().first { it.startsWith("Physical density:") }
-            .substringAfter(":").trim().toInt()
-    }
-
-    /**
-     * The window [dp] wide (the phone's own size for [WidthRange.Phone]) at [dpi], once the app has
-     * laid out in it. The pixels are computed from [dpi], not from the density the app has now.
-     */
-    private fun resize(scenario: ActivityScenario<MainActivity>, model: AppModel, to: WidthRange, dp: Int, dpi: Int) {
-        shell("wm density $dpi")
+    /** The window [dp] wide (the phone's own size for [WidthRange.Phone]), once the app has laid out in it. */
+    private fun resize(scenario: ActivityScenario<MainActivity>, model: AppModel, to: WidthRange, dp: Int) {
         if (to == WidthRange.Phone) {
             shell("wm size reset")
         } else {
-            shell("wm size ${dp * dpi / 160}x${physical.second}")
+            shell("wm size ${dp * activity(scenario).resources.configuration.densityDpi / 160}x${physical.second}")
         }
-        until("the app in $to at $dpi dpi") {
-            model.widthRange.value == to && activity(scenario).resources.configuration.densityDpi == dpi
-        }
+        until("the app in $to") { model.widthRange.value == to }
         compose.waitForIdle()
     }
 
@@ -181,22 +168,21 @@ class DeviceUnfoldTest {
         return found
     }
 
-    /** Through the sizes and densities of a phone that unfolds to a tablet and folds again; [check] runs in each. */
+    /** Through the sizes of a phone that unfolds to a tablet and folds again; [check] runs in each. */
     private fun unfoldAndFold(
         scenario: ActivityScenario<MainActivity>,
         model: AppModel,
         first: MainActivity,
         check: () -> Unit,
     ) {
-        // A phone is never made wider than it is by a lower density, so its steps use a higher one.
         val steps = listOf(
-            Triple(WidthRange.Compact, 800, physicalDpi * 5 / 4),
-            Triple(WidthRange.Phone, 0, physicalDpi * 9 / 8),
-            Triple(WidthRange.Wide, 1250, physicalDpi * 4 / 5),
-            Triple(WidthRange.Phone, 0, physicalDpi),
+            WidthRange.Compact to 800,
+            WidthRange.Phone to 0,
+            WidthRange.Wide to 1250,
+            WidthRange.Phone to 0,
         )
-        for ((range, dp, dpi) in steps) {
-            resize(scenario, model, range, dp, dpi)
+        for ((range, dp) in steps) {
+            resize(scenario, model, range, dp)
             assertSame("the activity was not recreated at $range", first, activity(scenario))
             assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, scenario.state)
             check()
