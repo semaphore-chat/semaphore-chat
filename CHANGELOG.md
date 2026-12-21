@@ -25,7 +25,7 @@ The native clients are still a **preview** next to the Electron app, which stays
 
 ### Upgrade notes
 
-1. Take a database backup (and, with Compose, keep a copy of your compose file).
+1. Take a database backup (and, with Compose, keep a copy of your compose file). To go back to 0.13.4 after the migrations have run, restore that backup: 0.13.4 expects a column this release drops.
 2. Pull the new images and run the migrations (`prisma migrate deploy`; the Compose and Helm setups do this at start). Expect both migrations in the log.
 3. Replay: follow the Docker Compose or Helm steps in the checklist above (recorder service, `replay-data` volume, or `recorder.enabled` with `replayStorage.enabled`), then remove the old values and environment variables. Check that starting a replay buffer works: it answers 503 while no recorder runs. Chunks recorded before this release as VP8 keep their stored values; new chunks are H.264/AAC.
 4. If your `general` channel is private, decide who should be on it (see the checklist).
