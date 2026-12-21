@@ -86,7 +86,7 @@ class SwitchableAudioHandlerTest {
 
     @Test
     fun withTelecomOffTheWrapperBehavesLikeTheBareHandler() {
-        assertFalse("the feature stays off", TelecomSwitch.DEFAULT)
+        assertFalse("off unless turned on", TelecomSwitch.DEFAULT)
         val bare = Recording()
         val inner = Recording()
         val handler = SwitchableAudioHandler(inner)

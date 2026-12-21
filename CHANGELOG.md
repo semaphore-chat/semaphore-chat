@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **No change for users yet:** the groundwork for Android DM calls through the phone's call system (Telecom) is in the app and switched off. (#1391, #1393, #1397, #1398, #1400, #1403)
+- **Android can hand DM calls to the phone's own call system.** Turn on Settings > Voice & video > "Use the phone's call system" to answer from a headset, car or watch, and to have a cellular call put your DM call on hold. Off by default while it is tried out. (#1391, #1393, #1397, #1398, #1400, #1403, #1409)
 - **A phone on its side keeps the phone layout, in every app.** A window shorter than 480 (a new `breakpoint.phoneHeight` design token) uses the one-column phone layout whatever its width, as Discord does; two panes that short leave no room for messages. (#1380)
 - **Sign-in says what went wrong, in the native apps:** a wrong password, too many tries, no connection, a connection that isn't secure, a banned account, or a problem on the server. When a session ends, the sign-in screen says why: banned, deleted, password changed, signed out from another device, or ended. (#1373, #1375)
 - **Enter submits every sign-in form in the native desktop app,** and an empty field is named instead of sent. (#1375)

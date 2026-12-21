@@ -156,6 +156,8 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
             shell("dumpsys notification --noredact").lines().filter { it.contains("call:") || it.contains("answering:") }.take(6).forEach { Log.i(TAG, "notif: ${it.trim()}") }
             throw failed
         } finally {
+            // A caller still in the call on the fake server would not ring again in the next test.
+            cleanupDmCall(server, dm, me, priya)
             endSession(scenario)
         }
     }

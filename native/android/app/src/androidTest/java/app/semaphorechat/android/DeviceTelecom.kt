@@ -28,7 +28,6 @@ import java.net.Socket
 import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -211,11 +210,8 @@ abstract class DeviceTelecom {
         setRespond(true)
         UnifiedPush.saveDistributor(context, fakePackage)
         instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = telecomOn) }
-        if (telecomOn) {
-            assertTrue("registered with telecom", TelecomRuntime.registered)
-        } else {
-            assertFalse("telecom registered with the setting off", TelecomRuntime.registered)
-        }
+        // Whatever the switch says: off, the app is registered too, and must still keep out of Telecom.
+        assertTrue("registered with telecom", TelecomRuntime.registered)
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
@@ -228,11 +224,7 @@ abstract class DeviceTelecom {
                     .putExtra(FakeDistributor.EXTRA_APPLICATION, context.packageName),
             )
             until("the push subscription") { PrefsPushStore(context).acceptedFor(server) }
-            if (telecomOn) {
-                until("a telecom controller on the session") { TelecomRuntime.controller != null }
-            } else {
-                assertTrue("no telecom controller with the setting off", TelecomRuntime.controller == null)
-            }
+            until("a telecom controller on the session") { TelecomRuntime.controller != null }
             return scenario
         } catch (failed: Throwable) {
             endSession(scenario)
@@ -244,10 +236,10 @@ abstract class DeviceTelecom {
         runCatching { scenario.close() }
         manager.cancelAll()
         runBlocking { SemaphoreHost.shutdownForTest() }
-        // Off stores false, which counts as offered: take the stored key away.
+        // As the app starts on a phone where nobody touched the switch.
         instrumentation.runOnMainSync {
-            TelecomRuntime.switchForTest(context, on = false)
-            TelecomRuntime.forgetForTest(context)
+            TelecomRuntime.resetForTest(context)
+            TelecomRuntime.init(context)
         }
         runCatching { UnifiedPush.unregister(context) }
     }
