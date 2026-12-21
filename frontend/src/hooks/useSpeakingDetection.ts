@@ -413,7 +413,9 @@ export const useSpeakingDetection = () => {
       // Small delay to let the track stabilize
       localTrackTimeoutRef.current = setTimeout(() => startLocalAnalysis(), 200);
     };
-    const handleLocalTrackUnpublished = () => {
+    const handleLocalTrackUnpublished = (pub: TrackPublication) => {
+      // Ending a screen share or a soundboard clip leaves the mic, and its gate, running.
+      if (pub.source !== TRACK_SOURCE.Microphone) return;
       stopLocalAnalysis();
       setSpeakingMap((prev) => {
         const newMap = new Map(prev);

@@ -692,14 +692,27 @@ describe('useSpeakingDetection', () => {
     expect(mockMediaStreamTrack.enabled).toBe(true);
   });
 
-  it('stops analysis on localTrackUnpublished', () => {
+  it('stops analysis when the mic is unpublished', () => {
     renderSpeaking();
 
     act(() => {
-      participantHandlers.get('localTrackUnpublished')?.forEach(h => h());
+      participantHandlers.get('localTrackUnpublished')?.forEach(h => h({ source: 'microphone' }));
     });
 
     expect(mockAudioContextClose).toHaveBeenCalled();
+  });
+
+  it.each(['screen_share', 'unknown'])('keeps gating the mic when another track (%s) is unpublished', (source) => {
+    renderSpeaking();
+
+    act(() => {
+      participantHandlers.get('localTrackUnpublished')?.forEach(h => h({ source }));
+    });
+
+    expect(mockAudioContextClose).not.toHaveBeenCalled();
+    audioLevel = 0;
+    act(() => { tickRAF(); vi.advanceTimersByTime(350); tickRAF(); });
+    expect(mockMediaStreamTrack.enabled).toBe(false);
   });
 
   it('cleans up event listeners on unmount', () => {
