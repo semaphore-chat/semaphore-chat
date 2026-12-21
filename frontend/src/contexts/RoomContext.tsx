@@ -25,7 +25,6 @@ export const RoomProvider: React.FC<RoomProviderProps> = ({ children }) => {
       const baseUrl = getApiBaseUrl();
       const state = stateRef.current;
       const channelId = state.currentChannelId;
-      const dmGroupId = state.currentDmGroupId;
 
       // Use fetch with keepalive to ensure request completes during page unload
       if (channelId) {
@@ -42,18 +41,8 @@ export const RoomProvider: React.FC<RoomProviderProps> = ({ children }) => {
         });
       }
 
-      if (dmGroupId) {
-        fetch(`${baseUrl}/dm-groups/${dmGroupId}/voice-presence/leave`, {
-          method: "DELETE",
-          keepalive: true,
-          headers: {
-            "Authorization": `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-        }).catch(() => {
-          // Ignore errors during unload - best effort
-        });
-      }
+      // A DM call has no leave route: LiveKit's participant_left webhook, after the disconnect below, removes the
+      // presence.
 
       // Also disconnect LiveKit room immediately
       if (roomRef.current) {

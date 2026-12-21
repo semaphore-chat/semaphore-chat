@@ -31,6 +31,13 @@ describe('RoomProvider unload', () => {
     expect(init).toMatchObject({ method: 'POST', keepalive: true });
   });
 
+  it('sends nothing in a DM call: there is no DM leave route, so any request is a 404', () => {
+    state.currentDmGroupId = 'dm-1';
+    render(<RoomProvider><div /></RoomProvider>);
+    window.dispatchEvent(new Event('beforeunload'));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('sends nothing when not in a channel', () => {
     render(<RoomProvider><div /></RoomProvider>);
     window.dispatchEvent(new Event('beforeunload'));
