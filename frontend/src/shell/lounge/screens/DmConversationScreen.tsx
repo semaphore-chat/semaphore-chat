@@ -232,9 +232,11 @@ function DmHeader({
         ? membersText(group.members?.length ?? 0)
         : otherOnline === null
           ? undefined
-          : otherOnline
-            ? 'Online'
-            : 'Offline';
+          : otherPresence === 'away'
+            ? 'Idle'
+            : otherOnline
+              ? 'Online'
+              : 'Offline';
 
   return (
     <ChatHeader

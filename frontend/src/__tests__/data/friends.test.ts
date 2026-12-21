@@ -173,6 +173,7 @@ describe('friends words', () => {
   it("a row's line: status, else Online, else when seen, else Offline", () => {
     expect(friendLine(friend({ statusText: 'painting minis', online: true }), now)).toBe('painting minis');
     expect(friendLine(friend({ online: true }), now)).toBe('Online');
+    expect(friendLine(friend({ online: true, presence: 'away' }), now)).toBe('Idle');
     expect(friendLine(friend({ lastSeen: new Date(now - 2 * 3_600_000).toISOString() }), now)).toBe('Seen 2h ago');
     expect(friendLine(friend({ lastSeen: null }), now)).toBe('Offline');
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bulkPresenceOf, isIdleIn, presenceOf, userPresenceOf } from '../../data/presence';
+import { bulkPresenceOf, isIdleIn, presenceOf, presenceWord, userPresenceOf } from '../../data/presence';
 
 describe('presenceOf', () => {
   it('maps online and idle to online, away or offline (idle only matters while online)', () => {
@@ -30,5 +30,13 @@ describe('userPresenceOf', () => {
     expect(userPresenceOf({ isOnline: true, status: 'online' })).toBe('online');
     expect(userPresenceOf({ isOnline: true, status: 'idle' })).toBe('away');
     expect(userPresenceOf({ isOnline: false, status: 'offline' })).toBe('offline');
+  });
+});
+
+describe('presenceWord', () => {
+  it('says idle for away, and the state otherwise', () => {
+    expect(presenceWord('away')).toBe('idle');
+    expect(presenceWord('online')).toBe('online');
+    expect(presenceWord('offline')).toBe('offline');
   });
 });

@@ -20,6 +20,10 @@ vi.mock('../../../data/instanceAdmin', async (importOriginal) => {
 });
 vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => null }));
 vi.mock('../../../data/connection', () => ({ useConnectionState: () => 'connected' }));
+vi.mock('../../../data/presence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/presence')>()),
+  useUserPresence: () => 'online',
+}));
 vi.mock('../../../hooks/useCurrentUser', () => ({
   useCurrentUser: () => ({ user: { id: 'me', username: 'alexk', displayName: 'Alex K', status: null, avatarUrl: null } }),
 }));

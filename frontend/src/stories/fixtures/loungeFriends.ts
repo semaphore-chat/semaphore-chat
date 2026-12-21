@@ -105,6 +105,8 @@ export const SEARCH: UserEntity[] = [
 export interface FriendsData {
   friends?: FriendListItemDto[];
   online?: string[];
+  /** Of the online ones, who is idle (still in the Online tab, with the away dot and "Idle"). */
+  idle?: string[];
   pending?: PendingRequestsDto;
   blocked?: UserEntity[];
   search?: UserEntity[];
@@ -114,6 +116,7 @@ export interface FriendsData {
 export function loungeFriendsHandlers({
   friends = FRIENDS,
   online = ONLINE_IDS,
+  idle = [],
   pending = PENDING,
   blocked = BLOCKED,
   search = SEARCH,
@@ -124,7 +127,7 @@ export function loungeFriendsHandlers({
     http.get('/api/users/blocked', () => HttpResponse.json(blocked)),
     http.get('/api/users/search', () => HttpResponse.json(search)),
     http.get('/api/presence/users/bulk', () =>
-      HttpResponse.json({ presence: Object.fromEntries(online.map((id) => [id, true])) }),
+      HttpResponse.json({ presence: Object.fromEntries(online.map((id) => [id, true])), idleUserIds: idle }),
     ),
     http.get('/api/instance/settings/public', () =>
       HttpResponse.json({

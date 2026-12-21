@@ -20,6 +20,11 @@ export function presenceOf(online: boolean, idle: boolean): UserPresence {
   return idle ? 'away' : 'online';
 }
 
+/** The word for a presence as text (Discord's word for away is idle): "online", "idle" or "offline". */
+export function presenceWord(presence: UserPresence): string {
+  return presence === 'away' ? 'idle' : presence;
+}
+
 /** The presence payload shapes the data layer reads (`idleUserIds` may be absent on an older server). */
 export interface PresencePayload {
   presence?: Readonly<Record<string, boolean>>;

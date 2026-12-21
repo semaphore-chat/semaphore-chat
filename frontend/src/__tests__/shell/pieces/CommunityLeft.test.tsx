@@ -817,6 +817,16 @@ describe('the pieces (views)', () => {
     expect(screen.getByText('AL')).toHaveStyle({ backgroundColor: personColour('me') });
   });
 
+  it('user card: an idle you shows the away dot and says Idle', () => {
+    render(
+      <Kit>
+        <UserCard name="alexk" online idle line={null} call={null} onSettings={() => undefined} onProfile={() => undefined} onSignOut={() => undefined} />
+      </Kit>,
+    );
+    expect(screen.getByText('Idle')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'alexk, away' })).toBeInTheDocument();
+  });
+
   it('user card: status only, never a call control; the account menu always', async () => {
     const onSettings = vi.fn();
     const user = userEvent.setup();

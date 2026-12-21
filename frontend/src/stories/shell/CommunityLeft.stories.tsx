@@ -33,6 +33,7 @@ import {
   SQUAD,
   SQUAD_HERE,
   TWELVE,
+  USER_AWAY,
   USER_IDLE,
   USER_DEAFENED,
   USER_IN_CALL,
@@ -240,6 +241,9 @@ export const LoadError = () => <Left channels={{ state: failed() }} rooms={[]} /
 export const NotMember = () => <Left view={{ access: 'notMember' }} rooms={[]} user={null} />;
 
 /** In a call, muted: the user card says so (status only; the controls are on the call bar). */
+/** You are idle: the card's avatar shows the away dot and the line says Idle. */
+export const UserAway = () => <Left user={USER_AWAY} />;
+
 export const UserMuted = () => <Left user={USER_MUTED} />;
 
 /** In a call, deafened. */

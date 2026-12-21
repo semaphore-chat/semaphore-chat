@@ -7,7 +7,7 @@ import type { JSX } from 'react';
 import { MembersIsland, type MembersIslandProps } from '../../shell/lounge/pieces/MembersIsland';
 import { CommunityLeftView } from '../../shell/lounge/pieces/community/CommunityLeft';
 import type { ModeName } from '../../theme/derive/derivePalette';
-import { AROUND, AWAY, CHANNELS, failed, groupedMembers, HEADER, HOSTS, loading, manyMembers, MEMBER_GROUPS, noop, NOW, ready } from '../fixtures/loungeCommunity';
+import { AROUND, AWAY, CHANNELS, failed, groupedMembers, HEADER, HOSTS, IDLE_MEMBER_GROUPS, loading, manyMembers, MEMBER_GROUPS, noop, NOW, ready } from '../fixtures/loungeCommunity';
 import { CommunityPage } from '../fixtures/LoungeCommunityPage';
 
 function Members({ mode, ...props }: Partial<MembersIslandProps> & { mode?: ModeName }): JSX.Element {
@@ -47,6 +47,9 @@ const threeHundred = manyMembers(300);
 
 /** The mock-up (the ui-review shots cover phone, tablet and desktop): Admin (1), Moderators (2), Online (6) and Offline (4, one a moderator), "9 online". */
 export const Default = () => <Members />;
+
+/** Two members idle (a moderator and a regular): the away dot, and they stay in their Online groups. */
+export const IdleMembers = () => <Members groups={IDLE_MEMBER_GROUPS} />;
 
 /** The same, light: the offline names stay readable. */
 export const Light = () => <Members mode="light" />;

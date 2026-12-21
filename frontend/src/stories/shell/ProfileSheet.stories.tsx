@@ -116,14 +116,21 @@ const handlers = (friend: Friend): HttpHandler[] => [
   http.get('/api/friends/status/:id', () => HttpResponse.json(FRIENDSHIP[friend])),
 ];
 
+/** Everyone is online and idle (listed before the default presence handler: the first match wins). */
+const idlePresence = http.get('/api/presence/user/:id', ({ params }) =>
+  HttpResponse.json({ userId: params.id, isOnline: true, status: 'idle' }),
+);
+
 interface Options {
   mode?: ModeName;
   friend?: Friend;
   /** Opened inside this community: their roles and "Member since". */
   communityId?: string;
+  /** They are online but idle: the away dot. */
+  idle?: boolean;
 }
 
-const profileStory = (userId: string, { mode = 'dark', friend = 'none', communityId }: Options = {}) =>
+const profileStory = (userId: string, { mode = 'dark', friend = 'none', communityId, idle = false }: Options = {}) =>
   defineComponent(
     bigCommunityScenario,
     (): JSX.Element => (
@@ -131,11 +138,14 @@ const profileStory = (userId: string, { mode = 'dark', friend = 'none', communit
         <ProfileSheet open userId={userId} communityId={communityId ?? null} onClose={() => undefined} />
       </LoungePiecesFrame>
     ),
-    { maxWidth: false, extraHandlers: handlers(friend) },
+    { maxWidth: false, extraHandlers: [...(idle ? [idlePresence] : []), ...handlers(friend)] },
   );
 
 /** Someone else's profile: banner, avatar with presence, status, "About me", Message and Add friend. */
 export const Other = profileStory('u-aiko');
+
+/** They are idle: the avatar has the away dot. */
+export const OtherIdle = profileStory('u-aiko', { idle: true });
 
 /** The same, light. */
 export const OtherLight = profileStory('u-aiko', { mode: 'light' });

@@ -113,6 +113,8 @@ export const USER_IN_CALL: UserCardProps = {
 };
 
 export const USER_IDLE: UserCardProps = { ...USER_IN_CALL, line: 'keeping it chill', call: null };
+/** Online but idle: the away dot and "Idle" (no status text, no call). */
+export const USER_AWAY: UserCardProps = { ...USER_IN_CALL, line: null, call: null, idle: true };
 export const USER_MUTED: UserCardProps = { ...USER_IN_CALL, call: { mic: 'muted', deafened: false } };
 export const USER_DEAFENED: UserCardProps = { ...USER_IN_CALL, call: { mic: 'muted', deafened: true } };
 export const USER_SERVER_MUTED: UserCardProps = { ...USER_IN_CALL, call: { mic: 'serverMuted', deafened: false } };
@@ -167,6 +169,11 @@ export function groupedMembers(members: readonly MemberSummary[]): MemberGroup[]
     })),
   ).groups;
 }
+
+/** The island with two idle members (aiko, a moderator) among the online: still grouped as online, with the away dot. */
+export const IDLE_MEMBER_GROUPS: MemberGroup[] = groupedMembers(
+  [...HOSTS, ...AROUND, ...AWAY].map((m) => (m.id === 'u-aiko' || m.id === 'u-gracie' ? { ...m, presence: 'away' as const } : m)),
+);
 
 /** The mock-up's island: Admin, Moderators, Online (6) and Offline (4, one with a role). */
 export const MEMBER_GROUPS: MemberGroup[] = groupedMembers([...HOSTS, ...AROUND, ...AWAY]);

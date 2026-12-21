@@ -16,6 +16,7 @@
 import { memo, useCallback, useContext, useMemo, type JSX } from 'react';
 import { Avatar, Button, ListRow, LoadState, Pill, Skeleton, Stack, Text, personColour, useQueryLoadState, useListFocus, type LoadController, type RowFocus } from '../../../kit';
 import { useCommunityMembers, type MemberGroup, type MemberSummary } from '../../../data/members';
+import { presenceWord } from '../../../data/presence';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
 import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { aroundLine } from './community/lines';
@@ -62,7 +63,7 @@ function MemberRowView({ member, now, focus, onOpen }: MemberRowProps): JSX.Elem
         </span>
       }
       trailing={member.role ? <Pill size="sm">{member.role}</Pill> : undefined}
-      trailingLabel={[member.role, member.presence].filter(Boolean).join(', ')}
+      trailingLabel={[member.role, presenceWord(member.presence)].filter(Boolean).join(', ')}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
       focus={focus}
     />

@@ -12,6 +12,7 @@ import type { ModeName } from '../../theme/derive/derivePalette';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { SampleDock } from '../fixtures/layoutSamples';
 import { failed, loading, noop, NOW, ready } from '../fixtures/loungeCommunity';
+import { DMS } from '../fixtures/loungeInbox';
 import { COUNTS, LONG_DMS, MENTIONS, manyDms, rowsFor } from '../fixtures/loungeInbox';
 
 interface InboxOptions {
@@ -65,6 +66,11 @@ function Inbox({ mode = 'dark', tab: initialTab = 'all', view, rows = (tab) => r
     </KitFrameStage>
   );
 }
+
+/** mira is idle: her row's avatar has the away dot (gracie stays online). */
+export const IdlePartner = () => (
+  <Inbox tab="messages" rows={(tab) => rowsFor(tab, DMS.map((dm) => (dm.id === 'mira' ? { ...dm, presence: 'away' as const } : dm)), [])} />
+);
 
 /** The mock-up: All 9, conversations and mentions newest first; gracie online, dropbear and pri 4 new, aiko's @. */
 export const All = () => <Inbox />;

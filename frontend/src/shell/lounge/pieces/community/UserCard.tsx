@@ -18,7 +18,7 @@ import { hasInstanceAdmin, useInstanceAdminAccess } from '../../../../data/insta
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { UserProfileContext } from '../../../../contexts/UserProfileContext';
-import { presenceOf } from '../../../../data/presence';
+import { presenceOf, useUserPresence } from '../../../../data/presence';
 
 /** Your mic in the call, as status. */
 export type UserCardMic = 'on' | 'muted' | 'serverMuted' | 'blocked' | 'pushToTalk';
@@ -37,6 +37,8 @@ export interface UserCardProps {
   /** Your avatar colour (`personColour(your id)`); none gives the neutral fill. */
   colour?: string;
   online: boolean;
+  /** Online but idle (away dot, "Idle"); ignored while offline. */
+  idle?: boolean;
   /** "In Squad Up", or your status text; null for none. */
   line: string | null;
   /** In a call: how your mic and sound are. Null out of a call. */
@@ -99,6 +101,7 @@ export function UserCard({
   src,
   colour,
   online,
+  idle = false,
   line,
   call,
   onSettings,
@@ -127,13 +130,13 @@ export function UserCard({
   return (
     <Card padding="md">
       <Stack direction="row" gap="sm">
-        <Avatar name={shownName} src={src} colour={colour} presence={presenceOf(online, false)} />
+        <Avatar name={shownName} src={src} colour={colour} presence={presenceOf(online, idle)} />
         <Stack gap="xs" fill>
           <Text variant="name" truncate>
             {shownName}
           </Text>
           <Text variant="meta" tone="secondary" truncate>
-            {line ?? (online ? 'Online' : 'Offline')}
+            {line ?? (online ? (idle ? 'Idle' : 'Online') : 'Offline')}
           </Text>
           {state && (
             <Stack direction="row" gap="xs">
@@ -160,6 +163,7 @@ export function UserCardConnected(): JSX.Element {
   const model = useCallBarModel(false);
   const { blobUrl } = useAuthenticatedImage(user?.avatarUrl ?? null);
   const requestSignOut = useSignOutRequest();
+  const ownPresence = useUserPresence(user?.id ?? '', user !== undefined);
   const openProfile = useContext(UserProfileContext)?.openProfile;
   const access = useInstanceAdminAccess();
   const isAdmin = access.ready && hasInstanceAdmin(access);
@@ -172,6 +176,7 @@ export function UserCardConnected(): JSX.Element {
       src={blobUrl ?? undefined}
       colour={personColour(user?.id)}
       online={connection === 'connected'}
+      idle={ownPresence === 'away'}
       line={line || null}
       call={model ? callFromModel(model) : null}
       onSettings={() => startTransition(() => navigate('/settings'))}

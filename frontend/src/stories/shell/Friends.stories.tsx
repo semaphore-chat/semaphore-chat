@@ -113,6 +113,9 @@ export const Online = friendsStory(ONLINE);
 export const OnlineLight = friendsStory(ONLINE, { mode: 'light' });
 
 /** All: online first, then offline rows with when they were last here. */
+/** chlo and pri are idle: the away dot and "Idle" under their names, still in the Online tab. */
+export const OnlineIdle = friendsStory(ONLINE, { data: { idle: ['u-chlo', 'u-pri'] } });
+
 export const All = friendsStory(ALL);
 export const AllLight = friendsStory(ALL, { mode: 'light' });
 

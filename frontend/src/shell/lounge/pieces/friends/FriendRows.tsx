@@ -10,7 +10,7 @@ import { useRef, useState, type JSX } from 'react';
 import { Avatar, Button, Icon, IconButton, ListRow, Menu, Stack, Text, personColour, useWidthRange, type RowFocus } from '../../../../kit';
 import type { Friend, FriendMatch, FriendPerson, FriendRequest } from '../../../../data/friends';
 import { requestWhen } from '../../../../data/friends';
-import type { UserPresence } from '../../../../data/presence';
+import { presenceWord, type UserPresence } from '../../../../data/presence';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { friendLine } from './friendsModel';
 
@@ -48,7 +48,7 @@ export function FriendRow({ friend, now, focus, busy = false, onMessage, onProfi
         secondary={friendLine(friend, now)}
         leading={<PersonAvatar person={friend} presence={friend.presence} />}
         label={`Message ${friend.name}`}
-        trailingLabel={friend.presence}
+        trailingLabel={presenceWord(friend.presence)}
         onClick={() => onMessage(friend)}
         focus={focus}
         busy={busy}
