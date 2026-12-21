@@ -1454,6 +1454,18 @@ describe('VoicePresenceService', () => {
           displayName: mockUser.displayName,
         },
       });
+      const startedAt = eventEmitter.emit.mock.calls.find(
+        ([event]) => event === DM_CALL_STARTED,
+      )?.[1].startedAt;
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        `dm:${dmGroupId}`,
+        ServerEvents.DM_VOICE_CALL_STARTED,
+        expect.objectContaining({
+          dmGroupId,
+          startedBy: mockUser.id,
+          startedAt,
+        }),
+      );
       expect(eventEmitter.emit).not.toHaveBeenCalledWith(
         DM_CALL_ANSWERED,
         expect.anything(),

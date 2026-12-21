@@ -466,6 +466,12 @@ export type DmVoiceCallStarterDto = {
 };
 
 export type DmVoiceCallStartedPayloadDto = {
+    /**
+     * When the call started (epoch ms): the same value the ring push carries,
+     * so a device can tell a late copy of one call from a new call. Absent
+     * from older servers.
+     */
+    startedAt?: number;
     dmGroupId: string;
     startedBy: string;
     starter: DmVoiceCallStarterDto;
