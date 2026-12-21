@@ -26,6 +26,11 @@ import app.semaphorechat.android.screens.shareButtonState
 import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.VoiceEngineControls
+import app.semaphorechat.android.telecom.Answer
+import app.semaphorechat.android.telecom.AnswerActions
+import app.semaphorechat.android.telecom.AnswerEvent
+import app.semaphorechat.android.telecom.Answering
+import app.semaphorechat.android.telecom.EndCause
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1863,6 +1868,58 @@ class VoiceStoreTest {
         assertEquals("no second join from the dialog", 1, core.dmJoins.size)
         assertEquals("joined already", AnsweredJoin.Joined, answered(voice).await())
         assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
+    fun anAnsweredCallTheSystemHoldsStartsMutedAndAnotherCallsMuteDoesNotCarryOver() = runTest {
+        for (held in listOf(true, false)) {
+            val core = FakeVoiceCore(view = disconnected().copy(muted = true, deafened = true))
+            val voice = voice(core, FakePlatform(core.log))
+            val joined = kotlinx.coroutines.CompletableDeferred<AnsweredJoin>()
+            backgroundScope.launch {
+                joined.complete(voice.joinAnsweredDm("dm-priya", "Priya", video = false, micAllowed = true, held = held))
+            }
+            assertEquals(AnsweredJoin.Joined, joined.await())
+            assertEquals(listOf(VoiceJoinOptions(muted = held, deafened = false)), core.dmJoins.map { it.second })
+        }
+    }
+
+    @Test
+    fun aHangUpBeforeTheAnsweredJoinRunsLeavesNoCallServiceOrError() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform(core.log)
+        val voice = voice(core, platform)
+        val mine = Ring("dm-priya", "Priya", "u-priya", "Priya", false, 0, 30_000, null)
+        val actions = object : AnswerActions {
+            override fun openScreen(ring: Ring): Boolean = true
+            override fun closeScreen(ring: Ring) = Unit
+            override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin =
+                voice.joinAnsweredDm(ring.dmGroupId, ring.name, video, micAllowed = true)
+            override fun leave(dmGroupId: String) = voice.leaveDm(dmGroupId)
+            override fun core(dmGroupId: String) = AnswerEvent.CoreChanged(mine, false, 0)
+            override fun stopRing(dmGroupId: String) = Unit
+            override suspend fun decline(ring: Ring) = Unit
+            override fun missed(ring: Ring) = Unit
+            override fun ringChanged() = Unit
+            override fun ended(ring: Ring, cause: EndCause?) = Unit
+        }
+        val answering = Answering(
+            actions,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            kotlinx.coroutines.flow.MutableStateFlow<Answer?>(null),
+        ) { false }
+        answering.answer(mine, video = false)
+        // Back to back, with no turn between: the screen resumes and the call hangs up.
+        answering.send(AnswerEvent.ScreenResumed)
+        answering.send(AnswerEvent.HungUp("dm-priya"))
+        runCurrent()
+        assertTrue("no join in core", core.dmJoins.isEmpty())
+        assertTrue("no call service", platform.starts.isEmpty())
+        assertEquals("no service stopped either", 0, platform.stops)
+        assertNull("no error notice", voice.joinError.value)
+        assertNull(voice.call.value)
+        assertNull(voice.room.value)
     }
 
     @Test

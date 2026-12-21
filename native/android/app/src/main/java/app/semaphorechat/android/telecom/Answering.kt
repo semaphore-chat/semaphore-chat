@@ -299,6 +299,12 @@ class Answering(
         if (turn.join) {
             log("answering: joining from a resumed screen")
             work.launch {
+                // A hang-up, caller gone or timeout processed meanwhile has ended this answer:
+                // don't enter the call with the microphone after all.
+                val current = state.value
+                if (current == null || !current.ring.sameRing(now.ring) || current.step !is AnswerStep.Joining) {
+                    return@launch
+                }
                 val result = try {
                     actions.join(now.ring, now.video)
                 } catch (cancelled: CancellationException) {

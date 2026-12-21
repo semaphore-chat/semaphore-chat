@@ -28,6 +28,7 @@ import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.telecom.TelecomFeed
 import app.semaphorechat.android.telecom.TelecomRuntime
 import app.semaphorechat.android.telecom.TelecomSession
+import app.semaphorechat.android.voice.CallAudioOwnership
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
@@ -392,7 +393,8 @@ object SemaphoreHost {
         // The engine needs core, and core needs the engine to start: the engine's reports and
         // tokens reach core once `start` has returned it.
         val mediaCore = PendingMediaCore()
-        val gateway = LiveKitRoomGateway(app) {
+        val audioOwnership = CallAudioOwnership()
+        val gateway = LiveKitRoomGateway(app, audioOwnership) {
             CallNotification.SHARE_NOTIFICATION_ID to CallNotification.buildShare(app)
         }
         val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope)
@@ -447,7 +449,8 @@ object SemaphoreHost {
             events = events.observed,
             scope = modelScope,
             platform = AndroidCallPlatform(app),
-            outputs = VoiceOutputs.of(gateway.audioOutputs),
+            outputs = VoiceOutputs.of(gateway.audioOutputs, audioOwnership, modelScope),
+            audioOwnership = audioOwnership,
             voiceHost = VoiceHost(modelScope) { core.refreshVoicePresence() },
             inForeground = { SemaphoreHost.inForeground },
             watchLog = { AppLog.i("SemaphoreWatch", it) },
@@ -476,7 +479,7 @@ object SemaphoreHost {
         // DM rings through the phone's call system (#1008), when it registered; null keeps every ring
         // on the notification path it had before.
         val telecom = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->
-            TelecomSession(platform, app, core, voice, modelScope) {
+            TelecomSession(platform, app, core, voice, modelScope, audioOwnership) {
                 app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             }
         }

@@ -227,6 +227,36 @@ class AnsweringTest {
     }
 
     @Test
+    fun aHangUpQueuedAfterTheJoinPreventsIt() = runTest {
+        val w = answered()
+        w.answering.send(AnswerEvent.ScreenResumed)
+        w.answering.send(AnswerEvent.HungUp("dm-1"))
+        runCurrent()
+        assertEquals(0, w.actions.joins)
+        assertNull(w.state.value)
+    }
+
+    @Test
+    fun theCallerLeavingQueuedAfterTheJoinPreventsIt() = runTest {
+        val w = answered()
+        w.answering.send(AnswerEvent.ScreenResumed)
+        w.answering.send(AnswerEvent.CoreChanged(null, false, 0))
+        runCurrent()
+        assertEquals(0, w.actions.joins)
+        assertNull(w.state.value)
+    }
+
+    @Test
+    fun aTimeoutQueuedAfterTheJoinPreventsIt() = runTest {
+        val w = answered()
+        w.answering.send(AnswerEvent.ScreenResumed)
+        w.answering.send(AnswerEvent.TimedOut)
+        runCurrent()
+        assertEquals(0, w.actions.joins)
+        assertNull(w.state.value)
+    }
+
+    @Test
     fun aHangUpDuringTheJoinLeavesThatDmAndIgnoresTheJoinsResult() = runTest {
         val w = answered()
         send(w, AnswerEvent.ScreenResumed)

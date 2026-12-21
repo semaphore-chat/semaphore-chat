@@ -884,4 +884,82 @@ class TelecomCallControllerTest {
         assertTrue("again, on its way", h.platform.fireSetActive("dm-1") == true)
         assertEquals(1, h.log.count { it.startsWith("systemAnswered") })
     }
+
+    @Test
+    fun aHoldWhileAnsweringJoinsMutedThenEndsHeldAndReleased() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        runCurrent()
+        assertTrue("it joins muted", h.controller.joinsHeld(ring()))
+        assertFalse("another call's own mute is left alone", h.core.muted)
+        assertTrue("its ring still keeps the process", "dm-1" in h.core.keeping)
+
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertTrue("held", h.core.muted)
+        assertTrue("held", h.core.deafened)
+        assertTrue("released", h.core.keeping.isEmpty())
+        assertEquals(emptyList<EndCause>(), h.platform.handle("dm-1")!!.disconnects)
+
+        h.controller.resume("dm-1")
+        runCurrent()
+        assertFalse("resume restores the user's unmuted state", h.core.muted)
+        assertFalse(h.core.deafened)
+    }
+
+    @Test
+    fun aHoldWhileAnsweringFailedForgetsTheHoldAndReleases() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        runCurrent()
+        assertTrue(h.controller.joinsHeld(ring()))
+
+        h.controller.answerEnded(ring(), EndCause.ERROR)
+        runCurrent()
+        assertEquals(listOf(EndCause.ERROR), h.platform.handle("dm-1")!!.disconnects)
+        assertTrue("released", h.core.keeping.isEmpty())
+        assertFalse("the hold is forgotten", h.controller.joinsHeld(ring()))
+        assertFalse(h.core.muted)
+    }
+
+    @Test
+    fun aSetActiveBeforeTheJoinEndsClearsTheRememberedHold() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        runCurrent()
+        assertTrue(h.platform.fireSetActive("dm-1") == true)
+        runCurrent()
+        assertFalse("resumed before joining", h.controller.joinsHeld(ring()))
+
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertFalse("joined unmuted", h.core.muted)
+        assertFalse(h.core.deafened)
+        assertTrue("released", h.core.keeping.isEmpty())
+        assertEquals(emptyList<EndCause>(), h.platform.handle("dm-1")!!.disconnects)
+    }
+
+    @Test
+    fun aRoomGoneBeforeTheAnswerEndsStillEndsTheCall() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        input(h, TelecomInputs(room = null, outgoing = false))
+        assertTrue("not ended while the answer is still on its way", h.platform.handle("dm-1")!!.disconnects.isEmpty())
+
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertEquals("the Telecom call is disconnected once", listOf(EndCause.LOCAL), h.platform.handle("dm-1")!!.disconnects)
+    }
 }
