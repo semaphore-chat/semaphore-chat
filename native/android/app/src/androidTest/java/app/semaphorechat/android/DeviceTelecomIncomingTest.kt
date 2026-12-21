@@ -212,6 +212,8 @@ class DeviceTelecomIncomingTest {
         shell("appops set ${context.packageName} USE_FULL_SCREEN_INTENT allow")
         send(Intent(FakeDistributor.ACTION_SET_RESPOND).setPackage(fakePackage).putExtra(FakeDistributor.EXTRA_RESPOND, true))
         UnifiedPush.saveDistributor(context, fakePackage)
+        // Off by default (#1008): on for this test, before its session is made.
+        instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = true) }
         assertTrue("registered with telecom", TelecomRuntime.registered)
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
@@ -300,6 +302,7 @@ class DeviceTelecomIncomingTest {
             runCatching { scenario.close() }
             manager.cancelAll()
             runBlocking { SemaphoreHost.shutdownForTest() }
+            instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = false) }
             runCatching { UnifiedPush.unregister(context) }
         }
     }

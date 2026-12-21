@@ -813,10 +813,11 @@ class AppModel(
         if (!tap.answer) runCatching { core.pushIncomingCall(tap.ring.toPushed()) }
         openDm(tap.ring.dmGroupId)
         if (tap.answer) {
+            // First, so Telecom's call is answered before its ring is gone (else it ends as missed).
+            answerRing(tap.ring.dmGroupId, tap.ring.name, false)
             // Core holds the ring until the join runs: stop its ringtone now, without declining.
             runCatching { core.stopRingFor(tap.ring.dmGroupId) }
             runCatching { AppLog.d(TAG, "call answered dm=${tap.ring.dmGroupId}") }
-            answerRing(tap.ring.dmGroupId, tap.ring.name, false)
         }
     }
 

@@ -25,10 +25,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.screens.CallStatus
-import app.semaphorechat.android.telecom.TelecomCallController
-import app.semaphorechat.android.telecom.TelecomCoreActions
 import app.semaphorechat.android.telecom.TelecomFeed
 import app.semaphorechat.android.telecom.TelecomRuntime
+import app.semaphorechat.android.telecom.TelecomSession
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
@@ -80,8 +79,8 @@ object SemaphoreHost {
         val viewerPictures: ViewerPictureLoader,
         /** The call's sound cues (#1183). */
         private val cues: CallCues,
-        /** Telecom's controller for DM rings, or null where Telecom is off. */
-        private val telecom: TelecomCallController? = null,
+        /** Telecom for DM rings, or null where it is off. */
+        private val telecom: TelecomSession? = null,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -124,8 +123,7 @@ object SemaphoreHost {
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
-            telecom?.signOut()
-            if (TelecomRuntime.controller === telecom) TelecomRuntime.controller = null
+            telecom?.close()
             gateway.release()
             cues.close()
             events.close()
@@ -247,8 +245,11 @@ object SemaphoreHost {
         }
     }
 
-    /** The app came to the foreground (`onStart`): resumes the core if it was suspended. */
-    fun foregrounded() {
+    private val windows = VisibleWindows()
+
+    /** [window] is on screen (`onStart`): resumes the core if it was suspended. Again for the same one is harmless. */
+    fun foregrounded(window: Any) {
+        windows.started(window)
         AppLog.d(TAG, "app foreground")
         val resume = synchronized(lifecycle) {
             if (state.foregrounded() == HostLifecycle.Action.Resume) session else null
@@ -266,12 +267,14 @@ object SemaphoreHost {
     }
 
     /**
-     * The app went to the background (`onStop`, not for a rotation): suspends the core, then
+     * [window] left the screen (`onStop`). When it was the last one, and not for a rotation
+     * ([recreating]), the app went to the background: suspends the core, then
      * waits up to [FLUSH_BOUND_MS] for the secret store, on an IO thread. Waiting here, while
      * Android still counts the app as visible, is what lets a just-rotated refresh token land
      * before the process becomes one the OS may end at once.
      */
-    fun backgroundedNow() {
+    fun backgroundedNow(window: Any, recreating: Boolean) {
+        if (!windows.stopped(window, recreating)) return
         AppLog.d(TAG, "app background")
         var suspend = false
         val started = synchronized(lifecycle) {
@@ -455,17 +458,22 @@ object SemaphoreHost {
         )
         // DM rings through the phone's call system (#1008), when it registered; null keeps every ring
         // on the notification path it had before.
-        val telecomController = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->
-            TelecomCallController(platform, TelecomCoreActions(app), TelecomRuntime.scope)
+        val telecom = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->
+            TelecomSession(platform, app, core, voice, modelScope) {
+                app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            }
         }
-        val telecomFeed = telecomController?.let { controller ->
+        val telecomFeed = telecom?.let {
             TelecomFeed(
-                send = controller::update,
-                ended = controller::callEnded,
+                send = { inputs ->
+                    it.controller.update(inputs)
+                    it.answering.refresh()
+                },
                 enabled = { TelecomRuntime.registered },
-                micAllowed = { app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
-                room = { voice.currentRoom() },
-                connected = { voice.call.value?.status == CallStatus.Connected },
+                answerable = it::answerable,
+                room = { voice.room.value },
+                // Of the room above: while a join moves us, the call model is still the last call's.
+                connected = { voice.call.value?.status == CallStatus.Connected && voice.currentRoom() == voice.room.value },
                 others = { ((voice.call.value?.participants?.size ?: 1) - 1).coerceAtLeast(0) },
             )
         }
@@ -479,8 +487,10 @@ object SemaphoreHost {
             expire = { core.expireIncomingCall() },
             foreground = inForeground,
             telecom = telecomFeed,
-            rooms = voice.room,
+            rooms = voice.room.takeIf { telecom != null },
+            answered = { ring -> telecom?.answering?.answered(ring) == true },
         )
+        telecom?.incomingCalls(incoming)
         // Cleared when a session really ends, not on the signed-out read a cold start makes.
         val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
         val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
@@ -500,7 +510,7 @@ object SemaphoreHost {
             // belongs to a restore, and a restore that comes back signed out drops it).
             ConnectionService.stop(app)
             voice.sessionEnded()
-            telecomController?.signOut()
+            telecom?.signOut()
             // The engine outlives the account: its per-user volumes were this account's.
             engine.sessionEnded()
         }
@@ -534,11 +544,10 @@ object SemaphoreHost {
             recents = FileRecentConversations(java.io.File(app.filesDir, "recent-conversations")),
             inForeground = { SemaphoreHost.inForeground },
         )
-        model.telecom = telecomController
-        TelecomRuntime.controller = telecomController
+        telecom?.started(model)
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecomController)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         var appLink: String? = null

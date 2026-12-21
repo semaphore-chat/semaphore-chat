@@ -167,6 +167,7 @@ class MainActivity : ComponentActivity() {
         setContent { AppRoot() }
         // A recreated activity (a rotation) has the tap's intent again: it was opened already.
         if (savedInstanceState == null) openTapped(intent)
+        joinAnswersWhileResumed()
     }
 
     /** singleTop: a tap while the activity is on top arrives here. */
@@ -197,7 +198,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppLog.d(TAG, "activity started action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
-        SemaphoreHost.foregrounded()
+        SemaphoreHost.foregrounded(this)
         // Back from Android's "install unknown apps" page: carry on with the update that waited.
         runCatching { UpdateHost.get(this).onPermissionResult(this) }
         // Several distributors installed and none chosen: the OS picker (or the current default)
@@ -216,8 +217,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         AppLog.d(TAG, "activity stopped action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         // A rotation stops and starts the activity at once: not a trip to the background.
-        if (isChangingConfigurations) return
-        SemaphoreHost.backgroundedNow()
+        SemaphoreHost.backgroundedNow(this, isChangingConfigurations)
     }
 
     override fun onDestroy() {
@@ -516,7 +516,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A ring's Join is an answer, which goes through Telecom's controller when it holds the call;
     // the controller then asks for the join below (`answer`).
     val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
-        if (ring?.dmGroupId == id) model.answerRing(id, name, video) else joinDm(id, name, video)
+        if (model.telecom != null && ring?.dmGroupId == id) model.answerRing(id, name, video) else joinDm(id, name, video)
     }
     LaunchedEffect(answer) {
         val request = answer ?: return@LaunchedEffect
@@ -1222,7 +1222,7 @@ internal fun Context.cameraPermissionState(): CameraPermissionState {
 }
 
 /** What the device says about the voice permissions now (see [VoicePermissionState]). */
-internal fun Context.voicePermissionState(): VoicePermissionState {
+private fun Context.voicePermissionState(): VoicePermissionState {
     val mic = voiceMicGranted()
     val bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     // Granted clears what was remembered about refusals.

@@ -15,20 +15,21 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
-import app.semaphorechat.android.screens.CallStatus
-import app.semaphorechat.android.telecom.AnsweringCalls
-import app.semaphorechat.android.telecom.TelecomRuntime
+import app.semaphorechat.android.telecom.AnswerStep
+import app.semaphorechat.android.telecom.Answers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -37,37 +38,20 @@ import kotlinx.coroutines.launch
  * Decline. Answer asks the system to unlock first and only then opens [MainActivity], so the chats
  * never show over the lock screen. It closes when its ring stops ([ActiveRings]).
  *
- * A call answered from a headset, car or watch (Telecom's answer, #1008) has no unlocking user and
- * no activity to join from, and the spike showed a join from the background cannot open the
- * microphone. So that answer ends here, in the "Answering" state ([AnsweringCalls]): the buttons
- * go, this screen is what is visible, and once it is it joins the call (the call service then
- * starts as microphone|phoneCall) and closes. A failed join tells Telecom's controller.
+ * A call answered from a headset, car or watch (Telecom's answer, #1008) is joined by the session
+ * ([Answers]), not by this screen: the microphone opens only while a screen of ours is resumed, so
+ * all this one does is say that it is, and draw "Answering" until the answer is over. Recreating,
+ * stopping or closing it changes nothing about a join that has begun.
  */
 class IncomingCallActivity : ComponentActivity() {
-    /** This screen told the host the app is on screen, for an answer's join; told back when it stops. */
-    private var hostForeground = false
+    private val ring = MutableStateFlow<Ring?>(null)
+    private var ringEnd: Job? = null
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        // An answer from the system for the ring this screen shows (or a later ring's screen).
-        RingExtras.of(intent.extras)?.takeIf { intent.getBooleanExtra(IncomingCallNotification.EXTRA_ANSWERING, false) }
-            ?.let { AnsweringCalls.begin(it, intent.getBooleanExtra(IncomingCallNotification.EXTRA_VIDEO, false)) }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        RingExtras.of(intent.extras)?.let { RingScreens.opened(it.dmGroupId) }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        RingExtras.of(intent.extras)?.let { RingScreens.closed(it.dmGroupId) }
-        if (hostForeground) {
-            hostForeground = false
-            SemaphoreHost.backgroundedNow()
-        }
-    }
+    /**
+     * This screen counts as the app on screen: only once an answer joins from it. As a plain ring
+     * it must not, or the ring would move into the app, which isn't showing.
+     */
+    private var counted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,55 +62,80 @@ class IncomingCallActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
-        val ring = RingExtras.of(intent.extras)
-        if (ring == null) {
+        counted = savedInstanceState?.getBoolean(COUNTED) == true
+        if (!show(intent)) {
             finish()
             return
         }
-        if (intent.getBooleanExtra(IncomingCallNotification.EXTRA_ANSWERING, false)) {
-            AnsweringCalls.begin(ring, intent.getBooleanExtra(IncomingCallNotification.EXTRA_VIDEO, false))
+        joinAnswersWhileResumed {
+            counted = true
+            SemaphoreHost.foregrounded(this)
         }
-        // An answer from the system for this ring: joined from here. Not from the composition: its
-        // frames stop while the display is off, and the join must not wait for them.
+        // Closes when nothing is left to show: the ring stopped (answered elsewhere, declined,
+        // cancelled, timed out) and no answer is on its way.
         lifecycleScope.launch {
-            AnsweringCalls.requests.collect { requests ->
-                val request = requests[ring.dmGroupId] ?: return@collect
-                if (AnsweringCalls.claim(ring.dmGroupId)) {
-                    AppLog.i(TAG, "answering: this screen takes the join")
-                    joinAnswered(request)
-                }
-            }
-        }
-        // The ring's own end, whatever else is or isn't posted. An answered ring is no longer a ring.
-        lifecycleScope.launch {
-            awaitRingEnd(ring.expiresAtMs)
-            if (ring.dmGroupId !in AnsweringCalls.requests.value) finish()
+            combine(ActiveRings.shown, Answers.answer, ring) { shown, answer, ring ->
+                answer == null && ring?.dmGroupId !in shown
+            }.collect { over -> if (over) finish() }
         }
         setContent {
             CoreTheme(DEFAULT_APPEARANCE) {
                 KitRoot {
-                    val shown by ActiveRings.shown.collectOnMain()
-                    val requests by AnsweringCalls.requests.collectOnMain()
-                    val request = requests[ring.dmGroupId]
-                    // The ring stopped (answered elsewhere, declined, cancelled, timed out). Not for an
-                    // answer from the system: it ends the ring itself, and this screen joins.
-                    LaunchedEffect(shown, request) { if (request == null && ring.dmGroupId !in shown) finish() }
+                    val answer by Answers.answer.collectOnMain()
+                    val rung by ring.collectOnMain()
+                    val shown = answer?.ring ?: rung ?: return@KitRoot
                     // The caller's picture through the running session's loader, if there is one:
                     // the ring never starts a core of its own, so a cold start shows initials.
                     val avatars = remember { SemaphoreHost.current()?.avatars }
                     CompositionLocalProvider(LocalAvatarImages provides (avatars ?: LocalAvatarImages.current)) {
                         IncomingCallScreen(
-                            name = ring.name,
-                            isGroup = ring.isGroup,
-                            onAnswer = { answer(ring) },
-                            onDecline = { decline(ring) },
-                            picture = ring.picture,
-                            answering = request != null,
+                            name = shown.name,
+                            isGroup = shown.isGroup,
+                            onAnswer = { answer(shown) },
+                            onDecline = { decline(shown) },
+                            picture = shown.picture,
+                            answering = answer != null,
                         )
                     }
                 }
             }
         }
+    }
+
+    /** The one instance: a later ring, or the answer to this one, arrives here. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        show(intent)
+    }
+
+    /** Shows the ring in [intent] and closes at its end, whatever else is or isn't posted. */
+    private fun show(intent: Intent): Boolean {
+        val next = RingExtras.of(intent.extras) ?: return false
+        ring.value = next
+        ringEnd?.cancel()
+        ringEnd = lifecycleScope.launch {
+            awaitRingEnd(next.expiresAtMs)
+            if (Answers.answer.value == null) finish()
+        }
+        return true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (counted) SemaphoreHost.foregrounded(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!counted) return
+        SemaphoreHost.backgroundedNow(this, isChangingConfigurations)
+        if (!isChangingConfigurations) counted = false
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(COUNTED, counted)
     }
 
     private fun answer(ring: Ring) {
@@ -147,64 +156,37 @@ class IncomingCallActivity : ComponentActivity() {
         )
     }
 
-    /**
-     * Joins the call a Telecom answer asked for, with this screen as the visible window the
-     * microphone needs, then closes. A join that does not connect tells the controller, which
-     * disconnects the Telecom call with an error.
-     */
-    private suspend fun joinAnswered(request: AnsweringCalls.Request) {
-        val ring = request.ring
-        var joined = false
-        try {
-            if (!hostForeground) {
-                hostForeground = true
-                SemaphoreHost.foregrounded()
-            }
-            val session = SemaphoreHost.get(applicationContext)
-            val decision = session.voice.pressDmJoin(ring.dmGroupId, ring.name, request.video, voicePermissionState())
-            AppLog.i(TAG, "answering: join pressed ($decision)")
-            if (decision != VoiceJoinDecision.RequestPermissions) {
-                joined = withTimeoutOrNull(JOIN_TIMEOUT_MS) {
-                    session.voice.call.first { it?.status == CallStatus.Connected }
-                } != null
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (failed: Exception) {
-            AppLog.w(TAG, "answering: the join failed (${failed.javaClass.simpleName})")
-        }
-        AppLog.i(TAG, if (joined) "answering: joined" else "answering: not joined")
-        if (!joined) TelecomRuntime.controller?.answerFailed(ring.dmGroupId)
-        AnsweringCalls.end(ring.dmGroupId)
-        IncomingCallNotification.withdrawAnswering(applicationContext, ring.dmGroupId)
-        finish()
-    }
-
     private fun decline(ring: Ring) {
         sendBroadcast(IncomingCallNotification.declineIntent(this, ring))
         finish()
     }
 }
 
-private const val TAG = "SemaphoreRing"
+/** Whether the screen counted as the app on screen, kept over a recreation. */
+private const val COUNTED = "counted"
 
-/** The DMs whose full-screen ring screen is on screen now (started, not stopped). */
-object RingScreens {
-    private val open = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-
-    fun opened(dmGroupId: String) {
-        open.add(dmGroupId)
+/**
+ * While this activity is resumed, an answer from the system that waits for a screen joins from it
+ * ([Answers]). [beforeJoin] runs first: the app must count as on screen by then, or the call
+ * service would wait for the next time it is.
+ */
+internal fun ComponentActivity.joinAnswersWhileResumed(beforeJoin: () -> Unit = {}) {
+    lifecycleScope.launch {
+        repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            Answers.screenResumed(this@joinAnswersWhileResumed)
+            try {
+                Answers.answer.collect { answer ->
+                    if (answer?.step == AnswerStep.WaitingForScreen) {
+                        beforeJoin()
+                        Answers.joinNow()
+                    }
+                }
+            } finally {
+                Answers.screenPaused(this@joinAnswersWhileResumed)
+            }
+        }
     }
-
-    fun closed(dmGroupId: String) {
-        open.remove(dmGroupId)
-    }
-
-    fun isOpen(dmGroupId: String): Boolean = dmGroupId in open
 }
-
-/** How long an answered call may take to connect before the answer is given up on. */
-private const val JOIN_TIMEOUT_MS = 20_000L
 
 /** Returns when the ring is over ([ringRemainingMs] from [nowMs]); at once for one that already is. */
 internal suspend fun awaitRingEnd(expiresAtMs: Long, nowMs: () -> Long = System::currentTimeMillis) {

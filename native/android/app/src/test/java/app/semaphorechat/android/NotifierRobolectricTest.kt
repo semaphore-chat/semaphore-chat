@@ -79,7 +79,6 @@ class NotifierRobolectricTest {
                 NotifyChannels.CALLS,
                 NotifyChannels.INCOMING_CALLS,
                 NotifyChannels.CALL_WAITING,
-                NotifyChannels.ANSWERING,
             ),
             channels.keys,
         )

@@ -72,7 +72,7 @@ class MessageChannelsRobolectricTest {
         }
         // No old channel on a fresh install, so none deleted.
         MessageChannels.MIGRATED_FROM.values.forEach { assertNull(manager.getNotificationChannel(it)) }
-        assertEquals("the eight channels, nothing else", 8, manager.notificationChannels.size)
+        assertEquals("the seven channels, nothing else", 7, manager.notificationChannels.size)
     }
 
     @Test
@@ -135,7 +135,7 @@ class MessageChannelsRobolectricTest {
         // Again: nothing changes, and the old channels don't come back.
         AndroidNotifier.createChannels(app)
         MessageChannels.MIGRATED_FROM.values.forEach { assertNull(manager.getNotificationChannel(it)) }
-        assertEquals(8, manager.notificationChannels.size)
+        assertEquals(7, manager.notificationChannels.size)
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(NotifyChannels.DIRECT_MESSAGES).importance)
     }
 

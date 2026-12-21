@@ -19,6 +19,7 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import app.semaphorechat.android.telecom.Answering
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,10 +28,10 @@ import java.util.concurrent.ConcurrentHashMap
  * "client failed to complete the [onAnswer] transaction"). A `phoneCall` foreground service is
  * what Telecom expects of a self-managed call.
  *
- * Started when Telecom accepts the ring, stopped when that call is answered, declined or over
- * ([RingService.stop]), and by its own timeout ([MAX_MS]) in any case: a ring lasts 30 seconds.
- * `START_NOT_STICKY`. A start the system refuses is logged and skipped: the ring still shows,
- * the headset Answer then depends on the process being alive.
+ * Started when Telecom accepts the ring, stopped when that call is joined, declined or over
+ * ([RingService.stop]), and by its own timeout ([MAX_MS]) in any case. `START_NOT_STICKY`. A start
+ * the system refuses is told to whoever asked: the process may be frozen from then on, and could
+ * end neither the ring nor the call in Telecom, so the ring leaves Telecom and stays a notification.
  */
 class RingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -62,8 +63,10 @@ class RingService : Service() {
             AppLog.i(TAG, "ring service running")
         } catch (refused: RuntimeException) {
             AppLog.w(TAG, "ring service not running: ${refused.javaClass.simpleName}")
+            val lost = rings.values.toList()
             rings.clear()
             stopSelf()
+            lost.forEach { it() }
             return START_NOT_STICKY
         }
         handler.removeCallbacks(timeout)
@@ -90,31 +93,33 @@ class RingService : Service() {
         private const val ACTION_STOP = "app.semaphorechat.android.action.RING_STOP"
         private const val EXTRA_NAME = "name"
 
-        /** A ring's 30 seconds, and a little over for the answer to land. */
-        const val MAX_MS = RING_MS + 15_000L
+        /** A ring's 30 seconds, then the longest an answer waits for its screen and its join. */
+        const val MAX_MS = RING_MS + Answering.SCREEN_WAIT_MS + Answering.JOIN_WAIT_MS
 
-        private val rings = ConcurrentHashMap.newKeySet<String>()
+        /** The DMs ringing through Telecom, with what to call if the service can't run. */
+        private val rings = ConcurrentHashMap<String, () -> Unit>()
 
         /** Whether a ring holds the service (the tests read it). */
-        fun holding(): Set<String> = rings.toSet()
+        fun holding(): Set<String> = rings.keys.toSet()
 
-        /** A ring of [dmGroupId] was accepted by Telecom: keep the process up for it. */
-        fun start(context: Context, dmGroupId: String, name: String) {
-            rings.add(dmGroupId)
+        /** A ring of [dmGroupId] was accepted by Telecom: keep the process up for it, or say it is [refused]. */
+        fun start(context: Context, dmGroupId: String, name: String, refused: () -> Unit) {
+            rings[dmGroupId] = refused
             try {
                 ContextCompat.startForegroundService(
                     context,
                     Intent(context, RingService::class.java).putExtra(EXTRA_NAME, name),
                 )
-            } catch (refused: RuntimeException) {
+            } catch (failed: RuntimeException) {
                 rings.remove(dmGroupId)
-                AppLog.w(TAG, "ring service not started: ${refused.javaClass.simpleName}")
+                AppLog.w(TAG, "ring service not started: ${failed.javaClass.simpleName}")
+                refused()
             }
         }
 
         /** The ring of [dmGroupId] is over (answered, declined, ended): the service goes with the last one. */
         fun stop(context: Context, dmGroupId: String) {
-            if (!rings.remove(dmGroupId) || rings.isNotEmpty()) return
+            if (rings.remove(dmGroupId) == null || rings.isNotEmpty()) return
             runCatching { context.startService(Intent(context, RingService::class.java).setAction(ACTION_STOP)) }
                 .onFailure { runCatching { context.stopService(Intent(context, RingService::class.java)) } }
         }

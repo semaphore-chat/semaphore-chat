@@ -9,6 +9,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -28,7 +29,11 @@ class TelecomCallControllerTest {
         var muted: Boolean = false,
         var deafened: Boolean = false,
     ) : CoreActions {
-        private var held: Pair<Boolean, Boolean>? = null
+        /** The rings the process is kept running for. */
+        val keeping = LinkedHashMap<String, () -> Unit>()
+
+        /** The system won't let the process keep running for a ring. */
+        var refuseKeepAlive = false
 
         override suspend fun answer(dm: String, video: Boolean) {
             log += "join:$dm:video=$video"
@@ -38,23 +43,22 @@ class TelecomCallControllerTest {
             log += "decline:$dm:token=$token"
         }
 
-        override suspend fun leave() {
-            log += "leave"
+        override suspend fun leave(dm: String) {
+            log += "leave:$dm"
         }
 
-        override suspend fun hold() {
+        override suspend fun hold(): MuteState {
             log += "hold"
-            held = muted to deafened
+            val before = MuteState(muted, deafened)
             muted = true
             deafened = true
+            return before
         }
 
-        override suspend fun resume() {
+        override suspend fun resume(before: MuteState) {
             log += "resume"
-            val previous = held ?: return
-            muted = previous.first
-            deafened = previous.second
-            held = null
+            muted = before.muted
+            deafened = before.deafened
         }
 
         override suspend fun setMuted(muted: Boolean) {
@@ -62,8 +66,16 @@ class TelecomCallControllerTest {
             this.muted = muted
         }
 
-        override suspend fun openAnswering(dm: String, video: Boolean) {
-            log += "openAnswering:$dm:video=$video"
+        override suspend fun systemAnswered(ring: Ring, video: Boolean) {
+            log += "systemAnswered:${ring.dmGroupId}:video=$video"
+        }
+
+        override fun keepAlive(ring: Ring, refused: () -> Unit) {
+            if (refuseKeepAlive) refused() else keeping[ring.dmGroupId] = refused
+        }
+
+        override fun release(dm: String) {
+            keeping.remove(dm)
         }
     }
 
@@ -87,13 +99,13 @@ class TelecomCallControllerTest {
         return Harness(log, platform, core, controller)
     }
 
-    private fun ring(dm: String = "dm-1", name: String = "Priya", token: String? = null) = Ring(
+    private fun ring(dm: String = "dm-1", name: String = "Priya", token: String? = null, startedAtMs: Long = 0) = Ring(
         dmGroupId = dm,
         name = name,
         callerId = "u-priya",
         callerName = name,
         isGroup = false,
-        startedAtMs = 0,
+        startedAtMs = startedAtMs,
         expiresAtMs = 30_000,
         declineToken = token,
     )
@@ -191,7 +203,7 @@ class TelecomCallControllerTest {
     }
 
     @Test
-    fun aLocalAnswerTellsTelecomBeforeJoining() = runTest {
+    fun aLocalAnswerJoinsFirstAndTellsTelecom() = runTest {
         val h = harness()
         h.controller.update(TelecomInputs(ring = ring("dm-1")))
         runCurrent()
@@ -202,11 +214,11 @@ class TelecomCallControllerTest {
         assertEquals(listOf(true), h.platform.handle("dm-1")!!.answered)
         val answerAt = h.log.indexOf("answer:dm-1:video=true")
         val joinAt = h.log.indexOf("join:dm-1:video=true")
-        assertTrue("answer ($answerAt) before join ($joinAt)", answerAt >= 0 && joinAt > answerAt)
+        assertTrue("join ($joinAt) before answer ($answerAt)", joinAt >= 0 && answerAt > joinAt)
     }
 
     @Test
-    fun aLocalDeclineDisconnectsRejectedThenDeclinesCore() = runTest {
+    fun aLocalDeclineDeclinesCoreFirstAndDisconnectsRejected() = runTest {
         val h = harness()
         h.controller.update(TelecomInputs(ring = ring("dm-1", token = "tok-1")))
         runCurrent()
@@ -217,7 +229,7 @@ class TelecomCallControllerTest {
         assertEquals(listOf(EndCause.REJECTED), h.platform.handle("dm-1")!!.disconnects)
         val disconnectAt = h.log.indexOf("disconnect:dm-1:REJECTED")
         val declineAt = h.log.indexOf("decline:dm-1:token=tok-1")
-        assertTrue("disconnect before core decline", disconnectAt >= 0 && declineAt > disconnectAt)
+        assertTrue("core first", declineAt >= 0 && disconnectAt > declineAt)
 
         // With no token given, the ring's own decline token is used.
         h.controller.update(TelecomInputs(ring = ring("dm-2", token = "tok-2")))
@@ -228,7 +240,7 @@ class TelecomCallControllerTest {
     }
 
     @Test
-    fun aTelecomAnswerOpensAnsweringAndReturnsTrueAtOnce() = runTest {
+    fun aTelecomAnswerIsHandedOverAndReturnsTrueAtOnce() = runTest {
         val h = harness()
         h.controller.update(TelecomInputs(ring = ring("dm-1")))
         runCurrent()
@@ -237,7 +249,7 @@ class TelecomCallControllerTest {
         runCurrent()
 
         assertTrue(ok)
-        assertTrue("openAnswering:dm-1:video=true" in h.log)
+        assertTrue("systemAnswered:dm-1:video=true" in h.log)
         assertTrue("no handle.answer: the system already answered", h.platform.handle("dm-1")!!.answered.isEmpty())
     }
 
@@ -249,7 +261,7 @@ class TelecomCallControllerTest {
         assertTrue(h.platform.fireAnswer("dm-1"))
         runCurrent()
 
-        h.controller.answerFailed("dm-1")
+        h.controller.answerEnded(ring("dm-1"), EndCause.ERROR)
         runCurrent()
 
         assertEquals(listOf(EndCause.ERROR), h.platform.handle("dm-1")!!.disconnects)
@@ -271,7 +283,7 @@ class TelecomCallControllerTest {
         h.platform.fireDisconnect("dm-2", EndCause.LOCAL)
         runCurrent()
         assertTrue("decline:dm-2:token=null" in h.log)
-        assertFalse("no leave while ringing", "leave" in h.log)
+        assertTrue("no leave while ringing", h.log.none { it.startsWith("leave") })
     }
 
     @Test
@@ -287,7 +299,7 @@ class TelecomCallControllerTest {
         h.platform.fireDisconnect("dm-1", EndCause.LOCAL)
         runCurrent()
 
-        assertTrue("leave" in h.log)
+        assertTrue("leave:dm-1" in h.log)
         assertTrue("Telecom already disconnected it", h.platform.handle("dm-1")!!.disconnects.isEmpty())
     }
 
@@ -363,7 +375,7 @@ class TelecomCallControllerTest {
 
         val ended = harness()
         val callEnded = active(ended)
-        ended.controller.callEnded("dm-1")
+        ended.controller.update(TelecomInputs(room = null))
         runCurrent()
         assertEquals(listOf(EndCause.LOCAL), callEnded.disconnects)
     }
@@ -490,7 +502,7 @@ class TelecomCallControllerTest {
         runCurrent()
         assertTrue("join:dm-1:video=false" in h.log)
 
-        h.controller.update(TelecomInputs(ring = ring("dm-2"), micAllowed = false))
+        h.controller.update(TelecomInputs(ring = ring("dm-2"), answerable = false))
         runCurrent()
         assertTrue(h.platform.addCalls.isEmpty())
     }
@@ -589,7 +601,7 @@ class TelecomCallControllerTest {
         )
         runCurrent()
         assertTrue("no disconnect on an intermediate rejoin", handle.disconnects.isEmpty())
-        assertFalse("no leave on an intermediate rejoin", "leave" in h.core.log)
+        assertFalse("no leave on an intermediate rejoin", h.core.log.any { it.startsWith("leave") })
 
         h.controller.rejoinFailed("dm-1")
         runCurrent()
@@ -669,5 +681,207 @@ class TelecomCallControllerTest {
     private fun TestScope.launchAnswer(h: Harness, result: CompletableDeferred<Boolean>) {
         backgroundScope.launch { result.complete(h.platform.fireAnswer("dm-1")) }
         runCurrent()
+    }
+
+    private fun TestScope.input(h: Harness, inputs: TelecomInputs) {
+        h.controller.update(inputs)
+        runCurrent()
+    }
+
+    @Test
+    fun aLocalAnswerJoinsWhileTelecomNeverReturns() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.platform.handle("dm-1")!!.hang = true
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        assertTrue("joined at once", "join:dm-1:video=false" in h.log)
+
+        // The next thing to tell waits only for the bound.
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        h.platform.handle("dm-1")!!.hang = false
+        h.controller.leave("dm-1")
+        runCurrent()
+        assertTrue(h.platform.handle("dm-1")!!.disconnects.isEmpty())
+        advanceTimeBy(TelecomCallController.TELECOM_MS + 1)
+        assertEquals(listOf(EndCause.LOCAL), h.platform.handle("dm-1")!!.disconnects)
+    }
+
+    @Test
+    fun aLocalDeclineReachesCoreWhileTelecomNeverReturns() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring(token = "t")))
+        h.platform.handle("dm-1")!!.hang = true
+        val job = h.controller.decline("dm-1")
+        runCurrent()
+        assertTrue("decline:dm-1:token=t" in h.log)
+        assertTrue("the notification's Decline waits for core only", job.isCompleted)
+        assertTrue(h.controller.tracked.isEmpty())
+    }
+
+    @Test
+    fun aLocalAnswerAfterASystemAnswerIsNeverSwallowed() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.platform.fireAnswer("dm-1")
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        assertTrue("join:dm-1:video=false" in h.log)
+        // And it is ended by itself when that join never comes.
+        advanceTimeBy(TelecomCallController.LOCAL_JOIN_MS + 1)
+        assertEquals(listOf(EndCause.ERROR), h.platform.handle("dm-1")!!.disconnects)
+    }
+
+    @Test
+    fun aLocalAnswerWithNoCallHereStillJoins() = runTest {
+        val h = harness()
+        h.controller.answer("dm-7", video = false)
+        runCurrent()
+        assertEquals(listOf("join:dm-7:video=false"), h.log)
+    }
+
+    @Test
+    fun aSystemAnswerThatJoinedIsActiveAndEndsWithItsRoom() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.platform.fireAnswer("dm-1")
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = false, outgoing = false))
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        assertTrue("kept running until joined", "dm-1" in h.core.keeping)
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertTrue(h.core.keeping.isEmpty())
+        assertTrue(h.platform.handle("dm-1")!!.disconnects.isEmpty())
+        input(h, TelecomInputs(outgoing = false))
+        assertEquals(listOf(EndCause.LOCAL), h.platform.handle("dm-1")!!.disconnects)
+    }
+
+    @Test
+    fun theOutcomeOfAnOldAnswerDoesNotTouchANewerRing() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.platform.fireAnswer("dm-1")
+        // The caller hung up and called again: the old call is a leftover.
+        input(h, TelecomInputs(ring = ring(startedAtMs = 60_000)))
+        assertEquals(2, h.platform.adds("dm-1"))
+        assertEquals(listOf(EndCause.LOCAL), h.platform.added[0].handle.disconnects)
+        h.controller.answerEnded(ring(), EndCause.ERROR)
+        runCurrent()
+        assertTrue(h.platform.added[1].handle.disconnects.isEmpty())
+        // And the old call's own disconnect, late, declines nothing.
+        h.platform.added[0].callbacks.onDisconnect(EndCause.LOCAL)
+        runCurrent()
+        assertTrue(h.log.none { it.startsWith("decline") || it.startsWith("leave") })
+        assertTrue("the new ring can be answered", h.platform.added[1].callbacks.onAnswer(false))
+    }
+
+    @Test
+    fun aRingWithALaterStartIsTheSameCallWhileItRings() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        input(h, TelecomInputs(ring = ring(startedAtMs = 40)))
+        assertEquals("the push and the socket of one call", 1, h.platform.adds("dm-1"))
+        assertTrue(h.platform.handle("dm-1")!!.disconnects.isEmpty())
+    }
+
+    @Test
+    fun aDeclinedRingIsNotAddedAgainWhenOnlyItsNameChanges() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.controller.decline("dm-1")
+        runCurrent()
+        input(h, TelecomInputs(ring = ring(name = "Priya S.", token = "late")))
+        assertEquals(1, h.platform.adds("dm-1"))
+        input(h, TelecomInputs(ring = ring(startedAtMs = 60_000)))
+        assertEquals("a new call is", 2, h.platform.adds("dm-1"))
+    }
+
+    @Test
+    fun answeringADmWhileInAnotherKeepsTheAnsweredCall() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring("dm-1")))
+        h.controller.answer("dm-1", video = false)
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        input(h, TelecomInputs(ring = ring("dm-2"), room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        h.platform.fireAnswer("dm-2")
+        // Still in the first while the second waits for its screen.
+        input(h, TelecomInputs(ring = ring("dm-2"), room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        assertTrue(h.platform.handle("dm-2")!!.disconnects.isEmpty())
+        assertTrue(h.platform.handle("dm-1")!!.disconnects.isEmpty())
+        input(h, TelecomInputs(room = DmCallRef("dm-2"), outgoing = false))
+        assertEquals("we moved", listOf(EndCause.LOCAL), h.platform.handle("dm-1")!!.disconnects)
+        assertTrue(h.platform.handle("dm-2")!!.disconnects.isEmpty())
+    }
+
+    @Test
+    fun aHangUpAfterAnAnswerLeavesOnlyThatDm() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring("dm-2"), room = DmCallRef("dm-1"), connected = true, outgoing = false))
+        h.platform.fireAnswer("dm-2")
+        h.platform.fireDisconnect("dm-2", EndCause.LOCAL)
+        runCurrent()
+        assertEquals(listOf("leave:dm-2"), h.log.filter { it.startsWith("leave") })
+    }
+
+    @Test
+    fun aHoldThatOutlivesItsCallUnmutesNobodyLater() = runTest {
+        val h = harness(muted = false)
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        h.platform.fireSetInactive("dm-1")
+        input(h, TelecomInputs())
+        // The next call: they mute themselves, and Telecom makes it active.
+        h.core.muted = true
+        h.core.deafened = false
+        input(h, TelecomInputs(room = DmCallRef("dm-2"), connected = true, othersInRoom = 1))
+        h.platform.fireSetActive("dm-2")
+        runCurrent()
+        assertTrue("still muted", h.core.muted)
+        assertFalse("resume" in h.log)
+    }
+
+    @Test
+    fun aRingThatCannotKeepTheProcessRunningLeavesTelecomAndRingsOn() = runTest {
+        val h = harness()
+        h.core.refuseKeepAlive = true
+        input(h, TelecomInputs(ring = ring()))
+        assertEquals(listOf(EndCause.ERROR), h.platform.handle("dm-1")!!.disconnects)
+        assertTrue(h.controller.tracked.isEmpty())
+        h.platform.call("dm-1")!!.callbacks.onDisconnect(EndCause.ERROR)
+        runCurrent()
+        assertTrue("the ring itself is not declined", h.log.none { it.startsWith("decline") })
+        input(h, TelecomInputs(ring = ring()))
+        assertEquals("not offered again", 1, h.platform.adds("dm-1"))
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        assertTrue("and still answers here", "join:dm-1:video=false" in h.log)
+    }
+
+    @Test
+    fun aKeepAliveRefusedLaterAlsoEndsTheTelecomCall() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.core.keeping.getValue("dm-1")()
+        runCurrent()
+        assertEquals(listOf(EndCause.ERROR), h.platform.handle("dm-1")!!.disconnects)
+    }
+
+    @Test
+    fun aRingThatEndsNoLongerKeepsTheProcessRunning() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue("dm-1" in h.core.keeping)
+        input(h, TelecomInputs())
+        assertTrue(h.core.keeping.isEmpty())
+        assertEquals(listOf(EndCause.MISSED), h.platform.handle("dm-1")!!.disconnects)
+    }
+
+    @Test
+    fun aRingMadeActiveByTheSystemIsAnAnswer() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        assertTrue(h.platform.fireSetActive("dm-1") == true)
+        assertTrue("systemAnswered:dm-1:video=false" in h.log)
+        assertTrue("again, on its way", h.platform.fireSetActive("dm-1") == true)
+        assertEquals(1, h.log.count { it.startsWith("systemAnswered") })
     }
 }

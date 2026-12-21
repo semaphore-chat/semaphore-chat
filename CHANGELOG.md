@@ -17,7 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Android: DM calls ring through the phone's call system.** A Bluetooth headset, a car or a watch can answer or decline them, and answering from a headset or car opens the call screen over the lock screen. (#1391)
 - **The web and desktop (Electron) apps show when someone is idle.** An idle person gets the amber away dot and "Idle" in members, friends, DMs and profiles, and still counts as online. Your own idle or active change is sent at once. (#1381)
 - **The native desktop app shows when someone is idle.** An idle person gets the amber away dot and "Idle" in the members list, DMs, Friends and the user card, and still counts as online. (#1385)
 - **The server tells clients when someone is away (idle).** After five minutes with every device idle, a user's presence becomes `idle`: the presence endpoints gain `status` and `idleUserIds`, and `userOnline` is sent again with `status` when someone goes idle or comes back. One active device keeps you online. The apps show it in later releases; older apps ignore the new fields. (#1379)
@@ -45,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **No change for users yet:** the groundwork for Android DM calls through the phone's call system (Telecom) is in the app and switched off. (#1391)
 - **A phone on its side keeps the phone layout, in every app.** A window shorter than 480 (a new `breakpoint.phoneHeight` design token) uses the one-column phone layout whatever its width, as Discord does; two panes that short leave no room for messages. (#1380 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1)
 - **Sign-in says what went wrong, in the native apps:** a wrong password, too many tries, no connection, a connection that isn't secure, a banned account, or a problem on the server. When a session ends, the sign-in screen says why: banned, deleted, password changed, signed out from another device, or ended. (#1373, #1375)
 - **Enter submits every sign-in form in the native desktop app,** and an empty field is named instead of sent. (#1375)

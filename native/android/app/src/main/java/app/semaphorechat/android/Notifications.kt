@@ -157,7 +157,8 @@ object NotifyChannels {
     /**
      * The "Answering" screen of a call answered from a headset, car or watch: high importance so
      * its full-screen intent opens over the lock screen, with no sound and no vibration (the ring
-     * is over). Not [INCOMING_CALLS]: that one rings.
+     * is over). Not [INCOMING_CALLS]: that one rings. Made only where DM calls go through Telecom
+     * ([IncomingCallNotification.createAnsweringChannel]).
      */
     const val ANSWERING = "call_answering"
 }
@@ -757,13 +758,6 @@ class AndroidNotifier(
                         )
                         enableVibration(true)
                         vibrationPattern = Ringer.RING_VIBRATION
-                        setShowBadge(false)
-                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
-                    },
-                    NotificationChannel(NotifyChannels.ANSWERING, context.getString(R.string.channel_call_answering), NotificationManager.IMPORTANCE_HIGH).apply {
-                        description = context.getString(R.string.channel_call_answering_description)
-                        setSound(null, null)
-                        enableVibration(false)
                         setShowBadge(false)
                         lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                     },

@@ -184,8 +184,6 @@ open class CallService : Service() {
         }
         starting = false
         running = true
-        // The ring's keep-alive service is done: this one holds the process now.
-        RingService.holding().forEach { RingService.stop(this, it) }
         SemaphoreHost.inCall(true)
         AppLog.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
         AppLog.d(TAG, "call service started mic=$micAllowed camera=$cameraOn")

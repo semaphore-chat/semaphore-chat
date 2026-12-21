@@ -16,7 +16,6 @@ import androidx.core.telecom.CallControlResult
 import androidx.core.telecom.CallControlScope
 import androidx.core.telecom.CallsManager
 import app.semaphorechat.android.AppLog
-import app.semaphorechat.android.RingService
 import app.semaphorechat.android.voice.AudioOutput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -71,7 +70,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             if (call.direction == Direction.INCOMING) CallAttributesCompat.DIRECTION_INCOMING else CallAttributesCompat.DIRECTION_OUTGOING,
             if (call.video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
         )
-        val incoming = call.direction == Direction.INCOMING
+        AppLog.d(TAG, "adding a call dm=${call.dmGroupId}")
         scope.launch {
             val scopeRef = CompletableDeferred<CallControlScope>()
             val control = suspend { scopeRef.await() }
@@ -80,7 +79,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                     attributes,
                     { type ->
                         val video = type == CallAttributesCompat.CALL_TYPE_VIDEO_CALL
-                        AppLog.i(TAG, "telecom asked to answer dm=${call.dmGroupId}")
+                        AppLog.i(TAG, "telecom asked to answer")
                         val ok = try {
                             callbacks.onAnswer(video)
                         } catch (failed: CancellationException) {
@@ -91,46 +90,38 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                         if (!ok) runCatching { control().disconnect(DisconnectCause(DisconnectCause.ERROR)) }
                     },
                     { cause ->
-                        AppLog.i(TAG, "telecom disconnected dm=${call.dmGroupId} cause=${cause.code}")
-                        if (incoming) RingService.stop(app, call.dmGroupId)
+                        AppLog.i(TAG, "telecom disconnected cause=${cause.code}")
                         callbacks.onDisconnect(endCause(cause.code))
                     },
                     { callbacks.onSetActive() },
                     { callbacks.onSetInactive() },
                 ) {
                     scopeRef.complete(this)
-                    ready.complete(Handle(call, this))
-                    if (incoming) RingService.start(app, call.dmGroupId, call.displayName)
+                    ready.complete(Handle(this))
                 }
             } catch (failed: CancellationException) {
                 throw failed
             } catch (refused: Exception) {
                 // CallException (the system refused the call), or anything the library throws.
-                AppLog.w(TAG, "telecom refused dm=${call.dmGroupId}: ${refused.javaClass.simpleName}")
+                AppLog.w(TAG, "telecom refused a call: ${refused.javaClass.simpleName}")
                 ready.complete(null)
             } finally {
                 ready.complete(null)
-                if (incoming) RingService.stop(app, call.dmGroupId)
             }
         }
         return ready.await()
     }
 
-    private inner class Handle(private val call: TelecomCallSpec, private val control: CallControlScope) : TelecomCallHandle {
-        override suspend fun answer(video: Boolean): Boolean {
-            val result = ok { control.answer(if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL) }
-            // The ring's keep-alive service is done: the join takes over (CallService).
-            RingService.stop(app, call.dmGroupId)
-            return result
-        }
+    private class Handle(private val control: CallControlScope) : TelecomCallHandle {
+        override suspend fun answer(video: Boolean): Boolean =
+            ok { control.answer(if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL) }
 
         override suspend fun setActive(): Boolean = ok { control.setActive() }
 
         override suspend fun setInactive(): Boolean = ok { control.setInactive() }
 
         override suspend fun disconnect(cause: EndCause) {
-            RingService.stop(app, call.dmGroupId)
-            runCatching { control.disconnect(DisconnectCause(code(cause))) }
+            ok { control.disconnect(DisconnectCause(code(cause))) }
         }
 
         override val endpoints: StateFlow<List<AudioOutput>> = MutableStateFlow(emptyList())
@@ -143,13 +134,13 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         private suspend fun ok(block: suspend () -> CallControlResult): Boolean = try {
             val result = block()
             if (result !is CallControlResult.Success) {
-                AppLog.w(TAG, "telecom refused a call change dm=${call.dmGroupId}: $result")
+                AppLog.w(TAG, "telecom refused a call change: $result")
             }
             result is CallControlResult.Success
         } catch (failed: CancellationException) {
             throw failed
         } catch (failed: Exception) {
-            AppLog.w(TAG, "telecom call change failed dm=${call.dmGroupId}: ${failed.javaClass.simpleName}")
+            AppLog.w(TAG, "telecom call change failed: ${failed.javaClass.simpleName}")
             false
         }
     }

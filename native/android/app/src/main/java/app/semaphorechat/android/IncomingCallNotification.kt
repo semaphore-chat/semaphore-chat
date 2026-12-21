@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -26,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.SessionState
+import app.semaphorechat.android.telecom.Answering
 import app.semaphorechat.android.telecom.TelecomRuntime
 import uniffi.semaphore_mobile.declinePushedCall
 
@@ -224,35 +226,53 @@ object IncomingCallNotification {
         LastPushedRing.clear(dmGroupId)
     }
 
-    const val EXTRA_ANSWERING = "ring.answering"
-    const val EXTRA_VIDEO = "ring.video"
-
     fun answeringTag(dmGroupId: String) = "answering:$dmGroupId"
 
-    /** The full-screen call screen in its "Answering" state: a Telecom answer (headset, car, watch) opens it. */
-    fun answeringIntent(context: Context, ring: Ring, video: Boolean): Intent =
+    /** The full-screen call screen for a system answer: what it draws is [app.semaphorechat.android.telecom.Answers]. */
+    fun answeringIntent(context: Context, ring: Ring): Intent =
         RingExtras.put(Intent(context, IncomingCallActivity::class.java), ring)
-            .putExtra(EXTRA_ANSWERING, true)
-            .putExtra(EXTRA_VIDEO, video)
             .setData(uri("answering", ring.dmGroupId))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
 
+    /** [NotifyChannels.ANSWERING], made only where DM calls go through Telecom. Idempotent, as the other channels. */
+    fun createAnsweringChannel(context: Context) {
+        context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(NotifyChannels.ANSWERING, context.getString(R.string.channel_call_answering), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = context.getString(R.string.channel_call_answering_description)
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            },
+        )
+    }
+
     /**
-     * Opens the "Answering" screen through a full-screen intent, which the system starts over the
-     * lock screen with the screen off (a headset answer has no activity to start it from). Silent:
-     * the ring's own sound is already over. False when the notification cannot be posted.
+     * Whether a system answer could open its screen: notifications on, neither the calls' nor the
+     * "Answering" channel turned off, and full-screen intents allowed. `notify` itself says nothing
+     * when they are not. Asked before a ring goes to Telecom, and again before the screen is posted.
      */
+    fun canShowAnswering(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.areNotificationsEnabled() &&
+            NotificationManagerCompat.from(context).canUseFullScreenIntent() &&
+            listOf(NotifyChannels.INCOMING_CALLS, NotifyChannels.ANSWERING).none {
+                manager.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE
+            }
+    }
+
     /**
-     * The "Answering" notification: its full-screen intent opens [IncomingCallActivity] in the
-     * answering state. On its own high-importance channel ([NotifyChannels.ANSWERING], no sound,
-     * no vibration) and not silenced with `setSilent`, which would put it in the silent group
-     * whose alert behaviour makes SystemUI refuse the full-screen intent
-     * (`NO_FSI_SUPPRESSIVE_GROUP_ALERT_BEHAVIOR`, seen on the emulator).
+     * The "Answering" notification: its full-screen intent opens [IncomingCallActivity], which the
+     * system starts over the lock screen with the screen off. On its own high-importance channel
+     * ([NotifyChannels.ANSWERING], no sound, no vibration: the ring is over) and not silenced with
+     * `setSilent`, which would put it in the silent group whose alert behaviour makes SystemUI
+     * refuse the full-screen intent (`NO_FSI_SUPPRESSIVE_GROUP_ALERT_BEHAVIOR`, seen on the
+     * emulator). On an unlocked phone in another app it is a heads-up to tap.
      */
-    fun answeringNotification(context: Context, ring: Ring, video: Boolean): Notification {
-        AndroidNotifier.createChannels(context)
+    fun answeringNotification(context: Context, ring: Ring): Notification {
+        createAnsweringChannel(context)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val screen = PendingIntent.getActivity(context, ring.dmGroupId.hashCode(), answeringIntent(context, ring, video), flags)
+        val screen = PendingIntent.getActivity(context, ring.dmGroupId.hashCode(), answeringIntent(context, ring), flags)
         return NotificationCompat.Builder(context, NotifyChannels.ANSWERING)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle(RingText.title(ring))
@@ -261,17 +281,22 @@ object IncomingCallNotification {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .setTimeoutAfter(ANSWERING_TIMEOUT_MS)
+            .setTimeoutAfter(Answering.SCREEN_WAIT_MS)
             .setContentIntent(screen)
             .setFullScreenIntent(screen, true)
             .build()
     }
 
-    /** Posts [answeringNotification]: the system opens the screen over the lock screen. False when it cannot be posted. */
-    fun showAnswering(context: Context, ring: Ring, video: Boolean): Boolean {
+    /** Posts [answeringNotification], afresh so its full-screen intent runs. False when it could not show. */
+    fun showAnswering(context: Context, ring: Ring): Boolean {
+        if (!canShowAnswering(context)) {
+            AppLog.w(TAG, "answering screen not posted: blocked in the phone's settings")
+            return false
+        }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         return try {
-            manager.notify(answeringTag(ring.dmGroupId), 0, answeringNotification(context, ring, video))
+            manager.cancel(answeringTag(ring.dmGroupId), 0)
+            manager.notify(answeringTag(ring.dmGroupId), 0, answeringNotification(context, ring))
             AppLog.i(TAG, "answering screen posted")
             true
         } catch (refused: SecurityException) {
@@ -283,8 +308,6 @@ object IncomingCallNotification {
     fun withdrawAnswering(context: Context, dmGroupId: String) {
         context.getSystemService(NotificationManager::class.java)?.cancel(answeringTag(dmGroupId), 0)
     }
-
-    private const val ANSWERING_TIMEOUT_MS = 30_000L
 
     /** Whether the posted ring is the call-style one (the device test reads it). */
     fun isCallStyle(notification: Notification): Boolean =

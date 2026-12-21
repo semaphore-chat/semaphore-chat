@@ -363,6 +363,8 @@ class IncomingCalls(
     private val telecom: TelecomFeed? = null,
     /** The call's room, which can change a moment after the call model does: Telecom's call ends on it. */
     rooms: StateFlow<*>? = null,
+    /** The ring is answered from a headset, car or watch and waits to be joined: it shows and sounds nowhere. */
+    private val answered: (Ring) -> Boolean = { false },
 ) {
     val controller = IncomingCallController(outputs, scope, expire = expire)
 
@@ -390,7 +392,7 @@ class IncomingCalls(
         val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
         val room = callRoom()
         val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
-        controller.update(ring, foreground, inCall)
+        controller.update(ring?.takeUnless(answered), foreground, inCall)
         telecom?.push(ring)
     }
 }

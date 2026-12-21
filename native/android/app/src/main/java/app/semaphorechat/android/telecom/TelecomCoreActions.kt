@@ -5,173 +5,173 @@
 // GNU Affero General Public License, version 3, as published by the Free Software Foundation. It
 // is distributed without any warranty. See LICENSE.md at the repository root.
 
+
 package app.semaphorechat.android.telecom
 
 import android.content.Context
-import app.semaphorechat.android.AppLog
+import app.semaphorechat.android.AnsweredJoin
+import app.semaphorechat.android.AppModel
 import app.semaphorechat.android.IncomingCallNotification
-import app.semaphorechat.android.RingDecline
-import app.semaphorechat.android.RingScreens
-import app.semaphorechat.android.RingTokens
+import app.semaphorechat.android.IncomingCalls
 import app.semaphorechat.android.Ring
-import app.semaphorechat.android.SemaphoreHost
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-
-/** Where a Telecom answer (headset, car, watch) goes, by whether the app is on screen. */
-enum class AnsweringPlan {
-    /** The app is visible: its own screen joins, as an Answer tap does. */
-    JoinInApp,
-
-    /**
-     * The ring's own full-screen screen is already open (the usual case with the screen off: the
-     * ring's full-screen intent opened it): it moves into "Answering" and joins from there.
-     */
-    MoveRingScreen,
-
-    /** Not visible: the full-screen "Answering" screen opens over the lock screen and joins. */
-    OpenScreen,
-}
-
-fun answeringPlan(appVisible: Boolean, ringScreenOpen: Boolean = false): AnsweringPlan = when {
-    appVisible -> AnsweringPlan.JoinInApp
-    ringScreenOpen -> AnsweringPlan.MoveRingScreen
-    else -> AnsweringPlan.OpenScreen
-}
-
-/** What a hold took away, so a resume gives back exactly that (a mic muted before stays muted). */
-class HoldMemory {
-    private var saved: Pair<Boolean, Boolean>? = null
-
-    /** Remembers [muted] and [deafened] unless already held (a second hold keeps the first). */
-    fun hold(muted: Boolean, deafened: Boolean) {
-        if (saved == null) saved = muted to deafened
-    }
-
-    /** The (muted, deafened) to restore, once; null when nothing is held. */
-    fun release(): Pair<Boolean, Boolean>? = saved.also { saved = null }
-}
+import app.semaphorechat.android.RingDecline
+import app.semaphorechat.android.RingService
+import app.semaphorechat.android.RingTokens
+import app.semaphorechat.android.VoiceStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.VoiceRoom
 
 /**
- * Calls whose answer came from the system and is being joined on the "Answering" screen. The
- * screen reads it ([IncomingCallActivity]), whether it was open already (the ring's own full-screen
- * screen) or is opened for the answer. [claim] gives the join to one screen only.
+ * What a system answer needs of the app ([AnswerActions]): the "Answering" notification, the voice
+ * store's join, and core's ring. [incoming] and [controller] are set once the session has them.
  */
-object AnsweringCalls {
-    data class Request(val ring: Ring, val video: Boolean, val claimed: Boolean = false)
+class SessionAnswerActions(
+    private val context: Context,
+    private val core: SemaphoreCore,
+    private val voice: VoiceStore,
+    private val micGranted: () -> Boolean,
+) : AnswerActions {
+    @Volatile
+    var incoming: IncomingCalls? = null
 
-    private val state = MutableStateFlow<Map<String, Request>>(emptyMap())
-    val requests: StateFlow<Map<String, Request>> = state.asStateFlow()
+    @Volatile
+    var controller: TelecomCallController? = null
 
-    fun begin(ring: Ring, video: Boolean) = state.update { it + (ring.dmGroupId to (it[ring.dmGroupId] ?: Request(ring, video))) }
+    override fun openScreen(ring: Ring): Boolean = IncomingCallNotification.showAnswering(context, ring)
 
-    /** True once per request: the caller does the join. */
-    fun claim(dmGroupId: String): Boolean {
-        var won = false
-        state.update { map ->
-            val request = map[dmGroupId]
-            if (request == null || request.claimed) {
-                won = false
-                map
-            } else {
-                won = true
-                map + (dmGroupId to request.copy(claimed = true))
-            }
-        }
-        return won
+    override fun closeScreen(ring: Ring) = IncomingCallNotification.withdrawAnswering(context, ring.dmGroupId)
+
+    override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin =
+        voice.joinAnsweredDm(ring.dmGroupId, ring.name, video, micAllowed = micGranted())
+
+    override fun leave(dmGroupId: String) = voice.leaveDm(dmGroupId)
+
+    /** The ring first: core stops it in the same change that puts us in the room, never before. */
+    override fun core(dmGroupId: String): AnswerEvent.CoreChanged {
+        val ring = core.incomingCall()?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
+        val view = core.voice()
+        return AnswerEvent.CoreChanged(
+            ring = ring,
+            inRoom = (view.room as? VoiceRoom.Dm)?.dmGroupId == dmGroupId,
+            others = view.participants.count { !it.isSelf },
+        )
     }
 
-    fun end(dmGroupId: String) = state.update { it - dmGroupId }
+    override fun stopRing(dmGroupId: String) = core.stopRingFor(dmGroupId)
 
-    fun clear() = state.update { emptyMap() }
+    override suspend fun decline(ring: Ring) =
+        RingDecline.decline(context, ring.dmGroupId, ring.declineToken ?: RingTokens.get(ring.dmGroupId))
+
+    override fun missed(ring: Ring) = IncomingCallNotification.showMissed(context, ring.dmGroupId, ring.callerName)
+
+    override fun ringChanged() {
+        incoming?.refresh()
+    }
+
+    override fun ended(ring: Ring, cause: EndCause?) {
+        controller?.answerEnded(ring, cause)
+    }
 }
 
 /**
- * [CoreActions] over the running session: core, [app.semaphorechat.android.VoiceStore], the
- * decline path the call notification uses ([RingDecline]) and the "Answering" screen.
+ * [CoreActions] over the running session: core, the voice store, the decline path the call
+ * notification uses ([RingDecline]) and [Answering]. [model] is set once the session has it.
  */
 class TelecomCoreActions(
     private val context: Context,
-    private val session: () -> SemaphoreHost.Session? = SemaphoreHost::current,
-    private val appVisible: () -> Boolean = { SemaphoreHost.inForeground },
-    private val ringScreenOpen: (String) -> Boolean = { RingScreens.isOpen(it) },
+    private val core: SemaphoreCore,
+    private val voice: VoiceStore,
+    private val answering: Answering,
 ) : CoreActions {
-    private val hold = HoldMemory()
+    @Volatile
+    var model: AppModel? = null
 
     override suspend fun answer(dm: String, video: Boolean) {
-        session()?.model?.requestAnswer(dm, video)
+        answering.answeredHere(dm)
+        model?.requestAnswer(dm, video)
     }
 
-    override suspend fun decline(dm: String, token: String?) {
+    override suspend fun decline(dm: String, token: String?) =
         RingDecline.decline(context, dm, token ?: RingTokens.get(dm))
+
+    override suspend fun leave(dm: String) {
+        if (!answering.hungUp(dm)) voice.leaveDm(dm)
     }
 
-    override suspend fun leave() {
-        session()?.host?.core()?.let { runCatching { it.leaveVoice() } }
-    }
-
-    override suspend fun hold() {
-        val core = session()?.host?.core() ?: return
-        val view = runCatching { core.voice() }.getOrNull() ?: return
-        hold.hold(view.muted, view.deafened)
+    override suspend fun hold(): MuteState? {
+        val view = runCatching { core.voice() }.getOrNull() ?: return null
         runCatching { core.setMuted(true) }
         runCatching { core.setDeafened(true) }
+        return MuteState(view.muted, view.deafened)
     }
 
-    override suspend fun resume() {
-        val core = session()?.host?.core() ?: return
-        val (muted, deafened) = hold.release() ?: return
-        runCatching { core.setDeafened(deafened) }
-        runCatching { core.setMuted(muted) }
+    override suspend fun resume(before: MuteState) {
+        runCatching { core.setDeafened(before.deafened) }
+        runCatching { core.setMuted(before.muted) }
     }
 
     override suspend fun setMuted(muted: Boolean) {
-        session()?.host?.core()?.let { runCatching { it.setMuted(muted) } }
+        runCatching { core.setMuted(muted) }
     }
 
-    override suspend fun openAnswering(dm: String, video: Boolean) {
-        val started = checkNotNull(session()) { "no session" }
-        val core = started.host.core()
-        val view = checkNotNull(core.incomingCall()?.takeIf { it.dmGroupId == dm }) { "core holds no ring for $dm" }
-        val ring = Ring.of(view, RingTokens.get(dm))
-        val plan = answeringPlan(appVisible(), ringScreenOpen(dm))
-        when (plan) {
-            AnsweringPlan.JoinInApp -> {
-                AppLog.i(TAG, "telecom answer: the app is visible, joining in it")
-                started.model.requestAnswer(dm, video)
-            }
-            AnsweringPlan.MoveRingScreen, AnsweringPlan.OpenScreen -> {
-                val move = plan == AnsweringPlan.MoveRingScreen
-                AppLog.i(TAG, if (move) "telecom answer: the ring screen is open, answering in it" else "telecom answer: opening the answering screen")
-                // First: the open screen watches this, and must not read the ring's end as its own.
-                AnsweringCalls.begin(ring, video)
-                // The ring is over: its sound and notification go, as an Answer tap's do.
-                runCatching { core.stopRingFor(dm) }
-                IncomingCallNotification.withdraw(context, dm)
-                if (!move) check(IncomingCallNotification.showAnswering(context, ring, video)) { "the answering screen could not be posted" }
-                // The screen may never open (the phone is in use and the system shows only a heads-up):
-                // an answer nobody joins within the ring's time is given up on, so Telecom's call ends.
-                TelecomRuntime.scope.launch {
-                    delay(UNCLAIMED_ANSWER_MS)
-                    if (AnsweringCalls.requests.value[dm]?.claimed == false) {
-                        AppLog.w(TAG, "answering screen never opened")
-                        AnsweringCalls.end(dm)
-                        IncomingCallNotification.withdrawAnswering(context, dm)
-                        TelecomRuntime.controller?.answerFailed(dm)
-                    }
-                }
-            }
-        }
+    override suspend fun systemAnswered(ring: Ring, video: Boolean) = answering.answer(ring, video)
+
+    override fun keepAlive(ring: Ring, refused: () -> Unit) = RingService.start(context, ring.dmGroupId, ring.name, refused)
+
+    override fun release(dm: String) = RingService.stop(context, dm)
+}
+
+/**
+ * Telecom in one session: the controller, the answer from the system, and what both ask of the
+ * app. Made only while Telecom is on; without it a ring takes the path it took before.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TelecomSession(
+    platform: TelecomPlatform,
+    private val context: Context,
+    core: SemaphoreCore,
+    voice: VoiceStore,
+    scope: CoroutineScope,
+    private val micGranted: () -> Boolean,
+) {
+    // One line for both, so an answer and the ring it ends never cross.
+    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val answerActions = SessionAnswerActions(context, core, voice, micGranted)
+    val answering = Answering(answerActions, scope, dispatcher)
+    private val coreActions = TelecomCoreActions(context, core, voice, answering)
+
+    // The process's scope: what Telecom is told at the session's end must still be said.
+    val controller = TelecomCallController(platform, coreActions, TelecomRuntime.scope, dispatcher)
+        .also { answerActions.controller = it }
+
+    /** A system answer could be joined now: the microphone is ours, and its screen can open. */
+    fun answerable(): Boolean = micGranted() && IncomingCallNotification.canShowAnswering(context)
+
+    fun incomingCalls(incoming: IncomingCalls) {
+        answerActions.incoming = incoming
     }
 
-    private companion object {
-        const val TAG = "SemaphoreTelecom"
+    /** The session is up: the app's own Answer and Decline go through [controller]. */
+    fun started(model: AppModel) {
+        coreActions.model = model
+        model.telecom = controller
+        Answers.driver = answering
+        TelecomRuntime.controller = controller
+    }
 
-        /** How long an answer may wait for its screen to open and take the join. */
-        const val UNCLAIMED_ANSWER_MS = 30_000L
+    fun signOut() {
+        answering.send(AnswerEvent.SessionOver)
+        controller.signOut()
+    }
+
+    /** The session is over: nothing of it is left for the process. */
+    fun close() {
+        controller.signOut()
+        answering.close()
+        if (Answers.driver === answering) Answers.driver = null
+        if (TelecomRuntime.controller === controller) TelecomRuntime.controller = null
     }
 }
