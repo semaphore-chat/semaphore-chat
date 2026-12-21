@@ -31,7 +31,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityRow, SessionState, ViewKey, VoiceRoom, VoiceView,
+    ChannelKind, ChannelRow, CommunityRow, NotifyLevel, SessionState, ViewKey, VoiceRoom, VoiceView,
 };
 use semaphore_core::{ConnectionState, CoreEvent};
 use semaphore_design::LoungeIcon;
@@ -208,6 +208,19 @@ pub enum ShellEvent {
         position: Point<Pixels>,
     },
     CreateCommunity,
+    /// The community menu's "Mark all as read".
+    MarkCommunityRead {
+        community_id: String,
+    },
+    /// A channel row's menu: "Mark as read".
+    MarkChannelRead {
+        channel_id: String,
+    },
+    /// A channel row's menu: the channel's own notification level; `None` is the default.
+    SetChannelLevel {
+        channel_id: String,
+        level: Option<NotifyLevel>,
+    },
     /// A member's row: their profile.
     OpenProfile {
         user_id: String,
@@ -229,6 +242,13 @@ pub enum ShellEvent {
     },
 }
 
+/// The channel row whose menu is open, and where it was asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChannelMenu {
+    pub channel_id: String,
+    pub position: Point<Pixels>,
+}
+
 pub struct Shell {
     pub(crate) source: Rc<dyn ShellSource>,
     pub(crate) nav: NavModel,
@@ -243,6 +263,8 @@ pub struct Shell {
     pub(crate) sheet_open: bool,
     /// The community header's menu is open.
     pub(crate) menu_open: bool,
+    /// A channel row's menu.
+    pub(crate) channel_menu: Option<ChannelMenu>,
     /// The channel header's More menu is open.
     pub(crate) more_open: bool,
     /// The channel header's More button: where focus goes back to when a panel it opened closes.
@@ -325,6 +347,7 @@ impl Shell {
             pane_back: Vec::new(),
             sheet_open: false,
             menu_open: false,
+            channel_menu: None,
             more_open: false,
             more_focus: cx.focus_handle(),
             account_focus: cx.focus_handle(),
@@ -492,6 +515,7 @@ impl Shell {
         self.settle_route(cx);
         self.sheet_open = false;
         self.menu_open = false;
+        self.channel_menu = None;
         self.more_open = false;
         self.focus_content.set(true);
         cx.emit(ShellEvent::Navigated(self.nav.current().clone()));

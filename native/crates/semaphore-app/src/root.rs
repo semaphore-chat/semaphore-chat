@@ -1464,6 +1464,9 @@ impl AppRoot {
         };
         match event {
             ShellEvent::Retry => core.retry_failed(),
+            ShellEvent::MarkCommunityRead { .. }
+            | ShellEvent::MarkChannelRead { .. }
+            | ShellEvent::SetChannelLevel { .. } => self.channel_action(event),
             ShellEvent::SignOut => self.sign_out(cx),
             ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),

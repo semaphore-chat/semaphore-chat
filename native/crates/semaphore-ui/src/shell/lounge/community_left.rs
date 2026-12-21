@@ -15,10 +15,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{self as t, LAYOUT_GUTTER, SPACE_LG, SPACE_MD, SPACE_XS};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------------------------
 // The header
+
+/// A channel row's menu request: the channel and where.
+type RowMenu = Rc<dyn Fn(&str, Point<Pixels>, &mut Window, &mut App)>;
 
 /// The community's header: avatar, name and "N around", on a Card. While the members are not
 /// beside the list, "N around" is a text button that shows them. A menu button at its end opens
@@ -40,6 +44,10 @@ pub struct CommunityHeader {
     on_settings: Option<Act>,
     on_create_channel: Option<Act>,
     on_leave: Option<Act>,
+    on_mark_read: Option<Act>,
+    on_notifications: Option<Act>,
+    banner: Option<String>,
+    banner_preview: Option<ImageSource>,
 }
 
 impl CommunityHeader {
@@ -58,6 +66,10 @@ impl CommunityHeader {
             on_settings: None,
             on_create_channel: None,
             on_leave: None,
+            on_mark_read: None,
+            on_notifications: None,
+            banner: None,
+            banner_preview: None,
         }
     }
 
@@ -129,6 +141,30 @@ impl CommunityHeader {
         self.on_leave = Some(Rc::new(handler));
         self
     }
+
+    /// The community's banner picture, behind the header.
+    pub fn banner(mut self, file_id: Option<String>) -> Self {
+        self.banner = file_id;
+        self
+    }
+
+    /// A decoded picture standing in for the banner's file, for stories.
+    pub fn banner_preview(mut self, source: Option<ImageSource>) -> Self {
+        self.banner_preview = source;
+        self
+    }
+
+    /// The menu's first entry: every unread channel read.
+    pub fn on_mark_read(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_mark_read = Some(Rc::new(handler));
+        self
+    }
+
+    /// "Notification settings" in the menu.
+    pub fn on_notifications(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_notifications = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for CommunityHeader {
@@ -168,120 +204,143 @@ impl RenderOnce for CommunityHeader {
                 })
                 .unwrap_or_else(|| div().into_any_element()),
         };
-        let menu =
-            (self.can_settings || self.can_create_channel || self.on_leave.is_some()).then(|| {
-                let toggle = self.on_menu.clone();
-                let button = IconButton::new(
-                    "community-menu",
-                    LoungeIcon::ChevronDown,
-                    format!("{name}, community menu"),
-                )
-                .variant(IconButtonVariant::Soft)
-                .size(ControlSize::Sm)
-                .selected(self.menu_open)
-                .on_click(move |_, window, cx| {
-                    if let Some(toggle) = &toggle {
-                        toggle(window, cx);
-                    }
-                });
-                let open = self.menu_open.then(|| {
-                    let settings = self.on_settings.clone();
-                    let close = self.on_menu_close.clone();
-                    let create = self.on_create_channel.clone();
-                    let leave = self.on_leave.clone();
-                    let mut items = Vec::new();
-                    if self.can_settings {
-                        items.push(
-                            MenuItem::new(
-                                "community-settings",
-                                "Community settings",
-                                move |window, cx| {
-                                    if let Some(settings) = &settings {
-                                        settings(window, cx);
-                                    }
-                                },
-                            )
-                            .icon(LoungeIcon::Settings),
-                        );
-                    }
-                    if self.can_create_channel {
-                        items.push(
-                            MenuItem::new(
-                                "channels-create",
-                                "Create channel",
-                                move |window, cx| {
-                                    if let Some(create) = &create {
-                                        create(window, cx);
-                                    }
-                                },
-                            )
-                            .icon(LoungeIcon::Plus),
-                        );
-                    }
-                    if let Some(leave) = leave {
-                        items.push(
-                            MenuItem::new("community-leave", LEAVE_COMMUNITY, move |window, cx| {
-                                leave(window, cx)
-                            })
-                            .icon(LoungeIcon::LogOut)
-                            .destructive(),
-                        );
-                    }
-                    let menu = Menu::new(format!("{name} menu"), items)
-                        .id("community-menu-list")
-                        .on_close(move |_, window, cx| {
-                            if let Some(close) = &close {
-                                close(window, cx);
-                            }
-                        });
-                    div()
-                        .absolute()
-                        .top_full()
-                        .right_0()
-                        .mt(px(crate::kit::ANCHOR_GAP))
-                        .child(
-                            deferred(
-                                anchored()
-                                    .anchor(Anchor::TopRight)
-                                    .snap_to_window_with_margin(px(LAYOUT_GUTTER))
-                                    // Its own width (the kit's minimum) under the chevron, as the
-                                    // web's `placement="bottom-end"`; occluding, so a press on it
-                                    // reaches nothing beneath.
-                                    .child(div().occlude().child(menu)),
-                            )
-                            .with_priority(1),
-                        )
-                });
-                div().relative().flex_none().child(button).children(open)
+        let menu = (self.can_settings
+            || self.can_create_channel
+            || self.on_leave.is_some()
+            || self.on_mark_read.is_some()
+            || self.on_notifications.is_some())
+        .then(|| {
+            let toggle = self.on_menu.clone();
+            let button = IconButton::new(
+                "community-menu",
+                LoungeIcon::ChevronDown,
+                format!("{name}, community menu"),
+            )
+            .variant(IconButtonVariant::Soft)
+            .size(ControlSize::Sm)
+            .selected(self.menu_open)
+            .on_click(move |_, window, cx| {
+                if let Some(toggle) = &toggle {
+                    toggle(window, cx);
+                }
             });
-        Card::new("community-header").child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .child(
-                    Avatar::new(name.clone())
-                        .shape(AvatarShape::Rounded)
-                        .size(AvatarSize::Lg)
-                        .file(self.file.as_deref())
-                        .decorative(true),
-                )
-                .child(
-                    column()
-                        .flex_1()
-                        .items_start()
-                        .gap(px(SPACE_XS))
-                        .child(
-                            text_line(t::TEXT_TITLE, name)
-                                .id("community-header-name")
-                                .test_support()
-                                .w_full()
-                                .truncate(),
+            let open = self.menu_open.then(|| {
+                let settings = self.on_settings.clone();
+                let close = self.on_menu_close.clone();
+                let create = self.on_create_channel.clone();
+                let leave = self.on_leave.clone();
+                let mut items = Vec::new();
+                if let Some(mark_read) = self.on_mark_read.clone() {
+                    items.push(
+                        MenuItem::new(
+                            "community-mark-read",
+                            "Mark all as read",
+                            move |window, cx| mark_read(window, cx),
                         )
-                        .child(line),
-                )
-                .children(menu),
-        )
+                        .icon(LoungeIcon::Check),
+                    );
+                }
+                if let Some(notifications) = self.on_notifications.clone() {
+                    items.push(
+                        MenuItem::new(
+                            "community-notifications",
+                            "Notification settings",
+                            move |window, cx| notifications(window, cx),
+                        )
+                        .icon(LoungeIcon::Bell),
+                    );
+                }
+                if self.can_settings {
+                    items.push(
+                        MenuItem::new(
+                            "community-settings",
+                            "Community settings",
+                            move |window, cx| {
+                                if let Some(settings) = &settings {
+                                    settings(window, cx);
+                                }
+                            },
+                        )
+                        .icon(LoungeIcon::Settings),
+                    );
+                }
+                if self.can_create_channel {
+                    items.push(
+                        MenuItem::new("channels-create", "Create channel", move |window, cx| {
+                            if let Some(create) = &create {
+                                create(window, cx);
+                            }
+                        })
+                        .icon(LoungeIcon::Plus),
+                    );
+                }
+                if let Some(leave) = leave {
+                    items.push(
+                        MenuItem::new("community-leave", LEAVE_COMMUNITY, move |window, cx| {
+                            leave(window, cx)
+                        })
+                        .icon(LoungeIcon::LogOut)
+                        .destructive(),
+                    );
+                }
+                let menu = Menu::new(format!("{name} menu"), items)
+                    .id("community-menu-list")
+                    .on_close(move |_, window, cx| {
+                        if let Some(close) = &close {
+                            close(window, cx);
+                        }
+                    });
+                div()
+                    .absolute()
+                    .top_full()
+                    .right_0()
+                    .mt(px(crate::kit::ANCHOR_GAP))
+                    .child(
+                        deferred(
+                            anchored()
+                                .anchor(Anchor::TopRight)
+                                .snap_to_window_with_margin(px(LAYOUT_GUTTER))
+                                // Its own width (the kit's minimum) under the chevron, as the
+                                // web's `placement="bottom-end"`; occluding, so a press on it
+                                // reaches nothing beneath.
+                                .child(div().occlude().child(menu)),
+                        )
+                        .with_priority(1),
+                    )
+            });
+            div().relative().flex_none().child(button).children(open)
+        });
+        Card::new("community-header")
+            .backdrop(self.banner.clone())
+            .backdrop_preview(self.banner_preview.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        Avatar::new(name.clone())
+                            .shape(AvatarShape::Rounded)
+                            .size(AvatarSize::Lg)
+                            .file(self.file.as_deref())
+                            .decorative(true),
+                    )
+                    .child(
+                        column()
+                            .flex_1()
+                            .items_start()
+                            .gap(px(SPACE_XS))
+                            .child(
+                                text_line(t::TEXT_TITLE, name)
+                                    .id("community-header-name")
+                                    .test_support()
+                                    .w_full()
+                                    .truncate(),
+                            )
+                            .child(line),
+                    )
+                    .children(menu),
+            )
     }
 }
 
@@ -313,6 +372,8 @@ pub struct ChannelSection {
     busy: Option<String>,
     on_channel: Option<IdAct>,
     scroll: Option<ScrollHandle>,
+    muted: HashSet<String>,
+    on_menu: Option<RowMenu>,
 }
 
 impl ChannelSection {
@@ -325,6 +386,8 @@ impl ChannelSection {
             busy: None,
             on_channel: None,
             scroll: None,
+            muted: HashSet::new(),
+            on_menu: None,
         }
     }
 
@@ -342,6 +405,21 @@ impl ChannelSection {
     /// The row just chosen whose screen is still on its way: busy.
     pub fn busy(mut self, id: Option<String>) -> Self {
         self.busy = id;
+        self
+    }
+
+    /// Channels whose notifications are off.
+    pub fn muted(mut self, ids: HashSet<String>) -> Self {
+        self.muted = ids;
+        self
+    }
+
+    /// A channel row's right-click or context-menu key, with where to open the menu.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(&str, Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
         self
     }
 
@@ -387,13 +465,16 @@ impl RenderOnce for ChannelSection {
                 };
                 let open = self.on_channel.clone();
                 let id = channel.id.clone();
+                // A muted channel is dimmed and shows no unread mark; a mention still counts.
+                let muted = self.muted.contains(&channel.id);
                 let mut row = ListRow::new(
                     SharedString::from(format!("channel-{}", channel.id)),
                     channel.name.clone(),
                 )
                 .size(RowSize::Sm)
                 .selected(selected)
-                .unread(!selected && channel.unread)
+                .muted(muted)
+                .unread(!selected && !muted && channel.unread)
                 .leading(Icon::new(icon))
                 .busy(self.busy.as_deref() == Some(channel.id.as_str()))
                 .on_click(move |window, cx| {
@@ -401,9 +482,21 @@ impl RenderOnce for ChannelSection {
                         open(&id, window, cx);
                     }
                 });
-                let label = channel_trailing_label(channel.announcement, channel.private, mentions);
+                let mut label =
+                    channel_trailing_label(channel.announcement, channel.private, mentions);
+                if muted {
+                    label = [label.as_str(), "muted"]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                }
                 if !label.is_empty() {
                     row = row.trailing_label(label);
+                }
+                if let Some(menu) = self.on_menu.clone() {
+                    let id = channel.id.clone();
+                    row = row.on_menu(move |position, window, cx| menu(&id, position, window, cx));
                 }
                 if mentions > 0 {
                     row = row.trailing(

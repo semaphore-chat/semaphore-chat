@@ -547,6 +547,29 @@ impl Core {
             })
     }
 
+    /// "Mark all as read" for a community: every channel of the cached list with unread messages,
+    /// each as [`Core::mark_conversation_read`]. One that fails doesn't stop the rest; the first
+    /// error is returned.
+    pub async fn mark_community_read(&self, community_id: String) -> Result<(), CoreError> {
+        let channels: Vec<String> = self.read(|state| {
+            state
+                .cache
+                .channels(&keys::scoped(keys::CHANNELS, &community_id))
+                .into_iter()
+                .flatten()
+                .map(|channel| channel.id.clone())
+                .collect()
+        });
+        let mut failed = None;
+        for id in channels {
+            let conversation = Conversation::Channel { id };
+            if let Err(error) = self.mark_conversation_read(conversation).await {
+                failed.get_or_insert(error);
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
     /// Marks a channel or DM read up to its newest message, whatever is on screen: the web's
     /// `markConversationRead`, behind Escape. Nothing unread does nothing (`Ok(false)`). The newest
     /// id is the loaded window's when it reaches the live edge; a window detached from it (after a

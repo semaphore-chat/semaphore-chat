@@ -30,13 +30,13 @@ pub use community_left::{
 pub use dock::{DockCommunity, DockCurrent, DockStatus, ShellDock};
 pub use inbox::{
     DmAside, DmAsideEvent, DmAsideState, InboxCounts, InboxHome, InboxLeft, InboxLeftEvent,
-    InboxLoad, InboxRow, InboxTab, MentionItem, badge_sum, inbox_counts, inbox_load, inbox_rows,
-    inbox_time, mention_item, tab_load,
+    InboxLoad, InboxRow, InboxTab, MentionItem, badge_sum, dm_in_call, inbox_counts, inbox_load,
+    inbox_rows, inbox_time, mention_item, tab_load,
 };
 pub use members_island::MembersIsland;
 pub(crate) use user_card::account_state;
 pub use user_card::{ACCOUNT_MENU_LABEL, UserCard};
-pub use voice_room::{VoiceRoomCard, watch_label};
+pub use voice_room::{RoomPeople, VoiceRoomCard, watch_label};
 
 use crate::kit::list_focus::{ListFocusHost, ListKeys, ListOrientation, list_key};
 use crate::kit::{LoadResult, LoadState, LoadStateView};

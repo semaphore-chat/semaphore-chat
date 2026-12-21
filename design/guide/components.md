@@ -1164,6 +1164,12 @@ row reads "clips, unread, 2 mentions"; a member row "Samira, admin, keeping the
 server warm". Never put a per-screen `aria-label` on a row instead. Web kit only so
 far.
 
+### The row's own actions
+
+A right-click, the Menu key or Shift+F10 opens a Menu of what can be done with the row, at the
+pointer or under the row. Native kit: `ListRow::on_menu` (the channel list's Mark as read and
+notification level). The web kit has no counterpart yet; a row with no actions of its own has none.
+
 ### A keyboard list
 
 A list the user moves through with the keyboard (a channel list, a member
@@ -2460,6 +2466,12 @@ are mixed over the Card's fill. A Card inside a Card is `surface`, not fill on
 fill (but avoid it: see above). A Dialog, Sheet, Menu or Popover opened from
 inside a Card is its own `surface` layer and draws normally. You do not do
 anything for this.
+
+### A backdrop picture
+
+A plain Card may have a picture behind its content, under a veil of the card's own fill so the
+text reads in both themes: the community header's banner. Native kit only so far:
+`Card::backdrop(file_id)`.
 
 ### Two signs for "this one"
 

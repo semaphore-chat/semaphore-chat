@@ -10,16 +10,20 @@ use super::lounge::lines::{CallStatus, MemberGroups, Mic, around_count, group_me
 use super::lounge::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityHome,
     CommunityLeft, CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, FootRow,
-    HomeState, MembersIsland, Retry, RoomPerson, SheetCommunity, ShellDock, UserCard,
+    HomeState, MembersIsland, Retry, RoomPeople, RoomPerson, SheetCommunity, ShellDock, UserCard,
     VoiceRoomCard,
 };
-use super::{JOIN_REPEAT_GUARD, Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent};
+use super::{
+    ChannelMenu, JOIN_REPEAT_GUARD, Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent,
+};
 use crate::community_settings::rules::opens_settings;
 use crate::kit::{
     Alert, AppFrame, IconButton, Menu, MenuCloseReason, MenuEntry, MenuItem, MenuTone, PhonePane,
     Severity, ThreeIslands, Variant, WidthRange, text,
 };
 use crate::nav::Route;
+use crate::notifications::{level_icon, level_label};
+use crate::settings::SettingsTab;
 use crate::theme::SemTheme;
 use crate::voice::{StreamKind, Watch, WatchSet};
 use gpui_kit::base::TestSupportExt as _;
@@ -27,13 +31,19 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
-    ChannelKind, ChannelPreset, ChannelRow, CommunityRow, ParticipantView, SessionState, UserView,
-    VoiceRoom, VoiceStatus,
+    ChannelKind, ChannelNotifyLevelView, ChannelPreset, ChannelRow, CommunityRow, LoadState,
+    NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
 };
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::SPACE_SM;
+use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
 use std::collections::HashSet;
 use std::time::Instant;
+
+/// A channel whose notifications are known to be off. Unknown yet is not muted, so the list
+/// does not dim and light up again while the levels arrive.
+fn is_muted(view: &ChannelNotifyLevelView) -> bool {
+    view.state == LoadState::Ready && view.effective == NotifyLevel::Muted
+}
 
 /// Which pane a phone shows for a route: a place's list (a community without a channel, the DM
 /// list), or the centre.
@@ -324,6 +334,29 @@ impl Shell {
                     })
                     .ok();
             });
+        let (read_view, read_id) = (view.clone(), community_id.to_owned());
+        let settings_view = view.clone();
+        let header = header
+            .banner(self.source.community_banner(community_id))
+            .on_mark_read(move |_, cx| {
+                let community_id = read_id.clone();
+                read_view
+                    .update(cx, |shell, cx| {
+                        shell.menu_open = false;
+                        cx.emit(ShellEvent::MarkCommunityRead { community_id });
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .on_notifications(move |_, cx| {
+                settings_view
+                    .update(cx, |shell, cx| {
+                        shell.menu_open = false;
+                        let tab = SettingsTab::Notifications;
+                        shell.navigate(Route::Settings { tab }, cx);
+                    })
+                    .ok();
+            });
         let header = match self.leave_request.clone() {
             Some(request) => {
                 let leave_view = view.clone();
@@ -367,7 +400,30 @@ impl Shell {
             .collect();
         let pick = view.clone();
         let pick_community = community_id.to_owned();
+        let muted: HashSet<String> = text_rows
+            .iter()
+            .filter(|row| {
+                self.source
+                    .channel_notify(&row.id)
+                    .is_some_and(|view| is_muted(&view))
+            })
+            .map(|row| row.id.clone())
+            .collect();
+        let menu_view = view.clone();
         let channels_view = ChannelSection::new(items, face)
+            .muted(muted)
+            .on_menu(move |id, position, _, cx| {
+                let channel_id = id.to_owned();
+                menu_view
+                    .update(cx, |shell, cx| {
+                        shell.channel_menu = Some(ChannelMenu {
+                            channel_id,
+                            position,
+                        });
+                        cx.notify();
+                    })
+                    .ok();
+            })
             .selected(self.nav.current().channel_id().map(str::to_owned))
             .has_rooms(!voice_rows.is_empty())
             .scroll(&self.left_scroll)
@@ -420,7 +476,13 @@ impl Shell {
                 let watch_view = view.clone();
                 let (menu, menu_community, menu_channel) =
                     (view.clone(), community_id.to_owned(), row.id.clone());
+                let state = match self.source.voice_people_state(&row.id) {
+                    LoadState::Loading => RoomPeople::Loading,
+                    LoadState::Failed { .. } => RoomPeople::Failed(Retry::new(self.retry(cx))),
+                    LoadState::Ready => RoomPeople::Known,
+                };
                 VoiceRoomCard::new(row.id.clone(), row.name.clone(), people)
+                    .people_state(state)
                     .you(me.clone())
                     .you_are_here(here)
                     .open(self.nav.current().channel_id() == Some(row.id.as_str()))
@@ -488,6 +550,99 @@ impl Shell {
                 home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
                     .ok();
             })
+    }
+
+    /// The menu of the channel row that was right-clicked, at the pointer.
+    fn channel_menu_layer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let ChannelMenu {
+            channel_id,
+            position,
+        } = self.channel_menu.clone()?;
+        let community_id = self.nav.current().community_id()?.to_owned();
+        let row = match self.source.channels(&community_id) {
+            Load::Ready(rows) => rows.into_iter().find(|row| row.id == channel_id)?,
+            _ => return None,
+        };
+        let shell = cx.entity().downgrade();
+        let choose = |event: ShellEvent| {
+            let shell = shell.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let event = event.clone();
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.channel_menu = None;
+                        cx.emit(event);
+                        cx.notify();
+                    })
+                    .ok();
+            }
+        };
+        let mut entries: Vec<MenuEntry> = vec![
+            MenuItem::new(
+                "channel-mark-read",
+                "Mark as read",
+                choose(ShellEvent::MarkChannelRead {
+                    channel_id: channel_id.clone(),
+                }),
+            )
+            .icon(LoungeIcon::Check)
+            .disabled(row.unread_count == 0)
+            .into(),
+        ];
+        if let Some(view) = self.source.channel_notify(&channel_id) {
+            let default_level = view.level.is_none().then_some(view.effective);
+            let default_label = match default_level {
+                Some(level) => format!("Use default ({})", level_label(level)),
+                None => "Use default".to_owned(),
+            };
+            entries.push(MenuEntry::divider("channel-menu-divider"));
+            let levels = [
+                ("channel-level-all", Some(NotifyLevel::All)),
+                ("channel-level-mentions", Some(NotifyLevel::Mentions)),
+                ("channel-level-muted", Some(NotifyLevel::Muted)),
+                ("channel-level-default", None),
+            ];
+            for (id, level) in levels {
+                let chosen = view.state == LoadState::Ready && view.level == level;
+                let (label, icon) = match level {
+                    Some(level) => (level_label(level).to_owned(), level_icon(level)),
+                    None => (default_label.clone(), LoungeIcon::Bell),
+                };
+                let item = MenuItem::new(
+                    id,
+                    label,
+                    choose(ShellEvent::SetChannelLevel {
+                        channel_id: channel_id.clone(),
+                        level,
+                    }),
+                )
+                .icon(if chosen { LoungeIcon::Check } else { icon })
+                .selected(chosen)
+                // A change over a level not read yet could not be told from the old one.
+                .disabled(view.state != LoadState::Ready);
+                entries.push(item.into());
+            }
+        }
+        let close = shell.clone();
+        let menu = Menu::new(format!("{} channel menu", row.name), entries)
+            .id("channel-menu")
+            .on_close(move |_, _, cx| {
+                close
+                    .update(cx, |shell, cx| {
+                        shell.channel_menu = None;
+                        cx.notify();
+                    })
+                    .ok();
+            });
+        Some(
+            deferred(
+                anchored()
+                    .position(position)
+                    .snap_to_window_with_margin(px(LAYOUT_GUTTER))
+                    .child(div().occlude().child(menu)),
+            )
+            .with_priority(1),
+        )
     }
 
     /// The community home's centre (B12), for a community with no channel chosen.
@@ -1140,6 +1295,7 @@ impl Render for Shell {
             .children(sheet)
             .children(sign_out_dialog)
             .children(leave_dialog)
+            .children(self.channel_menu_layer(cx))
     }
 }
 

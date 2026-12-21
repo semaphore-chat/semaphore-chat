@@ -1547,3 +1547,26 @@ async fn a_thread_opens_whole_with_no_divider() {
     rig.core.open_conversation_unread(thread()).await.unwrap();
     assert_eq!(rig.core.unread_marker(thread()), None);
 }
+
+#[tokio::test]
+async fn mark_community_read_marks_each_unread_channel_and_no_other() {
+    let rig = Rig::new();
+    let channel_in = |id: &str, position: i64| {
+        json!({
+            "id": id, "name": id, "communityId": "comm", "type": "TEXT", "position": position,
+            "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        })
+    };
+    *rig.backend.channels.lock().unwrap() = vec![channel_in(CHANNEL, 1), channel_in("quiet", 2)];
+    *rig.backend.unread.lock().unwrap() = counts("m-3", 2, 0);
+    let rig = rig.signed_in().await.open_channel(history("m", 5)).await;
+    rig.core.channels("comm".into());
+    rig.core.run_until_idle().await;
+
+    rig.core.mark_community_read("comm".into()).await.unwrap();
+    assert_eq!(
+        read_marks(&rig),
+        vec![(CHANNEL.to_owned(), "m-4".to_owned())]
+    );
+}

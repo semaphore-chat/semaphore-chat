@@ -13,7 +13,7 @@
 use super::lines::{MemberGroups, group_summaries};
 use super::{Act, Face, MemberSummary, MembersIsland, Retry, Rows, column, focused};
 use crate::dms::face::presence_of;
-use crate::dms::names::{dm_name, user_name};
+use crate::dms::names::{dm_name, row_title, user_name};
 use crate::kit::{
     Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, ControlSize, IconButton,
     IconButtonVariant, ListRow, RowSize, Skeleton, StackPerson, TabItem, Tabs, Variant, spacing,
@@ -28,8 +28,9 @@ use gpui_kit::*;
 use jiff::ToSpan as _;
 use semaphore_core::model::{
     Conversation, DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationKind,
-    NotificationList, NotificationRow, ProfileView, UserView,
+    NotificationList, NotificationRow, ProfileView, UserView, VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_design::lounge::ICON_SM;
 use semaphore_design::{LoungeIcon, person_colour};
 use std::rc::Rc;
 
@@ -309,6 +310,16 @@ pub fn dm_preview_line(row: &DmRow, me: Option<&str>) -> String {
     }
 }
 
+/// The DM whose call this device is in (connecting or connected). Pure.
+pub fn dm_in_call(voice: &VoiceView) -> Option<String> {
+    match &voice.room {
+        Some(VoiceRoom::Dm { dm_group_id }) if voice.status != VoiceStatus::Disconnected => {
+            Some(dm_group_id.clone())
+        }
+        _ => None,
+    }
+}
+
 /// The Friends row's accessible name: "Friends", or with the pending requests "Friends, 2 pending
 /// requests". Pure.
 pub fn friends_label(requests: u32) -> String {
@@ -415,6 +426,8 @@ pub struct InboxLeft {
     /// A `load_more_notifications` is on its way: "Load more" shows its spinner.
     loading_more: bool,
     selected: Option<String>,
+    /// The conversation whose call this device is in: its row carries a phone.
+    in_call: Option<String>,
     me: Option<String>,
     clock: TimeFormat,
     scroll: ScrollHandle,
@@ -434,6 +447,7 @@ impl InboxLeft {
             friends_open: false,
             loading_more: false,
             selected: None,
+            in_call: None,
             me: None,
             clock: TimeFormat::default(),
             scroll: ScrollHandle::new(),
@@ -503,6 +517,14 @@ impl InboxLeft {
         }
     }
 
+    /// The DM whose call this device is in, if any.
+    pub fn set_in_call(&mut self, dm_id: Option<String>, cx: &mut Context<Self>) {
+        if self.in_call != dm_id {
+            self.in_call = dm_id;
+            cx.notify();
+        }
+    }
+
     pub fn set_tab(&mut self, tab: InboxTab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
@@ -557,7 +579,8 @@ impl InboxLeft {
     fn dm_row(&self, row: &DmRow, rows: &Rows, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let selected = self.selected.as_deref() == Some(row.id.as_str());
-        let name = dm_name(row);
+        let title = row_title(row);
+        let in_call = self.in_call.as_deref() == Some(row.id.as_str());
         let preview = dm_preview_line(row, self.me.as_deref());
         let time = row
             .last_message
@@ -588,36 +611,54 @@ impl InboxLeft {
                         .whitespace_nowrap(),
                 );
             }
-            if row.unread > 0 {
-                line = line.child(
-                    Badge::new(new_messages(row.unread))
-                        .count(row.unread)
-                        .tone(crate::kit::BadgeTone::Danger)
-                        .decorative(true),
-                );
+            if in_call || row.unread > 0 {
+                let mut marks = div().flex().items_center().gap(spacing(0.5));
+                if in_call {
+                    // A selected row is the accent pill: green would not read on it.
+                    marks = marks.child(design_icon(
+                        LoungeIcon::Phone,
+                        ICON_SM,
+                        if selected {
+                            sem.role.on_accent
+                        } else {
+                            sem.role.positive
+                        },
+                    ));
+                }
+                if row.unread > 0 {
+                    marks = marks.child(
+                        Badge::new(new_messages(row.unread))
+                            .count(row.unread)
+                            .tone(crate::kit::BadgeTone::Danger)
+                            .decorative(true),
+                    );
+                }
+                line = line.child(marks);
             }
             line.into_any_element()
         };
         let id = row.id.clone();
-        let label = dm_row_label(row, self.me.as_deref());
-        let row_element =
-            ListRow::new(SharedString::from(format!("dm-row-{}", row.id)), name.names)
-                .size(RowSize::Lg)
-                .secondary(preview)
-                .leading(leading)
-                .trailing(trailing)
-                .label(label)
-                .unread(row.unread > 0)
-                .selected(selected)
-                .on_click({
-                    let view = cx.weak_entity();
-                    move |_, cx| {
-                        view.update(cx, |inbox, cx| {
-                            inbox.emit_soon(InboxLeftEvent::OpenDm { dm_id: id.clone() }, cx)
-                        })
-                        .ok();
-                    }
-                });
+        let mut label = dm_row_label(row, self.me.as_deref());
+        if in_call {
+            label.push_str(", you are in its call");
+        }
+        let row_element = ListRow::new(SharedString::from(format!("dm-row-{}", row.id)), title)
+            .size(RowSize::Lg)
+            .secondary(preview)
+            .leading(leading)
+            .trailing(trailing)
+            .label(label)
+            .unread(row.unread > 0)
+            .selected(selected)
+            .on_click({
+                let view = cx.weak_entity();
+                move |_, cx| {
+                    view.update(cx, |inbox, cx| {
+                        inbox.emit_soon(InboxLeftEvent::OpenDm { dm_id: id.clone() }, cx)
+                    })
+                    .ok();
+                }
+            });
         focused(row_element, rows, &format!("dm:{}", row.id), cx)
     }
 

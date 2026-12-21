@@ -105,7 +105,8 @@ fn jwt_expiry_ms(token: &str) -> Option<u64> {
 /// Queries more than one view shows a loading or failed state for, rather than one [`view_for`]:
 /// the presence map, which every open members panel needs before it can say who is online.
 fn fans_out(key: &QueryKey) -> bool {
-    key.op() == keys::PRESENCE
+    // A voice channel's people show in the sidebar and the call views: a failed read is theirs.
+    key.op() == keys::PRESENCE || key.op() == keys::VOICE_PRESENCE
 }
 
 /// The view that shows a query's data, for the queries a UI shows a loading or failed state for.
