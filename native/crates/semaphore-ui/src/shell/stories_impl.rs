@@ -444,11 +444,12 @@ impl Render for PlaceholderAccessory {
 /// Twenty more text channels in the first community: a list longer than the left island.
 fn mute_channels(fixture: &mut Fixture) {
     let community = fixture.first_community();
-    fixture.muted_channels = ["random", "announcements"]
-        .iter()
-        .filter_map(|name| fixture.channel_named(&community, name))
-        .map(|channel| channel.id.clone())
-        .collect();
+    for name in ["announcements", "off-topic"] {
+        let id = fixture
+            .channel_named(&community, name)
+            .map(|channel| channel.id.clone());
+        fixture.muted_channels.extend(id);
+    }
 }
 
 fn many_channels(fixture: &mut Fixture) {
@@ -627,7 +628,7 @@ pub fn stories() -> Vec<Story> {
         shell_story!("shell-channel-menu", channel_menu: Some("general")),
         shell_story!(
             "shell-channel-menu-muted",
-            channel_menu: Some("random"),
+            channel_menu: Some("announcements"),
             edit: mute_channels,
         ),
         shell_story!("shell-channels-muted", edit: mute_channels),

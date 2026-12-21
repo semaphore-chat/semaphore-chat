@@ -409,6 +409,9 @@ impl RenderOnce for Card {
                     self.backdrop.as_deref(),
                     self.preview,
                     look.fill,
+                    // Under the clear border too, or the card's fill rings the picture. A
+                    // selected card keeps its outline on top.
+                    if self.selected { 0. } else { BORDER_SELECTED },
                     cx,
                 ))
                 .child(content)
@@ -422,6 +425,7 @@ fn backdrop_layer(
     file_id: Option<&str>,
     preview: Option<ImageSource>,
     fill: Hsla,
+    bleed: f32,
     cx: &App,
 ) -> Option<impl IntoElement> {
     let picture = match preview {
@@ -437,7 +441,7 @@ fn backdrop_layer(
             .id("card-backdrop")
             .test_support()
             .absolute()
-            .inset_0()
+            .inset(px(-bleed))
             .child(
                 picture
                     .absolute()
