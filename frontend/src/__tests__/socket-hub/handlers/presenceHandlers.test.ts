@@ -25,7 +25,7 @@ describe('presenceHandlers', () => {
 
       handleUserOnline({ userId: 'u1' }, queryClient);
 
-      expect(queryClient.getQueryData(key)).toEqual({ isOnline: true });
+      expect(queryClient.getQueryData(key)).toEqual({ isOnline: true, status: 'online' });
     });
 
     it('updates bulk presence cache', () => {
@@ -38,6 +38,75 @@ describe('presenceHandlers', () => {
       const data = queryClient.getQueryData<{ presence: Record<string, boolean> }>(key);
       expect(data!.presence.u1).toBe(true);
       expect(data!.presence.u2).toBe(true);
+    });
+
+    it('patches idle status in the single-user cache', () => {
+      const queryClient = new QueryClient();
+      const key = presenceControllerGetUserPresenceQueryKey({ path: { userId: 'u1' } });
+      queryClient.setQueryData(key, { isOnline: true, status: 'online' });
+
+      handleUserOnline({ userId: 'u1', status: 'idle' }, queryClient);
+
+      expect(queryClient.getQueryData(key)).toEqual({ isOnline: true, status: 'idle' });
+    });
+
+    it('adds an idle user to the bulk, multi and community idle lists, and removes them when online again', () => {
+      const queryClient = new QueryClient();
+      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
+      const multiKey = presenceControllerGetMultipleUserPresenceQueryKey({ path: { userIds: 'u1,u2' } });
+      const communityKey = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
+      queryClient.setQueryData(bulkKey, { presence: { u1: true, u2: true }, idleUserIds: ['u2'] });
+      queryClient.setQueryData(multiKey, { presence: { u1: true, u2: true }, idleUserIds: ['u2'] });
+      queryClient.setQueryData(communityKey, { onlineUserIds: ['u1', 'u2'], idleUserIds: ['u2'], onlineCount: 2, memberCount: 2 });
+
+      handleUserOnline({ userId: 'u1', status: 'idle' }, queryClient);
+
+      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: true, u2: true }, idleUserIds: ['u2', 'u1'] });
+      expect(queryClient.getQueryData(multiKey)).toEqual({ presence: { u1: true, u2: true }, idleUserIds: ['u2', 'u1'] });
+      expect(queryClient.getQueryData(communityKey)).toMatchObject({ idleUserIds: ['u2', 'u1'] });
+
+      handleUserOnline({ userId: 'u1', status: 'online' }, queryClient);
+
+      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: true, u2: true }, idleUserIds: ['u2'] });
+      expect(queryClient.getQueryData(multiKey)).toEqual({ presence: { u1: true, u2: true }, idleUserIds: ['u2'] });
+      expect(queryClient.getQueryData(communityKey)).toMatchObject({ idleUserIds: ['u2'] });
+    });
+
+    it('does not add a user outside the cached community online ids to its idle list', () => {
+      const queryClient = new QueryClient();
+      const key = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
+      queryClient.setQueryData(key, { onlineUserIds: ['u2'], idleUserIds: [], onlineCount: 1, memberCount: 2 });
+
+      handleUserOnline({ userId: 'u1', status: 'idle' }, queryClient);
+
+      expect(queryClient.getQueryData(key)).toMatchObject({ idleUserIds: [] });
+    });
+
+    it('treats an old-server userOnline with no status as online, not idle', () => {
+      const queryClient = new QueryClient();
+      const singleKey = presenceControllerGetUserPresenceQueryKey({ path: { userId: 'u1' } });
+      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
+      const communityKey = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
+      queryClient.setQueryData(singleKey, { isOnline: false });
+      queryClient.setQueryData(bulkKey, { presence: { u1: false } });
+      queryClient.setQueryData(communityKey, { onlineUserIds: ['u1'], onlineCount: 1, memberCount: 1 });
+
+      handleUserOnline({ userId: 'u1' }, queryClient);
+
+      expect(queryClient.getQueryData(singleKey)).toEqual({ isOnline: true, status: 'online' });
+      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: true } });
+      expect(queryClient.getQueryData(communityKey)).toMatchObject({ onlineUserIds: ['u1'] });
+      expect(queryClient.getQueryData<{ idleUserIds?: string[] }>(communityKey)!.idleUserIds).toBeUndefined();
+    });
+
+    it('treats a cache with no idleUserIds as nobody idle, and adds the id when it goes idle', () => {
+      const queryClient = new QueryClient();
+      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
+      queryClient.setQueryData(bulkKey, { presence: { u1: true } });
+
+      handleUserOnline({ userId: 'u1', status: 'idle' }, queryClient);
+
+      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: true }, idleUserIds: ['u1'] });
     });
 
     it('patches cached multi-presence queries in place without invalidating', () => {
@@ -102,7 +171,37 @@ describe('presenceHandlers', () => {
 
       handleUserOffline({ userId: 'u1' }, queryClient);
 
-      expect(queryClient.getQueryData(key)).toEqual({ isOnline: false });
+      expect(queryClient.getQueryData(key)).toEqual({ isOnline: false, status: 'offline' });
+    });
+
+    it('removes the user from every idle list and clears the single-user status', () => {
+      const queryClient = new QueryClient();
+      const singleKey = presenceControllerGetUserPresenceQueryKey({ path: { userId: 'u1' } });
+      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
+      const multiKey = presenceControllerGetMultipleUserPresenceQueryKey({ path: { userIds: 'u1,u2' } });
+      const communityKey = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
+      queryClient.setQueryData(singleKey, { isOnline: true, status: 'idle' });
+      queryClient.setQueryData(bulkKey, { presence: { u1: true, u2: true }, idleUserIds: ['u1', 'u2'] });
+      queryClient.setQueryData(multiKey, { presence: { u1: true, u2: true }, idleUserIds: ['u1', 'u2'] });
+      queryClient.setQueryData(communityKey, { onlineUserIds: ['u1', 'u2'], idleUserIds: ['u1', 'u2'], onlineCount: 2, memberCount: 2 });
+
+      // An old-server userOffline has no status field.
+      handleUserOffline({ userId: 'u1' }, queryClient);
+
+      expect(queryClient.getQueryData(singleKey)).toEqual({ isOnline: false, status: 'offline' });
+      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: false, u2: true }, idleUserIds: ['u2'] });
+      expect(queryClient.getQueryData(multiKey)).toEqual({ presence: { u1: false, u2: true }, idleUserIds: ['u2'] });
+      expect(queryClient.getQueryData(communityKey)).toMatchObject({ idleUserIds: ['u2'] });
+    });
+
+    it('handles an old-server cache with no idleUserIds', () => {
+      const queryClient = new QueryClient();
+      const bulkKey = presenceControllerGetBulkPresenceQueryKey();
+      queryClient.setQueryData(bulkKey, { presence: { u1: true } });
+
+      handleUserOffline({ userId: 'u1' }, queryClient);
+
+      expect(queryClient.getQueryData(bulkKey)).toEqual({ presence: { u1: false } });
     });
 
     it('patches cached multi-presence queries in place without invalidating', () => {

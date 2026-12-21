@@ -10,10 +10,11 @@ import { useRef, useState, type JSX } from 'react';
 import { Avatar, Button, Icon, IconButton, ListRow, Menu, Stack, Text, personColour, useWidthRange, type RowFocus } from '../../../../kit';
 import type { Friend, FriendMatch, FriendPerson, FriendRequest } from '../../../../data/friends';
 import { requestWhen } from '../../../../data/friends';
+import type { UserPresence } from '../../../../data/presence';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { friendLine } from './friendsModel';
 
-export function PersonAvatar({ person, presence }: { person: FriendPerson; presence?: 'online' | 'offline' }): JSX.Element {
+export function PersonAvatar({ person, presence }: { person: FriendPerson; presence?: UserPresence }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(person.avatarFileId);
   return <Avatar decorative name={person.name} src={blobUrl ?? undefined} colour={personColour(person.id)} presence={presence} />;
 }
@@ -45,9 +46,9 @@ export function FriendRow({ friend, now, focus, busy = false, onMessage, onProfi
         strong
         primary={friend.name}
         secondary={friendLine(friend, now)}
-        leading={<PersonAvatar person={friend} presence={friend.online ? 'online' : 'offline'} />}
+        leading={<PersonAvatar person={friend} presence={friend.presence} />}
         label={`Message ${friend.name}`}
-        trailingLabel={friend.online ? 'online' : 'offline'}
+        trailingLabel={friend.presence}
         onClick={() => onMessage(friend)}
         focus={focus}
         busy={busy}

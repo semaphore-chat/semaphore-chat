@@ -58,11 +58,11 @@ function MemberRowView({ member, now, focus, onOpen }: MemberRowProps): JSX.Elem
       muted={offline}
       leading={
         <span data-offline={offline || undefined} style={{ display: 'inline-flex', opacity: offline ? OFFLINE_AVATAR_OPACITY : undefined }}>
-          <Avatar decorative name={member.name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={offline ? 'offline' : 'online'} size="md" />
+          <Avatar decorative name={member.name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={member.presence} size="md" />
         </span>
       }
       trailing={member.role ? <Pill size="sm">{member.role}</Pill> : undefined}
-      trailingLabel={[member.role, offline ? 'offline' : 'online'].filter(Boolean).join(', ')}
+      trailingLabel={[member.role, member.presence].filter(Boolean).join(', ')}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
       focus={focus}
     />

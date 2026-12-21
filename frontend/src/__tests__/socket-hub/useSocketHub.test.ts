@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { ServerEvents, ClientEvents } from '@semaphore-chat/shared';
 import { useSocketHub } from '../../socket-hub/useSocketHub';
+import { useActivityDetector, _resetIdleState } from '../../hooks/useActivityDetector';
 import { createEventBus } from '../../socket-hub/emitter';
 import { createMockSocket } from '../test-utils/mockSocket';
 import { createTestWrapper } from '../test-utils/wrappers';
@@ -12,6 +13,7 @@ describe('useSocketHub', () => {
   let mockSocket: ReturnType<typeof createMockSocket>;
 
   beforeEach(() => {
+    _resetIdleState();
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -44,6 +46,43 @@ describe('useSocketHub', () => {
 
     expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.SUBSCRIBE_ALL);
     expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.PRESENCE_ONLINE, { idle: expect.any(Boolean) });
+  });
+
+  it('emits PRESENCE_ONLINE at once when idle changes, without waiting for the heartbeat', async () => {
+    const eventBus = createEventBus();
+    const wrapper = createTestWrapper({ queryClient, socket: mockSocket });
+    const originalHidden = Object.getOwnPropertyDescriptor(document, 'hidden') ??
+      Object.getOwnPropertyDescriptor(Document.prototype, 'hidden')!;
+    const { unmount } = renderHook(
+      () => {
+        useActivityDetector();
+        useSocketHub(eventBus);
+      },
+      { wrapper },
+    );
+    try {
+      await act(async () => {
+        await mockSocket.simulateEvent('connect');
+      });
+      mockSocket.emit.mockClear();
+
+      await act(async () => {
+        Object.defineProperty(document, 'hidden', { value: true, writable: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.PRESENCE_ONLINE, { idle: true });
+      mockSocket.emit.mockClear();
+
+      await act(async () => {
+        Object.defineProperty(document, 'hidden', { value: false, writable: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.PRESENCE_ONLINE, { idle: false });
+    } finally {
+      unmount();
+      _resetIdleState();
+      Object.defineProperty(document, 'hidden', originalHidden);
+    }
   });
 
   it('re-emits socket events on the event bus', async () => {

@@ -6,8 +6,9 @@
  */
 import type { JSX } from 'react';
 import { Alert, Sheet, Stack, Text, type SheetCloseReason } from '../../../../kit';
-import { useOnline, useProfile } from '../../../../data/profile';
+import { useProfile } from '../../../../data/profile';
 import { useProfileMembership } from '../../../../data/members';
+import { useUserPresence } from '../../../../data/presence';
 import { ProfileActions } from './ProfileActions';
 import { ProfileSkeleton, ProfileViewConnected } from './ProfileView';
 
@@ -22,7 +23,7 @@ interface ProfileBodyProps {
 
 function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyProps): JSX.Element {
   const load = useProfile(userId);
-  const online = useOnline(userId, open && load.state === 'ready');
+  const presence = useUserPresence(userId, open && load.state === 'ready');
   const { pending: membershipPending, membership } = useProfileMembership(communityId, userId, open);
   // The skeleton stays until their member entry is answered too, so "Member since" and the roles don't push the
   // actions down after the profile shows.
@@ -51,7 +52,7 @@ function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyProps): 
       return (
         <ProfileViewConnected
           profile={load.profile}
-          {...(online === undefined ? {} : { presence: online ? 'online' : 'offline' })}
+          {...(presence === undefined ? {} : { presence })}
           {...(membership === undefined ? {} : { membership })}
           actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
         />

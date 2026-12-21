@@ -6,7 +6,8 @@
  * considered idle. Switching to a hidden tab sets idle immediately.
  *
  * The module-scoped `getIsIdle()` function lets non-React code
- * (e.g. the socket hub heartbeat) read the current idle state.
+ * (e.g. the socket hub heartbeat) read the current idle state;
+ * `subscribeIdleChange` lets it send a presence update the moment it flips.
  */
 
 import { useEffect } from 'react';
@@ -17,9 +18,24 @@ const THROTTLE_MS = 1000; // Throttle activity checks to ~1/sec
 let idle = false;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivity = 0;
+const idleListeners = new Set<(idle: boolean) => void>();
 
 export function getIsIdle(): boolean {
   return idle;
+}
+
+/** Listen for idle state changes (false <-> true); returns the unsubscribe function. */
+export function subscribeIdleChange(listener: (idle: boolean) => void): () => void {
+  idleListeners.add(listener);
+  return () => {
+    idleListeners.delete(listener);
+  };
+}
+
+function setIdle(next: boolean): void {
+  if (idle === next) return;
+  idle = next;
+  for (const listener of idleListeners) listener(next);
 }
 
 /** @internal Reset state for testing only */
@@ -33,12 +49,14 @@ export function _resetIdleState(): void {
 }
 
 function startIdleTimer() {
-  idle = false;
+  setIdle(false);
   if (idleTimer !== null) {
     clearTimeout(idleTimer);
+    idleTimer = null;
   }
   idleTimer = setTimeout(() => {
-    idle = true;
+    idleTimer = null;
+    setIdle(true);
   }, IDLE_TIMEOUT_MS);
 }
 
@@ -51,7 +69,7 @@ function resetIdleTimer() {
 
 function handleVisibilityChange() {
   if (document.hidden) {
-    idle = true;
+    setIdle(true);
     if (idleTimer !== null) {
       clearTimeout(idleTimer);
       idleTimer = null;

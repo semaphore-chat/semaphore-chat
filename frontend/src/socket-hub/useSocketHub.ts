@@ -7,7 +7,7 @@ import { handlerRegistry } from './handlers';
 import { handleReconnect } from './handlers/reconnectHandlers';
 import type { EventBus } from './emitter';
 import { logger } from '../utils/logger';
-import { getIsIdle } from '../hooks/useActivityDetector';
+import { getIsIdle, subscribeIdleChange } from '../hooks/useActivityDetector';
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
@@ -63,6 +63,13 @@ export function useSocketHub(
 
     socket.on('connect', handleConnect);
 
+    // Send the new idle state at once; the heartbeat still repeats it.
+    const unsubscribeIdle = subscribeIdleChange((idle) => {
+      if (socket.connected) {
+        socket.emit(ClientEvents.PRESENCE_ONLINE, { idle });
+      }
+    });
+
     // Presence heartbeat interval
     const heartbeatId = setInterval(() => {
       if (socket.connected) {
@@ -72,6 +79,7 @@ export function useSocketHub(
 
     return () => {
       socket.off('connect', handleConnect);
+      unsubscribeIdle();
       clearInterval(heartbeatId);
     };
   }, [socket, queryClient]);

@@ -29,13 +29,92 @@ function parseMultiPresenceUserIds(queryKey: QueryKey): string[] | null {
   return userIds.split(',').filter(Boolean);
 }
 
+interface BulkPresenceCache {
+  presence: Record<string, boolean>;
+  /** Absent from an older server: nobody is idle. */
+  idleUserIds?: string[];
+}
+
+interface SinglePresenceCache {
+  isOnline: boolean;
+  /** Absent from an older server (and its cached responses). */
+  status?: string;
+}
+
+interface CommunityPresenceCache {
+  onlineUserIds: string[];
+  /** Absent from an older server: nobody is idle. */
+  idleUserIds?: string[];
+}
+
+/** The idle id list with `userId` added or removed; a missing list means nobody is idle. */
+function nextIdleUserIds(
+  ids: readonly string[] | undefined,
+  userId: string,
+  idle: boolean,
+): string[] | undefined {
+  const current = ids ?? [];
+  if (idle) {
+    return current.includes(userId) ? (ids as string[]) : [...current, userId];
+  }
+  if (!current.includes(userId)) return ids as string[] | undefined;
+  return current.filter((id) => id !== userId);
+}
+
+/** Patch a bulk/multi presence cache value in place (no object change when nothing moved). */
+function patchBulkPresenceData<T extends BulkPresenceCache>(
+  old: T | undefined,
+  userId: string,
+  isOnline: boolean,
+  idle: boolean,
+): T | undefined {
+  if (!old) return old;
+  const presence = old.presence[userId] === isOnline ? old.presence : { ...old.presence, [userId]: isOnline };
+  const idleUserIds = nextIdleUserIds(old.idleUserIds, userId, isOnline && idle);
+  if (presence === old.presence && idleUserIds === old.idleUserIds) return old;
+  return { ...old, presence, ...(idleUserIds === undefined ? {} : { idleUserIds }) };
+}
+
+function patchSinglePresenceCache(
+  queryClient: QueryClient,
+  userId: string,
+  isOnline: boolean,
+  status: 'online' | 'idle' | 'offline',
+): void {
+  queryClient.setQueryData(
+    presenceControllerGetUserPresenceQueryKey({ path: { userId } }),
+    (old: SinglePresenceCache | undefined) => {
+      if (!old) return old;
+      if (old.isOnline === isOnline && old.status === status) return old;
+      return { ...old, isOnline, status };
+    },
+  );
+}
+
+function patchBulkPresenceCache(
+  queryClient: QueryClient,
+  userId: string,
+  isOnline: boolean,
+  idle: boolean,
+): void {
+  queryClient.setQueryData(
+    presenceControllerGetBulkPresenceQueryKey(),
+    (old: BulkPresenceCache | undefined) => patchBulkPresenceData(old, userId, isOnline, idle),
+  );
+}
+
 /**
  * Patch every cached `presenceControllerGetMultipleUserPresence` query whose
  * parsed userIds include `userId`, in place — no refetch, no re-render of
  * unrelated queries. Queries whose key can't be parsed confidently fall back
  * to a targeted invalidation of just that query (safety net).
  */
-function patchMultiPresenceCaches(queryClient: QueryClient, userId: string, isOnline: boolean): void {
+function patchMultiPresenceCaches(
+  queryClient: QueryClient,
+  userId: string,
+  isOnline: boolean,
+  idle: boolean,
+): void {
   const queries = queryClient.getQueryCache().findAll({
     queryKey: [{ _id: 'presenceControllerGetMultipleUserPresence' }],
   });
@@ -52,15 +131,31 @@ function patchMultiPresenceCaches(queryClient: QueryClient, userId: string, isOn
 
     queryClient.setQueryData(
       query.queryKey,
-      (old: { presence: Record<string, boolean> } | undefined) => {
-        if (!old) return old;
-        return { ...old, presence: { ...old.presence, [userId]: isOnline } };
-      },
+      (old: BulkPresenceCache | undefined) => patchBulkPresenceData(old, userId, isOnline, idle),
     );
   }
 }
 
 const COMMUNITY_PRESENCE_QUERY_KEY = [{ _id: 'presenceControllerGetCommunityPresence' }];
+
+/**
+ * Patch `idleUserIds` in the cached community presence queries: an idle person
+ * is only added when they are already in that community's online ids (keeping
+ * `idleUserIds` a subset of `onlineUserIds`); leaving idle or going offline
+ * always removes them. The throttled invalidation below still refreshes the
+ * whole answer.
+ */
+function patchCommunityPresenceCaches(queryClient: QueryClient, userId: string, idle: boolean): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: COMMUNITY_PRESENCE_QUERY_KEY })) {
+    queryClient.setQueryData(query.queryKey, (old: CommunityPresenceCache | undefined) => {
+      if (!old) return old;
+      const wantsIdle = idle && old.onlineUserIds.includes(userId);
+      const idleUserIds = nextIdleUserIds(old.idleUserIds, userId, wantsIdle);
+      if (idleUserIds === old.idleUserIds) return old;
+      return { ...old, ...(idleUserIds === undefined ? {} : { idleUserIds }) };
+    });
+  }
+}
 
 /**
  * Presence events arrive many times per second on a busy instance, and every
@@ -127,20 +222,12 @@ export const handleUserOnline: SocketEventHandler<typeof ServerEvents.USER_ONLIN
   data: UserPresenceInfo,
   queryClient: QueryClient,
 ) => {
-  queryClient.setQueryData(
-    presenceControllerGetUserPresenceQueryKey({ path: { userId: data.userId } }),
-    (old: { isOnline: boolean } | undefined) => (old ? { ...old, isOnline: true } : old),
-  );
-
-  queryClient.setQueryData(
-    presenceControllerGetBulkPresenceQueryKey(),
-    (old: { presence: Record<string, boolean> } | undefined) => {
-      if (!old) return old;
-      return { ...old, presence: { ...old.presence, [data.userId]: true } };
-    },
-  );
-
-  patchMultiPresenceCaches(queryClient, data.userId, true);
+  // An older server sends no status: online, not idle.
+  const idle = data.status === 'idle';
+  patchSinglePresenceCache(queryClient, data.userId, true, idle ? 'idle' : 'online');
+  patchBulkPresenceCache(queryClient, data.userId, true, idle);
+  patchMultiPresenceCaches(queryClient, data.userId, true, idle);
+  patchCommunityPresenceCaches(queryClient, data.userId, idle);
   invalidateCommunityPresence(queryClient);
 };
 
@@ -148,20 +235,10 @@ export const handleUserOffline: SocketEventHandler<typeof ServerEvents.USER_OFFL
   data: UserPresenceInfo,
   queryClient: QueryClient,
 ) => {
-  queryClient.setQueryData(
-    presenceControllerGetUserPresenceQueryKey({ path: { userId: data.userId } }),
-    (old: { isOnline: boolean } | undefined) => (old ? { ...old, isOnline: false } : old),
-  );
-
-  queryClient.setQueryData(
-    presenceControllerGetBulkPresenceQueryKey(),
-    (old: { presence: Record<string, boolean> } | undefined) => {
-      if (!old) return old;
-      return { ...old, presence: { ...old.presence, [data.userId]: false } };
-    },
-  );
-
-  patchMultiPresenceCaches(queryClient, data.userId, false);
+  patchSinglePresenceCache(queryClient, data.userId, false, 'offline');
+  patchBulkPresenceCache(queryClient, data.userId, false, false);
+  patchMultiPresenceCaches(queryClient, data.userId, false, false);
+  patchCommunityPresenceCaches(queryClient, data.userId, false);
   invalidateCommunityPresence(queryClient);
 };
 

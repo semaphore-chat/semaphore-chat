@@ -30,6 +30,7 @@ import { invalidateDmGroupQueries } from '../utils/queryInvalidation';
 import { getDmHeaderName, getDmOtherUser } from '../utils/dmHelpers';
 import { spansToText } from '../utils/mentionParser';
 import { useBulkPresence } from './members';
+import { bulkPresenceOf, type UserPresence } from './presence';
 
 export type InboxTab = 'all' | 'messages' | 'mentions';
 
@@ -106,8 +107,8 @@ export interface DmConversation {
   /** When the last message was sent (else when the conversation was made), ISO. */
   at: string;
   unread: number;
-  /** A 1:1's other person is online; null for a group. */
-  online: boolean | null;
+  /** A 1:1's other person's presence (online, away when idle, offline); null for a group. */
+  presence: UserPresence | null;
   /** Your call is in this conversation. */
   inCall: boolean;
 }
@@ -117,7 +118,7 @@ const personName = (user: { username: string; displayName?: string | null }) => 
 export interface DmConversationContext {
   me: string | undefined;
   unread: (id: string) => number;
-  online: (userId: string) => boolean;
+  presence: (userId: string) => UserPresence;
   callDmGroupId: string | null;
 }
 
@@ -143,7 +144,7 @@ export function toDmConversation(group: DmGroupResponseDto, context: DmConversat
     preview,
     at: last?.sentAt ?? group.createdAt,
     unread: context.unread(group.id),
-    online: group.isGroup || other === undefined ? null : context.online(other.id),
+    presence: group.isGroup || other === undefined ? null : context.presence(other.id),
     inCall: context.callDmGroupId === group.id,
   };
 }
@@ -257,18 +258,18 @@ export function useDmConversations() {
   const { state: voice } = useVoiceConnection();
   const callDmGroupId = voice.isConnected && voice.contextType === VoiceSessionType.Dm ? (voice.currentDmGroupId ?? null) : null;
   const me = user?.id;
-  const onlineMap = presence.data?.presence;
+  const presenceData = presence.data;
   const conversations = useMemo(
     () =>
       (query.data ?? []).map((group) =>
         toDmConversation(group, {
           me,
           unread: unreadCount,
-          online: (id) => onlineMap?.[id] === true,
+          presence: (id) => bulkPresenceOf(presenceData, id),
           callDmGroupId,
         }),
       ),
-    [query.data, me, unreadCount, onlineMap, callDmGroupId],
+    [query.data, me, unreadCount, presenceData, callDmGroupId],
   );
   // The query itself, for a load face that keeps cached rows through a failed refetch (`useQueryLoadState`).
   return { conversations, query: query as UseQueryResult<DmGroupResponseDto[]> };

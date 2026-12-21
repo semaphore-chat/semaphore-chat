@@ -19,13 +19,13 @@ const dm = (id: string, overrides: Partial<DmConversation>): DmConversation => (
   preview: null,
   at: minutesAgo(0),
   unread: 0,
-  online: false,
+  presence: 'offline',
   inCall: false,
   ...overrides,
 });
 
 export const DMS: DmConversation[] = [
-  dm('gracie', { preview: 'bringing the good snacks friday', at: minutesAgo(0), online: true }),
+  dm('gracie', { preview: 'bringing the good snacks friday', at: minutesAgo(0), presence: 'online' }),
   dm('squad', {
     name: 'dropbear, pri',
     isGroup: true,
@@ -36,9 +36,9 @@ export const DMS: DmConversation[] = [
     preview: 'pri: squad up in 10',
     at: minutesAgo(126),
     unread: 4,
-    online: null,
+    presence: null,
   }),
-  dm('mira', { name: 'Mira Okafor', preview: 'can you review the deck before standup?', at: minutesAgo(230), unread: 1, online: true }),
+  dm('mira', { name: 'Mira Okafor', preview: 'can you review the deck before standup?', at: minutesAgo(230), unread: 1, presence: 'online' }),
   dm('kwam3', { preview: 'gg', at: minutesAgo(60 * 24 + 30) }),
   dm('lan', {
     name: 'Friday LAN organisers',
@@ -50,7 +50,7 @@ export const DMS: DmConversation[] = [
     ],
     preview: 'chlo: see everyone on the 21st',
     at: minutesAgo(60 * 24 * 9),
-    online: null,
+    presence: null,
   }),
 ];
 
@@ -105,7 +105,7 @@ export const LONG_DMS: DmConversation[] = [
     name: 'Bartholomew Featherstonehaugh-Cholmondeley the Third',
     preview: 'this is a very long message that goes on and on about the plans for the weekend and who brings what',
     unread: 128,
-    online: true,
+    presence: 'online',
   }),
   dm('biggroup', {
     name: 'dropbear, pri, gracie + 14',
@@ -113,7 +113,7 @@ export const LONG_DMS: DmConversation[] = [
     people: ['dropbear', 'pri', 'gracie', 'aiko'].map((name) => ({ id: `u-${name}`, name, username: name, avatarFileId: null })),
     preview: 'gracie: a long line from a big group, with many people in it, about nothing much at all really',
     inCall: true,
-    online: null,
+    presence: null,
   }),
 ];
 

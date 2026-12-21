@@ -47,7 +47,7 @@ export function dmTrailingLabel(dm: DmConversation): string | undefined {
   const parts = [
     dm.unread > 0 ? newMessages(dm.unread) : null,
     dm.inCall ? 'in call' : null,
-    dm.online === null ? null : dm.online ? 'online' : 'offline',
+    dm.presence,
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(', ') : undefined;
 }

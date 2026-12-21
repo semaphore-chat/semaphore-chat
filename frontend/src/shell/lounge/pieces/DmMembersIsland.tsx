@@ -11,6 +11,7 @@
 import { useCallback, useContext, useMemo, type JSX } from 'react';
 import { Avatar, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowFocus } from '../../../kit';
 import { useBulkPresence } from '../../../data/members';
+import { bulkPresenceOf, type PresencePayload, type UserPresence } from '../../../data/presence';
 import { toPublicProfile, useProfile } from '../../../data/profile';
 import { ProfileActions } from './profile/ProfileActions';
 import { ProfileViewConnected } from './profile/ProfileView';
@@ -62,7 +63,6 @@ export function DmMembersIsland({ params }: LoungeScreenProps): JSX.Element {
   const { user } = useCurrentUser();
   const me = user?.id;
   const presence = useBulkPresence(group !== undefined);
-  const onlineMap = presence.data?.presence;
   const profile = useContext(UserProfileContext);
   const openProfile = profile?.openProfile;
   const onOpenProfile = useCallback((id: string) => openProfile?.(id), [openProfile]);
@@ -76,7 +76,7 @@ export function DmMembersIsland({ params }: LoungeScreenProps): JSX.Element {
 
   if (!group.isGroup && other !== undefined) {
     return (
-      <OtherPersonProfile person={other} online={onlineMap?.[other.id] === true} />
+      <OtherPersonProfile person={other} presence={bulkPresenceOf(presence.data, other.id)} />
     );
   }
 
@@ -84,7 +84,7 @@ export function DmMembersIsland({ params }: LoungeScreenProps): JSX.Element {
     <GroupMemberList
       members={(group.members ?? []).map((member) => member.user)}
       me={me}
-      online={onlineMap}
+      presenceData={presence.data}
       {...(openProfile ? { onOpenProfile } : {})}
     />
   );
@@ -101,13 +101,13 @@ interface Person {
  * The 1:1's other person: their profile, as the profile Sheet shows it (Discord's conversation profile panel), with
  * the friend button. The conversation's own member entry stands in until the full profile loads.
  */
-function OtherPersonProfile({ person, online }: { person: Person; online: boolean }): JSX.Element {
+function OtherPersonProfile({ person, presence }: { person: Person; presence: UserPresence }): JSX.Element {
   const load = useProfile(person.id);
   const profile = load.state === 'ready' ? load.profile : toPublicProfile(person);
   return (
     <ProfileViewConnected
       profile={profile}
-      presence={online ? 'online' : 'offline'}
+      presence={presence}
       actions={<ProfileActions userId={person.id} own={false} inConversation />}
     />
   );
@@ -116,12 +116,12 @@ function OtherPersonProfile({ person, online }: { person: Person; online: boolea
 function GroupMemberList({
   members,
   me,
-  online,
+  presenceData,
   onOpenProfile,
 }: {
   members: readonly Person[];
   me: string | undefined;
-  online: Readonly<Record<string, boolean>> | undefined;
+  presenceData: PresencePayload | undefined;
   onOpenProfile?: (id: string) => void;
 }): JSX.Element {
   const rows = useMemo(
@@ -142,7 +142,7 @@ function GroupMemberList({
       <div {...list.listProps}>
         <Stack gap="xs">
           {members.map((member) => (
-            <MemberRow key={member.id} member={member} me={me} online={online?.[member.id] === true} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} />
+            <MemberRow key={member.id} member={member} me={me} presence={bulkPresenceOf(presenceData, member.id)} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} />
           ))}
         </Stack>
       </div>
@@ -153,12 +153,12 @@ function GroupMemberList({
 interface MemberRowProps {
   member: Person;
   me: string | undefined;
-  online: boolean;
+  presence: UserPresence;
   focus: RowFocus;
   onOpen?: (id: string) => void;
 }
 
-function MemberRow({ member, me, online, focus, onOpen }: MemberRowProps): JSX.Element {
+function MemberRow({ member, me, presence, focus, onOpen }: MemberRowProps): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(member.avatarUrl ?? null);
   const name = personName(member);
   return (
@@ -166,8 +166,8 @@ function MemberRow({ member, me, online, focus, onOpen }: MemberRowProps): JSX.E
       size="lg"
       primary={member.id === me ? `${name} (you)` : name}
       secondary={`@${member.username}`}
-      muted={!online}
-      leading={<Avatar decorative name={name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={online ? 'online' : 'offline'} />}
+      muted={presence === 'offline'}
+      leading={<Avatar decorative name={name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={presence} />}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
       focus={focus}
     />

@@ -54,6 +54,7 @@ import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall
 import { useDmStageRatio } from '../../../data/dmStageRatio';
 import { dmConversationPath, INBOX_PATH } from '../../../data/inbox';
 import { useBulkPresence } from '../../../data/members';
+import { bulkPresenceOf } from '../../../data/presence';
 import { useTouchFirst } from '../../../data/touchFirst';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import { UserProfileContext } from '../../../contexts/UserProfileContext';
@@ -184,7 +185,8 @@ function DmHeader({
   const me = user?.id;
   const presence = useBulkPresence(group !== undefined);
   const other = getDmOtherUser(group, me);
-  const otherOnline = other === undefined ? null : (presence.data?.presence?.[other.id] === true);
+  const otherPresence = other === undefined ? null : bulkPresenceOf(presence.data, other.id);
+  const otherOnline = otherPresence === null ? null : otherPresence !== 'offline';
   const { blobUrl } = useAuthenticatedImage(other?.avatarUrl ?? null);
   const groupFailure = error === null || error === undefined ? null : getHttpStatus(error);
   const unavailable = group === undefined && (groupFailure === 404 || groupFailure === 403);
@@ -219,7 +221,7 @@ function DmHeader({
         name={other.displayName || other.username}
         src={blobUrl ?? undefined}
         colour={personColour(other.id)}
-        presence={otherOnline === null ? undefined : otherOnline ? 'online' : 'offline'}
+        presence={otherPresence ?? undefined}
       />
     ) : undefined;
 

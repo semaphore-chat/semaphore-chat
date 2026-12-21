@@ -27,9 +27,12 @@ vi.mock('../../../data/profile', () => ({
       status: null,
     },
   }),
-  useOnline: () => undefined,
   useFriendship: () => ({ state: 'unavailable', busy: false, act: vi.fn() }),
   useStartConversation: () => ({ start: vi.fn(), starting: false }),
+}));
+vi.mock('../../../data/presence', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useUserPresence: () => undefined,
 }));
 
 vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));

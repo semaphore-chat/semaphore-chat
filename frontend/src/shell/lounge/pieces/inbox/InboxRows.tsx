@@ -11,6 +11,7 @@ import { memo, type JSX, type ReactNode } from 'react';
 import { Avatar, AvatarStack, Badge, Icon, ListRow, Stack, Text, personColour, type RowFocus } from '../../../../kit';
 import type { DmConversation, InboxMention } from '../../../../data/inbox';
 import { inboxTime } from '../../../../data/inbox';
+import type { UserPresence } from '../../../../data/presence';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { sameRowFocus } from '../sameRowFocus';
 import { dmTrailingLabel, newMessages } from './inboxModel';
@@ -38,7 +39,7 @@ function Trailing({ time, children }: { time: string; children?: ReactNode }): J
   );
 }
 
-function PersonAvatar({ person, presence }: { person: { id: string; name: string; avatarFileId: string | null }; presence?: 'online' | 'offline' }) {
+function PersonAvatar({ person, presence }: { person: { id: string; name: string; avatarFileId: string | null }; presence?: UserPresence }) {
   const { blobUrl } = useAuthenticatedImage(person.avatarFileId);
   return <Avatar decorative name={person.name} src={blobUrl ?? undefined} colour={personColour(person.id)} presence={presence} />;
 }
@@ -56,7 +57,7 @@ function DmRowView({ dm, href, focus, marker, now, busy = false, selected = fals
         <AvatarStack max={2} size="sm" people={dm.people.map((person) => ({ name: person.name, colour: personColour(person.id) }))} />
       </span>
     ) : (
-      <PersonAvatar person={first} presence={dm.online === null ? undefined : dm.online ? 'online' : 'offline'} />
+      <PersonAvatar person={first} presence={dm.presence ?? undefined} />
     );
   return (
     <ListRow

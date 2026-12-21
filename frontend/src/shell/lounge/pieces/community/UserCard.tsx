@@ -18,6 +18,7 @@ import { hasInstanceAdmin, useInstanceAdminAccess } from '../../../../data/insta
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { UserProfileContext } from '../../../../contexts/UserProfileContext';
+import { presenceOf } from '../../../../data/presence';
 
 /** Your mic in the call, as status. */
 export type UserCardMic = 'on' | 'muted' | 'serverMuted' | 'blocked' | 'pushToTalk';
@@ -126,7 +127,7 @@ export function UserCard({
   return (
     <Card padding="md">
       <Stack direction="row" gap="sm">
-        <Avatar name={shownName} src={src} colour={colour} presence={online ? 'online' : 'offline'} />
+        <Avatar name={shownName} src={src} colour={colour} presence={presenceOf(online, false)} />
         <Stack gap="xs" fill>
           <Text variant="name" truncate>
             {shownName}
