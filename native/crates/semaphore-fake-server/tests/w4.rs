@@ -29,6 +29,28 @@ async fn control(client: &reqwest::Client, base: &str, name: &str, body: Value) 
 // ----- DM calls --------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn a_call_right_after_another_starts_later_though_the_clock_stands_still() {
+    let (server, client, base) = showcase().await;
+    let dm = id("dm-launch");
+    let mut me = connect_as(&base, &id("me")).await;
+    for step in ["dm_call_join", "dm_call_leave", "dm_call_join"] {
+        let body = json!({ "dmGroupId": dm, "userId": id("u-samira") });
+        assert_eq!(control(&client, &base, step, body).await.0, 200);
+    }
+    let heard = settle(&server, &mut [&mut me]).await;
+    let starts: Vec<u64> = heard[0]
+        .iter()
+        .filter(|(name, _)| name == "dmVoiceCallStarted")
+        .map(|(_, body)| body["startedAt"].as_u64().unwrap())
+        .collect();
+    assert_eq!(starts.len(), 2);
+    assert!(
+        starts[0] < starts[1],
+        "a client tells calls apart by it: {starts:?}"
+    );
+}
+
+#[tokio::test]
 async fn the_first_refresh_starts_the_call_for_every_member_and_later_joins_are_joins() {
     let (server, client, base) = showcase().await;
     let dm = id("dm-launch");

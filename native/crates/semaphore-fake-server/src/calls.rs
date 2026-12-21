@@ -95,6 +95,9 @@ pub(crate) struct Clip {
 pub(crate) struct Calls {
     /// DM call presence by DM group, in join order.
     pub dm_voice: BTreeMap<String, Vec<VoicePresenceUserDto>>,
+    /// When the last DM call started, in epoch ms: this clock stands still between tests' steps, and
+    /// two real calls never start together.
+    pub last_dm_call_ms: i64,
     /// Who has declined a DM group's call, by group and user: the backend's Redis set, forgotten
     /// when the call ends.
     pub declines: BTreeSet<(String, String)>,
@@ -206,7 +209,8 @@ pub(crate) fn dm_presence(inner: &Inner, group_id: &str) -> Value {
 /// reaches.
 pub(crate) fn dm_join(inner: &Inner, group_id: &str, user_id: &str, members: &[String]) {
     let user = voice_user(inner, user_id);
-    let first = {
+    let now = inner.now().as_millisecond();
+    let started_at = {
         let mut calls = lock(&inner.calls);
         let users = calls.dm_voice.entry(group_id.to_owned()).or_default();
         if users.iter().any(|listed| listed.id == user_id) {
@@ -214,9 +218,13 @@ pub(crate) fn dm_join(inner: &Inner, group_id: &str, user_id: &str, members: &[S
         }
         let first = users.is_empty();
         users.push(user.clone());
-        first
+        first.then(|| {
+            let started = now.max(calls.last_dm_call_ms + 1);
+            calls.last_dm_call_ms = started;
+            started
+        })
     };
-    if first {
+    if let Some(started_at) = started_at {
         inner.emit_to_users(
             members,
             "dmVoiceCallStarted",
@@ -229,7 +237,7 @@ pub(crate) fn dm_join(inner: &Inner, group_id: &str, user_id: &str, members: &[S
                     "displayName": user.display_name,
                     "avatarUrl": user.avatar_url,
                 },
-                "startedAt": inner.now().as_millisecond(),
+                "startedAt": started_at,
             }),
         );
     } else {
