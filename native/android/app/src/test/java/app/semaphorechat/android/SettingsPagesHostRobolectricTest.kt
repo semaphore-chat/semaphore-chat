@@ -211,11 +211,13 @@ class SettingsPagesHostRobolectricTest {
     fun aDirtyCommunityRoleEditorWithMembersOverItIsNotLeftByATapInTheList() {
         show()
         val community = core.communities().first().id
+        model.navigator.openCommunitySettings(community)
+        model.navigator.openCommunitySection(community, CommunitySection.Roles)
+        // After its page is on the stack: a store made before is dropped by the next stack change
+        // the app handles, and the page would edit another one.
         val roles = model.store.communityRoles(community)
         until("the community's roles") { (roles.model.value.roles as? Load.Ready)?.value?.roles?.any { it.editable } == true }
         val role = (roles.model.value.roles as Load.Ready).value.roles.first { it.editable }
-        model.navigator.openCommunitySettings(community)
-        model.navigator.openCommunitySection(community, CommunitySection.Roles)
         model.navigator.openRoleSettings(community, role.id)
         until("the editor") { roles.model.value.editForm(role.id) is Load.Ready }
         // A default role's name is fixed, a permission is not.
