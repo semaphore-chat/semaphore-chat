@@ -98,6 +98,12 @@ export class PresenceGateway
   ): Promise<void> {
     const rooms = await this.presenceService.presenceAudienceRooms(user.id);
     if (rooms.length === 0) return;
+    if (event === ServerEvents.USER_ONLINE) {
+      // The audience lookup awaits the database; a newer handler may have
+      // written a different status since this handler computed its own.
+      const current = await this.presenceService.currentStatus(user.id);
+      if (current !== status) return;
+    }
     this.websocketService.sendToRooms(rooms, event, {
       userId: user.id,
       username: user.username,

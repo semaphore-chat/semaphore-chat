@@ -17,6 +17,69 @@ const USER_LAST_ACTIVE_KEY_PREFIX = 'presence:last-active:';
 const LAST_ACTIVE_TTL_SECONDS = 300; // 5 minutes
 const DEFAULT_TTL_SECONDS = 60; // 1 minute, can be adjusted
 
+/**
+ * Atomically compute the presence status from the live connections and idle
+ * hash, then swap it into the status key. Mirrors computePresenceStatus.
+ *
+ * KEYS: seen, idle, status
+ * ARGV: now, staleAfterMs, graceMs, ttlSeconds
+ * Returns {status, previous}.
+ */
+const UPDATE_STATUS_SCRIPT = `
+local seenKey = KEYS[1]
+local idleKey = KEYS[2]
+local statusKey = KEYS[3]
+local now = tonumber(ARGV[1])
+local staleAfterMs = tonumber(ARGV[2])
+local graceMs = tonumber(ARGV[3])
+local ttlSeconds = tonumber(ARGV[4])
+
+local minScore = string.format('%.0f', now - staleAfterMs)
+local live = redis.call('ZRANGEBYSCORE', seenKey, minScore, '+inf')
+if #live == 0 then
+  redis.call('DEL', statusKey)
+  return {'offline', false}
+end
+
+local idleEntries = redis.call('HGETALL', idleKey)
+local idleSince = {}
+for i = 1, #idleEntries, 2 do
+  idleSince[idleEntries[i]] = idleEntries[i + 1]
+end
+
+local allIdle = true
+local latestIdleSince = nil
+for i = 1, #live do
+  local raw = idleSince[live[i]]
+  if raw == nil then
+    allIdle = false
+    break
+  end
+  local value = nil
+  if raw ~= '1' then
+    value = tonumber(raw)
+  end
+  if value == nil then
+    value = now
+  end
+  if latestIdleSince == nil or value > latestIdleSince then
+    latestIdleSince = value
+  end
+end
+
+local status = 'online'
+if allIdle then
+  local since = latestIdleSince or now
+  if now - since >= graceMs then
+    status = 'idle'
+  end
+end
+
+local previous = redis.call('GETSET', statusKey, status)
+redis.call('EXPIRE', statusKey, ttlSeconds)
+return {status, previous}
+`;
+
 /** How long every live connection must stay idle before the user shows idle. */
 export const IDLE_DISPLAY_GRACE_MS = 5 * 60_000;
 
@@ -411,29 +474,34 @@ export class PresenceService {
   }
 
   /**
-   * Recompute and store the user's broadcast status. The SET ... GET swap is
-   * atomic, so across replicas exactly one writer sees each transition.
+   * Recompute and store the user's broadcast status in one atomic Lua script:
+   * the computation reads the same snapshot it swaps into the status key, so
+   * a replica holding an old computation cannot overwrite a newer status.
    */
   async updateStatus(
     userId: string,
     now: number = Date.now(),
     ttlSeconds: number = DEFAULT_TTL_SECONDS,
   ): Promise<{ changed: boolean; status: PresenceStatus }> {
-    const status = await this.computeStatus(userId, now);
-    const statusKey = USER_STATUS_KEY_PREFIX + userId;
-    if (status === 'offline') {
-      await this.redis.del(statusKey);
-      return { changed: false, status };
-    }
-    // GETSET + EXPIRE in one MULTI: atomic, and unlike SET ... GET it works on
-    // Redis older than 6.2.
-    const results = await this.redis
-      .multi()
-      .getset(statusKey, status)
-      .expire(statusKey, ttlSeconds)
-      .exec();
-    const previous = (results?.[0]?.[1] as string | null | undefined) ?? null;
+    const result = (await this.redis.eval(
+      UPDATE_STATUS_SCRIPT,
+      3,
+      USER_SEEN_KEY_PREFIX + userId,
+      USER_IDLE_KEY_PREFIX + userId,
+      USER_STATUS_KEY_PREFIX + userId,
+      String(now),
+      String(STALE_AFTER_MS),
+      String(this.idleGraceMs()),
+      String(ttlSeconds),
+    )) as [PresenceStatus, string | null];
+    const [status, previous] = result;
+    if (status === 'offline') return { changed: false, status };
     return { changed: previous !== status, status };
+  }
+
+  /** The stored status key, or null when unset. */
+  async currentStatus(userId: string): Promise<string | null> {
+    return (await this.redis.get(USER_STATUS_KEY_PREFIX + userId)) ?? null;
   }
 
   /**
@@ -449,13 +517,24 @@ export class PresenceService {
     const online = await this.isOnline(userId);
     if (!online) return false;
 
-    // Only live connections count: a crashed replica's stale socket id must not
-    // hold the user active forever.
-    const liveConnections = await this.redis.zrangebyscore(
-      USER_SEEN_KEY_PREFIX + userId,
-      Date.now() - STALE_AFTER_MS,
-      '+inf',
-    );
+    const seenKey = USER_SEEN_KEY_PREFIX + userId;
+    const seenExists = await this.redis.exists(seenKey);
+    let liveConnections: string[];
+    if (!seenExists) {
+      // Rolling-deploy fallback: replicas from before seen-tracking don't write
+      // presence:seen:<uid>. Remove this fallback one release later.
+      liveConnections = await this.redis.smembers(
+        USER_CONNECTIONS_KEY_PREFIX + userId,
+      );
+    } else {
+      // Only live connections count: a crashed replica's stale socket id must
+      // not hold the user active forever.
+      liveConnections = await this.redis.zrangebyscore(
+        seenKey,
+        Date.now() - STALE_AFTER_MS,
+        '+inf',
+      );
+    }
     if (liveConnections.length === 0) return false;
 
     // Check idle hash — if ANY live connection is NOT in the idle hash, user is active
@@ -576,6 +655,15 @@ export class PresenceService {
       );
 
       if (!presenceExists) {
+        // A live connection seen by a replica still writing seen keys means the
+        // user is not gone; skip them rather than deleting their keys.
+        const liveSeen = await this.redis.zcount(
+          USER_SEEN_KEY_PREFIX + userId,
+          Date.now() - STALE_AFTER_MS,
+          '+inf',
+        );
+        if (liveSeen > 0) continue;
+
         // Presence expired but user is still in set - clean up
         await this.redis.srem(ONLINE_USERS_SET, userId);
         await this.redis.del(USER_CONNECTIONS_KEY_PREFIX + userId);

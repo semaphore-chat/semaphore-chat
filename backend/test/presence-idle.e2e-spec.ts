@@ -7,6 +7,7 @@ import * as request from 'supertest';
 import type { AuthenticatedSocket } from '@/common/utils/socket.utils';
 import { RoomsService } from '@/rooms/rooms.service';
 import { WebsocketService } from '@/websocket/websocket.service';
+import { PresenceService } from '@/presence/presence.service';
 import {
   createE2eApp,
   E2eApp,
@@ -32,6 +33,7 @@ describe('Idle presence (e2e)', () => {
   let targetId: string;
   let targetToken: string;
   let communityId: string;
+  let watcher: Socket;
   const sockets: Socket[] = [];
   const received: { event: string; payload: unknown }[] = [];
 
@@ -96,6 +98,23 @@ describe('Idle presence (e2e)', () => {
       .timeout(5000)
       .emitWithAck(ClientEvents.PRESENCE_ONLINE, { idle }) as Promise<string>;
 
+  async function createUser(
+    username: string,
+    joinCommunity: boolean,
+  ): Promise<{ id: string; token: string }> {
+    const creds = { username, password: 'Password123!' };
+    const { id } = await registerUser(app, creds);
+    const { accessToken } = await loginUser(app, username, creds.password);
+    if (joinCommunity) {
+      await http()
+        .post('/api/membership')
+        .set('Authorization', auth(ownerToken))
+        .send({ userId: id, communityId })
+        .expect(201);
+    }
+    return { id, token: accessToken };
+  }
+
   beforeAll(async () => {
     previousGrace = process.env.PRESENCE_IDLE_GRACE_MS;
     process.env.PRESENCE_IDLE_GRACE_MS = String(GRACE_MS);
@@ -129,6 +148,9 @@ describe('Idle presence (e2e)', () => {
       .set('Authorization', auth(ownerToken))
       .send({ userId: targetId, communityId })
       .expect(201);
+
+    watcher = await connect(ownerToken, true);
+    await subscribe(watcher);
   });
 
   afterAll(async () => {
@@ -144,9 +166,6 @@ describe('Idle presence (e2e)', () => {
 
   it('shows idle only after every socket is idle past the grace and online again on activity', async () => {
     // Watcher is in the same community so it receives the target's presence.
-    const watcher = await connect(ownerToken, true);
-    await subscribe(watcher);
-
     const idleSocket = await connect(targetToken, false);
     const activeSocket = await connect(targetToken, false);
 
@@ -253,5 +272,130 @@ describe('Idle presence (e2e)', () => {
       isOnline: true,
       status: 'online',
     });
+  });
+
+  it('broadcasts idle when the last active socket disconnects and only an idle socket remains', async () => {
+    const target = await createUser('pi-drop-active', true);
+    const from = received.length;
+
+    const idleSocket = await connect(target.token, false);
+    const activeSocket = await connect(target.token, false);
+    await expect(presenceOnline(idleSocket, true)).resolves.toBe('ACK');
+    await waitForEvent(
+      ServerEvents.USER_ONLINE,
+      (p) => p.userId === target.id && p.status === 'online',
+      from,
+    );
+    await expect(presenceOnline(activeSocket, false)).resolves.toBe('ACK');
+
+    await new Promise((r) => setTimeout(r, GRACE_MS + 200));
+    activeSocket.close();
+
+    const idleEvent = await waitForEvent(
+      ServerEvents.USER_ONLINE,
+      (p) => p.userId === target.id && p.status === 'idle',
+      from,
+    );
+    expect(idleEvent.payload).toMatchObject({
+      userId: target.id,
+      status: 'idle',
+    });
+
+    idleSocket.close();
+  });
+
+  it('sends exactly one userOnline before the grace ends when one socket is active and one idle', async () => {
+    const target = await createUser('pi-mixed', true);
+    const from = received.length;
+
+    const idleSocket = await connect(target.token, false);
+    const activeSocket = await connect(target.token, false);
+    await expect(presenceOnline(idleSocket, true)).resolves.toBe('ACK');
+    await waitForEvent(
+      ServerEvents.USER_ONLINE,
+      (p) => p.userId === target.id && p.status === 'online',
+      from,
+    );
+    await expect(presenceOnline(activeSocket, false)).resolves.toBe('ACK');
+    await new Promise((r) => setTimeout(r, 100));
+
+    const onlineEvents = received
+      .slice(from)
+      .filter(
+        (entry) =>
+          entry.event === String(ServerEvents.USER_ONLINE) &&
+          (entry.payload as Record<string, unknown>).userId === target.id,
+      );
+    expect(onlineEvents).toHaveLength(1);
+    expect(onlineEvents[0].payload).toMatchObject({
+      userId: target.id,
+      status: 'online',
+    });
+
+    idleSocket.close();
+    activeSocket.close();
+  });
+
+  it('hides a target’s idle state from a user with no shared community, DM or friendship', async () => {
+    const target = await createUser('pi-hidden-idle', true);
+    const stranger = await createUser('pi-stranger', false);
+    const idleSocket = await connect(target.token, false);
+
+    await expect(presenceOnline(idleSocket, true)).resolves.toBe('ACK');
+    await new Promise((r) => setTimeout(r, GRACE_MS + 200));
+    await expect(presenceOnline(idleSocket, true)).resolves.toBe('ACK');
+
+    const asOwner = await http()
+      .get(`/api/presence/user/${target.id}`)
+      .set('Authorization', auth(ownerToken))
+      .expect(200);
+    expect(asOwner.body).toEqual({
+      userId: target.id,
+      isOnline: true,
+      status: 'idle',
+    });
+
+    const single = await http()
+      .get(`/api/presence/user/${target.id}`)
+      .set('Authorization', auth(stranger.token))
+      .expect(200);
+    expect(single.body).toEqual({
+      userId: target.id,
+      isOnline: false,
+      status: 'offline',
+    });
+
+    const bulk = await http()
+      .get('/api/presence/users/bulk')
+      .set('Authorization', auth(stranger.token))
+      .expect(200);
+    const bulkBody = bulk.body as {
+      presence: Record<string, boolean>;
+      idleUserIds: string[];
+    };
+    expect(bulkBody.presence[target.id]).toBeFalsy();
+    expect(bulkBody.idleUserIds).not.toContain(target.id);
+
+    idleSocket.close();
+  });
+
+  it('reports changed once for a real status change and not again', async () => {
+    const target = await createUser('pi-changed', true);
+    const presence = app.get(PresenceService);
+    const idleSocket = await connect(target.token, false);
+
+    await expect(presenceOnline(idleSocket, true)).resolves.toBe('ACK');
+    await new Promise((r) => setTimeout(r, GRACE_MS + 200));
+
+    await expect(presence.updateStatus(target.id)).resolves.toEqual({
+      changed: true,
+      status: 'idle',
+    });
+    await expect(presence.updateStatus(target.id)).resolves.toEqual({
+      changed: false,
+      status: 'idle',
+    });
+
+    idleSocket.close();
   });
 });

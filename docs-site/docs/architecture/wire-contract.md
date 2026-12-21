@@ -66,7 +66,7 @@ Presence is per user and goes only to the people who already see online/offline 
 
 REST: `GET /api/presence/user/:userId` returns `status` and `isOnline` (`status !== 'offline'`). The bulk and multi-user endpoints return `presence` plus `idleUserIds`, the idle subset of the `true` keys (idle users remain `true`). The community endpoint returns `onlineUserIds`, `onlineCount` and `idleUserIds`; idle users are included in `onlineUserIds` and `onlineCount`. A missing `idleUserIds` from an older server means nobody is idle.
 
-The server derives idle from the `idle` flag clients send on `presenceOnline` (the same flag that says push may be delivered): a user shows idle once every live connection has been idle for at least five minutes. One active device keeps the user online. Idle is a display state only; it never removes the user from online counts or lists.
+The server derives idle from the `idle` flag clients send on `presenceOnline` (the same flag that says push may be delivered): a user shows idle once every live connection has been idle for at least five minutes. One active device keeps the user online. Idle is a display state only; it never removes the user from online counts or lists. Broadcasts can still arrive out of order across replicas in rare races; clients refetch presence on reconnect.
 
 ## Push notifications
 
