@@ -79,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Native desktop: the call returns to your mic and speakers when they are plugged in again** (or stays on the default if they won't open), and the video player's controls stay readable over a tall video. (#1413)
 - **Android: the instance role editor and the instance settings ask before unsaved changes are left.** Leaving them by Back or a tap in the settings list now shows the "Careful" bar instead of dropping what you typed. (#1404)
+- **The Android app no longer flashes an empty chat when a channel opens at its first unread message,** and no longer places the list from the previous visit's messages when you open the channel again: a command's result now waits for the messages it loaded. (#1319)
 - **Pins and reactions keep what you chose, in the native apps.** On a slow connection, a message you unpinned right after pinning it could stay pinned, and tapping two reactions quickly could make one of yours disappear from your screen. (#1402)
 - **Android: joining a call right after leaving one keeps the new call running in the background.** The last call's stop could take the new call's background service down, and a slow hang-up could end the new call. The app also no longer crashes when that service, or the one that keeps it connected, is stopped and started within a few milliseconds. (#1399)
 - **A DM call you already declined or answered no longer rings a second time** when its other alert (push or live) arrives late, in the native apps. (#1395)

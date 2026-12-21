@@ -108,7 +108,7 @@ sealed interface CoreNotice {
 class CoreStore(
     private val core: SemaphoreCoreInterface,
     private val scope: CoroutineScope,
-    events: ReceiveChannel<CoreEvent>,
+    private val events: ReceiveChannel<CoreEvent>,
     /** Where core's notifications are shown and withdrawn (AndroidNotifier in the app). */
     private val notifier: Notifier = Notifier.None,
     /** Core's `play_sound`, cached for push, whose payload cannot carry a user's settings. */
@@ -247,27 +247,37 @@ class CoreStore(
     init {
         scope.launch {
             while (true) {
-                // Events first whenever both are waiting: a request made after core sent an event
-                // (a command that returned) then always runs after that event is applied.
+                // Events first whenever both are waiting.
                 val first = select<Input?> {
                     events.onReceiveCatching { it.getOrNull()?.let(Input::Event) }
                     requests.onReceive { it }
                 } ?: break
-                val burst = mutableListOf(first)
-                while (true) {
-                    burst += events.tryReceive().getOrNull()?.let(Input::Event)
-                        ?: requests.tryReceive().getOrNull()
-                        ?: break
+                val burst = mutableListOf<Input>()
+                var next: Input? = first
+                while (next != null) {
+                    // A request goes behind every event core sent before it was made (a command
+                    // that returned, and the rows it loaded). Looking at the events before taking
+                    // the request isn't enough: both can arrive between the two looks. Once the
+                    // request is in hand, its events are in the channel.
+                    if (next !is Input.Event) {
+                        while (true) burst += waitingEvent() ?: break
+                    }
+                    burst += next
+                    next = waitingEvent() ?: requests.tryReceive().getOrNull()
                 }
                 apply(burst)
             }
         }
     }
 
+    /** The next event already sent, if there is one. */
+    private fun waitingEvent(): Input? = events.tryReceive().getOrNull()?.let(Input::Event)
+
     /**
      * Runs [block] on the collector, after every event core has sent so far. A command's result
-     * is applied this way: core sends a command's list changes before the command returns, so the
-     * state built after it holds them (and core's flags, read then, agree with the rows).
+     * is applied this way: a command returns only once core has sent its list changes (the FFI's
+     * `run` waits for their delivery), so the state built after it holds them (and core's flags,
+     * read then, agree with the rows).
      */
     private fun onCollector(block: () -> Unit) {
         requests.trySend(Input.Run(block))

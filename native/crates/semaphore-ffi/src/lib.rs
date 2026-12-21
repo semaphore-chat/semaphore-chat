@@ -20,7 +20,10 @@
 //! - [`SemaphoreCore::run`] (async exports) spawns the command onto the host's runtime and awaits
 //!   its result. Dropping the awaiting future, as a cancelled Kotlin coroutine or Swift task does,
 //!   leaves the command running to the end. A command cut in half could leave a sign-in stuck
-//!   half way, or drop a rotated refresh token before it is stored.
+//!   half way, or drop a rotated refresh token before it is stored. It returns once the listener
+//!   has had every event the command caused, so an app that queues events and results in the order
+//!   they arrive applies a command's rows before its result. A listener must therefore never block
+//!   on an async export.
 //! - [`SemaphoreCore::sync`] (sync exports) runs on the caller's thread inside the runtime's
 //!   context, because `resume` and `network_changed` reach the socket, which spawns.
 //!
@@ -1034,7 +1037,10 @@ impl SemaphoreCore {
     }
 
     /// Runs an async command on the host's runtime and waits for it; see the module docs. The
-    /// task outlives the returned future: dropping that only stops waiting.
+    /// task outlives the returned future: dropping that only stops waiting. Returns after the
+    /// listener has had the command's events, even those another thread is delivering.
+    /// A runtime shut down during that wait drops the task, so the caller sees the command as
+    /// abandoned even when its work was done: the same answer as a shutdown during the command.
     pub(crate) async fn run<F, Fut, R>(&self, command: F) -> R
     where
         F: FnOnce(Core) -> Fut,
@@ -1042,6 +1048,14 @@ impl SemaphoreCore {
         R: Abandoned + Send + 'static,
     {
         let core = self.core.clone();
+        let command = move |core: Core| {
+            let running = command(core.clone());
+            async move {
+                let result = running.await;
+                core.events_delivered().await;
+                result
+            }
+        };
         match &self.runtime {
             None => command(core).await,
             Some(runtime) => {
@@ -1555,6 +1569,55 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Holds its first event until released, as a listener called on another thread may be slow.
+    struct SlowListener {
+        entered: std::sync::mpsc::Sender<()>,
+        release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        seen: Mutex<Vec<CoreEvent>>,
+    }
+    impl CoreListener for SlowListener {
+        fn on_event(&self, event: CoreEvent) {
+            if let Some(release) = self.release.lock().unwrap().take() {
+                self.entered.send(()).unwrap();
+                release.recv().unwrap();
+            }
+            self.seen.lock().unwrap().push(event);
+        }
+    }
+
+    /// The apps apply a command's result after the events it caused (#1319): a command that ends
+    /// while another thread is delivering must not return before its own events are out.
+    #[test]
+    fn a_command_returns_only_once_its_events_reached_the_listener() {
+        use std::future::Future;
+        let (entered, in_listener) = std::sync::mpsc::channel();
+        let (go, release) = std::sync::mpsc::channel();
+        let listener = Arc::new(SlowListener {
+            entered,
+            release: Mutex::new(Some(release)),
+            seen: Mutex::default(),
+        });
+        let core = SemaphoreCore::new(Arc::new(FixedClock), listener.clone());
+        let elsewhere = core.clone();
+        let delivering = std::thread::spawn(move || elsewhere.suspend());
+        in_listener.recv().unwrap();
+
+        let mut command = std::pin::pin!(core.run(|core| async move {
+            core.resume();
+        }));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            command.as_mut().poll(&mut context).is_pending(),
+            "the command returned with its event still undelivered"
+        );
+        assert_eq!(core.connection(), ConnectionState::Disconnected, "it ran");
+
+        go.send(()).unwrap();
+        delivering.join().unwrap();
+        assert!(command.as_mut().poll(&mut context).is_ready());
+        assert_eq!(listener.seen.lock().unwrap().len(), 2);
     }
 
     #[test]
