@@ -22,7 +22,7 @@ mod stories;
 #[cfg(test)]
 mod tests;
 
-use crate::kit::{Variant, spacing, text};
+use crate::kit::{Variant, spacing, text, with_tip};
 use crate::messages::{CacheKind, Media, MediaSource, MediaState, SizeHint};
 use crate::panel::common::{design_icon, icon_button, is_phone};
 use crate::theme::SemTheme;
@@ -401,8 +401,9 @@ impl EmojiPicker {
                 )
             }
         };
+        let name = matches!(cell, Cell::Custom(_)).then(|| label.clone());
         let picked = cell.clone();
-        base::Button::new(ElementId::Name(id))
+        let button = base::Button::new(ElementId::Name(id))
             .accessibility_label(label)
             .selected(active)
             .flex_1()
@@ -416,8 +417,12 @@ impl EmojiPicker {
             .when(active, |cell| cell.bg(selected))
             .hover(move |style| style.bg(hover))
             .child(content)
-            .on_click(cx.listener(move |this, _, _, cx| this.pick(&picked, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |this, _, _, cx| this.pick(&picked, cx)));
+        // A community's emoji are small and alike: the pointer names them.
+        match name {
+            Some(name) => with_tip(button, name).into_any_element(),
+            None => button.into_any_element(),
+        }
     }
 
     /// The scroller's children: per section a header, then its rows of `COLUMNS`.

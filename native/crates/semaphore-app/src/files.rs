@@ -505,10 +505,13 @@ impl MediaSource for AppMedia {
         };
         let file_id = self
             .core
-            .custom_emoji_by_id(community, emoji_id.to_owned())
+            .custom_emoji_by_id(community.clone(), emoji_id.to_owned())
             .map(|emoji| emoji.file_id);
         match file_id {
             Some(file_id) => self.fetch_file(file_path(&file_id, false), file_id, false),
+            // Unknown only once the list is here: until then a row keeps the emoji's room rather
+            // than flickering through its `:name:`.
+            None if !self.core.custom_emojis_loaded(community) => MediaRef::Pending,
             None => MediaRef::Missing,
         }
     }

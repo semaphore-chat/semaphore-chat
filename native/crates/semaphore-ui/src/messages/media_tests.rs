@@ -1188,3 +1188,47 @@ fn a_custom_reaction_chip_is_labelled_with_the_emoji_name(cx: &mut TestAppContex
         "an emoji the source doesn't know keeps the old label"
     );
 }
+
+/// Emoji "gone" has no picture to come; "slow" is still on its way.
+struct SomeGone(StoryMedia);
+
+impl MediaSource for SomeGone {
+    fn attachment(&self, attachment: &AttachmentView) -> MediaRef {
+        self.0.attachment(attachment)
+    }
+    fn emoji(&self, emoji_id: &str) -> MediaRef {
+        match emoji_id {
+            "gone" => MediaRef::Missing,
+            _ => MediaRef::Pending,
+        }
+    }
+    fn avatar(&self, file_id: &str) -> MediaRef {
+        self.0.avatar(file_id)
+    }
+}
+
+#[gpui_kit::test]
+fn a_deleted_custom_emoji_reads_as_its_name_and_a_loading_one_does_not(cx: &mut TestAppContext) {
+    let row = fixture::message(
+        1,
+        fixture::me(),
+        NOW_MS,
+        fixture::Body::default()
+            .emoji("gone", "old_wave")
+            .text(" and ")
+            .emoji("slow", "party"),
+    );
+    let (view, cx, _) = open(cx, vec![row], Rc::new(SomeGone(StoryMedia::new())), false);
+    let words = view.read_with(cx, |view, _| {
+        let row = view.shared.rows.borrow().by_seq(1).cloned().expect("a row");
+        let text = view.shared.prepared_for(&row).text.clone();
+        text.segments
+            .iter()
+            .map(|segment| crate::kit::chat::shown(segment, true))
+            .collect::<String>()
+    });
+    assert_eq!(
+        words,
+        format!(":old_wave: and {}", semaphore_core::text::EMOJI_PLACEHOLDER)
+    );
+}

@@ -10,7 +10,7 @@ use super::fonts::Fonts;
 use super::format::TimeFormat;
 use super::media::{CacheKind, Media, MediaRef, MediaState, SizeHint, contain};
 use super::seen::{self, SeenState};
-use super::segments::{DrawnMap, RowText, row_text};
+use super::segments::{DrawnMap, RowText, row_text, row_text_without};
 use super::selection::Selection;
 use super::store::RowStore;
 use super::text;
@@ -86,6 +86,7 @@ pub(crate) struct Separator {
 }
 
 /// What a row needs repainting, held until the row's `revision` changes.
+#[derive(Clone)]
 pub(crate) struct Prepared {
     revision: u64,
     /// The words as the kit's segments, and where they sit as drawn.
@@ -95,6 +96,8 @@ pub(crate) struct Prepared {
     pub full_time: SharedString,
     pub author: SharedString,
     pub mentions_me: bool,
+    /// The emoji segments `text` writes as `:name:`, having no picture to draw.
+    gone: Vec<usize>,
 }
 
 /// State row elements read while they lay out and paint, when the view can't be borrowed.
@@ -561,6 +564,7 @@ fn prepare(row: &MessageRow, shared: &Shared) -> Prepared {
         full_time: shared.time.full(row.sent_at_ms).into(),
         author,
         mentions_me: text::mentions_user(row, &shared.me_id),
+        gone: Vec::new(),
     }
 }
 
@@ -1436,7 +1440,7 @@ pub(crate) fn render_row(
             .and_then(|embed| render_gif(shared, &row, embed, window, cx));
         let has_gif = gif.is_some();
         if !has_gif && !prepared.text.segments.is_empty() {
-            let words = render_words(shared, &row, &prepared.text, window, cx);
+            let words = render_words(shared, &row, &prepared, window, cx);
             // A moderator is sent a removed message's words: they go under "[Message deleted]".
             body = Some(match body.take() {
                 Some(removed) => div()
@@ -1734,17 +1738,13 @@ fn link_label(url: &str) -> String {
 fn render_words(
     shared: &Rc<Shared>,
     row: &Arc<MessageRow>,
-    text: &Rc<RowText>,
+    prepared: &Rc<Prepared>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let seq = row.seq;
-    let selected = shared
-        .selection
-        .get()
-        .and_then(|selection| selection.range_in(row))
-        .map(|range| text.map.range_to_drawn(range));
-    let emoji: Vec<Option<MediaState>> = text
+    let emoji: Vec<Option<MediaState>> = prepared
+        .text
         .emoji_ids
         .iter()
         .map(|id| {
@@ -1754,6 +1754,31 @@ fn render_words(
             })
         })
         .collect();
+    // An emoji with no picture to come reads as its name. The words are written again only when
+    // which ones those are changes.
+    let gone = emoji
+        .iter()
+        .enumerate()
+        .filter(|(_, state)| matches!(state, Some(MediaState::Failed)))
+        .map(|(index, _)| index);
+    let text = if gone.clone().eq(prepared.gone.iter().copied()) {
+        prepared.text.clone()
+    } else {
+        let gone: Vec<usize> = gone.collect();
+        let text = Rc::new(row_text_without(row, &shared.me_id, &gone));
+        let again = Prepared {
+            text: text.clone(),
+            gone,
+            ..(**prepared).clone()
+        };
+        shared.prepared.borrow_mut().insert(seq, Rc::new(again));
+        text
+    };
+    let selected = shared
+        .selection
+        .get()
+        .and_then(|selection| selection.range_in(row))
+        .map(|range| text.map.range_to_drawn(range));
     let record_shared = shared.clone();
     let record_map = text.clone();
     let paint_shared = shared.clone();
