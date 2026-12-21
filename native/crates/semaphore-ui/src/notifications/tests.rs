@@ -194,6 +194,33 @@ fn new_hours_carry_the_local_zone_and_cleared_ones_are_empty() {
 }
 
 #[test]
+fn only_until_changed_sends_both_hours() {
+    let mut form = SettingsForm::new(NotificationSettings {
+        dnd: true,
+        dnd_start: Some("22:00".into()),
+        dnd_end: Some("07:00".into()),
+        ..NotificationSettings::default()
+    });
+    form.set_time(false, "09:00");
+    let patch = form.patch(None).unwrap();
+    assert_eq!(patch.dnd_start.as_deref(), Some("22:00"));
+    assert_eq!(patch.dnd_end.as_deref(), Some("09:00"));
+}
+
+#[test]
+fn turning_dnd_on_sends_the_hours_it_shows() {
+    let mut form = SettingsForm::new(NotificationSettings {
+        dnd_start: Some("23:00".into()),
+        dnd_end: Some("06:00".into()),
+        ..NotificationSettings::default()
+    });
+    form.set_dnd(true);
+    let patch = form.patch(None).unwrap();
+    assert_eq!(patch.dnd_start.as_deref(), Some("23:00"));
+    assert_eq!(patch.dnd_end.as_deref(), Some("06:00"));
+}
+
+#[test]
 fn hours_saved_without_a_zone_get_one_on_the_next_save() {
     let saved = NotificationSettings {
         dnd: true,
