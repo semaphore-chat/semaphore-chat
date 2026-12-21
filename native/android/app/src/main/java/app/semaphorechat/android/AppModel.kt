@@ -8,7 +8,13 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.RemotePictures
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.Frame
+import app.semaphorechat.android.screens.SettleDefaults
+import app.semaphorechat.android.screens.frameOf
+import app.semaphorechat.android.screens.settle
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.DmDetailsModel
@@ -30,7 +36,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -140,6 +151,14 @@ class AppModel(
     private val inForeground: () -> Boolean = { true },
 ) {
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
+
+    private val widthRangeState = MutableStateFlow(WidthRange.Phone)
+
+    /** The window's width range, set by the screen (see [setWidthRange]); a phone until it says. */
+    val widthRange: StateFlow<WidthRange> = widthRangeState
+
+    /** The last channel opened in each community, for the list's default detail at Compact and Wide. */
+    private val lastViewed = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** Create an account, Forgot password and Reset password, over sign-in. */
     val auth = AuthStore(
@@ -310,12 +329,16 @@ class AppModel(
         scope.launch {
             navigator.stack.collect { routes ->
                 when (val top = routes.lastOrNull()) {
-                    is Route.Channel -> recents.opened(ShareTarget.Channel(top.communityId, top.channelId).key)
+                    is Route.Channel -> {
+                        lastViewed[top.communityId] = top.channelId
+                        recents.opened(ShareTarget.Channel(top.communityId, top.channelId).key)
+                    }
                     is Route.Dm -> recents.opened(ShareTarget.Dm(top.id).key)
                     else -> Unit
                 }
             }
         }
+        scope.launch { settleLounge() }
         if (lastServer == null) {
             navigator.reset(Route.Connect)
         } else {
@@ -774,7 +797,38 @@ class AppModel(
 
     fun openChannel(id: String) {
         val community = navigator.community ?: return
-        navigator.push(Route.Channel(community, id))
+        navigator.openChannelFromList(community, id)
+    }
+
+    /** The window's width range changed (a rotation, a fold, a resized window). */
+    fun setWidthRange(range: WidthRange) {
+        widthRangeState.value = range
+    }
+
+    /**
+     * At Compact and Wide a list with nothing open beside it opens its default detail (the last
+     * channel viewed, else the first; Friends for the inbox), as the web and the desktop do. Only
+     * in the Lounge: settings stay a full screen until they have their own two panes. A phone
+     * never settles, and what is open is never replaced.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun settleLounge() {
+        combine(navigator.stack, widthRange) { stack, range -> stack to range }
+            .flatMapLatest { (stack, range) ->
+                val id = (stack.last() as? Route.Community)?.id
+                if (id == null) {
+                    flowOf(Triple(stack, range, emptyMap<String, Load<CommunityChannels>>()))
+                } else {
+                    store.watch(id).map { Triple(stack, range, mapOf(id to it)) }
+                }
+            }
+            .collect { (stack, range, channels) ->
+                if (frameOf(stack) !is Frame.Lounge) return@collect
+                val next = settle(stack, range, SettleDefaults(channels = channels, lastViewed = lastViewed.toMap()))
+                    ?: return@collect
+                // The stack as it was read: another change in between settles on its own turn.
+                if (navigator.stack.value == stack) navigator.push(next)
+            }
     }
 
     /** The Join button of a voice room: its pre-join sheet, read from core. */
@@ -1382,12 +1436,19 @@ class AppModel(
 
     /** The system Back with no overlay open: one screen back, or `false` for the platform's. A
      * settings section left this way drops its draft; a rotation only hides it. */
-    fun back(): Boolean {
+    fun back(range: WidthRange = widthRange.value): Boolean {
         val section = (navigator.top as? Route.Settings)?.section
-        val popped = navigator.pop()
+        val popped = navigator.back(backRange(range))
         if (popped && section != null) store.settings.close(section)
         return popped
     }
+
+    /** Back has somewhere to go inside the app at [range] (else the platform takes it). */
+    fun canBack(range: WidthRange = widthRange.value): Boolean = navigator.canBack(backRange(range))
+
+    /** Two panes' Back rules apply to the Lounge; settings are a full screen at every width for now. */
+    private fun backRange(range: WidthRange): WidthRange =
+        if (frameOf(navigator.stack.value) is Frame.Lounge) range else WidthRange.Phone
 
     companion object {
         fun summaryOf(info: ServerInfo) = ServerSummary(

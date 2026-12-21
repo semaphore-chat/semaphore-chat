@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import app.semaphorechat.android.kit.layout.LocalDetailBeside
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -507,8 +508,8 @@ fun ChatScreen(
         }
     }
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
-        Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
+    PaneColumn {
+        PaneIsland(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
             // A DM with someone the reader blocked: no calls either, as no messages (#1259).
             val blockedPartner = (composer.access as? ComposerAccess.Blocked)?.kind is BlockedKind.BlockedUser
             ChatHeader(header, actions, callsBlocked = blockedPartner)
@@ -903,7 +904,9 @@ private fun ChatHeader(header: ChatHeaderModel, actions: ChatActions, callsBlock
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
         val dm = header.dm
-        IconButton(Icons.ArrowLeft, label = if (dm != null) ChatText.BACK_TO_INBOX else LoungeText.BACK, onClick = onBack)
+        if (!(header.firstLevel && LocalDetailBeside.current)) {
+            IconButton(Icons.ArrowLeft, label = if (dm != null) ChatText.BACK_TO_INBOX else LoungeText.BACK, onClick = onBack)
+        }
         if (dm == null) {
             Icon(
                 when (header.icon) {

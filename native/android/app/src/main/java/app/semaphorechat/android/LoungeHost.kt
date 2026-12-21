@@ -30,6 +30,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
@@ -58,10 +61,18 @@ import app.semaphorechat.android.screens.FriendsSummary
 import app.semaphorechat.android.screens.FullscreenWindow
 import app.semaphorechat.android.screens.GifTab
 import app.semaphorechat.android.screens.InboxActions
-import app.semaphorechat.android.screens.InboxScreen
+import app.semaphorechat.android.screens.CommunityHomeCentre
+import app.semaphorechat.android.screens.CommunityLeft
+import app.semaphorechat.android.screens.CommunityMenuOverlay
+import app.semaphorechat.android.screens.Frame
+import app.semaphorechat.android.screens.InboxLeft
+import app.semaphorechat.android.screens.LoungeLayout
+import app.semaphorechat.android.screens.LoungePaneText
+import app.semaphorechat.android.screens.MentionOptionsSheet
+import app.semaphorechat.android.screens.Overlay
+import app.semaphorechat.android.screens.phonePaneOf
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
-import app.semaphorechat.android.screens.LoungeScreen
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.ParticipantActions
 import app.semaphorechat.android.screens.PrivacyModel
@@ -82,12 +93,18 @@ import uniffi.semaphore.Conversation
 
 private val NO_PRIVACY: kotlinx.coroutines.flow.StateFlow<PrivacyModel> = kotlinx.coroutines.flow.MutableStateFlow(PrivacyModel())
 
-/** The Lounge's left pane: the community's home (its channels) or the inbox (its conversations). */
+/**
+ * The Lounge's left pane: the community's home (its channels) or the inbox (its conversations).
+ * [selected] is the page open beside it (its row is the highlighted one). A pane a phone is not
+ * showing ([shown] false) stays composed and keeps its state, but draws no sheet: its sheets are
+ * over the frame, and there is nothing of the list on screen for them to belong to.
+ */
 @Composable
 internal fun LoungeLeft(
     model: AppModel,
     route: Route,
-    inboxCount: Int,
+    selected: Route?,
+    shown: Boolean,
     onNewMessage: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenChannelMenu: (String) -> Unit,
@@ -97,8 +114,6 @@ internal fun LoungeLeft(
             val context = LocalContext.current
             val communities by model.store.communities.collectOnMain()
             val canCreateCommunity by model.store.communityAdd.canCreate.collectOnMain()
-            val allOpen by model.allOpen.collectOnMain()
-            val query by model.sheetQuery.collectOnMain()
             val community = route.id?.let { id -> (communities as? Load.Ready)?.value?.firstOrNull { it.id == id } }
             val home = community?.let {
                 val channels by remember(it.id) { model.store.watch(it.id) }.collectOnMain()
@@ -136,41 +151,47 @@ internal fun LoungeLeft(
                     onCreateChannel = channelAdmin?.let { store -> { store.openCreate(CreateOrigin.Home) } },
                 )
             }
-            LoungeScreen(
+            var menuOpen by rememberSaveable(route.id) { mutableStateOf(false) }
+            val menu = CommunityMenuModel.of(adminState?.rights)
+            CommunityLeft(
                 communities = communities,
                 home = home,
-                allOpen = allOpen,
-                sheetQuery = query,
-                onSheetQuery = model::onSheetQuery,
-                onOpenCommunity = model::openCommunity,
-                onOpenAll = model::openAll,
-                onCloseAll = model::closeAll,
                 onOpenChannel = model::openChannel,
                 onRetry = model.store::retry,
                 onJoinVoice = { communityId, channelId ->
                     model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
                 },
-                inboxCount = inboxCount,
-                onOpenInbox = model::openInbox,
-                onOpenSettings = model::openSettings,
-                onSignOut = model.signOut::ask,
                 onOpenMembers = onOpenMembers,
                 onAddCommunity = model::addCommunity,
                 canCreateCommunity = canCreateCommunity,
                 onChannelOptions = onOpenChannelMenu,
-                leave = CommunityLeaveModel(leavePhase, inCall),
-                leaveActions = leaveActions,
-                menu = CommunityMenuModel.of(adminState?.rights),
-                menuActions = menuActions,
+                selectedChannelId = (selected as? Route.Channel)?.channelId,
+                onOpenMenu = if (home != null && leaveActions != null) ({ menuOpen = true }) else null,
+                menuOpen = menuOpen,
+                // CREATE_CHANNEL: a "+" on "Channels" (the web's section title).
+                onCreateChannel = menuActions.onCreateChannel?.takeIf { menu.createChannel },
             )
-            if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
-            if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
+            if (shown) {
+                // Over the whole frame, not inside the list's island.
+                Overlay {
+                    if (home != null && leaveActions != null) {
+                        CommunityMenuOverlay(
+                            home,
+                            CommunityLeaveModel(leavePhase, inCall),
+                            leaveActions,
+                            menu,
+                            menuActions,
+                            open = menuOpen,
+                            onClose = { menuOpen = false },
+                        )
+                    }
+                    if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
+                    if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
+                }
+            }
         }
         Route.Inbox -> {
             val context = LocalContext.current
-            val communities by model.store.communities.collectOnMain()
-            val allOpen by model.allOpen.collectOnMain()
-            val query by model.sheetQuery.collectOnMain()
             val inbox by model.store.inbox.state.collectOnMain()
             // Shown after a cold start too (a tapped DM notification): its lists load from here.
             LaunchedEffect(Unit) { model.store.watchInbox() }
@@ -194,25 +215,113 @@ internal fun LoungeLeft(
                     onDismiss = model.store.inbox::dismiss,
                 )
             }
-            InboxScreen(
-                communities = communities,
+            InboxLeft(
                 inbox = inbox,
                 format = format,
                 actions = actions,
-                allOpen = allOpen,
-                sheetQuery = query,
-                onSheetQuery = model::onSheetQuery,
-                onOpenCommunity = model::openCommunity,
-                onOpenAll = model::openAll,
-                onCloseAll = model::closeAll,
-                onOpenSettings = model::openSettings,
-                onSignOut = model.signOut::ask,
-                onAddCommunity = model::addCommunity,
                 friends = (friends.data as? Load.Ready)?.value?.summary ?: FriendsSummary(),
+                selectedDmId = (selected as? Route.Dm)?.id,
+                friendsSelected = selected == Route.Friends,
             )
+            if (shown) Overlay { MentionOptionsSheet(inbox, actions) }
         }
         else -> Unit
     }
+}
+
+/**
+ * The Lounge: [LoungeLayout] with the list ([LoungeLeft]) and the detail ([LoungeDetail]) of the
+ * [frame] composed together, at every width. A phone shows one of them; Compact and Wide both,
+ * with [callSlot] (the call bar) under the list. Both panes keep their place in the composition
+ * when the width changes, so a conversation survives a rotation or a fold.
+ */
+@Composable
+internal fun LoungeHost(
+    model: AppModel,
+    frame: Frame.Lounge,
+    /** The whole stack: a page over another page (not directly over the list) keeps its Back. */
+    stack: List<Route>,
+    inboxCount: Int,
+    links: LinkOpener,
+    calls: LoungeCalls,
+    callSlot: (@Composable () -> Unit)?,
+    onNewMessage: () -> Unit,
+    onOpenDmDetails: () -> Unit,
+    onOpenMembers: () -> Unit,
+    onOpenChannelMenu: (String) -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onAddFriend: () -> Unit,
+) {
+    val communities by model.store.communities.collectOnMain()
+    val allOpen by model.allOpen.collectOnMain()
+    val query by model.sheetQuery.collectOnMain()
+    val place = frame.place
+    val phonePane = phonePaneOf(frame)
+    val phone = LocalWidthRange.current == WidthRange.Phone
+    val leftShown = !phone || phonePane == PhonePane.Left
+    val detail = frame.detail
+    val beneath = stack.getOrNull(stack.lastIndex - 1)
+    val firstLevel = beneath == place || beneath == Route.Friends
+    LoungeLayout(
+        communities = communities,
+        current = (place as? Route.Community)?.id,
+        inboxCurrent = place == Route.Inbox,
+        inboxCount = inboxCount,
+        allOpen = allOpen,
+        sheetQuery = query,
+        onSheetQuery = model::onSheetQuery,
+        onOpenCommunity = model::openCommunity,
+        onOpenInbox = model::openInbox,
+        onOpenAll = model::openAll,
+        onCloseAll = model::closeAll,
+        leftLabel = if (place == Route.Inbox) LoungePaneText.CONVERSATIONS else LoungePaneText.CHANNELS,
+        left = {
+            LoungeLeft(
+                model = model,
+                route = place,
+                selected = detail,
+                shown = leftShown,
+                onNewMessage = onNewMessage,
+                onOpenMembers = onOpenMembers,
+                onOpenChannelMenu = onOpenChannelMenu,
+            )
+        },
+        centre = {
+            if (detail != null) {
+                LoungeDetail(
+                    model = model,
+                    route = detail,
+                    links = links,
+                    calls = calls,
+                    onOpenDmDetails = onOpenDmDetails,
+                    onOpenMembers = onOpenMembers,
+                    onOpenChannelMenu = onOpenChannelMenu,
+                    onOpenProfile = onOpenProfile,
+                    onAddFriend = onAddFriend,
+                    firstLevel = firstLevel,
+                )
+            } else if (place is Route.Community) {
+                LoungeHomeCentre(model, place, onOpenMembers)
+            }
+        },
+        onOpenSettings = model::openSettings,
+        onSignOut = model.signOut::ask,
+        onAddCommunity = model::addCommunity,
+        onRetry = model.store::retry,
+        phonePane = phonePane,
+        callSlot = callSlot,
+    )
+}
+
+/** The centre of a community with no channel open: its name, a line and Members. */
+@Composable
+private fun LoungeHomeCentre(model: AppModel, place: Route.Community, onOpenMembers: () -> Unit) {
+    val id = place.id ?: return
+    val communities by model.store.communities.collectOnMain()
+    val community = (communities as? Load.Ready)?.value?.firstOrNull { it.id == id } ?: return
+    val channels by remember(id) { model.store.watch(id) }.collectOnMain()
+    val members by remember(id) { model.store.watchMembers(id) }.collectOnMain()
+    CommunityHomeCentre(CommunityHomeModel(community, channels, onlineCount(members)), onOpenMembers, model.store::retry)
 }
 
 /** The call state and controls the Lounge's detail screens need from Screens. */
@@ -244,6 +353,8 @@ internal fun LoungeDetail(
     onOpenChannelMenu: (String) -> Unit,
     onOpenProfile: (String) -> Unit,
     onAddFriend: () -> Unit,
+    /** [route] is the first page over its list (not a #mention's channel over another): beside it, no Back. */
+    firstLevel: Boolean = false,
 ) {
     when (route) {
         Route.Friends -> FriendsHost(model, onAddFriend = onAddFriend, onOpenProfile = onOpenProfile)
@@ -264,8 +375,8 @@ internal fun LoungeDetail(
                 elsewhere = calls.call?.roomName?.takeIf { !here },
             )
             val name = row?.let { dmItem(it, null).name }.orEmpty()
-            val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel) }
-                ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel)
+            val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel, firstLevel = firstLevel) }
+                ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel, firstLevel = firstLevel)
             val callActions = DmCallActions(
                 onCall = { video -> calls.onDmCall(route.id, name.ifBlank { ringHere?.name.orEmpty() }, video) },
                 onOpenCall = model::openCurrentCall,
@@ -319,7 +430,7 @@ internal fun LoungeDetail(
                     links,
                     remember(route.channelId) { model.chat(route.channelId, route.communityId) },
                     remember(route.communityId, route.channelId) { model.composer(route.communityId, route.channelId) },
-                    ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true),
+                    ChatHeaderModel(channel?.name.orEmpty(), channel?.icon ?: app.semaphorechat.android.screens.ChannelIcon.Hash, communityName, members = true, menu = true, firstLevel = firstLevel),
                     onOpenMembers = onOpenMembers,
                     onOpenChannelMenu = { onOpenChannelMenu(route.channelId) },
                     onOpenProfile = onOpenProfile,

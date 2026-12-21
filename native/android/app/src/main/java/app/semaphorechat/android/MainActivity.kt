@@ -101,6 +101,11 @@ import app.semaphorechat.android.screens.busy
 import app.semaphorechat.android.screens.callStatusLine
 import app.semaphorechat.android.screens.micOff
 import androidx.lifecycle.Lifecycle
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.screens.Frame
+import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.frameOf
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
@@ -371,7 +376,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     }
     // Back with no overlay open goes one screen back; at the root, to the platform (the activity
     // finishes). Registered before the screens', so an open sheet takes the Back first.
-    BackHandler(enabled = stack.size > 1) { model.back() }
+    // At Compact and Wide a page over its list beside it is the last one: Back goes to the platform.
+    val range = LocalWidthRange.current
+    LaunchedEffect(range) { model.setWidthRange(range) }
+    BackHandler(enabled = model.canBack(range)) { model.back(range) }
     var notice by remember { mutableStateOf<String?>(null) }
     // Emitted from CoreStore's collector, a worker: collected on the main thread.
     LaunchedEffect(model) {
@@ -561,6 +569,32 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         onDmCall = onDmCall,
     )
 
+    // The call bar: in the top overlay on a phone (and outside the Lounge), under the list at
+    // Compact and Wide.
+    @Composable
+    fun CallBarRow(current: VoiceCallModel) {
+        CallBar(
+            roomName = current.roomName,
+            status = callStatusLine(current.status, current.reconnectAttempt),
+            muted = micOff(current),
+            deafened = current.deafened,
+            onMute = onMute,
+            onDeafen = voice::toggleDeafen,
+            onLeave = voice::leave,
+            busy = current.status.busy(),
+            onOpen = model::openCurrentCall,
+            quality = current.selfQuality(),
+            onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
+            pushToTalkHeld = current.pushToTalkHeld,
+            pushToTalkEnabled = pushToTalkButtonEnabled(current),
+            micAllowed = current.micAllowed,
+            serverMuted = current.serverMuted,
+            cameraOn = current.cameraOn,
+            onFlipCamera = voice::switchCamera,
+        )
+    }
+
+    val callInSlot = range != WidthRange.Phone && frameOf(stack) is Frame.Lounge
     Box {
         val route = stack.last()
         when (route) {
@@ -654,25 +688,24 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     )
                 }
             }
-            is Route.Community, Route.Inbox -> LoungeLeft(
-                model = model,
-                route = route,
-                inboxCount = inboxCounts.total,
-                onNewMessage = { composing = true },
-                onOpenMembers = { membersOpen = true },
-                onOpenChannelMenu = { channelMenuFor = it },
-            )
-            Route.Friends, is Route.Dm, is Route.Search, is Route.DmCall, is Route.Channel, is Route.Thread, is Route.Voice -> LoungeDetail(
-                model = model,
-                route = route,
-                links = links,
-                calls = loungeCalls,
-                onOpenDmDetails = { dmSheet = DmSheet.Details },
-                onOpenMembers = { membersOpen = true },
-                onOpenChannelMenu = { channelMenuFor = it },
-                onOpenProfile = openProfile,
-                onAddFriend = { addingFriend = true },
-            )
+            is Route.Community, Route.Inbox, Route.Friends, is Route.Dm, is Route.Search, is Route.DmCall,
+            is Route.Channel, is Route.Thread, is Route.Voice -> (frameOf(stack) as? Frame.Lounge)?.let { frame ->
+                LoungeHost(
+                    model = model,
+                    frame = frame,
+                    stack = stack,
+                    inboxCount = inboxCounts.total,
+                    links = links,
+                    calls = loungeCalls,
+                    callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
+                    onNewMessage = { composing = true },
+                    onOpenDmDetails = { dmSheet = DmSheet.Details },
+                    onOpenMembers = { membersOpen = true },
+                    onOpenChannelMenu = { channelMenuFor = it },
+                    onOpenProfile = openProfile,
+                    onAddFriend = { addingFriend = true },
+                )
+            }
             is Route.Settings -> SettingsHost(model, route, updates, openWeb)
             is Route.CommunitySettings -> CommunitySettingsHost(model, route)
             is Route.InstanceAdmin -> InstanceAdminHost(model, route, openWeb)
@@ -686,30 +719,16 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             Route.Licences -> LicencesHost(model)
         }
         Column(
-            modifier = Modifier.fillMaxWidth().safeDrawingPadding().padding(Tokens.Space.Md).align(Alignment.TopCenter),
+            // At Compact and Wide the Lounge's centre island starts after its left column: the
+            // notices sit over the centre, not over the list and its call bar.
+            modifier = Modifier.fillMaxWidth().safeDrawingPadding()
+                .then(if (callInSlot) Modifier.padding(start = Tokens.Layout.Gutter + Tokens.Layout.LeftColumn + Tokens.Layout.Gutter) else Modifier)
+                .padding(Tokens.Space.Md).align(Alignment.TopCenter),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
         ) {
             val current = call
-            if (callBarVisible(route, current) && current != null) {
-                CallBar(
-                    roomName = current.roomName,
-                    status = callStatusLine(current.status, current.reconnectAttempt),
-                    muted = micOff(current),
-                    deafened = current.deafened,
-                    onMute = onMute,
-                    onDeafen = voice::toggleDeafen,
-                    onLeave = voice::leave,
-                    busy = current.status.busy(),
-                    onOpen = model::openCurrentCall,
-                    quality = current.selfQuality(),
-                    onPushToTalk = if (current.pushToTalk) voice::setPushToTalkHeld else null,
-                    pushToTalkHeld = current.pushToTalkHeld,
-                    pushToTalkEnabled = pushToTalkButtonEnabled(current),
-                    micAllowed = current.micAllowed,
-                    serverMuted = current.serverMuted,
-                    cameraOn = current.cameraOn,
-                    onFlipCamera = voice::switchCamera,
-                )
+            if (!callInSlot && callBarVisible(route, current) && current != null) {
+                CallBarRow(current)
             }
             // A newer release from the signed feed: a non-blocking row, on every screen but the
             // Updates section that has the same controls.

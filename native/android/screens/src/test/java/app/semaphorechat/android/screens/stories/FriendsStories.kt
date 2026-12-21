@@ -101,3 +101,7 @@ val FRIENDS_STORIES: List<Story> = listOf(
         Add(AddFriendModel(query = "new", status = SearchStatus.Ready, people = FOUND.takeLast(1), error = "You can't send a friend request to this user."))
     },
 )
+
+/** Friends as the Lounge's centre: no Back arrow beside the inbox. */
+@Composable
+internal fun WideFriends() = Friends(ready(FriendsTab.All))

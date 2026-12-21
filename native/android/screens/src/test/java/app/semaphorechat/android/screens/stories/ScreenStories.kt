@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.kit.layout.PhonePane
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -307,3 +308,36 @@ val SCREEN_STORIES: List<Story> = listOf(
         Lounge(communities = Load.Ready(emptyList()), home = null, allOpen = true)
     },
 )
+
+/**
+ * The Lounge for the wide stories: the Lumen community's list with [selectedChannelId] open, and
+ * [centre] beside it (the community home when null); [callSlot] is the call bar under the list.
+ * A phone shows [phonePane] only.
+ */
+@Composable
+internal fun WideLounge(
+    home: CommunityHomeModel? = CommunityHomeModel(LUMEN, Load.Ready(LUMEN_CHANNELS), online = 12),
+    selectedChannelId: String? = null,
+    phonePane: PhonePane = PhonePane.Left,
+    callSlot: (@Composable () -> Unit)? = null,
+    centre: (@Composable () -> Unit)? = null,
+) = LoungeScreen(
+    Load.Ready(COMMUNITIES), home, false, "", ignore, ignore, none, none, ignore, none,
+    onOpenMembers = none,
+    onAddCommunity = {},
+    leaveActions = CommunityLeaveActions(none, none, none),
+    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none),
+    selectedChannelId = selectedChannelId,
+    centre = centre,
+    phonePane = phonePane,
+    callSlot = callSlot,
+)
+
+/** Lumen's id of the `design` channel (the chat the wide stories open). */
+internal const val WIDE_CHANNEL = "ch-design"
+
+/** Lumen with only voice rooms: no text channel to open. */
+internal val WIDE_VOICE_ONLY = CommunityHomeModel(LUMEN, Load.Ready(CommunityChannels(emptyList(), LUMEN_CHANNELS.voice)), online = 12)
+
+internal val WIDE_LOADING = CommunityHomeModel(LUMEN, Load.Loading, online = 12)
+

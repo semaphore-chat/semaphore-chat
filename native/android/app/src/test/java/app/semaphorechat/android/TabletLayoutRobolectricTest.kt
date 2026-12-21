@@ -1,0 +1,239 @@
+// Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
+
+package app.semaphorechat.android
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
+import app.semaphorechat.android.kit.KitPalette
+import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.SemaphoreTheme
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.layout.LocalDetailBeside
+import app.semaphorechat.android.kit.layout.LocalInPane
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.Frame
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.LoungeLayout
+import app.semaphorechat.android.screens.LoungePaneText
+import app.semaphorechat.android.screens.Navigator
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.SettleDefaults
+import app.semaphorechat.android.screens.TextChannelItem
+import app.semaphorechat.android.screens.frameOf
+import app.semaphorechat.android.screens.phonePaneOf
+import app.semaphorechat.android.screens.settle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * The Lounge on a tablet or an unfolded phone, with the app's own navigator, frame and settle
+ * rules and [LoungeLayout], over stand-in panes (a list; a chat with a draft field and a message
+ * list, which keep their state in the composition like the real ones): the list and the chat side
+ * by side, the default channel opened for a bare list, a width change that keeps the draft and the
+ * scroll position, and Back at each width. The real panes need a signed-in core, which the device
+ * tests drive (DeviceChatTest).
+ */
+@RunWith(NativeSharingTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w1280dp-h800dp-xhdpi")
+class TabletLayoutRobolectricTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val communities = listOf(CommunitySummary("c1", "Lumen Studio"))
+    private val channels = CommunityChannels(
+        listOf(TextChannelItem("general", "general"), TextChannelItem("design", "design")),
+        emptyList(),
+    )
+    private val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+    private val navigator = Navigator(Route.Community("c1"))
+    private var range by mutableStateOf(WidthRange.Wide)
+    private val lastViewed = mutableMapOf<String, String>()
+    private lateinit var scroll: LazyListState
+    private var chatInPane: Boolean? = null
+    private var chatBeside: Boolean? = null
+
+    private fun pane(label: String) = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, label))
+
+    /** [AppModel]'s settle collector and Screens' Lounge branch, over stand-in panes. */
+    @Composable
+    private fun Lounge() {
+        val stack by navigator.stack.collectAsState()
+        val current = range
+        LaunchedEffect(stack, current) {
+            (stack.last() as? Route.Channel)?.let { lastViewed[it.communityId] = it.channelId }
+            settle(stack, current, SettleDefaults(channels = mapOf("c1" to Load.Ready(channels)), lastViewed = lastViewed))
+                ?.let { navigator.push(it) }
+        }
+        val frame = frameOf(stack) as Frame.Lounge
+        CompositionLocalProvider(LocalWidthRange provides current) {
+            LoungeLayout(
+                communities = Load.Ready(communities),
+                current = "c1",
+                inboxCurrent = false,
+                inboxCount = 0,
+                allOpen = false,
+                sheetQuery = "",
+                onSheetQuery = {},
+                onOpenCommunity = {},
+                onOpenInbox = {},
+                onOpenAll = {},
+                onCloseAll = {},
+                leftLabel = LoungePaneText.CHANNELS,
+                left = { Text("the channel list") },
+                centre = { (frame.detail as? Route.Channel)?.let { Chat(it) } },
+                onRetry = {},
+                phonePane = phonePaneOf(frame),
+            )
+        }
+    }
+
+    @Composable
+    private fun Chat(route: Route.Channel) {
+        // As ConversationChat: keyed by the channel, so another channel is a new chat.
+        key(route.channelId) {
+            chatInPane = LocalInPane.current
+            chatBeside = LocalDetailBeside.current
+            var draft by remember { mutableStateOf("") }
+            scroll = rememberLazyListState()
+            Column {
+                Text("chat in ${route.channelId}")
+                LazyColumn(Modifier.testTag("messages"), state = scroll) { items((0 until 60).toList()) { Text("message $it") } }
+                BasicTextField(draft, { draft = it }, Modifier.testTag("draft"))
+            }
+        }
+    }
+
+    private fun show() {
+        rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun aTabletOpensTheDefaultChannelBesideTheList() {
+        show()
+        assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), navigator.stack.value)
+        pane(LoungePaneText.CHANNELS).assertExists()
+        pane(LoungePaneText.CENTRE).assertExists()
+        rule.onNodeWithText("the channel list").assertExists()
+        rule.onNodeWithText("chat in general").assertExists()
+        assertEquals("in the centre island", true, chatInPane)
+        assertEquals("with the list beside it", true, chatBeside)
+        // Opening a channel puts focus on a pane, never in the field: no keyboard by itself.
+        rule.onNodeWithTag("draft").assertIsNotFocused()
+    }
+
+    @Test
+    fun theDraftAndTheScrollPositionSurviveAWidthChangeInOneComposition() {
+        show()
+        rule.onNodeWithTag("draft").performTextInput("half a thought")
+        rule.onNodeWithTag("messages").performScrollToIndex(30)
+        rule.waitForIdle()
+        val first = scroll.firstVisibleItemIndex
+        assertTrue("scrolled", first > 0)
+        val chat = scroll
+
+        rule.runOnIdle { range = WidthRange.Phone }
+        rule.waitForIdle()
+        // A phone: the chat alone, as the screen draws itself; the list is kept but not shown.
+        rule.onNodeWithText("chat in general").assertExists()
+        rule.onNodeWithText("the channel list").assertDoesNotExist()
+        pane(LoungePaneText.CHANNELS).assertDoesNotExist()
+        assertEquals("a bare detail on a phone", false, chatInPane)
+        assertEquals(false, chatBeside)
+        rule.onNodeWithTag("draft").assertExists()
+        assertTrue("the same list state", chat === scroll)
+        // The window is a different height, so the first row on screen may differ by one or two.
+        assertTrue("the scroll position", kotlin.math.abs(first - scroll.firstVisibleItemIndex) <= 3)
+
+        rule.runOnIdle { range = WidthRange.Compact }
+        rule.waitForIdle()
+        rule.onNodeWithText("the channel list").assertExists()
+        assertEquals(true, chatInPane)
+        assertTrue("the same list state after unfolding", chat === scroll)
+        assertTrue(kotlin.math.abs(first - scroll.firstVisibleItemIndex) <= 3)
+        rule.onNodeWithText("half a thought", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aPhoneShowsTheListAndBackFromAChatReturnsToIt() {
+        range = WidthRange.Phone
+        show()
+        // A phone never settles: the list is what it shows.
+        assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        rule.onNodeWithText("the channel list").assertExists()
+        navigator.openChannelFromList("c1", "design")
+        rule.waitForIdle()
+        rule.onNodeWithText("chat in design").assertExists()
+        rule.onNodeWithText("the channel list").assertDoesNotExist()
+        assertTrue(navigator.canBack(WidthRange.Phone))
+        assertTrue(navigator.back(WidthRange.Phone))
+        rule.waitForIdle()
+        rule.onNodeWithText("the channel list").assertExists()
+        rule.onNodeWithText("chat in design").assertDoesNotExist()
+    }
+
+    @Test
+    fun backAtTheRootOfATabletLeavesTheAppAndAChannelTapReplacesTheChannel() {
+        show()
+        assertFalse("[community, channel] has no Back inside the app", navigator.canBack(WidthRange.Wide))
+        assertFalse(navigator.back(WidthRange.Wide))
+        navigator.openChannelFromList("c1", "design")
+        rule.waitForIdle()
+        rule.onNodeWithText("chat in design").assertExists()
+        assertEquals(
+            "the stack does not grow channel after channel",
+            listOf(Route.Community("c1"), Route.Channel("c1", "design")),
+            navigator.stack.value,
+        )
+    }
+
+    @Test
+    fun foldingAfterTheDefaultChannelOpenedKeepsTheLastViewedOneOnTheNextUnfold() {
+        show()
+        navigator.openChannelFromList("c1", "design")
+        rule.waitForIdle()
+        rule.runOnIdle { range = WidthRange.Phone }
+        rule.waitForIdle()
+        assertTrue(navigator.back(WidthRange.Phone))
+        rule.waitForIdle()
+        rule.onNodeWithText("the channel list").assertExists()
+        rule.onNodeWithText("chat in design").assertDoesNotExist()
+        rule.runOnIdle { range = WidthRange.Compact }
+        rule.waitForIdle()
+        rule.onNodeWithText("chat in design").assertExists()
+        rule.onNodeWithText("the channel list").assertExists()
+    }
+}

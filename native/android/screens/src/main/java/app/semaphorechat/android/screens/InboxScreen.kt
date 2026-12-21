@@ -58,6 +58,7 @@ import app.semaphorechat.android.kit.TabsVariant
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.personColour
 
 private const val INBOX_SKELETON_ROWS = 6
@@ -112,34 +113,17 @@ fun InboxScreen(
     onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
     /** The Friends entry above the tabs (online friends, requests waiting); absent: none. */
     friends: FriendsSummary? = null,
+    /** The conversation open in the centre: its row is the selected one. */
+    selectedDmId: String? = null,
+    /** Friends is open in the centre: its entry is the selected one. */
+    friendsSelected: Boolean = false,
+    /** The centre island at Compact and Wide, and what a phone shows with [phonePane] Centre. */
+    centre: (@Composable () -> Unit)? = null,
+    phonePane: PhonePane = PhonePane.Left,
+    /** The call bar under the list at Compact and Wide. */
+    callSlot: (@Composable () -> Unit)? = null,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        InboxFrame(
-            communities, inbox, format, actions, allOpen, sheetQuery, onSheetQuery, onOpenCommunity, onOpenAll,
-            onCloseAll, onOpenSettings, onSignOut, onAddCommunity, friends,
-        )
-        MentionOptionsSheet(inbox, actions)
-    }
-}
-
-@Composable
-private fun InboxFrame(
-    communities: Load<List<CommunitySummary>>,
-    inbox: InboxModel,
-    format: ChatFormat,
-    actions: InboxActions,
-    allOpen: Boolean,
-    sheetQuery: String,
-    onSheetQuery: (String) -> Unit,
-    onOpenCommunity: (String) -> Unit,
-    onOpenAll: () -> Unit,
-    onCloseAll: () -> Unit,
-    onOpenSettings: (() -> Unit)?,
-    onSignOut: (() -> Unit)?,
-    onAddCommunity: ((CommunityAddStart) -> Unit)?,
-    friends: FriendsSummary?,
-) {
-    LoungeFrame(
+    LoungeLayout(
         communities = communities,
         current = null,
         inboxCurrent = true,
@@ -151,25 +135,46 @@ private fun InboxFrame(
         onOpenInbox = {},
         onOpenAll = onOpenAll,
         onCloseAll = onCloseAll,
+        leftLabel = LoungePaneText.CONVERSATIONS,
+        left = {
+            InboxLeft(inbox, format, actions, friends, selectedDmId, friendsSelected)
+            Overlay { MentionOptionsSheet(inbox, actions) }
+        },
+        centre = centre ?: {},
         onOpenSettings = onOpenSettings,
         onSignOut = onSignOut,
         onAddCommunity = onAddCommunity,
         onRetry = actions.onRetry,
-    ) {
-        Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-            InboxPane(inbox, format, actions, friends)
-        }
-    }
+        phonePane = phonePane,
+        callSlot = callSlot,
+    )
+}
+
+/**
+ * The inbox's list, drawn in the Lounge's left island (which the frame draws): the title, the
+ * Friends entry, the tabs and the conversations and mentions. [selectedDmId] and [friendsSelected]
+ * mark the page open beside it.
+ */
+@Composable
+fun InboxLeft(
+    inbox: InboxModel,
+    format: ChatFormat,
+    actions: InboxActions,
+    friends: FriendsSummary?,
+    selectedDmId: String? = null,
+    friendsSelected: Boolean = false,
+) {
+    InboxPane(inbox, format, actions, friends, selectedDmId, friendsSelected)
 }
 
 @Composable
-private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions, friends: FriendsSummary?) {
+private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions, friends: FriendsSummary?, selectedDmId: String?, friendsSelected: Boolean) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Text(InboxText.TITLE, variant = TextVariant.Title, heading = true) }
             IconButton(Icons.Pencil, label = PeopleText.NEW_MESSAGE, onClick = actions.onNewMessage)
         }
-        friends?.let { FriendsEntry(it, actions.onOpenFriends) }
+        friends?.let { FriendsEntry(it, selected = friendsSelected, onClick = actions.onOpenFriends) }
         Tabs(
             tabs = InboxTab.entries.map { tab ->
                 TabItem(tab.name, tab.label, count = inbox.counts.of(tab).takeIf { it > 0 })
@@ -195,13 +200,13 @@ private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActio
                 message = face.message,
                 action = AlertAction(InboxText.TRY_AGAIN, actions.onRetry),
             )
-            is Load.Ready -> InboxList(inbox, face.value, format, actions)
+            is Load.Ready -> InboxList(inbox, face.value, format, actions, selectedDmId)
         }
     }
 }
 
 @Composable
-private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatFormat, actions: InboxActions) {
+private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatFormat, actions: InboxActions, selectedDmId: String?) {
     val mentions = (inbox.mentions as? Load.Ready)?.value.orEmpty()
     val pages = inbox.pages()
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
@@ -245,7 +250,7 @@ private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatF
         ) {
             items(rows, key = { it.key }) { row ->
                 when (row) {
-                    is InboxRowItem.Dm -> DmRow(row.dm, format) { actions.onOpenDm(row.dm.id) }
+                    is InboxRowItem.Dm -> DmRow(row.dm, format, selected = row.dm.id == selectedDmId) { actions.onOpenDm(row.dm.id) }
                     is InboxRowItem.Mention -> MentionRow(
                         row.mention,
                         format,
@@ -277,9 +282,10 @@ private fun InboxList(inbox: InboxModel, rows: List<InboxRowItem>, format: ChatF
 
 /** A conversation's row (the web's `DmRow`): who, the last message, its time, the unread count. */
 @Composable
-private fun DmRow(dm: DmItem, format: ChatFormat, onClick: () -> Unit) {
+private fun DmRow(dm: DmItem, format: ChatFormat, selected: Boolean, onClick: () -> Unit) {
     ListRow(
         dm.name,
+        selected = selected,
         secondary = dm.preview ?: InboxText.NO_MESSAGES_YET,
         size = ListRowSize.Lg,
         unread = dm.unread > 0,
@@ -343,7 +349,7 @@ private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> 
  * is gone from the list.
  */
 @Composable
-private fun MentionOptionsSheet(inbox: InboxModel, actions: InboxActions) {
+fun MentionOptionsSheet(inbox: InboxModel, actions: InboxActions) {
     val options = inbox.options
     val mention = options?.let { open -> (inbox.mentions as? Load.Ready)?.value?.firstOrNull { it.id == open.id } }
     Sheet(

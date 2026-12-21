@@ -445,3 +445,9 @@ val CHAT_STORIES: List<Story> = listOf(
         ThreadChat(ready(replies), ThreadHeaderModel(following = true, loading = false, replyCount = 30), parent)
     },
 ) + ACTION_STORIES
+
+/** The `design` channel's chat as the Lounge's centre: first page over its list, so no Back arrow beside it. */
+@Composable
+internal fun WideChat() {
+    WithImages { ChatScreen(HEADER.copy(members = true, menu = true, firstLevel = true), ready(CONVERSATION), FORMAT, ChatActions()) }
+}

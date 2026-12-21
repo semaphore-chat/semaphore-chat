@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import app.semaphorechat.android.kit.layout.LocalInPane
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -183,7 +184,9 @@ fun SearchScreen(
     LaunchedEffect(searched) {
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0)
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(Tokens.Space.Sm)) {
+    // In a pane (Compact and Wide) the template has drawn the safe area; a phone's search is bare.
+    val framed = if (LocalInPane.current) Modifier else Modifier.safeDrawingPadding().imePadding()
+    Column(Modifier.fillMaxSize().then(framed).padding(Tokens.Space.Sm)) {
         Row(
             Modifier.fillMaxWidth().padding(bottom = Tokens.Space.Sm),
             verticalAlignment = Alignment.CenterVertically,

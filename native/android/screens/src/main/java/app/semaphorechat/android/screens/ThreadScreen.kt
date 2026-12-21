@@ -128,8 +128,8 @@ fun ThreadScreen(
     val entries = remember(parent, chat.messages, format) { threadEntries(parent, chat.messages, format) }
     val gone = thread.failed != null && chat.messages.isEmpty() && parent == null
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
-            Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
+        PaneColumn {
+            PaneIsland(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
                 ThreadHeader(thread, channelName, backLabel, onBack = actions.onBack, onFollow = actions.onFollowThread)
                 ConnectionLine(chat.connection)
                 Box(Modifier.weight(1f).fillMaxWidth()) {

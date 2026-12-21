@@ -190,8 +190,8 @@ fun VoiceCallScreen(
         )
         return
     }
-    Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm)) {
-        Island(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
+    PaneBox(modifier) {
+        PaneIsland(Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
             CallHeader(model, onOutput, onMore, onSoundboard, onFlipCamera)
             callErrorLine(model)?.let {
                 Box(Modifier.padding(top = Tokens.Space.Sm)) { Alert(AlertSeverity.Danger, message = it) }

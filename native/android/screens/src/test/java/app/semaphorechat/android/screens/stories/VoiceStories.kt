@@ -530,3 +530,7 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-soundboard-narrow") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS)), width = 320) },
     Story("screen-voice-soundboard-landscape") { Soundboard(CallSoundboardModel(Load.Ready(MANY_SOUNDS), playing = "m2"), height = 360) },
 )
+
+/** A call of four as the Lounge's centre (the stage). */
+@Composable
+internal fun WideCall() = Call(call(people = CLEAN(4)))
