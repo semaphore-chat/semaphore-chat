@@ -8,6 +8,7 @@ mod assets;
 mod behaviour;
 mod bus;
 pub(crate) mod chat;
+pub(crate) mod clipboard_keys;
 mod controls;
 mod display;
 #[cfg(feature = "stories")]
