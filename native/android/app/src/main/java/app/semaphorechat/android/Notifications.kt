@@ -153,6 +153,14 @@ object NotifyChannels {
 
     /** A DM call ringing while another call is up: a short buzz, no ringtone into that call. */
     const val CALL_WAITING = "call_waiting"
+
+    /**
+     * The "Answering" screen of a call answered from a headset, car or watch: high importance so
+     * its full-screen intent opens over the lock screen, with no sound and no vibration (the ring
+     * is over). Not [INCOMING_CALLS]: that one rings. Made only where DM calls go through Telecom
+     * ([IncomingCallNotification.createAnsweringChannel]).
+     */
+    const val ANSWERING = "call_answering"
 }
 
 /** Core's tag for a conversation's notification (`notify.rs`): one per conversation, `dm:<id>`. */

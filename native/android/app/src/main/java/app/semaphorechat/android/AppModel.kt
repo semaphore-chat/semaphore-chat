@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.kit.layout.WidthRange
+import app.semaphorechat.android.telecom.TelecomCallController
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.LoungeSettler
@@ -840,11 +841,37 @@ class AppModel(
         if (!tap.answer) runCatching { core.pushIncomingCall(tap.ring.toPushed()) }
         openDm(tap.ring.dmGroupId)
         if (tap.answer) {
+            // First, so Telecom's call is answered before its ring is gone (else it ends as missed).
+            answerRing(tap.ring.dmGroupId, tap.ring.name, false)
             // Core holds the ring until the join runs: stop its ringtone now, without declining.
             runCatching { core.stopRingFor(tap.ring.dmGroupId) }
             runCatching { AppLog.d(TAG, "call answered dm=${tap.ring.dmGroupId}") }
-            answerState.value = AnswerRequest(tap.ring.dmGroupId, tap.ring.name)
         }
+    }
+
+    /** Telecom's controller, when it holds the incoming calls (a session's lifetime); null: no Telecom. */
+    @Volatile
+    var telecom: TelecomCallController? = null
+
+    private val ringNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * Answer pressed here (the in-app prompt, the notification, the full-screen ring): through
+     * Telecom's controller when it holds the call, which tells the system and then asks for the join
+     * ([requestAnswer]); else the join is asked for directly.
+     */
+    fun answerRing(dmGroupId: String, name: String, video: Boolean) {
+        ringNames[dmGroupId] = name
+        val controller = telecom
+        if (controller != null) controller.answer(dmGroupId, video) else requestAnswer(dmGroupId, video)
+    }
+
+    /** The screen joins the DM's call now (the mic dialog first, if it must). */
+    fun requestAnswer(dmGroupId: String, video: Boolean) {
+        val name = ringNames.remove(dmGroupId)
+            ?: runCatching { core.incomingCall()?.takeIf { it.dmGroupId == dmGroupId }?.groupName }.getOrNull()
+            ?: ""
+        answerState.value = AnswerRequest(dmGroupId, name, video)
     }
 
     /** The screen took the Answer. */
@@ -854,7 +881,14 @@ class AppModel(
 
     /** The in-app ring's Decline: core stops the ring and tells the server. */
     fun declineRing() {
-        runCatching { AppLog.d(TAG, "call rejected dm=${ringing.value?.dmGroupId ?: "none"}") }
+        val dm = ringing.value?.dmGroupId
+        runCatching { AppLog.d(TAG, "call rejected dm=${dm ?: "none"}") }
+        val controller = telecom
+        if (controller != null && dm != null) {
+            // Telecom's call is rejected with it; the controller declines through core.
+            controller.decline(dm)
+            return
+        }
         scope.launch { runCatching { core.declineIncomingCall() } }
     }
 
@@ -1453,7 +1487,7 @@ private fun savedConnectState(url: String, notice: String? = null): ConnectState
 data class CallTap(val ring: Ring, val answer: Boolean)
 
 /** An Answer the screen carries out: the DM whose call to join, and its name for the call screen. */
-data class AnswerRequest(val dmGroupId: String, val name: String)
+data class AnswerRequest(val dmGroupId: String, val name: String, val video: Boolean = false)
 
 /** Leave community's question for one community, and where it is. */
 data class CommunityLeave(val communityId: String, val phase: LeavePhase)

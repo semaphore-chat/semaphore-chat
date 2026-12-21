@@ -20,6 +20,7 @@ import io.livekit.android.ConnectOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioHandler
 import io.livekit.android.audio.AudioProcessorInterface
 import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
@@ -63,6 +64,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.RTCStatsReport
@@ -77,6 +80,8 @@ import uniffi.semaphore.ConnectionQuality
  */
 class LiveKitRoomGateway(
     context: Context,
+    /** Which side owns the call's audio now: Telecom for its DM call, else LiveKit's handler. */
+    private val ownership: CallAudioOwnership = CallAudioOwnership(),
     /**
      * The notification the screen share's foreground service shows (the SDK's
      * `ScreenCaptureService`, type `mediaProjection`), with its id; null for the SDK's default.
@@ -94,17 +99,26 @@ class LiveKitRoomGateway(
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
 
+    // The SDK's own handler is built here, because passing a handler in AudioOptions keeps
+    // LiveKit from building and configuring one itself.
+    private val callAudioType = AudioType.CallAudioType()
+    private val audioSwitch = AudioSwitchHandler(appContext).apply { configureFor(callAudioType) }
+    private val audioHandler = SwitchableAudioHandler(audioSwitch)
+
     private val room = LiveKit.create(
         appContext,
-        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic, soundboard.renderProcessor)),
+        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic, soundboard.renderProcessor, audioHandler)),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
         // and decode, and a tile that leaves the grid stops asking.
         it.adaptiveStream = true
     }
 
-    /** The SDK's audio device handling, for [AudioOutputs]. Null if the SDK was given no handler. */
-    val audioOutputs: AudioOutputs? = room.audioSwitchHandler?.let(::AudioOutputs)
+    /** The SDK's audio device handling, for [AudioOutputs]; a direct reference: the wrapper hides it. */
+    val audioOutputs: AudioOutputs = AudioOutputs(audioSwitch)
+
+    /** True while Room.connect runs, for a fallback during the connect. */
+    @Volatile private var connecting = false
 
     private val channel = Channel<RoomGateway.Event>(Channel.UNLIMITED)
     override val events: Flow<RoomGateway.Event> = channel.receiveAsFlow()
@@ -169,17 +183,52 @@ class LiveKitRoomGateway(
         scope.launch {
             room.events.collect { onEvent(it) }
         }
+        scope.launch {
+            ownership.owner.collectLatest { owner ->
+                // Hanging up ends Telecom's call a moment before the room: wait for the room to
+                // close, or the last words would jump to the speaker.
+                if (owner == null) delay(AUDIO_FALLBACK_MS)
+                followAudioOwner(owner != null)
+            }
+        }
         watchMetered()
     }
 
     override suspend fun connect(url: String, token: String) {
         mic.newCall()
+        val live = liveRoom()
+        connecting = true
+        // The mode must be right before Room.connect: its CONNECTING state calls start().
+        if (ownership.owner.value != null) {
+            audioHandler.setMode(SwitchableAudioHandler.Mode.TELECOM)
+            audioHandler.stop()
+        } else {
+            audioHandler.setMode(SwitchableAudioHandler.Mode.SWITCH)
+        }
         // Streams are opt-in: nothing downloads until the engine subscribes it (see
         // [subscriptions]), so a camera or a share nobody watches costs nothing.
-        liveRoom().connect(url, token, ConnectOptions(autoSubscribe = false))
+        try {
+            live.connect(url, token, ConnectOptions(autoSubscribe = false))
+        } finally {
+            // From here the room's state says whether there is a call.
+            connecting = false
+        }
         // The permission event may have arrived during the connect handshake; read it again.
-        val granted = liveRoom().localParticipant.permissions
+        val granted = live.localParticipant.permissions
         permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
+    }
+
+    /** Follows a change of audio owner while a room may be up: stop the switch handler or start it. */
+    @Synchronized
+    private fun followAudioOwner(telecom: Boolean) {
+        val wasTelecom = audioHandler.mode == SwitchableAudioHandler.Mode.TELECOM
+        audioHandler.setMode(if (telecom) SwitchableAudioHandler.Mode.TELECOM else SwitchableAudioHandler.Mode.SWITCH)
+        when {
+            // Telecom takes the call over after the connect began: stop LiveKit's handler.
+            telecom -> audioHandler.stop()
+            // Telecom gave the call back while the room goes on: start LiveKit's handler now.
+            wasTelecom && (connecting || room.state != Room.State.DISCONNECTED) -> audioHandler.start()
+        }
     }
 
     override fun disconnect() {
@@ -670,11 +719,27 @@ internal class ShareTrackDisposal<T : Any>(private val disposeTrack: (T) -> Unit
  * `AudioRecordJava` thread (`span:521 ... index out of range`, #1044, #1262). Without prewarm the
  * thread only starts in native `StartRecording`, after `InitRecording` has finished.
  */
-internal fun liveKitAudioOptions(mic: AudioProcessorInterface, render: AudioProcessorInterface? = null) = AudioOptions(
+internal fun liveKitAudioOptions(
+    mic: AudioProcessorInterface,
+    render: AudioProcessorInterface? = null,
+    audioHandler: AudioHandler? = null,
+) = AudioOptions(
     audioOutputType = AudioType.CallAudioType(),
+    audioHandler = audioHandler,
     audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic, renderPreProcessor = render),
     disableAudioPrewarming = true,
 )
+
+/** How long a room may outlive its Telecom call before LiveKit's handler takes the sound over. */
+private const val AUDIO_FALLBACK_MS = 700L
+
+/** LiveKit's own defaults for the handler it would have built, copied onto ours. */
+private fun AudioSwitchHandler.configureFor(type: AudioType) {
+    audioMode = type.audioMode
+    audioAttributeContentType = type.audioAttributes.contentType
+    audioAttributeUsageType = type.audioAttributes.usage
+    audioStreamType = type.audioStreamType
+}
 
 /**
  * Whether a failed live change of the mic's processing is worth a republish: only a native

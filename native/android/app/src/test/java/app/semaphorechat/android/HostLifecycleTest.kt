@@ -175,4 +175,29 @@ class HostLifecycleTest {
         assertEquals("the action still needs the socket", Action.None, state.keepConnected(false))
         assertEquals(Action.Suspend, state.notificationAction(false))
     }
+
+    @Test
+    fun theAppLeavesTheScreenWithItsLastWindow() {
+        val windows = VisibleWindows()
+        val main = Any()
+        val ring = Any()
+        windows.started(ring)
+        // The next activity starts before the last one stops.
+        windows.started(main)
+        assertFalse(windows.stopped(ring, recreating = false))
+        assertTrue(windows.stopped(main, recreating = false))
+        assertFalse("not twice", windows.stopped(main, recreating = false))
+    }
+
+    @Test
+    fun aRotationIsNotLeavingTheScreen() {
+        val windows = VisibleWindows()
+        val before = Any()
+        val after = Any()
+        windows.started(before)
+        assertFalse(windows.stopped(before, recreating = true))
+        windows.started(after)
+        windows.started(after)
+        assertTrue("one window, however often it says so", windows.stopped(after, recreating = false))
+    }
 }

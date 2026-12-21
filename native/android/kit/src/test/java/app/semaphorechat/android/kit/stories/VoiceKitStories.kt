@@ -141,6 +141,9 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-incoming-call-screen-picture") {
         WithImages { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none, picture = "avatar-warm-priya") }
     },
+    Story("kit-incoming-call-screen-answering") {
+        IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none, answering = true)
+    },
     Story("kit-incoming-call-screen-group-long") {
         IncomingCallScreen("Launch crew 🚀 and the late-night design review group", isGroup = true, onAnswer = none, onDecline = none)
     },
