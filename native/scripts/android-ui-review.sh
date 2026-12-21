@@ -12,11 +12,14 @@
 #
 # A story is a composable in native/android/kit/src/test/.../stories/KitStories.kt (kit-*) or
 # native/android/screens/src/test/.../stories/ScreenStories.kt (screen-*). Each renders
-# under Robolectric's native graphics (KitStoryShotsTest, no emulator and no Rust library) at
-# every phone size (phone 360x800 dp, phone-large 412x915 dp, both xhdpi) in four themes (light
-# and dark, violet and amber), so one story id here is `<story>-<theme>`, e.g.
-# `kit-button-dark-violet`. The comparison is exact: Robolectric renders the same pixels every
-# time, so there is no fuzz and no second render of the head.
+# under Robolectric's native graphics (KitStoryShotsTest, no emulator and no Rust library) in
+# four themes (light and dark, violet and amber), at the phone sizes (phone 360x800 dp,
+# phone-large 412x915 dp, both xhdpi) or, for a layout story, at every size (`Story.sizes`,
+# including phone-landscape 800x360, foldable 673x841, tablet 800x1280 and tablet-landscape
+# 1280x800). One story id here is `<story>-<theme>`, e.g. `kit-button-dark-violet`. The
+# comparison is exact: Robolectric renders the same pixels every time, so there is no fuzz and
+# no second render of the head. A size a story does not render on either side is "not rendered",
+# never removed or new.
 #
 # Output (gitignored, under native/android/.ui-review/):
 #   shots/{base,head}/<size>/<story>-<theme>.png   the renders
@@ -68,8 +71,9 @@ KIT_STORIES_DIR="native/android/kit/src/test/java/app/semaphorechat/android/kit/
 SCREEN_STORIES_DIR="native/android/screens/src/test/java/app/semaphorechat/android/screens/stories"
 STORY_TEST="$KIT_STORIES_DIR/KitStoryShotsTest.kt"
 SCREEN_STORY_TEST="$SCREEN_STORIES_DIR/ScreenStoryShotsTest.kt"
-# The sizes the stories render at (StoryPalettes.kt's STORY_SIZES), for the report.
-SIZES="phone:360:800,phone-large:412:915"
+# The sizes the stories can render at (StoryPalettes.kt's STORY_SIZES + WIDE_STORY_SIZES), for
+# the report. Each story renders only at its own `Story.sizes`.
+SIZES="phone:360:800,phone-large:412:915,phone-landscape:800:360,foldable:673:841,tablet:800:1280,tablet-landscape:1280:800"
 
 cd "$REPO_ROOT"
 git rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null || die "no such ref: $BASE_REF"

@@ -89,6 +89,7 @@ def cmd_jobs(args):
     base = set(read_ids(args.base_stories))
     head = set(read_ids(args.head_stories))
     lines = []
+    not_rendered = 0
     for size in size_names(args.sizes):
         for story in sorted(base | head):
             sides = []
@@ -97,12 +98,19 @@ def cmd_jobs(args):
                 (head, args.head_dir),
                 (head, args.head2_dir),
             ):
-                sides.append(
-                    os.path.join(directory, size, f"{story}.png") if story in known else "absent"
-                )
+                path = os.path.join(directory, size, f"{story}.png") if story in known else "absent"
+                sides.append(path if path != "absent" and os.path.isfile(path) else "absent")
+            # A story that renders at only some sizes has no shot at the others on either side:
+            # that size is not rendered, not removed or new.
+            if sides[0] == "absent" and sides[1] == "absent":
+                not_rendered += 1
+                continue
             lines.append("\t".join([story, size] + sides))
     write(args.out, "\n".join(lines) + ("\n" if lines else ""))
-    print(f"{len(lines)} job(s), {len(base | head)} stories at {len(size_names(args.sizes))} size(s)")
+    print(
+        f"{len(lines)} job(s), {len(base | head)} stories at {len(size_names(args.sizes))} size(s)"
+        + (f", {not_rendered} size(s) not rendered" if not_rendered else "")
+    )
 
 
 # ---------------------------------------------------------------- report

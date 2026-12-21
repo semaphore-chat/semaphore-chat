@@ -6,7 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.LocalKitStill
 import app.semaphorechat.android.kit.SemaphoreTheme
-import app.semaphorechat.android.kit.stories.STORY_SIZES
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
@@ -34,7 +34,7 @@ class ScreenStoryShotsTest(
     @Test
     fun render() {
         val story = (SCREEN_STORIES + CHAT_STORIES + VOICE_STORIES + INBOX_STORIES + PEOPLE_STORIES + MEMBERS_STORIES + PROFILE_STORIES + CHANNEL_MENU_STORIES + PINS_STORIES + SEARCH_STORIES + SETTINGS_STORIES + PUSH_HELP_STORIES + AUTH_STORIES + COMMUNITY_ADD_STORIES + FRIENDS_STORIES + SHARE_STORIES + COMMUNITY_SETTINGS_STORIES + CHANNEL_SETTINGS_STORIES + CHANNEL_ACCESS_STORIES + CHANNEL_PERMISSIONS_STORIES + COMMUNITY_ASSETS_STORIES + MODERATION_STORIES + ROLE_SETTINGS_STORIES + ROLE_ASSIGN_STORIES + MODERATION_SETTINGS_STORIES + MEMBERS_SETTINGS_STORIES + INSTANCE_ADMIN_STORIES).single { it.id == storyId }
-        val size = STORY_SIZES.single { it.name == sizeName }
+        val size = ALL_STORY_SIZES.single { it.name == sizeName }
         val theme = STORY_THEMES.single { it.name == themeName }
         RuntimeEnvironment.setQualifiers(size.qualifiers)
         val dir = System.getProperty("semaphore.shotsDir")?.let(::File)
@@ -62,7 +62,7 @@ class ScreenStoryShotsTest(
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{3}")
         fun cases(): List<Array<Any>> = (SCREEN_STORIES + CHAT_STORIES + VOICE_STORIES + INBOX_STORIES + PEOPLE_STORIES + MEMBERS_STORIES + PROFILE_STORIES + CHANNEL_MENU_STORIES + PINS_STORIES + SEARCH_STORIES + SETTINGS_STORIES + PUSH_HELP_STORIES + AUTH_STORIES + COMMUNITY_ADD_STORIES + FRIENDS_STORIES + SHARE_STORIES + COMMUNITY_SETTINGS_STORIES + CHANNEL_SETTINGS_STORIES + CHANNEL_ACCESS_STORIES + CHANNEL_PERMISSIONS_STORIES + COMMUNITY_ASSETS_STORIES + MODERATION_STORIES + ROLE_SETTINGS_STORIES + ROLE_ASSIGN_STORIES + MODERATION_SETTINGS_STORIES + MEMBERS_SETTINGS_STORIES + INSTANCE_ADMIN_STORIES).filter { selected(it.id) }.flatMap { story ->
-            STORY_SIZES.flatMap { size ->
+            story.sizes.flatMap { size ->
                 STORY_THEMES.map { theme ->
                     arrayOf<Any>(story.id, size.name, theme.name, "${size.name}/${story.id}-${theme.name}")
                 }

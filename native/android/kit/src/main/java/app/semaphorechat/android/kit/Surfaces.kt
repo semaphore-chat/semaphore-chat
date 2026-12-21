@@ -7,7 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,15 +28,19 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.widthRangeOf
 
 /** The page under everything, in the ground colour: a screen's root. */
 @Composable
 fun KitRoot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val palette = Kit.palette
-    Box(modifier = modifier.fillMaxSize().background(palette.ground)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(palette.ground)) {
+        val range = widthRangeOf(maxWidth, maxHeight)
         CompositionLocalProvider(
             LocalKitSurface provides KitSurface.Ground,
             LocalContentColor provides palette.text,
+            LocalWidthRange provides range,
             content = content,
         )
     }
