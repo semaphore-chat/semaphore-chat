@@ -4,6 +4,7 @@ package app.semaphorechat.android.telecom
 
 import app.semaphorechat.android.voice.AudioOutput
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,6 +85,9 @@ class FakeTelecomHandle(
     val dmGroupId: String,
     private val log: MutableList<String>,
 ) : TelecomCallHandle {
+    /** Telecom never answers what it is told. */
+    var hang: Boolean = false
+
     var answerResult: Boolean = true
     var setActiveResult: Boolean = true
     var setInactiveResult: Boolean = true
@@ -103,6 +107,7 @@ class FakeTelecomHandle(
     private val endpointState = MutableStateFlow<AudioOutput?>(null)
 
     override suspend fun answer(video: Boolean): Boolean {
+        if (hang) awaitCancellation()
         answered += video
         log += "answer:$dmGroupId:video=$video"
         return answerResult
@@ -121,6 +126,7 @@ class FakeTelecomHandle(
     }
 
     override suspend fun disconnect(cause: EndCause) {
+        if (hang) awaitCancellation()
         disconnects += cause
         log += "disconnect:$dmGroupId:$cause"
     }

@@ -171,3 +171,21 @@ class IdleSender(private val idle: () -> Boolean) {
         synchronized(lock) { send(idle()) }
     }
 }
+
+/**
+ * The activities that count as the app on screen. The next activity starts before the last one
+ * stops, so the app leaves the screen only when none is left; and one that is being recreated (a
+ * rotation) comes straight back, so its stop is not leaving.
+ */
+class VisibleWindows {
+    private val windows = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+
+    @Synchronized
+    fun started(window: Any) {
+        windows.add(window)
+    }
+
+    /** True when the app left the screen with [window]. */
+    @Synchronized
+    fun stopped(window: Any, recreating: Boolean): Boolean = windows.remove(window) && windows.isEmpty() && !recreating
+}

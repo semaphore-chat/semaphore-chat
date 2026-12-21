@@ -2,6 +2,7 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import app.semaphorechat.android.telecom.TelecomRuntime
 import io.livekit.android.LiveKit
 import io.livekit.android.util.LoggingLevel
 
@@ -22,6 +23,9 @@ class SemaphoreApp : Application() {
         // (org.rustls.platformverifier) is present: a stripped one shows up at the first handshake.
         NativeLib.init(this)
         AppLog.d(TAG, "process start")
+        // The phone's call system, once for the process: a refusal leaves DM calls on the path they
+        // had before Telecom (#1008).
+        TelecomRuntime.init(this)
         // The LiveKit SDK logs nothing by default, so a failed negotiation (an answer it refused
         // or dropped, an offer it could not send) left no trace in the device tests' logcat
         // (#1303). Debug builds, which the device tests run, log it under the SDK's own tags.

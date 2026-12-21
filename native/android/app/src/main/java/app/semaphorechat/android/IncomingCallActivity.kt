@@ -8,21 +8,28 @@
 package app.semaphorechat.android
 
 import android.app.KeyguardManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.kit.voice.IncomingCallScreen
+import app.semaphorechat.android.telecom.AnswerStep
+import app.semaphorechat.android.telecom.Answers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -30,8 +37,22 @@ import kotlinx.coroutines.launch
  * lock screen and turns the screen on, but holds nothing but the ring: who is calling, Answer and
  * Decline. Answer asks the system to unlock first and only then opens [MainActivity], so the chats
  * never show over the lock screen. It closes when its ring stops ([ActiveRings]).
+ *
+ * A call answered from a headset, car or watch (Telecom's answer, #1008) is joined by the session
+ * ([Answers]), not by this screen: the microphone opens only while a screen of ours is resumed, so
+ * all this one does is say that it is, and draw "Answering" until the answer is over. Recreating,
+ * stopping or closing it changes nothing about a join that has begun.
  */
 class IncomingCallActivity : ComponentActivity() {
+    private val ring = MutableStateFlow<Ring?>(null)
+    private var ringEnd: Job? = null
+
+    /**
+     * This screen counts as the app on screen: only once an answer joins from it. As a plain ring
+     * it must not, or the ring would move into the app, which isn't showing.
+     */
+    private var counted = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 27) {
@@ -41,37 +62,80 @@ class IncomingCallActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         }
-        val ring = RingExtras.of(intent.extras)
-        if (ring == null) {
+        counted = savedInstanceState?.getBoolean(COUNTED) == true
+        if (!show(intent)) {
             finish()
             return
         }
-        // The ring's own end, whatever else is or isn't posted.
+        joinAnswersWhileResumed {
+            counted = true
+            SemaphoreHost.foregrounded(this)
+        }
+        // Closes when nothing is left to show: the ring stopped (answered elsewhere, declined,
+        // cancelled, timed out) and no answer is on its way.
         lifecycleScope.launch {
-            awaitRingEnd(ring.expiresAtMs)
-            finish()
+            combine(ActiveRings.shown, Answers.answer, ring) { shown, answer, ring ->
+                answer == null && ring?.dmGroupId !in shown
+            }.collect { over -> if (over) finish() }
         }
         setContent {
             CoreTheme(DEFAULT_APPEARANCE) {
                 KitRoot {
-                    val shown by ActiveRings.shown.collectOnMain()
-                    // The ring stopped (answered elsewhere, declined, cancelled, timed out).
-                    LaunchedEffect(shown) { if (ring.dmGroupId !in shown) finish() }
+                    val answer by Answers.answer.collectOnMain()
+                    val rung by ring.collectOnMain()
+                    val shown = answer?.ring ?: rung ?: return@KitRoot
                     // The caller's picture through the running session's loader, if there is one:
                     // the ring never starts a core of its own, so a cold start shows initials.
                     val avatars = remember { SemaphoreHost.current()?.avatars }
                     CompositionLocalProvider(LocalAvatarImages provides (avatars ?: LocalAvatarImages.current)) {
                         IncomingCallScreen(
-                            name = ring.name,
-                            isGroup = ring.isGroup,
-                            onAnswer = { answer(ring) },
-                            onDecline = { decline(ring) },
-                            picture = ring.picture,
+                            name = shown.name,
+                            isGroup = shown.isGroup,
+                            onAnswer = { answer(shown) },
+                            onDecline = { decline(shown) },
+                            picture = shown.picture,
+                            answering = answer != null,
                         )
                     }
                 }
             }
         }
+    }
+
+    /** The one instance: a later ring, or the answer to this one, arrives here. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        show(intent)
+    }
+
+    /** Shows the ring in [intent] and closes at its end, whatever else is or isn't posted. */
+    private fun show(intent: Intent): Boolean {
+        val next = RingExtras.of(intent.extras) ?: return false
+        ring.value = next
+        ringEnd?.cancel()
+        ringEnd = lifecycleScope.launch {
+            awaitRingEnd(next.expiresAtMs)
+            if (Answers.answer.value == null) finish()
+        }
+        return true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (counted) SemaphoreHost.foregrounded(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!counted) return
+        SemaphoreHost.backgroundedNow(this, isChangingConfigurations)
+        if (!isChangingConfigurations) counted = false
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(COUNTED, counted)
     }
 
     private fun answer(ring: Ring) {
@@ -95,6 +159,32 @@ class IncomingCallActivity : ComponentActivity() {
     private fun decline(ring: Ring) {
         sendBroadcast(IncomingCallNotification.declineIntent(this, ring))
         finish()
+    }
+}
+
+/** Whether the screen counted as the app on screen, kept over a recreation. */
+private const val COUNTED = "counted"
+
+/**
+ * While this activity is resumed, an answer from the system that waits for a screen joins from it
+ * ([Answers]). [beforeJoin] runs first: the app must count as on screen by then, or the call
+ * service would wait for the next time it is.
+ */
+internal fun ComponentActivity.joinAnswersWhileResumed(beforeJoin: () -> Unit = {}) {
+    lifecycleScope.launch {
+        repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            Answers.screenResumed(this@joinAnswersWhileResumed)
+            try {
+                Answers.answer.collect { answer ->
+                    if (answer?.step == AnswerStep.WaitingForScreen) {
+                        beforeJoin()
+                        Answers.joinNow()
+                    }
+                }
+            } finally {
+                Answers.screenPaused(this@joinAnswersWhileResumed)
+            }
+        }
     }
 }
 

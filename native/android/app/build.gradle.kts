@@ -211,6 +211,9 @@ dependencies {
     // FileProvider, which hands an opened attachment to another app (FileOpener). activity-compose
     // already brings this version in; declared because the app uses it directly.
     implementation("androidx.core:core:1.13.1")
+    // DM calls through the phone's call system (#1008): CallsManager over Telecom, with a backport
+    // ConnectionService below Android 14 (merged from its own manifest).
+    implementation("androidx.core:core-telecom:1.0.0")
     // Custom Tabs: a message's web link opens in the user's browser over the app, as Discord's
     // do (#1177); the plain browser when none supports them.
     implementation("androidx.browser:browser:1.8.0")
