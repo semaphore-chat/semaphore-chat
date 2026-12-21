@@ -196,15 +196,15 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun aFailedLoadSaysSoAndAnEmptyTimeFallsBackToTheDefaults() = runTest {
+    fun aFailedLoadSaysSoAndAnEmptyTimeStaysEmpty() = runTest {
         val backend = FakeBackend().apply { notify = NotificationSettingsView(failed(), aSettings()) }
         val store = notifications(backend)
         store.read()
         assertTrue(store.form.value is Load.Failed)
         backend.notify = NotificationSettingsView(LoadState.Ready, aSettings(start = "", end = ""))
         store.read()
-        assertEquals("22:00", store.ready().values.dndStart)
-        assertEquals("08:00", store.ready().values.dndEnd)
+        assertEquals("", store.ready().values.dndStart)
+        assertEquals("", store.ready().values.dndEnd)
     }
 
     @Test
@@ -243,7 +243,8 @@ class SettingsStoreTest {
     fun saveSendsTheWholeFormWithTheDevicesTimeZone() = runTest {
         val backend = FakeBackend()
         val store = notifications(backend, "America/Denver").also { it.read() }
-        store.change(store.ready().values.copy(channelLevel = ChannelLevel.All, doNotDisturb = true, dndStart = "23:00"))
+        store.change(store.ready().values.copy(channelLevel = ChannelLevel.All, doNotDisturb = true))
+        store.change(store.ready().values.copy(dndStart = "23:00"))
         store.save()
         runCurrent()
         val sent = backend.notifyPatches.single()
@@ -263,8 +264,83 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun thePatchLeavesTheSoundChoiceAlone() {
-        assertNull(notificationPatch(NotificationValues(), "UTC").sound)
+    fun thePatchLeavesTheSoundChoiceAlone() = runTest {
+        val backend = FakeBackend()
+        val store = notifications(backend).also { it.read() }
+        store.change(store.ready().values.copy(enabled = false))
+        store.save()
+        runCurrent()
+        assertNull(backend.notifyPatches.single().sound)
+    }
+
+    @Test
+    fun savingAnotherSettingLeavesAnAllDayDoNotDisturbWithoutHours() = runTest {
+        val backend = FakeBackend().apply { notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = true)) }
+        val store = notifications(backend).also { it.read() }
+        store.change(store.ready().values.copy(dmNotifications = false))
+        store.save()
+        runCurrent()
+        val sent = backend.notifyPatches.single()
+        assertNull(sent.dndStart)
+        assertNull(sent.dndEnd)
+        // Off and on again is still all day.
+        store.change(store.ready().values.copy(doNotDisturb = false))
+        store.change(store.ready().values.copy(doNotDisturb = true))
+        assertEquals("", store.ready().values.dndStart)
+        assertEquals("", store.ready().values.dndEnd)
+        assertFalse(store.ready().dirty)
+    }
+
+    @Test
+    fun changingOneHourSendsBothAndEmptyingBothClearsThem() = runTest {
+        val backend = FakeBackend().apply {
+            notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = true, start = "21:30", end = "06:45"))
+        }
+        val store = notifications(backend).also { it.read() }
+        store.change(store.ready().values.copy(dndEnd = "07:00"))
+        store.save()
+        runCurrent()
+        // Both, as the server may have lost the other one since this was read.
+        assertEquals("21:30", backend.notifyPatches.last().dndStart)
+        assertEquals("07:00", backend.notifyPatches.last().dndEnd)
+        store.change(store.ready().values.copy(dndStart = ""))
+        assertFalse("one time alone can't be saved", store.ready().values.valid)
+        store.change(store.ready().values.copy(dndEnd = ""))
+        store.save()
+        runCurrent()
+        assertEquals("", backend.notifyPatches.last().dndStart)
+        assertEquals("", backend.notifyPatches.last().dndEnd)
+    }
+
+    @Test
+    fun turningDoNotDisturbOnSendsTheHoursItShows() = runTest {
+        val backend = FakeBackend().apply {
+            notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = false, start = "21:30", end = "06:45"))
+        }
+        val store = notifications(backend).also { it.read() }
+        store.change(store.ready().values.copy(doNotDisturb = true))
+        store.save()
+        runCurrent()
+        val sent = backend.notifyPatches.single()
+        assertEquals("21:30", sent.dndStart)
+        assertEquals("06:45", sent.dndEnd)
+    }
+
+    @Test
+    fun turningDoNotDisturbOnFreshFillsTheNightAndOffAgainIsNoChange() = runTest {
+        val backend = FakeBackend()
+        val store = notifications(backend).also { it.read() }
+        store.change(store.ready().values.copy(doNotDisturb = true))
+        assertEquals("22:00", store.ready().values.dndStart)
+        assertEquals("08:00", store.ready().values.dndEnd)
+        store.change(store.ready().values.copy(doNotDisturb = false))
+        assertFalse(store.ready().dirty)
+        store.change(store.ready().values.copy(doNotDisturb = true))
+        store.save()
+        runCurrent()
+        val sent = backend.notifyPatches.single()
+        assertEquals("22:00", sent.dndStart)
+        assertEquals("08:00", sent.dndEnd)
     }
 
     @Test

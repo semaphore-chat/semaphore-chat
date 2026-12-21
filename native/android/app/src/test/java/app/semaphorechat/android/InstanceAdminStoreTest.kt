@@ -41,8 +41,13 @@ import app.semaphorechat.android.screens.UsersQuery
 import app.semaphorechat.android.screens.UsersStatusFilter
 import app.semaphorechat.android.screens.sections
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -119,7 +124,33 @@ class InstanceAdminStoreTest {
         deletable = true,
     )
 
+    private enum class HeldRead { Dashboard, Communities, Storage, Invites, Roles }
+
     private inner class FakeBackend : InstanceAdminBackend {
+        var heldRead: HeldRead? = null
+        private val heldCalls = AtomicInteger(0)
+        val firstHeld = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
+
+        private fun <T> heldIf(kind: HeldRead, loading: T, ready: T): T {
+            if (heldRead != kind) return ready
+            return when (heldCalls.incrementAndGet()) {
+                1 -> {
+                    firstHeld.countDown()
+                    if (!releaseHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS)) {
+                        throw AssertionError("$kind: the held read was never released")
+                    }
+                    loading
+                }
+                2 -> {
+                    secondHeld.countDown()
+                    ready
+                }
+                else -> ready
+            }
+        }
+
         var rights: InstanceRights? = all
         var rightsReads = 0
         var dashboardReads = 0
@@ -205,7 +236,7 @@ class InstanceAdminStoreTest {
 
         override fun dashboard(rights: InstanceRights): Load<DashboardModel> {
             dashboardReads++
-            return dashboards
+            return heldIf(HeldRead.Dashboard, Load.Loading, dashboards)
         }
 
         override fun users(query: UsersQuery, rights: InstanceRights): UsersRead {
@@ -261,7 +292,7 @@ class InstanceAdminStoreTest {
             unassigned += userId to roleId
         }
 
-        override fun invites(rights: InstanceRights) = invites
+        override fun invites(rights: InstanceRights): Load<List<InstanceInviteRow>> = heldIf(HeldRead.Invites, Load.Loading, invites)
 
         override suspend fun createInvite(draft: InviteDraftValues): String {
             createGate?.await()
@@ -284,7 +315,7 @@ class InstanceAdminStoreTest {
         override fun adminCommunities(search: String): CommunitiesRead {
             communityReads++
             communitySearches += search
-            return communities
+            return heldIf(HeldRead.Communities, communities.copy(rows = Load.Loading), communities)
         }
 
         override suspend fun loadMoreCommunities(search: String) {
@@ -305,7 +336,7 @@ class InstanceAdminStoreTest {
 
         override fun instanceRoles(): InstanceRolesRead {
             rolesReads++
-            return instanceRoles
+            return heldIf(HeldRead.Roles, instanceRoles.copy(rows = Load.Loading), instanceRoles)
         }
 
         override suspend fun createInstanceRole(draft: RoleDraftValues) {
@@ -334,7 +365,7 @@ class InstanceAdminStoreTest {
         override fun storage(minPercent: Int): StorageRead {
             storageReads++
             storagePercents += minPercent
-            return storage
+            return heldIf(HeldRead.Storage, StorageRead(Load.Loading, total = 0, more = false), storage)
         }
 
         override suspend fun loadMoreStorage(minPercent: Int) {
@@ -365,6 +396,100 @@ class InstanceAdminStoreTest {
     }
 
     private fun InstanceRights.canSee(): List<InstanceAdminSection> = sections()
+
+    /**
+     * Holds a read's Loading snapshot until a second read is started. Without a read lock the
+     * second read enters core and stores Ready first, then the stale Loading overwrites it; with
+     * the read lock the second waits, so releasing the first lets both end on Ready.
+     */
+    private fun TestScope.aLateReadDoesNotOverwriteANewerOne(
+        name: String,
+        section: InstanceAdminSection,
+        held: HeldRead,
+        snapshot: (InstanceAdminStore) -> Load<*>,
+    ) {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(section)
+        core.heldRead = held
+        val firstFailure = AtomicReference<Throwable?>()
+        val secondFailure = AtomicReference<Throwable?>()
+        val first = Thread({
+            try {
+                store.refresh(emptySet(), requested = true)
+            } catch (failure: Throwable) {
+                firstFailure.set(failure)
+            }
+        }, "$name-first-read")
+        val second = Thread({
+            try {
+                // Not through refresh(), which holds the lock itself: the page's own read must take it.
+                store.retry()
+            } catch (failure: Throwable) {
+                secondFailure.set(failure)
+            }
+        }, "$name-second-read")
+        try {
+            first.start()
+            assertTrue(
+                "$name: the first read never took its Loading snapshot",
+                core.firstHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS),
+            )
+            second.start()
+            // Without the read lock the second read enters core while the first is held: wait for
+            // it to store Ready before releasing the first, so the stale Loading lands last. With
+            // the read lock it cannot enter yet, so release the first after the bounded wait.
+            if (core.secondHeld.await(SECOND_READ_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                second.join(HOLD_RELEASE_SECONDS * 1000)
+                assertFalse("$name: the second read did not finish", second.isAlive)
+            }
+        } finally {
+            core.releaseHeld.countDown()
+        }
+        first.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("$name: the first read did not finish", first.isAlive)
+        second.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("$name: the second read did not finish", second.isAlive)
+        firstFailure.get()?.let { throw AssertionError("$name: the first read failed", it) }
+        secondFailure.get()?.let { throw AssertionError("$name: the second read failed", it) }
+        assertTrue("$name: the older Loading snapshot overwrote the newer Ready one", snapshot(store) is Load.Ready)
+    }
+
+    @Test
+    fun aLateDashboardReadDoesNotOverwriteANewerOne() = runTest {
+        aLateReadDoesNotOverwriteANewerOne("dashboard", InstanceAdminSection.Dashboard, HeldRead.Dashboard) {
+            it.model.value.dashboard
+        }
+    }
+
+    @Test
+    fun aLateCommunitiesReadDoesNotOverwriteANewerOne() = runTest {
+        aLateReadDoesNotOverwriteANewerOne("communities", InstanceAdminSection.Communities, HeldRead.Communities) {
+            it.model.value.communities.rows
+        }
+    }
+
+    @Test
+    fun aLateStorageReadDoesNotOverwriteANewerOne() = runTest {
+        aLateReadDoesNotOverwriteANewerOne("storage", InstanceAdminSection.Storage, HeldRead.Storage) {
+            it.model.value.storage.rows
+        }
+    }
+
+    @Test
+    fun aLateInvitesReadDoesNotOverwriteANewerOne() = runTest {
+        aLateReadDoesNotOverwriteANewerOne("invites", InstanceAdminSection.Invites, HeldRead.Invites) {
+            it.model.value.invites.invites
+        }
+    }
+
+    @Test
+    fun aLateRolesReadDoesNotOverwriteANewerOne() = runTest {
+        aLateReadDoesNotOverwriteANewerOne("roles", InstanceAdminSection.Roles, HeldRead.Roles) {
+            it.model.value.roles.rows
+        }
+    }
 
     @Test
     fun sectionsFollowTheRights() = runTest {
@@ -1593,5 +1718,10 @@ class InstanceAdminStoreTest {
         val form = (store.model.value.settings as Load.Ready).value
         assertEquals("Lumen", form.name)
         assertTrue(!form.dirty)
+    }
+
+    private companion object {
+        const val HOLD_RELEASE_SECONDS = 10L
+        const val SECOND_READ_WAIT_MS = 500L
     }
 }

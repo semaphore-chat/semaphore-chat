@@ -8,6 +8,8 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.AppearanceModel
+import app.semaphorechat.android.screens.DEFAULT_DND_END
+import app.semaphorechat.android.screens.DEFAULT_DND_START
 import app.semaphorechat.android.screens.IntensityChoice
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.ModeChoice
@@ -29,6 +31,7 @@ import app.semaphorechat.android.screens.SettingsText
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.sessionDetail
+import app.semaphorechat.android.screens.validTime
 import app.semaphorechat.android.screens.validateProfile
 import kotlinx.coroutines.CoroutineScope
 import android.graphics.BitmapFactory
@@ -98,29 +101,52 @@ fun notificationValues(settings: NotificationSettings): NotificationValues = Not
     channelLevel = channelLevel(settings.defaultLevel),
     playSound = settings.playSound,
     doNotDisturb = settings.dnd,
-    dndStart = settings.dndStart?.takeIf { it.isNotEmpty() } ?: app.semaphorechat.android.screens.DEFAULT_DND_START,
-    dndEnd = settings.dndEnd?.takeIf { it.isNotEmpty() } ?: app.semaphorechat.android.screens.DEFAULT_DND_END,
+    dndStart = settings.dndStart.orEmpty(),
+    dndEnd = settings.dndEnd.orEmpty(),
 )
 
 /**
- * The patch that saves [values], every field set and the device's time zone beside the times, as
- * the web sends it. Times that aren't `HH:mm` are left out while Do Not Disturb is off (they are
- * hidden then, and core refuses them).
+ * The patch that saves [values] over [saved]: every field set and the device's time zone, as the
+ * web sends it, except the Do Not Disturb hours, which go only when one changed or the switch was
+ * turned on (no hours means all day, which saving something else must not undo). They go as a pair:
+ * [saved] can be older than the server's, and one time alone also means all day there. An emptied
+ * time is sent as "", which clears it.
  */
-fun notificationPatch(values: NotificationValues, timezone: String): NotificationSettingsPatch {
-    val times = values.doNotDisturb || (app.semaphorechat.android.screens.validTime(values.dndStart) && app.semaphorechat.android.screens.validTime(values.dndEnd))
+fun notificationPatch(values: NotificationValues, saved: NotificationValues, timezone: String): NotificationSettingsPatch {
+    val sendHours = values.dndStart != saved.dndStart || values.dndEnd != saved.dndEnd ||
+        (values.doNotDisturb && !saved.doNotDisturb)
     return NotificationSettingsPatch(
         desktopEnabled = values.enabled,
         playSound = values.playSound,
         // The sound belongs to Android's channel settings; leave the account's choice alone.
         sound = null,
         dnd = values.doNotDisturb,
-        dndStart = if (times) values.dndStart else null,
-        dndEnd = if (times) values.dndEnd else null,
+        dndStart = values.dndStart.takeIf { sendHours },
+        dndEnd = values.dndEnd.takeIf { sendHours },
         dndTimezone = timezone,
         defaultLevel = notifyLevel(values.channelLevel),
         dmNotifications = values.dmNotifications,
     )
+}
+
+/**
+ * [next] with the hours the Do Not Disturb switch implies, as desktop's `set_dnd`: turning it on
+ * fresh fills 22:00 to 08:00, and turning that back off before saving empties them again. A saved
+ * all-day Do Not Disturb is never given hours.
+ */
+private fun switchedHours(previous: NotificationValues, next: NotificationValues, saved: NotificationValues): NotificationValues = when {
+    next.doNotDisturb == previous.doNotDisturb -> next
+    next.doNotDisturb && !saved.doNotDisturb && next.noHours ->
+        next.copy(dndStart = DEFAULT_DND_START, dndEnd = DEFAULT_DND_END)
+    !next.doNotDisturb && saved.noHours && next.dndStart == DEFAULT_DND_START && next.dndEnd == DEFAULT_DND_END ->
+        next.copy(dndStart = "", dndEnd = "")
+    else -> next
+}
+
+/** Hidden with Do Not Disturb off, hours that can't be sent (core refuses them) go back to the saved ones. */
+private fun sendable(values: NotificationValues, saved: NotificationValues): NotificationValues {
+    val fine = values.doNotDisturb || values.noHours || (validTime(values.dndStart) && validTime(values.dndEnd))
+    return if (fine) values else values.copy(dndStart = saved.dndStart, dndEnd = saved.dndEnd)
 }
 
 /**
@@ -209,8 +235,9 @@ class NotificationsStore(
     }
 
     fun change(values: NotificationValues): Unit = synchronized(lock) {
-        if (saving || saved == null) return
-        draft = values
+        val before = saved
+        if (saving || before == null) return
+        draft = switchedHours(draft, values, before)
         saveFailed = false
         flagged = false
         notice = null
@@ -235,16 +262,19 @@ class NotificationsStore(
     /** The bar's Save: sends the draft. Nothing while it is wrong (the bar says so) or on its way. */
     fun save() {
         val sent: NotificationValues
+        val before: NotificationValues
         synchronized(lock) {
-            if (saving || saved == null || draft == saved || !draft.valid) return
-            sent = draft
+            before = saved ?: return
+            if (saving || draft == before || !draft.valid) return
+            sent = sendable(draft, before)
+            draft = sent
             saving = true
             saveFailed = false
             publish()
         }
         scope.launch {
             val ok = try {
-                backend.updateNotificationSettings(notificationPatch(sent, timezone()))
+                backend.updateNotificationSettings(notificationPatch(sent, before, timezone()))
                 true
             } catch (_: CoreException) {
                 false

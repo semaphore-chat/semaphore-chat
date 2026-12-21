@@ -573,7 +573,11 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
             checked = values.doNotDisturb,
             onCheckedChange = { edit(values.copy(doNotDisturb = it)) },
             label = SettingsText.DO_NOT_DISTURB,
-            description = SettingsText.DO_NOT_DISTURB_DESCRIPTION,
+            description = if (values.doNotDisturb && values.noHours) {
+                SettingsText.DO_NOT_DISTURB_ALL_DAY
+            } else {
+                SettingsText.DO_NOT_DISTURB_DESCRIPTION
+            },
             enabled = enabled,
         )
         if (values.doNotDisturb) {
@@ -582,7 +586,7 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
                     values.dndStart,
                     { edit(values.copy(dndStart = it.take(TIME_LENGTH))) },
                     label = SettingsText.FROM,
-                    placeholder = DEFAULT_DND_START,
+                    placeholder = if (values.noHours) NO_TIME else DEFAULT_DND_START,
                     error = values.startError,
                     enabled = enabled,
                     modifier = Modifier.weight(1f).testTag("dnd-start"),
@@ -591,7 +595,7 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
                     values.dndEnd,
                     { edit(values.copy(dndEnd = it.take(TIME_LENGTH))) },
                     label = SettingsText.UNTIL,
-                    placeholder = DEFAULT_DND_END,
+                    placeholder = if (values.noHours) NO_TIME else DEFAULT_DND_END,
                     error = values.endError,
                     enabled = enabled,
                     modifier = Modifier.weight(1f).testTag("dnd-end"),
@@ -602,6 +606,9 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
 }
 
 private const val TIME_LENGTH = 5
+
+/** An empty time with no hours set: a default here would read as the hours in force. */
+private const val NO_TIME = "--:--"
 
 // ----- voice & video -------------------------------------------------------------------------------
 
