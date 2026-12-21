@@ -738,6 +738,40 @@ async fn a_push_of_the_call_i_was_in_does_not_ring_after_i_left() {
 }
 
 #[tokio::test]
+async fn a_pushed_new_call_takes_over_the_ring_of_the_call_before() {
+    // Suspended, so no socket: the first call's end would otherwise silence the second.
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    rig.settle().await;
+    rig.clock.advance(20_000);
+    let again = start + 20_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", again, again + RING_MS));
+    rig.settle().await;
+    let call = rig.core.incoming_call().unwrap();
+    assert_eq!(call.started_at_ms, again);
+    assert_eq!(call.expires_at_ms, again + RING_MS);
+}
+
+#[tokio::test]
+async fn an_older_calls_copy_during_a_call_does_not_forget_the_newer_one() {
+    let start = 1_020_000;
+    let mut rig = redialled(start).await;
+    rig.core.accept_incoming_call().await.unwrap();
+    rig.settle().await;
+    rig.core.ingest(started_at(DM, "bob", start - 20_000));
+    rig.settle().await;
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "answered and left already");
+}
+
+#[tokio::test]
 async fn the_view_carries_the_servers_start_in_both_copies() {
     // Android hands a tapped ring back to core with it (`Ring.toPushed`).
     let start = 7_654_321;

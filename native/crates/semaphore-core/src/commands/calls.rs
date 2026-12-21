@@ -360,7 +360,13 @@ impl State {
         if self.me.is_none() || ring.caller_id == self.me_id() || ring.expires_at_ms <= now {
             return;
         }
-        if self.ringing_for(&ring.dm_group_id) {
+        // An older server's ring has no start to compare: whatever is pushed, it is that call.
+        if self.ringing_for(&ring.dm_group_id)
+            && self
+                .w4
+                .incoming_call
+                .is_none_or(|call| call.server_ms.is_none())
+        {
             return;
         }
         let start = CallStart {
@@ -391,15 +397,23 @@ impl State {
         if let Some(VoiceRoom::Dm { dm_group_id: room }) = &self.voice.room
             && room == dm_group_id
         {
-            // Its other copy may come after we left.
-            self.w4.stopped.insert(
-                dm_group_id.to_owned(),
-                StoppedRing {
-                    start,
-                    expires_at_ms: start.local_ms + RING_MS,
-                    by: RingStop::Here,
-                },
-            );
+            // Its other copy may come after we left. A late copy of a call before it doesn't take
+            // its place.
+            let older = self
+                .w4
+                .stopped
+                .get(dm_group_id)
+                .is_some_and(|known| start.server_ms < known.start.server_ms);
+            if !older {
+                self.w4.stopped.insert(
+                    dm_group_id.to_owned(),
+                    StoppedRing {
+                        start,
+                        expires_at_ms: start.local_ms + RING_MS,
+                        by: RingStop::Here,
+                    },
+                );
+            }
             return true;
         }
         if self.ringing_for(dm_group_id)
