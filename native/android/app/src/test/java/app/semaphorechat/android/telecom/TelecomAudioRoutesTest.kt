@@ -36,6 +36,10 @@ class TelecomAudioRoutesTest {
         /** How many endpoint changes Telecom still refuses (the call isn't answered yet). */
         var refusals = 0
 
+        /** Telecom refuses every change until the call is answered. */
+        var refusesUntilPickedUp = false
+        override val pickedUp = MutableStateFlow(false)
+
         override suspend fun answer(video: Boolean): Boolean = true
         override suspend fun setActive(): Boolean = true
         override suspend fun setInactive(): Boolean = true
@@ -44,6 +48,7 @@ class TelecomAudioRoutesTest {
         override val endpoint: StateFlow<AudioOutput?> = endpointState
         override suspend fun selectEndpoint(output: AudioOutput): Boolean {
             selected += output
+            if (refusesUntilPickedUp && !pickedUp.value) return false
             return refusals-- <= 0
         }
         override val systemMuted: Flow<Boolean> = emptyFlow()
@@ -143,6 +148,49 @@ class TelecomAudioRoutesTest {
         picked.select(earpiece)
         advanceTimeBy(5_000)
         assertEquals(listOf(AudioOutputKind.SPEAKER, AudioOutputKind.EARPIECE), other.selected.map { it.kind })
+    }
+
+    @Test
+    fun aCallThatRingsLongerThanTheTriesStillStartsOnTheSpeaker() = runTest {
+        val handle = FakeHandle()
+        handle.refusesUntilPickedUp = true
+        TelecomAudioRoutes(handle, backgroundScope)
+        handle.endpointsState.value = listOf(earpiece, speaker)
+        handle.endpointState.value = earpiece
+        runCurrent()
+        advanceTimeBy(30_000)
+        val whileRinging = handle.selected.size
+        assertEquals("a few tries, not one every half second for as long as it rings", 6, whileRinging)
+
+        handle.pickedUp.value = true
+        runCurrent()
+        assertEquals("asked again once answered, and accepted", whileRinging + 1, handle.selected.size)
+        advanceTimeBy(30_000)
+        assertEquals("then left alone", whileRinging + 1, handle.selected.size)
+    }
+
+    @Test
+    fun aPickOrAHeadsetDuringALongRingIsNotOverriddenWhenItIsAnswered() = runTest {
+        val picked = FakeHandle().also { it.refusesUntilPickedUp = true }
+        val routes = TelecomAudioRoutes(picked, backgroundScope)
+        val headset = FakeHandle().also { it.refusesUntilPickedUp = true }
+        TelecomAudioRoutes(headset, backgroundScope)
+        for (handle in listOf(picked, headset)) {
+            handle.endpointsState.value = listOf(earpiece, speaker)
+            handle.endpointState.value = earpiece
+        }
+        runCurrent()
+        advanceTimeBy(10_000)
+
+        routes.select(earpiece)
+        headset.endpointsState.value = listOf(bluetooth, earpiece, speaker)
+        headset.endpointState.value = bluetooth
+        runCurrent()
+        val before = picked.selected.size to headset.selected.size
+        picked.pickedUp.value = true
+        headset.pickedUp.value = true
+        advanceTimeBy(10_000)
+        assertEquals(before, picked.selected.size to headset.selected.size)
     }
 
     @Test

@@ -157,6 +157,9 @@ if [ "${1:-}" != --inner ]; then
   # runner can spend a good part of that building before the tests start, so the demo joins when the
   # container says it is about to run them (see the signal below).
 
+  # --sysctl: the modem simulator binds an IPv6 loopback socket that QEMU's chardev cannot resolve
+  # without an IPv6 address; disabling IPv6 in the container makes it fall back to IPv4, so a
+  # simulated cellular call reaches the emulated phone (DeviceTelecomCallTest).
   # --device /dev/kvm: the emulator accelerates in hardware, as it does in CI. --group-add: the
   # container's user has no supplementary groups, so a /dev/kvm that is 0660 root:kvm needs the
   # device's own gid. The label is the one scripts/test-stack.sh ls filters on.
@@ -165,6 +168,7 @@ if [ "${1:-}" != --inner ]; then
     --label "org.semaphore-chat.test-stack.ticket=android-device-$checkout" \
     --label "org.semaphore-chat.test-stack.role=android-device-test" \
     --network semaphore-test \
+    --sysctl net.ipv6.conf.all.disable_ipv6=1 \
     --device /dev/kvm \
     --group-add "$(stat -c %g /dev/kvm)" \
     --user "$HOST_UID:$HOST_GID" \
@@ -245,13 +249,19 @@ emulator_pid=""
 fake_pid=""
 tls_pid=""
 tls_dir=""
+cell_pid=""
+cell_adb_pid=""
+cell_fifo=""
 
 cleanup() {
+  if [ -n "$cell_pid" ]; then kill "$cell_pid" 2>/dev/null || true; fi
+  if [ -n "$cell_adb_pid" ]; then kill "$cell_adb_pid" 2>/dev/null || true; fi
   if [ -n "$tls_pid" ]; then kill "$tls_pid" 2>/dev/null || true; fi
   if [ -n "$fake_pid" ]; then kill "$fake_pid" 2>/dev/null || true; fi
   if [ -n "$emulator_pid" ]; then kill "$emulator_pid" 2>/dev/null || true; fi
   "$ADB" kill-server >/dev/null 2>&1 || true
   if [ -n "$tls_dir" ]; then rm -rf "$tls_dir"; fi
+  if [ -n "$cell_fifo" ]; then rm -f "$cell_fifo"; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -369,6 +379,30 @@ if [ -z "${ANDROID_TEST_CLASS:-}" ] && [[ " ${ANDROID_TEST_ARGS:-} " != *" stres
   narrow_args+=(-Pandroid.testInstrumentationRunnerArguments.notAnnotation=app.semaphorechat.android.StressTest)
 fi
 
+# DeviceTelecomCallTest logs `CALL <number>` / `HANGUP <number>` under SemaphoreCellular;
+# the watcher turns those into the emulator console's cellular call and cancel.
+echo "=== cellular call watcher (SemaphoreCellular)"
+cell_fifo="$(mktemp -u)"
+mkfifo "$cell_fifo"
+"$ADB" -s "$SERIAL" logcat -v brief -s SemaphoreCellular:I >"$cell_fifo" &
+cell_adb_pid=$!
+(
+  while IFS= read -r line; do
+    if [[ "$line" =~ (CALL|HANGUP)[[:space:]]+([^[:space:]]+) ]]; then
+      action="${BASH_REMATCH[1]}"
+      number="${BASH_REMATCH[2]}"
+      if [ "$action" = CALL ]; then
+        echo "android-device-test: cellular call $number" >&2
+        "$ADB" -s "$SERIAL" emu gsm call "$number" </dev/null >/dev/null 2>&1 || true
+      else
+        echo "android-device-test: cellular hangup $number" >&2
+        "$ADB" -s "$SERIAL" emu gsm cancel "$number" </dev/null >/dev/null 2>&1 || true
+      fi
+    fi
+  done <"$cell_fifo"
+) &
+cell_pid=$!
+
 echo "=== gradle connectedDebugAndroidTest"
 results="$APP/build/outputs/androidTest-results"
 cd "$ANDROID_DIR"
@@ -413,6 +447,12 @@ for attempt in 1 2 3; do
   echo "android-device-test: a dependency download failed before any test ran (attempt $attempt of 3): again in ${backoff}s" >&2
   sleep "$backoff"
 done
+if [ -n "$cell_pid" ]; then kill "$cell_pid" 2>/dev/null || true; fi
+if [ -n "$cell_adb_pid" ]; then kill "$cell_adb_pid" 2>/dev/null || true; fi
+cell_pid=""
+cell_adb_pid=""
+rm -f "$cell_fifo"
+cell_fifo=""
 rm -f "$gradle_log"
 
 # Gradle failed with no test run: a build or download failure, which the device's log knows nothing
