@@ -922,7 +922,10 @@ class InstanceAdminStore(
         state.value = state.value.copy(users = state.value.users.copy(query = state.value.users.query.copy(role = role)))
     }.also { readUsers() }
 
-    private fun readUsers() {
+    /** One read at a time: a read that started earlier must not land after a later one's answer. */
+    private val usersReadLock = Any()
+
+    private fun readUsers(): Unit = synchronized(usersReadLock) {
         val rights = state.value.rights ?: return
         if (!rights.usersRead) return
         if (state.value.section != InstanceAdminSection.Users) return
