@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.AboutActions
+import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
 import app.semaphorechat.android.screens.AboutText
 import app.semaphorechat.android.screens.LicencesScreen
@@ -64,6 +67,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.semaphore.SessionState
+import uniffi.semaphore_mobile.currentLogLevel
+import uniffi.semaphore_mobile.debugLoggingUntil
+import uniffi.semaphore_mobile.exportLogs
+import uniffi.semaphore_mobile.logsExportFileName
+import uniffi.semaphore_mobile.setDebugLogging
 
 /**
  * The settings screen on top: the list, or a section over it. A section is read from core only
@@ -103,13 +111,15 @@ fun SettingsHost(
     when (section) {
         SettingsSection.Notifications -> {
             val form by settings.notifications.form.collectOnMain()
-            val actions = remember(settings) {
+            val context = LocalContext.current
+            val actions = remember(settings, context) {
                 NotificationsActions(
                     onChange = settings.notifications::change,
                     onReset = settings.notifications::discard,
                     onSave = settings.notifications::save,
                     onRetry = model.store::retry,
                     onFlag = settings.notifications::flag,
+                    onOpenSystemSettings = { PushIntents.open(context, PushIntents.appNotificationSettings(context)) },
                 )
             }
             val (delivery, deliveryActions) = rememberDelivery(model)
@@ -150,12 +160,7 @@ fun SettingsHost(
             SessionsScreen(sessions, actions, onBack = model::back)
         }
         SettingsSection.Profile -> ProfileHost(model)
-        SettingsSection.About -> AboutScreen(
-            version = BuildConfig.VERSION_NAME,
-            onOpenSource = { openWeb(AboutText.SOURCE_URL) },
-            onOpenLicences = { model.navigator.push(Route.Licences) },
-            onBack = model::back,
-        )
+        SettingsSection.About -> AboutHost(model, openWeb)
         SettingsSection.Voice -> VoiceSettingsHost(model)
         SettingsSection.Updates -> {
             if (updates == null) {
@@ -180,6 +185,86 @@ fun SettingsHost(
             }
         }
     }
+}
+
+private const val LOG_TAG = "SemaphoreLogs"
+
+/**
+ * Settings > About: the build's info and the device's log controls. The debug switch turns on 24
+ * hours of file detail; Export logs writes one zip under cache/logs-export and shares it through
+ * the FileProvider, so everything stays on the device until the person chooses a share target.
+ */
+@Composable
+private fun AboutHost(model: AppModel, openWeb: (String) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var debugLogging by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        debugLogging = withContext(Dispatchers.IO) {
+            runCatching { debugLoggingUntil() != null }.getOrDefault(false)
+        }
+    }
+    val actions = AboutActions(
+        onDebugLogging = { on ->
+            error = null
+            scope.launch {
+                val outcome = withContext(Dispatchers.IO) { runCatching { setDebugLogging(on) } }
+                outcome.onSuccess { expiry -> debugLogging = expiry != null }
+                    .onFailure { failure ->
+                        AppLog.w(LOG_TAG, "changing debug logging failed", failure)
+                        error = AboutText.DEBUG_FAILED
+                    }
+            }
+        },
+        onExportLogs = {
+            if (!exporting) {
+                exporting = true
+                error = null
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val file = prepareExportFile(context.cacheDir, logsExportFileName())
+                            val about = logsAboutText(
+                                versionName = BuildConfig.VERSION_NAME,
+                                release = Build.VERSION.RELEASE,
+                                sdkInt = Build.VERSION.SDK_INT,
+                                deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                                level = currentLogLevel(),
+                                debugLogging = debugLoggingUntil() != null,
+                            )
+                            exportLogs(file.absolutePath, about)
+                            file
+                        }
+                    }
+                    result.onSuccess { file ->
+                        if (!shareLogs(context, file)) {
+                            AppLog.w(LOG_TAG, "no app to share the log export with")
+                            error = AboutText.EXPORT_FAILED
+                        }
+                    }.onFailure { failure ->
+                        AppLog.w(LOG_TAG, "exporting logs failed", failure)
+                        error = AboutText.EXPORT_FAILED
+                    }
+                    exporting = false
+                }
+            }
+        },
+        onDismissError = { error = null },
+    )
+    AboutScreen(
+        AboutModel(
+            version = BuildConfig.VERSION_NAME,
+            debugLogging = debugLogging,
+            exporting = exporting,
+            error = error,
+        ),
+        actions,
+        onOpenSource = { openWeb(AboutText.SOURCE_URL) },
+        onOpenLicences = { model.navigator.push(Route.Licences) },
+        onBack = model::back,
+    )
 }
 
 /**

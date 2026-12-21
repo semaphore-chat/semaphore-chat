@@ -16,6 +16,7 @@ import { DatabaseService } from '@/database/database.service';
 import { RefreshThrottlerGuard } from '@/auth/refresh-throttler.guard';
 import { InstanceService } from '@/instance/instance.service';
 import { RegistrationMode } from '@prisma/client';
+import { ErrorCode } from '@semaphore-chat/shared';
 
 /**
  * Full authentication lifecycle against real Postgres + Redis:
@@ -478,6 +479,118 @@ describe('Auth flow (e2e)', () => {
         .set('User-Agent', phone)
         .set('Cookie', live)
         .expect(200);
+    });
+  });
+
+  describe('banned and deleted accounts', () => {
+    const password = 'Password123!';
+    const db = () => app.get(DatabaseService);
+    const uniqueUsername = (prefix: string) =>
+      `e2e-${prefix}-${randomUUID().slice(0, 8)}`.toLowerCase();
+
+    async function signInNewUser(prefix: string) {
+      const username = uniqueUsername(prefix);
+      const user = await registerUser(app, { username, password });
+      const res = await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ username, password })
+        .expect(200);
+      return {
+        userId: user.id,
+        username,
+        accessToken: (res.body as { accessToken: string }).accessToken,
+        refreshCookie: extractCookie(getSetCookies(res), 'refresh_token')!,
+      };
+    }
+
+    const login = (username: string, passwordToTry: string) =>
+      request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ username, password: passwordToTry });
+    const refresh = (cookie: string) =>
+      request(app.getHttpServer())
+        .post('/api/auth/refresh')
+        .set('Cookie', cookie);
+    const profile = (token: string) =>
+      request(app.getHttpServer())
+        .get('/api/users/profile')
+        .set('Authorization', `Bearer ${token}`);
+
+    it('answers a wrong password for a banned account and an unknown username alike', async () => {
+      const username = uniqueUsername('banned-wrong');
+      const user = await registerUser(app, { username, password });
+      await db().user.update({
+        where: { id: user.id },
+        data: { banned: true },
+      });
+
+      const bannedWrong = await login(username, 'WrongPassword123!').expect(
+        401,
+      );
+      const unknownWrong = await login(
+        uniqueUsername('unknown'),
+        'WrongPassword123!',
+      ).expect(401);
+
+      expect(bannedWrong.body).toEqual(unknownWrong.body);
+    });
+
+    it('refuses a banned account, keeps its session, and restores refresh on unban', async () => {
+      const { userId, username, accessToken, refreshCookie } =
+        await signInNewUser('banned');
+      const tokensBefore = await db().refreshToken.count({
+        where: { userId },
+      });
+      expect(tokensBefore).toBe(1);
+      await db().user.update({
+        where: { id: userId },
+        data: { banned: true },
+      });
+
+      const denied = await login(username, password).expect(401);
+      expect(denied.body).toMatchObject({
+        statusCode: 401,
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
+      expect(await db().refreshToken.count({ where: { userId } })).toBe(
+        tokensBefore,
+      );
+
+      const deniedProfile = await profile(accessToken).expect(401);
+      expect(deniedProfile.body).toMatchObject({
+        statusCode: 401,
+        errorCode: ErrorCode.UNAUTHENTICATED,
+      });
+
+      const deniedRefresh = await refresh(refreshCookie).expect(401);
+      expect(deniedRefresh.body).toMatchObject({
+        statusCode: 401,
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
+
+      await db().user.update({
+        where: { id: userId },
+        data: { banned: false },
+      });
+      await refresh(refreshCookie).expect(200);
+    });
+
+    it('answers a deleted account access token with UNAUTHENTICATED and refresh with ACCOUNT_DELETED', async () => {
+      const { userId, accessToken, refreshCookie } =
+        await signInNewUser('deleted');
+      await db().user.delete({ where: { id: userId } });
+
+      const deniedProfile = await profile(accessToken).expect(401);
+      expect(deniedProfile.body).toMatchObject({
+        statusCode: 401,
+        errorCode: ErrorCode.UNAUTHENTICATED,
+      });
+
+      const deniedRefresh = await refresh(refreshCookie).expect(401);
+      expect(deniedRefresh.body).toMatchObject({
+        statusCode: 401,
+        errorCode: ErrorCode.ACCOUNT_DELETED,
+      });
     });
   });
 });

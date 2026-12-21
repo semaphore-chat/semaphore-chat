@@ -2,7 +2,7 @@
 
 package app.semaphorechat.android.voice
 
-import android.util.Log
+import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.screens.CallSoundboardText
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -67,7 +67,7 @@ class LiveKitMediaEngine(
     private val gateway: RoomGateway,
     private val core: MediaEngineCore,
     scope: CoroutineScope,
-    private val log: VoiceLog = VoiceLog { message, error -> Log.e(TAG, message, error) },
+    private val log: VoiceLog = VoiceLog { message, error -> AppLog.e(TAG, message, error) },
     /** Turns a soundboard file into samples; the platform's codecs, or a test's fake. */
     private val decoder: SoundboardDecoder = PlatformSoundboardDecoder(),
     /** Where [decoder] runs: never the engine's own one-at-a-time dispatcher. */
@@ -485,8 +485,9 @@ class LiveKitMediaEngine(
     private fun soundRefusal(): String? = when {
         call == null || link !is Link.Connected -> CallSoundboardText.NOT_IN_CALL
         deafened -> CallSoundboardText.DEAFENED
-        muted -> CallSoundboardText.MUTED
+        // Before the mute: losing the right to speak sets `muted`, but that isn't the user's mute.
         !gateway.snapshot().permissions.canPublishMicrophone -> CallSoundboardText.CANT_SPEAK
+        muted -> CallSoundboardText.MUTED
         else -> null
     }
 
@@ -646,7 +647,16 @@ class LiveKitMediaEngine(
     /** What this call sends: on unless the user muted, deafened, or the room won't allow it. */
     private suspend fun syncMic() {
         if (call == null) return
-        gateway.setMicrophoneEnabled(!muted && !deafened && gateway.snapshot().permissions.canPublish)
+        val maySpeak = gateway.snapshot().permissions.canPublishMicrophone
+        // Only while connected: the gateway answers "no permission" until a room is joined again
+        // (every rejoin), and that is not a loss.
+        if (!maySpeak && !muted && link is Link.Connected) {
+            // Without the right to speak the mic shows muted, so that lifting the mute (or a
+            // timeout) doesn't open it by itself: the user unmutes.
+            muted = true
+            applyPushToTalk(false)
+        }
+        gateway.setMicrophoneEnabled(!muted && !deafened && maySpeak)
     }
 
     /**
@@ -802,7 +812,7 @@ class LiveKitMediaEngine(
                 screenAudioError = null,
                 mayCamera = snapshot.permissions.canPublish,
                 mayShare = snapshot.permissions.canPublish,
-                maySpeak = snapshot.permissions.canPublish,
+                maySpeak = snapshot.permissions.canPublishMicrophone,
                 // Video only: no audio sid, so core's replay never waits for one.
                 screenTracks = screen?.let { ShareTracks(videoSid = it.sid, audioSid = null) },
                 soundboard = sound,

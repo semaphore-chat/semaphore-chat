@@ -20,7 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -35,7 +34,7 @@ import uniffi.semaphore.OsNotification
  * a post's tag, visibility and public version, one tap per conversation, withdrawing, sign-out
  * clearing, and when [NotificationPermission] asks.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class NotifierRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()
@@ -159,6 +158,23 @@ class NotifierRobolectricTest {
         notifier.show(mention(id(4)))
         notifier.clearAll()
         assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun withdrawLogsOnlyWhenSomethingWasShowing() {
+        val logs = mutableListOf<String>()
+        AppLog.installSink { _, _, message -> logs += message }
+        try {
+            val notifier = AndroidNotifier(app)
+            notifier.withdraw("channel:${id(1)}")
+            assertTrue("nothing to withdraw: no log", logs.none { it.contains("withdrew") })
+            notifier.show(mention(id(1)))
+            logs.clear()
+            notifier.withdraw("channel:${id(1)}")
+            assertTrue("something was showing", logs.any { it.contains("withdrew") })
+        } finally {
+            AppLog.installSink(null)
+        }
     }
 
     @Test

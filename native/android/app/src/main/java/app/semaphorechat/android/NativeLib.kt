@@ -8,6 +8,9 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import java.io.File
+import uniffi.semaphore_mobile.AndroidLogLevel
+import uniffi.semaphore_mobile.logAndroidLine
 
 /**
  * The app's one native library, `libsemaphore_mobile.so`: the core's UniFFI exports, and the TLS
@@ -29,11 +32,22 @@ object NativeLib {
         synchronized(this) {
             if (initialised) return
             System.loadLibrary("semaphore_mobile")
-            nativeInit(context.applicationContext)
+            val app = context.applicationContext
+            nativeInit(app, File(app.filesDir, "logs").absolutePath)
+            // The files and logcat logger are installed now; forward AppLog lines to them too.
+            AppLog.installSink { level, tag, message ->
+                val native = when (level) {
+                    AppLogLevel.Debug -> AndroidLogLevel.DEBUG
+                    AppLogLevel.Info -> AndroidLogLevel.INFO
+                    AppLogLevel.Warn -> AndroidLogLevel.WARN
+                    AppLogLevel.Error -> AndroidLogLevel.ERROR
+                }
+                logAndroidLine(native, tag, message)
+            }
             initialised = true
         }
     }
 
     /** `Java_app_semaphorechat_android_NativeLib_nativeInit` in semaphore-mobile. */
-    private external fun nativeInit(context: Context)
+    private external fun nativeInit(context: Context, logsDir: String)
 }

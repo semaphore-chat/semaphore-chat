@@ -8,6 +8,7 @@ import { DatabaseService } from '@/database/database.service';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
 import { PresenceService } from '@/presence/presence.service';
 import { NotificationsGateway } from './notifications.gateway';
+import { NotificationReadPushService } from './notification-read-push.service';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { NotificationType, SpanType } from '@prisma/client';
 import {
@@ -18,11 +19,68 @@ import {
   MessageFactory,
 } from '@/test-utils';
 
+function createReadPushRedis() {
+  const sets = new Map<string, Set<string>>();
+  const ttls = new Map<string, number>();
+  const ops = {
+    sadd(key: string, ...members: string[]) {
+      const set = sets.get(key) ?? new Set<string>();
+      const before = set.size;
+      members.forEach((member) => set.add(member));
+      sets.set(key, set);
+      return set.size - before;
+    },
+    srem(key: string, member: string) {
+      return sets.get(key)?.delete(member) ? 1 : 0;
+    },
+    smembers(key: string) {
+      return [...(sets.get(key) ?? [])];
+    },
+    del(...keys: string[]) {
+      let removed = 0;
+      for (const key of keys) {
+        if (sets.delete(key)) removed++;
+      }
+      return removed;
+    },
+    expire(key: string, seconds: number) {
+      ttls.set(key, seconds);
+      return 1;
+    },
+  };
+  return {
+    sets,
+    ttls,
+    ...ops,
+    multi() {
+      const queued: Array<() => unknown> = [];
+      const chain: Record<string, unknown> = {};
+      for (const name of [
+        'sadd',
+        'srem',
+        'smembers',
+        'del',
+        'expire',
+      ] as const) {
+        chain[name] = (...args: unknown[]) => {
+          queued.push(() =>
+            (ops[name] as (...a: unknown[]) => unknown).apply(ops, args),
+          );
+          return chain;
+        };
+      }
+      chain.exec = () => Promise.resolve(queued.map((op) => [null, op()]));
+      return chain;
+    },
+  };
+}
+
 describe('NotificationsService', () => {
   let service: NotificationsService;
   let mockDatabase: ReturnType<typeof createMockDatabase>;
 
   let pushNotificationsService: Mocked<PushNotificationsService>;
+  let notificationReadPushService: Mocked<NotificationReadPushService>;
   let presenceService: Mocked<PresenceService>;
   let configService: Mocked<ConfigService>;
   let notificationsGateway: Mocked<NotificationsGateway>;
@@ -41,6 +99,7 @@ describe('NotificationsService', () => {
     service = unit;
 
     pushNotificationsService = unitRef.get(PushNotificationsService);
+    notificationReadPushService = unitRef.get(NotificationReadPushService);
     presenceService = unitRef.get(PresenceService);
     configService = unitRef.get(ConfigService);
     notificationsGateway = unitRef.get(NotificationsGateway);
@@ -54,6 +113,9 @@ describe('NotificationsService', () => {
       sent: 0,
       failed: 0,
     });
+    notificationReadPushService.pushed.mockResolvedValue(undefined);
+    notificationReadPushService.conversationRead.mockResolvedValue(undefined);
+    notificationReadPushService.readAll.mockResolvedValue(undefined);
     // Default: no CHANNEL_MESSAGE_MEMBER_THRESHOLD override configured —
     // individual tests override this via configService.get.mockImplementation.
     (configService.get as jest.Mock).mockReturnValue(undefined);
@@ -321,7 +383,7 @@ describe('NotificationsService', () => {
       expect(mockDatabase.notification.create).toHaveBeenCalledTimes(3);
     });
 
-    it('notifies only recently seen viewers for @here', async () => {
+    it('notifies only online viewers for @here', async () => {
       const channelId = 'channel-1';
       const message = MessageFactory.build({
         channelId,
@@ -342,8 +404,10 @@ describe('NotificationsService', () => {
         'user-1',
         'user-2',
       ]);
-      // DB-level lastSeen filter returns only the online viewer
-      mockDatabase.user.findMany.mockResolvedValue([{ id: 'user-1' }]);
+      presenceService.areOnline.mockResolvedValue({
+        'user-1': true,
+        'user-2': false,
+      });
       // CHANNEL_MESSAGE fan-out for the other viewer: nobody opted in
       mockDatabase.notification.findMany.mockResolvedValue([]);
       mockDatabase.userNotificationSettings.findMany.mockResolvedValue([]);
@@ -360,13 +424,282 @@ describe('NotificationsService', () => {
       await service.processMessageForNotifications(message as any);
 
       expect(mockDatabase.notification.create).toHaveBeenCalledTimes(1);
-      expect(mockDatabase.user.findMany).toHaveBeenCalledWith({
-        where: {
-          id: { in: ['user-1', 'user-2'] },
-          lastSeen: { gt: expect.any(Date) },
-        },
-        select: { id: true },
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            type: NotificationType.SPECIAL_MENTION,
+          }),
+        }),
+      );
+      expect(presenceService.areOnline).toHaveBeenCalledWith([
+        'user-1',
+        'user-2',
+      ]);
+    });
+
+    it('notifies nobody for @here when nobody is online', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'here',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'user-1',
+        'user-2',
+      ]);
+      presenceService.areOnline.mockResolvedValue({
+        'user-1': false,
+        'user-2': false,
       });
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('leaves out the author for @here', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'here',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'author-1',
+        'user-1',
+      ]);
+      presenceService.areOnline.mockResolvedValue({
+        'author-1': true,
+        'user-1': true,
+      });
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+      mockDatabase.notification.create.mockImplementation((args) =>
+        Promise.resolve(NotificationFactory.build(args.data)),
+      );
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).toHaveBeenCalledTimes(1);
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            type: NotificationType.SPECIAL_MENTION,
+          }),
+        }),
+      );
+      expect(mockDatabase.notification.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: 'author-1' }),
+        }),
+      );
+    });
+
+    it('creates SPECIAL_MENTION notifications for @channel and leaves out the author', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'channel',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'author-1',
+        'user-1',
+        'user-2',
+      ]);
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+      mockDatabase.notification.create.mockImplementation((args) =>
+        Promise.resolve(NotificationFactory.build(args.data)),
+      );
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).toHaveBeenCalledTimes(2);
+      expect(mockDatabase.notification.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: 'author-1' }),
+        }),
+      );
+      for (const userId of ['user-1', 'user-2']) {
+        expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              userId,
+              type: NotificationType.SPECIAL_MENTION,
+            }),
+          }),
+        );
+      }
+    });
+
+    it('gives a personally mentioned @channel user one USER_MENTION notification', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'channel',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+          {
+            type: SpanType.USER_MENTION,
+            userId: 'user-1',
+            text: null,
+            specialKind: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'user-1',
+        'user-2',
+      ]);
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+      mockDatabase.notification.create.mockImplementation((args) =>
+        Promise.resolve(NotificationFactory.build(args.data)),
+      );
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).toHaveBeenCalledTimes(2);
+      expect(
+        mockDatabase.notification.create.mock.calls.filter(
+          ([args]) => args.data.userId === 'user-1',
+        ),
+      ).toHaveLength(1);
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            type: NotificationType.USER_MENTION,
+          }),
+        }),
+      );
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-2',
+            type: NotificationType.SPECIAL_MENTION,
+          }),
+        }),
+      );
+    });
+
+    it('gives an alias-mentioned @channel user one USER_MENTION notification', async () => {
+      const channelId = 'channel-1';
+      const message = MessageFactory.build({
+        channelId,
+        authorId: 'author-1',
+        spans: [
+          {
+            type: SpanType.SPECIAL_MENTION,
+            specialKind: 'channel',
+            userId: null,
+            text: null,
+            communityId: null,
+            aliasId: null,
+          },
+          {
+            type: SpanType.ALIAS_MENTION,
+            aliasId: 'alias-1',
+            userId: null,
+            text: null,
+            specialKind: null,
+            communityId: null,
+          },
+        ],
+      } as any);
+
+      channelAccessService.viewerUserIds.mockResolvedValue([
+        'user-1',
+        'user-2',
+      ]);
+      mockDatabase.aliasGroupMember.findMany.mockResolvedValue([
+        { userId: 'user-1' },
+      ]);
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+      mockDatabase.notification.create.mockImplementation((args) =>
+        Promise.resolve(NotificationFactory.build(args.data)),
+      );
+
+      await service.processMessageForNotifications(message as any);
+
+      expect(mockDatabase.notification.create).toHaveBeenCalledTimes(2);
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            type: NotificationType.USER_MENTION,
+          }),
+        }),
+      );
+      expect(mockDatabase.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-2',
+            type: NotificationType.SPECIAL_MENTION,
+          }),
+        }),
+      );
     });
 
     it('does not notify a mentioned user who cannot see the channel', async () => {
@@ -970,9 +1303,76 @@ describe('NotificationsService', () => {
           expect.objectContaining({ userId: 'user-2' }),
         );
       });
+
+      it('the retry check counts a notification of any type for this message, but not THREAD_REPLY', async () => {
+        mockPublicChannel();
+        mockDatabase.membership.findMany.mockResolvedValue([
+          { userId: 'user-1' },
+        ]);
+        mockDatabase.userNotificationSettings.findMany.mockResolvedValue([
+          { userId: 'user-1', defaultChannelLevel: 'all' },
+        ]);
+        mockDatabase.channelNotificationOverride.findMany.mockResolvedValue([]);
+        // user-1 was notified for @here (SPECIAL_MENTION) by the first attempt
+        mockDatabase.notification.findMany.mockResolvedValueOnce([
+          { userId: 'user-1' },
+        ]);
+
+        await service.processMessageForNotifications(buildMessage() as any);
+
+        expect(mockDatabase.notification.findMany).toHaveBeenCalledWith({
+          where: {
+            messageId: 'msg-1',
+            type: { not: NotificationType.THREAD_REPLY },
+            userId: { in: ['user-1'] },
+          },
+          select: { userId: true },
+        });
+        expect(mockDatabase.notification.createMany).not.toHaveBeenCalled();
+      });
     });
 
     describe('retry idempotency across a partial-failure retry (BullMQ job)', () => {
+      it("a retry that reaches a user by another route (a @here mention, then channel level 'all') does not notify them twice", async () => {
+        const message = MessageFactory.build({
+          id: 'msg-1',
+          channelId: 'channel-1',
+          authorId: 'author-1',
+          spans: [
+            {
+              type: SpanType.USER_MENTION,
+              userId: 'user-mention',
+              text: null,
+              specialKind: null,
+              communityId: null,
+              aliasId: null,
+            },
+          ],
+        } as any);
+        jest.spyOn(service, 'shouldNotify').mockResolvedValue(true);
+        channelAccessService.viewerUserIds.mockResolvedValue(['user-mention']);
+        channelAccessService.filterViewers.mockResolvedValue(['user-mention']);
+        // The failed attempt already made a notification of ANOTHER type
+        mockDatabase.notification.findFirst.mockImplementation(((args: any) =>
+          Promise.resolve(
+            args.where.type?.not === NotificationType.THREAD_REPLY
+              ? { id: 'made-by-the-first-attempt' }
+              : null,
+          )) as any);
+
+        await service.processMessageForNotifications(message as any);
+
+        expect(mockDatabase.notification.findFirst).toHaveBeenCalledWith({
+          where: {
+            userId: 'user-mention',
+            messageId: 'msg-1',
+            type: { not: NotificationType.THREAD_REPLY },
+          },
+          select: { id: true },
+        });
+        expect(mockDatabase.notification.create).not.toHaveBeenCalled();
+      });
+
       it('does not duplicate a notification created before the job failed, and emits WS only for the newly-created recipient on retry', async () => {
         const authorId = 'author-1';
         const channelId = 'channel-1';
@@ -1556,6 +1956,7 @@ describe('NotificationsService', () => {
         where: {
           userId,
           read: false,
+          dismissed: false,
           OR: [
             { channelId: null, directMessageGroupId: null, messageId: null },
             { channelId: { in: ['ch1'] } },
@@ -1641,7 +2042,10 @@ describe('NotificationsService', () => {
       const [totalCall, unreadCall] =
         mockDatabase.notification.count.mock.calls;
       expect(totalCall[0]?.where).toEqual(listWhere);
-      expect(unreadCall[0]?.where).toEqual(listWhere);
+      expect(unreadCall[0]?.where).toEqual({
+        ...listWhere,
+        dismissed: false,
+      });
     });
 
     it('does not mark a notification the user can no longer see', async () => {
@@ -1688,6 +2092,157 @@ describe('NotificationsService', () => {
       await expect(service.markAsRead('nonexistent', 'user-1')).rejects.toThrow(
         'Notification not found',
       );
+    });
+
+    it('checks the conversation when an unread channel notification is read', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        channelId: 'channel-1',
+        read: false,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue({
+        ...notification,
+        read: true,
+      });
+
+      await service.markAsRead('notif-1', 'user-1');
+
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
+        'user-1',
+        {
+          channelId: 'channel-1',
+          directMessageGroupId: null,
+        },
+      );
+      expect(mockDatabase.notification.count).not.toHaveBeenCalled();
+    });
+
+    it('checks a DM conversation when an unread notification is read', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        directMessageGroupId: 'dm-1',
+        read: false,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue({
+        ...notification,
+        read: true,
+      });
+
+      await service.markAsRead('notif-1', 'user-1');
+
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
+        'user-1',
+        {
+          channelId: null,
+          directMessageGroupId: 'dm-1',
+        },
+      );
+    });
+
+    it('does not check the conversation on a second read of an already read notification', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        channelId: 'channel-1',
+        read: true,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue(notification);
+
+      await service.markAsRead('notif-1', 'user-1');
+
+      expect(mockDatabase.notification.count).not.toHaveBeenCalled();
+      expect(
+        notificationReadPushService.conversationRead,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('a read push failure does not break marking as read', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        channelId: 'channel-1',
+        read: false,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue({
+        ...notification,
+        read: true,
+      });
+      notificationReadPushService.conversationRead.mockRejectedValueOnce(
+        new Error('redis down'),
+      );
+
+      const result = await service.markAsRead('notif-1', 'user-1');
+
+      expect(result.read).toBe(true);
+    });
+
+    it('a database failure on the conversation check does not fail marking as read', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        channelId: 'channel-1',
+        read: false,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue({
+        ...notification,
+        read: true,
+      });
+      mockDatabase.notification.count.mockRejectedValue(new Error('db down'));
+
+      const result = await service.markAsRead('notif-1', 'user-1');
+
+      expect(result.read).toBe(true);
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalled();
+    });
+
+    it('a never-answering conversation query does not hold up marking as read', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        channelId: 'channel-1',
+        read: false,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue({
+        ...notification,
+        read: true,
+      });
+      mockDatabase.notification.count.mockReturnValue(
+        new Promise(() => undefined),
+      );
+
+      await expect(
+        service.markAsRead('notif-1', 'user-1'),
+      ).resolves.toMatchObject({ read: true });
+    });
+
+    it('a never-answering read push service does not hold up marking as read', async () => {
+      const notification = NotificationFactory.build({
+        id: 'notif-1',
+        userId: 'user-1',
+        channelId: 'channel-1',
+        read: false,
+      });
+      mockDatabase.notification.findFirst.mockResolvedValue(notification);
+      mockDatabase.notification.update.mockResolvedValue({
+        ...notification,
+        read: true,
+      });
+      notificationReadPushService.conversationRead.mockReturnValueOnce(
+        new Promise<void>(() => undefined),
+      );
+
+      await expect(
+        service.markAsRead('notif-1', 'user-1'),
+      ).resolves.toMatchObject({ read: true });
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalled();
     });
   });
 
@@ -1761,6 +2316,91 @@ describe('NotificationsService', () => {
 
       expect(notificationsGateway.emitNotificationsRead).not.toHaveBeenCalled();
     });
+
+    it('requests a conversation read check even when no mention was unread', async () => {
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.markContextNotificationsAsRead('user-1', 'channel-1', null);
+
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
+        'user-1',
+        {
+          channelId: 'channel-1',
+          directMessageGroupId: null,
+        },
+      );
+    });
+
+    it('requests a DM conversation read check for the DM context', async () => {
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.markContextNotificationsAsRead('user-1', null, 'dm-1');
+
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
+        'user-1',
+        {
+          channelId: null,
+          directMessageGroupId: 'dm-1',
+        },
+      );
+    });
+
+    it('does not wait for the push service', async () => {
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 1 });
+      notificationReadPushService.conversationRead.mockReturnValueOnce(
+        new Promise<void>(() => undefined),
+      );
+
+      await expect(
+        service.markContextNotificationsAsRead('user-1', 'channel-1', null),
+      ).resolves.toBe(1);
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalled();
+    });
+
+    it('a read push failure does not break marking the context read', async () => {
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 1 });
+      notificationReadPushService.conversationRead.mockRejectedValueOnce(
+        new Error('redis down'),
+      );
+
+      await expect(
+        service.markContextNotificationsAsRead('user-1', 'channel-1', null),
+      ).resolves.toBe(1);
+    });
+
+    it('sends nothing when an unread thread reply is left in the channel', async () => {
+      const redis = createReadPushRedis();
+      const realReadPush = new NotificationReadPushService(
+        redis as never,
+        pushNotificationsService as never,
+        mockDatabase as never,
+      );
+      (
+        service as unknown as {
+          notificationReadPushService: NotificationReadPushService;
+        }
+      ).notificationReadPushService = realReadPush;
+      pushNotificationsService.isEnabled.mockReturnValue(true);
+      pushNotificationsService.sendToUser.mockResolvedValue({
+        sent: 1,
+        failed: 0,
+      });
+      await realReadPush.pushed('user-1', { channelId: 'channel-1' });
+      pushNotificationsService.sendToUser.mockClear();
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 1 });
+      mockDatabase.notification.findFirst.mockResolvedValue({
+        createdAt: new Date('2026-01-02T03:04:05.678Z'),
+      });
+      mockDatabase.notification.count.mockResolvedValue(1);
+
+      await service.markContextNotificationsAsRead('user-1', 'channel-1', null);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(pushNotificationsService.sendToUser).not.toHaveBeenCalled();
+      expect(redis.sets.get('notif_push:shown:user-1')).toEqual(
+        new Set(['channel:channel-1']),
+      );
+    });
   });
 
   describe('markAllAsRead', () => {
@@ -1787,6 +2427,27 @@ describe('NotificationsService', () => {
       await service.markAllAsRead('user-1');
 
       expect(notificationsGateway.emitNotificationsRead).not.toHaveBeenCalled();
+    });
+
+    it('requests an all-read push', async () => {
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 2 });
+
+      await service.markAllAsRead('user-1');
+
+      expect(notificationReadPushService.readAll).toHaveBeenCalledWith(
+        'user-1',
+      );
+    });
+
+    it('a read push failure does not break marking all as read', async () => {
+      mockDatabase.notification.updateMany.mockResolvedValue({ count: 2 });
+      notificationReadPushService.readAll.mockRejectedValueOnce(
+        new Error('redis down'),
+      );
+
+      await expect(service.markAllAsRead('user-1')).resolves.toEqual({
+        count: 2,
+      });
     });
   });
 
@@ -2287,6 +2948,224 @@ describe('NotificationsService', () => {
       expect(call).toBeDefined();
       const data = call![1].data as Record<string, unknown>;
       expect(data).not.toHaveProperty('markReadToken');
+    });
+  });
+
+  describe('notification read push recording', () => {
+    const authorId = 'author-1';
+    const targetUserId = 'target-user';
+    const channelId = 'channel-1';
+
+    beforeEach(() => {
+      pushNotificationsService.isEnabled.mockReturnValue(true);
+    });
+
+    function setupForPushTest() {
+      const notification = NotificationFactory.build({
+        type: NotificationType.USER_MENTION,
+        authorId,
+        channelId,
+      });
+
+      mockDatabase.notification.create.mockResolvedValue({
+        ...notification,
+        author: {
+          id: authorId,
+          username: 'johndoe',
+          displayName: 'John Doe',
+          avatarUrl: null,
+        },
+        message: {
+          id: 'msg-1',
+          spans: [{ text: 'Hello' }],
+          channelId,
+          directMessageGroupId: null,
+        },
+        channel: { id: channelId, name: 'general', communityId: 'community-1' },
+      });
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build(),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
+      );
+
+      return MessageFactory.build({
+        id: 'msg-1',
+        channelId,
+        authorId,
+        spans: [
+          {
+            type: SpanType.USER_MENTION,
+            userId: targetUserId,
+            text: null,
+            specialKind: null,
+            communityId: null,
+            aliasId: null,
+          },
+        ],
+      } as any);
+    }
+
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    it('records the conversation after a push reached a subscription', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.sendToUser.mockResolvedValue({
+        sent: 1,
+        failed: 0,
+      });
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+
+      expect(notificationReadPushService.pushed).toHaveBeenCalledWith(
+        targetUserId,
+        { channelId, directMessageGroupId: null },
+      );
+    });
+
+    it('does not record when no subscription received the push', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.sendToUser.mockResolvedValue({
+        sent: 0,
+        failed: 0,
+      });
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+
+      expect(notificationReadPushService.pushed).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when push is disabled', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.isEnabled.mockReturnValue(false);
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+
+      expect(pushNotificationsService.sendToUser).not.toHaveBeenCalled();
+      expect(notificationReadPushService.pushed).not.toHaveBeenCalled();
+    });
+
+    it('does not record when sending the push fails', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.sendToUser.mockRejectedValue(
+        new Error('push failed'),
+      );
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+
+      expect(notificationReadPushService.pushed).not.toHaveBeenCalled();
+    });
+
+    it('checks the conversation read after recording the push', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.sendToUser.mockResolvedValue({
+        sent: 1,
+        failed: 0,
+      });
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+
+      expect(notificationReadPushService.conversationRead).toHaveBeenCalledWith(
+        targetUserId,
+        {
+          channelId,
+          directMessageGroupId: null,
+        },
+      );
+      expect(
+        notificationReadPushService.pushed.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        notificationReadPushService.conversationRead.mock
+          .invocationCallOrder[0],
+      );
+    });
+
+    it('stamps message pushes with the notification createdAt as sentAt', async () => {
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.sendToUser.mockResolvedValue({
+        sent: 1,
+        failed: 0,
+      });
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+
+      const row = (await mockDatabase.notification.create.mock.results[0]
+        .value) as { createdAt: Date };
+      const [, payload] = pushNotificationsService.sendToUser.mock.calls[0];
+      expect(payload.data).toEqual(
+        expect.objectContaining({ sentAt: row.createdAt.getTime() }),
+      );
+    });
+
+    it('a read during the send sends the read push afterwards', async () => {
+      const redis = createReadPushRedis();
+      const realReadPush = new NotificationReadPushService(
+        redis as never,
+        pushNotificationsService as never,
+        mockDatabase as never,
+      );
+      (
+        service as unknown as {
+          notificationReadPushService: NotificationReadPushService;
+        }
+      ).notificationReadPushService = realReadPush;
+      const readAt = new Date('2026-01-02T03:04:05.678Z');
+      let read = false;
+      mockDatabase.notification.findFirst.mockImplementation(
+        (args: { where?: { messageId?: string } }) =>
+          Promise.resolve(
+            args?.where?.messageId ? null : { createdAt: readAt },
+          ),
+      );
+      mockDatabase.notification.count.mockImplementation(() =>
+        Promise.resolve(read ? 0 : 1),
+      );
+      presenceService.isActive.mockResolvedValue(false);
+      pushNotificationsService.sendToUser.mockImplementation(() => {
+        read = true;
+        return Promise.resolve({ sent: 1, failed: 0 });
+      });
+      const message = setupForPushTest();
+
+      await service.processMessageForNotifications(message as any);
+      await flush();
+      await flush();
+
+      const calls = pushNotificationsService.sendToUser.mock.calls;
+      expect(calls).toHaveLength(2);
+      const row = (await mockDatabase.notification.create.mock.results[0]
+        .value) as { createdAt: Date };
+      expect(calls[0][1].data).toEqual(
+        expect.objectContaining({
+          type: NotificationType.USER_MENTION,
+          sentAt: row.createdAt.getTime(),
+        }),
+      );
+      expect(calls[1][1]).toEqual({
+        title: '',
+        body: '',
+        data: {
+          type: 'NOTIFICATIONS_READ',
+          v: 1,
+          scope: 'channel',
+          readUpTo: readAt.getTime(),
+          channelId,
+        },
+      });
+      expect(calls[1][2]).toEqual(expect.objectContaining({ urgency: 'high' }));
     });
   });
 
@@ -3026,6 +3905,22 @@ describe('NotificationsService', () => {
           type: NotificationType.DIRECT_MESSAGE,
         }),
       ).toBe('Message from John');
+    });
+
+    it('formats a SPECIAL_MENTION push body with and without text', () => {
+      expect(
+        (service as any).formatPushBody({
+          ...base,
+          type: NotificationType.SPECIAL_MENTION,
+        }),
+      ).toBe('John: hi there');
+      expect(
+        (service as any).formatPushBody({
+          ...base,
+          type: NotificationType.SPECIAL_MENTION,
+          message: { spans: [] },
+        }),
+      ).toBe('John mentioned everyone');
     });
   });
 });

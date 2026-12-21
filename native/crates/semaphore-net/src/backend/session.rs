@@ -2,7 +2,8 @@
 
 use async_trait::async_trait;
 use semaphore_api::{Client, ResponseValue};
-use semaphore_core::backend::{BackendResult, SessionBackend};
+use semaphore_core::backend::{BackendResult, SessionBackend, SessionStorage};
+use semaphore_core::model::ServerInfo;
 use semaphore_wire::types as wire;
 
 use super::*;
@@ -46,11 +47,39 @@ impl SessionBackend for HttpBackend {
         self.inner.lock().refresh.is_some()
     }
 
+    fn session_storage(&self) -> SessionStorage {
+        self.inner.storage.get()
+    }
+
+    /// A client of its own, built for this one call: it carries the user agent and the timeouts of
+    /// every request and nothing else, and it shares no state with the session, so the server in
+    /// use, the tokens and the generation are untouched.
+    async fn probe_other(&self, server_url: String) -> BackendResult<ServerInfo> {
+        let url = server_url.trim_end_matches('/').to_owned();
+        let client = self
+            .inner
+            .build(&url, None)
+            .ok_or_else(|| failure("cannot build the HTTP client"))?;
+        let settings = match client.instance_controller_get_public_settings().await {
+            Ok(response) => response.into_inner(),
+            Err(error) => return Err(convert(error).await),
+        };
+        // As `Core::probe`: a server that can't say is set up as far as this client can tell.
+        let needs_setup = match client.onboarding_controller_get_status().await {
+            Ok(status) => status.into_inner().needs_setup,
+            Err(error) => {
+                log::info!("the other server's setup status: {}", convert(error).await);
+                false
+            }
+        };
+        Ok(ServerInfo::from_settings(url, &settings, needs_setup))
+    }
+
     async fn auth_controller_login(
         &self,
         body: wire::LoginRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
-        let (client, url, generation) = self.anon_client()?;
+        let (client, url, generation, sign_in) = self.login_client()?;
         let device_id = self.inner.device_id;
         let response = match client
             .auth_controller_login(
@@ -64,14 +93,14 @@ impl SessionBackend for HttpBackend {
             Ok(response) => response.into_inner(),
             Err(error) => return Err(convert(error).await),
         };
-        self.establish(response, url, generation).await
+        self.establish(response, url, generation, sign_in).await
     }
 
     async fn auth_controller_redeem_desktop_login(
         &self,
         body: wire::DesktopLoginTokenRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
-        let (client, url, generation) = self.anon_client()?;
+        let (client, url, generation, sign_in) = self.login_client()?;
         let device_id = self.inner.device_id;
         let response = match client
             .auth_controller_redeem_desktop_login(
@@ -85,7 +114,29 @@ impl SessionBackend for HttpBackend {
             Ok(response) => response.into_inner(),
             Err(error) => return Err(convert(error).await),
         };
-        self.establish(response, url, generation).await
+        self.establish(response, url, generation, sign_in).await
+    }
+
+    fn abandon_sign_in(&self) {
+        let (dropped, stored) = {
+            let mut state = self.inner.lock();
+            let old = state.sign_in;
+            state.sign_in += 1;
+            if state.established_by == Some(old) {
+                let url = state.server_url.clone();
+                let access = state.access.clone();
+                let refresh = state.refresh.clone();
+                state.next_generation();
+                let stored = self.inner.forget_tokens(&mut state);
+                (Some((url, access, refresh)), stored)
+            } else {
+                (None, None)
+            }
+        };
+        if let Some((url, Some(access), refresh)) = dropped {
+            self.inner.log_out_dropped(url, access, refresh);
+        }
+        drop(stored);
     }
 
     async fn auth_controller_refresh(
@@ -148,6 +199,22 @@ impl HttpBackend {
         Ok((client, state.server_url.clone(), state.generation))
     }
 
+    /// A client for a login or browser redeem, with the number this attempt takes at its start.
+    fn login_client(&self) -> BackendResult<(Arc<Client>, Option<String>, u64, u64)> {
+        let mut state = self.inner.lock();
+        let client = state
+            .anon
+            .clone()
+            .ok_or_else(|| failure("no server URL is set"))?;
+        state.sign_in += 1;
+        Ok((
+            client,
+            state.server_url.clone(),
+            state.generation,
+            state.sign_in,
+        ))
+    }
+
     /// A sign-in's tokens become the session: login and sign in with browser share this. Only the
     /// access token goes back to core.
     async fn establish(
@@ -155,6 +222,7 @@ impl HttpBackend {
         response: wire::LoginResponseDto,
         url: Option<String>,
         generation: u64,
+        sign_in: u64,
     ) -> BackendResult<wire::LoginResponseDto> {
         let access = Token(response.access_token);
         let refresh = response.refresh_token.map(Token);
@@ -163,14 +231,18 @@ impl HttpBackend {
             .and_then(|url| self.inner.build(url, Some(&access)));
         let stored = {
             let mut state = self.inner.lock();
-            // Signed out or moved to another server while this ran: it answers for nothing now.
-            if state.generation != generation {
+            // Signed out, moved to another server, or abandoned while this ran: it answers for
+            // nothing now, and the login it brought is logged out on the server.
+            if state.generation != generation || state.sign_in != sign_in {
+                drop(state);
+                self.inner.log_out_dropped(url.clone(), access, refresh);
                 return Err(session_changed());
             }
             // A refresh of the session before this one must not overwrite it.
             state.next_generation();
             state.authed = authed;
             state.access = Some(access.clone());
+            state.established_by = Some(sign_in);
             let op = url.as_deref().map(|url| {
                 let key = secret_key(url);
                 match &refresh {

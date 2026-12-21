@@ -98,3 +98,11 @@ pub struct RailCounts {
     pub dm_unread: u32,
     pub notifications_unread: u32,
 }
+
+/// The tray, dock and Inbox counters: unread DM messages plus channel mentions and replies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InboxUnread {
+    pub direct_messages: u32,
+    pub mentions: u32,
+    pub total: u32,
+}

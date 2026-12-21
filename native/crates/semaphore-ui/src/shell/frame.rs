@@ -6,7 +6,7 @@
 
 use super::lounge::ACCOUNT_MENU_LABEL;
 use super::lounge::inbox::unread_total;
-use super::lounge::lines::{CallStatus, Mic, around_count, group_members};
+use super::lounge::lines::{CallStatus, MemberGroups, Mic, around_count, group_members};
 use super::lounge::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityHome,
     CommunityLeft, CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, FootRow,
@@ -61,6 +61,15 @@ fn shown_name(display: Option<&str>, username: &str) -> String {
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(username)
         .to_owned()
+}
+
+/// The community's "N online": only once the list is in (even empty), never while loading or failed.
+pub(super) fn members_around(face: &Face, groups: &MemberGroups, truncated: bool) -> Option<u32> {
+    if matches!(face, Face::Ready | Face::Empty) {
+        around_count(groups, truncated)
+    } else {
+        None
+    }
 }
 
 impl Shell {
@@ -413,6 +422,8 @@ impl Shell {
                     },
                 );
                 let (join, open) = (view.clone(), view.clone());
+                let (menu, menu_community, menu_channel) =
+                    (view.clone(), community_id.to_owned(), row.id.clone());
                 VoiceRoomCard::new(row.id.clone(), row.name.clone(), people)
                     .you(me.clone())
                     .you_are_here(here)
@@ -444,6 +455,22 @@ impl Shell {
                     .on_open(move |_, cx| {
                         let route = open_route.clone();
                         open.update(cx, |shell, cx| shell.navigate(route, cx)).ok();
+                    })
+                    .on_menu(move |user_id, position, _, cx| {
+                        let (community_id, channel_id, user_id) = (
+                            menu_community.clone(),
+                            menu_channel.clone(),
+                            user_id.to_owned(),
+                        );
+                        menu.update(cx, |_, cx| {
+                            cx.emit(ShellEvent::VoicePersonMenu {
+                                community_id,
+                                channel_id,
+                                user_id,
+                                position,
+                            })
+                        })
+                        .ok();
                     })
             })
             .collect();
@@ -509,12 +536,27 @@ impl Shell {
     }
 
     fn members_island(&self, community_id: &str, cx: &mut Context<Self>) -> MembersIsland {
-        let channels = match self.source.channels(community_id) {
-            Load::Ready(rows) => rows,
-            _ => Vec::new(),
+        let channel_id = self.nav.current().channel_id().map(str::to_owned);
+        // A private channel's members are its own: never the community's. Until the channel list
+        // is in, or when listing it failed, there is no safe list to show.
+        let (channels, list, truncated) = match self.source.channels(community_id) {
+            Load::Loading => (Vec::new(), Load::Loading, false),
+            Load::Failed(error) => (Vec::new(), Load::Failed(error), false),
+            Load::Ready(channels) => {
+                let private = channel_id
+                    .as_deref()
+                    .is_some_and(|id| channels.iter().any(|row| row.id == id && row.is_private));
+                if private {
+                    let id = channel_id.as_deref().unwrap_or_default();
+                    (channels, self.source.channel_members(id), false)
+                } else {
+                    let truncated = self.source.members_truncated(community_id);
+                    let list = self.source.members(community_id);
+                    (channels, list, truncated)
+                }
+            }
         };
-        let truncated = self.source.members_truncated(community_id);
-        let (groups, face) = match self.source.members(community_id) {
+        let (groups, face) = match list {
             Load::Ready(rows) if rows.is_empty() => (Default::default(), Face::Empty),
             Load::Ready(rows) => (group_members(&rows, &channels), Face::Ready),
             Load::Loading => (Default::default(), Face::Loading),
@@ -523,7 +565,7 @@ impl Shell {
                 Face::Error(error.message, Retry::new(self.retry(cx))),
             ),
         };
-        let around = around_count(&groups, truncated);
+        let around = members_around(&face, &groups, truncated);
         let (profile, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
         let menu_community = community_id.to_owned();
         MembersIsland::new(groups, face)
@@ -668,6 +710,23 @@ impl Shell {
         }
         entries.push(
             item(
+                "account-shortcuts",
+                "Keyboard shortcuts",
+                LoungeIcon::Keyboard,
+                |_, _, cx| cx.emit(ShellEvent::OpenShortcuts),
+            )
+            .shortcut([
+                if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl"
+                },
+                "/",
+            ])
+            .into(),
+        );
+        entries.push(
+            item(
                 "account-about",
                 "About Semaphore Chat",
                 LoungeIcon::Info,
@@ -694,7 +753,7 @@ impl Shell {
         div()
             .id("account-menu")
             .test_support()
-            .w(px(240.))
+            .w(px(272.))
             .occlude()
             .on_mouse_down_out(move |_, _, cx| {
                 outside

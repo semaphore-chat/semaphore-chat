@@ -13,6 +13,7 @@ use semaphore_core::model::{
 use semaphore_core::platform::{CoreError, CoreEvent, EventSink};
 use semaphore_core::realtime::{RealtimeError, RealtimeEvent};
 use semaphore_core::store::MAX_ROWS;
+use semaphore_wire::enums::ErrorCode;
 use serde_json::json;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -251,6 +252,89 @@ async fn a_load_failure_reaches_the_caller() {
         .open_conversation(channel())
         .await;
     assert!(matches!(error, Err(CoreError::Unavailable { .. })));
+}
+
+/// Opens `channel()` twice while its first page is held, releases the page and returns both
+/// answers.
+async fn overlapping_opens(rig: &Rig) -> (Result<(), CoreError>, Result<(), CoreError>) {
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let first = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..10_000 {
+        if page_requests(rig) > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(page_requests(rig), 1, "the first open's page is in flight");
+    let second = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!second.is_finished(), "the second open waits for the load");
+    release.send(()).unwrap();
+    (first.await.unwrap(), second.await.unwrap())
+}
+
+#[tokio::test]
+async fn an_open_during_a_first_page_load_gets_its_success() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend.set_messages(history("m", 3));
+    let (first, second) = overlapping_opens(&rig).await;
+    assert_eq!(first, Ok(()));
+    assert_eq!(second, Ok(()));
+    assert_eq!(page_requests(&rig), 1, "one request served both");
+    assert!(rig.core.at_live_edge(channel()));
+}
+
+#[tokio::test]
+async fn an_open_during_a_first_page_load_gets_its_failure() {
+    let rig = Rig::new().signed_in().await;
+    *rig.backend.page_error.lock().unwrap() = Some(api_error(
+        404,
+        ErrorCode::Unknown("NOT_FOUND".into()),
+        "Channel not found",
+    ));
+    let (first, second) = overlapping_opens(&rig).await;
+    assert!(first.is_err(), "{first:?}");
+    assert_eq!(second, first, "the waiting open fails the same way");
+}
+
+#[tokio::test]
+async fn an_open_waiting_on_a_load_that_was_dropped_does_not_hang() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend.set_messages(history("m", 3));
+    let (_release, gate) = tokio::sync::oneshot::channel::<()>();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let first = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..10_000 {
+        if page_requests(&rig) > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let second = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.open_conversation(channel()).await }
+    });
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    first.abort();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), second)
+        .await
+        .expect("the waiting open ended")
+        .unwrap();
+    assert!(answer.is_err(), "{answer:?}");
 }
 
 #[tokio::test]
@@ -504,6 +588,23 @@ fn voice_channel(id: &str) -> serde_json::Value {
         "id": id, "name": id, "communityId": "comm", "type": "VOICE", "position": 1,
         "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
         "createdAt": "2026-09-22T18:00:00.000Z",
+    })
+}
+
+fn named_channel(id: &str, name: &str) -> serde_json::Value {
+    let mut channel = text_channel(id, 1);
+    channel["name"] = json!(name);
+    channel
+}
+
+fn search_member(id: &str, username: &str, display: Option<&str>) -> serde_json::Value {
+    json!({
+        "id": format!("m-{id}"), "userId": id, "communityId": "comm",
+        "joinedAt": "2026-09-22T18:00:00.000Z", "roles": [],
+        "user": {
+            "id": id, "username": username, "displayName": display, "role": "USER",
+            "avatarUrl": null,
+        },
     })
 }
 
@@ -857,17 +958,27 @@ async fn mention_groups_follow_specials_and_rank_by_name() {
     assert_eq!(aliases[0].label, "1 member");
     assert_eq!(aliases[1].label, "3 members");
 
-    // People come after every group (the fake's member search answers Ava whatever the query).
+    // Equal ranks put people before groups: the fake's Ava is a contains match at rank 3 and
+    // comes before @bal, the group at the same rank.
     let kinds: Vec<MentionKind> = found.iter().map(|candidate| candidate.kind).collect();
-    let last_alias = kinds
-        .iter()
-        .rposition(|kind| *kind == MentionKind::Alias)
-        .unwrap();
-    let first_user = kinds
-        .iter()
-        .position(|kind| *kind == MentionKind::User)
-        .unwrap();
-    assert!(last_alias < first_user);
+    assert_eq!(
+        kinds,
+        [
+            MentionKind::Alias,
+            MentionKind::Alias,
+            MentionKind::Alias,
+            MentionKind::Alias,
+            MentionKind::User,
+            MentionKind::Alias
+        ]
+    );
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.insert_text.as_str())
+            .collect::<Vec<_>>(),
+        ["@al", "@alpha", "@alpine", "@alto", "@ava", "@bal"]
+    );
 
     // With no query the specials stay in front of the groups.
     let all = rig.core.mention_candidates("comm".into(), "@".into());
@@ -881,6 +992,97 @@ async fn mention_groups_follow_specials_and_rank_by_name() {
             MentionKind::Special,
             MentionKind::Alias
         ]
+    );
+}
+
+#[tokio::test]
+async fn mention_people_rank_best_match_first() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .answer("alias_groups", json!([summary_json("g-here", "here", 1)]));
+    *rig.backend.member_search_results.lock().unwrap() = Some(vec![
+        search_member("u-contain", "prefixex", Some("Prefix")),
+        search_member("u-display", "zed", Some("Extraordinary")),
+        search_member("u-start", "extra", Some("Something")),
+        search_member("u-contain2", "alex", Some("Alex")),
+        search_member("u-exact", "ex", Some("Ex")),
+    ]);
+    rig.core.mention_candidates("comm".into(), "@ex".into());
+    rig.core.run_until_idle().await;
+    let texts = |query: &str| {
+        rig.core
+            .mention_candidates("comm".into(), query.into())
+            .into_iter()
+            .map(|candidate| candidate.insert_text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        texts("@ex"),
+        ["@ex", "@extra", "@zed", "@alex", "@prefixex"]
+    );
+
+    // Typed in full, a special beats a person or a group that took its name: the composers read an
+    // unpicked `@here` from the first candidate. Short of that, people, then groups, then specials.
+    *rig.backend.member_search_results.lock().unwrap() =
+        Some(vec![search_member("u-here", "here", Some("Here"))]);
+    rig.core.mention_candidates("comm".into(), "@here".into());
+    rig.core.run_until_idle().await;
+    let found = rig.core.mention_candidates("comm".into(), "@here".into());
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.kind)
+            .collect::<Vec<_>>(),
+        [MentionKind::Special, MentionKind::User, MentionKind::Alias]
+    );
+    rig.core.mention_candidates("comm".into(), "@her".into());
+    rig.core.run_until_idle().await;
+    let found = rig.core.mention_candidates("comm".into(), "@her".into());
+    assert_eq!(
+        found
+            .iter()
+            .map(|candidate| candidate.kind)
+            .collect::<Vec<_>>(),
+        [MentionKind::User, MentionKind::Alias, MentionKind::Special]
+    );
+
+    // A person whose handle starts with the needle beats a special that only contains it.
+    *rig.backend.member_search_results.lock().unwrap() =
+        Some(vec![search_member("u-eve", "eve", Some("Eve"))]);
+    rig.core.mention_candidates("comm".into(), "@e".into());
+    rig.core.run_until_idle().await;
+    assert_eq!(texts("@e")[0], "@eve");
+}
+
+#[tokio::test]
+async fn channel_mentions_rank_best_match_first() {
+    let rig = Rig::new().signed_in().await;
+    *rig.backend.channels.lock().unwrap() = vec![
+        named_channel("c-gen", "general"),
+        named_channel("c-alpine", "alpine"),
+        named_channel("c-aal", "aal"),
+        named_channel("c-cal", "cal"),
+        named_channel("c-alpha", "alpha"),
+        named_channel("c-al", "al"),
+    ];
+    rig.core.mention_candidates("comm".into(), "#al".into());
+    rig.core.run_until_idle().await;
+    let texts = |query: &str| {
+        rig.core
+            .mention_candidates("comm".into(), query.into())
+            .into_iter()
+            .map(|candidate| candidate.insert_text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        texts("#al"),
+        ["#al", "#alpha", "#alpine", "#aal", "#cal", "#general"]
+    );
+    // An empty query keeps the server's order.
+    assert_eq!(
+        texts("#"),
+        ["#general", "#alpine", "#aal", "#cal", "#alpha", "#al"]
     );
 }
 

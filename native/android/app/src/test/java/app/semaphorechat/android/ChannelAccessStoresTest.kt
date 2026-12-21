@@ -39,6 +39,7 @@ class ChannelAccessStoresTest {
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
         var memberReads = 0
+        var canRemove = true
         var hookReads = 0
         val added = mutableListOf<String>()
         var made = 0
@@ -64,6 +65,7 @@ class ChannelAccessStoresTest {
                 throw CoreException.Failed(it)
             }
         }
+        override fun canRemoveMembers(communityId: String) = canRemove
         override fun webhooks(channelId: String): Load<List<WebhookItem>> {
             hookReads++
             return Load.Ready(hooks.toList())
@@ -105,6 +107,24 @@ class ChannelAccessStoresTest {
         store.refresh(setOf(ViewKey.Members("c1")), requested = false)
         store.refresh(emptySet(), requested = true)
         assertEquals(4, core.memberReads)
+    }
+
+    @Test
+    fun theRemoveQuestionGoesWhenTheRightDoesAndConfirmingChecksItAgain() = runTest {
+        val core = FakeBackend()
+        val store = members(core)
+        store.askRemove(PersonRow("ada", "Ada", "@ada"))
+        assertEquals("ada", store.model.value.confirmRemove?.id)
+        core.canRemove = false
+        store.refresh(setOf(ViewKey.CommunityPermissions("c1")), requested = false)
+        assertNull(store.model.value.confirmRemove)
+        assertFalse(store.model.value.canRemove)
+        // A question asked from a stale page still removes nothing.
+        store.askRemove(PersonRow("ada", "Ada", "@ada"))
+        store.confirmRemove()
+        advanceUntilIdle()
+        assertEquals(listOf("ada"), ids(store.model.value.members))
+        assertNull(store.model.value.confirmRemove)
     }
 
     @Test

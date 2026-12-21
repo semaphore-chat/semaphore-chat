@@ -114,6 +114,7 @@ impl State {
         }
         self.view_changed(ViewKey::Voice);
         if let Some(room) = &room {
+            log::debug!("voice call ended target={}", room_kind(room));
             log::warn!(
                 target: "voice",
                 "call-ended target={} from={} message=\"{}\"",
@@ -152,6 +153,17 @@ fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto 
 }
 
 /// A call a camera or share can start in: one that's up, or rejoining (the engine republishes).
+impl State {
+    /// The room I'm connected to doesn't let me send the mic. Only once the engine says it is
+    /// connected: while it joins or rejoins it has no permissions to report, which is no refusal.
+    fn room_refuses_mic(&self) -> bool {
+        self.voice.status == VoiceStatus::Connected
+            && self.media.as_ref().is_some_and(|media| {
+                media.status == VoiceStatus::Connected && !media.local.may_speak
+            })
+    }
+}
+
 fn in_call(status: VoiceStatus) -> bool {
     matches!(status, VoiceStatus::Connected | VoiceStatus::Reconnecting)
 }
@@ -323,6 +335,12 @@ impl Core {
         log::info!(
             target: "voice",
             "join target={} muted={} deafened={}",
+            room_kind(&room),
+            muted,
+            deafened
+        );
+        log::debug!(
+            "voice join target={} muted={} deafened={}",
             room_kind(&room),
             muted,
             deafened
@@ -571,6 +589,7 @@ impl Core {
             (channel_id, room)
         });
         if let Some(room) = &room {
+            log::debug!("voice leave target={}", room_kind(room));
             log::info!(target: "voice", "leave target={}", room_kind(room));
         }
         if let Some(media) = &services.media {
@@ -586,11 +605,18 @@ impl Core {
         Ok(())
     }
 
-    /// Refused while a moderator has me server-muted (W4): only they can lift it.
+    /// Refused while a moderator has me server-muted (W4): only they can lift it. Refused too while
+    /// the room doesn't let me speak (a timeout, or no SPEAK): the engine ignores that unmute, so
+    /// the mic would show open to no one.
     pub async fn set_muted(&self, muted: bool) -> Result<(), CoreError> {
         if !muted && self.read(|state| state.me_server_muted()) {
             return Err(CoreError::Failed {
                 message: "A moderator muted you in this channel".into(),
+            });
+        }
+        if !muted && self.read(|state| state.room_refuses_mic()) {
+            return Err(CoreError::Failed {
+                message: "You can't speak in this call".into(),
             });
         }
         self.write(|state, _| {
@@ -612,6 +638,7 @@ impl Core {
             }
             state.view_changed(ViewKey::Voice);
         });
+        log::debug!("voice mute muted={muted}");
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_muted(muted);
         }
@@ -627,6 +654,7 @@ impl Core {
             state.view_changed(ViewKey::Voice);
             state.voice.room.clone()
         });
+        log::debug!("voice deafen deafened={deafened}");
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_deafened(deafened);
         }
@@ -672,6 +700,7 @@ impl Core {
             Some((state.call, state.camera_ask))
         });
         let (call, ask) = ask.ok_or_else(|| unavailable("the camera outside a call"))?;
+        log::debug!("voice camera on={on}");
         let result = media.set_camera(on).await;
         self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
@@ -716,6 +745,7 @@ impl Core {
             Some((state.call, state.screen_ask))
         });
         let (call, ask) = ask.ok_or_else(|| unavailable("a screen share outside a call"))?;
+        log::debug!("voice screen share start");
         let result = media.start_screen_share(request).await;
         self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
@@ -769,6 +799,7 @@ impl Core {
 
     /// Stops the screen share and its audio. Does nothing when there's none.
     pub async fn stop_screen_share(&self) -> Result<(), CoreError> {
+        log::debug!("voice screen share stop");
         self.write(|state, _| {
             state.screen_ask += 1;
             if state.voice.local.screen == LocalShare::On {
@@ -1066,6 +1097,7 @@ impl Core {
             crate::cache::keys::scoped(crate::cache::keys::MEMBERS, &community_id),
             crate::cache::keys::scoped(super::moderation::keys::LOGS, &community_id),
             super::moderation::key2(super::moderation::keys::USER_ROLES, &community_id, &user_id),
+            crate::cache::keys::op(super::community_admin::admin_keys::PRIVATE_MEMBERS),
         ];
         self.w5b_change(
             &[op],

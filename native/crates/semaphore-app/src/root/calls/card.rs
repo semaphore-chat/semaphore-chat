@@ -4,8 +4,8 @@
 //! - **When.** In a call (not joining), away from the call view, on a window wider than a phone
 //!   and big enough for the narrowest card, while a watched stream is still published. Otherwise
 //!   no card, and the call surface draws its own picture as before.
-//! - **Which stream.** The call view's own (filling the window, spotlit, or pinned) while it is
-//!   watched; else the latest watched share; else the latest watched camera.
+//! - **Which stream.** The call view's own (filling the window, spotlit, or pinned, else the last one
+//!   opened from outside, as in Grid) while it is watched; else the latest watched share; else the latest watched camera.
 //! - **Asking for video.** The card shares the surface's `DemandKeeper` (the two never both draw
 //!   a picture): it asks for its stream at the card's size, and gives it back when it isn't drawn.
 //! - **Mute stream.** A share's volume to 0, remembering what it was (`Calls::muted_from`);
@@ -49,7 +49,8 @@ pub(super) fn pick_stream(
     if let Some(view) = view {
         let own = by_key(view.fill.as_ref())
             .or_else(|| by_key(view.spotlit.as_ref()).filter(|_| view.mode == StageMode::Spotlight))
-            .or_else(|| by_key(view.pinned.as_ref()).filter(|_| view.mode == StageMode::Sidebar));
+            .or_else(|| by_key(view.pinned.as_ref()).filter(|_| view.mode == StageMode::Sidebar))
+            .or_else(|| by_key(view.opened.as_ref()));
         if let Some(own) = own {
             return Some(own.clone());
         }
@@ -75,6 +76,27 @@ pub(super) fn stored_place(stored: Option<&StoredCallCard>) -> CardPlace {
         } else {
             CardPlace::default().width
         },
+        minimised: stored.minimised,
+    }
+}
+
+/// What the settings file keeps of a placement ([`stored_place`] reads it back).
+pub(super) fn stored_card(place: &CardPlace) -> StoredCallCard {
+    StoredCallCard {
+        corner: place.corner.key().to_owned(),
+        width: place.width,
+        minimised: place.minimised,
+    }
+}
+
+/// What screen readers hear when the card first shows: a card, or a pill whose picture is hidden.
+fn card_announcement(label: &str, minimised: bool) -> String {
+    if minimised {
+        format!(
+            "{label} is minimised to a pill. The picture is hidden. Tab to it and press Enter to show it"
+        )
+    } else {
+        format!("{label} plays in a card. Tab to it to move it")
     }
 }
 
@@ -206,7 +228,7 @@ impl AppRoot {
         if !self.calls.card_shown {
             self.calls.card_shown = true;
             announce(
-                format!("{label} plays in a card. Tab to it to move it"),
+                card_announcement(&label, place.minimised),
                 Politeness::Polite,
                 window,
                 cx,
@@ -253,10 +275,7 @@ impl AppRoot {
         );
         match event {
             CallCardEvent::Placed(place) => {
-                let stored = StoredCallCard {
-                    corner: place.corner.key().to_owned(),
-                    width: place.width,
-                };
+                let stored = stored_card(place);
                 self.update_settings(|settings| settings.call_card = Some(stored));
             }
             CallCardEvent::Open => {
@@ -303,7 +322,7 @@ impl AppRoot {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-    use semaphore_core::model::{ParticipantView, VideoTrackView, VoiceRoom};
+    use semaphore_core::model::{LocalMediaView, ParticipantView, VideoTrackView, VoiceRoom};
 
     fn track(sid: &str) -> Option<VideoTrackView> {
         Some(VideoTrackView {
@@ -341,6 +360,10 @@ mod tests {
                 person("aiko", true, true),
                 person("gracie", true, false),
             ],
+            local: LocalMediaView {
+                may_speak: true,
+                ..LocalMediaView::default()
+            },
             ..VoiceView::default()
         }
     }
@@ -374,7 +397,7 @@ mod tests {
             "the share watched last"
         );
         let mut view = StageView::default();
-        view.spotlight(&cam("gracie").tile_key());
+        view.toggle_spotlight(&cam("gracie").tile_key());
         assert_eq!(
             pick_stream(&voice, &watched, &at, Some(&view)),
             Some(cam("gracie")),
@@ -394,11 +417,34 @@ mod tests {
             "a pin outside Sidebar doesn't count"
         );
         let mut view = StageView::default();
-        view.spotlight(&cam("ben").tile_key());
+        view.toggle_spotlight(&cam("ben").tile_key());
         assert_eq!(
             pick_stream(&voice, &watched, &at, Some(&view)),
             Some(scr("aiko")),
             "a spotlit stream that isn't watched doesn't count"
+        );
+        // Opened from outside while the layout is Grid: nothing is spotlit or pinned, and the card
+        // still follows it, but only while it is watched.
+        let mut view = StageView::default();
+        view.open(&scr("pri").tile_key());
+        assert_eq!(view.mode, StageMode::Grid);
+        assert_eq!(
+            pick_stream(&voice, &watched, &at, Some(&view)),
+            Some(scr("pri")),
+            "opened in Grid"
+        );
+        view.toggle_spotlight(&cam("gracie").tile_key());
+        assert_eq!(
+            pick_stream(&voice, &watched, &at, Some(&view)),
+            Some(cam("gracie")),
+            "a spotlit stream wins over the one opened"
+        );
+        let mut view = StageView::default();
+        view.open(&cam("ben").tile_key());
+        assert_eq!(
+            pick_stream(&voice, &watched, &at, Some(&view)),
+            Some(scr("aiko")),
+            "an opened stream that isn't watched doesn't count"
         );
         let cameras = vec![cam("pri"), cam("gracie")];
         assert_eq!(
@@ -417,27 +463,61 @@ mod tests {
         let stored = StoredCallCard {
             corner: "top-left".into(),
             width: 400.,
+            minimised: false,
         };
         assert_eq!(
             stored_place(Some(&stored)),
             CardPlace {
                 corner: CardCorner::TopLeft,
-                width: 400.
+                width: 400.,
+                minimised: false,
             }
+        );
+        let pill = StoredCallCard {
+            minimised: true,
+            ..stored.clone()
+        };
+        assert!(
+            stored_place(Some(&pill)).minimised,
+            "minimised is remembered"
+        );
+        let place = CardPlace {
+            corner: CardCorner::BottomLeft,
+            width: 360.,
+            minimised: true,
+        };
+        assert_eq!(
+            stored_place(Some(&stored_card(&place))),
+            place,
+            "round trip"
         );
         let odd = StoredCallCard {
             corner: "middle".into(),
             width: f32::NAN,
+            minimised: false,
         };
         assert_eq!(stored_place(Some(&odd)), CardPlace::default());
         let null = StoredCallCard {
             corner: String::new(),
             width: 0.,
+            minimised: false,
         };
         assert_eq!(
             stored_place(Some(&null)),
             CardPlace::default(),
             "a null read back"
+        );
+    }
+
+    #[test]
+    fn a_card_and_a_minimised_pill_are_announced_with_their_own_words() {
+        assert_eq!(
+            card_announcement("dropbear · Screen", false),
+            "dropbear · Screen plays in a card. Tab to it to move it"
+        );
+        assert_eq!(
+            card_announcement("dropbear · Screen", true),
+            "dropbear · Screen is minimised to a pill. The picture is hidden. Tab to it and press Enter to show it"
         );
     }
 

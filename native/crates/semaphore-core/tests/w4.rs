@@ -215,7 +215,7 @@ async fn a_ring_gives_up_after_thirty_seconds() {
     assert_eq!(cues(&events), vec![SoundCue::IncomingRingStop]);
     assert!(events.iter().any(|event| matches!(
         event,
-        CoreEvent::WithdrawNotifications { tag } if tag == &format!("dm-call-{DM}")
+        CoreEvent::WithdrawNotifications { tag, .. } if tag == &format!("dm-call-{DM}")
     )));
 }
 
@@ -408,7 +408,7 @@ async fn a_newer_pushed_ring_replaces_another_dms_ring() {
     assert_eq!(rig.core.incoming_call().unwrap().dm_group_id, OTHER_DM);
     assert!(events.iter().any(|event| matches!(
         event,
-        CoreEvent::WithdrawNotifications { tag } if tag == &format!("dm-call-{DM}")
+        CoreEvent::WithdrawNotifications { tag, .. } if tag == &format!("dm-call-{DM}")
     )));
 }
 
@@ -766,6 +766,7 @@ async fn the_engines_playing_sound_shows_in_the_voice_view_and_the_soundboard() 
         status: VoiceStatus::Connected,
         local: LocalMediaView {
             soundboard: sound.map(Into::into),
+            may_speak: true,
             ..LocalMediaView::default()
         },
         ..VoiceView::default()
@@ -829,6 +830,7 @@ fn sharing(tracks: Option<ShareTracks>, audio: bool) -> VoiceView {
             },
             screen_tracks: tracks,
             may_share: true,
+            may_speak: true,
             ..LocalMediaView::default()
         },
         ..VoiceView::default()
@@ -2774,6 +2776,232 @@ async fn a_capture_whose_snapshot_is_gone_says_so_instead_of_failing() {
 }
 
 #[tokio::test]
+async fn a_missing_async_route_captures_on_the_old_route_and_refreshes_the_library() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("clips", json!([]));
+    rig.core.clips();
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("clips"), 1);
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(404, "Cannot POST /api/livekit/replay/capture-async"),
+    );
+    captured_answer(&rig);
+    assert_eq!(
+        rig.core.queue_replay_capture(trim(10, 40)).await.unwrap(),
+        QueuedCapture::Saved {
+            clip: CapturedClip {
+                clip_id: "c1".into(),
+                file_id: "f".into(),
+                duration_seconds: 60,
+                size_bytes: 10,
+                download_url: "/api/file/f".into(),
+                message_id: None,
+            }
+        }
+    );
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 1);
+    rig.settle().await;
+    assert_eq!(
+        rig.backend.w4.count("clips"),
+        2,
+        "the clip library is read again"
+    );
+}
+
+#[tokio::test]
+async fn a_composite_buffer_refusal_captures_on_the_old_route() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("clips", json!([]));
+    rig.core.clips();
+    rig.settle().await;
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(
+            409,
+            "This replay buffer records with composite: use replay/capture.",
+        ),
+    );
+    captured_answer(&rig);
+    let queued = rig.core.queue_replay_capture(trim(10, 40)).await.unwrap();
+    assert_eq!(
+        queued,
+        QueuedCapture::Saved {
+            clip: CapturedClip {
+                clip_id: "c1".into(),
+                file_id: "f".into(),
+                duration_seconds: 60,
+                size_bytes: 10,
+                download_url: "/api/file/f".into(),
+                message_id: None,
+            }
+        }
+    );
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 1);
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("clips"), 2);
+}
+
+#[tokio::test]
+async fn another_404_does_not_fall_back_to_the_old_capture_route() {
+    let rig = signed_in().await;
+    let message = "Your replay recording has ended — start screen sharing again to capture.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, message));
+    let error = rig
+        .core
+        .queue_replay_capture(trim(10, 40))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(message), "{error}");
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+}
+
+#[tokio::test]
+async fn another_409_does_not_fall_back_to_the_old_capture_route() {
+    let rig = signed_in().await;
+    let message = "This replay buffer is already recording another clip.";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(409, message));
+    let error = rig
+        .core
+        .queue_replay_capture(trim(10, 40))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(message), "{error}");
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+}
+
+#[tokio::test]
+async fn a_request_with_a_snapshot_never_falls_back() {
+    let rig = signed_in().await;
+    let message = "Cannot POST /api/livekit/replay/capture-async";
+    rig.backend
+        .w4
+        .fail_next("capture_async", refused_with(404, message));
+    assert_eq!(
+        rig.core
+            .queue_replay_capture(CaptureRequest {
+                snapshot_id: Some(SNAPSHOT_ID.into()),
+                ..trim(10, 40)
+            })
+            .await
+            .unwrap(),
+        QueuedCapture::SnapshotGone {
+            message: message.into()
+        }
+    );
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+}
+
+#[tokio::test]
+async fn a_failed_fallback_returns_the_old_routes_error() {
+    let rig = signed_in().await;
+    rig.backend.w4.fail_next(
+        "capture_async",
+        refused_with(404, "Cannot POST /api/livekit/replay/capture-async"),
+    );
+    let message = "Encoding failed";
+    rig.backend
+        .w4
+        .fail_next("capture", refused_with(500, message));
+    let error = rig
+        .core
+        .queue_replay_capture(trim(10, 40))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(message), "{error}");
+    assert_eq!(rig.backend.w4.count("capture_async"), 1);
+    assert_eq!(rig.backend.w4.count("capture"), 1);
+}
+
+#[tokio::test]
+async fn old_servers_preview_refusals_say_the_preview_is_unsupported() {
+    let rig = signed_in().await;
+    let unsupported = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
+    for error in [
+        refused_with(404, "Cannot POST /api/livekit/replay/preview/snapshot"),
+        refused_with(
+            409,
+            "This replay buffer uses the HLS preview (replay/preview/playlist.m3u8).",
+        ),
+    ] {
+        rig.backend.w4.fail_next("snapshot", error);
+        let error = rig.core.replay_snapshot().await.unwrap_err();
+        assert_eq!(error.to_string(), unsupported);
+    }
+    for error in [
+        refused_with(
+            404,
+            "Your replay recording has ended — start screen sharing again to capture.",
+        ),
+        refused_with(
+            409,
+            "This replay buffer records with composite: use replay/capture.",
+        ),
+    ] {
+        let message = error.message.clone();
+        rig.backend.w4.fail_next("snapshot", error);
+        let error = rig.core.replay_snapshot().await.unwrap_err();
+        assert_ne!(error.to_string(), unsupported);
+        assert!(error.to_string().contains(&message), "{error}");
+    }
+}
+
+/// Captures with `status` on the old route and checks what the user and the library see.
+async fn old_route_capture_fails_with(
+    status: u16,
+    code: &str,
+) -> (CoreError, usize, semaphore_core::backend::BackendError) {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("clips", json!([]));
+    rig.core.clips();
+    rig.settle().await;
+    let mut gone = refused_with(status, "gateway");
+    gone.code = ErrorCode::Unknown(code.into());
+    rig.backend.w4.fail_next("capture", gone.clone());
+    let error = rig.core.capture_replay(trim(10, 40)).await.unwrap_err();
+    assert_eq!(rig.backend.w4.count("capture"), 1, "no second request");
+    rig.settle().await;
+    (error, rig.backend.w4.count("clips"), gone)
+}
+
+#[tokio::test]
+async fn a_proxy_giving_up_on_the_old_capture_route_says_the_clip_may_exist() {
+    for status in [502, 504] {
+        let (error, clip_reads, _) = old_route_capture_fails_with(status, "UNKNOWN").await;
+        assert_eq!(
+            error,
+            CoreError::Failed {
+                message: semaphore_core::model::REPLAY_SLOW_CLIP_MESSAGE.into()
+            },
+            "{status}"
+        );
+        assert_eq!(clip_reads, 2, "{status}: the clip library is read again");
+    }
+}
+
+#[tokio::test]
+async fn a_capture_that_never_reached_the_server_keeps_its_normal_error() {
+    let (error, clip_reads, gone) = old_route_capture_fails_with(0, "CLIENT_UNREACHABLE").await;
+    assert_ne!(
+        error,
+        CoreError::Failed {
+            message: semaphore_core::model::REPLAY_SLOW_CLIP_MESSAGE.into()
+        }
+    );
+    assert!(error.to_string().contains(&gone.message), "{error}");
+    assert_eq!(clip_reads, 1, "nothing was sent: the library stays");
+}
+
+#[tokio::test]
 async fn a_queued_trim_names_its_snapshot_and_its_end_comes_once() {
     let mut rig = signed_in().await;
     session_with_buffer(&rig);
@@ -2928,6 +3156,56 @@ async fn my_own_mic_toggles_have_their_cues() {
     assert_eq!(cues(&rig.settle().await), vec![SoundCue::MicUnmuted]);
 }
 
+/// What the engine says of a call whose room lets me speak, or doesn't.
+fn mic_report(status: VoiceStatus, may_speak: bool, muted: bool) -> VoiceView {
+    VoiceView {
+        status,
+        channel_id: Some(VOICE.into()),
+        muted,
+        local: LocalMediaView {
+            may_speak,
+            ..LocalMediaView::default()
+        },
+        ..VoiceView::default()
+    }
+}
+
+#[tokio::test]
+async fn an_unmute_is_refused_while_the_room_does_not_let_me_speak() {
+    let mut rig = in_channel_call(&[ME]).await;
+    // A timeout: no server mute, but the room took the right to speak and the engine muted.
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Connected, false, true));
+    rig.settle().await;
+    let asked = rig.media.calls.lock().unwrap().len();
+    assert!(rig.core.set_muted(false).await.is_err());
+    assert!(rig.core.voice().muted, "shown open while nobody hears me");
+    assert_eq!(cues(&rig.settle().await), vec![], "no unmute sound");
+    assert_eq!(rig.media.calls.lock().unwrap().len(), asked);
+    // Muting is always allowed.
+    rig.core.set_muted(true).await.unwrap();
+
+    // The timeout ends: the next unmute works.
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Connected, true, true));
+    rig.settle().await;
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().muted);
+}
+
+#[tokio::test]
+async fn an_unmute_during_a_rejoin_is_not_refused() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Connected, true, true));
+    // Between rooms the engine has no permission to report, which is no refusal.
+    rig.core
+        .ingest_media(1, mic_report(VoiceStatus::Reconnecting, false, true));
+    rig.settle().await;
+    rig.core.set_muted(false).await.unwrap();
+    assert!(!rig.core.voice().muted);
+}
+
 #[tokio::test]
 async fn a_moderators_mute_is_not_my_toggle_so_it_has_no_cue() {
     let mut rig = in_channel_call(&[ME]).await;
@@ -3010,6 +3288,7 @@ async fn a_share_that_ends_on_its_own_is_heard_stopping() {
             status: VoiceStatus::Connected,
             local: LocalMediaView {
                 may_share: true,
+                may_speak: true,
                 ..LocalMediaView::default()
             },
             ..VoiceView::default()

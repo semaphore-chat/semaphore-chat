@@ -18,7 +18,7 @@ mod dms;
 pub mod gifs;
 pub mod instance_admin;
 pub(crate) mod local;
-mod messages;
+pub mod messages;
 pub(crate) mod moderation;
 pub(crate) mod notify;
 pub mod onboarding;
@@ -36,8 +36,11 @@ mod soundboard;
 mod voice;
 
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
-use crate::client::{Effect, State, user_view};
-use crate::model::{Conversation, ErrorView, SessionState, UserView, ViewKey, VoiceView};
+use crate::client::{Core, Effect, State, user_view};
+use crate::model::{
+    BrowserSignInView, Conversation, ErrorView, SessionState, SignOutReason, UserView, ViewKey,
+    VoiceView,
+};
 use crate::platform::CoreError;
 use semaphore_wire::types as wire;
 
@@ -53,6 +56,25 @@ const MAX_MEMBERS: usize = 1000;
 const MEMBER_SEARCHES_KEPT: usize = 32;
 /// How many messages to ask for around an anchor: half on each side.
 const AROUND_LIMIT: i64 = 50;
+
+/// How closely a mention candidate matches the typed needle, as the web's
+/// `useMentionAutocomplete` ranks people: exact handle, handle prefix, display-name prefix, then
+/// any other substring match. Case-insensitive.
+pub(crate) fn mention_rank(needle: &str, handle: &str, display: &str) -> u8 {
+    let needle = needle.to_lowercase();
+    let handle = handle.to_lowercase();
+    let display = display.to_lowercase();
+    if handle == needle {
+        0
+    } else if handle.starts_with(&needle) {
+        1
+    } else if display.starts_with(&needle) {
+        2
+    } else {
+        // The callers only offer candidates that contain the needle.
+        3
+    }
+}
 
 /// The `exp` claim of a JWT, in Unix milliseconds. Core doesn't verify it, only schedules by it.
 fn jwt_expiry_ms(token: &str) -> Option<u64> {
@@ -186,9 +208,68 @@ fn core_error_view(error: &CoreError) -> ErrorView {
     }
 }
 
+impl Core {
+    /// Runs `change`, which supersedes any sign-in or restore running, and then tells the backend
+    /// to abandon it when a new sign-in was still running before the change (never a restore,
+    /// never a signed-in session). `change` returning `None` declines and changes nothing. Call
+    /// before the new attempt talks to the backend, and never under core's lock.
+    pub(crate) fn supersede_sign_in<R>(
+        &self,
+        change: impl FnOnce(&mut State) -> Option<R>,
+    ) -> Option<R> {
+        let (result, abandon) = self.write(|state, _| {
+            let abandon = state.new_sign_in_running();
+            let result = change(state);
+            let changed = result.is_some();
+            (result, abandon && changed)
+        });
+        if abandon && let Some(services) = self.services() {
+            services.backend.abandon_sign_in();
+        }
+        result
+    }
+}
+
 impl State {
+    /// Makes a sign-in or restore that is still running stale, and returns the new attempt's
+    /// number. The stale one writes nothing when it ends, so its `SigningIn` is taken back here:
+    /// a new attempt that ends without a session would leave the app waiting for ever.
+    pub(crate) fn take_over_sign_in(&mut self) -> u64 {
+        self.sign_in_attempt += 1;
+        self.sign_in_is_new = false;
+        if matches!(self.session, SessionState::SigningIn) {
+            self.session = SessionState::SignedOut;
+            self.view_changed(ViewKey::Session);
+        }
+        self.sign_in_attempt
+    }
+
+    /// Whether a new sign-in is running and the backend may hold a login for it: a password
+    /// sign-in still `SigningIn`, or a browser sign-in being redeemed. A restore's token must be
+    /// kept, and a signed-in session is not running.
+    pub(crate) fn new_sign_in_running(&self) -> bool {
+        self.sign_in_is_new
+            && (matches!(self.session, SessionState::SigningIn)
+                || matches!(self.auth.browser, BrowserSignInView::Redeeming))
+    }
+
+    /// A session the server ended or refused: forgotten, with the reason the sign-in screen says.
+    /// The server's `sessionTerminated` reason, if one came, wins over `fallback`, unless it only
+    /// says the session expired: then `fallback` may know why it can't be renewed.
+    pub(crate) fn end_session(&mut self, fallback: SignOutReason) {
+        let reason = self
+            .termination
+            .take()
+            .filter(|reason| *reason != SignOutReason::Expired)
+            .unwrap_or(fallback);
+        self.reset_signed_out();
+        self.sign_out_reason = Some(reason);
+    }
+
     /// Everything a session leaves behind, forgotten. Sign-out and a lost session both end here.
     pub(crate) fn reset_signed_out(&mut self) {
+        self.termination = None;
+        self.sign_in_is_new = false;
         let call_live = self.voice.channel_id.is_some() || self.voice.room.is_some();
         self.w4_signed_out();
         self.cache.clear();
@@ -203,6 +284,8 @@ impl State {
         }
         self.typing.clear();
         self.mention_notifications.clear();
+        // Dropping each upload's cancel sender stops a running upload too.
+        self.uploads.clear();
         self.actions = Default::default();
         self.reading = Default::default();
         self.w2 = Default::default();
@@ -255,11 +338,16 @@ impl State {
     /// The views that show this query's loading or failed state: its [`view_for`], or for a query
     /// that fans out, every view reading it (the reconnect table's mapping).
     pub(crate) fn views_showing(&self, key: &QueryKey) -> Vec<ViewKey> {
-        if fans_out(key) {
+        let mut views = if fans_out(key) {
             self.views_reading(key)
         } else {
             view_for(key).into_iter().collect()
+        };
+        // The private members sheet joins the presence map, so its failure is its failed state.
+        if key.op() == keys::PRESENCE {
+            views.extend(self.private_member_views(None));
         }
+        views
     }
 
     pub(crate) fn user_or_stub(&self, id: &str) -> UserView {
@@ -335,6 +423,7 @@ impl State {
                 }
             }
             keys::CHANNELS => {
+                self.channel_mentions_changed();
                 self.view_changed(ViewKey::Communities);
                 self.view_changed(ViewKey::Channels { community_id: id });
             }
@@ -399,6 +488,8 @@ impl State {
                 }
             }
             keys::UNREAD => {
+                // The badge counts unread DMs, so it changes even when the notification count landed first.
+                self.view_changed(ViewKey::Badge);
                 self.reading_counts_arrived();
                 self.w2_dms_touched();
                 self.view_changed(ViewKey::Communities);
@@ -443,6 +534,36 @@ impl State {
         }
     }
 
+    /// A channel list changed: rows mentioning a channel (or quoting one) and the surfaces that
+    /// resolve names from the cache read again.
+    pub(crate) fn channel_mentions_changed(&mut self) {
+        for window in self.windows.values_mut() {
+            window.touch_channel_mentions();
+        }
+        for key in self.cache.keys_with_op(keys::PINS) {
+            if let Some(channel_id) = key.segments.get(1).cloned() {
+                self.view_changed(ViewKey::Pins { channel_id });
+            }
+        }
+        for op in [
+            keys::SEARCH_CHANNEL,
+            keys::SEARCH_DM,
+            keys::SEARCH_COMMUNITY,
+        ] {
+            for key in self.cache.keys_with_op(op) {
+                if let Some(view) = view_for(&key) {
+                    self.view_changed(view);
+                }
+            }
+        }
+        if self.cache.get(&keys::op(keys::NOTIFICATIONS)).is_some() {
+            self.view_changed(ViewKey::Notifications);
+        }
+        if self.cache.get(&keys::op(keys::DMS)).is_some() {
+            self.view_changed(ViewKey::DirectMessages);
+        }
+    }
+
     /// A member list that shows this user, or any if `None`, should read again.
     pub(crate) fn members_changed(&mut self, user_id: Option<&str>) {
         for key in self.cache.keys_with_op(keys::MEMBERS) {
@@ -455,6 +576,7 @@ impl State {
                 self.view_changed(ViewKey::Members { community_id });
             }
         }
+        self.private_members_changed(user_id);
     }
 
     /// `(on screen, still needs its first page)` after opening a conversation.

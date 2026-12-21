@@ -35,6 +35,8 @@ import uniffi.semaphore.RegistrationMode
 import uniffi.semaphore.ResetLink
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.signInProblem
+import uniffi.semaphore.signInProblemText
 import uniffi.semaphore.RegisterField as CoreRegisterField
 
 /** What the signed-out account screens ask of core; the JVM test fakes it. */
@@ -73,7 +75,7 @@ class CoreAuth(private val core: SemaphoreCoreInterface) : AuthBackend {
 
     override suspend fun register(form: RegisterForm): String? {
         core.register(form)
-        return (core.session() as? SessionState.SignInFailed)?.error?.let { errorText(it.code, it.message) }
+        return (core.session() as? SessionState.SignInFailed)?.error?.let { signInProblemText(signInProblem(it)) }
     }
 
     override suspend fun forgotPassword(email: String) = core.forgotPassword(email)

@@ -339,7 +339,7 @@ async fn every_w2_call_over_the_wire() {
     assert!(!list.has_more, "a short page");
     core.load_more_notifications().await.unwrap();
     let unread = list.rows.iter().find(|row| !row.read).unwrap().id.clone();
-    let before = core.badge_count();
+    let before = core.notifications().unread_count;
     assert!(before > 0);
     core.mark_notification_read(unread.clone()).await.unwrap();
     until("the read event", || {
@@ -347,7 +347,7 @@ async fn every_w2_call_over_the_wire() {
             .rows
             .iter()
             .any(|row| row.id == unread && row.read)
-            && core.badge_count() == before - 1
+            && core.notifications().unread_count == before - 1
     })
     .await;
     let dismissed = list.rows[0].id.clone();
@@ -360,7 +360,8 @@ async fn every_w2_call_over_the_wire() {
     );
     core.mark_all_notifications_read().await.unwrap();
     until("everything read", || {
-        core.badge_count() == 0 && core.notifications().rows.iter().all(|row| row.read)
+        core.notifications().unread_count == 0
+            && core.notifications().rows.iter().all(|row| row.read)
     })
     .await;
     // The second page asks for no `unreadOnly`, which the server would read as true.
@@ -650,7 +651,7 @@ async fn a_dm_conversation_over_the_wire() {
     assert_eq!(recounts, 1, "the duplicate receipt read the count again");
     let withdrawals = after
         .iter()
-        .filter(|event| matches!(event, CoreEvent::WithdrawNotifications { tag } if *tag == format!("dm:{dm}")))
+        .filter(|event| matches!(event, CoreEvent::WithdrawNotifications { tag, .. } if *tag == format!("dm:{dm}")))
         .count();
     assert_eq!(withdrawals, 1);
     assert!(events.all().iter().any(|event| matches!(

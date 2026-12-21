@@ -131,6 +131,12 @@ pub enum PushPayload {
         title: String,
         body: String,
     },
+    /// A read from another device (`NOTIFICATIONS_READ`): take down `tag`'s messages, or every
+    /// conversation's when `None`. Messages sent after `read_up_to_ms` stay; `None`: none do.
+    Read {
+        tag: Option<String>,
+        read_up_to_ms: Option<i64>,
+    },
 }
 
 /// What `POST /api/push/test` did: how many of the user's subscriptions the server sent the test

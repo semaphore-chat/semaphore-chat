@@ -25,8 +25,24 @@ describe('ChannelMembershipService', () => {
   let mockDatabase: any;
   let eventEmitter: Mocked<EventEmitter2>;
 
+  // $queryRaw answers the row locks: the channel's visibility as locked
+  // (null = gone), and whether the user's community membership exists
+  const mockLocks = (channel: boolean | null, membership = true) =>
+    mockDatabase.$queryRaw.mockImplementation((strings: TemplateStringsArray) =>
+      Promise.resolve(
+        strings.join('?').includes('"Channel"')
+          ? channel === null
+            ? []
+            : [{ isPrivate: channel }]
+          : membership
+            ? [{ id: 'membership-1' }]
+            : [],
+      ),
+    );
+
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    mockLocks(true);
 
     const { unit, unitRef } = await TestBed.solitary(ChannelMembershipService)
       .mock(DatabaseService)
@@ -241,7 +257,7 @@ describe('ChannelMembershipService', () => {
         community,
       });
       mockDatabase.user.findUnique.mockResolvedValue(user);
-      mockDatabase.membership.findUnique.mockResolvedValue(null);
+      mockLocks(true, false);
 
       await expect(service.create(createDto)).rejects.toThrow(
         ForbiddenException,
@@ -284,6 +300,92 @@ describe('ChannelMembershipService', () => {
       await expect(service.create(createDto)).rejects.toThrow(
         'User is already a member of this channel',
       );
+    });
+
+    describe('concurrent changes', () => {
+      const setup = () => {
+        const user = UserFactory.build();
+        const channel = ChannelFactory.build({ isPrivate: true });
+        mockDatabase.channel.findUnique.mockResolvedValue({
+          ...channel,
+          community: CommunityFactory.build({ id: channel.communityId }),
+        });
+        mockDatabase.user.findUnique.mockResolvedValue(user);
+        mockDatabase.channelMembership.findUnique.mockResolvedValue(null);
+        mockDatabase.channelMembership.create.mockResolvedValue(
+          ChannelMembershipFactory.build({
+            userId: user.id,
+            channelId: channel.id,
+          }),
+        );
+        return { user, channel };
+      };
+
+      it('checks and inserts in one transaction, locked in the order channel, user, membership', async () => {
+        const { user, channel } = setup();
+        const calls: string[] = [];
+        mockDatabase.$transaction.mockImplementation(async (cb: any) => {
+          calls.push('begin');
+          const result = await cb(mockDatabase);
+          calls.push('commit');
+          return result;
+        });
+        mockDatabase.channelMembership.create.mockImplementation(() => {
+          calls.push('insert');
+          return Promise.resolve(ChannelMembershipFactory.build());
+        });
+        eventEmitter.emit.mockImplementation((() => {
+          calls.push('emit');
+          return true;
+        }) as any);
+
+        await service.create({ userId: user.id, channelId: channel.id });
+
+        const sql = mockDatabase.$queryRaw.mock.calls.map((c: any) =>
+          c[0].join('?'),
+        );
+        expect(sql[0]).toContain('"Channel"');
+        expect(sql[0]).toContain('FOR SHARE');
+        // Lock order: channel, user, membership
+        expect(sql[1]).toContain('"User"');
+        expect(sql[1]).toContain('FOR KEY SHARE');
+        expect(sql[2]).toContain('"Membership"');
+        expect(sql[2]).toContain('FOR SHARE');
+        // The event goes out after the commit
+        expect(calls).toEqual(['begin', 'insert', 'commit', 'emit']);
+      });
+
+      it('refuses, inserting nothing, when the channel became public before the lock', async () => {
+        const { user, channel } = setup();
+        mockLocks(false);
+
+        await expect(
+          service.create({ userId: user.id, channelId: channel.id }),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
+        expect(eventEmitter.emit).not.toHaveBeenCalled();
+      });
+
+      it('refuses, inserting nothing, when the channel is gone once locked', async () => {
+        const { user, channel } = setup();
+        mockLocks(null);
+
+        await expect(
+          service.create({ userId: user.id, channelId: channel.id }),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
+      });
+
+      it('refuses, inserting nothing, when the membership is gone once locked', async () => {
+        const { user, channel } = setup();
+        mockLocks(true, false);
+
+        await expect(
+          service.create({ userId: user.id, channelId: channel.id }),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(mockDatabase.channelMembership.create).not.toHaveBeenCalled();
+        expect(eventEmitter.emit).not.toHaveBeenCalled();
+      });
     });
 
     it('should throw NotFoundException when channel not found', async () => {

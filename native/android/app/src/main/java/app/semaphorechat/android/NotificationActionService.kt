@@ -13,7 +13,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,12 +48,15 @@ class NotificationActionService : Service() {
             working(),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
         )
+        AppLog.d(TAG, "notification posted channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
         val action = intent?.let(NotificationActions::parse)
         if (action == null) {
-            Log.i(TAG, "ignored an action intent this build does not understand")
+            AppLog.i(TAG, "ignored an action intent this build does not understand")
             runs.idle(startId)
             return START_NOT_STICKY
         }
+        val kind = if (action is NotificationAction.Reply) "reply" else "mark_read"
+        AppLog.d(TAG, "notification action invoked kind=$kind tag=${action.target.tag} message=${action.target.tap.link.messageId ?: "none"}")
         val run = runs.begin(startId)
         scope.launch {
             val what = "${action.javaClass.simpleName} on a ${action.target.tag.substringBefore(':')}"
@@ -66,12 +68,12 @@ class NotificationActionService : Service() {
                     },
                     notifier = notifier,
                 )
-                Log.i(TAG, "$what: ${if (handler.handle(action)) "done" else "not done"}")
+                AppLog.i(TAG, "$what: ${if (handler.handle(action)) "done" else "not done"}")
             } catch (cancelled: CancellationException) {
-                Log.i(TAG, "$what: cancelled")
+                AppLog.i(TAG, "$what: cancelled")
                 throw cancelled
             } catch (failed: Exception) {
-                Log.w(TAG, "$what: ${failed.javaClass.simpleName}")
+                AppLog.w(TAG, "$what: ${failed.javaClass.simpleName}")
             } finally {
                 run.release()
             }
@@ -81,13 +83,13 @@ class NotificationActionService : Service() {
 
     /** The short service's time is up (about three minutes): it must stop now. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Log.i(TAG, "timed out")
+        AppLog.i(TAG, "timed out")
         stopSelf()
     }
 
     @Deprecated("API 34's form; 35 calls the one with the type")
     override fun onTimeout(startId: Int) {
-        Log.i(TAG, "timed out")
+        AppLog.i(TAG, "timed out")
         stopSelf()
     }
 
@@ -96,6 +98,7 @@ class NotificationActionService : Service() {
         scope.cancel()
         // Whatever was still running no longer holds core connected: released here, once each.
         runs.close()
+        AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
         super.onDestroy()
     }
 

@@ -1,10 +1,11 @@
 //! The community settings' Moderation tab (`EditCommunityPage.tsx`'s moderation panel): the ban
 //! list and the timeout list side by side (stacked on a phone), the moderation log under them.
 //!
-//! Lists need `CommunityCaps::view_bans` (the server's VIEW_BAN_LIST, for timeouts too, #688) and
-//! the log `view_moderation_log`; a section this user can't see says so. Lifting a ban or a
-//! timeout is per row (`can_lift`): the tab emits `Unban`/`RemoveTimeout` and the owner opens the
-//! confirm (`ModerationDialog::open_unban`, `open_remove_timeout`).
+//! Bans need `CommunityCaps::view_bans` and timeouts `CommunityCaps::reads_timeouts` (the
+//! server's VIEW_BAN_LIST or TIMEOUT_USER, #688), and the log `view_moderation_log`; a section
+//! this user can't see says so. Lifting a ban or a timeout is per row (`can_lift`): the tab emits
+//! `Unban`/`RemoveTimeout` and the owner opens the confirm (`ModerationDialog::open_unban`,
+//! `open_remove_timeout`).
 //!
 //! Mount it with `CommunitySettingsScreen::set_moderation_slot`. Feed it `Core::bans`,
 //! `Core::timeouts` and `Core::moderation_log`; the filter and "Load more" go to
@@ -18,7 +19,7 @@ use super::format::{
     date_time_seconds, log_by, log_count, log_detail, now_ms, reason_preview, timeout_left,
 };
 use crate::community_settings::common::settings_page;
-use crate::community_settings::rules::{failure, running};
+use crate::community_settings::rules::{failure, needs, running};
 use crate::kit::{
     Alert, Button, ButtonSize, SelectField, Severity, Spinner, Variant, select_state, spacing,
     text, with_tip,
@@ -140,7 +141,7 @@ impl ModerationTab {
 
     fn keep_ticking(&self) -> bool {
         self.time.now.is_real()
-            && self.caps.view_bans
+            && self.caps.reads_timeouts()
             && self.timeouts.state == LoadState::Ready
             && !self.timeouts.timeouts.is_empty()
     }
@@ -479,13 +480,8 @@ impl ModerationTab {
     }
 
     fn timeouts_card(&self, now: i64, cx: &mut Context<Self>) -> AnyElement {
-        let body: AnyElement = if !self.caps.view_bans {
-            locked_note(
-                "timeouts-locked",
-                "You need the \u{201c}View ban list\u{201d} permission",
-                cx,
-            )
-            .into_any_element()
+        let body: AnyElement = if !self.caps.reads_timeouts() {
+            locked_note("timeouts-locked", needs("Timeout users"), cx).into_any_element()
         } else {
             match &self.timeouts.state {
                 LoadState::Loading => loading_rows("timeouts-loading", "Loading timeouts", 3),
@@ -509,7 +505,7 @@ impl ModerationTab {
             }
         };
         let title = match self.timeouts.state {
-            LoadState::Ready if self.caps.view_bans => {
+            LoadState::Ready if self.caps.reads_timeouts() => {
                 format!("Active Timeouts ({})", self.timeouts.timeouts.len())
             }
             _ => "Active Timeouts".to_owned(),
@@ -631,7 +627,7 @@ impl Render for ModerationTab {
         self.tick(window, cx);
         let phone = is_phone(window);
         let now = now_ms(&self.time);
-        let body: AnyElement = if !self.caps.view_bans && !self.caps.view_moderation_log {
+        let body: AnyElement = if !self.caps.reads_timeouts() && !self.caps.view_moderation_log {
             Alert::new(
                 "moderation-tab-alert",
                 Severity::Warning,

@@ -323,6 +323,23 @@ pub(crate) fn guard(
     }
 }
 
+/// `RequiredAnyActions`: one of `actions` is enough.
+pub(crate) fn guard_any(
+    inner: &Inner,
+    user_id: &str,
+    community_id: &str,
+    actions: &[&str],
+) -> Result<(), Refusal> {
+    if actions
+        .iter()
+        .any(|action| allows(inner, user_id, community_id, action))
+    {
+        Ok(())
+    } else {
+        Err(guard_refusal())
+    }
+}
+
 /// A member's roles (W5-A's member lists can show them as they are now).
 #[allow(dead_code)]
 pub(crate) fn roles_of(inner: &Inner, community_id: &str, user_id: &str) -> Vec<RoleDto> {
@@ -442,6 +459,8 @@ pub(crate) fn set_roles(
 ///   these roles there.
 /// - `sign_in_as { username, userId }`: a login as `username` becomes that scenario user, so a
 ///   second session can act as another member.
+/// - `set_channel_caps { channelId, post?, threadReply? }`: what that channel's capabilities
+///   report for `post` and `threadReply`, overriding the defaults.
 pub(crate) fn control(inner: &Inner, name: &str, request: &Value) -> Option<Response> {
     let field = |key: &str| request.get(key).and_then(Value::as_str);
     let invalid = |message: &str| Some(inner.error(400, "VALIDATION_FAILED", message, false));
@@ -471,6 +490,20 @@ pub(crate) fn control(inner: &Inner, name: &str, request: &Value) -> Option<Resp
                 return invalid("userId is not a user of the scenario");
             }
             allow_sign_in_as(inner, username, user_id);
+        }
+        "set_channel_caps" => {
+            let Some(channel_id) = field("channelId") else {
+                return invalid("channelId is required");
+            };
+            let post = request.get("post").and_then(Value::as_bool);
+            let thread_reply = request.get("threadReply").and_then(Value::as_bool);
+            if post.is_none() && thread_reply.is_none() {
+                return invalid("post or threadReply is required");
+            }
+            lock(&inner.faults).channel_caps.insert(
+                channel_id.to_owned(),
+                crate::ChannelCaps { post, thread_reply },
+            );
         }
         _ => return None,
     }

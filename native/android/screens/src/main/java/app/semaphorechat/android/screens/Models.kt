@@ -81,7 +81,7 @@ data class ConnectState(
      * since a `https://` one goes on by itself.
      */
     val insecure: ServerSummary? = null,
-    /** Said above the form: why the session ended ("Your session ended. Sign in again."). */
+    /** Said above the form: why the session ended (core's `sign_out_notice`). */
     val notice: String? = null,
 )
 
@@ -92,6 +92,7 @@ data class SignInState(
     val password: String = "",
     val busy: Boolean = false,
     val error: String? = null,
+    /** Why the session ended (core's `sign_out_notice`); the account-created note also uses it. */
     val notice: String? = null,
 )
 

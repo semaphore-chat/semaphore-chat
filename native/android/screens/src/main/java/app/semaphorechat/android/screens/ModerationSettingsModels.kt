@@ -100,8 +100,9 @@ enum class ModerationTab(val label: String) {
     ;
 
     fun visible(rights: CommunityRights): Boolean = when (this) {
-        // VIEW_BAN_LIST, which the server reads for timeouts too (#688).
-        Bans, Timeouts -> rights.viewBans
+        Bans -> rights.viewBans
+        // The server accepts VIEW_BAN_LIST or TIMEOUT_USER for the timeout list.
+        Timeouts -> rights.viewBans || rights.timeoutMembers
         Log -> rights.viewModerationLog
     }
 }

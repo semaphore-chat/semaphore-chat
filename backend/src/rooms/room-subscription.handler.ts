@@ -51,6 +51,24 @@ import {
   UserProfileUpdatedEvent,
 } from './room-subscription.events';
 
+/** How often a channel room is re-synced while its access keeps changing. */
+const MAX_SYNC_ROUNDS = 5;
+
+type RoomPlan = NonNullable<
+  Awaited<ReturnType<ChannelAccessService['roomPlan']>>
+>;
+
+const sameIds = (a: string[], b: string[]) => {
+  const other = new Set(b);
+  return a.length === b.length && a.every((id) => other.has(id));
+};
+
+/** Whether two plans put the same sockets in the room. */
+function samePlan(a: RoomPlan, b: RoomPlan): boolean {
+  if (a.everyone || b.everyone) return a.everyone === b.everyone;
+  return sameIds(a.viewers, b.viewers) && sameIds(a.nonViewers, b.nonViewers);
+}
+
 /** The wire shape of every friendship event, from the domain event. */
 const friendshipPayload = ({
   friendshipId,
@@ -107,6 +125,34 @@ export class RoomSubscriptionHandler {
     ];
 
     this.websocketService.joinSocketsToRoom(RoomName.user(userId), roomsToJoin);
+
+    // Read access again after the join: a removal or a hide that committed
+    // after the first read (and ran its own resync before this join) would
+    // otherwise leave the sockets in rooms the user lost. A change that
+    // commits after this read does its own resync.
+    const now = await this.channelAccessService.currentAccess(userId, [
+      communityId,
+    ]);
+    const roomsToLeave = [
+      ...(now.communityIds.has(communityId)
+        ? []
+        : [RoomName.community(communityId)]),
+      ...visibleChannelIds
+        .filter((id) => !now.channelIds.has(id))
+        .map((id) => RoomName.channel(id)),
+    ];
+    if (roomsToLeave.length > 0) {
+      this.websocketService.removeSocketsFromRoom(
+        RoomName.user(userId),
+        roomsToLeave,
+      );
+    }
+    if (!now.communityIds.has(communityId)) {
+      this.logger.debug(
+        `User ${userId} is no longer a member of ${communityId}: left its rooms again`,
+      );
+      return;
+    }
 
     // Notify the user's UI to refresh the community list
     this.websocketService.sendToRoom(
@@ -341,8 +387,28 @@ export class RoomSubscriptionHandler {
    * a user who lost access stops receiving the channel's messages.
    */
   private async syncChannelRoom(channelId: string): Promise<void> {
-    const plan = await this.channelAccessService.roomPlan(channelId);
-    if (!plan) return;
+    let plan = await this.channelAccessService.roomPlan(channelId);
+    for (let round = 1; plan; round++) {
+      await this.applyRoomPlan(channelId, plan);
+      // Read the plan again: a change that committed after the first read
+      // and ran its own resync before this one's joins would otherwise be
+      // undone. A change that commits after this read does its own resync.
+      const next = await this.channelAccessService.roomPlan(channelId);
+      if (!next || samePlan(plan, next)) return;
+      if (round >= MAX_SYNC_ROUNDS) {
+        this.logger.error(
+          `Room of channel ${channelId} did not settle after ${MAX_SYNC_ROUNDS} rounds`,
+        );
+        return;
+      }
+      plan = next;
+    }
+  }
+
+  private async applyRoomPlan(
+    channelId: string,
+    plan: RoomPlan,
+  ): Promise<void> {
     const room = RoomName.channel(channelId);
     if (plan.everyone) {
       this.websocketService.joinSocketsToRoom(
@@ -566,15 +632,37 @@ export class RoomSubscriptionHandler {
   // =========================================================================
 
   @OnEvent(RoomEvents.CHANNEL_MEMBERSHIP_CREATED)
-  onChannelMembershipCreated({
+  async onChannelMembershipCreated({
     userId,
     channelId,
     communityId,
-  }: ChannelMembershipCreatedEvent): void {
+  }: ChannelMembershipCreatedEvent): Promise<void> {
     this.websocketService.joinSocketsToRoom(
       RoomName.user(userId),
       RoomName.channel(channelId),
     );
+    // Check again after the join: a removal or a hide that committed
+    // meanwhile did its resync before this join. A change that commits after
+    // this check does its own resync. Fails closed.
+    let canView = false;
+    try {
+      canView = await this.channelAccessService.canViewChannel(
+        userId,
+        channelId,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to check access of ${userId} to channel ${channelId}`,
+        error,
+      );
+    }
+    if (!canView) {
+      this.websocketService.removeSocketsFromRoom(
+        RoomName.user(userId),
+        RoomName.channel(channelId),
+      );
+      return;
+    }
     // Tell the user's own sessions: the channel was not in their list before.
     this.websocketService.sendToRoom(
       RoomName.user(userId),

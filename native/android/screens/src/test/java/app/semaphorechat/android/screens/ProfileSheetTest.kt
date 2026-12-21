@@ -204,13 +204,14 @@ class ProfileSheetTest {
     @Test
     fun aUserMentionOpensTheirProfileAndAChannelMentionItsChannel() {
         val profiles = mutableListOf<String>()
-        val channels = mutableListOf<String>()
-        val actions = ChatActions(onOpenProfile = { profiles += it }, onOpenChannel = { channels += it })
+        val channels = mutableListOf<Pair<String, String>>()
+        val actions = ChatActions(onOpenProfile = { profiles += it }, onOpenChannel = { community, channel -> channels += community to channel })
         openMention(MentionTarget.User("u-ann"), actions)
-        openMention(MentionTarget.Channel("ch-dev"), actions)
+        openMention(MentionTarget.Channel("ch-dev", "c-1"), actions)
         openMention(MentionTarget.None, actions)
+        openMention(MentionTarget.Hidden, actions)
         assertEquals(listOf("u-ann"), profiles)
-        assertEquals(listOf("ch-dev"), channels)
+        assertEquals(listOf("c-1" to "ch-dev"), channels)
     }
 
     @Test

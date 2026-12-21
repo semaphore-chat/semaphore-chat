@@ -17,6 +17,7 @@ progenitor-client = "0.15.1"
 # supplies. `semaphore-net` picks the TLS backend.
 reqwest = { workspace = true, features = ["multipart", "stream"] }
 futures-util = { workspace = true }
+log.workspace = true
 semaphore-wire.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }

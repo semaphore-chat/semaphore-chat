@@ -889,6 +889,37 @@ fn attachment_body(_: &mut Window, cx: &mut App) -> AnyElement {
     )
 }
 
+/// Files waiting in the composer: a thumbnail, a thumbnail that cannot be drawn (the paperclip
+/// takes its place), a file without one and a long name.
+fn queued_thumbnail_body(_: &mut Window, _: &mut App) -> AnyElement {
+    use AttachmentKind::File;
+    let queued = |id: &'static str, name: &'static str, detail: &'static str| {
+        AttachmentTile::new(id, File, name)
+            .detail(detail)
+            .on_remove(|_, _| {})
+    };
+    chat_column(
+        "queued",
+        390.,
+        vec![stack(vec![
+            queued("q-photo", "photo.png", "1.2 MB")
+                .src(picture(64, 64, 0xffa366))
+                .into_any_element(),
+            queued("q-broken", "corrupt.png", "480 KB")
+                .src(broken())
+                .into_any_element(),
+            queued("q-notes", "notes.txt", "2.1 KB").into_any_element(),
+            queued(
+                "q-long",
+                "a-very-long-photo-name-from-last-night-that-will-not-fit.png",
+                "3.4 MB",
+            )
+            .src(picture(64, 64, 0x6fb1f5))
+            .into_any_element(),
+        ])],
+    )
+}
+
 /// A stand-in player in its slot: the still's colour, Play and a progress bar, as a real player's
 /// controls would sit.
 fn fake_player(id: &'static str, rgb: u32) -> impl FnOnce(PlayerSlot) -> AnyElement {
@@ -1110,6 +1141,16 @@ pub fn stories() -> Vec<Story> {
         story!("kit-attachment-tile-states", Dark, attachment_body),
         story!("kit-attachment-tile-states-light", Light, attachment_body),
         story!("kit-attachment-tile-states-tinted", Tinted, attachment_body),
+        story!(
+            "kit-attachment-tile-queued-thumbnail",
+            Dark,
+            queued_thumbnail_body
+        ),
+        story!(
+            "kit-attachment-tile-queued-thumbnail-light",
+            Light,
+            queued_thumbnail_body
+        ),
         story!("kit-attachment-tile-media-states", Dark, media_body),
         story!("kit-attachment-tile-media-states-light", Light, media_body),
         Story::new("kit-attachment-tile-press-to-play", |_, _, cx| {

@@ -20,7 +20,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
@@ -43,12 +43,30 @@ interface Notifier {
     /** The conversation was read, here or elsewhere: its notification goes. */
     fun withdraw(tag: String)
 
+    /**
+     * A read push: [tag]'s messages sent at or before [readUpToMs] go, as do those with no known
+     * sent time; null [tag]: every conversation. Null [readUpToMs]: everything goes. Newer
+     * messages stay, silently. Call notifications are left alone.
+     */
+    fun withdrawRead(tag: String?, readUpToMs: Long?)
+
+    /**
+     * A read receipt: [tag]'s messages up to [messageId] go. [readAtMs] is when it was read, for
+     * when the notification doesn't hold that message. Newer messages stay, silently.
+     */
+    fun withdrawReceipt(tag: String, messageId: String, readAtMs: Long) = withdraw(tag)
+
+    /** Every message notification goes, silently; the conversation shortcuts stay. */
+    fun withdrawAll()
+
     /** The session ended: every message notification goes. */
     fun clearAll()
 
     object None : Notifier {
         override fun show(notification: OsNotification) = Unit
         override fun withdraw(tag: String) = Unit
+        override fun withdrawRead(tag: String?, readUpToMs: Long?) = Unit
+        override fun withdrawAll() = Unit
         override fun clearAll() = Unit
     }
 }
@@ -166,6 +184,9 @@ object TapExtras {
     const val MESSAGE = "semaphore.link.message"
     const val PARENT = "semaphore.link.parent"
 
+    /** When the message was sent (epoch ms), on each MessagingStyle message beside [MESSAGE]. */
+    const val SENT_AT = "semaphore.message.sentAt"
+
     private const val CHANNEL = "channel"
     private const val DM = "dm"
     private const val THREAD = "thread"
@@ -243,14 +264,15 @@ data class NotificationPlan(
     companion object {
         fun channelOf(kind: NotificationKind): String = when (kind) {
             NotificationKind.DIRECT_MESSAGE -> NotifyChannels.DIRECT_MESSAGES
-            NotificationKind.MENTION, NotificationKind.THREAD_REPLY -> NotifyChannels.MENTIONS
+            NotificationKind.MENTION, NotificationKind.MENTION_EVERYONE, NotificationKind.THREAD_REPLY ->
+                NotifyChannels.MENTIONS
             NotificationKind.CHANNEL_MESSAGE -> NotifyChannels.CHANNEL_MESSAGES
             // Never planned: `CoreStore` drops a call before it reaches the notifier.
             NotificationKind.INCOMING_CALL -> NotifyChannels.MENTIONS
         }
 
         fun publicTextOf(kind: NotificationKind): String = when (kind) {
-            NotificationKind.MENTION -> NotifyText.NEW_MENTION
+            NotificationKind.MENTION, NotificationKind.MENTION_EVERYONE -> NotifyText.NEW_MENTION
             NotificationKind.THREAD_REPLY -> NotifyText.NEW_REPLY
             NotificationKind.DIRECT_MESSAGE, NotificationKind.CHANNEL_MESSAGE, NotificationKind.INCOMING_CALL ->
                 NotifyText.NEW_MESSAGE
@@ -283,12 +305,28 @@ data class NotificationPlan(
             senderKey = notification.sender?.id?.takeIf { it.isNotBlank() },
             senderName = senderName,
             // A push's body names the sender first; the person already does.
-            text = if (notification.sender != null) notification.body.removePrefix("$senderName: ") else notification.body,
+            text = when (notification.kind) {
+                NotificationKind.MENTION_EVERYONE -> mentionEveryoneText(notification, senderName)
+                else -> if (notification.sender != null) notification.body.removePrefix("$senderName: ") else notification.body
+            },
             conversationTitle = notification.conversationTitle?.takeIf { it.isNotBlank() },
             isGroup = notification.isGroup,
             replyable = tagged && notification.kind != NotificationKind.INCOMING_CALL,
             markReadable = tagged && target?.readMark != null,
         )
+
+        private fun mentionEveryoneText(notification: OsNotification, senderName: String): String {
+            val text = if (notification.sender != null) {
+                notification.body.removePrefix("$senderName: ")
+            } else {
+                notification.body
+            }
+            return if (text.isBlank() || text == "New mention" || text == "$senderName mentioned everyone") {
+                "mentioned everyone"
+            } else {
+                "mentioned everyone: $text"
+            }
+        }
     }
 }
 
@@ -332,6 +370,8 @@ class AndroidNotifier(
     private val avatars: NotificationAvatars = NotificationAvatars.None,
     /** Whose session these are, for the action intents; none (no actions) before a sign-in. */
     private val owner: () -> PushOwner? = { PrefsNotificationOwner(context).owner },
+    /** What Android lists as showing; a test makes it lag, as Android's own does. */
+    private val listed: (NotificationManager) -> Array<StatusBarNotification> = { it.activeNotifications },
 ) : Notifier, ActionNotifier {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -345,7 +385,7 @@ class AndroidNotifier(
         val plan = NotificationPlan.of(notification)
         if (!manager.areNotificationsEnabled()) {
             // Nothing can be shown, so there is nothing to stay connected for either.
-            Log.i(TAG, "not posting ${notification.id} (${plan.kind}): notifications are off")
+            AppLog.i(TAG, "not posting ${notification.id} (${plan.kind}): notifications are off")
             ConnectionService.stop(context)
             return
         }
@@ -353,11 +393,12 @@ class AndroidNotifier(
         // The conversation's shortcut first: a notification naming a shortcut that isn't there
         // is shown as a plain one.
         val shortcut = runCatching { ConversationShortcuts.push(context, plan, sender, tapIntent(plan.tag, plan.extras)) }
-            .onFailure { Log.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
+            .onFailure { AppLog.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
             .getOrDefault(false)
         val message = NotificationCompat.MessagingStyle.Message(plan.text, System.currentTimeMillis(), sender)
-        // Which message it is, so Mark as read can keep the ones newer than the one it marked.
+        // Which message it is and when it was sent, so Mark as read and a read push can keep newer ones.
         plan.extras[TapExtras.MESSAGE]?.let { message.extras.putString(TapExtras.MESSAGE, it) }
+        notification.sentAtMs?.let { message.extras.putLong(TapExtras.SENT_AT, it) }
         val style = (previousStyle(plan.tag) ?: NotificationCompat.MessagingStyle(me()))
             .setConversationTitle(plan.conversationTitle)
             .setGroupConversation(plan.isGroup)
@@ -385,17 +426,20 @@ class AndroidNotifier(
         val built = builder.build()
         try {
             manager.notify(plan.tag, 0, built)
+            gone.remove(plan.tag)
+            posted[plan.tag] = notification.sentAtMs
             manager.notify(SUMMARY_TAG, 0, summary())
-            Log.i(TAG, "posted ${notification.id} (${plan.kind})")
+            AppLog.i(TAG, "posted ${notification.id} (${plan.kind})")
+            AppLog.d(TAG, "notification posted channel=${plan.channel} id=${notification.id} tag=${plan.tag}")
         } catch (refused: SecurityException) {
             // The permission was revoked between the check and the post.
-            Log.w(TAG, "not posting ${notification.id} (${plan.kind}): ${refused.javaClass.simpleName}")
+            AppLog.w(TAG, "not posting ${notification.id} (${plan.kind}): ${refused.javaClass.simpleName}")
         }
     }
 
     /** The reply joins the conversation's notification, silently, and its spinner stops. */
     override fun replied(target: ActionTarget, text: String): Unit = synchronized(LOCK) {
-        val active = manager.activeNotifications.firstOrNull { it.tag == target.tag && it.id == 0 } ?: return@synchronized
+        val active = showing(target.tag) ?: return@synchronized
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
             ?: NotificationCompat.MessagingStyle(me())
         style.addMessage(text, System.currentTimeMillis(), null as Person?)
@@ -409,7 +453,7 @@ class AndroidNotifier(
             if (why == ReplyFailure.NOT_SIGNED_IN) R.string.notify_reply_sign_in else R.string.notify_reply_not_sent,
             text,
         )
-        val active = manager.activeNotifications.firstOrNull { it.tag == target.tag && it.id == 0 }
+        val active = showing(target.tag)
         val builder = if (active != null) {
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
                 ?: NotificationCompat.MessagingStyle(me())
@@ -436,8 +480,9 @@ class AndroidNotifier(
     private fun repost(tag: String, builder: NotificationCompat.Builder) {
         try {
             manager.notify(tag, 0, builder.setSilent(true).setOnlyAlertOnce(true).build())
+            gone.remove(tag)
         } catch (refused: SecurityException) {
-            Log.w(TAG, "not updating a ${tag.substringBefore(':')} notification: ${refused.javaClass.simpleName}")
+            AppLog.w(TAG, "not updating a ${tag.substringBefore(':')} notification: ${refused.javaClass.simpleName}")
         }
     }
 
@@ -475,45 +520,126 @@ class AndroidNotifier(
 
     /** The conversation's notification so far, so a new message joins the ones before it. */
     private fun previousStyle(tag: String): NotificationCompat.MessagingStyle? =
-        manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
-            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+        showing(tag)?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+
+    /** The conversation's notification, unless it was cancelled here and is only still listed. */
+    private fun showing(tag: String): StatusBarNotification? =
+        if (tag in gone) null else listed(manager).firstOrNull { it.tag == tag && it.id == 0 }
+
+    /** The conversations showing, less those cancelled here that are still listed. */
+    private fun conversations(): List<StatusBarNotification> = listed(manager).filter {
+        it.tag != null && it.tag != SUMMARY_TAG && it.tag !in gone && it.notification.group == GROUP
+    }
+
+    private fun cancel(tag: String) {
+        manager.cancel(tag, 0)
+        posted.remove(tag)
+        gone.add(tag)
+    }
 
     /**
      * Read up to [messageId]: the notification goes, unless messages newer than that one joined it
      * meanwhile; then it stays, silently, with only those (still unread on the server).
      */
     override fun readUpTo(tag: String, messageId: String): Unit = synchronized(LOCK) {
-        val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == 0 }
-        val style = active?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+        val active = showing(tag) ?: return@synchronized
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
         val newer = style?.let { newerThan(it.messages, messageId) }.orEmpty()
-        if (active == null || style == null || newer.isEmpty()) {
-            withdraw(tag)
-            return@synchronized
+        keepNewer(tag, active, style, newer)
+    }
+
+    override fun withdrawRead(tag: String?, readUpToMs: Long?): Unit = synchronized(LOCK) {
+        when {
+            tag == null && readUpToMs == null -> withdrawAll()
+            readUpToMs == null -> withdraw(tag!!)
+            else -> keepAfter(tag, readUpToMs)
         }
-        val kept = NotificationCompat.MessagingStyle(me())
+    }
+
+    override fun withdrawReceipt(tag: String, messageId: String, readAtMs: Long): Unit = synchronized(LOCK) {
+        val read = previousStyle(tag)?.messages?.firstOrNull { it.extras.getString(TapExtras.MESSAGE) == messageId }
+        // When that message was sent, if it is here: one that came before it was read is newer still.
+        val sentAt = read?.extras?.takeIf { it.containsKey(TapExtras.SENT_AT) }?.getLong(TapExtras.SENT_AT)
+        keepAfter(tag, sentAt ?: readAtMs)
+    }
+
+    override fun withdrawAll(): Unit = synchronized(LOCK) {
+        val active = listed(manager).filter { it.notification.group == GROUP && it.tag != SUMMARY_TAG }
+        val summary = listed(manager).any { it.tag == SUMMARY_TAG }
+        posted.keys.toList().forEach(::cancel)
+        if (active.isEmpty() && !summary) return@synchronized
+        active.forEach {
+            AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
+            manager.cancel(it.tag, it.id)
+            it.tag?.let(gone::add)
+        }
+        manager.cancel(SUMMARY_TAG, 0)
+        AppLog.i(TAG, "withdrew every message notification")
+        AppLog.d(TAG, "notifications cancelled count=${active.size}")
+    }
+
+    private fun keepAfter(tag: String?, readUpToMs: Long) {
+        val active = if (tag == null) conversations() else listOfNotNull(showing(tag))
+        active.forEach { current ->
+            val currentTag = checkNotNull(current.tag)
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(current.notification)
+            val kept = style?.let { sentAfter(it.messages, readUpToMs) }.orEmpty()
+            // A newer message was just posted and what is listed is from before it: leave it.
+            val newest = posted[currentTag]
+            if (newest != null && newest > readUpToMs && kept.none { it.extras.getLong(TapExtras.SENT_AT) == newest }) return@forEach
+            keepNewer(currentTag, current, style, kept)
+        }
+        // Posted a moment ago, so not listed yet, and already read.
+        val seen = active.map { it.tag }
+        posted.filter { (other, sentAt) -> (tag == null || other == tag) && other !in seen && (sentAt == null || sentAt <= readUpToMs) }
+            .keys.forEach(::withdraw)
+    }
+
+    /** Keeps only [kept] (silently), or withdraws the notification when none are left. */
+    private fun keepNewer(
+        tag: String,
+        active: StatusBarNotification,
+        style: NotificationCompat.MessagingStyle?,
+        kept: List<NotificationCompat.MessagingStyle.Message>,
+    ) {
+        if (style == null || kept.isEmpty()) {
+            withdraw(tag)
+            return
+        }
+        val next = NotificationCompat.MessagingStyle(me())
             .setConversationTitle(style.conversationTitle)
             .setGroupConversation(style.isGroupConversation)
-        newer.forEach { kept.addMessage(it) }
-        repost(tag, NotificationCompat.Builder(context, active.notification).setStyle(kept))
-        Log.i(TAG, "kept ${newer.size} newer in a ${tag.substringBefore(':')} notification")
+        kept.forEach { next.addMessage(it) }
+        repost(tag, NotificationCompat.Builder(context, active.notification).setStyle(next))
+        AppLog.i(TAG, "kept ${kept.size} newer in a ${tag.substringBefore(':')} notification")
     }
 
     override fun withdraw(tag: String): Unit = synchronized(LOCK) {
-        manager.cancel(tag, 0)
+        val active = showing(tag)
+        val known = active != null || tag in posted
+        // Also when it isn't listed: Android lists a notification a moment after it was posted.
+        cancel(tag)
+        if (!known) return@synchronized
         // The summary goes with the last of its group.
-        val left = manager.activeNotifications.count { it.tag != null && it.tag != SUMMARY_TAG && it.notification.group == GROUP && it.tag != tag }
-        if (left == 0) manager.cancel(SUMMARY_TAG, 0)
-        Log.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
+        if (conversations().isEmpty()) manager.cancel(SUMMARY_TAG, 0)
+        if (active == null) return@synchronized
+        AppLog.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
+        AppLog.d(TAG, "notification cancelled channel=${active.notification.channelId ?: "unknown"} id=${active.id} tag=$tag")
     }
 
     override fun clearAll(): Unit = synchronized(LOCK) {
-        manager.activeNotifications
-            .filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
-            .forEach { manager.cancel(it.tag, it.id) }
+        val active = listed(manager).filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
+        posted.keys.toList().forEach(::cancel)
+        active.forEach {
+            AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
+            manager.cancel(it.tag, it.id)
+            it.tag?.let(gone::add)
+        }
         // The session's conversations leave Android's shortcut and people lists with it.
         runCatching { ConversationShortcuts.removeAll(context) }
-            .onFailure { Log.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
-        Log.i(TAG, "cleared the session's notifications")
+            .onFailure { AppLog.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
+        AppLog.i(TAG, "cleared the session's notifications")
+        AppLog.d(TAG, "notifications cleared count=${active.size}")
     }
 
     private fun summary() = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
@@ -542,8 +668,30 @@ class AndroidNotifier(
          */
         private val LOCK = Any()
 
+        /**
+         * Android posts and cancels a moment after it is asked to, so `activeNotifications` can lack
+         * a new notification and still list a cancelled one. These two fill that gap, under [LOCK]:
+         * when each conversation's last posted message was sent, and the ones cancelled since.
+         */
+        private val posted = HashMap<String, Long?>()
+        private val gone = HashSet<String>()
+
         /** A conversation's notification keeps its last few messages. */
         const val HISTORY = 6
+
+        /**
+         * The messages sent after [readUpToMs]: a message with no known sent time goes, as does one
+         * sent at [readUpToMs] itself. Null: none stay.
+         */
+        fun sentAfter(
+            messages: List<NotificationCompat.MessagingStyle.Message>,
+            readUpToMs: Long?,
+        ): List<NotificationCompat.MessagingStyle.Message> {
+            if (readUpToMs == null) return emptyList()
+            return messages.filter {
+                it.extras.containsKey(TapExtras.SENT_AT) && it.extras.getLong(TapExtras.SENT_AT) > readUpToMs
+            }
+        }
 
         /**
          * The others' messages after [messageId], which was read. None when it is the newest or

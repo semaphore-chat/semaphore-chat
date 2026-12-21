@@ -2,10 +2,11 @@
 //! states it can be in. `rigs/shot/scripts/w3-settings.steps` renders them all.
 
 use super::{
-    AppearanceSettings, CameraTestEvent, CameraTestState, DesktopAppSettings, DesktopAppState,
-    DeviceLists, DeviceOption, EncoderOption, InputMode, LanguageSettings, LanguageState,
-    LinkHandler, Openh264Status, PrivacySettings, SessionsSettings, SettingsScreen, SettingsTab,
-    VoiceLimits, VoiceVideoSettings, VoiceVideoState,
+    AppearanceSettings, CameraTestEvent, CameraTestState, ChangeServerDialog, ChangeServerPhase,
+    DesktopAppSettings, DesktopAppState, DeviceLists, DeviceOption, EncoderOption, InputMode,
+    LanguageSettings, LanguageState, LinkHandler, Openh264Status, PrivacySettings,
+    SessionsSettings, SettingsScreen, SettingsTab, VoiceLimits, VoiceVideoSettings,
+    VoiceVideoState,
 };
 use crate::dms::stories::failed;
 use crate::kit::Severity;
@@ -341,7 +342,33 @@ pub(crate) fn sample_desktop(links: LinkHandler) -> DesktopAppState {
         update_enabled: true,
         update_note: None,
         log_folder: true,
+        debug_logging: false,
+        logs_note: None,
     }
+}
+
+/// The Change server dialog over the page it opens from, in the phase it has got to.
+fn change_server_story(
+    phase: ChangeServerPhase,
+    error: Option<&str>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let dialog = cx.new(|cx| {
+        let mut dialog = ChangeServerDialog::new(
+            "Example Community".into(),
+            "https://chat.example-community.org",
+            Some("Example Community"),
+            window,
+            cx,
+        );
+        match error {
+            Some(error) => dialog.show_error(error.to_owned(), cx),
+            None => dialog.set_phase(phase, cx),
+        }
+        dialog
+    });
+    crate::dms::stories::dialog_framed(dialog.into(), cx)
 }
 
 fn desktop_story(state: DesktopAppState, cx: &mut App) -> AnyView {
@@ -859,6 +886,22 @@ pub fn stories() -> Vec<Story> {
             )
         }),
         // Desktop app.
+        Story::new("settings-change-server", |_, window, cx| {
+            change_server_story(ChangeServerPhase::Idle, None, window, cx)
+        }),
+        Story::new("settings-change-server-testing", |_, window, cx| {
+            change_server_story(ChangeServerPhase::Testing, None, window, cx)
+        }),
+        Story::new("settings-change-server-failed", |_, window, cx| {
+            change_server_story(
+                ChangeServerPhase::Idle,
+                Some(
+                    "Can't reach that server. Check the address and your connection, then try again.",
+                ),
+                window,
+                cx,
+            )
+        }),
         Story::new("settings-desktop-registered", |_, _, cx| {
             desktop_story(sample_desktop(LinkHandler::Registered), cx)
         }),
@@ -991,6 +1034,50 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("settings-desktop-log-folder", |_, _, cx| {
             desktop_story(sample_desktop(LinkHandler::Registered), cx)
+        }),
+        Story::new("settings-desktop-debug-off", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    debug_logging: false,
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-desktop-debug-on", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    debug_logging: true,
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-desktop-logs-exported", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    debug_logging: true,
+                    logs_note: Some((
+                        Severity::Success,
+                        "Exported logs to /home/sam/Downloads/semaphore-logs-20261216-153000.zip"
+                            .into(),
+                    )),
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
+        }),
+        Story::new("settings-desktop-logs-export-failed", |_, _, cx| {
+            desktop_story(
+                DesktopAppState {
+                    logs_note: Some((
+                        Severity::Danger,
+                        "Couldn't export the logs: Permission denied (os error 13)".into(),
+                    )),
+                    ..sample_desktop(LinkHandler::Registered)
+                },
+                cx,
+            )
         }),
         Story::new("settings-desktop-unknown", |_, _, cx| {
             let state = DesktopAppState {

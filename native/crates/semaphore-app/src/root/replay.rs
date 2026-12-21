@@ -26,6 +26,7 @@
 mod jobs;
 
 use super::AppRoot;
+use super::downloads::Download;
 use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -118,6 +119,16 @@ struct Library {
     own: bool,
     entity: Entity<ClipLibrary>,
     _subscription: Subscription,
+}
+
+/// The toast for a capture that failed, when its dialog is no longer there to show it. A call
+/// that was called off says nothing.
+fn closed_dialog_failure<'a>(
+    error: &CoreError,
+    dialog_open: bool,
+    message: &'a str,
+) -> Option<&'a str> {
+    (!dialog_open && !matches!(error, CoreError::Cancelled { .. })).then_some(message)
 }
 
 /// What a dialog says when the server refused: its words, else what failed.
@@ -487,8 +498,18 @@ impl AppRoot {
                 let weak = dialog.downgrade();
                 let session = Rc::downgrade(&self.replay.session);
                 cx.spawn_in(window, async move |this, cx| {
-                    let Some(path) = chosen.await else {
-                        return;
+                    let path = match chosen.await {
+                        Ok(Some(path)) => path,
+                        // Cancelled: silent.
+                        Ok(None) => return,
+                        Err(error) => {
+                            log::warn!("the save window: {error}");
+                            this.update(cx, |root, cx| {
+                                root.show_failure_toast(semaphore_ui::downloads::NO_DIALOG, cx)
+                            })
+                            .ok();
+                            return;
+                        }
                     };
                     this.update_in(cx, |root, window, cx| {
                         if session.upgrade().is_some() {
@@ -529,22 +550,40 @@ impl AppRoot {
             dialog.set_busy(true, cx);
         });
         let (session, weak) = (Rc::downgrade(&self.replay.session), dialog.downgrade());
+        let wait = ReplayWait::default();
+        let task_wait = wait.clone();
         exec.run(
             window,
             cx,
-            async move { core.queue_replay_capture(request).await },
+            async move { core.queue_replay_capture_waiting(request, &task_wait).await },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
                 }
                 match result {
                     Ok(QueuedCapture::Queued { job_id }) => root.clip_queued(&weak, job_id, cx),
+                    Ok(QueuedCapture::Saved { .. }) => {
+                        root.close_capture(&weak, cx);
+                        root.show_toast("Recording saved", cx);
+                    }
                     Ok(QueuedCapture::SnapshotGone { message }) => {
                         log::info!("the trim's snapshot is gone ({message}): taking a fresh one");
                         weak.update(cx, |dialog, cx| dialog.snapshot_gone(cx)).ok();
                     }
+                    // The dialog closed while the server was busy: nothing was asked again.
+                    Err(CoreError::Cancelled { .. }) => {}
                     Err(error) => {
                         let message = refusal("Failed to capture replay", &error);
+                        let open = root
+                            .replay
+                            .capture
+                            .as_ref()
+                            .is_some_and(|c| c.dialog.entity_id() == weak.entity_id());
+                        // A capture asked for stays asked for when its dialog closes: say how it
+                        // ended, since nothing else will.
+                        if let Some(toast) = closed_dialog_failure(&error, open, &message) {
+                            root.show_failure_toast(toast, cx);
+                        }
                         weak.update(cx, |dialog, cx| {
                             dialog.set_busy(false, cx);
                             dialog.set_failed(Some(message), cx);
@@ -554,6 +593,9 @@ impl AppRoot {
                 }
             },
         );
+        if let Some(capture) = &mut self.replay.capture {
+            capture.waits.register(wait);
+        }
     }
 
     /// The server took the clip: the dialog (if still open) waits for its end, unless that came.
@@ -665,7 +707,9 @@ impl AppRoot {
                 }
                 files::write_file(path, download.bytes)
                     .await
-                    .map_err(|message| CoreError::Failed { message })
+                    .map_err(|reason| CoreError::Failed {
+                        message: format!("couldn't save the replay: {reason:?}"),
+                    })
             },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
@@ -744,65 +788,32 @@ impl AppRoot {
                 if self.replay.downloading.contains(&clip_id) {
                     return;
                 }
-                let chosen = files::ask_save_path(&filename, cx);
-                let session = Rc::downgrade(&self.replay.session);
-                cx.spawn_in(window, async move |this, cx| {
-                    let Some(path) = chosen.await else {
-                        return;
-                    };
-                    this.update_in(cx, |root, window, cx| {
-                        if session.upgrade().is_some() {
-                            root.download_clip(clip_id, file_id, path, window, cx);
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
+                let mut download = Download::new(&filename, &file_id);
+                download.toast_id = Some(REPLAY_TOAST.to_owned());
+                download.clip = Some((clip_id, Rc::downgrade(&self.replay.session)));
+                self.download(download, cx);
             }
             ClipEvent::Share { clip_id } => self.open_share(clip_id, window, cx),
             ClipEvent::Retry => core.retry_failed(),
         }
     }
 
-    fn download_clip(
+    /// A clip's row shows "downloading" from the moment its save starts until it ends.
+    pub(super) fn mark_clip_downloading(
         &mut self,
-        clip_id: String,
-        file_id: String,
-        path: std::path::PathBuf,
-        window: &mut Window,
+        download: &Download,
+        on: bool,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
+        let Some((clip_id, _)) = &download.clip else {
             return;
         };
-        self.replay.downloading.push(clip_id.clone());
+        if on {
+            self.replay.downloading.push(clip_id.clone());
+        } else {
+            self.replay.downloading.retain(|id| id != clip_id);
+        }
         self.push_downloading(cx);
-        let session = Rc::downgrade(&self.replay.session);
-        exec.run(
-            window,
-            cx,
-            async move {
-                let bytes = core
-                    .file(file_id, false)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                files::write_file(path, bytes).await
-            },
-            move |root, result, _, cx| {
-                if session.upgrade().is_none() {
-                    return;
-                }
-                root.replay.downloading.retain(|id| id != &clip_id);
-                root.push_downloading(cx);
-                if let Err(error) = result {
-                    log::warn!("downloading a clip: {error}");
-                    root.show_failure_toast("Failed to download clip", cx);
-                }
-            },
-        );
     }
 
     fn push_downloading(&mut self, cx: &mut Context<Self>) {
@@ -1015,6 +1026,17 @@ impl AppRoot {
 mod tests {
     use super::*;
     use std::prelude::rust_2024::test;
+
+    #[test]
+    fn a_capture_failing_after_its_dialog_closed_is_toasted() {
+        let failed = CoreError::Failed {
+            message: "boom".into(),
+        };
+        assert_eq!(closed_dialog_failure(&failed, false, "boom"), Some("boom"));
+        assert_eq!(closed_dialog_failure(&failed, true, "boom"), None);
+        let cancelled = CoreError::Cancelled { what: "x".into() };
+        assert_eq!(closed_dialog_failure(&cancelled, false, "x"), None);
+    }
 
     #[test]
     fn closing_the_dialog_calls_off_every_requests_wait() {

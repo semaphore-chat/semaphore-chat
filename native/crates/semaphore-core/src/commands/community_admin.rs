@@ -34,9 +34,10 @@ use crate::cache::{CacheValue, QueryKey, keys};
 use crate::client::{Core, Effect, Services, State, user_view};
 use crate::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, ChannelDraft,
-    ChannelKind, ChannelMove, CommunityPatch, CommunitySettingsView, Conversation, DraftFile,
-    ErrorView, FINISHED_KEPT, ImageChange, PrivateMemberRow, PrivateMembersView, RemovalCause,
-    UploadView, UserView, ViewKey, VoiceRoom, VoiceView,
+    ChannelKind, ChannelMembersView, ChannelMove, CommunityPatch, CommunitySettingsView,
+    Conversation, DraftFile, ErrorView, FINISHED_KEPT, ImageChange, LoadState, MemberView,
+    PrivateMemberRow, PrivateMembersView, RemovalCause, UploadView, UserView, ViewKey, VoiceRoom,
+    VoiceView,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -112,6 +113,8 @@ pub struct W5aState {
     pub(crate) deleting: HashSet<String>,
     /// Channels whose removal was announced.
     pub(crate) removed_channels: HashSet<String>,
+    /// By community: channels a list that is being read again no longer named.
+    pub(crate) missing_channels: HashMap<String, HashSet<String>>,
 }
 
 /// W5-A's cached responses, inside `CacheValue::W5a`. The emoji tab's list is a
@@ -417,6 +420,34 @@ impl State {
         true
     }
 
+    /// The private member lists showing this user, or all of them when `None`.
+    pub(crate) fn private_member_views(&self, user_id: Option<&str>) -> Vec<ViewKey> {
+        let mut views = Vec::new();
+        for key in self.cache.keys_with_op(k::PRIVATE_MEMBERS) {
+            let listed = user_id.is_none_or(|user_id| {
+                self.w5a_private_members(&key)
+                    .is_some_and(|members| members.iter().any(|member| member.user_id == user_id))
+            });
+            if listed && let Some(channel_id) = key.segments.get(1).cloned() {
+                views.push(ViewKey::PrivateMembers { channel_id });
+            }
+        }
+        views
+    }
+
+    /// Presence or a user changed: every private member list showing them reads again.
+    pub(crate) fn private_members_changed(&mut self, user_id: Option<&str>) {
+        for view in self.private_member_views(user_id) {
+            self.view_changed(view);
+        }
+    }
+
+    /// A member left, was kicked or was banned: every open private channel member list reads again,
+    /// as that member may have been on it.
+    pub(crate) fn private_members_reread(&mut self) {
+        self.invalidate(&keys::op(k::PRIVATE_MEMBERS));
+    }
+
     /// The channel in the community's cached list, and the list's key.
     fn cached_channel(&self, channel_id: &str) -> Option<(QueryKey, wire::ChannelDto)> {
         self.cache
@@ -445,6 +476,7 @@ impl State {
         };
         change(channels);
         self.note_direct_update(&key);
+        self.channel_mentions_changed();
         self.view_changed(ViewKey::Channels {
             community_id: community_id.to_owned(),
         });
@@ -469,6 +501,36 @@ impl State {
         self.w5a_community_edit(&keys::scoped(k::COMMUNITY, community_id), |community| {
             change(community)
         });
+    }
+
+    /// The channels this user can no longer see, from a channel list that just arrived: those the
+    /// list it replaces had and it doesn't. A dirty list is read again, so nothing is dropped for
+    /// it, but what it lacks is kept: it replaces the cached list the next answer is compared to.
+    pub(crate) fn w5a_lost_channels(
+        &mut self,
+        key: &QueryKey,
+        new: &[wire::ChannelDto],
+        dirty: bool,
+    ) -> Vec<String> {
+        let community_id = key.segments.get(1).cloned().unwrap_or_default();
+        let mut missing = self
+            .w5a
+            .missing_channels
+            .remove(&community_id)
+            .unwrap_or_default();
+        if let Some(old) = self.cache.channels(key) {
+            missing.extend(old.iter().map(|channel| channel.id.clone()));
+        }
+        missing.retain(|id| !new.iter().any(|channel| &channel.id == id));
+        if dirty {
+            self.w5a.missing_channels.insert(community_id, missing);
+            return Vec::new();
+        }
+        for channel in new {
+            // Back in the list: a later loss is announced again.
+            self.w5a.removed_channels.remove(&channel.id);
+        }
+        missing.into_iter().collect()
     }
 
     /// A channel is gone for this user: out of its list, its own caches dropped, the call left if
@@ -587,6 +649,7 @@ impl State {
         }
         self.cache
             .remove_prefix(&keys::scoped(k::INVITES, community_id));
+        self.channel_mentions_changed();
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Channels {
             community_id: community_id.to_owned(),
@@ -708,6 +771,8 @@ impl State {
 
     /// A channel as the server has it now: replaced in its list, or added.
     fn w5a_put_channel(&mut self, community_id: &str, channel: wire::ChannelDto) {
+        // Back in the list: a later loss is announced again.
+        self.w5a.removed_channels.remove(&channel.id);
         self.channels_edit(community_id, |channels| {
             match channels.iter_mut().find(|known| known.id == channel.id) {
                 Some(known) => *known = channel,
@@ -1391,6 +1456,63 @@ impl Core {
             },
         )
         .map(|_| ())
+    }
+
+    /// A private channel's members for the members sheet, joined with presence. Roles stay empty,
+    /// as in the old app, so the list groups only Online and Offline. `Failed` if the list or the
+    /// presence map failed, so a caller never shows the wrong people.
+    pub fn channel_members(&self, channel_id: String) -> ChannelMembersView {
+        self.write(|state, now| {
+            let key = keys::scoped(k::PRIVATE_MEMBERS, &channel_id);
+            let presence_key = keys::op(keys::PRESENCE);
+            state.w5a_ensure(&key, now, true);
+            state.ensure_query(presence_key.clone());
+            let load = match (
+                state.query_load_state(&key),
+                state.query_load_state(&presence_key),
+            ) {
+                (LoadState::Failed { error }, _) | (_, LoadState::Failed { error }) => {
+                    LoadState::Failed { error }
+                }
+                (LoadState::Loading, _) | (_, LoadState::Loading) => LoadState::Loading,
+                _ => LoadState::Ready,
+            };
+            let me_id = state.me_id().to_owned();
+            let online = state.cache.presence(&presence_key);
+            let members = state
+                .w5a_private_members(&key)
+                .map(|members| {
+                    members
+                        .iter()
+                        .map(|member| {
+                            let user = state
+                                .cache
+                                .user(&keys::scoped(keys::USER, &member.user_id))
+                                .or(member.user.as_ref());
+                            MemberView {
+                                user: user.map(user_view).unwrap_or_else(|| UserView {
+                                    id: member.user_id.clone(),
+                                    ..UserView::default()
+                                }),
+                                status: user.and_then(|user| user.status.clone()),
+                                online: member.user_id == me_id
+                                    || online
+                                        .and_then(|online| online.get(&member.user_id))
+                                        .copied()
+                                        .unwrap_or(false),
+                                display_role: None,
+                                roles: Vec::new(),
+                                joined_at_ms: Some(member.joined_at.as_millisecond()),
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            ChannelMembersView {
+                state: load,
+                members,
+            }
+        })
     }
 
     /// A private channel's members (`ViewKey::PrivateMembers`).

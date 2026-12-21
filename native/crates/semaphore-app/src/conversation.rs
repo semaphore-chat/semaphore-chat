@@ -19,12 +19,13 @@ use crate::runtime::Exec;
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::commands::messages::{OpenFailure, open_failure};
 use semaphore_core::model::{AttachmentView, DraftFile};
 use semaphore_core::model::{
     ChannelModeration, ChannelPermissions, ChannelRow, Conversation, ListOp, MentionCandidate,
     MessageRow, SessionState, ViewKey,
 };
-use semaphore_core::{Core, CoreEvent};
+use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent};
 use semaphore_ui::composer::{Availability, Composer, ComposerConfig, DraftStore, MentionSource};
 use semaphore_ui::kit::{ChatPane, Speaker, TypingLine, WidthRange, on_core_event};
 use semaphore_ui::messages::{
@@ -39,8 +40,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// What the app does with a clicked attachment: the image viewer, or Save as; or, for a file the
-/// inline player can't play, the OS's default app.
-pub type OpenAttachment = Rc<dyn Fn(AttachmentView, OpenHow, &mut Window, &mut App)>;
+/// inline player can't play, the OS's default app. For the viewer it gets the pictures of the
+/// pressed attachment's message and the pressed one's place among them; otherwise one file and 0.
+pub type OpenAttachment = Rc<dyn Fn(Vec<AttachmentView>, usize, OpenHow, &mut Window, &mut App)>;
 
 // What the web does with Escape inside a conversation, one thing per press: close the docked side
 // panel if one is open, else mark the conversation read. Bound in the context the pane's root
@@ -397,13 +399,7 @@ impl ConversationPane {
         } else {
             if unhidden {
                 // On screen again: core's conversation, and what's newest is read now.
-                let core = self.core.clone();
-                let opening = conversation.clone();
-                self.exec.fire(async move {
-                    if let Err(error) = core.open_conversation(opening).await {
-                        log::debug!("showing the conversation again: {error}");
-                    }
-                });
+                self.reopen(conversation.clone(), window, cx);
                 self.mark_read(cx);
             }
             if permissions_changed {
@@ -509,6 +505,10 @@ impl ConversationPane {
         let media: Rc<dyn semaphore_ui::messages::MediaSource> = self.media.clone();
         // The third-party media switch, as the preview fetcher has it (`media.rs`).
         let third_party = self.media.previews.allowed();
+        let direct_message = matches!(
+            self.conversation.as_ref(),
+            Some(Conversation::DirectMessage { .. })
+        );
         cx.new(|cx| {
             let mut list = MessageList::new(
                 ListData {
@@ -525,6 +525,7 @@ impl ConversationPane {
                 },
                 cx,
             );
+            list.set_direct_message(direct_message, cx);
             list.set_third_party_media(third_party, cx);
             list
         })
@@ -612,26 +613,74 @@ impl ConversationPane {
         self.refresh_moderation(cx);
         self.refresh_unread(cx);
 
+        let opening = conversation.clone();
+        self.reopen(opening, window, cx);
+        cx.notify();
+    }
+
+    /// Opens `conversation` in core and hands the answer to the same settlement path, whether the
+    /// conversation just opened, was shown again, or was retried.
+    pub(crate) fn reopen(
+        &mut self,
+        conversation: Conversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let core = self.core.clone();
         let opening = conversation.clone();
         self.exec.run(
             window,
             cx,
             async move { core.open_conversation(opening).await },
-            move |this, result, _, cx| {
-                if this.conversation.as_ref() != Some(&conversation) {
-                    return;
-                }
-                if let Err(error) = result {
-                    log::warn!("opening {conversation:?} failed: {error}");
-                }
-                if let Some(list) = &this.list {
-                    list.update(cx, |list, cx| list.set_status(ListStatus::Ready, cx));
-                }
-                this.flash_if_loaded(cx);
-            },
+            move |this, result, _, cx| this.open_settled(&conversation, result, cx),
         );
+    }
+
+    /// The first page's answer: ready, or the face that says why it couldn't load.
+    fn open_settled(
+        &mut self,
+        conversation: &Conversation,
+        result: Result<(), CoreError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation.as_ref() != Some(conversation) {
+            return;
+        }
+        let status = match result {
+            Ok(()) => ListStatus::Ready,
+            Err(error) => {
+                log::warn!("opening {conversation:?} failed: {error}");
+                ListStatus::Failed(open_failure(&error))
+            }
+        };
+        if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.set_status(status, cx));
+        }
+        self.flash_if_loaded(cx);
         cx.notify();
+    }
+
+    /// Try again on a failed first page: back to the skeleton, then open it again.
+    pub(crate) fn retry_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation) = self.conversation.clone() else {
+            return;
+        };
+        if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.set_status(ListStatus::Loading, cx));
+        }
+        cx.notify();
+        self.reopen(conversation, window, cx);
+    }
+
+    /// The failure face the list is showing, if the first page failed with no rows.
+    fn load_failure(&self, cx: &App) -> Option<OpenFailure> {
+        let list = self.list.as_ref()?;
+        let list = list.read(cx);
+        if list.row_count() == 0 {
+            list.failure()
+        } else {
+            None
+        }
     }
 
     fn placeholder(&self) -> SharedString {
@@ -680,6 +729,22 @@ impl ConversationPane {
     }
 
     fn availability(&self, cx: &App) -> Availability {
+        self.availability_of(Which::Main, cx)
+    }
+
+    /// The thread's composer and what it may do, when its thread belongs to the open conversation.
+    /// Today's server rules for a thread reply are the channel's, with `thread_reply` as the flag.
+    fn thread_availability(&self, cx: &App) -> Option<(Entity<Composer>, Availability)> {
+        let thread = self.thread.as_ref()?;
+        (self.conversation.as_ref() == Some(&thread.in_conversation)).then(|| {
+            (
+                thread.composer.clone(),
+                self.availability_of(Which::Thread, cx),
+            )
+        })
+    }
+
+    fn availability_of(&self, which: Which, cx: &App) -> Availability {
         // A 1:1 DM with someone I blocked: the notice with Unblock (core reads the block list).
         if let Some(Conversation::DirectMessage { id }) = &self.conversation
             && let Some(partner) = self.core.dm_blocked_partner(id.clone())
@@ -702,6 +767,10 @@ impl ConversationPane {
         };
         availability_for(
             permissions,
+            match which {
+                Which::Main => permissions.post,
+                Which::Thread => permissions.thread_reply,
+            },
             channel_name,
             self.now_ms(),
             cx.background_executor().now(),
@@ -712,12 +781,30 @@ impl ConversationPane {
         let availability = self.availability(cx);
         self.end_edit_if_blocked(&availability, window, cx);
         let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
+        // The thread first and the main composer last: opening a closed composer takes focus.
+        self.apply_thread_availability(window, cx);
         if let Some(composer) = &self.composer {
             composer.update(cx, |composer, cx| {
                 composer.set_availability(availability, window, cx);
                 composer.set_slowmode(slowmode, cx);
             });
         }
+    }
+
+    /// The thread box follows the channel's rules and slow mode, as the main composer does.
+    pub(crate) fn apply_thread_availability(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((composer, availability)) = self.thread_availability(cx) else {
+            return;
+        };
+        let slowmode = self.channel.as_ref().map(|row| row.slowmode_seconds);
+        composer.update(cx, |composer, cx| {
+            composer.set_availability(availability, window, cx);
+            composer.set_slowmode(slowmode, cx);
+        });
     }
 
     fn on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
@@ -778,6 +865,24 @@ impl ConversationPane {
                 self.thread_rows_changed(ops, cx);
                 self.flash_if_loaded(cx);
             }
+            // A failed first page isn't in a resync (the window never loaded): retry it when
+            // the connection returns, as the old app does. Not while the pane is hidden: that
+            // would open the channel in core as the one on screen; `show` reopens it.
+            CoreEvent::ConnectionChanged {
+                state: ConnectionState::Connected,
+            } => {
+                if !self.hidden && self.load_failure(cx) == Some(OpenFailure::Other) {
+                    let window = self.window;
+                    let this = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        window
+                            .update(cx, |_, window, cx| {
+                                this.update(cx, |this, cx| this.retry_load(window, cx)).ok();
+                            })
+                            .ok();
+                    });
+                }
+            }
             CoreEvent::ViewChanged {
                 view: ViewKey::UnreadMarker { conversation: of },
             } if *of == conversation => self.refresh_unread(cx),
@@ -826,6 +931,7 @@ impl ConversationPane {
             return;
         };
         let availability = self.availability(cx);
+        let thread = self.thread_availability(cx);
         let this = cx.entity().downgrade();
         cx.defer(move |cx| {
             window
@@ -834,6 +940,12 @@ impl ConversationPane {
                         this.end_edit_if_blocked(&availability, window, cx)
                     })
                     .ok();
+                    // The thread first, the main composer last (a reopened box takes focus).
+                    if let Some((composer, availability)) = thread {
+                        composer.update(cx, |composer, cx| {
+                            composer.set_availability(availability, window, cx)
+                        });
+                    }
                     composer.update(cx, |composer, cx| {
                         composer.set_availability(availability, window, cx)
                     });
@@ -999,6 +1111,8 @@ fn now_ms() -> i64 {
 /// counts a timeout down on.
 pub fn availability_for(
     permissions: &ChannelPermissions,
+    // `post` for the main composer, `thread_reply` for a thread's.
+    may_post: bool,
     channel_name: Option<String>,
     now_ms: i64,
     now: Instant,
@@ -1011,7 +1125,7 @@ pub fn availability_for(
             reason: None,
         };
     }
-    if !permissions.post {
+    if !may_post {
         if permissions.posting_role_names.is_empty() {
             return Availability::NoPermission { channel_name };
         }
@@ -1095,12 +1209,17 @@ impl Render for ConversationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let notice = self.notice_element(cx);
         let picker = self.picker_element(cx);
-        let composer = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .children(notice)
-            .children(self.composer.clone());
+        // A failed load has no conversation to write in: the old app hides the composer.
+        let failed = self.load_failure(cx).is_some();
+        let composer = (!failed).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .children(notice)
+                .children(self.composer.clone())
+        });
+        let drop_composer = if failed { None } else { self.composer.clone() };
         // A phone's thread is a cover over the channel: the channel stays mounted underneath,
         // its scroll and its composer's draft kept, and nothing of it is painted or reachable.
         let cover: Option<AnyView> = WidthRange::current(window)
@@ -1122,14 +1241,14 @@ impl Render for ConversationPane {
         let jump = self.list.as_ref().and_then(|list| jump_control(list, cx));
         let mut pane = ChatPane::new("conversation-chat")
             .typing(TypingLine::new(self.typing_names()))
-            .composer(composer)
+            .when_some(composer, |pane, composer| pane.composer(composer))
             // Toasts sit at the foot of the messages, above the composer.
             .list_foot(semaphore_ui::kit::ToastAnchor::new())
             .when_some(self.list.clone(), |pane, list| pane.list(list))
             .when_some(cover, |pane, thread| pane.cover(thread))
             // Files dropped anywhere on the conversation go to its composer, which is drawn as
             // the drop target (or says why they can't go) while they are over it.
-            .when_some(self.composer.clone(), |pane, composer| {
+            .when_some(drop_composer, |pane, composer| {
                 let over = composer.clone();
                 pane.on_drop_files(move |paths, window, cx| {
                     let files = paths
@@ -1169,11 +1288,89 @@ impl Render for ConversationPane {
 
 #[cfg(test)]
 mod tests {
-    use super::side::tests::{PaneRig, pane_rig};
+    use super::side::tests::{PaneRig, pane_rig, pane_rig_with};
     use super::*;
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
+    use semaphore_core::model::{AttachmentKind, MessageDraft};
+    use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
+
+    fn message_row(seq: i64, id: &str) -> MessageRow {
+        MessageRow {
+            seq,
+            id: Some(id.into()),
+            ..MessageRow::default()
+        }
+    }
+
+    fn open_with_rows(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        conversation: Conversation,
+        rows: Vec<MessageRow>,
+    ) {
+        open(rig, cx, conversation.clone());
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation,
+                ops: vec![ListOp::Reset { rows }],
+            },
+        );
+        rig.draw(cx);
+    }
+
+    fn open_pane_thread(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        parent_id: &str,
+        channel: Conversation,
+    ) {
+        rig.open_thread(cx, parent_id, channel);
+        rig.thread_ready(cx);
+        rig.draw(cx);
+    }
+
+    fn start_pane_edit(
+        rig: &PaneRig,
+        cx: &mut TestAppContext,
+        which: Which,
+        message_id: &str,
+        text: &str,
+        attachments: Vec<AttachmentView>,
+    ) -> Entity<Composer> {
+        let draft = MessageDraft {
+            text: text.to_owned(),
+            ..MessageDraft::default()
+        };
+        let composer = cx
+            .update_window(rig.window, |_, window, cx| {
+                rig.pane.update(cx, |pane, cx| {
+                    pane.begin_edit_for_test(which, message_id, draft, attachments, window, cx)
+                })
+            })
+            .expect("window");
+        cx.run_until_parked();
+        rig.draw(cx);
+        composer
+    }
+
+    fn composer_focus(rig: &PaneRig, cx: &mut TestAppContext, composer: &Entity<Composer>) -> bool {
+        with(rig, cx, |window, cx| {
+            composer.read(cx).has_focus(window, cx)
+        })
+    }
+
+    fn focus_composer(rig: &PaneRig, cx: &mut TestAppContext, composer: &Entity<Composer>) {
+        with(rig, cx, |window, cx| {
+            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        });
+    }
+
+    fn slowmode_left(cx: &mut TestAppContext, composer: &Entity<Composer>) -> Option<Duration> {
+        cx.update(|cx| composer.read(cx).slowmode_left(cx))
+    }
 
     // ---- Typing signals: a start at most every 3 s, a stop after 5 s idle or at once on
     // sending, clearing, leaving and the window going to the background. ----
@@ -1347,6 +1544,309 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_failed_load_shows_the_failure_face_hides_the_composer_and_retries(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Failed {
+                    message: "FORBIDDEN (403): Missing permission".into(),
+                }),
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(failure, Some(OpenFailure::NoAccess));
+        cx.update_window(rig.window, |_, window, _| {
+            assert!(
+                window.try_find("composer").is_none(),
+                "the composer is hidden while the load failed"
+            );
+            assert!(window.try_find("messages-no-access").is_some());
+        })
+        .expect("window");
+
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.on_list_event(Which::Main, &MessageListEvent::RetryLoad, window, cx)
+            });
+        })
+        .expect("window");
+        rig.draw(cx);
+        let status = rig
+            .pane
+            .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status());
+        assert_eq!(status, ListStatus::Loading);
+        cx.update_window(rig.window, |_, window, _| {
+            assert!(
+                window.try_find("composer").is_some(),
+                "the composer comes back while the retry loads"
+            );
+        })
+        .expect("window");
+    }
+
+    #[gpui_kit::test]
+    fn a_retryable_failed_load_retries_on_reconnect_but_a_missing_channel_does_not(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+        });
+        rig.pane.update(cx, |pane, cx| {
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let status = rig
+            .pane
+            .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status());
+        assert_eq!(status, ListStatus::Loading, "retries Other on reconnect");
+
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Failed {
+                    message: "NOT_FOUND (404): Channel not found".into(),
+                }),
+                cx,
+            );
+        });
+        rig.pane.update(cx, |pane, cx| {
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(
+            failure,
+            Some(OpenFailure::NotFound),
+            "a missing channel is not retried on reconnect"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_retry_that_succeeds_shows_the_rows(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+        });
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| pane.retry_load(window, cx));
+        })
+        .expect("window");
+        let status = |cx: &mut TestAppContext| {
+            rig.pane
+                .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status())
+        };
+        assert_eq!(status(cx), ListStatus::Loading);
+        rig.pane
+            .update(cx, |pane, cx| pane.open_settled(&here, Ok(()), cx));
+        assert_eq!(status(cx), ListStatus::Ready);
+        let failure = rig.pane.read_with(cx, |pane, cx| {
+            pane.list.as_ref().unwrap().read(cx).failure()
+        });
+        assert_eq!(failure, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_pane_does_not_retry_a_failed_load_on_reconnect(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open(&rig, cx, here.clone());
+        rig.pane.update(cx, |pane, cx| {
+            pane.open_settled(
+                &here,
+                Err(CoreError::Unavailable {
+                    what: "the backend".into(),
+                }),
+                cx,
+            );
+            pane.hide(cx);
+            pane.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Connected,
+                },
+                cx,
+            );
+        });
+        rig.draw(cx);
+        let (status, failure) = rig.pane.read_with(cx, |pane, cx| {
+            let list = pane.list.as_ref().unwrap().read(cx);
+            (list.status(), list.failure())
+        });
+        assert_ne!(status, ListStatus::Loading, "no retry while hidden");
+        assert_eq!(failure, Some(OpenFailure::Other));
+    }
+
+    type Opened = Rc<RefCell<Vec<(Vec<String>, usize, OpenHow)>>>;
+
+    fn attachment(id: &str, kind: AttachmentKind) -> AttachmentView {
+        AttachmentView {
+            file_id: id.into(),
+            filename: id.into(),
+            mime_type: String::new(),
+            size_bytes: 0,
+            kind,
+            has_thumbnail: false,
+            width: None,
+            height: None,
+        }
+    }
+
+    /// A message with a picture, a PDF and a picture, and one with a lone picture, in a pane whose
+    /// app records what a pressed attachment asks it to open.
+    fn press_attachment(
+        cx: &mut TestAppContext,
+        file_id: &str,
+        event: fn(String) -> MessageListEvent,
+    ) -> Vec<(Vec<String>, usize, OpenHow)> {
+        let opened: Opened = Rc::default();
+        let sink = opened.clone();
+        let rig = pane_rig_with(
+            cx,
+            900.,
+            Rc::new(move |set, index, how, _, _| {
+                let ids = set.iter().map(|a| a.file_id.clone()).collect();
+                sink.borrow_mut().push((ids, index, how));
+            }),
+        );
+        let mixed = MessageRow {
+            seq: 1,
+            id: Some("m1".into()),
+            attachments: vec![
+                attachment("p1", AttachmentKind::Image),
+                attachment("doc", AttachmentKind::Document),
+                attachment("p2", AttachmentKind::Image),
+            ],
+            ..MessageRow::default()
+        };
+        let other = MessageRow {
+            seq: 2,
+            id: Some("m2".into()),
+            attachments: vec![attachment("solo", AttachmentKind::Image)],
+            ..MessageRow::default()
+        };
+        rig.start(cx, channel("ch"), vec![mixed, other]);
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.on_list_event(Which::Main, &event(file_id.into()), window, cx)
+            });
+        })
+        .expect("window");
+        opened.borrow().clone()
+    }
+
+    fn view(file_id: String) -> MessageListEvent {
+        MessageListEvent::OpenAttachment { file_id }
+    }
+
+    fn externally(file_id: String) -> MessageListEvent {
+        MessageListEvent::OpenExternally { file_id }
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_opens_with_its_messages_pictures_and_its_place_among_them(
+        cx: &mut TestAppContext,
+    ) {
+        assert_eq!(
+            press_attachment(cx, "p2", view),
+            [(vec!["p1".to_owned(), "p2".to_owned()], 1, OpenHow::View)],
+            "the PDF beside them is not in the set"
+        );
+        assert_eq!(
+            press_attachment(cx, "p1", view),
+            [(vec!["p1".to_owned(), "p2".to_owned()], 0, OpenHow::View)]
+        );
+        assert_eq!(
+            press_attachment(cx, "solo", view),
+            [(vec!["solo".to_owned()], 0, OpenHow::View)],
+            "another message's pictures are not in it"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_pdf_and_an_external_open_are_the_one_file_alone(cx: &mut TestAppContext) {
+        assert_eq!(
+            press_attachment(cx, "doc", view),
+            [(vec!["doc".to_owned()], 0, OpenHow::View)]
+        );
+        assert_eq!(
+            press_attachment(cx, "p2", externally),
+            [(vec!["p2".to_owned()], 0, OpenHow::Externally)]
+        );
+        assert!(press_attachment(cx, "gone", view).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_mention_navigation_event_goes_to_the_shell(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let sink = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&rig.pane, move |_, event: &PaneEvent, _| {
+                sink.borrow_mut().push(event.clone())
+            })
+            .detach();
+        });
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.on_list_event(
+                    Which::Main,
+                    &MessageListEvent::OpenChannel {
+                        community_id: "comm".into(),
+                        channel_id: "c-general".into(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .expect("window");
+        assert!(events.borrow().iter().any(|event| matches!(
+            event,
+            PaneEvent::Navigate {
+                community_id,
+                channel_id
+            } if community_id == "comm" && channel_id == "c-general"
+        )));
+    }
+
+    #[gpui_kit::test]
     fn the_window_going_to_the_background_stops_typing_at_once(cx: &mut TestAppContext) {
         let (rig, sent) = typing_rig(cx);
         let here = channel("ch");
@@ -1366,11 +1866,359 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn a_refused_edit_save_keeps_the_editor_text_and_reason(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here, vec![message_row(1, "m1")]);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "old", Vec::new());
+        type_text(&rig, cx, " new");
+        press(&rig, cx, "enter");
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "You can't edit that.".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            Some("m1".into()),
+            "the refused editor stays open"
+        );
+        assert_eq!(
+            cx.update(|cx| editor.read(cx).value(cx).to_string()),
+            "old new"
+        );
+        assert_eq!(
+            cx.update(|cx| editor.read(cx).error().map(|error| error.to_string())),
+            Some("You can't edit that.".into())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn escape_then_a_late_refusal_shows_the_pane_notice(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here, vec![message_row(1, "m1")]);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "old", Vec::new());
+        press(&rig, cx, "enter");
+        press(&rig, cx, "escape");
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None
+        );
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "late refusal".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.notice().map(str::to_owned)),
+            Some("late refusal".into())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn switching_conversation_then_a_late_refusal_shows_the_notice(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let first = channel("a");
+        open_with_rows(&rig, cx, first, vec![message_row(1, "m1")]);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "old", Vec::new());
+        press(&rig, cx, "enter");
+        open(&rig, cx, channel("b"));
+        let main = rig
+            .pane
+            .read_with(cx, |pane, _| pane.composer().cloned())
+            .expect("the main composer");
+        let text = cx.update(|cx| main.read(cx).value(cx).to_string());
+        let focused = composer_focus(&rig, cx, &main);
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "late refusal".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.notice().map(str::to_owned)),
+            Some("late refusal".into())
+        );
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None
+        );
+        assert_eq!(cx.update(|cx| main.read(cx).value(cx).to_string()), text);
+        assert_eq!(
+            composer_focus(&rig, cx, &main),
+            focused,
+            "the new conversation's composer is left alone"
+        );
+    }
+
+    /// The edited row leaves the list while its save is out, then the server refuses.
+    fn refuse_with_the_row_gone(cx: &mut TestAppContext, ops: Vec<ListOp>) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(
+            &rig,
+            cx,
+            here.clone(),
+            vec![message_row(1, "m1"), message_row(2, "m2")],
+        );
+        let editor = start_pane_edit(&rig, cx, Which::Main, "m1", "typed", Vec::new());
+        press(&rig, cx, "enter");
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: here,
+                ops,
+            },
+        );
+        rig.draw(cx);
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            Some("m1".into()),
+            "it may only have left the window: the edit stays"
+        );
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(
+                    &editor,
+                    Err(CoreError::Failed {
+                        message: "late refusal".into(),
+                    }),
+                    window,
+                    cx,
+                )
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.notice().map(str::to_owned)),
+            Some("late refusal".into()),
+            "the editor is not on screen to show it"
+        );
+        assert_eq!(
+            cx.update(|cx| editor.read(cx).value(cx).to_string()),
+            "typed",
+            "nothing typed is lost"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_refusal_after_the_edited_row_is_removed_shows_the_notice(cx: &mut TestAppContext) {
+        refuse_with_the_row_gone(cx, vec![ListOp::Remove { index: 0, count: 1 }]);
+    }
+
+    #[gpui_kit::test]
+    fn a_refusal_after_a_reload_without_the_edited_row_shows_the_notice(cx: &mut TestAppContext) {
+        refuse_with_the_row_gone(
+            cx,
+            vec![ListOp::Reset {
+                rows: vec![message_row(2, "m2")],
+            }],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_successful_save_while_the_thread_box_has_focus_leaves_focus_there(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let editor = start_pane_edit(&rig, cx, Which::Main, "p", "old", Vec::new());
+        press(&rig, cx, "enter");
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        with(&rig, cx, |window, cx| {
+            thread.update(cx, |thread, cx| thread.focus(window, cx));
+        });
+        with(&rig, cx, |window, cx| {
+            rig.pane.update(cx, |pane, cx| {
+                pane.save_edit_settled(&editor, Ok(()), window, cx)
+            });
+        });
+        assert_eq!(
+            rig.pane
+                .read_with(cx, |pane, _| pane.editing_message().map(str::to_owned)),
+            None,
+            "the accepted edit closes"
+        );
+        assert!(
+            composer_focus(&rig, cx, &thread),
+            "the thread box keeps the caret"
+        );
+        assert!(!composer_focus(&rig, cx, &main));
+    }
+
+    #[gpui_kit::test]
+    fn slow_mode_wait_from_the_main_box_reaches_the_thread_box(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        with(&rig, cx, |_, cx| {
+            main.update(cx, |main, cx| main.set_slowmode(Some(30), cx));
+            thread.update(cx, |thread, cx| thread.set_slowmode(Some(30), cx));
+        });
+        focus_composer(&rig, cx, &main);
+        type_text(&rig, cx, "hello");
+        press(&rig, cx, "enter");
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| main.send_settled(Ok(()), window, cx));
+        });
+        let left = slowmode_left(cx, &main).expect("main waits");
+        assert!(left <= Duration::from_secs(30) && left > Duration::from_secs(29));
+        let sibling = slowmode_left(cx, &thread).expect("thread waits too");
+        assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
+    }
+
+    #[gpui_kit::test]
+    fn slow_mode_wait_from_the_thread_box_reaches_the_main_box(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 390.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        with(&rig, cx, |_, cx| {
+            main.update(cx, |main, cx| main.set_slowmode(Some(30), cx));
+            thread.update(cx, |thread, cx| thread.set_slowmode(Some(30), cx));
+        });
+        focus_composer(&rig, cx, &thread);
+        type_text(&rig, cx, "reply");
+        press(&rig, cx, "enter");
+        with(&rig, cx, |window, cx| {
+            thread.update(cx, |thread, cx| thread.send_settled(Ok(()), window, cx));
+        });
+        let left = slowmode_left(cx, &thread).expect("thread waits");
+        assert!(left <= Duration::from_secs(30) && left > Duration::from_secs(29));
+        let sibling = slowmode_left(cx, &main).expect("main waits too");
+        assert!(sibling <= Duration::from_secs(30) && sibling > Duration::from_secs(29));
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_thread_mid_wait_gives_it_the_remaining_time(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        let main = rig
+            .pane
+            .read_with(cx, |pane, _| pane.composer().cloned())
+            .expect("main");
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| {
+                main.start_slowmode_wait(Duration::from_secs(30), window, cx)
+            });
+        });
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        open_pane_thread(&rig, cx, "p", here);
+        let thread = rig
+            .pane
+            .read_with(cx, |pane, _| {
+                pane.thread.as_ref().map(|thread| thread.composer.clone())
+            })
+            .expect("thread");
+        let left = slowmode_left(cx, &thread).expect("the thread box has the remaining wait");
+        assert!(
+            left <= Duration::from_secs(20) && left > Duration::from_secs(19),
+            "remaining wait was {left:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reopening_after_a_timeout_does_not_steal_focus_from_the_sibling(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let here = channel("ch");
+        open_with_rows(&rig, cx, here.clone(), vec![message_row(1, "p")]);
+        open_pane_thread(&rig, cx, "p", here);
+        let (main, thread) = rig.pane.read_with(cx, |pane, _| {
+            (
+                pane.composer().cloned().expect("main"),
+                pane.thread.as_ref().expect("thread").composer.clone(),
+            )
+        });
+        let timed_out = Availability::TimedOut {
+            until: Some(Instant::now() + Duration::from_secs(60)),
+            reason: None,
+        };
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| {
+                main.set_availability(timed_out.clone(), window, cx)
+            });
+            thread.update(cx, |thread, cx| {
+                thread.set_availability(timed_out, window, cx)
+            });
+        });
+        let outsider = cx.update(|cx| cx.focus_handle());
+        with(&rig, cx, |window, cx| window.focus(&outsider, cx));
+        with(&rig, cx, |window, cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_availability(Availability::default(), window, cx)
+            });
+        });
+        assert!(
+            composer_focus(&rig, cx, &thread),
+            "the thread box reopens and takes focus"
+        );
+        with(&rig, cx, |window, cx| {
+            main.update(cx, |main, cx| {
+                main.set_availability(Availability::default(), window, cx)
+            });
+        });
+        assert!(
+            composer_focus(&rig, cx, &thread),
+            "the main box reopens without stealing focus"
+        );
+        assert!(!composer_focus(&rig, cx, &main));
+    }
+
     #[test]
     fn availability_follows_the_permissions() {
         let now = Instant::now();
         assert!(matches!(
-            availability_for(&permissions(), None, 1_000, now),
+            availability_for(&permissions(), permissions().post, None, 1_000, now),
             Availability::Open {
                 can_attach: false,
                 ..
@@ -1381,7 +2229,7 @@ mod tests {
             ..permissions()
         };
         assert!(matches!(
-            availability_for(&attach, None, 1_000, now),
+            availability_for(&attach, attach.post, None, 1_000, now),
             Availability::Open {
                 can_attach: true,
                 ..
@@ -1395,12 +2243,12 @@ mod tests {
             ..ChannelPermissions::default()
         };
         assert!(matches!(
-            availability_for(&read_only, None, 1_000, now),
+            availability_for(&read_only, read_only.post, None, 1_000, now),
             Availability::ReadOnly { posting_roles, .. } if posting_roles == ["Mods"]
         ));
         let none = ChannelPermissions::default();
         assert!(matches!(
-            availability_for(&none, None, 1_000, now),
+            availability_for(&none, none.post, None, 1_000, now),
             Availability::NoPermission { .. }
         ));
         let timed_out = ChannelPermissions {
@@ -1409,7 +2257,7 @@ mod tests {
         };
         let Availability::TimedOut {
             until: Some(until), ..
-        } = availability_for(&timed_out, None, 1_000, now)
+        } = availability_for(&timed_out, timed_out.post, None, 1_000, now)
         else {
             panic!("expected a timeout");
         };
@@ -1420,7 +2268,7 @@ mod tests {
             ..permissions()
         };
         assert!(matches!(
-            availability_for(&over, None, 1_000, now),
+            availability_for(&over, over.post, None, 1_000, now),
             Availability::Open { .. }
         ));
     }

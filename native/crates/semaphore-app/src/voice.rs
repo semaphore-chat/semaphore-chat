@@ -8,12 +8,15 @@
 //! - The stage's buttons come back here as a `VoiceController`.
 
 use crate::runtime::{Activity, Exec};
+use crate::settings::StoredCallView;
 use semaphore_core::Core;
 use semaphore_core::model::{LocalShare, ScreenShareRequest, VideoDemand};
 use semaphore_core::platform::{CaptureSource, CoreError, PickerKind, ScreenCapture};
 use semaphore_media_livekit::audio::AudioDevices;
 use semaphore_media_livekit::{LiveKitEngine, TokenSource, VideoFrameRef, VideoSink};
-use semaphore_ui::voice::{TileDemand, VideoFrames, VoiceController};
+use semaphore_ui::voice::{
+    CallViewPrefs, StageMode, TileDemand, TileFilter, VideoFrames, VoiceController,
+};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
@@ -158,6 +161,8 @@ pub enum VoiceRequest {
         identity: String,
         percent: u32,
     },
+    /// The call view's layout or "only show people sharing" choice, to save on this device.
+    RememberCallView(CallViewPrefs),
     /// The share dialog: the portal's pick, or our grid while the sources are listed.
     OpenShareDialog(PickerKind),
     /// The sources for the grid, or why they couldn't be listed.
@@ -297,6 +302,12 @@ impl VoiceController for AppVoice {
         let _ = self.requests.try_send(VoiceRequest::OpenVoiceDebug);
     }
 
+    fn remember_call_view(&self, prefs: CallViewPrefs) {
+        let _ = self
+            .requests
+            .try_send(VoiceRequest::RememberCallView(prefs));
+    }
+
     fn set_watching(&self, watch: semaphore_ui::voice::Watch, on: bool) {
         let _ = self.requests.try_send(VoiceRequest::Watching { watch, on });
     }
@@ -369,6 +380,12 @@ impl VoiceController for AppVoice {
 
 /// A chosen device, in the voice event log: `system-default` when the system picks.
 fn log_device(which: &str, id: Option<&str>) {
+    log::debug!(
+        "voice device changed which={} device={} default={}",
+        which,
+        device_label(id),
+        id.is_none()
+    );
     log::info!(
         target: "voice",
         "device-changed which={} device={}",
@@ -420,6 +437,82 @@ pub fn engine_choices(
             auto_gain_control: voice.auto_gain,
             ..Default::default()
         },
+    }
+}
+
+/// The saved call view choices as the stage takes them: the grid and everyone when nothing was
+/// saved, and for a layout this build doesn't know.
+pub fn call_view_prefs(stored: Option<&StoredCallView>) -> CallViewPrefs {
+    let Some(stored) = stored else {
+        return CallViewPrefs::default();
+    };
+    CallViewPrefs {
+        layout: match stored.layout.as_str() {
+            "sidebar" => StageMode::Sidebar,
+            "spotlight" => StageMode::Spotlight,
+            _ => StageMode::Grid,
+        },
+        tiles: if stored.only_sharing {
+            TileFilter::Sharing
+        } else {
+            TileFilter::Everyone
+        },
+    }
+}
+
+/// What the settings file keeps of the stage's choices ([`call_view_prefs`] reads it back).
+pub fn stored_call_view(prefs: CallViewPrefs) -> StoredCallView {
+    StoredCallView {
+        layout: match prefs.layout {
+            StageMode::Grid => "grid",
+            StageMode::Sidebar => "sidebar",
+            StageMode::Spotlight => "spotlight",
+        }
+        .into(),
+        only_sharing: prefs.tiles == TileFilter::Sharing,
+    }
+}
+
+#[cfg(test)]
+mod call_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_stages_choices_are_saved_and_read_back() {
+        assert_eq!(
+            call_view_prefs(None),
+            CallViewPrefs::default(),
+            "nothing saved"
+        );
+        for layout in [StageMode::Grid, StageMode::Sidebar, StageMode::Spotlight] {
+            for tiles in [TileFilter::Everyone, TileFilter::Sharing] {
+                let prefs = CallViewPrefs { layout, tiles };
+                assert_eq!(call_view_prefs(Some(&stored_call_view(prefs))), prefs);
+            }
+        }
+        let stored = stored_call_view(CallViewPrefs {
+            layout: StageMode::Spotlight,
+            tiles: TileFilter::Sharing,
+        });
+        assert_eq!(
+            (stored.layout.as_str(), stored.only_sharing),
+            ("spotlight", true)
+        );
+    }
+
+    #[test]
+    fn a_layout_this_build_doesnt_know_is_the_grid() {
+        let stored = StoredCallView {
+            layout: "carousel".into(),
+            only_sharing: true,
+        };
+        assert_eq!(
+            call_view_prefs(Some(&stored)),
+            CallViewPrefs {
+                layout: StageMode::Grid,
+                tiles: TileFilter::Sharing,
+            }
+        );
     }
 }
 

@@ -49,7 +49,7 @@ proptest! {
         let resolvers = Resolvers { users: &users, ..Resolvers::default() };
         let spans = parse_message(&text, &resolvers);
         let _ = spans_to_text(&spans, None);
-        let _ = layout_spans(&spans);
+        let _ = layout_spans(&spans, &|_| None);
         let _ = find_mentions(&text);
         let _ = code_regions(&text);
         let _ = extract_urls(&text);

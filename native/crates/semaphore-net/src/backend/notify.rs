@@ -25,6 +25,7 @@ pub(super) async fn raw(
     path: &str,
     body: Option<&Value>,
 ) -> Result<reqwest::Response, Error<()>> {
+    let method_name = method.as_str().to_owned();
     let mut request = client
         .client()
         .request(method, format!("{}{path}", client.baseurl()))
@@ -35,7 +36,13 @@ pub(super) async fn raw(
             .header(CONTENT_TYPE, "application/json")
             .body(body.to_string());
     }
-    let response = request.send().await.map_err(Error::CommunicationError)?;
+    let started = std::time::Instant::now();
+    let response = request.send().await;
+    let status = response
+        .as_ref()
+        .map_or(0, |response| response.status().as_u16());
+    semaphore_api::log_request(&method_name, path, status, started.elapsed().as_millis());
+    let response = response.map_err(Error::CommunicationError)?;
     if response.status().is_success() {
         Ok(response)
     } else {

@@ -935,6 +935,7 @@ mod tests {
             participants,
             local: MediaLocal {
                 camera_on: true,
+                may_speak: true,
                 ..MediaLocal::default()
             },
         }
@@ -1064,7 +1065,10 @@ mod tests {
             muted: false,
             deafened: false,
             participants: vec![],
-            local: MediaLocal::default(),
+            local: MediaLocal {
+                may_speak: true,
+                ..MediaLocal::default()
+            },
         };
         assert_eq!(report.clone().into_voice_view().local.soundboard, None);
         report.local.soundboard = Some("s1".into());

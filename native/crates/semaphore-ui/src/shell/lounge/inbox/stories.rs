@@ -154,6 +154,14 @@ fn mentions() -> Vec<NotificationRow> {
             NOW - DAY,
             true,
         ),
+        row(
+            "n-5",
+            NotificationKind::MentionEveryone,
+            Some("ch-general"),
+            "@channel the release is live",
+            NOW - 5 * MINUTE,
+            false,
+        ),
         // A DM's notification is the Messages tab's, not a mention row.
         row(
             "n-4",
@@ -164,6 +172,50 @@ fn mentions() -> Vec<NotificationRow> {
             false,
         ),
     ]
+}
+
+fn replies() -> Vec<NotificationRow> {
+    let mut channel = mentions().into_iter().find(|row| row.id == "n-2").unwrap();
+    channel.channel_name = Some("clips".into());
+    let mut dm = channel.clone();
+    dm.id = "n-dm-reply".into();
+    dm.kind = NotificationKind::ThreadReply;
+    dm.link = MessageLink {
+        community_id: None,
+        conversation: Conversation::DirectMessage {
+            id: "dm-ava".into(),
+        },
+        message_id: Some("m-dm-reply".into()),
+    };
+    dm.parent_message_id = Some("m-parent".into());
+    dm.channel_name = None;
+    dm.preview = "aiko replied in the thread about the weekend".into();
+    dm.created_at_ms = NOW - 12 * MINUTE;
+    dm.read = false;
+    vec![dm, channel]
+}
+
+fn long_mentions() -> Vec<NotificationRow> {
+    let long_author = person(
+        "long",
+        "the_longest_username_anyone_ever_chose",
+        "The Very Long Display Name of an Extremely Verbose Person",
+    );
+    let mut rows = mentions();
+    rows.retain(|row| row.kind != NotificationKind::DirectMessage);
+    rows[0].author = long_author.clone();
+    rows[0].channel_name =
+        Some("a-channel-name-that-keeps-on-going-long-past-the-right-edge".into());
+    rows[0].preview =
+        "A mention long enough that the preview has to stop at the end of its line with an \
+         ellipsis instead of wrapping, however narrow the island happens to be"
+            .into();
+    rows[1].author = long_author;
+    rows[1].channel_name =
+        Some("a-channel-name-that-keeps-on-going-long-past-the-right-edge".into());
+    rows[1].preview =
+        "Another long reply that keeps going and going across the whole island".into();
+    rows
 }
 
 fn long_names() -> Vec<DmRow> {
@@ -226,7 +278,7 @@ fn base() -> Scene {
         tab: InboxTab::All,
         dms: conversations(),
         mentions: mentions(),
-        mentions_count: 3,
+        mentions_count: 4,
         dm_state: LoadState::Ready,
         mention_state: LoadState::Ready,
         selected: None,
@@ -452,6 +504,25 @@ pub(crate) fn stories() -> Vec<Story> {
         story!("shell-inbox-mentions-more", || Scene {
             tab: InboxTab::Mentions,
             has_more: true,
+            ..base()
+        }),
+        story!("shell-inbox-mentions-empty-more", || Scene {
+            tab: InboxTab::Mentions,
+            mentions: Vec::new(),
+            mentions_count: 0,
+            has_more: true,
+            ..base()
+        }),
+        story!("shell-inbox-mentions-replies", || Scene {
+            tab: InboxTab::Mentions,
+            mentions: replies(),
+            mentions_count: 2,
+            ..base()
+        }),
+        story!("shell-inbox-mentions-long", || Scene {
+            tab: InboxTab::Mentions,
+            mentions: long_mentions(),
+            mentions_count: 3,
             ..base()
         }),
         story!("shell-inbox-messages", || Scene {

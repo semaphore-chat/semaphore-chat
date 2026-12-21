@@ -1,5 +1,6 @@
 /**
- * Web Push payloads for DM calls (`DM_CALL_RING`, `DM_CALL_CANCEL`).
+ * Web Push payloads for DM calls (`DM_CALL_RING`, `DM_CALL_CANCEL`) and
+ * notification reads (`NOTIFICATIONS_READ`).
  *
  * The backend encrypts this JSON to each push subscription (`aes128gcm`,
  * RFC 8291) and sends it through the server's own VAPID sender: to the
@@ -78,3 +79,30 @@ export interface DmCallCancelPushPayload {
 }
 
 export type DmCallPushPayload = DmCallRingPushPayload | DmCallCancelPushPayload;
+
+/** Current version of the notification read push payload. */
+export const NOTIFICATION_READ_PUSH_VERSION = 1;
+
+export type NotificationReadPushScope = 'channel' | 'directMessage' | 'all';
+
+/**
+ * Tells a phone to withdraw a conversation's pushed notifications. Sent only
+ * to Android subscriptions: browsers would show an empty notification.
+ */
+export interface NotificationReadPushPayload {
+  title: '';
+  body: '';
+  data: {
+    type: 'NOTIFICATIONS_READ';
+    v: number;
+    scope: NotificationReadPushScope;
+    /**
+     * Epoch ms: createdAt of the newest notification the read covers. The
+     * phone removes pushed messages whose `sentAt` is at or before it, or
+     * whose `sentAt` is unknown.
+     */
+    readUpTo: number;
+    channelId?: string;
+    directMessageGroupId?: string;
+  };
+}

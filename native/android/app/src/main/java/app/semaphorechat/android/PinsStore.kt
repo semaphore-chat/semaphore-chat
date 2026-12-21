@@ -51,7 +51,7 @@ data class PinsState(
 }
 
 /** A pin as its row shows it, or null for one with no id (it can't be jumped to or unpinned). */
-fun pinItem(pin: PinnedRow): PinItem? {
+fun pinItem(pin: PinnedRow, plainText: PlainText = NativePlainText): PinItem? {
     val row = pin.row
     val id = row.id ?: return null
     val author = row.webhook?.name ?: row.author.displayName?.takeIf { it.isNotBlank() } ?: row.author.username
@@ -62,7 +62,7 @@ fun pinItem(pin: PinnedRow): PinItem? {
         author = author,
         authorAvatarFileId = row.author.avatarFileId.takeIf { row.webhook == null },
         sentAtMs = row.sentAtMs,
-        text = if (row.removed) "" else previewLine(row.display),
+        text = if (row.removed) "" else previewLine(plainText(row.display, row.segs)),
         files = if (row.removed) 0 else row.attachments.size,
     )
 }
@@ -78,6 +78,7 @@ class PinsStore(
     val channelId: String,
     private val backend: PinsBackend,
     private val scope: CoroutineScope,
+    private val plainText: PlainText = NativePlainText,
 ) {
     private val state = MutableStateFlow(PinsState())
 
@@ -87,7 +88,7 @@ class PinsStore(
     fun read() {
         val list = backend.pinned(channelId)
         val pins: Load<List<PinItem>> = when (val load = list.state) {
-            LoadState.Ready -> Load.Ready(list.rows.mapNotNull(::pinItem).asReversed().toList())
+            LoadState.Ready -> Load.Ready(list.rows.mapNotNull { pinItem(it, plainText) }.asReversed().toList())
             LoadState.Loading -> Load.Loading
             is LoadState.Failed -> Load.Failed(errorText(load.error.code, load.error.message))
         }

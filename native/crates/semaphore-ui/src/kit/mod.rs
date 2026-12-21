@@ -28,8 +28,11 @@ mod media;
 mod media_stories;
 #[cfg(test)]
 mod media_tests;
+mod media_viewer;
 mod modal;
 pub(crate) mod overlays;
+#[cfg(test)]
+mod password_field_tests;
 mod sheet;
 #[cfg(feature = "stories")]
 mod stories;
@@ -77,7 +80,9 @@ pub use display::{
     PillTone, Presence, ProgressTone, Severity, Skeleton, SkeletonLine, Spinner, StackPerson,
     Toast, ToastTone, count_words, reduced_motion, set_reduced_motion,
 };
-pub use fields::{FieldShape, SelectField, TextField, select_state, text_state};
+pub use fields::{
+    FieldShape, PasswordField, SelectField, TextField, select_state, submit_on_enter, text_state,
+};
 pub(crate) use fields::{label_row as field_label_row, message as field_message};
 pub use layout::{
     AppFrame, CallSlot, CallStack, PANE_MIN, PanelPane, PhonePane, SettingsLayout, SettingsPane,
@@ -96,12 +101,13 @@ pub use media::{
     MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, media_step,
     media_tile_breakpoints, media_tile_label, media_tile_status_label,
 };
+pub use media_viewer::{MediaViewer, MediaViewerCloseReason, MediaViewerItem};
+pub(crate) use overlays::type_text;
 pub use overlays::{
     ANCHOR_GAP, Dialog, DialogCloseReason, DialogSize, Menu, MenuCloseReason, MenuEntry, MenuItem,
     MenuTone, Paper, Placement, Popover, PopoverPadding, PopoverPanel, SecondaryTone, Tip,
     with_tip,
 };
-pub(crate) use overlays::{overlay_surface, type_text};
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};

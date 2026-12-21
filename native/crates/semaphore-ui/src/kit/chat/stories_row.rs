@@ -160,6 +160,53 @@ const MANY: [&str; 16] = [
     "😂", "🔥", "👍", "🎉", "❤️", "😮", "😢", "🙏", "👀", "💯", "🚀", "🤔", "😅", "🍕", "🎮", "⭐",
 ];
 
+/// A post by an integration: its name with the tag after it, a follow-on post (no header, so no
+/// tag drawn), a very long name that gives way to the tag, and a pinned, edited one.
+fn tag_body(_: &mut Window, _: &mut App) -> AnyElement {
+    let row = |id: &'static str, author: &'static str, hex: u32| {
+        MessageRow::new(id, author, "8:19 PM")
+            .avatar_colour(colour(hex))
+            .tag("APP")
+    };
+    chat_column(
+        "row-tag",
+        640.,
+        vec![
+            row("t1", "Deploy bot", 0x6fb1f5)
+                .time_label("Monday 16 November 2026, 8:19 PM")
+                .body(text("t1-body", "Deployed build 4821 to staging."))
+                .into_any_element(),
+            row("t2", "Deploy bot", 0x6fb1f5)
+                .continued(true)
+                .body(text(
+                    "t2-body",
+                    "A follow-on post: no header, so no tag drawn.",
+                ))
+                .into_any_element(),
+            row(
+                "t3",
+                "A webhook with a name far too long to fit on one line next to its tag and time",
+                0xffa366,
+            )
+            .edited(true)
+            .pinned(true)
+            .body(text(
+                "t3-body",
+                "The name gives way; the tag and the time stay whole.",
+            ))
+            .into_any_element(),
+            MessageRow::new("t4", "aiko", "8:21 PM")
+                .avatar_colour(colour(0xff8fb8))
+                .on_open_author(|_, _| {})
+                .body(text(
+                    "t4-body",
+                    "A person's post, without a tag, for comparison.",
+                ))
+                .into_any_element(),
+        ],
+    )
+}
+
 fn long_body(_: &mut Window, _: &mut App) -> AnyElement {
     let unbroken: &'static str = Box::leak(
         format!("{}https://example.com/{}", "a".repeat(30), "x".repeat(160)).into_boxed_str(),
@@ -747,6 +794,8 @@ pub fn stories() -> Vec<Story> {
         story!("kit-message-row-states", Dark, states_body),
         story!("kit-message-row-states-light", Light, states_body),
         story!("kit-message-row-states-tinted", Tinted, states_body),
+        story!("kit-message-row-tag", Dark, tag_body),
+        story!("kit-message-row-tag-light", Light, tag_body),
         story!("kit-message-row-long-content", Dark, long_body),
         story!("kit-message-row-long-content-light", Light, long_body),
         Story::new("kit-message-row-actions", |_, window, cx| {

@@ -128,10 +128,12 @@ impl AppRoot {
             cx,
             async move { core.probe_server(url).await },
             |this, result, _, cx| match result {
-                Ok(info) => {
+                // A slow answer from a server that was changed since says nothing about this one.
+                Ok(info) if this.server.as_ref().is_none_or(|(url, _)| *url == info.url) => {
                     this.server_info = Some(info);
                     this.refresh_sign_in_step(cx);
                 }
+                Ok(_) => {}
                 Err(error) => log::info!("asking the server what it offers: {error}"),
             },
         );

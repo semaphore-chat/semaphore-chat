@@ -3,7 +3,9 @@
 //! screen checks, and how a pasted reset link or token is read and matched to the app's server.
 //! Pure functions, in the web's and the server's words.
 
-use crate::model::RegisterForm;
+use crate::backend::{BackendError, client_codes};
+use crate::model::{ErrorView, RegisterForm, SignOutReason};
+use std::time::Duration;
 
 // ----- registering (`RegisterPage.tsx`, the server's `CreateUserDto`) ----------------------------
 
@@ -393,6 +395,98 @@ pub fn wrong_server_message(link: &str, server: &str) -> String {
     )
 }
 
+/// Why a sign-in failed, as a person needs it said. Picked by the error's code alone: the server's
+/// own text is never shown for these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInProblem {
+    WrongCredentials,
+    RateLimited,
+    Unreachable,
+    Tls,
+    Banned,
+    Server,
+}
+
+/// What `error` means for a sign-in, by its code only. An unknown code is `Server`.
+pub fn sign_in_problem(error: &ErrorView) -> SignInProblem {
+    match error.code.as_str() {
+        "UNAUTHENTICATED" => SignInProblem::WrongCredentials,
+        "RATE_LIMITED" => SignInProblem::RateLimited,
+        client_codes::CLIENT_UNREACHABLE => SignInProblem::Unreachable,
+        client_codes::CLIENT_TLS => SignInProblem::Tls,
+        "ACCOUNT_BANNED" => SignInProblem::Banned,
+        _ => SignInProblem::Server,
+    }
+}
+
+pub fn sign_in_problem_text(problem: SignInProblem) -> &'static str {
+    match problem {
+        SignInProblem::WrongCredentials => "Wrong username or password.",
+        SignInProblem::RateLimited => "Too many attempts. Wait a few minutes and try again.",
+        SignInProblem::Unreachable => {
+            "Couldn't reach the server. Check your connection and try again."
+        }
+        SignInProblem::Tls => "Couldn't make a secure connection to the server.",
+        SignInProblem::Banned => "This account is banned from this server.",
+        SignInProblem::Server => "The server had a problem. Try again in a moment.",
+    }
+}
+
+/// The shared text for a failed register, forgot or reset call, when one of our sentences covers
+/// it (too many attempts, no connection, TLS, a server error). `None`: another 4xx, which keeps the
+/// server's own sentence ("Username already taken").
+pub(crate) fn form_failure_text(error: &BackendError) -> Option<&'static str> {
+    let problem = match error.code.as_str().as_ref() {
+        "RATE_LIMITED" => SignInProblem::RateLimited,
+        client_codes::CLIENT_UNREACHABLE => SignInProblem::Unreachable,
+        client_codes::CLIENT_TLS => SignInProblem::Tls,
+        _ if error.status == 429 => SignInProblem::RateLimited,
+        _ if error.status >= 500 => SignInProblem::Server,
+        _ => return None,
+    };
+    Some(sign_in_problem_text(problem))
+}
+
+impl SignOutReason {
+    /// The reason a server (or a refused refresh) gave, by its code. Anything else is `Expired`.
+    pub fn from_wire(reason: &str) -> Self {
+        match reason {
+            "PASSWORD_CHANGED" => Self::PasswordChanged,
+            "ACCOUNT_BANNED" => Self::Banned,
+            "ACCOUNT_DELETED" => Self::Deleted,
+            "LOGGED_OUT" | "SESSION_REVOKED" => Self::SignedOutElsewhere,
+            _ => Self::Expired,
+        }
+    }
+}
+
+/// What the sign-in screen says about why the last session ended. `None` for a sign-out the user
+/// asked for.
+pub fn sign_out_notice(reason: SignOutReason) -> Option<&'static str> {
+    match reason {
+        SignOutReason::SignedOut => None,
+        SignOutReason::Expired => Some("Your session ended. Sign in again."),
+        SignOutReason::PasswordChanged => Some(
+            "Your password was changed, so you were signed out. Sign in with the new password.",
+        ),
+        SignOutReason::Banned => Some("You were signed out because this account was banned."),
+        SignOutReason::Deleted => Some("You were signed out because this account was deleted."),
+        SignOutReason::SignedOutElsewhere => {
+            Some("This device was signed out from another device. Sign in again.")
+        }
+    }
+}
+
+/// How long to wait before the next try at restoring a session after `failures` failed ones in a
+/// row: 2, 4, 8, 16, 30, then 60 seconds, and never less than the server asked for
+/// (`retry_after_ms`). `failures` of 0 or 1 is the first delay.
+pub fn retry_delay(failures: u32, retry_after_ms: Option<u64>) -> Duration {
+    const STEPS_S: [u64; 6] = [2, 4, 8, 16, 30, 60];
+    let step = (failures.saturating_sub(1) as usize).min(STEPS_S.len() - 1);
+    let wait = Duration::from_secs(STEPS_S[step]);
+    wait.max(Duration::from_millis(retry_after_ms.unwrap_or(0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,5 +549,157 @@ mod tests {
             PastedReset::NotALink
         );
         assert_eq!(token(""), PastedReset::NotALink);
+    }
+
+    fn view(code: &str) -> ErrorView {
+        ErrorView {
+            code: code.into(),
+            message: "server words that must never show".into(),
+            retryable: false,
+            retry_after_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_sign_in_failure_is_told_by_its_code_alone() {
+        let cases = [
+            ("UNAUTHENTICATED", SignInProblem::WrongCredentials),
+            ("RATE_LIMITED", SignInProblem::RateLimited),
+            ("CLIENT_UNREACHABLE", SignInProblem::Unreachable),
+            ("CLIENT_TLS", SignInProblem::Tls),
+            ("ACCOUNT_BANNED", SignInProblem::Banned),
+            ("INTERNAL", SignInProblem::Server),
+            ("SOMETHING_NEW", SignInProblem::Server),
+            ("", SignInProblem::Server),
+            ("unauthenticated", SignInProblem::Server),
+        ];
+        for (code, problem) in cases {
+            assert_eq!(sign_in_problem(&view(code)), problem, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn each_problem_has_its_sentence() {
+        let table = [
+            (
+                SignInProblem::WrongCredentials,
+                "Wrong username or password.",
+            ),
+            (
+                SignInProblem::RateLimited,
+                "Too many attempts. Wait a few minutes and try again.",
+            ),
+            (
+                SignInProblem::Unreachable,
+                "Couldn't reach the server. Check your connection and try again.",
+            ),
+            (
+                SignInProblem::Tls,
+                "Couldn't make a secure connection to the server.",
+            ),
+            (
+                SignInProblem::Banned,
+                "This account is banned from this server.",
+            ),
+            (
+                SignInProblem::Server,
+                "The server had a problem. Try again in a moment.",
+            ),
+        ];
+        for (problem, text) in table {
+            assert_eq!(sign_in_problem_text(problem), text);
+        }
+    }
+
+    #[test]
+    fn a_form_keeps_the_servers_sentence_only_for_its_own_refusals() {
+        let error = |status: u16, code: &str| BackendError {
+            status,
+            code: semaphore_wire::enums::ErrorCode::Unknown(code.into()),
+            message: "Username already taken".into(),
+            retryable: false,
+            retry_after_ms: None,
+        };
+        assert_eq!(form_failure_text(&error(400, "BAD_REQUEST")), None);
+        assert_eq!(form_failure_text(&error(409, "CONFLICT")), None);
+        assert_eq!(
+            form_failure_text(&error(429, "RATE_LIMITED")),
+            Some(sign_in_problem_text(SignInProblem::RateLimited))
+        );
+        assert_eq!(
+            form_failure_text(&error(429, "X")),
+            Some(sign_in_problem_text(SignInProblem::RateLimited))
+        );
+        assert_eq!(
+            form_failure_text(&error(0, "CLIENT_UNREACHABLE")),
+            Some(sign_in_problem_text(SignInProblem::Unreachable))
+        );
+        assert_eq!(
+            form_failure_text(&error(0, "CLIENT_TLS")),
+            Some(sign_in_problem_text(SignInProblem::Tls))
+        );
+        assert_eq!(
+            form_failure_text(&error(503, "X")),
+            Some(sign_in_problem_text(SignInProblem::Server))
+        );
+    }
+
+    #[test]
+    fn a_reason_is_told_by_its_code_and_unknown_ones_are_expired() {
+        let table = [
+            ("PASSWORD_CHANGED", SignOutReason::PasswordChanged),
+            ("ACCOUNT_BANNED", SignOutReason::Banned),
+            ("ACCOUNT_DELETED", SignOutReason::Deleted),
+            ("LOGGED_OUT", SignOutReason::SignedOutElsewhere),
+            ("SESSION_REVOKED", SignOutReason::SignedOutElsewhere),
+            ("TOKEN_EXPIRED", SignOutReason::Expired),
+            ("UNAUTHENTICATED", SignOutReason::Expired),
+            ("SOMETHING_NEW", SignOutReason::Expired),
+            ("", SignOutReason::Expired),
+            ("password_changed", SignOutReason::Expired),
+        ];
+        for (code, reason) in table {
+            assert_eq!(SignOutReason::from_wire(code), reason, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn each_reason_has_its_notice_and_only_a_sign_out_has_none() {
+        assert_eq!(sign_out_notice(SignOutReason::SignedOut), None);
+        let table = [
+            (SignOutReason::Expired, "Your session ended. Sign in again."),
+            (
+                SignOutReason::PasswordChanged,
+                "Your password was changed, so you were signed out. Sign in with the new password.",
+            ),
+            (
+                SignOutReason::Banned,
+                "You were signed out because this account was banned.",
+            ),
+            (
+                SignOutReason::Deleted,
+                "You were signed out because this account was deleted.",
+            ),
+            (
+                SignOutReason::SignedOutElsewhere,
+                "This device was signed out from another device. Sign in again.",
+            ),
+        ];
+        for (reason, text) in table {
+            assert_eq!(sign_out_notice(reason), Some(text));
+        }
+    }
+
+    #[test]
+    fn the_retry_delay_climbs_to_a_minute_and_never_undercuts_the_server() {
+        let secs = |failures, after| retry_delay(failures, after).as_secs();
+        let steps: Vec<u64> = (0..9).map(|failures| secs(failures, None)).collect();
+        assert_eq!(steps, [2, 2, 4, 8, 16, 30, 60, 60, 60]);
+        assert_eq!(secs(u32::MAX, None), 60);
+        assert_eq!(secs(1, Some(500)), 2);
+        assert_eq!(secs(1, Some(10_000)), 10);
+        assert_eq!(secs(6, Some(90_000)), 90);
+        assert_eq!(retry_delay(1, Some(2_500)), Duration::from_millis(2_500));
+        assert_eq!(secs(3, Some(0)), 8);
     }
 }

@@ -21,7 +21,10 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.MessageRow
 import uniffi.semaphore.PinnedList
 import uniffi.semaphore.PinnedRow
+import uniffi.semaphore.SegKind
 import uniffi.semaphore.SendState
+import uniffi.semaphore.TextSeg
+import uniffi.semaphore.TextStyle
 import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.WebhookView
@@ -56,6 +59,7 @@ class PinsStoreTest {
     private fun row(
         id: String?,
         display: String = "message $id",
+        segs: List<TextSeg> = emptyList(),
         author: UserView = UserView("u-$id", "user$id", null, null),
         attachments: List<AttachmentView> = emptyList(),
         removed: Boolean = false,
@@ -63,7 +67,7 @@ class PinsStoreTest {
     ) = MessageRow(
         seq = 1, id = id, clientNonce = null, author = author, sentAtMs = 1_000,
         edited = false, mine = false, editPending = false, removed = removed, removedBy = null, removedReason = null,
-        display = display, segs = emptyList(), attachments = attachments, reactions = emptyList(), replyCount = 0u,
+        display = display, segs = segs, attachments = attachments, reactions = emptyList(), replyCount = 0u,
         lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = true,
         pinnedBy = null, pinnedAtMs = null, webhook = webhook, sendState = SendState.Sent, pendingAttachments = 0u,
         uploads = emptyList(), revision = 0u,
@@ -76,7 +80,7 @@ class PinsStoreTest {
     @Test
     fun listsTheNewestPinFirstAndLeavesOutPinsWithNoId() = runTest {
         val core = FakeBackend().apply { list = PinnedList(LoadState.Ready, listOf(pin("old"), pin(null), pin("new", parent = "p"))) }
-        val store = PinsStore("ch-1", core, this)
+        val store = PinsStore("ch-1", core, this, fakePlainText)
         store.read()
         assertEquals(listOf("new", "old"), ids(store))
         assertEquals(2, store.model.value.count)
@@ -86,7 +90,7 @@ class PinsStoreTest {
     @Test
     fun loadingAndFailedHaveNoCount() = runTest {
         val core = FakeBackend().apply { list = PinnedList(LoadState.Loading, emptyList()) }
-        val store = PinsStore("ch-1", core, this)
+        val store = PinsStore("ch-1", core, this, fakePlainText)
         store.read()
         assertEquals(Load.Loading, store.model.value.pins)
         assertNull(store.model.value.count)
@@ -99,7 +103,7 @@ class PinsStoreTest {
     @Test
     fun reReadsOnlyForItsChannelsPinsOrRights() = runTest {
         val core = FakeBackend()
-        val store = PinsStore("ch-1", core, this)
+        val store = PinsStore("ch-1", core, this, fakePlainText)
         store.read()
         store.refresh(setOf(ViewKey.Pins("ch-2"), ViewKey.ChannelModeration("ch-2")), requested = false)
         assertEquals(1, core.reads)
@@ -120,7 +124,7 @@ class PinsStoreTest {
     @Test
     fun aRefusedUnpinIsSaidAndDismissed() = runTest {
         val core = FakeBackend().apply { unpinFails = true }
-        val store = PinsStore("ch-1", core, this)
+        val store = PinsStore("ch-1", core, this, fakePlainText)
         store.unpin("m1")
         advanceUntilIdle()
         assertEquals(listOf("m1"), core.unpinned)
@@ -138,7 +142,7 @@ class PinsStoreTest {
         val core = FakeBackend()
         val gate = CompletableDeferred<Unit>()
         core.refusedAfter["slow"] = gate
-        val store = PinsStore("ch-1", core, this)
+        val store = PinsStore("ch-1", core, this, fakePlainText)
         store.unpin("slow")
         advanceUntilIdle()
         store.unpin("fast")
@@ -154,20 +158,42 @@ class PinsStoreTest {
             AttachmentView("f", "plan.pdf", "application/pdf", 10u, AttachmentKind.DOCUMENT, false, null, null),
             AttachmentView("i", "cat.png", "image/png", 10u, AttachmentKind.IMAGE, true, 100u, 50u),
         )
-        val named = pinItem(PinnedRow(row("m", display = "  two\n\nlines‮ here ", author = UserView("u", "ann", "Ann", "av"), attachments = files), null))!!
+        val named = pinItem(PinnedRow(row("m", display = "  two\n\nlines‮ here ", author = UserView("u", "ann", "Ann", "av"), attachments = files), null), fakePlainText)!!
         assertEquals("Ann", named.author)
         assertEquals("av", named.authorAvatarFileId)
         assertEquals("two lines here", named.text)
         assertEquals(2, named.files)
-        val blankName = pinItem(PinnedRow(row("m", author = UserView("u", "ann", " ", null)), null))!!
+        val blankName = pinItem(PinnedRow(row("m", author = UserView("u", "ann", " ", null)), null), fakePlainText)!!
         assertEquals("ann", blankName.author)
-        val hook = pinItem(PinnedRow(row("m", webhook = WebhookView("w", "Deploy bot", null)), null))!!
+        val hook = pinItem(PinnedRow(row("m", webhook = WebhookView("w", "Deploy bot", null)), null), fakePlainText)!!
         assertEquals("Deploy bot", hook.author)
         assertEquals("w", hook.authorId)
         assertNull(hook.authorAvatarFileId)
-        val removed = pinItem(PinnedRow(row("m", attachments = files, removed = true), null))!!
+        val removed = pinItem(PinnedRow(row("m", attachments = files, removed = true), null), fakePlainText)!!
         assertEquals("", removed.text)
         assertEquals(0, removed.files)
-        assertNull(pinItem(pin(null)))
+        assertNull(pinItem(pin(null), fakePlainText))
     }
+
+    @Test
+    fun aPinsPreviewNamesACustomEmojiAndAChannelMention() {
+        val plain = TextStyle(bold = false, italic = false, strikethrough = false, code = false)
+        val display = "go \u2003 to #dev"
+        val segs = listOf(
+            TextSeg(3u, SegKind.Text, plain),
+            TextSeg(4u, SegKind.Emoji("e1", "party"), plain),
+            TextSeg(display.length.toUInt(), SegKind.Text, plain),
+        )
+        assertEquals("go :party: to #dev", pinItem(PinnedRow(row("m", display = display, segs = segs), null), fakePlainText)!!.text)
+    }
+}
+
+/** `message_plain_text` for ASCII test text: each segment's words, a custom emoji as `:name:`. */
+internal val fakePlainText: PlainText = { display, segs ->
+    var from = 0
+    segs.joinToString("") { seg ->
+        val end = seg.end.toInt()
+        val text = display.substring(from, end).also { from = end }
+        (seg.kind as? SegKind.Emoji)?.let { ":${it.name}:" } ?: text
+    } + display.substring(from)
 }

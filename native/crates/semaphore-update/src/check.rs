@@ -68,9 +68,23 @@ pub fn check_signed_feed(
     running: &Version,
     arch: Arch,
 ) -> Result<Option<AvailableUpdate>, UpdateCheckError> {
-    verify_signature(check, body, signature_file)?;
-    let manifest = ReleaseManifest::parse(body)?;
-    Ok(select_update(&manifest, running, arch))
+    log::debug!("update check started");
+    verify_signature(check, body, signature_file).map_err(|error| {
+        log::debug!("update check result=failed kind=signature");
+        UpdateCheckError::BadSignature(error)
+    })?;
+    let manifest = ReleaseManifest::parse(body).map_err(|error| {
+        log::debug!("update check result=failed kind=manifest");
+        UpdateCheckError::Manifest(error)
+    })?;
+    let result = select_update(&manifest, running, arch);
+    match &result {
+        Some(update) => {
+            log::debug!("update check result=available version={}", update.version);
+        }
+        None => log::debug!("update check result=up_to_date"),
+    }
+    Ok(result)
 }
 
 /// The APK for `arch` in `manifest`, when its version is newer than `running`.

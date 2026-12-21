@@ -23,9 +23,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -34,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
@@ -44,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 
 /**
@@ -103,6 +108,10 @@ fun TextField(
     focusRequester: FocusRequester? = null,
     /** What the field holds, for Autofill (a credential field); none for anything else. */
     contentType: TextFieldContent? = null,
+    /** For a [TextFieldType.Password] field: show the text instead of the dots. */
+    visible: Boolean = false,
+    /** A control after the input, inside the box (the [PasswordField]'s reveal toggle). */
+    endControl: (@Composable () -> Unit)? = null,
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -152,7 +161,7 @@ fun TextField(
             } else {
                 KeyboardActions.Default
             },
-            visualTransformation = if (type == TextFieldType.Password) {
+            visualTransformation = if (type == TextFieldType.Password && !visible) {
                 PasswordVisualTransformation()
             } else {
                 VisualTransformation.None
@@ -165,7 +174,12 @@ fun TextField(
                     contentDescription = label
                     if (required) stateDescription = KitText.REQUIRED
                     if (error != null) error(error)
-                    if (contentType != null) this.contentType = contentType.autofill
+                    if (contentType != null) {
+                        this.contentType = contentType.autofill
+                    } else if (type == TextFieldType.Password) {
+                        // No hint is not enough: a password-type field would still be guessed at.
+                        this.contentDataType = ContentDataType.None
+                    }
                 },
             decorationBox = { inner ->
                 Row(
@@ -188,6 +202,7 @@ fun TextField(
                         }
                         inner()
                     }
+                    endControl?.invoke()
                 }
             },
         )
@@ -201,4 +216,60 @@ fun TextField(
             )
         }
     }
+}
+
+/**
+ * A password field (the web kit's `PasswordField`): a [TextField] with a reveal toggle at its end.
+ * The toggle is a pressed button named "Show password" that switches the text between dots and
+ * plain text; the text stays. Without [visible] the field keeps its own state; pass it to show a
+ * value a dialog generated, and [onVisibleChange] to hear the toggle with the new value.
+ */
+@Composable
+fun PasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    helper: String? = null,
+    error: String? = null,
+    required: Boolean = false,
+    enabled: Boolean = true,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null,
+    /** A password being chosen (a new account, a reset), or the one being entered; null: not for Autofill. */
+    contentType: TextFieldContent? = TextFieldContent.Password,
+    visible: Boolean? = null,
+    onVisibleChange: ((Boolean) -> Unit)? = null,
+) {
+    var own by remember { mutableStateOf(false) }
+    val shown = visible ?: own
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        modifier = modifier,
+        helper = helper,
+        error = error,
+        required = required,
+        enabled = enabled,
+        type = TextFieldType.Password,
+        imeAction = imeAction,
+        onImeAction = onImeAction,
+        contentType = contentType,
+        visible = shown,
+        endControl = {
+            IconButton(
+                icon = if (shown) Icons.EyeOff else Icons.Eye,
+                label = "Show password",
+                onClick = {
+                    val next = !shown
+                    if (visible == null) own = next
+                    onVisibleChange?.invoke(next)
+                },
+                size = ButtonSize.Sm,
+                selected = shown,
+                enabled = enabled,
+            )
+        },
+    )
 }

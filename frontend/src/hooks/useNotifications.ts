@@ -17,7 +17,7 @@ export function useNotifications() {
   const queryClient = useQueryClient();
 
   const query = useQuery(
-    notificationsControllerGetNotificationsOptions({ query: { limit: 50, unreadOnly: false } })
+    notificationsControllerGetNotificationsOptions({ query: { limit: 50, unreadOnly: false, includeDismissed: false } })
   );
   const { data: notificationsData, isLoading, error, refetch } = query;
 

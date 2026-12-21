@@ -11,10 +11,11 @@
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
 use crate::lifecycle::ConnectionState;
-use crate::model::{Conversation, SignOutReason, UserView, ViewKey};
+use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey};
+use crate::platform::ReadMark;
 use crate::realtime::RealtimeEvent;
 use crate::store::Window;
-use semaphore_wire::enums::NotificationType;
+use semaphore_wire::enums::{NotificationType, NotificationsReadScope};
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types::{self as wire, MessageDto, ReauthenticateResultDto};
 
@@ -298,6 +299,7 @@ impl State {
         self.w2_dms_touched();
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Rail);
+        self.view_changed(ViewKey::Badge);
         if let Some(community_id) = self.community_of_channel(context_id) {
             self.view_changed(ViewKey::Channels { community_id });
         }
@@ -512,21 +514,26 @@ impl State {
         else {
             return;
         };
+        let mark = ReadMark {
+            message_id: payload.last_read_message_id.clone(),
+            at_ms: payload.last_read_at.as_millisecond(),
+        };
         let key = keys::op(keys::UNREAD);
         self.note_direct_update(&key);
         let Some(counts) = self.cache.unread_counts_mut(&key) else {
-            self.w2_on_context_read(&conversation, &payload.last_read_message_id);
+            self.w2_on_context_read(&conversation, &mark);
             return;
         };
         let read_at = Some(payload.last_read_at);
         let read_message = Some(payload.last_read_message_id.clone());
+        let mut mentions_read = 0;
         match counts
             .iter_mut()
             .find(|count| count_id(count) == Some(context_id))
         {
             Some(count) => {
                 count.unread_count = 0;
-                count.mention_count = 0;
+                mentions_read = std::mem::take(&mut count.mention_count);
                 count.last_read_at = read_at;
                 count.last_read_message_id = read_message;
             }
@@ -543,7 +550,12 @@ impl State {
         }
         let context_id = context_id.clone();
         self.unread_views_changed(&context_id);
-        self.w2_on_context_read(&conversation, &payload.last_read_message_id);
+        if matches!(conversation, Conversation::DirectMessage { .. }) {
+            self.dm_mentions_read(mentions_read);
+        }
+        if !self.w2_on_context_read(&conversation, &mark) && mentions_read > 0 {
+            self.recount_notifications();
+        }
     }
 
     /// `readReceiptUpdated` naming someone else, to a DM's room: their watermark moved, so "seen
@@ -773,16 +785,22 @@ impl State {
             }
             ServerEvent::NotificationRead(event) => {
                 self.w2_on_notification_read(&event.notification_id);
-                // Refetched, not counted down: another device reading the same one would count twice.
-                self.invalidate(&keys::op(keys::NOTIFICATION_COUNT));
                 if let Some(conversation) =
                     self.mention_notifications.remove(&event.notification_id)
-                    && let Conversation::Channel { id } | Conversation::DirectMessage { id } =
-                        &conversation
                 {
-                    let id = id.clone();
-                    self.bump_unread(&conversation, &id, 0, -1);
+                    if let Conversation::Channel { id } | Conversation::DirectMessage { id } =
+                        &conversation
+                    {
+                        let id = id.clone();
+                        let before = self.dm_mentions(&conversation);
+                        self.bump_unread(&conversation, &id, 0, -1);
+                        self.dm_mentions_read(before - self.dm_mentions(&conversation));
+                    }
+                } else {
+                    self.invalidate(&keys::op(keys::UNREAD));
                 }
+                // The server has the last word: another device may have read the same one.
+                self.invalidate(&keys::op(keys::NOTIFICATION_COUNT));
             }
             ServerEvent::VoiceChannelUserJoined(event) => {
                 let user = channel_presence_user(event.user);
@@ -835,8 +853,14 @@ impl State {
             }
             ServerEvent::UserOnline(event) => self.on_presence(&event.user_id, true),
             ServerEvent::UserOffline(event) => self.on_presence(&event.user_id, false),
-            // These have no cache handler on the web either.
-            ServerEvent::SessionTerminated(_) => {}
+            // The reason is kept for the end of the session: it picks which of our sentences the
+            // sign-in screen says, and ends nothing (the refused refresh does). Only a live
+            // session has one; the last event wins.
+            ServerEvent::SessionTerminated(event) => {
+                if matches!(self.session, SessionState::SignedIn { .. }) {
+                    self.termination = Some(SignOutReason::from_wire(&event.reason.as_str()));
+                }
+            }
             // W4: the buffer the trim timeline reads grew.
             ServerEvent::EgressSegmentsReady(_) => {
                 self.invalidate(&keys::op(keys::REPLAY_SESSION));
@@ -948,9 +972,29 @@ impl State {
             // An instance role assignment: the next read of the instance roles (W6's screens, and
             // the admin entry) picks it up, as it did before the event existed.
             ServerEvent::InstanceRolesUpdated(_) => {}
-            // A notification dismissed or read on another device: the centre reads again when
-            // shown, and the badge with it, so neither is changed here.
-            ServerEvent::NotificationDismissed(_) | ServerEvent::NotificationsRead(_) => {}
+            ServerEvent::NotificationDismissed(event) => {
+                let key = keys::op(keys::NOTIFICATIONS);
+                self.note_direct_update(&key);
+                let removed = self.cache.notifications_mut(&key).is_some_and(|pages| {
+                    let before = pages.rows.len();
+                    pages.rows.retain(|row| row.id != event.notification_id);
+                    pages.rows.len() != before
+                });
+                if removed {
+                    self.view_changed(ViewKey::Notifications);
+                }
+                self.invalidate(&keys::op(keys::NOTIFICATION_COUNT));
+                self.invalidate(&keys::op(keys::UNREAD));
+            }
+            ServerEvent::NotificationsRead(event) => {
+                self.invalidate(&keys::op(keys::NOTIFICATIONS));
+                self.invalidate(&keys::op(keys::NOTIFICATION_COUNT));
+                self.invalidate(&keys::op(keys::UNREAD));
+                // A scope this version doesn't know is only refetched.
+                if event.scope == NotificationsReadScope::All {
+                    self.all_notifications_read();
+                }
+            }
             ServerEvent::Unknown { name, .. } => log::debug!("ignoring unknown event {name}"),
             ServerEvent::Malformed {
                 name,
@@ -966,6 +1010,9 @@ impl State {
     pub fn apply_realtime(&mut self, event: RealtimeEvent, now: u64) {
         match event {
             RealtimeEvent::Connected { .. } => {
+                log::debug!("socket connected");
+                // The session survived whatever the server said about ending it.
+                self.termination = None;
                 if self.connection != ConnectionState::Suspended {
                     self.set_connection(ConnectionState::Connected);
                 }
@@ -997,6 +1044,7 @@ impl State {
             RealtimeEvent::Event { name, payload } => self.apply_event(&name, payload, now),
             // The socket survived, so no event was lost and nothing goes stale.
             RealtimeEvent::Resumed => {
+                log::debug!("socket resumed");
                 self.set_connection(ConnectionState::Connected);
                 self.had_connection = true;
                 self.release_parked_sends();
@@ -1007,8 +1055,15 @@ impl State {
                     "session lost: {}",
                     reason.as_deref().unwrap_or("no reason given")
                 );
-                self.reset_signed_out();
-                self.sign_out_reason = Some(SignOutReason::Expired);
+                // Its own reason, when it is one of ours, wins over a `sessionTerminated` one.
+                let own = reason
+                    .as_deref()
+                    .map(SignOutReason::from_wire)
+                    .filter(|own| *own != SignOutReason::Expired);
+                if own.is_some() {
+                    self.termination = own;
+                }
+                self.end_session(SignOutReason::Expired);
             }
             RealtimeEvent::Reauthenticated { result } => {
                 match serde_json::from_value::<ReauthenticateResultDto>(result) {

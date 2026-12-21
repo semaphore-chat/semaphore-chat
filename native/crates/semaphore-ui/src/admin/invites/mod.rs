@@ -73,6 +73,10 @@ pub struct InstanceInvitesPage {
     caps: InstanceAdminCaps,
     view: AdminInvitesView,
     communities: Vec<CommunityRow>,
+    /// Whether `communities` is still being read, or the read failed.
+    communities_state: LoadState,
+    /// The person picked a community in the open dialog: a later list doesn't reset their picks.
+    picked_by_hand: bool,
     link_base: String,
     clock: PanelClock,
     time: TimeFormat,
@@ -100,6 +104,8 @@ impl InstanceInvitesPage {
             caps: InstanceAdminCaps::default(),
             view: AdminInvitesView::default(),
             communities: Vec::new(),
+            communities_state: LoadState::Loading,
+            picked_by_hand: false,
             link_base: String::new(),
             clock: PanelClock::default(),
             time: TimeFormat::default(),
@@ -141,10 +147,42 @@ impl InstanceInvitesPage {
         cx.notify();
     }
 
-    /// The communities an invite can add people to (`Core::communities()`).
-    pub fn set_communities(&mut self, communities: Vec<CommunityRow>, cx: &mut Context<Self>) {
+    /// The communities an invite can add people to (`Core::communities()`) and how reading them
+    /// went (`Core::load_state(ViewKey::Communities)`).
+    pub fn set_communities(
+        &mut self,
+        communities: Vec<CommunityRow>,
+        state: LoadState,
+        cx: &mut Context<Self>,
+    ) {
         self.communities = communities;
+        self.communities_state = state;
+        // The list came after the dialog opened: the same default picks, unless they chose.
+        if self.creating && !self.picked_by_hand {
+            self.picked = self.default_picks();
+        }
         cx.notify();
+    }
+
+    /// Still reading the communities, with none to show yet: the dialog waits for them.
+    fn communities_loading(&self) -> bool {
+        self.communities.is_empty() && self.communities_state == LoadState::Loading
+    }
+
+    /// As the web does: the community named "default" if there is one, otherwise all of them.
+    fn default_picks(&self) -> Vec<String> {
+        match self
+            .communities
+            .iter()
+            .find(|community| community.name.eq_ignore_ascii_case("default"))
+        {
+            Some(default) => vec![default.id.clone()],
+            None => self
+                .communities
+                .iter()
+                .map(|community| community.id.clone())
+                .collect(),
+        }
     }
 
     /// The server the links point at: `https://chat.example.com`.
@@ -187,13 +225,15 @@ impl InstanceInvitesPage {
     #[cfg(any(test, feature = "stories"))]
     pub(crate) fn pick_communities(&mut self, ids: &[&str], cx: &mut Context<Self>) {
         self.picked = ids.iter().map(|id| (*id).to_owned()).collect();
+        self.picked_by_hand = true;
         cx.notify();
     }
 
-    /// An invite as if its link was just copied, for stories.
-    #[cfg(feature = "stories")]
-    pub(crate) fn mark_copied(&mut self, code: &str) {
+    /// `code`'s link is on the clipboard: its row says "Copied" until another invite is copied.
+    /// The app calls it after it copied the link of an invite it just created.
+    pub fn mark_copied(&mut self, code: &str, cx: &mut Context<Self>) {
         self.copied = Some(code.to_owned());
+        cx.notify();
     }
 
     /// The delete confirm of `code` open, for stories.
@@ -225,24 +265,16 @@ impl InstanceInvitesPage {
         self.expiry = ExpiryPreset::Never;
         self.max_uses
             .update(cx, |field, cx| field.set_value("", window, cx));
-        // As the web does: the community named "default" if there is one, otherwise all of them.
-        self.picked = match self
-            .communities
-            .iter()
-            .find(|community| community.name.eq_ignore_ascii_case("default"))
-        {
-            Some(default) => vec![default.id.clone()],
-            None => self
-                .communities
-                .iter()
-                .map(|community| community.id.clone())
-                .collect(),
-        };
+        self.picked_by_hand = false;
+        self.picked = self.default_picks();
         cx.notify();
     }
 
     pub(crate) fn submit(&mut self, cx: &mut Context<Self>) {
-        if !self.caps.invites_create || self.busy_creating() || self.sending(&Self::create_action())
+        if !self.caps.invites_create
+            || self.busy_creating()
+            || self.sending(&Self::create_action())
+            || self.communities_loading()
         {
             return;
         }
@@ -251,10 +283,7 @@ impl InstanceInvitesPage {
             cx.notify();
             return;
         };
-        if self.picked.is_empty() {
-            cx.notify();
-            return;
-        }
+        // No community is fine: the person joins the instance only.
         self.pending
             .push(Pending::new(Self::create_action(), &self.view.op));
         cx.emit(InstanceInvitesEvent::Create(InstanceInviteDraft {
@@ -273,6 +302,7 @@ impl InstanceInvitesPage {
     }
 
     fn toggle_community(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        self.picked_by_hand = true;
         if on {
             if !self.picked.iter().any(|picked| picked == id) {
                 self.picked.push(id.to_owned());
@@ -557,8 +587,13 @@ impl InstanceInvitesPage {
                 .into_any_element()
             })
             .collect();
-        let nothing_picked = (self.tried && self.picked.is_empty())
-            .then(|| field_error("Pick at least one community", cx));
+        let nothing_picked = (!self.communities.is_empty() && self.picked.is_empty()).then(|| {
+            text(
+                Variant::Caption,
+                "No community picked. New people join this instance only.",
+            )
+            .text_color(sem.role.text_secondary)
+        });
         let cancel = cx.weak_entity();
         let close = cx.weak_entity();
         let submit = cx.weak_entity();
@@ -607,9 +642,22 @@ impl InstanceInvitesPage {
                                 )
                                 .text_color(sem.role.text_secondary),
                             )
-                            .child(if self.communities.is_empty() {
-                                text(Variant::Caption, "No communities to add people to yet.")
-                                    .text_color(sem.role.text_secondary)
+                            .child(if self.communities_loading() {
+                                loading_rows("admin-invites-communities-loading", "Loading your communities", 2)
+                            } else if self.communities.is_empty() {
+                                let line = match self.communities_state {
+                                    LoadState::Failed { .. } => {
+                                        "Couldn't load your communities. New people join this instance only."
+                                    }
+                                    _ => "You're not in any communities yet. New people join this instance only.",
+                                };
+                                div()
+                                    .id("admin-invites-communities-empty")
+                                    .test_support()
+                                    .child(
+                                        text(Variant::Caption, line)
+                                            .text_color(sem.role.text_secondary),
+                                    )
                                     .into_any_element()
                             } else {
                                 div()
@@ -623,7 +671,7 @@ impl InstanceInvitesPage {
                             })
                             .children(nothing_picked.map(|line| {
                                 div()
-                                    .id("admin-invites-communities-error")
+                                    .id("admin-invites-no-community")
                                     .test_support()
                                     .child(line)
                             })),
@@ -646,7 +694,7 @@ impl InstanceInvitesPage {
                 Button::new("admin-invites-create-submit", "Create Invite")
                     .primary()
                     .loading(busy)
-                    .disabled(uses_error.is_some())
+                    .disabled(uses_error.is_some() || self.communities_loading())
                     .on_click(move |_, _, cx| {
                         submit.update(cx, |page, cx| page.submit(cx)).ok();
                     }),

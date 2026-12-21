@@ -25,7 +25,8 @@ use semaphore_core::CoreEvent;
 #[cfg(test)]
 use semaphore_core::model::ErrorView;
 use semaphore_core::model::{
-    Conversation, LoadState, MessageLink, NotifySound, OsNotification, SessionState, ViewKey,
+    Conversation, LoadState, MessageLink, NotificationKind, NotifySound, OsNotification,
+    SessionState, ViewKey,
 };
 use semaphore_core::platform::{CoreError, Tray as _};
 use semaphore_ui::dms::names::dm_placeholder;
@@ -132,6 +133,21 @@ fn error_view(error: &CoreError) -> ErrorView {
         retryable: false,
         retry_after_ms: None,
     }
+}
+
+/// The pop-up's own tag: a personal mention keeps its place beside the conversation's other
+/// notifications, so an ordinary message does not replace it until it is read. Pure.
+pub fn popup_tag(notification: &OsNotification) -> String {
+    if notification.kind == NotificationKind::Mention {
+        mention_tag(&notification.tag)
+    } else {
+        notification.tag.clone()
+    }
+}
+
+/// The tag a personal mention with `tag` is raised under.
+fn mention_tag(tag: &str) -> String {
+    format!("{tag}:mention")
 }
 
 /// A DM in the middle column: its header over the conversation pane.
@@ -405,10 +421,13 @@ impl AppRoot {
                 view: ViewKey::Badge,
             } => self.refresh_badge(cx),
             CoreEvent::Notify { notification } => self.raise(notification),
-            CoreEvent::WithdrawNotifications { tag } => {
-                self.inbox.raised.remove(tag);
-                if let Some(notifier) = &self.config.notifier {
-                    notifier.withdraw(tag);
+            CoreEvent::NotificationSound { sound } => self.play(*sound),
+            CoreEvent::WithdrawNotifications { tag, .. } => {
+                for key in [tag.clone(), mention_tag(tag)] {
+                    self.inbox.raised.remove(&key);
+                    if let Some(notifier) = &self.config.notifier {
+                        notifier.withdraw(&key);
+                    }
                 }
             }
             _ => {}
@@ -416,8 +435,9 @@ impl AppRoot {
     }
 
     fn raise(&mut self, notification: &OsNotification) {
+        let tag = popup_tag(notification);
         self.inbox.raised.insert(
-            notification.tag.clone(),
+            tag.clone(),
             Raised {
                 id: notification.id.clone(),
                 link: notification.link.clone(),
@@ -427,10 +447,12 @@ impl AppRoot {
         if let Some(sound) = notification.sound {
             self.play(sound);
         }
-        if let Some(notifier) = &self.config.notifier
-            && let Err(error) = notifier.show(notification.clone())
-        {
-            log::info!("notification not shown: {error}");
+        if let Some(notifier) = &self.config.notifier {
+            let mut shown = notification.clone();
+            shown.tag = tag;
+            if let Err(error) = notifier.show(shown) {
+                log::info!("notification not shown: {error}");
+            }
         }
     }
 
@@ -466,7 +488,7 @@ impl AppRoot {
         };
         let dms = core.dm_list();
         let notifications = core.notifications();
-        let mentions = core.inbox_mentions();
+        let mentions = core.inbox_unread().mentions;
         let me = match core.session() {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
@@ -583,6 +605,7 @@ impl AppRoot {
         {
             let _ = tray.set_unread(count);
         }
+        self.refresh_inbox(cx);
     }
 
     fn route(&self, cx: &App) -> Option<Route> {
@@ -944,6 +967,12 @@ impl AppRoot {
                 });
                 self.open_message_link(link, parent_message_id, window, cx);
             }
+            InboxLeftEvent::DismissMention { notification_id } => exec.fire(async move {
+                log_failure(
+                    "dismissing a notification",
+                    core.dismiss_notification(notification_id).await,
+                )
+            }),
             InboxLeftEvent::NewMessage => self.open_create_dm(window, cx),
             InboxLeftEvent::OpenFriends => self.navigate(Route::Friends, cx),
             InboxLeftEvent::LoadMore => {
@@ -1156,14 +1185,19 @@ impl AppRoot {
             SettingsEvent::Save(patch) => {
                 section.update(cx, |section, cx| section.set_saving(true, cx));
                 let section = section.downgrade();
+                let view_core = core.clone();
                 exec.run(
                     window,
                     cx,
                     async move { core.update_notification_settings(patch).await },
-                    move |_, result, _, cx| {
+                    move |_, result, window, cx| {
+                        let ok = result.is_ok();
                         log_failure("saving the notification settings", result);
+                        let view = view_core.notification_settings();
                         section
-                            .update(cx, |section, cx| section.set_saving(false, cx))
+                            .update(cx, |section, cx| {
+                                section.save_finished(ok, view, window, cx)
+                            })
                             .ok();
                     },
                 );
@@ -1222,9 +1256,25 @@ pub fn pane_on_dm(pane: &ConversationPane, dm_id: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::settings::SettingsStore;
+    use crate::sounds::Sounds;
     use core::prelude::v1::test;
+    use gpui_kit::{
+        Bounds, Context, Entity, Point, TestAppContext, Window, WindowBounds, WindowOptions, px,
+        size,
+    };
+    use semaphore_core::model::{
+        ChannelRow, CommunityRow, MessageLink, NotificationKind, OsNotification, SessionState,
+        VoiceView,
+    };
+    use semaphore_core::platform::{Clock, Notifier, SecretStore};
+    use semaphore_ui::Shell;
+    use semaphore_ui::shell::{Load, MemberRow, RailCounts, ShellSource};
+    use std::rc::Rc;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn a_dm_route_keeps_the_tab_the_person_picked() {
@@ -1255,5 +1305,397 @@ mod tests {
         });
         assert_eq!(view.message, "Friend request already sent");
         assert!(!view.retryable);
+    }
+
+    #[test]
+    fn a_personal_mention_gets_its_own_popup_tag() {
+        let mut notification = os_notification(
+            "n-1",
+            "channel:ch",
+            NotificationKind::Mention,
+            channel_link(),
+        );
+        assert_eq!(popup_tag(&notification), "channel:ch:mention");
+        notification.kind = NotificationKind::MentionEveryone;
+        assert_eq!(popup_tag(&notification), "channel:ch");
+        notification.kind = NotificationKind::ChannelMessage;
+        assert_eq!(popup_tag(&notification), "channel:ch");
+        notification.kind = NotificationKind::DirectMessage;
+        notification.tag = "dm:d".into();
+        assert_eq!(popup_tag(&notification), "dm:d");
+    }
+
+    #[derive(Default)]
+    struct RecordingNotifier {
+        shown: Mutex<Vec<OsNotification>>,
+        withdrawn: Mutex<Vec<String>>,
+    }
+
+    impl RecordingNotifier {
+        fn shown_tags(&self) -> Vec<String> {
+            self.shown
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|notification| notification.tag.clone())
+                .collect()
+        }
+
+        fn withdrawn(&self) -> Vec<String> {
+            self.withdrawn.lock().unwrap().clone()
+        }
+    }
+
+    impl Notifier for RecordingNotifier {
+        fn notify(&self, _title: String, _body: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+
+        fn show(&self, notification: OsNotification) -> Result<(), CoreError> {
+            self.shown.lock().unwrap().push(notification);
+            Ok(())
+        }
+
+        fn withdraw(&self, tag: &str) {
+            self.withdrawn.lock().unwrap().push(tag.to_owned());
+        }
+    }
+
+    struct TestClock;
+
+    impl Clock for TestClock {
+        fn now_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    struct NoSecrets;
+
+    impl SecretStore for NoSecrets {
+        fn load(&self, _key: String) -> Result<Option<String>, CoreError> {
+            Ok(None)
+        }
+        fn save(&self, _key: String, _value: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn delete(&self, _key: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    struct TestSource;
+
+    impl ShellSource for TestSource {
+        fn session(&self) -> SessionState {
+            SessionState::SignedOut
+        }
+        fn communities(&self) -> Load<Vec<CommunityRow>> {
+            Load::Ready(Vec::new())
+        }
+        fn channels(&self, _community_id: &str) -> Load<Vec<ChannelRow>> {
+            Load::Ready(Vec::new())
+        }
+        fn members(&self, _community_id: &str) -> Load<Vec<MemberRow>> {
+            Load::Ready(Vec::new())
+        }
+        fn rail_counts(&self) -> RailCounts {
+            RailCounts::default()
+        }
+        fn voice(&self) -> VoiceView {
+            VoiceView::default()
+        }
+    }
+
+    fn test_config(notifier: Arc<dyn Notifier>) -> crate::AppConfig {
+        crate::AppConfig {
+            secrets: Arc::new(NoSecrets),
+            clock: Arc::new(TestClock),
+            server_url: None,
+            time: semaphore_ui::messages::TimeFormat::fixed(0),
+            scrollbar: false,
+            data_dir: std::path::PathBuf::new(),
+            watch_os: false,
+            audio: None,
+            video_sources: None,
+            screen_capture: None,
+            heartbeat: std::time::Duration::ZERO,
+            settings: SettingsStore::load(std::path::Path::new("/nonexistent-semaphore-app-test")),
+            notifier: Some(notifier),
+            open_url: None,
+            open_path: None,
+            pick_files: None,
+            save_path: None,
+            links: None,
+            update: crate::update::UpdateStart::Off(crate::update::WhyNoUpdates::NoFeed),
+            restart: None,
+            keep_awake: None,
+            media_allow_private: false,
+            crash_report: None,
+        }
+    }
+
+    fn test_root(
+        config: crate::AppConfig,
+        window: &mut Window,
+        cx: &mut Context<AppRoot>,
+    ) -> AppRoot {
+        let settings = config.settings.clone();
+        AppRoot {
+            config: Rc::new(config),
+            activity: Arc::new(crate::runtime::Activity::default()),
+            services: None,
+            server: None,
+            auth: None,
+            shell: None,
+            pane: None,
+            pane_subscription: None,
+            shown: None,
+            landed: false,
+            about: None,
+            about_subscription: None,
+            crash_notice: Default::default(),
+            server_change: Default::default(),
+            restore: super::super::Restore::Idle,
+            startup: Default::default(),
+            remembered: None,
+            os_watcher: None,
+            voice: None,
+            stage: None,
+            frames: None,
+            voice_channel_name: String::new(),
+            more_open: false,
+            share: None,
+            settings,
+            media: None,
+            players: None,
+            viewer: None,
+            viewer_subscription: None,
+            inbox: Inbox::default(),
+            account: super::super::account::Account::default(),
+            onboarding: super::super::onboarding::Onboarding::default(),
+            calls: super::super::calls::Calls::default(),
+            replay: super::super::replay::Replay::default(),
+            community: super::super::community::CommunityAdmin::default(),
+            admin: super::super::admin::AdminArea::default(),
+            media_area: super::super::media::MediaArea::default(),
+            u9: super::super::u9::U9Area::default(),
+            prejoin: super::super::prejoin::PreJoinArea::default(),
+            roles: super::super::roles::Roles::default(),
+            moderation: super::super::moderation::Moderation::default(),
+            updates: super::super::update::Updates::default(),
+            openh264: super::super::openh264::Openh264::default(),
+            ptt_held: false,
+            ptt_key_held: None,
+            root_focus: cx.focus_handle(),
+            server_info: None,
+            window: window.window_handle(),
+            call_live: Arc::new(AtomicBool::new(false)),
+            _subscriptions: Vec::new(),
+        }
+    }
+
+    pub(in crate::root) struct AppRig {
+        pub window: gpui_kit::AnyWindowHandle,
+        pub root: Entity<AppRoot>,
+        notifier: Arc<RecordingNotifier>,
+    }
+
+    pub(in crate::root) fn app_rig(cx: &mut TestAppContext, with_shell: bool) -> AppRig {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            semaphore_ui::theme::init(cx);
+            semaphore_ui::messages::init(cx);
+        });
+        let notifier = Arc::new(RecordingNotifier::default());
+        let config = test_config(notifier.clone() as Arc<dyn Notifier>);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(900.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        let (window, root) = cx.update(|cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| test_root(config, window, cx))
+            })
+            .expect("window")
+        });
+        if with_shell {
+            let shell = cx
+                .update_window(window, |_, window, cx| {
+                    let source: Rc<dyn ShellSource> = Rc::new(TestSource);
+                    let content: semaphore_ui::shell::ContentSlot =
+                        Rc::new(|_, _, _| div().into_any_element());
+                    cx.new(|cx| {
+                        Shell::new(
+                            source,
+                            Route::Home,
+                            content,
+                            semaphore_core::ConnectionState::Connected,
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .expect("window");
+            root.update(cx, |root, _| root.shell = Some(shell));
+        }
+        AppRig {
+            window,
+            root,
+            notifier,
+        }
+    }
+
+    fn channel_link() -> MessageLink {
+        MessageLink {
+            community_id: Some("c".into()),
+            conversation: Conversation::Channel { id: "ch".into() },
+            message_id: Some("m-1".into()),
+        }
+    }
+
+    fn os_notification(
+        id: &str,
+        tag: &str,
+        kind: NotificationKind,
+        link: MessageLink,
+    ) -> OsNotification {
+        OsNotification {
+            id: id.into(),
+            tag: tag.into(),
+            kind,
+            title: "Aiko".into(),
+            body: "hello".into(),
+            link,
+            parent_message_id: None,
+            sound: None,
+            sender: None,
+            conversation_title: None,
+            is_group: false,
+            sent_at_ms: None,
+        }
+    }
+
+    fn deliver(cx: &mut TestAppContext, rig: &AppRig, event: CoreEvent) {
+        rig.root
+            .update(cx, |root, cx| root.inbox_on_core(&event, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_mention_and_an_ordinary_message_keep_two_popups_until_read(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, false);
+        let link = channel_link();
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::Notify {
+                notification: os_notification(
+                    "n-1",
+                    "channel:ch",
+                    NotificationKind::Mention,
+                    link.clone(),
+                ),
+            },
+        );
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::Notify {
+                notification: os_notification(
+                    "n-2",
+                    "channel:ch",
+                    NotificationKind::ChannelMessage,
+                    link,
+                ),
+            },
+        );
+        assert_eq!(
+            rig.notifier.shown_tags(),
+            ["channel:ch:mention", "channel:ch"]
+        );
+        assert_eq!(
+            rig.root.read_with(cx, |root, _| root.raised().len()),
+            2,
+            "both pop-ups are up"
+        );
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::WithdrawNotifications {
+                tag: "channel:ch".into(),
+                read: None,
+            },
+        );
+        let withdrawn = rig.notifier.withdrawn();
+        assert!(withdrawn.contains(&"channel:ch".to_owned()));
+        assert!(withdrawn.contains(&"channel:ch:mention".to_owned()));
+        assert!(
+            rig.root.read_with(cx, |root, _| root.raised().is_empty()),
+            "reading takes both down"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn clicking_the_mention_popup_opens_the_mention(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, true);
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::Notify {
+                notification: os_notification(
+                    "n-1",
+                    "channel:ch",
+                    NotificationKind::Mention,
+                    channel_link(),
+                ),
+            },
+        );
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.root.update(cx, |root, cx| {
+                root.notification_clicked("channel:ch:mention", window, cx)
+            });
+        })
+        .expect("window");
+        let route = rig.root.read_with(cx, |root, cx| {
+            let shell = root.shell.as_ref().expect("the shell");
+            shell.read(cx).nav().current().clone()
+        });
+        assert_eq!(
+            route,
+            Route::Channel {
+                community_id: "c".into(),
+                channel_id: "ch".into(),
+            }
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_sound_only_event_plays_its_sound_and_shows_no_popup(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, false);
+        let sounds = Sounds::start(Arc::new(
+            semaphore_media_livekit::audio::virtual_io::VirtualIo::new(),
+        ));
+        rig.root
+            .update(cx, |root, _| root.inbox.sounds = Some(sounds));
+        rig.root.update(cx, |root, cx| {
+            root.inbox_on_core(
+                &CoreEvent::NotificationSound {
+                    sound: NotifySound::Mention,
+                },
+                cx,
+            );
+        });
+        assert_eq!(
+            rig.root.read_with(cx, |root, _| {
+                root.inbox
+                    .sounds
+                    .as_ref()
+                    .map_or(0, Sounds::played_notifications)
+            }),
+            1
+        );
+        assert!(rig.notifier.shown_tags().is_empty(), "no pop-up");
     }
 }

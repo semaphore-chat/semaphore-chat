@@ -8,12 +8,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** The per-person call volumes on the phone: kept across runs, clamped, 100% not stored. */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ParticipantVolumesRobolectricTest {
     private val context: Context = RuntimeEnvironment.getApplication()

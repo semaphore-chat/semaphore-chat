@@ -17,6 +17,7 @@ export const SENSITIVE_USER_FIELDS = [
   'bannedById',
   'storageQuotaBytes',
   'storageUsedBytes',
+  'lastActiveAt',
 ] as const;
 
 /**

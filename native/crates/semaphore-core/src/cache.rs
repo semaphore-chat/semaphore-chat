@@ -430,6 +430,11 @@ impl QueryCache {
                 marked.push(key.clone());
             }
         }
+        log::debug!(
+            "cache invalidated op={} entries={}",
+            prefix.op(),
+            marked.len()
+        );
         marked
     }
 

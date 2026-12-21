@@ -6,10 +6,13 @@ use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::model::{DraftFile, MessageDraft, SendState};
 use semaphore_wire::enums::ErrorCode;
+use semaphore_wire::types as wire;
+use serde_json::json;
+use tokio::sync::oneshot;
 
-fn draft_with(files: &[(&str, usize)]) -> MessageDraft {
+fn draft_with_text(text: &str, files: &[(&str, usize)]) -> MessageDraft {
     MessageDraft {
-        text: "with files".into(),
+        text: text.into(),
         files: files
             .iter()
             .map(|(name, size)| DraftFile {
@@ -20,6 +23,40 @@ fn draft_with(files: &[(&str, usize)]) -> MessageDraft {
             .collect(),
         ..MessageDraft::default()
     }
+}
+
+fn draft_with(files: &[(&str, usize)]) -> MessageDraft {
+    draft_with_text("with files", files)
+}
+
+/// What the server answers when the message is read before its delete.
+fn server_has(rig: &Rig, dto: wire::MessageDto) {
+    rig.backend
+        .actions
+        .found
+        .lock()
+        .unwrap()
+        .insert(dto.id.clone(), dto);
+}
+
+fn deletes(rig: &Rig) -> usize {
+    let calls = rig.backend.action_calls();
+    calls.iter().filter(|call| *call == "remove real").count()
+}
+
+async fn wait_until(mut done: impl FnMut() -> bool) {
+    for _ in 0..10_000 {
+        if done() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("condition never became true");
+}
+
+fn start(rig: &Rig) -> tokio::task::JoinHandle<()> {
+    let core = rig.core.clone();
+    tokio::spawn(async move { core.run_until_idle().await })
 }
 
 async fn sent_with(files: &[(&str, usize)]) -> (Rig, String) {
@@ -228,6 +265,629 @@ async fn a_file_is_read_in_ranges_with_its_whole_size() {
     assert_eq!(tail.bytes, b"89");
     assert_eq!(tail.size, Some(10));
     assert!(rig.core.file_range("missing".into(), 0, 1).await.is_err());
+}
+
+#[tokio::test]
+async fn removing_a_running_file_starts_the_next_one() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10), ("b.txt", 20)]).await;
+    let first_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+    rig.core.remove_upload(nonce, first_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    let uploads: Vec<String> = rig
+        .backend
+        .uploads
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(name, ..)| name.clone())
+        .collect();
+    assert_eq!(uploads, ["a.txt", "b.txt"]);
+    let attaches = rig.backend.attaches.lock().unwrap().clone();
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_none()).count(),
+        1
+    );
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_some()).count(),
+        1
+    );
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn removing_the_only_file_keeps_a_message_with_text() {
+    let (mut rig, nonce) = sent_with(&[("only.txt", 10)]).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .all(|call| !call.starts_with("remove "))
+    );
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn removing_the_only_file_without_text_deletes_the_empty_message() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+        .await
+        .unwrap();
+    rig.sync();
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    server_has(&rig, message("real", ME, ""));
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .any(|call| call == "remove real")
+    );
+    assert!(rig.backend.attaches.lock().unwrap().is_empty());
+    assert!(rig.rows.iter().all(|row| row.id.as_deref() != Some("real")));
+}
+
+#[tokio::test]
+async fn two_quick_removals_release_both_slots() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10), ("b.txt", 20)]).await;
+    let ids: Vec<u64> = rig
+        .rows
+        .last()
+        .unwrap()
+        .uploads
+        .iter()
+        .map(|upload| upload.id)
+        .collect();
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+    rig.core.remove_upload(nonce.clone(), ids[0]).await.unwrap();
+    rig.core.remove_upload(nonce, ids[1]).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    let attaches = rig.backend.attaches.lock().unwrap().clone();
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_none()).count(),
+        2,
+        "{attaches:?}"
+    );
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn removing_before_the_ack_releases_the_slot_once_it_arrives() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10)]).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    rig.sync();
+    assert!(rig.rows.last().unwrap().uploads.is_empty());
+    assert_eq!(
+        rig.rows.last().unwrap().pending_attachments,
+        0,
+        "the removed file is not still uploading"
+    );
+    assert!(rig.backend.attaches.lock().unwrap().is_empty());
+
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
+    assert!(rig.backend.uploads.lock().unwrap().is_empty());
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+    // The server's count wins once the message is its own again.
+    let mut updated = message_json("real", ME, "with files");
+    updated["pendingAttachments"] = json!(1);
+    rig.core
+        .ingest(event("updateMessage", json!({ "message": updated })));
+    rig.sync();
+    assert_eq!(rig.row("real").pending_attachments, 1);
+}
+
+#[tokio::test]
+async fn removing_a_file_from_a_failed_send_lowers_its_count() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10)]).await;
+    rig.realtime.ack(Ack::Now(Ok(vec![serde_json::json!({
+        "ok": false,
+        "error": { "errorCode": "RATE_LIMITED", "message": "slow down", "retryable": false }
+    })])));
+    rig.settle().await;
+    let row = rig.rows.last().unwrap();
+    assert!(matches!(row.send_state, SendState::Failed { .. }));
+    assert_eq!(row.pending_attachments, 1);
+    let upload_id = row.uploads[0].id;
+    rig.core
+        .remove_upload(nonce.clone(), upload_id)
+        .await
+        .unwrap();
+    rig.sync();
+    let row = rig.rows.last().unwrap();
+    assert!(row.uploads.is_empty());
+    assert_eq!(
+        row.pending_attachments, 0,
+        "the removed file is not still uploading"
+    );
+    assert!(rig.backend.attaches.lock().unwrap().is_empty());
+
+    rig.core.retry_send(nonce).await.unwrap();
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
+}
+
+#[tokio::test]
+async fn removing_every_file_before_the_ack_deletes_a_message_without_text() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(
+            channel(),
+            draft_with_text("", &[("a.txt", 10), ("b.txt", 20)]),
+        )
+        .await
+        .unwrap();
+    rig.sync();
+    for upload in rig.rows.last().unwrap().uploads.clone() {
+        rig.core
+            .remove_upload(nonce.clone(), upload.id)
+            .await
+            .unwrap();
+    }
+
+    server_has(&rig, message("real", ME, ""));
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+
+    let removals = rig.backend.action_calls();
+    assert_eq!(
+        removals
+            .iter()
+            .filter(|call| *call == "remove real")
+            .count(),
+        1,
+        "{removals:?}"
+    );
+    assert!(rig.backend.uploads.lock().unwrap().is_empty());
+    assert!(rig.rows.iter().all(|row| row.id.as_deref() != Some("real")));
+}
+
+#[tokio::test]
+async fn a_file_left_before_the_ack_keeps_a_message_without_text() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(
+            channel(),
+            draft_with_text("", &[("a.txt", 10), ("b.txt", 20)]),
+        )
+        .await
+        .unwrap();
+    rig.sync();
+    let first = rig.rows.last().unwrap().uploads[0].id;
+    rig.core.remove_upload(nonce, first).await.unwrap();
+
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .all(|call| call != "remove real")
+    );
+    assert_eq!(rig.backend.uploads.lock().unwrap().len(), 1);
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+}
+
+/// A send whose ack was lost, and whose message a resync then loaded: what it holds by now is kept.
+#[tokio::test]
+async fn a_loaded_message_that_gained_content_is_not_deleted_after_a_late_ack() {
+    let mut edited = message_json("real", ME, "hello");
+    let mut with_file = message_json("real", ME, "");
+    with_file["attachments"] = json!([{
+        "id": "f1", "filename": "f1.png", "mimeType": "image/png", "fileType": "IMAGE", "size": 10,
+        "hasThumbnail": false, "width": null, "height": null,
+    }]);
+    let mut replied = message_json("real", ME, "");
+    replied["replyCount"] = json!(1);
+    let mut removed = message_json("real", ME, "");
+    removed["deletedAt"] = json!("2026-09-22T18:01:00.000Z");
+    edited["editedAt"] = json!("2026-09-22T18:01:00.000Z");
+    for (case, now) in [
+        ("edited", edited),
+        ("another file", with_file),
+        ("a reply", replied),
+        ("already removed", removed),
+    ] {
+        let mut rig = Rig::new()
+            .signed_in()
+            .await
+            .open_channel(history("m", 1))
+            .await;
+        let nonce = rig
+            .core
+            .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+            .await
+            .unwrap();
+        rig.sync();
+        let upload_id = rig.rows.last().unwrap().uploads[0].id;
+        rig.core
+            .ingest(event("newMessage", json!({ "message": now })));
+        rig.core.remove_upload(nonce, upload_id).await.unwrap();
+
+        // The server's copy is bare here, so only the loaded row can stop the delete.
+        server_has(&rig, message("real", ME, ""));
+        rig.realtime.ack_ok("real");
+        rig.settle().await;
+
+        assert_eq!(deletes(&rig), 0, "{case}");
+        assert_eq!(
+            rig.backend.attaches.lock().unwrap().clone(),
+            [("real".to_owned(), None)],
+            "{case}"
+        );
+    }
+}
+
+/// The socket was down, so the row here still looks empty: the server's copy decides.
+#[tokio::test]
+async fn a_message_the_server_says_is_not_empty_is_not_deleted() {
+    let mut replied = message_json("real", ME, "");
+    replied["replyCount"] = json!(2);
+    let edited = message_json("real", ME, "hello");
+    for (case, server) in [
+        ("replies", Some(replied)),
+        ("text", Some(edited)),
+        ("the read failed", None),
+    ] {
+        let mut rig = Rig::new()
+            .signed_in()
+            .await
+            .open_channel(history("m", 1))
+            .await;
+        let nonce = rig
+            .core
+            .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+            .await
+            .unwrap();
+        rig.sync();
+        let upload_id = rig.rows.last().unwrap().uploads[0].id;
+        let (_release, gate) = oneshot::channel();
+        *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+        if let Some(server) = server {
+            server_has(&rig, serde_json::from_value(server).unwrap());
+        }
+        rig.realtime.ack_ok("real");
+        let driver = start(&rig);
+        wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+        rig.core.remove_upload(nonce, upload_id).await.unwrap();
+        driver.await.unwrap();
+
+        assert_eq!(deletes(&rig), 0, "{case}");
+        assert_eq!(
+            rig.backend.attaches.lock().unwrap().clone(),
+            [("real".to_owned(), None)],
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn removing_while_attaching_is_ignored() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10)]).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (release, gate) = oneshot::channel();
+    *rig.backend.attach_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.attaches.lock().unwrap().len() == 1).await;
+    rig.sync();
+    assert_eq!(rig.row("real").uploads.len(), 1);
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    rig.sync();
+    assert_eq!(
+        rig.row("real").uploads.len(),
+        1,
+        "remove does nothing while attaching"
+    );
+
+    release.send(()).unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    let attaches = rig.backend.attaches.lock().unwrap().clone();
+    assert_eq!(attaches.len(), 1, "{attaches:?}");
+    assert!(attaches[0].1.is_some());
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn late_progress_after_removal_changes_nothing() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 10)]).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    let progress = rig
+        .backend
+        .upload_progress
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("progress callback");
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+    let before = rig.row("real").clone();
+    progress(10);
+    rig.sync();
+
+    assert_eq!(rig.row("real"), &before);
+    assert!(rig.row("real").uploads.is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_delete_releases_the_slot() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+        .await
+        .unwrap();
+    rig.sync();
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    server_has(&rig, message("real", ME, ""));
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    rig.backend.fail_next("remove", refusal(500, "INTERNAL"));
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .any(|call| call == "remove real")
+    );
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+}
+
+#[tokio::test]
+async fn a_message_with_replies_is_not_deleted() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with_text("", &[("only.txt", 10)]))
+        .await
+        .unwrap();
+    rig.sync();
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    rig.sync();
+    let mut updated = message_json("real", ME, "");
+    updated["replyCount"] = json!(1);
+    rig.core
+        .ingest(event("updateMessage", json!({ "message": updated })));
+    rig.sync();
+    assert_eq!(rig.row("real").reply_count, 1);
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .all(|call| !call.starts_with("remove "))
+    );
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+}
+
+#[tokio::test]
+async fn an_attached_file_keeps_the_message() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(
+            channel(),
+            draft_with_text("", &[("first.txt", 10), ("second.bin", 20)]),
+        )
+        .await
+        .unwrap();
+    rig.sync();
+    let second_id = rig.rows.last().unwrap().uploads[1].id;
+    *rig.backend.upload_error.lock().unwrap() = Some(too_large());
+    *rig.backend.upload_error_after.lock().unwrap() = Some(1);
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+    assert_eq!(rig.row("real").uploads.len(), 1);
+
+    rig.core.remove_upload(nonce, second_id).await.unwrap();
+    rig.settle().await;
+
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .all(|call| !call.starts_with("remove "))
+    );
+    let attaches = rig.backend.attaches.lock().unwrap().clone();
+    assert_eq!(attaches.len(), 2, "{attaches:?}");
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_none()).count(),
+        1
+    );
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_some()).count(),
+        1
+    );
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+}
+
+#[tokio::test]
+async fn a_waiting_file_keeps_the_message() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(
+            channel(),
+            draft_with_text("", &[("a.txt", 10), ("b.txt", 20)]),
+        )
+        .await
+        .unwrap();
+    rig.sync();
+    let first_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+    rig.core.remove_upload(nonce, first_id).await.unwrap();
+    driver.await.unwrap();
+    rig.sync();
+
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .all(|call| !call.starts_with("remove "))
+    );
+    assert!(rig.rows.iter().any(|row| row.id.as_deref() == Some("real")));
+    assert_eq!(rig.row("real").uploads.len(), 0);
+    let attaches = rig.backend.attaches.lock().unwrap().clone();
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_none()).count(),
+        1
+    );
+    assert_eq!(
+        attaches.iter().filter(|(_, file)| file.is_some()).count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_message_that_is_not_loaded_releases_only_its_slot() {
+    let rig = Rig::new().signed_in().await;
+    let nonce = rig
+        .core
+        .send_message(channel(), draft_with_text("", &[("a.txt", 10)]))
+        .await
+        .unwrap();
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+
+    // The first upload of a fresh core has id 1, and no window holds the message.
+    rig.core.remove_upload(nonce, 1).await.unwrap();
+    driver.await.unwrap();
+
+    assert_eq!(
+        rig.backend.attaches.lock().unwrap().clone(),
+        [("real".to_owned(), None)]
+    );
+    assert!(
+        rig.backend
+            .action_calls()
+            .iter()
+            .all(|call| !call.starts_with("remove "))
+    );
 }
 
 #[tokio::test]

@@ -3,13 +3,16 @@
 mod common;
 
 use common::*;
-use semaphore_core::model::{ChannelModeration, LoadState, MentionKind, MessageDraft, ViewKey};
+use semaphore_core::model::{
+    ChannelModeration, Conversation, LoadState, MentionKind, MessageDraft, ViewKey,
+};
 use semaphore_core::platform::CoreEvent;
 use semaphore_core::text::draft_to_spans;
 use semaphore_core::{Core, CoreError};
 use semaphore_wire::types::MessageDto;
 use serde_json::{Value, json};
 use std::future::Future;
+use std::sync::atomic::Ordering;
 
 fn uuid(n: u128) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
@@ -57,6 +60,268 @@ fn draft(text: &str) -> MessageDraft {
         text: text.into(),
         ..MessageDraft::default()
     }
+}
+
+// --- Custom emoji ---
+
+const EMOJI_COMMUNITY: &str = "comm";
+const PARTY: &str = "00000000-0000-4000-8000-000000000080";
+
+fn emoji_channel() -> Value {
+    json!({
+        "id": CHANNEL, "name": "general", "communityId": EMOJI_COMMUNITY, "type": "TEXT",
+        "position": 0, "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })
+}
+
+fn party_emoji() -> Value {
+    json!({
+        "id": PARTY, "name": "party", "communityId": EMOJI_COMMUNITY,
+        "fileId": "f-party", "createdBy": ME, "createdAt": "2026-09-22T18:00:00.000Z",
+    })
+}
+
+/// The community's channels and emoji cached, as on a client with the channel list open.
+async fn emoji_base(rows: Vec<MessageDto>) -> Rig {
+    let rig = Rig::new();
+    *rig.backend.channels.lock().unwrap() = vec![emoji_channel()];
+    rig.backend.emojis.lock().unwrap().push(party_emoji());
+    rig.backend.set_messages(rows);
+    let mut rig = rig.signed_in().await;
+    rig.core.channels(EMOJI_COMMUNITY.into());
+    rig.settle().await;
+    rig
+}
+
+/// A channel open with its custom emoji list already loaded.
+async fn emoji_rig(rows: Vec<MessageDto>) -> Rig {
+    let mut rig = emoji_base(rows).await;
+    rig.core.open_conversation(channel()).await.unwrap();
+    rig.settle().await;
+    rig
+}
+
+fn sent_spans(rig: &Rig) -> Vec<Value> {
+    rig.realtime.sent.lock().unwrap().last().expect("a send").1["spans"]
+        .as_array()
+        .expect("spans")
+        .clone()
+}
+
+fn has_party(spans: &[Value]) -> bool {
+    spans.iter().any(|span| {
+        span["type"] == "EMOJI" && span["emojiId"] == PARTY && span["text"] == ":party:"
+    })
+}
+
+#[tokio::test]
+async fn a_typed_custom_emoji_sends_its_id_and_opening_the_channel_asks_for_the_list() {
+    let mut rig = emoji_rig(vec![]).await;
+    assert_eq!(rig.backend.emoji_requests.load(Ordering::SeqCst), 1);
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(channel(), draft("hi :party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+}
+
+#[tokio::test]
+async fn a_picked_custom_emoji_inserted_as_text_sends_its_id() {
+    let mut rig = emoji_rig(vec![]).await;
+    rig.realtime.ack_ok("m-1");
+    // The picker inserts `:name:` as text, with no draft mention.
+    rig.core
+        .send_message(channel(), draft("look :party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_goes_as_typed_until_the_list_loads() {
+    let mut rig = emoji_base(vec![]).await;
+    assert_eq!(rig.backend.emoji_requests.load(Ordering::SeqCst), 0);
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(channel(), draft(":party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    let spans = sent_spans(&rig);
+    assert_eq!(spans[0]["type"], "PLAINTEXT");
+    assert_eq!(spans[0]["text"], ":party:");
+
+    rig.core.open_conversation(channel()).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.backend.emoji_requests.load(Ordering::SeqCst), 1);
+    rig.realtime.ack_ok("m-2");
+    rig.core
+        .send_message(channel(), draft(":party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_in_code_stays_text() {
+    let mut rig = emoji_rig(vec![]).await;
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(channel(), draft("`:party:` and :party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    let spans = sent_spans(&rig);
+    assert!(has_party(&spans));
+    assert!(spans.iter().any(|span| {
+        span["type"] == "PLAINTEXT" && span["text"] == ":party:" && span["code"] == true
+    }));
+}
+
+#[tokio::test]
+async fn an_unknown_custom_emoji_goes_as_typed() {
+    let mut rig = emoji_rig(vec![]).await;
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(channel(), draft(":nope: :party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    let spans = sent_spans(&rig);
+    assert!(has_party(&spans));
+    assert!(spans.iter().any(|span| {
+        span["type"] != "EMOJI"
+            && span["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(":nope:"))
+    }));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_in_a_thread_uses_its_parent_channels_community() {
+    let mut rig = emoji_rig(vec![message("parent", "ava", "hello")]).await;
+    let thread = Conversation::Thread {
+        parent_message_id: "parent".into(),
+    };
+    rig.core.open_conversation(thread.clone()).await.unwrap();
+    rig.settle().await;
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(thread, draft(":party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+}
+
+/// A channel of 120 messages with a thread under `m-100`, open at the newest with the thread beside
+/// it, then jumped back to `m-0`: the thread's parent has left the loaded rows.
+async fn thread_with_its_parent_unloaded(replies: Vec<MessageDto>) -> (Rig, Conversation) {
+    let mut rows = history("m", 120);
+    rows.extend(replies.clone());
+    let rig = emoji_base(rows).await;
+    rig.backend
+        .thread_replies
+        .lock()
+        .unwrap()
+        .insert("m-100".into(), replies);
+    let mut rig = rig;
+    rig.core.open_conversation(channel()).await.unwrap();
+    let thread = Conversation::Thread {
+        parent_message_id: "m-100".into(),
+    };
+    rig.core.open_conversation(thread.clone()).await.unwrap();
+    rig.core
+        .open_conversation_at(channel(), "m-0".into())
+        .await
+        .unwrap();
+    rig.settle().await;
+    (rig, thread)
+}
+
+fn reply_by_me(id: &str) -> MessageDto {
+    let mut value = message_json(id, ME, "reply");
+    value["parentMessageId"] = json!("m-100");
+    dto(value)
+}
+
+#[tokio::test]
+async fn a_custom_emoji_sent_in_a_thread_works_once_its_parent_has_left_the_channels_rows() {
+    let (mut rig, thread) = thread_with_its_parent_unloaded(vec![]).await;
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(thread, draft(":party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_in_an_edit_of_a_reply_works_once_the_parent_has_left_the_channels_rows() {
+    let reply = reply_by_me("reply-1");
+    let (rig, _thread) = thread_with_its_parent_unloaded(vec![reply]).await;
+    rig.core
+        .edit_message("reply-1".into(), draft("after :party:"), None)
+        .await
+        .unwrap();
+    let stored = rig.backend.messages.lock().unwrap()[CHANNEL]
+        .iter()
+        .find(|message| message.id == "reply-1")
+        .cloned()
+        .unwrap();
+    let spans: Vec<Value> = stored
+        .spans
+        .iter()
+        .map(|span| serde_json::to_value(span).unwrap())
+        .collect();
+    assert!(has_party(&spans));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_typed_in_an_edit_resolves_from_its_channels_community() {
+    let id = uuid(1);
+    let rig = emoji_rig(vec![message(&id, ME, "before")]).await;
+    rig.core
+        .edit_message(id.clone(), draft("after :party:"), None)
+        .await
+        .unwrap();
+    let stored = rig.backend.messages.lock().unwrap()[CHANNEL]
+        .iter()
+        .find(|message| message.id == id)
+        .cloned()
+        .unwrap();
+    let spans: Vec<Value> = stored
+        .spans
+        .iter()
+        .map(|span| serde_json::to_value(span).unwrap())
+        .collect();
+    assert!(has_party(&spans));
+}
+
+#[tokio::test]
+async fn a_custom_emoji_in_a_dm_goes_as_typed() {
+    let mut rig = emoji_rig(vec![]).await;
+    rig.realtime.ack_ok("m-1");
+    rig.core
+        .send_message(channel(), draft(":party:"))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(has_party(&sent_spans(&rig)));
+
+    let dm = Conversation::DirectMessage { id: "dm-1".into() };
+    rig.realtime.ack_ok("m-2");
+    rig.core.send_message(dm, draft(":party:")).await.unwrap();
+    rig.settle().await;
+    let spans = sent_spans(&rig);
+    assert_eq!(spans[0]["type"], "PLAINTEXT");
+    assert_eq!(spans[0]["text"], ":party:");
 }
 
 fn views(events: &[CoreEvent]) -> Vec<ViewKey> {

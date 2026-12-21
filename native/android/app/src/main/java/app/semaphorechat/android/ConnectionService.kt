@@ -16,7 +16,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -38,24 +37,26 @@ class ConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT, ACTION_STOP -> {
-                Log.i(TAG, if (intent.action == ACTION_DISCONNECT) "disconnect asked" else "stop asked")
+                AppLog.i(TAG, if (intent.action == ACTION_DISCONNECT) "disconnect asked" else "stop asked")
+                AppLog.d(TAG, "connection service stop reason=${if (intent.action == ACTION_DISCONNECT) "disconnect" else "stop"}")
                 stop()
                 return START_NOT_STICKY
             }
         }
         val host = intent?.getStringExtra(EXTRA_HOST).orEmpty()
         AndroidNotifier.createChannels(this)
+        val foregroundType = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         try {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
                 connectionNotification(this, host),
-                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+                foregroundType,
             )
         } catch (failed: RuntimeException) {
             // POST_NOTIFICATIONS revoked between the check and now, or a start the system no longer
             // allows: a notification that cannot be shown must not end the app.
-            Log.w(TAG, "not starting: ${failed.javaClass.simpleName}")
+            AppLog.w(TAG, "not starting: ${failed.javaClass.simpleName}")
             starting = false
             stopSelf()
             return START_NOT_STICKY
@@ -63,12 +64,16 @@ class ConnectionService : Service() {
         starting = false
         running = true
         SemaphoreHost.keepConnected(true)
-        Log.i(TAG, "running")
+        AppLog.i(TAG, "running")
+        AppLog.d(TAG, "connection service started")
+        AppLog.d(TAG, "connection foreground type set type=$foregroundType")
+        AppLog.d(TAG, "notification posted channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
         return START_NOT_STICKY
     }
 
     private fun stop() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
         // Stopped as of now: the system's `onDestroy` follows, and `stop` must not send a second
         // command meanwhile.
         running = false
@@ -80,7 +85,8 @@ class ConnectionService : Service() {
         running = false
         starting = false
         SemaphoreHost.keepConnected(false)
-        Log.i(TAG, "stopped")
+        AppLog.i(TAG, "stopped")
+        AppLog.d(TAG, "connection service stopped")
         super.onDestroy()
     }
 
@@ -179,7 +185,7 @@ class ConnectionService : Service() {
         fun start(context: Context, server: String?) {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!manager.areNotificationsEnabled()) {
-                Log.i(TAG, "not starting: notifications are off")
+                AppLog.i(TAG, "not starting: notifications are off")
                 stop(context)
                 return
             }
@@ -192,7 +198,7 @@ class ConnectionService : Service() {
             } catch (refused: IllegalStateException) {
                 // Android 12+ refuses a start from the background (ForegroundServiceStartNotAllowedException).
                 starting = false
-                Log.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+                AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
             }
         }
 
@@ -211,7 +217,7 @@ class ConnectionService : Service() {
                     return
                 } catch (refused: IllegalStateException) {
                     // Background start refused (Android 8+): the service is up, so going down is safe.
-                    Log.w(TAG, "stop not sent as a command: ${refused.javaClass.simpleName}")
+                    AppLog.w(TAG, "stop not sent as a command: ${refused.javaClass.simpleName}")
                 }
             }
             context.stopService(intent)

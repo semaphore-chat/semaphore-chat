@@ -66,7 +66,7 @@ object SettingsText {
     const val SOUNDS = "Sounds"
     const val NOTIFICATION_SOUNDS = "Notification sounds"
     const val NOTIFICATION_SOUNDS_DESCRIPTION = "Play a sound when a notification arrives."
-    const val SOUND = "Sound"
+    const val SOUNDS_IN_ANDROID_SETTINGS = "Sounds in Android settings"
     const val DO_NOT_DISTURB = "Do Not Disturb"
     const val DO_NOT_DISTURB_DESCRIPTION = "No notifications between these times, in this device's time zone."
     const val FROM = "From"
@@ -159,6 +159,12 @@ object AboutText {
     const val SOURCE_URL = "https://github.com/semaphore-chat/semaphore-chat"
     const val THIRD_PARTY = "Third-party licences"
     const val LIBRARIES_TITLE = "Bundled libraries"
+    const val LOGGING = "Logging"
+    const val DEBUG_LOGGING = "Debug logging"
+    const val DEBUG_LOGGING_DESCRIPTION = "Records more detail for 24 hours. Logs stay on this device."
+    const val EXPORT_LOGS = "Export logs"
+    const val EXPORT_FAILED = "Couldn't export logs. Try again."
+    const val DEBUG_FAILED = "Couldn't change debug logging. Try again."
 
     /** The heading over the full licence texts, below the short list. */
     const val FULL_LICENCES = "Full licence texts"
@@ -176,6 +182,21 @@ object AboutText {
     /** "Version 0.13.0": the list's foot and the About page. */
     fun version(name: String) = "Version $name"
 }
+
+/** Settings > About as drawn: the build's version and the logging controls. */
+data class AboutModel(
+    val version: String,
+    val debugLogging: Boolean = false,
+    val exporting: Boolean = false,
+    val error: String? = null,
+)
+
+/** Settings > About's logging actions: the 24-hour debug switch and the log export. */
+class AboutActions(
+    val onDebugLogging: (Boolean) -> Unit = {},
+    val onExportLogs: () -> Unit = {},
+    val onDismissError: () -> Unit = {},
+)
 
 /**
  * Settings > Privacy as drawn: still loading (neither [ready] nor [failedRead]), a read that
@@ -214,16 +235,12 @@ enum class ChannelLevel(val label: String, val description: String) {
     Nothing("Nothing", "No channel notifications. You can still choose per channel."),
 }
 
-/** The notification sound (the web's `SOUND_OPTIONS`). */
-enum class SoundChoice(val label: String) { Default("Default"), Mention("Mention"), DirectMessage("Direct message") }
-
 /** The fields the form edits (the web's `NotificationSettingsValues`); every one is always set. */
 data class NotificationValues(
     val enabled: Boolean = true,
     val dmNotifications: Boolean = true,
     val channelLevel: ChannelLevel = ChannelLevel.Mentions,
     val playSound: Boolean = true,
-    val sound: SoundChoice = SoundChoice.Default,
     val doNotDisturb: Boolean = false,
     val dndStart: String = DEFAULT_DND_START,
     val dndEnd: String = DEFAULT_DND_END,
@@ -234,7 +251,6 @@ data class NotificationValues(
         dmNotifications != saved.dmNotifications,
         channelLevel != saved.channelLevel,
         playSound != saved.playSound,
-        sound != saved.sound,
         doNotDisturb != saved.doNotDisturb,
         dndStart != saved.dndStart,
         dndEnd != saved.dndEnd,
@@ -274,6 +290,8 @@ class NotificationsActions(
     val onRetry: () -> Unit = {},
     /** Back was pressed with unsaved changes: the bar is flagged and the section stays. */
     val onFlag: () -> Unit = {},
+    /** Opens this app's notification settings, where per-channel sounds live. */
+    val onOpenSystemSettings: () -> Unit = {},
 )
 
 // ----- profile -------------------------------------------------------------------------------------

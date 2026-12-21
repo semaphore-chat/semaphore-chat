@@ -162,7 +162,7 @@ export function createMockDatabase(): MockDatabaseService {
     $connect: jest.fn().mockResolvedValue(undefined),
     $disconnect: jest.fn().mockResolvedValue(undefined),
     $transaction: jest.fn((callback) => callback(mockDb)),
-    $queryRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([]),
     $executeRaw: jest.fn(),
     $on: jest.fn(),
 

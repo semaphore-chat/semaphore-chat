@@ -21,7 +21,7 @@ use crate::platform::{Clock, CoreEvent, EventSink, MediaEngine};
 use crate::realtime::Realtime;
 use crate::retry::FailedQueries;
 use crate::send::PendingSend;
-use crate::store::{Window, project};
+use crate::store::{Window, channel_ref, project};
 use std::collections::{HashMap, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
@@ -63,8 +63,17 @@ pub(crate) enum Effect {
     EndCall,
     /// Upload this send's waiting files.
     Upload(String),
-    /// Release a pending attachment slot on this message: a file the user gave up on.
-    ReleaseSlot(String),
+    /// Release a pending attachment slot on this message: a file the user gave up on. The upload
+    /// id makes each removal its own effect, so two quick removals aren't taken for one.
+    ReleaseSlot {
+        message_id: String,
+        upload_id: u64,
+    },
+    /// Delete a message left empty when its last file was removed.
+    DropEmptyMessage {
+        message_id: String,
+        upload_id: u64,
+    },
     /// Read a message again after a `deleteMessage`, for a reader who may see removed ones: a
     /// moderator's removal keeps the row, a delete takes it away.
     RefetchMessage(String),
@@ -127,6 +136,19 @@ pub(crate) struct State {
     pub retry_seed: u64,
     /// Why the last session ended. Cleared by the next sign-in.
     pub sign_out_reason: Option<SignOutReason>,
+    /// Why the server said it is ending the live session (`sessionTerminated`), until the session
+    /// ends and takes it (`end_session`). The reason only picks which of our sentences is shown;
+    /// it ends nothing. Forgotten by a connect, a sign-in and a sign-out, so a reason the session
+    /// survived is never shown later.
+    pub termination: Option<SignOutReason>,
+    /// Numbers every way a session starts (sign-in, restore, browser redeem), and ends with a
+    /// sign-out or `cancel_restore`: a result that finds another number here is stale and writes
+    /// nothing.
+    pub sign_in_attempt: u64,
+    /// Whether the attempt numbered `sign_in_attempt` is a new sign-in (password, registration
+    /// that signs in, or browser redeem), not a restore. Superseding it abandons any login the
+    /// backend holds; a restore's rotated token must be kept.
+    pub sign_in_is_new: bool,
     pub windows: HashMap<Conversation, Window>,
     pub main_conversation: Option<Conversation>,
     pub thread_conversation: Option<Conversation>,
@@ -213,6 +235,9 @@ impl State {
             failed_queries: FailedQueries::default(),
             retry_seed: 0,
             sign_out_reason: None,
+            termination: None,
+            sign_in_attempt: 0,
+            sign_in_is_new: false,
             windows: HashMap::new(),
             main_conversation: None,
             thread_conversation: None,
@@ -275,6 +300,7 @@ impl State {
 
     pub fn set_connection(&mut self, connection: ConnectionState) {
         if self.connection != connection {
+            log::debug!("connection state={connection:?}");
             self.connection = connection;
             self.outbox
                 .push(CoreEvent::ConnectionChanged { state: connection });
@@ -315,6 +341,7 @@ impl State {
         let fresh = self.cache.get(&key).is_some_and(|entry| !entry.stale);
         let waiting = self.failed_queries.waiting(&key, self.w4_platform.now_ms);
         if !fresh && !self.fetching.contains_key(&key) && !waiting {
+            log::debug!("cache miss op={}", key.op());
             self.fetching.insert(key.clone(), false);
             self.push_effect(Effect::FetchQuery(key));
         }
@@ -435,10 +462,11 @@ impl State {
         };
         let uploads = self.upload_views();
         let editing = &self.actions.pending_edits;
+        let channels = |id: &str| channel_ref(cache, id);
         let mut changes = Vec::new();
         for (conversation, window) in &mut self.windows {
             let ops = window.take_ops(|row| {
-                let mut view = project(row, &me_id, &mut author, &uploads);
+                let mut view = project(row, &me_id, &mut author, &uploads, &channels);
                 view.edit_pending = editing.contains_key(&row.message.dto.id);
                 view
             });
@@ -631,6 +659,7 @@ impl Core {
             }
             for key in state.failed_queries.due_shown(now) {
                 if !state.fetching.contains_key(&key) {
+                    log::debug!("query retry due op={}", key.op());
                     state.fetching.insert(key.clone(), false);
                     state.push_effect(Effect::FetchQuery(key));
                 }
@@ -776,7 +805,10 @@ impl Core {
             Effect::RefreshToken => self.refresh_token().await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
             Effect::Upload(nonce) => self.run_uploads(nonce).await,
-            Effect::ReleaseSlot(message_id) => self.release_slot(message_id).await,
+            Effect::ReleaseSlot { message_id, .. } => self.release_slot(message_id).await,
+            Effect::DropEmptyMessage { message_id, .. } => {
+                self.drop_empty_message(message_id).await
+            }
             Effect::RefetchMessage(message_id) => self.refetch_message(message_id).await,
             Effect::Idle(idle) => self.send_idle(idle).await,
             Effect::AutoReadNotifications(ids) => self.run_auto_read_notifications(ids).await,
@@ -811,9 +843,13 @@ impl Core {
     /// it doesn't: coming back to the window reads the one on screen (`w2_auto_read`).
     pub fn set_focused(&self, focused: bool) {
         self.write(|state, _| {
+            if state.focused != focused {
+                log::debug!("app focus active={focused}");
+            }
             state.focused = focused;
             if focused && let Some(conversation) = state.main_conversation.clone() {
                 state.w2_auto_read(&conversation);
+                state.w2_withdraw_conversation(&conversation, None);
             }
         });
     }
@@ -830,6 +866,7 @@ impl Core {
 
     /// The OS is about to suspend us. Safe to call twice.
     pub fn suspend(&self) {
+        log::debug!("app lifecycle suspend");
         self.write(|state, _| state.set_connection(ConnectionState::Suspended));
         if let Some(services) = self.services() {
             services.realtime.suspend();
@@ -864,6 +901,11 @@ impl Core {
                 stale_queries: Vec::new(),
             }
         });
+        log::debug!(
+            "app lifecycle resume reconnect_socket={} refresh_token={}",
+            plan.reconnect_socket,
+            plan.refresh_token
+        );
         self.tell_transport(&plan);
         // A call that dropped while asleep tries again now, not after what's left of its backoff.
         self.tell_media();
@@ -906,6 +948,11 @@ impl Core {
                 }
             }
         });
+        log::debug!(
+            "network changed available={} reconnect_socket={} restart={restart} nudge={nudge}",
+            matches!(network, NetworkState::Available),
+            plan.reconnect_socket
+        );
         self.tell_transport(&plan);
         if let Some(services) = self.services() {
             if restart {

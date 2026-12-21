@@ -5,7 +5,7 @@ use crate::{Inner, lock};
 use semaphore_wire::enums::{FileType, SpanType};
 use semaphore_wire::types::{
     AttachmentDto, MessageDto, MessageReactionsDto, NewMessagePayloadDto, NewThreadReplyPayloadDto,
-    ReactionDto, ReplyToPreviewDto, SpanDto,
+    ReactionDto, ReplyToPreviewDto, SpanDto, WebhookInfoDto,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -507,6 +507,9 @@ pub(crate) fn send(
 /// What a `post_as` message carries besides its text.
 #[derive(Default)]
 pub(crate) struct PostExtras {
+    /// The message's spans as given, instead of the plain text (and any emoji or mention) built
+    /// from `text`.
+    pub spans: Vec<SendSpan>,
     /// A custom emoji after the text: its id and name.
     pub emoji: Option<(String, String)>,
     /// A link preview, as the server's unfurler would have made it.
@@ -515,6 +518,8 @@ pub(crate) struct PostExtras {
     pub mention: Option<(String, String)>,
     /// Files it carries (a replay clip's, W4).
     pub attachments: Vec<AttachmentDto>,
+    /// The webhook a post came through: its name and picture, with no author.
+    pub webhook: Option<WebhookInfoDto>,
 }
 
 /// Where a `post_as` message goes.
@@ -528,32 +533,38 @@ pub(crate) enum PostTarget<'a> {
 pub(crate) fn post_as(
     inner: &Inner,
     target: PostTarget<'_>,
-    author_id: &str,
+    author_id: Option<&str>,
     text: &str,
     broadcast: bool,
     extras: PostExtras,
 ) -> Result<MessageDto, SendFailure> {
-    let mut spans = vec![span_from(&SendSpan {
-        kind: "PLAINTEXT".into(),
-        text: Some(text.to_owned()),
-        ..SendSpan::default()
-    })];
-    if let Some((id, name)) = &extras.emoji {
-        spans.push(span_from(&SendSpan {
-            kind: "EMOJI".into(),
-            text: Some(format!(":{name}:")),
-            emoji_id: Some(id.clone()),
+    let webhook = extras.webhook.clone();
+    let spans = if !extras.spans.is_empty() {
+        extras.spans.iter().map(span_from).collect()
+    } else {
+        let mut spans = vec![span_from(&SendSpan {
+            kind: "PLAINTEXT".into(),
+            text: Some(text.to_owned()),
             ..SendSpan::default()
-        }));
-    }
-    if let Some((user_id, username)) = &extras.mention {
-        spans.push(span_from(&SendSpan {
-            kind: "USER_MENTION".into(),
-            text: Some(format!("@{username}")),
-            user_id: Some(user_id.clone()),
-            ..SendSpan::default()
-        }));
-    }
+        })];
+        if let Some((id, name)) = &extras.emoji {
+            spans.push(span_from(&SendSpan {
+                kind: "EMOJI".into(),
+                text: Some(format!(":{name}:")),
+                emoji_id: Some(id.clone()),
+                ..SendSpan::default()
+            }));
+        }
+        if let Some((user_id, username)) = &extras.mention {
+            spans.push(span_from(&SendSpan {
+                kind: "USER_MENTION".into(),
+                text: Some(format!("@{username}")),
+                user_id: Some(user_id.clone()),
+                ..SendSpan::default()
+            }));
+        }
+        spans
+    };
     let link_previews = extras
         .link_preview
         .and_then(|preview| serde_json::from_value(preview).ok())
@@ -575,7 +586,7 @@ pub(crate) fn post_as(
     };
     let message = MessageDto {
         attachments: extras.attachments,
-        author_id: Some(author_id.to_owned()),
+        author_id: author_id.map(str::to_owned),
         channel_id: channel_id.clone(),
         client_nonce: None,
         deleted_at: None,
@@ -597,7 +608,7 @@ pub(crate) fn post_as(
         reply_to_id: None,
         sent_at: inner.now(),
         spans,
-        webhook: None,
+        webhook,
     };
     let mut count_update = None;
     let (notifications, dm_members) = {
@@ -902,6 +913,11 @@ pub(crate) fn unread_counts(inner: &Inner) -> Value {
             }
             if inner.scenario.dm_ids.contains(context) {
                 body["directMessageGroupId"] = Value::from(context.clone());
+                body["mentionCount"] = Value::from(crate::social::dm_mention_count(
+                    &data,
+                    &inner.scenario.me.id,
+                    context,
+                ));
             } else {
                 body["channelId"] = Value::from(context.clone());
             }

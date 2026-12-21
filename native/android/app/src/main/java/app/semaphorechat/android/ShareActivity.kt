@@ -15,8 +15,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.IntentCompat
 
 /**
  * The share sheet's target (#1178): `SEND` and `SEND_MULTIPLE` from other apps land here, and
@@ -29,23 +29,40 @@ import androidx.annotation.VisibleForTesting
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.d(TAG, "activity created action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         // Recreated (it never is: it finishes at once) or replayed from recents: nothing new.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            AppLog.d(TAG, "share received action=${intent.action ?: "none"} mime=${intent.type ?: "none"} items=${shareItemCount(intent)}")
             val request = readShare(intent, packageName, ::providerOwner)?.let { keepReadable(it, ::canRead) }
             if (request == null) {
-                Log.w(TAG, "share refused: nothing usable")
+                AppLog.w(TAG, "share refused: nothing usable")
             } else {
                 try {
                     startActivity(forward(this, request))
                 } catch (_: SecurityException) {
                     // A grant the system still won't pass on: the share is dropped, the app stays up.
-                    Log.w(TAG, "share refused: no grant to pass on")
+                    AppLog.w(TAG, "share refused: no grant to pass on")
                 } catch (_: ActivityNotFoundException) {
-                    Log.w(TAG, "share refused: no app screen")
+                    AppLog.w(TAG, "share refused: no app screen")
                 }
             }
         }
         finish()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLog.d(TAG, "activity started action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLog.d(TAG, "activity stopped action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        AppLog.d(TAG, "activity destroyed action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
     }
 
     /**
@@ -101,6 +118,15 @@ class ShareActivity : Activity() {
  * [request] with only the files this app can read ([canRead]); the others are counted as refused,
  * so the picker says so. Null when nothing is left to show.
  */
+private fun shareItemCount(intent: Intent): Int {
+    val extra = if (intent.action == Intent.ACTION_SEND) {
+        if (IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) != null) 1 else 0
+    } else {
+        IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.size ?: 0
+    }
+    return if (extra > 0) extra else intent.clipData?.itemCount ?: 0
+}
+
 fun keepReadable(request: ShareRequest, canRead: (Uri) -> Boolean): ShareRequest? {
     val readable = request.streams.filter(canRead)
     val unreadable = request.streams.size - readable.size

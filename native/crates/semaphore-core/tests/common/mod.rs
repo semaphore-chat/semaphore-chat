@@ -228,6 +228,8 @@ pub struct FakeBackend {
     pub page_requests: AtomicU64,
     /// Holds the next page until this fires, to test what happens while one is in flight.
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next channel page fails with this, after its gate.
+    pub page_error: Mutex<Option<BackendError>>,
     /// Likewise for the next around-page.
     pub around_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub unread: Mutex<Vec<Value>>,
@@ -237,6 +239,10 @@ pub struct FakeBackend {
     /// The next unread-counts read waits for this.
     pub unread_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channels: Mutex<Vec<Value>>,
+    /// What the next channel-list read fails with, while set.
+    pub channels_error: Mutex<Option<BackendError>>,
+    /// Holds the next channel-list read until this fires.
+    pub channels_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channel_requests: AtomicU64,
     pub presence_requests: AtomicU64,
     pub user_requests: AtomicU64,
@@ -244,9 +250,13 @@ pub struct FakeBackend {
     pub access_token: Mutex<String>,
     pub server_url: Mutex<Option<String>>,
     pub logged_out: AtomicU64,
+    /// How many times core told the backend to abandon a sign-in.
+    pub abandoned: AtomicU64,
     pub refreshes: AtomicU64,
     /// Every member, in order. Served a page at a time, with a token while more remain.
     pub members: Mutex<Vec<Value>>,
+    /// What member search answers when set; otherwise one member, ava.
+    pub member_search_results: Mutex<Option<Vec<Value>>>,
     pub member_page_requests: AtomicU64,
     /// A broken server: every member page is empty and says more follow.
     pub endless_member_pages: Mutex<bool>,
@@ -277,10 +287,18 @@ pub struct FakeBackend {
     pub community_requests: AtomicU64,
     /// A session survives from an earlier run.
     pub stored_session: Mutex<bool>,
+    /// What the secret store last did, as `session_storage` says.
+    pub storage: Mutex<semaphore_core::backend::SessionStorage>,
     /// What a refresh fails with, while set.
     pub refresh_error: Mutex<Option<BackendError>>,
     /// Each upload: name, size, resource id.
     pub uploads: Mutex<Vec<(String, usize, Option<String>)>>,
+    /// Holds the next upload after it starts until this fires.
+    pub upload_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Holds the next attach until this fires.
+    pub attach_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The last upload's progress callback, to call after it was cancelled.
+    pub upload_progress: Mutex<Option<semaphore_core::backend::UploadProgress>>,
     /// The next upload fails with this.
     pub upload_error: Mutex<Option<BackendError>>,
     /// With `upload_error`: let this many uploads succeed first (one-shot).
@@ -422,10 +440,40 @@ impl SessionBackend for FakeBackend {
         *self.stored_session.lock().unwrap()
     }
 
+    fn session_storage(&self) -> semaphore_core::backend::SessionStorage {
+        *self.storage.lock().unwrap()
+    }
+
+    fn abandon_sign_in(&self) {
+        self.abandoned.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Scripted like the sign-in screen's probe, under its own op name (`probe_other`), and it
+    /// records the address asked but never `server_url`: the other server is not the one in use.
+    async fn probe_other(
+        &self,
+        server_url: String,
+    ) -> BackendResult<semaphore_core::model::ServerInfo> {
+        let settings: wire::PublicSettingsResponseDto =
+            self.w3.run("probe_other", &[server_url.as_str()]).await?;
+        Ok(semaphore_core::model::ServerInfo::from_settings(
+            server_url, &settings, false,
+        ))
+    }
+
     async fn auth_controller_login(
         &self,
         _: wire::LoginRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
+        // Only a held login is recorded (`w3.hold("login")`), so a test can wait for it to start.
+        let gate = self.w3.gates.lock().unwrap().remove("login");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("login".into());
+            let _ = gate.await;
+        }
+        if let Some(error) = self.w3.errors.lock().unwrap().remove("login") {
+            return Err(error);
+        }
         if *self.login_fails.lock().unwrap() {
             return Err(refused());
         }
@@ -437,6 +485,11 @@ impl SessionBackend for FakeBackend {
         _: wire::RefreshRequestDto,
     ) -> BackendResult<wire::LoginResponseDto> {
         self.refreshes.fetch_add(1, Ordering::SeqCst);
+        let gate = self.w3.gates.lock().unwrap().remove("refresh");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("refresh".into());
+            let _ = gate.await;
+        }
         if let Some(error) = self.refresh_error.lock().unwrap().clone() {
             return Err(error);
         }
@@ -447,6 +500,11 @@ impl SessionBackend for FakeBackend {
         &self,
         _: wire::LogoutRequestDto,
     ) -> BackendResult<wire::LogoutResponseDto> {
+        let gate = self.w3.gates.lock().unwrap().remove("logout");
+        if let Some(gate) = gate {
+            self.w3.calls.lock().unwrap().push("logout".into());
+            let _ = gate.await;
+        }
         self.logged_out.fetch_add(1, Ordering::SeqCst);
         decoded(json!({ "message": "bye" }))
     }
@@ -499,7 +557,15 @@ impl CommunitiesBackend for FakeBackend {
         _: String,
     ) -> BackendResult<Vec<wire::ChannelDto>> {
         self.channel_requests.fetch_add(1, Ordering::SeqCst);
-        decoded(Value::Array(self.channels.lock().unwrap().clone()))
+        let channels = self.channels.lock().unwrap().clone();
+        let gate = self.channels_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        if let Some(error) = self.channels_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        decoded(Value::Array(channels))
     }
 
     async fn channel_permissions_controller_get_my_community_channel_permissions(
@@ -593,6 +659,9 @@ impl CommunitiesBackend for FakeBackend {
         _: Option<i64>,
     ) -> BackendResult<Vec<wire::MembershipResponseDto>> {
         self.member_search_requests.fetch_add(1, Ordering::SeqCst);
+        if let Some(results) = self.member_search_results.lock().unwrap().clone() {
+            return decoded(Value::Array(results));
+        }
         decoded(json!([{
             "id": "m1", "userId": "ava", "communityId": "comm", "joinedAt": "2026-09-22T18:00:00.000Z",
             "roles": [], "user": user_json("ava"),
@@ -634,6 +703,9 @@ impl MessagesBackend for FakeBackend {
         let gate = self.gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
+        }
+        if let Some(error) = self.page_error.lock().unwrap().take() {
+            return Err(error);
         }
         Ok(page)
     }
@@ -975,10 +1047,15 @@ impl FilesBackend for FakeBackend {
         progress: semaphore_core::backend::UploadProgress,
     ) -> BackendResult<wire::FileUploadResponseDto> {
         let size = file.bytes.len();
+        *self.upload_progress.lock().unwrap() = Some(progress.clone());
         self.uploads
             .lock()
             .unwrap()
             .push((file.filename.clone(), size, file.resource_id.clone()));
+        let gate = self.upload_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let fail_now = {
             let mut after = self.upload_error_after.lock().unwrap();
             match after.as_mut() {
@@ -1018,6 +1095,10 @@ impl FilesBackend for FakeBackend {
             .lock()
             .unwrap()
             .push((id.clone(), body.file_id.map(|id| id.to_string())));
+        let gate = self.attach_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         Ok(message(&id, ME, "with files"))
     }
 

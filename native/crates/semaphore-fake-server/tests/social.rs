@@ -836,7 +836,7 @@ async fn the_unread_count_comes_from_the_same_store() {
     assert_eq!(count["count"], 6);
     let (_, list) = get(&client, &base, "/api/notifications").await;
     assert_eq!(list["unreadCount"], 6);
-    // Dismissing doesn't read: the count is unchanged.
+    // Dismissing an unread row leaves it out of the count, as the real server does.
     post(
         &client,
         &base,
@@ -848,7 +848,7 @@ async fn the_unread_count_comes_from_the_same_store() {
     )
     .await;
     let (_, count) = get(&client, &base, "/api/notifications/unread-count").await;
-    assert_eq!(count["count"], 6);
+    assert_eq!(count["count"], 5);
 }
 
 #[tokio::test]
@@ -1767,6 +1767,80 @@ async fn control_post_as_with_a_mention_notifies_the_mentioned_user() {
 }
 
 #[tokio::test]
+async fn control_post_as_takes_the_spans_it_is_given_and_stores_them() {
+    let (server, client, base) = showcase().await;
+    let mut me = connect_as(&base, &id("me")).await;
+    let spans = json!([
+        { "type": "PLAINTEXT", "text": "see " },
+        { "type": "CHANNEL_MENTION", "channelId": id("cc-lfg"), "text": "#wrong" },
+        { "type": "PLAINTEXT", "text": " soon" },
+    ]);
+    let (status, posted) = post(
+        &client,
+        &base,
+        "/__control/post_as",
+        json!({
+            "channelId": id("cc-general"),
+            "authorId": id("u-marcus"),
+            "spans": spans,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{posted}");
+    let heard = settle(&server, &mut [&mut me]).await;
+    assert_eq!(names(&heard[0]), vec!["newMessage"]);
+    let sent = heard[0][0].1["message"]["spans"]
+        .as_array()
+        .expect("the message's spans");
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["type"], "PLAINTEXT");
+    assert_eq!(sent[0]["text"], "see ");
+    assert_eq!(sent[1]["type"], "CHANNEL_MENTION");
+    assert_eq!(sent[1]["channelId"], id("cc-lfg"));
+    assert_eq!(sent[1]["text"], "#wrong");
+    assert_eq!(sent[2]["type"], "PLAINTEXT");
+    assert_eq!(sent[2]["text"], " soon");
+    let (status, page) = get(
+        &client,
+        &base,
+        &format!("/api/messages/channel/{}?limit=100", id("cc-general")),
+    )
+    .await;
+    assert_eq!(status, 200, "{page}");
+    let stored = page["messages"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .find(|message| message["id"] == posted["id"])
+        .expect("the posted message is stored");
+    assert_eq!(
+        stored["spans"], heard[0][0].1["message"]["spans"],
+        "the store keeps the spans it broadcast"
+    );
+
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/post_as",
+        json!({ "channelId": id("cc-general"), "authorId": id("u-marcus") }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = post(
+        &client,
+        &base,
+        "/__control/post_as",
+        json!({
+            "channelId": id("cc-general"),
+            "authorId": id("u-marcus"),
+            "spans": [],
+        }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+}
+
+#[tokio::test]
 async fn control_friend_request_as_is_a_received_request_me_can_accept() {
     let (server, client, base) = showcase().await;
     let mut me = connect_as(&base, &id("me")).await;
@@ -1810,4 +1884,44 @@ async fn control_friend_request_as_is_a_received_request_me_can_accept() {
         .await;
         assert_eq!(status, 400);
     }
+}
+
+/// Clients take the DMs' mention counts off the notification count, so the two must agree.
+#[tokio::test]
+async fn a_dms_mention_count_is_its_unread_notifications() {
+    let (_server, client, base) = showcase().await;
+    let (_, list) = get(&client, &base, "/api/notifications?limit=100").await;
+    let (_, counts) = get(&client, &base, "/api/read-receipts/unread-counts").await;
+    let mut with_mentions = 0;
+    for count in counts.as_array().unwrap() {
+        let Some(dm) = count["directMessageGroupId"].as_str() else {
+            continue;
+        };
+        let unread = list["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                row["directMessageGroupId"] == dm
+                    && row["read"] == false
+                    && row["dismissed"] == false
+                    && row["type"] != "THREAD_REPLY"
+            })
+            .count();
+        assert_eq!(count["mentionCount"], unread, "{dm}");
+        with_mentions += usize::from(unread > 0);
+    }
+    assert!(with_mentions > 0, "the showcase has an unread DM");
+
+    let (status, _) = post(&client, &base, "/api/notifications/read-all", Value::Null).await;
+    assert!((200..300).contains(&status), "{status}");
+    let (_, counts) = get(&client, &base, "/api/read-receipts/unread-counts").await;
+    assert!(
+        counts
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|count| count["directMessageGroupId"].is_string())
+            .all(|count| count["mentionCount"] == 0)
+    );
 }

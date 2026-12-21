@@ -29,6 +29,10 @@ export class UserEntity implements User {
   avatarUrl: string | null;
   bannerUrl: string | null;
   lastSeen: Date | null;
+
+  @Exclude()
+  @ApiHideProperty()
+  lastActiveAt: Date | null;
   displayName: string | null;
 
   // Profile fields

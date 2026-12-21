@@ -48,9 +48,14 @@ import uniffi.semaphore.ServerInputException
 import uniffi.semaphore.ServerScheme as CoreServerScheme
 import uniffi.semaphore.InviteLink
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.SignInProblem
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.canonicalServerUrl
+import uniffi.semaphore.retryDelay
 import uniffi.semaphore.serverInputFromSaved
+import uniffi.semaphore.signInProblem
+import uniffi.semaphore.signInProblemText
+import uniffi.semaphore.signOutNotice
 import uniffi.semaphore.splitServerInput
 
 /** The last community opened on each server, so a cold start opens it again (as Discord does). */
@@ -59,14 +64,14 @@ interface LastCommunity {
     fun set(server: String, communityId: String)
 }
 
-/** The notice a refused or ended session leaves on the sign-in screen. */
-const val SESSION_ENDED = "Your session ended. Sign in again."
+private const val TAG = "SemaphoreModel"
 
 /** A link to a community or channel this account is not in (or that is gone). */
 const val LINK_NO_ACCESS = "You don't have access to that, or it no longer exists."
 
 /**
- * Tells the model when the device gets a network, for as long as the handle it returns is open.
+ * Tells the model when the device gets a network, for as long as the handle it returns is open. The
+ * one it already has when the watch starts is not news.
  * The platform part is thin (a `ConnectivityManager` callback); the model's logic stays JVM-testable.
  */
 fun interface NetworkWatch {
@@ -74,6 +79,20 @@ fun interface NetworkWatch {
 
     companion object {
         val None = NetworkWatch { AutoCloseable { } }
+    }
+}
+
+/**
+ * Tells a network that came up from [alreadyThere], the one in use when the callback was
+ * registered: Android reports that one at once, which is no reason to try the server again.
+ */
+internal class NewNetworks(private var alreadyThere: Any?) {
+    @Synchronized
+    fun cameUp(network: Any): Boolean {
+        val known = network == alreadyThere
+        // Only the first report can be about it: later it went away and came back.
+        alreadyThere = null
+        return !known
     }
 }
 
@@ -117,6 +136,8 @@ class AppModel(
     private val communityRules: CommunityAddRules = CommunityAddRules.Core,
     /** The conversations opened last: the share picker's Recent (#1178). Cleared at sign-out. */
     val recents: RecentConversations = RecentConversations.InMemory(),
+    /** Whether the app is on screen: a failed restore retries by itself only while it is. */
+    private val inForeground: () -> Boolean = { true },
 ) {
     val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
 
@@ -221,12 +242,20 @@ class AppModel(
     private var networkHandle: AutoCloseable? = null
     private var networkRetry: Job? = null
 
+    private val retryLock = Any()
+    private var retryFailures = 0
+    private var retryTimer: Job? = null
+    private var restoreRunning = false
+    private var restoreAttempt = 0L
+
     /** Leave community's question; before [init], whose collectors already read it. */
     private val communityLeaveState = MutableStateFlow<CommunityLeave?>(null)
 
     init {
-        // While the restore can't reach the server, a returning network retries it.
-        scope.launch { startState.collect { watchNetwork(it is StartState.Unreachable) } }
+        // While the restore can't reach the server, a returning network or foreground retries it.
+        scope.launch {
+            startState.collect { watchNetwork() }
+        }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
         // A community's Overview form lives while its settings are open (a rotation keeps it).
@@ -296,20 +325,58 @@ class AppModel(
 
     // ----- start ---------------------------------------------------------------------------
 
-    private fun restore(server: String) {
-        startState.value = StartState.Restoring(server)
-        navigator.reset(Route.Start)
+    /**
+     * One attempt at a time. A [retry] only follows an unreachable one: a timer that fires as the
+     * user leaves for the sign-in screen does nothing.
+     */
+    private fun restore(server: String, retry: Boolean = false) {
+        // Core's number for this attempt, taken in the same step as ours: after "Sign in again" or a
+        // newer sign-in, core starts nothing for it.
+        var ticket = 0uL
+        val attempt = synchronized(retryLock) {
+            if (restoreRunning) return
+            if (retry && startState.value !is StartState.Unreachable) return
+            restoreRunning = true
+            retryTimer?.cancel()
+            retryTimer = null
+            startState.value = StartState.Restoring(server)
+            ticket = core.restoreTicket()
+            ++restoreAttempt
+        }
+        if (!retry) navigator.reset(Route.Start)
         scope.launch {
+            // Left for the sign-in screen before this ran: there is nothing to restore any more.
+            if (synchronized(retryLock) { restoreAttempt != attempt }) return@launch
             val outcome = try {
-                core.restoreSession(server)
+                core.restoreSessionWith(server, ticket)
             } catch (failure: CoreException) {
                 RestoreOutcome.Unreachable(uniffi.semaphore.ErrorView("", failure.message.orEmpty(), true, null))
             }
+            val current = synchronized(retryLock) {
+                if (restoreAttempt != attempt) return@synchronized false
+                restoreRunning = false
+                // In the same step as the check: [useAnotherServer] comes wholly before or after.
+                if (outcome is RestoreOutcome.Unreachable) {
+                    startState.value = StartState.Unreachable(
+                        server,
+                        outcome.error.code,
+                        errorText(outcome.error.code, outcome.error.message),
+                    )
+                    scheduleRetry(outcome.error.retryAfterMs)
+                }
+                true
+            }
+            if (!current) return@launch
             when (outcome) {
-                RestoreOutcome.SignedIn -> Unit // onSession opens the Lounge.
+                RestoreOutcome.SignedIn -> {
+                    // onSession opens the Lounge; a success starts the failures again.
+                    cancelRetryTimer()
+                    synchronized(retryLock) { retryFailures = 0 }
+                }
                 // No session came back: a tap from before it (a notification of the session that
                 // ended) is not for the next one, and the sign-in screen is not a place to keep it.
                 RestoreOutcome.NoSession -> {
+                    stopAutomaticRetry(resetFailures = true)
                     recents.clear()
                     onRestoredSignedOut()
                     dropPendingLink()
@@ -317,16 +384,13 @@ class AppModel(
                 }
                 RestoreOutcome.Refused -> {
                     // A session revoked while the app wasn't running: its recent conversations go too.
+                    stopAutomaticRetry(resetFailures = true)
                     recents.clear()
                     onRestoredSignedOut()
                     dropPendingLink()
-                    refused(server)
+                    refused(server, noticeForLastSignOut())
                 }
-                is RestoreOutcome.Unreachable -> startState.value = StartState.Unreachable(
-                    server,
-                    outcome.error.code,
-                    errorText(outcome.error.code, outcome.error.message),
-                )
+                is RestoreOutcome.Unreachable -> Unit // Shown above.
             }
         }
     }
@@ -335,7 +399,7 @@ class AppModel(
      * The session is over: sign in again on the same server, saying why ([notice]; none after a
      * deliberate sign-out).
      */
-    private suspend fun refused(server: String, notice: String? = SESSION_ENDED) {
+    private suspend fun refused(server: String, notice: String?) {
         val info = (runCatching { core.probeServer(server) }.getOrNull() as? ProbeOutcome.Ok)?.info
         if (info == null || info.needsSetup) {
             toConnect(server, notice)
@@ -344,35 +408,107 @@ class AppModel(
         }
     }
 
-    fun retryRestore() {
-        lastServer?.let(::restore)
+    /** What core says about the last session's end, in the sign-in screen's words. */
+    private fun noticeForLastSignOut(): String? = core.lastSignOut()?.let { signOutNotice(it) }
+
+    private fun cancelRetryTimer() = synchronized(retryLock) {
+        retryTimer?.cancel()
+        retryTimer = null
     }
 
-    private fun watchNetwork(on: Boolean) = synchronized(networkLock) {
-        if (on) {
-            if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
-        } else {
-            networkHandle?.close()
-            networkHandle = null
+    private fun stopAutomaticRetry(resetFailures: Boolean = false) {
+        cancelRetryTimer()
+        synchronized(networkLock) {
+            networkRetry?.cancel()
+            networkRetry = null
+        }
+        if (resetFailures) synchronized(retryLock) { retryFailures = 0 }
+    }
+
+    /** The server couldn't be reached: try again after core's delay, while the app is on screen. */
+    private fun scheduleRetry(retryAfterMs: ULong?) = synchronized(retryLock) {
+        val failures = ++retryFailures
+        if (!inForeground()) return@synchronized
+        val waitMs = retryDelay(failures.toUInt(), retryAfterMs).toMillis()
+        retryTimer?.cancel()
+        retryTimer = scope.launch {
+            delay(waitMs)
+            synchronized(retryLock) { retryTimer = null }
+            if (inForeground()) retryRestore()
+        }
+    }
+
+    fun retryRestore() {
+        val server = lastServer ?: return
+        cancelRetryTimer()
+        restore(server, retry = true)
+    }
+
+    /** The app came on screen: an unreachable restore tries again, as a returning network does. */
+    fun appForegrounded() {
+        if (!inForeground()) return
+        if (startState.value !is StartState.Unreachable) return
+        synchronized(networkLock) {
+            networkRetry?.cancel()
+            networkRetry = scope.launch {
+                delay(networkDebounceMs)
+                if (inForeground() && startState.value is StartState.Unreachable) retryRestore()
+            }
+        }
+    }
+
+    /** The app left the screen: no restore retry runs while it is away. */
+    fun appBackgrounded() {
+        cancelRetryTimer()
+        synchronized(networkLock) {
             networkRetry?.cancel()
             networkRetry = null
         }
     }
 
+    /**
+     * One watch from the first unreachable start until the app is in or on the sign-in screen: a
+     * new one for each retry would hear of the network again and again. Reads the state as it is
+     * now, not as the collector saw it.
+     */
+    private fun watchNetwork() = synchronized(networkLock) {
+        when (startState.value) {
+            is StartState.Unreachable -> if (networkHandle == null) networkHandle = networks.watch(::onNetworkAvailable)
+            is StartState.Restoring -> Unit
+            else -> {
+                networkHandle?.close()
+                networkHandle = null
+                networkRetry?.cancel()
+                networkRetry = null
+            }
+        }
+    }
+
     private fun onNetworkAvailable() = synchronized(networkLock) {
+        if (!inForeground()) return@synchronized
         networkRetry?.cancel()
         networkRetry = scope.launch {
             delay(networkDebounceMs)
-            if (startState.value is StartState.Unreachable) retryRestore()
+            if (inForeground() && startState.value is StartState.Unreachable) retryRestore()
         }
     }
 
     fun useAnotherServer() {
+        // "Sign in again": a restore still in flight must not write over the sign-in screen. The
+        // number moves first, so one that is only starting sees it and asks core for nothing.
+        synchronized(retryLock) {
+            restoreAttempt++
+            restoreRunning = false
+            startState.value = StartState.Starting
+        }
+        core.cancelRestore()
+        stopAutomaticRetry(resetFailures = true)
         auth.clearBrowserNote()
         toConnect(lastServer.orEmpty(), notice = null)
     }
 
     private fun toConnect(url: String, notice: String?) {
+        stopAutomaticRetry()
         connectState.value = savedConnectState(url, notice)
         signInState.value = null
         auth.clear()
@@ -463,6 +599,7 @@ class AppModel(
     }
 
     private fun toSignIn(server: ServerSummary, notice: String?) {
+        stopAutomaticRetry()
         val previous = signInState.value
         signInState.value = SignInState(
             server = server,
@@ -484,13 +621,14 @@ class AppModel(
     fun signIn() {
         val state = signInState.value ?: return
         if (state.busy) return
+        stopAutomaticRetry()
         signInState.value = state.copy(busy = true, error = null)
         scope.launch {
             val error = try {
                 core.signIn(state.server.url, state.username.trim(), state.password)
-                (core.session() as? SessionState.SignInFailed)?.error?.let { errorText(it.code, it.message) }
-            } catch (failure: CoreException) {
-                failure.message ?: "Sign-in failed"
+                (core.session() as? SessionState.SignInFailed)?.error?.let { signInProblemText(signInProblem(it)) }
+            } catch (_: CoreException) {
+                signInProblemText(SignInProblem.SERVER)
             }
             // Success clears the form when the session opens the Lounge (onSession).
             if (error != null) signInState.update { it?.copy(busy = false, password = "", error = error) }
@@ -529,6 +667,7 @@ class AppModel(
     private fun onSession(session: SessionState) {
         when (session) {
             is SessionState.SignedIn -> if (!wasSignedIn) {
+                stopAutomaticRetry(resetFailures = true)
                 server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
                 store.communityAdd.server = server
@@ -577,6 +716,7 @@ class AppModel(
             }
             SessionState.SignedOut -> if (wasSignedIn) {
                 // Revoked, expired, or signed out elsewhere: back to sign-in, saying so.
+                stopAutomaticRetry()
                 synchronized(linkLock) {
                     wasSignedIn = false
                     pendingLink = null
@@ -596,7 +736,7 @@ class AppModel(
                 onSignedOut()
                 allOpenState.value = false
                 // Signing out on purpose is not "Your session ended".
-                val notice = if (deliberateSignOut) null else SESSION_ENDED
+                val notice = if (deliberateSignOut) null else noticeForLastSignOut()
                 deliberateSignOut = false
                 if (url == null) toConnect("", notice) else scope.launch { refused(url, notice) }
             }
@@ -674,6 +814,7 @@ class AppModel(
         if (tap.answer) {
             // Core holds the ring until the join runs: stop its ringtone now, without declining.
             runCatching { core.stopRingFor(tap.ring.dmGroupId) }
+            runCatching { AppLog.d(TAG, "call answered dm=${tap.ring.dmGroupId}") }
             answerState.value = AnswerRequest(tap.ring.dmGroupId, tap.ring.name)
         }
     }
@@ -685,6 +826,7 @@ class AppModel(
 
     /** The in-app ring's Decline: core stops the ring and tells the server. */
     fun declineRing() {
+        runCatching { AppLog.d(TAG, "call rejected dm=${ringing.value?.dmGroupId ?: "none"}") }
         scope.launch { runCatching { core.declineIncomingCall() } }
     }
 
@@ -903,26 +1045,19 @@ class AppModel(
     fun dmComposer(id: String): ComposerStore = store.dmComposer(id)
 
     /**
-     * A tapped #channel mention: opens it when it is a text channel of the community shown, or,
-     * where no community is shown (a DM, #999), of any community loaded here, over its home.
+     * A tapped #channel mention, which core resolved to [communityId]: a text channel of the
+     * community on screen opens as a channel tap does; anything else (a voice channel, another
+     * community, a DM on screen) goes as a channel link does, which says so when it can't be seen.
      */
-    fun openMentionedChannel(channelId: String) {
-        val shown = navigator.community
-        if (shown != null) {
-            val channels = (store.watch(shown).value as? Load.Ready)?.value ?: return
-            if (channels.text.any { it.id == channelId }) openChannel(channelId)
-            return
+    fun openMentionedChannel(communityId: String, channelId: String) {
+        if (navigator.community == communityId) {
+            val channels = (store.watch(communityId).value as? Load.Ready)?.value
+            if (channels != null && channels.text.any { it.id == channelId }) {
+                openChannel(channelId)
+                return
+            }
         }
-        val owner = communityOfTextChannel(channelId) ?: return
-        openChannelOver(owner, channelId)
-    }
-
-    /** The loaded community whose text channels include [channelId], if one does. */
-    private fun communityOfTextChannel(channelId: String): String? {
-        val communities = (store.communities.value as? Load.Ready)?.value ?: return null
-        return communities.firstOrNull { community ->
-            (store.watch(community.id).value as? Load.Ready)?.value?.text?.any { it.id == channelId } == true
-        }?.id
+        openChannelLink(communityId, channelId, null, null)
     }
 
     /** [channelId] over its community's home, as a notification opens it: Back goes home. */

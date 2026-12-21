@@ -347,12 +347,40 @@ async fn control(
             } else {
                 "dmGroupId"
             };
-            let (Some(target), Some(author), Some(text)) =
-                (field(target_field), field("authorId"), field("text"))
-            else {
-                return invalid(&format!("{target_field}, authorId and text are required"));
+            let Some(target) = field(target_field) else {
+                return invalid(&format!("{target_field} is required"));
             };
-            if inner.scenario.user(author).is_none() {
+            let author = field("authorId");
+            let webhook = match request.get("webhook") {
+                Some(value) => match serde_json::from_value(value.clone()) {
+                    Ok(webhook) => Some(webhook),
+                    Err(_) => return invalid("webhook does not match the contract"),
+                },
+                None => None,
+            };
+            if author.is_none() && webhook.is_none() {
+                return invalid(&format!(
+                    "{target_field}, authorId and text or spans are required"
+                ));
+            }
+            let spans = match request.get("spans") {
+                Some(value) => {
+                    match serde_json::from_value::<Vec<crate::messages::SendSpan>>(value.clone()) {
+                        Ok(spans) if !spans.is_empty() => Some(spans),
+                        Ok(_) => return invalid("spans must not be empty"),
+                        Err(_) => return invalid("spans does not match the contract"),
+                    }
+                }
+                None => None,
+            };
+            let Some(text) = field("text").or_else(|| spans.is_some().then_some("")) else {
+                return invalid(&format!(
+                    "{target_field}, authorId and text or spans are required"
+                ));
+            };
+            if let Some(author) = author
+                && inner.scenario.user(author).is_none()
+            {
                 return invalid("authorId is not a user of the scenario");
             }
             let target = if name == "post_as" {
@@ -375,6 +403,7 @@ async fn control(
                 None => None,
             };
             let extras = crate::messages::PostExtras {
+                spans: spans.unwrap_or_default(),
                 emoji: request
                     .get("emoji")
                     .and_then(|emoji| {
@@ -383,6 +412,7 @@ async fn control(
                     .map(|(id, name)| (id.to_owned(), name.to_owned())),
                 link_preview: request.get("linkPreview").cloned(),
                 mention,
+                webhook,
                 ..Default::default()
             };
             let message =
@@ -410,7 +440,7 @@ async fn control(
             let message = match crate::messages::post_as(
                 &inner,
                 crate::messages::PostTarget::Thread(parent),
-                author,
+                Some(author),
                 text,
                 broadcast,
                 Default::default(),

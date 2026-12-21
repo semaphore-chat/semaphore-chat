@@ -245,6 +245,10 @@ object InstanceAdminText {
     const val CLOSE = "Close"
     const val THEIR_SESSIONS_END = "Their sessions end."
     const val NEW_PASSWORD = "New password"
+    const val GENERATE = "Generate"
+    const val COPY = "Copy"
+    const val GENERATE_FAILED = "Couldn't generate a password. Try again."
+    const val NO_ACTIVITY = "No activity recorded"
     const val PASSWORD_SHORT = "Password must be at least 8 characters"
     const val PASSWORD_LONG = "Password must be at most 128 characters"
     const val LOADING_ROLES = "Loading instance roles"
@@ -279,8 +283,11 @@ object InstanceAdminText {
     const val NEVER_EXPIRES = "Never"
     const val AUTO_JOIN = "Join these communities"
     const val AUTO_JOIN_HELP = "New users will automatically join the selected communities"
-    const val NO_COMMUNITIES = "No communities to add people to yet."
-    const val PICK_COMMUNITY = "Pick at least one community"
+    const val NO_COMMUNITIES = "You're not in any communities yet. New people join this instance only."
+    const val COMMUNITIES_FAILED_TO_LOAD = "Couldn't load your communities. New people join this instance only."
+    const val LOADING_YOUR_COMMUNITIES = "Loading your communities"
+    const val NO_COMMUNITY_PICKED = "No community picked. New people join this instance only."
+    const val INVITE_CREATED_COPIED = "Invite created. Link copied."
     const val LOADING_INVITES = "Loading invites"
     const val INVITES_FAILED = "Failed to load invites"
     const val NO_INVITES = "No invites created yet"
@@ -316,6 +323,7 @@ object InstanceAdminText {
     fun inviteTitle(code: String) = "Invite $code"
     fun joinPermission(label: String) = "You need the “$label” permission"
     fun joined(date: String) = "Joined $date"
+    fun lastSeen(date: String) = "Last seen $date"
     fun uses(uses: Int, max: Int?) = if (max == null) "$uses uses" else "$uses/$max uses"
     fun expires(date: String) = "expires $date"
     fun expired(date: String) = "Expired $date"
@@ -455,6 +463,8 @@ data class InstanceUserRow(
     val storageQuotaBytes: Long = 0,
     /** "Joined Nov 3, 2025". */
     val joined: String,
+    /** "Last seen Dec 18, 2026"; null when no activity is recorded. */
+    val lastSeen: String? = null,
     val actions: UserActionsModel = UserActionsModel(),
 )
 
@@ -490,6 +500,8 @@ data class UserPageModel(
     val roles: Load<InstanceRolesModel> = Load.Loading,
     val panel: UserPanel? = null,
     val password: String = "",
+    /** Whether the reset password field shows its text. */
+    val passwordVisible: Boolean = false,
     /** The quota dialog's GiB, as typed. */
     val quota: String = "",
     val busy: Boolean = false,
@@ -498,7 +510,7 @@ data class UserPageModel(
 ) {
     /** The typed password is a secret, and a data class would print it in logs and test failures. */
     override fun toString(): String =
-        "UserPageModel(user=$user, roles=$roles, panel=$panel, password=${if (password.isEmpty()) "\"\"" else "\"***\""}, quota=$quota, busy=$busy, error=$error, notice=$notice)"
+        "UserPageModel(user=$user, roles=$roles, panel=$panel, password=${if (password.isEmpty()) "\"\"" else "\"***\""}, passwordVisible=$passwordVisible, quota=$quota, busy=$busy, error=$error, notice=$notice)"
 }
 
 /** The password's rule, as `ResetPasswordDto` counts it; an empty field isn't wrong yet. */
@@ -755,15 +767,29 @@ enum class InviteExpiryChoice(val label: String, val spanMs: Long?) {
 
 data class InviteCommunityChoice(val id: String, val name: String)
 
+/** How reading the admin's own communities went: the list is empty while it loads and after it fails. */
+enum class InviteCommunitiesState { Loading, Failed, Ready }
+
+/** The communities the invite may add people to, and the picks the admin's own change leaves alone. */
+fun defaultInvitePicks(communities: List<InviteCommunityChoice>): Set<String> {
+    val default = communities.firstOrNull { it.name.equals("default", ignoreCase = true) }
+    return if (default != null) setOf(default.id) else communities.map { it.id }.toSet()
+}
+
 data class InviteCreateModel(
     val maxUses: String = "",
     val expiry: InviteExpiryChoice = InviteExpiryChoice.Never,
     val picked: Set<String> = emptySet(),
     val communities: List<InviteCommunityChoice> = emptyList(),
-    val tried: Boolean = false,
+    val communitiesState: InviteCommunitiesState = InviteCommunitiesState.Ready,
+    /** The admin switched a community: a list that arrives later leaves their picks alone. */
+    val pickedByHand: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
-)
+) {
+    /** Still reading, with none to show: Create waits for them. */
+    val communitiesLoading: Boolean get() = communities.isEmpty() && communitiesState == InviteCommunitiesState.Loading
+}
 
 data class InstanceInvitesPage(
     val invites: Load<List<InstanceInviteRow>> = Load.Loading,
@@ -772,6 +798,8 @@ data class InstanceInvitesPage(
     val deleting: Boolean = false,
     val error: String? = null,
     val copied: String? = null,
+    /** The link of an invite just created, for the host to copy once. */
+    val createdLink: String? = null,
     val canCreate: Boolean = false,
 )
 

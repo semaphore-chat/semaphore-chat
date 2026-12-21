@@ -164,7 +164,7 @@ click admin-invites-community-$ID(c-synth)
 click admin-invites-create-submit
 wait core w6 invites 1
 wait idle
-click-label "Copy invite link"
+# The new invite's link is copied by itself.
 expect clipboard "/join/"
 wait idle
 shot 16-invites

@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use semaphore_core::cache::keys;
-use semaphore_core::model::{Conversation, LoadState, SendState, ViewKey};
+use semaphore_core::model::{Conversation, InboxUnread, LoadState, SendState, ViewKey};
 use semaphore_core::platform::CoreEvent;
 use semaphore_core::realtime::RealtimeError;
 use semaphore_core::store::MAX_ROWS;
@@ -1087,6 +1087,47 @@ async fn custom_emojis_read_with_their_file_ids() {
     assert_eq!(emojis[0].name, "wave");
 }
 
+#[tokio::test]
+async fn a_custom_emoji_is_looked_up_by_id_and_community() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.emojis.lock().unwrap().push(json!({
+        "id": "e1", "communityId": "comm", "name": "wave", "fileId": "f1",
+        "createdBy": null, "createdAt": "2026-09-22T18:00:00.000Z",
+    }));
+    // Like `custom_emojis`, it asks for the community's list when it isn't loaded yet.
+    assert!(
+        rig.core
+            .custom_emoji_by_id("comm".into(), "e1".into())
+            .is_none()
+    );
+    rig.settle().await;
+    let found = rig
+        .core
+        .custom_emoji_by_id("comm".into(), "e1".into())
+        .expect("e1 is loaded");
+    assert_eq!(found.name, "wave");
+    assert_eq!(found.file_id, "f1");
+    assert!(
+        rig.core
+            .custom_emoji_by_id("comm".into(), "missing".into())
+            .is_none()
+    );
+    // The cache is per community, as `custom_emojis`' is: another community reads its own.
+    assert!(
+        rig.core
+            .custom_emoji_by_id("other".into(), "e1".into())
+            .is_none()
+    );
+    rig.settle().await;
+    assert_eq!(
+        rig.core
+            .custom_emoji_by_id("other".into(), "e1".into())
+            .map(|emoji| emoji.name)
+            .as_deref(),
+        Some("wave")
+    );
+}
+
 /// NAT-3: a preview's link is opened with the OS handler on click, so only http(s) links stay;
 /// a server can't make a card open a share, a file or a protocol handler.
 #[tokio::test]
@@ -1114,6 +1155,214 @@ async fn previews_whose_link_is_not_http_are_dropped() {
     assert_eq!(titles, ["kept", "kept upper"]);
 }
 
+fn notification_row(id: &str, read: bool) -> Value {
+    json!({
+        "id": id, "userId": "me", "type": "USER_MENTION", "messageId": format!("msg-{id}"),
+        "channelId": "c", "directMessageGroupId": null, "communityId": "x",
+        "authorId": "a", "parentMessageId": null, "read": read, "dismissed": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+        "author": { "id": "a", "username": "a", "displayName": "A", "avatarUrl": null },
+        "message": {
+            "id": format!("msg-{id}"),
+            "spans": [{ "type": "PLAINTEXT", "text": "hi" }],
+            "channelId": "c", "directMessageGroupId": null,
+        },
+    })
+}
+
+#[tokio::test]
+async fn inbox_unread_counts_dm_messages_once_and_subtracts_their_mentions() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 2 })];
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    let rig = rig.signed_in().await;
+    let counts = rig.core.inbox_unread();
+    assert_eq!(
+        (counts.direct_messages, counts.mentions, counts.total),
+        (2, 3, 5)
+    );
+    assert_eq!(rig.core.badge_count(), 5);
+}
+
+#[tokio::test]
+async fn marking_all_read_refreshes_the_dm_mention_counts() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 2 })];
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    let mut rig = rig.signed_in().await;
+    assert_eq!(rig.core.inbox_unread().mentions, 3);
+
+    *rig.backend.unread.lock().unwrap() = vec![];
+    *rig.backend.notification_count.lock().unwrap() = 0;
+    rig.backend
+        .w2
+        .answer("mark_all_read", json!({ "count": 5 }));
+    rig.core.mark_all_notifications_read().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.inbox_unread().mentions, 0);
+    assert_eq!(rig.core.inbox_unread().total, 0);
+
+    rig.core.ingest(event(
+        "newNotification",
+        json!({
+            "notificationId": "n1", "type": "THREAD_REPLY", "read": false, "authorId": "a",
+            "createdAt": "2026-09-22T18:00:00.000Z", "author": null, "message": null,
+            "messageId": null, "channelId": "c", "communityId": "x", "channelName": "general",
+            "directMessageGroupId": null,
+        }),
+    ));
+    let counts = rig.core.inbox_unread();
+    assert_eq!(counts.mentions, 1);
+}
+
+#[tokio::test]
+async fn unread_counts_that_land_alone_change_the_badge() {
+    let rig = Rig::new();
+    *rig.backend.notification_count.lock().unwrap() = 0;
+    let mut rig = rig.signed_in().await;
+    assert_eq!(rig.core.inbox_unread().total, 0);
+    rig.settle().await;
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 0 })];
+    rig.core.invalidate(&keys::op(keys::UNREAD));
+    rig.events.take();
+    let events = rig.settle().await;
+    assert!(view_changed(&events, ViewKey::Badge));
+    assert_eq!(rig.core.inbox_unread().total, 2);
+}
+
+#[tokio::test]
+async fn inbox_unread_saturates_when_the_counts_disagree() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 1, "mentionCount": 5 })];
+    *rig.backend.notification_count.lock().unwrap() = 2;
+    let rig = rig.signed_in().await;
+    let counts = rig.core.inbox_unread();
+    assert_eq!(counts.direct_messages, 1);
+    assert_eq!(counts.mentions, 0);
+    assert_eq!(counts.total, 1);
+}
+
+#[tokio::test]
+async fn inbox_unread_is_zero_signed_out() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 2 })];
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    assert_eq!(rig.core.inbox_unread(), InboxUnread::default());
+    assert_eq!(rig.core.badge_count(), 0);
+}
+
+#[tokio::test]
+async fn inbox_unread_without_the_unread_counts_has_no_dm_entries() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 2 })];
+    *rig.backend.unread_error.lock().unwrap() = Some(api_error(
+        503,
+        semaphore_wire::enums::ErrorCode::Unknown("UNAVAILABLE".into()),
+        "down",
+    ));
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    let rig = rig.signed_in().await;
+    let counts = rig.core.inbox_unread();
+    assert_eq!(counts.direct_messages, 0);
+    assert_eq!(counts.mentions, 5);
+    assert_eq!(counts.total, 5);
+}
+
+#[tokio::test]
+async fn notifications_read_invalidates_the_queries_and_withdraws_all_only_for_all() {
+    let rig = Rig::new();
+    *rig.backend.notification_count.lock().unwrap() = 2;
+    rig.backend
+        .w2
+        .answer("notifications", json!({ "notifications": [] }));
+    let mut rig = rig.signed_in().await;
+    rig.core.notifications();
+    rig.settle().await;
+    rig.core.ingest(event(
+        "newNotification",
+        json!({
+            "notificationId": "n1", "type": "USER_MENTION", "read": false, "authorId": "a",
+            "createdAt": "2026-09-22T18:00:00.000Z", "author": null, "message": null,
+            "messageId": null, "channelId": "c", "communityId": "x", "channelName": "general",
+            "directMessageGroupId": null,
+        }),
+    ));
+    rig.events.take();
+    let notification_requests = rig.backend.notification_requests.load(Ordering::SeqCst);
+    let unread_requests = rig.backend.unread_requests.load(Ordering::SeqCst);
+    let list_requests = rig.backend.w2.count("notifications");
+
+    rig.core.ingest(event(
+        "notificationsRead",
+        json!({ "scope": "channel", "channelId": "c" }),
+    ));
+    let events = rig.events.take();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::WithdrawNotifications { .. })),
+        "a channel's read leaves other pop-ups up"
+    );
+    rig.settle().await;
+    assert!(rig.backend.notification_requests.load(Ordering::SeqCst) > notification_requests);
+    assert!(rig.backend.unread_requests.load(Ordering::SeqCst) > unread_requests);
+    assert!(rig.backend.w2.count("notifications") > list_requests);
+
+    rig.events.take();
+    rig.core
+        .ingest(event("notificationsRead", json!({ "scope": "all" })));
+    let events = rig.events.take();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CoreEvent::WithdrawNotifications { tag, .. } if tag == "channel:c"
+    )));
+}
+
+#[tokio::test]
+async fn a_dismissed_event_removes_the_row_and_refreshes_both_counts() {
+    let rig = Rig::new();
+    *rig.backend.notification_count.lock().unwrap() = 2;
+    rig.backend.w2.answer(
+        "notifications",
+        json!({
+            "notifications": [
+                notification_row("n-1", false),
+                notification_row("n-2", false),
+            ],
+        }),
+    );
+    let mut rig = rig.signed_in().await;
+    rig.core.notifications();
+    rig.settle().await;
+    assert_eq!(rig.core.notifications().rows.len(), 2);
+    let notification_requests = rig.backend.notification_requests.load(Ordering::SeqCst);
+    let unread_requests = rig.backend.unread_requests.load(Ordering::SeqCst);
+
+    rig.core.ingest(event(
+        "notificationDismissed",
+        json!({ "notificationId": "n-1" }),
+    ));
+    let events = rig.events.take();
+    assert!(view_changed(&events, ViewKey::Notifications));
+    let ids: Vec<String> = rig
+        .core
+        .notifications()
+        .rows
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ids, ["n-2"]);
+    rig.settle().await;
+    assert!(rig.backend.notification_requests.load(Ordering::SeqCst) > notification_requests);
+    assert!(rig.backend.unread_requests.load(Ordering::SeqCst) > unread_requests);
+}
+
 #[tokio::test]
 async fn inbox_mentions_count_text_channels_once_and_no_dms() {
     let mut rig = Rig::new().signed_in().await;
@@ -1134,4 +1383,140 @@ async fn inbox_mentions_count_text_channels_once_and_no_dms() {
     // The text channel's 2 and the untyped one's 1; not the DM's, not the voice channel's.
     assert_eq!(rig.core.inbox_mentions(), 3);
     assert_eq!(rig.core.rail_counts().dm_unread, 2);
+}
+
+fn dm_notification(id: &str) -> semaphore_core::realtime::RealtimeEvent {
+    event(
+        "newNotification",
+        json!({
+            "notificationId": id, "type": "DIRECT_MESSAGE", "read": false, "authorId": "a",
+            "createdAt": "2026-09-22T18:00:00.000Z", "author": null, "message": null,
+            "messageId": null, "channelId": null, "communityId": null, "channelName": null,
+            "directMessageGroupId": "a",
+        }),
+    )
+}
+
+fn receipt(context: &str, id: &str, message: &str) -> semaphore_core::realtime::RealtimeEvent {
+    let mut payload = json!({
+        "lastReadMessageId": message, "lastReadAt": "2026-09-22T18:00:05.000Z",
+    });
+    payload[context] = json!(id);
+    event("readReceiptUpdated", payload)
+}
+
+/// A DM's message read while its count is being fetched again isn't a mention meanwhile.
+#[tokio::test]
+async fn a_read_dm_notification_never_shows_as_a_mention() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 0, "mentionCount": 0 })];
+    *rig.backend.notification_count.lock().unwrap() = 1;
+    let rig = rig.signed_in().await;
+    assert_eq!(rig.core.inbox_unread().mentions, 1, "a channel's mention");
+
+    rig.core.ingest(dm_notification("n1"));
+    assert_eq!(rig.core.inbox_unread().mentions, 1);
+    rig.core
+        .ingest(event("notificationRead", json!({ "notificationId": "n1" })));
+    assert_eq!(rig.core.inbox_unread().mentions, 1, "before the refetch");
+}
+
+#[tokio::test]
+async fn reading_a_dm_never_shows_its_messages_as_mentions() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 2 })];
+    *rig.backend.notification_count.lock().unwrap() = 3;
+    let rig = rig.signed_in().await;
+    rig.core.ingest(dm_notification("n1"));
+    assert_eq!(rig.core.inbox_unread().mentions, 1);
+
+    rig.core.ingest(receipt("directMessageGroupId", "a", "m"));
+    let counts = rig.core.inbox_unread();
+    assert_eq!((counts.direct_messages, counts.mentions), (0, 1));
+    // The read of one of them, told after the receipt, isn't taken off twice.
+    rig.core
+        .ingest(event("notificationRead", json!({ "notificationId": "n1" })));
+    assert_eq!(rig.core.inbox_unread().mentions, 1);
+}
+
+/// The number is 0 as soon as the server agrees, not back to the old one until the refetch.
+#[tokio::test]
+async fn all_read_leaves_no_mentions_before_the_refetch() {
+    let rig = Rig::new();
+    *rig.backend.unread.lock().unwrap() =
+        vec![json!({ "directMessageGroupId": "a", "unreadCount": 2, "mentionCount": 2 })];
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    rig.backend
+        .w2
+        .answer("mark_all_read", json!({ "count": 5 }));
+    let rig = rig.signed_in().await;
+    rig.core.mark_all_notifications_read().await.unwrap();
+    let counts = rig.core.inbox_unread();
+    assert_eq!((counts.direct_messages, counts.mentions), (2, 0));
+
+    let rig = Rig::new();
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    let rig = rig.signed_in().await;
+    rig.core
+        .ingest(event("notificationsRead", json!({ "scope": "all" })));
+    assert_eq!(rig.core.inbox_unread().mentions, 0, "on another device");
+}
+
+#[tokio::test]
+async fn an_unknown_read_scope_takes_nothing_down() {
+    let rig = Rig::new();
+    *rig.backend.notification_count.lock().unwrap() = 5;
+    let rig = rig.signed_in().await;
+    rig.core.ingest(dm_notification("n1"));
+    let before = rig.core.inbox_unread();
+    rig.events.take();
+    rig.core
+        .ingest(event("notificationsRead", json!({ "scope": "thread" })));
+    assert!(
+        !rig.events
+            .take()
+            .iter()
+            .any(|event| matches!(event, CoreEvent::WithdrawNotifications { .. }))
+    );
+    assert_eq!(rig.core.inbox_unread(), before);
+}
+
+fn withdrawn(events: &[CoreEvent]) -> Vec<(String, Option<semaphore_core::ReadMark>)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            CoreEvent::WithdrawNotifications { tag, read } => Some((tag.clone(), read.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Reading a channel on another device doesn't read its threads, so a pushed reply stays; once no
+/// reply is unread, the withdrawal says how far the channel was read.
+#[tokio::test]
+async fn a_channels_receipt_leaves_an_unread_thread_reply_up() {
+    for (read, expected) in [(false, 0), (true, 1)] {
+        let rig = Rig::new();
+        let mut reply = notification_row("n-1", read);
+        reply["type"] = json!("THREAD_REPLY");
+        reply["parentMessageId"] = json!("parent");
+        rig.backend
+            .w2
+            .answer("notifications", json!({ "notifications": [reply] }));
+        let mut rig = rig.signed_in().await;
+        rig.core.notifications();
+        rig.settle().await;
+        rig.events.take();
+        rig.core.ingest(receipt("channelId", "c", "m"));
+        let taken = withdrawn(&rig.events.take());
+        assert_eq!(taken.len(), expected, "read: {read}");
+        if let Some((tag, mark)) = taken.first() {
+            assert_eq!(tag, "channel:c");
+            let mark = mark.as_ref().expect("how far it was read");
+            assert_eq!(mark.message_id, "m");
+            assert_eq!(mark.at_ms, 1_790_100_005_000);
+        }
+    }
 }

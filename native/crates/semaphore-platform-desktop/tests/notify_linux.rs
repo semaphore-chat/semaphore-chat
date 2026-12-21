@@ -218,6 +218,7 @@ fn notification(tag: &str, title: &str, body: &str) -> OsNotification {
         sender: None,
         conversation_title: None,
         is_group: false,
+        sent_at_ms: None,
     }
 }
 

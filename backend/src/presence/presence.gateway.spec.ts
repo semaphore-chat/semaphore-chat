@@ -272,6 +272,21 @@ describe('PresenceGateway', () => {
       expect(websocketService.sendToRooms).toHaveBeenCalledTimes(1);
       expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
+
+    it('records last activity on each heartbeat', async () => {
+      const mockClient = {
+        id: 'socket-heartbeat',
+        handshake: { user: { id: 'user-heartbeat' } },
+      } as any;
+
+      presenceService.addConnection.mockResolvedValue(false);
+
+      await gateway.handleMessage(mockClient);
+
+      expect(presenceService.touchLastActive).toHaveBeenCalledWith(
+        'user-heartbeat',
+      );
+    });
   });
 
   describe('handleDisconnect', () => {
@@ -332,6 +347,24 @@ describe('PresenceGateway', () => {
         'socket-999',
       );
       expect(websocketService.sendToAll).not.toHaveBeenCalled();
+      expect(presenceService.touchLastActive).not.toHaveBeenCalled();
+    });
+
+    it('forces a last-activity write when the last connection goes', async () => {
+      const mockClient = {
+        id: 'socket-last',
+        handshake: { user: { id: 'user-last' } },
+      } as any;
+
+      presenceService.removeConnection.mockResolvedValue(true);
+      presenceService.presenceAudienceRooms.mockResolvedValue([]);
+
+      await gateway.handleDisconnect(mockClient);
+
+      expect(presenceService.touchLastActive).toHaveBeenCalledWith(
+        'user-last',
+        true,
+      );
     });
 
     it('should handle disconnect without user in handshake', async () => {

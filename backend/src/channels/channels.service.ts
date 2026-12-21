@@ -22,8 +22,11 @@ import { Channel as SharedChannel, ServerEvents } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { RoomName } from '@/common/utils/room-name.util';
+import { lockChannel, lockMembershipShared } from './channel-lock.util';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
+
+export const GENERAL_CHANNEL_NAME = 'general';
 
 @Injectable()
 export class ChannelsService {
@@ -84,12 +87,24 @@ export class ChannelsService {
             position: newPosition,
           },
         });
-        await prisma.channelMembership.create({
-          data: {
-            userId: user.id,
-            channelId: channel.id,
-          },
-        });
+        // channel-visibility: the creator's member-list row is written under
+        // the membership lock, so a removal that overlaps the request either
+        // finds the row and deletes it, or makes this request stop here
+        if (await lockMembershipShared(prisma, user.id, channel.communityId)) {
+          await prisma.channelMembership.create({
+            data: {
+              userId: user.id,
+              channelId: channel.id,
+            },
+          });
+        } else if (user.role !== InstanceRole.OWNER) {
+          // As the RBAC guard would have refused; the throw rolls back the
+          // channel too
+          throw new ForbiddenException(
+            'You are not a member of this community',
+          );
+        }
+        // An instance owner may act without a membership: no row, as in update()
         return channel;
       });
       // Domain event: the RoomSubscriptionHandler joins the viewers' sockets
@@ -151,7 +166,7 @@ export class ChannelsService {
     );
     if (userIds.some((u) => !inChannel.has(u))) {
       throw new ForbiddenException(
-        'Making this channel private would hide it from members ranked at or above you; add them to it first or ask an admin',
+        'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
       );
     }
   }
@@ -260,7 +275,8 @@ export class ChannelsService {
         // Public -> private is an @everyone view deny: it must not lock out
         // anyone ranked at or above the actor (peers included) unless they
         // are on the channel's member list already. Holders of the top
-        // role are exempt.
+        // role are exempt. These checks run outside the update's
+        // transaction, so they can be slightly outdated; we accept that.
         // channel-visibility: public -> private, checked by rank below
         if (updateChannelDto.isPrivate) {
           await this.assertPrivatizingKeepsHigherRanks(
@@ -277,13 +293,50 @@ export class ChannelsService {
         }
       }
 
-      const updated = await this.databaseService.channel.update({
-        where: { id },
-        data: updateChannelDto,
-      });
+      const { channel: updated, visibilityChanged } =
+        await this.databaseService.$transaction(async (tx) => {
+          // channel-visibility: the row is locked so a concurrent visibility change waits
+          const locked =
+            // channel-visibility: only a request that sets the flag locks
+            updateChannelDto.isPrivate !== undefined
+              ? await lockChannel(tx, id, 'UPDATE')
+              : null;
+          if (
+            locked &&
+            before &&
+            locked.isPrivate !== before.isPrivate && // channel-visibility: same check
+            locked.isPrivate !== updateChannelDto.isPrivate // channel-visibility: same check
+          ) {
+            // The rights check above ran against an outdated state
+            throw new ConflictException('The channel just changed. Try again.');
+          }
 
-      // channel-visibility: detects a privacy toggle, then resyncs via ChannelAccessService
-      if (before && before.isPrivate !== updated.isPrivate) {
+          const channel = await tx.channel.update({
+            where: { id },
+            data: updateChannelDto,
+          });
+          // channel-visibility: keeps the actor on the member list after hiding it
+          if (locked && !locked.isPrivate && updateChannelDto.isPrivate) {
+            if (await lockMembershipShared(tx, actor.id, channel.communityId)) {
+              // channel-visibility: writes the actor's own membership row
+              await tx.channelMembership.upsert({
+                where: {
+                  userId_channelId: { userId: actor.id, channelId: id },
+                },
+                create: { userId: actor.id, channelId: id, addedBy: actor.id },
+                update: {},
+              });
+            }
+          }
+          return {
+            channel,
+            visibilityChanged:
+              // channel-visibility: a change made by this request
+              !!locked && locked.isPrivate !== channel.isPrivate,
+          };
+        });
+
+      if (visibilityChanged) {
         // Resync who is in the channel's socket room (awaited, so users who
         // lost access are out before the update below is sent), then tell
         // the community to refetch: the id is all non-viewers get.
@@ -330,6 +383,12 @@ export class ChannelsService {
 
     if (!channel) {
       throw new NotFoundException('Channel not found');
+    }
+
+    if (channel.name === GENERAL_CHANNEL_NAME) {
+      throw new ForbiddenException(
+        "The general channel can't be deleted: new members are added to it.",
+      );
     }
 
     // Notify before deletion so clients still have the room subscription;
@@ -389,7 +448,7 @@ export class ChannelsService {
     try {
       const channel = await prisma.channel.create({
         data: {
-          name: 'general',
+          name: GENERAL_CHANNEL_NAME,
           communityId,
           type: ChannelType.TEXT,
           // channel-visibility: a write (the default channel is public)
@@ -411,51 +470,48 @@ export class ChannelsService {
     }
   }
 
+  /**
+   * Put a community member on the public general channel's list, in a
+   * transaction of its own. Call it after the membership has committed (a
+   * sign-up's transaction can't be used: an error here would abort it).
+   */
   async addUserToGeneralChannel(communityId: string, userId: string) {
     try {
-      // Find the general channel in the community
-      const generalChannel = await this.databaseService.channel.findFirst({
-        where: {
-          communityId,
-          name: 'general',
-        },
-      });
+      await this.databaseService.$transaction(async (tx) => {
+        const general = await tx.channel.findFirst({
+          where: { communityId, name: GENERAL_CHANNEL_NAME },
+          select: { id: true },
+        });
+        // channel-visibility: locked so a concurrent visibility change waits
+        const locked = general
+          ? await lockChannel(tx, general.id, 'SHARE')
+          : null;
+        // channel-visibility: new members only join a public general
+        if (!general || !locked || locked.isPrivate) {
+          this.logger.warn(
+            `No public general channel found for community ${communityId}`,
+          );
+          return;
+        }
 
-      if (!generalChannel) {
-        this.logger.warn(
-          `No general channel found for community ${communityId}`,
-        );
-        return;
-      }
+        // Locked so a concurrent removal of the member waits
+        if (!(await lockMembershipShared(tx, userId, communityId))) {
+          this.logger.debug(
+            `User ${userId} is not a member of community ${communityId}`,
+          );
+          return;
+        }
 
-      // Check if user is already a member
-      const existingMembership =
-        // channel-visibility: idempotency check before a membership write
-        await this.databaseService.channelMembership.findFirst({
-          where: {
-            userId,
-            channelId: generalChannel.id,
-          },
+        // channel-visibility: writes the member's row on the public general channel
+        await tx.channelMembership.createMany({
+          data: [{ userId, channelId: general.id }],
+          skipDuplicates: true,
         });
 
-      if (existingMembership) {
         this.logger.debug(
-          `User ${userId} is already a member of general channel`,
+          `Added user ${userId} to general channel in community ${communityId}`,
         );
-        return;
-      }
-
-      // Add user to the general channel
-      await this.databaseService.channelMembership.create({
-        data: {
-          userId,
-          channelId: generalChannel.id,
-        },
       });
-
-      this.logger.debug(
-        `Added user ${userId} to general channel in community ${communityId}`,
-      );
     } catch (error) {
       this.logger.error('Error adding user to general channel', error);
       throw error;

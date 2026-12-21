@@ -184,13 +184,15 @@ wait core surface shown
 expect core voice connected
 tick 100
 snap 05-live-bar-elsewhere
-# Watch opens the call view with the camera alone (Spotlight), as Discord's Watch Stream does.
+# Watch opens the call view in the layout last chosen (Grid, until a button says otherwise), the
+# camera among the tiles.
 click call-watch-0
 wait core watching 1
 wait core element voice-camera
 wait core surface hidden
 wait core no-element call-card
-wait core spotlit camera demo-peer
+wait core stage-mode grid
+wait core element tile-demo-peer-camera
 # Back elsewhere, the card plays it, at the bottom right.
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
@@ -202,12 +204,25 @@ snap 05b-live-watching
 # left corner, and the corner is saved.
 drag 1104 598 300 200
 expect settings /call_card/corner "top-left"
-# Its Open returns to the call view, spotlit.
+# Minimise turns it into a pill: the stream stays watched, and the choice is saved. A click on the
+# pill expands it.
+hover call-card
+click call-card-minimise
+wait core element call-card-pill
+wait core no-element call-card
+wait core watching 1
+expect settings /call_card/minimised true
+click call-card-pill
+wait core element call-card
+wait core no-element call-card-pill
+expect settings /call_card/minimised false
+# Its Open returns to the call view, in the same layout.
 hover call-card
 click call-card-open
 wait core element voice-camera
 wait core no-element call-card
-wait core spotlit camera demo-peer
+wait core stage-mode grid
+wait core element tile-demo-peer-camera
 # Its X stops it; the room's name opens the call view.
 click channel-$ID(cc-general)
 wait core element call-card

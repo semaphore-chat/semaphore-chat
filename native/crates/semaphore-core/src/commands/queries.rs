@@ -11,6 +11,7 @@ use crate::retry::RetryClass;
 
 impl Core {
     pub(crate) async fn fetch_query(&self, key: QueryKey) {
+        log::debug!("query fetch start op={}", key.op());
         let epoch = self.read(|state| state.session_epoch);
         let probe = self.probing();
         let result = probe.fetch_value(&key).await;
@@ -47,8 +48,19 @@ impl Core {
                         state.seed_users_from_members(pages, now);
                     }
                     let search = matches!(value, CacheValue::MemberSearch(_));
+                    let lost = match &value {
+                        CacheValue::Channels(new) if key.op() == keys::CHANNELS => {
+                            state.w5a_lost_channels(&key, new, dirty)
+                        }
+                        _ => Vec::new(),
+                    };
                     state.cache.set(key.clone(), value, now);
+                    for channel_id in lost {
+                        state
+                            .w5a_drop_channel(key.segments.get(1).map_or("", |id| id), &channel_id);
+                    }
                     state.failed_queries.remove(&key);
+                    log::debug!("query fetch ok op={}", key.op());
                     if search {
                         // One per typed mention query: keep the recent ones, not the session's.
                         state
@@ -73,8 +85,10 @@ impl Core {
                         now,
                         state.retry_seed,
                     );
+                    // The operation only: a key's later segments can hold typed search text.
                     log::warn!(
-                        "fetching {key:?} failed (try {}, again in {} ms): {error}",
+                        "fetching {} failed (try {}, again in {} ms): {error}",
+                        key.op(),
                         state.failed_queries.attempts(&key),
                         retry_at.saturating_sub(now)
                     );
@@ -346,8 +360,7 @@ impl Core {
                     return false;
                 }
                 log::warn!("the server refused the session: {error}");
-                state.reset_signed_out();
-                state.sign_out_reason = Some(SignOutReason::Expired);
+                state.end_session(SignOutReason::from_wire(&error.code.as_str()));
                 true
             });
             if lost && let Some(services) = self.services() {

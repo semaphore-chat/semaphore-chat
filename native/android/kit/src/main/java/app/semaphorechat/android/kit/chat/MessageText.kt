@@ -65,7 +65,13 @@ data class PieceStyle(
 /** What a mention points at, when a tap on it can go somewhere. */
 sealed interface MentionTarget {
     data class User(val id: String) : MentionTarget
-    data class Channel(val id: String) : MentionTarget
+    /** A channel the reader can see, in [communityId]. */
+    data class Channel(val id: String, val communityId: String) : MentionTarget
+    /**
+     * A channel the reader can't see (`#private-channel`): secondary colour and italic, no chip,
+     * not pressable.
+     */
+    data object Hidden : MentionTarget
     /** @here, @everyone, a role or a community: drawn, not pressable. */
     data object None : MentionTarget
 }
@@ -167,7 +173,9 @@ internal fun inlineText(
                 ) { onLink(kind.href) }
                 withLink(link) { withStyle(base) { append(text) } }
             }
-            is PieceKind.Mention -> {
+            is PieceKind.Mention -> if (kind.target == MentionTarget.Hidden) {
+                withStyle(base.merge(SpanStyle(color = palette.textSecondary, fontStyle = FontStyle.Italic))) { append(text) }
+            } else {
                 val look = base.merge(
                     SpanStyle(
                         color = palette.accentText,
@@ -225,7 +233,8 @@ private fun emojiContent(pictures: Map<String, ImageBitmap>, body: TextStyle): M
  * A message's words, drawn from pre-cut pieces (the web kit's `MessageText`): formatting, inline
  * code and code blocks, links (their checked label), mentions and custom emoji. Pure: no parsing,
  * no data. A link calls [onLink] with its checked address; a mention of a user or a channel calls
- * [onMention].
+ * [onMention]. A hidden channel mention is
+ * drawn quietly and does nothing.
  */
 @Composable
 fun MessageText(

@@ -1493,6 +1493,7 @@ impl RenderOnce for EmptyState {
             .child(
                 super::overlays::type_text(tokens::TEXT_TITLE, self.title)
                     .text_color(sem.role.text)
+                    .text_center()
                     .mb(px(SPACE_SM)),
             )
             .child(

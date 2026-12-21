@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 /// Whether this user can post here: `useComposerAvailability`, without the hook. The web fails open
@@ -83,8 +84,21 @@ pub struct PendingAttachment {
     pub name: SharedString,
     pub size_bytes: Option<u64>,
     pub source: AttachmentSource,
-    /// A thumbnail, for an image. Anything else is drawn as a chip.
+    /// A small copy of a picture, once decoded (`messages::media::thumbnail`); never the picture
+    /// itself, which GPUI's cache would keep at full size. Anything else is drawn as a chip.
     pub preview: Option<ImageSource>,
+    /// Names this file for its pending decode, so a result finds it after earlier files left.
+    pub key: u64,
+    /// Looks like a picture and is still worth decoding. Cleared when the decode fails or the file
+    /// is too big, so switching conversations doesn't try again.
+    pub is_picture: bool,
+}
+
+static NEXT_KEY: AtomicU64 = AtomicU64::new(1);
+
+/// A fresh `PendingAttachment::key`.
+pub(crate) fn next_key() -> u64 {
+    NEXT_KEY.fetch_add(1, Ordering::Relaxed)
 }
 
 impl PendingAttachment {
@@ -104,7 +118,9 @@ impl PendingAttachment {
             name: name.into(),
             size_bytes: std::fs::metadata(path).ok().map(|meta| meta.len()),
             source: AttachmentSource::Path(path.to_owned()),
-            preview: is_image.then(|| ImageSource::from(path.to_owned())),
+            preview: None,
+            key: next_key(),
+            is_picture: is_image,
         }
     }
 
@@ -116,7 +132,9 @@ impl PendingAttachment {
             name: format!("image.{extension}").into(),
             size_bytes,
             source: AttachmentSource::Image(image.clone()),
-            preview: Some(ImageSource::Image(image)),
+            preview: None,
+            key: next_key(),
+            is_picture: true,
         }
     }
 }

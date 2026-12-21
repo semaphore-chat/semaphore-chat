@@ -13,6 +13,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -25,7 +26,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -41,7 +41,7 @@ import uniffi.semaphore.UserView
  * conversation's shortcut, the Reply and Mark as read actions and their intents, and what a reply
  * does to the notification afterwards.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ConversationNotificationRobolectricTest {
     private val app = RuntimeEnvironment.getApplication()
@@ -309,6 +309,126 @@ class ConversationNotificationRobolectricTest {
         notifications.sessionEnded()
         assertTrue(ShortcutManagerCompat.getDynamicShortcuts(app).isEmpty())
         assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun repostsKeepEachMessagesIdAndSentTime() {
+        val notifier = AndroidNotifier(app)
+        val tag = "channel:${id(1)}"
+        fun message(n: Int, at: Long?) = channelMessage("Ada L: m$n", message = 60 + n).copy(sentAtMs = at)
+        fun fields() = style(tag).messages.map { it.extras.getString(TapExtras.MESSAGE) to it.extras.getLong(TapExtras.SENT_AT) }
+        val target = ActionTarget(tag, NotificationTap(MessageLink(id(90), Conversation.Channel(id(1)), id(62)), null))
+
+        notifier.show(message(1, 1_000L))
+        notifier.show(message(2, 2_000L))
+        assertEquals(listOf(id(61) to 1_000L, id(62) to 2_000L), fields())
+
+        // A newer message joins them.
+        notifier.show(message(3, 3_000L))
+        assertEquals(listOf(id(61) to 1_000L, id(62) to 2_000L, id(63) to 3_000L), fields())
+
+        // A reply and a failed reply each repost the conversation's notification.
+        notifier.replied(target, "on my way")
+        assertEquals(listOf(id(61) to 1_000L, id(62) to 2_000L, id(63) to 3_000L), fields().take(3))
+        notifier.replyFailed(target, "see you", ReplyFailure.NOT_SENT)
+        assertEquals(listOf(id(61) to 1_000L, id(62) to 2_000L, id(63) to 3_000L), fields().take(3))
+    }
+
+    /** A notifier whose list of showing notifications stays as [seen] was, as Android's does for a moment. */
+    private fun lagging(seen: Array<StatusBarNotification>) =
+        AndroidNotifier(app, owner = { null }, listed = { seen })
+
+    @Test
+    fun aReadRightAfterThePostTakesItDownBeforeAndroidListsIt() {
+        val tag = "channel:${id(1)}"
+        val read: List<(Notifier) -> Unit> = listOf(
+            { it.withdraw(tag) },
+            { it.withdrawRead(tag, 1_000L) },
+            { it.withdrawRead(null, 1_000L) },
+            { it.withdrawRead(null, null) },
+            { it.withdrawReceipt(tag, id(61), 5_000L) },
+            { it.clearAll() },
+        )
+        read.forEachIndexed { index, action ->
+            val notifier = lagging(emptyArray())
+            notifier.show(channelMessage("Ada L: m1", message = 61).copy(sentAtMs = 1_000L))
+            action(notifier)
+            assertTrue("read $index", manager.activeNotifications.none { it.tag == tag })
+        }
+    }
+
+    @Test
+    fun aReadLeavesANewerMessageThatAndroidDoesNotListYet() {
+        val tag = "channel:${id(1)}"
+        AndroidNotifier(app).show(channelMessage("Ada L: m1", message = 61).copy(sentAtMs = 1_000L))
+        val notifier = lagging(manager.activeNotifications)
+        notifier.show(channelMessage("Ada L: m2", message = 62).copy(sentAtMs = 2_000L))
+        notifier.withdrawRead(tag, 1_000L)
+        assertEquals("m2 is unread", id(62), style(tag).messages.last().extras.getString(TapExtras.MESSAGE))
+
+        // And one not listed at all.
+        lagging(emptyArray()).withdrawRead(null, 1_000L)
+        assertTrue(manager.activeNotifications.any { it.tag == tag })
+        lagging(emptyArray()).withdrawRead(null, 2_000L)
+        assertTrue(manager.activeNotifications.none { it.tag == tag })
+    }
+
+    @Test
+    fun readingEverythingTakesTheSummaryWhileAndroidStillListsTheRest() {
+        val shown = AndroidNotifier(app)
+        shown.show(channelMessage("Ada L: m1").copy(sentAtMs = 1_000L))
+        shown.show(dm("hi").copy(sentAtMs = 1_000L))
+        lagging(manager.activeNotifications).withdrawRead(null, 2_000L)
+        assertTrue(manager.activeNotifications.isEmpty())
+
+        // One by one too, as core withdraws them.
+        shown.show(channelMessage("Ada L: m1").copy(sentAtMs = 1_000L))
+        shown.show(dm("hi").copy(sentAtMs = 1_000L))
+        val notifier = lagging(manager.activeNotifications)
+        notifier.withdraw("channel:${id(1)}")
+        assertTrue("a DM is left", manager.activeNotifications.any { it.tag == AndroidNotifier.SUMMARY_TAG })
+        notifier.withdraw("dm:${id(2)}")
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun aMessageAfterAReadDoesNotBringTheReadOnesBack() {
+        val tag = "channel:${id(1)}"
+        AndroidNotifier(app).show(channelMessage("Ada L: m1", message = 61).copy(sentAtMs = 1_000L))
+        val notifier = lagging(manager.activeNotifications)
+        notifier.withdraw(tag)
+        notifier.show(channelMessage("Ada L: m2", message = 62).copy(sentAtMs = 2_000L))
+        assertEquals(listOf(id(62)), style(tag).messages.map { it.extras.getString(TapExtras.MESSAGE) })
+    }
+
+    /** A receipt says when the channel was read, which is later than the message read was sent. */
+    @Test
+    fun aReceiptKeepsAMessageSentBeforeTheReadButAfterTheOneRead() {
+        val notifier = AndroidNotifier(app)
+        val tag = "channel:${id(1)}"
+        notifier.show(channelMessage("Ada L: m1", message = 61).copy(sentAtMs = 1_000L))
+        notifier.show(channelMessage("Ada L: m2", message = 62).copy(sentAtMs = 2_000L))
+        notifier.withdrawReceipt(tag, id(61), readAtMs = 3_000L)
+        assertEquals(listOf(id(62)), style(tag).messages.map { it.extras.getString(TapExtras.MESSAGE) })
+
+        // The message read isn't in it: only those sent before the read go.
+        notifier.withdrawReceipt(tag, id(99), readAtMs = 1_500L)
+        assertEquals(listOf(id(62)), style(tag).messages.map { it.extras.getString(TapExtras.MESSAGE) })
+        notifier.withdrawReceipt(tag, id(99), readAtMs = 3_000L)
+        assertTrue(manager.activeNotifications.none { it.tag == tag })
+    }
+
+    @Test
+    fun sentAfterKeepsOnlyKnownTimesLaterThanTheCutoff() {
+        val message = { text: String, at: Long? ->
+            NotificationCompat.MessagingStyle.Message(text, 1, androidx.core.app.Person.Builder().setName("Ada").build()).also {
+                it.extras.putString(TapExtras.MESSAGE, text)
+                if (at != null) it.extras.putLong(TapExtras.SENT_AT, at)
+            }
+        }
+        val messages = listOf(message("old", 1_000L), message("equal", 2_000L), message("newer", 3_000L), message("unknown", null))
+        assertEquals(listOf("newer"), AndroidNotifier.sentAfter(messages, 2_000L).map { it.text.toString() })
+        assertTrue(AndroidNotifier.sentAfter(messages, null).isEmpty())
     }
 
     @Test

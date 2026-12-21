@@ -3,8 +3,8 @@
 
 use super::frames::VideoFrames;
 use super::model::{
-    NoController, PttState, QualityLevel, StageMode, StageView, StreamKind, VoiceStageModel, Watch,
-    WatchSet,
+    CallViewPrefs, NoController, PttState, QualityLevel, StageMode, StageView, StreamKind,
+    TileFilter, VoiceStageModel, Watch, WatchSet,
 };
 use super::picker::{
     PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, UploadEstimate,
@@ -802,6 +802,23 @@ fn sidebar(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage.into()
 }
 
+/// A small window (480x360): the share, with sound and a poor connection, sits in the narrow strip
+/// with the pointer on it. Its tile has Stop watching, Fill and the quality mark, and no volume
+/// control (that stays on the large tile and in the right-click menu).
+fn sidebar_strip_hover(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sharing_call();
+    call.quality
+        .insert("priya.raman".into(), QualityLevel::Poor);
+    let mut view = StageView::default();
+    view.pin("tobias.weber-camera");
+    let stage = stage_with_view(call, view, window, cx);
+    let stage: Entity<VoiceStage> = stage.downcast().expect("the stage");
+    stage.update(cx, |stage, cx| {
+        stage.set_hovered(Some(SHARE_KEY.into()), cx)
+    });
+    stage.into()
+}
+
 /// The share alone, its audio muted from the tile.
 fn spotlight(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = sharing_call();
@@ -825,8 +842,8 @@ fn fill(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_with_view(sharing_call(), view, window, cx)
 }
 
-/// Your own camera and your screen's preview hidden: no tile for either, and the layout bar's
-/// "You · hidden · Show" pill.
+/// Your own camera and your screen's preview hidden: no tile for either, and the toolbar's
+/// "Camera hidden" and "Screen hidden" pills.
 fn self_hidden(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = model(cameras(3));
     call.voice.participants[0].screen_share = Some(VideoTrackView {
@@ -856,13 +873,108 @@ fn self_hidden_solo(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView 
     stage_with_view(call, view, window, cx)
 }
 
-/// The pointer over your own screen's preview: Hide, where every tile has it.
+/// The pointer over your own screen's tile: Hide, Stop sharing and Fill, as on every tile.
 fn self_preview_hover(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let stage = stage_entity(own_share(LocalShare::On), window, cx);
     stage.update(cx, |stage, cx| {
-        stage.set_hovered(Some("self-share-preview".into()), cx)
+        stage.set_hovered(Some(OWN_SCREEN_KEY.into()), cx)
     });
     stage.into()
+}
+
+const OWN_SCREEN_KEY: &str = "maya.chen-screen";
+
+/// You on camera and sharing your screen, with a camera, a share and a voice-only person beside
+/// you: your share is one tile among the others.
+fn own_screen_call() -> VoiceStageModel {
+    let mut people = cameras(4);
+    people[0].screen_share = Some(VideoTrackView {
+        track_sid: "TR_own_screen".into(),
+        width: 1920,
+        height: 1080,
+    });
+    people[2].camera = None;
+    people[2].screen_share = Some(VideoTrackView {
+        track_sid: "TR_screen".into(),
+        width: 1920,
+        height: 1080,
+    });
+    people[3].camera = None;
+    let mut m = model(people);
+    m.voice.local.screen = LocalShare::On;
+    m.voice.local.camera = LocalShare::On;
+    m
+}
+
+fn own_screen_grid(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(own_screen_call(), window, cx)
+}
+
+/// Your own share large, the others in the strip.
+fn own_screen_sidebar(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut view = StageView::default();
+    view.pin(OWN_SCREEN_KEY);
+    stage_with_view(own_screen_call(), view, window, cx)
+}
+
+/// Your own share alone, with its buttons (it is the focused tile).
+fn own_screen_spotlight(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut view = StageView::default();
+    view.toggle_spotlight(OWN_SCREEN_KEY);
+    stage_with_view(own_screen_call(), view, window, cx)
+}
+
+/// Four in the call, three sharing (a camera, a screen, a camera), one with no picture.
+fn three_of_four_sharing() -> VoiceStageModel {
+    let mut people = cameras(4);
+    people[0].camera = None;
+    people[2].camera = None;
+    people[2].screen_share = Some(VideoTrackView {
+        track_sid: "TR_screen".into(),
+        width: 1920,
+        height: 1080,
+    });
+    model(people)
+}
+
+fn only_sharing() -> StageView {
+    StageView::starting(CallViewPrefs {
+        tiles: TileFilter::Sharing,
+        ..CallViewPrefs::default()
+    })
+}
+
+/// The switch on: the person with no picture has no tile, and the three that share fill the grid.
+fn filter_sharing(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_with_view(three_of_four_sharing(), only_sharing(), window, cx)
+}
+
+/// The same call with the switch off: four tiles, one of them an avatar.
+fn filter_off(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage(three_of_four_sharing(), window, cx)
+}
+
+/// The switch on and nobody sharing: everyone still shows, and the switch stays on.
+fn filter_nobody_sharing(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let people: Vec<_> = (0..4).map(person).collect();
+    stage_with_view(model(people), only_sharing(), window, cx)
+}
+
+/// Your own camera and screen hidden one at a time: each has its own pill.
+fn self_hidden_camera(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = StageView {
+        hide_camera: true,
+        ..StageView::default()
+    };
+    stage_with_view(own_screen_call(), view, window, cx)
+}
+
+fn self_hidden_screen(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = StageView {
+        hide_screen: true,
+        ..StageView::default()
+    };
+    stage_with_view(own_screen_call(), view, window, cx)
 }
 
 /// The share's sound turned down to 60%, the pointer elsewhere: the percentage stays shown.
@@ -977,11 +1089,20 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-long-names", long_names),
         Story::new("voice-share-grid", share_grid),
         Story::new("voice-sidebar", sidebar),
+        Story::new("voice-sidebar-strip-hover", sidebar_strip_hover),
         Story::new("voice-spotlight", spotlight),
         Story::new("voice-share-unwatched", share_unwatched),
         Story::new("voice-fill", fill),
         Story::new("voice-self-hidden", self_hidden),
         Story::new("voice-self-hidden-solo", self_hidden_solo),
+        Story::new("voice-self-hidden-camera", self_hidden_camera),
+        Story::new("voice-self-hidden-screen", self_hidden_screen),
+        Story::new("voice-own-screen-grid", own_screen_grid),
+        Story::new("voice-own-screen-sidebar", own_screen_sidebar),
+        Story::new("voice-own-screen-spotlight", own_screen_spotlight),
+        Story::new("voice-filter-sharing", filter_sharing),
+        Story::new("voice-filter-sharing-off", filter_off),
+        Story::new("voice-filter-nobody-sharing", filter_nobody_sharing),
         Story::new("voice-self-preview-hover", self_preview_hover),
         Story::new("voice-share-volume-pill", share_volume_pill),
         Story::new("voice-share-volume-open", share_volume_open),

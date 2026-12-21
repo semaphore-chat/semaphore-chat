@@ -20,10 +20,13 @@ class ModerationSettingsModelsTest {
     fun theSectionAndEachTabFollowTheirRights() {
         assertFalse(CommunitySection.Moderation in CommunityRights(moderate = true).sections())
         assertTrue(CommunitySection.Moderation in CommunityRights(viewBans = true).sections())
+        assertTrue(CommunitySection.Moderation in CommunityRights(timeoutMembers = true).sections())
         assertTrue(CommunitySection.Moderation in CommunityRights(viewModerationLog = true).sections())
         assertEquals(listOf(ModerationTab.Bans, ModerationTab.Timeouts), CommunityRights(viewBans = true).moderationTabs())
+        assertEquals(listOf(ModerationTab.Timeouts), CommunityRights(timeoutMembers = true).moderationTabs())
+        assertEquals(listOf(ModerationTab.Timeouts, ModerationTab.Log), CommunityRights(timeoutMembers = true, viewModerationLog = true).moderationTabs())
         assertEquals(listOf(ModerationTab.Log), CommunityRights(viewModerationLog = true).moderationTabs())
-        assertEquals(ModerationTab.entries, CommunityRights(viewBans = true, viewModerationLog = true).moderationTabs())
+        assertEquals(ModerationTab.entries, CommunityRights(viewBans = true, timeoutMembers = true, viewModerationLog = true).moderationTabs())
         assertEquals(emptyList<ModerationTab>(), CommunityRights().moderationTabs())
     }
 

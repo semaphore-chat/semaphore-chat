@@ -9,7 +9,8 @@ use crate::model::{
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use crate::store::{Row, StoredMessage, project};
+use crate::store::{Row, StoredMessage, channel_ref, project};
+use crate::text::NamedRef;
 use semaphore_wire::types as wire;
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +37,8 @@ pub(crate) struct ReadingState {
     /// Every channel or DM open so far, counted as it starts (and as `State::open` takes it): an
     /// unread open that waited for the counts goes ahead only if no other has started since.
     pub opens: u64,
+    /// The channel each opened thread's parent was in, by parent id.
+    pub thread_channels: HashMap<String, String>,
     /// An unread open has waited for the counts this session and timed out: later ones don't
     /// wait, so a slow counts read costs one open its wait, not every open.
     pub counts_wait_spent: bool,
@@ -69,12 +72,65 @@ fn with_server_code(mut error: ErrorView) -> ErrorView {
 }
 
 impl State {
+    /// The community whose custom emoji this conversation can use: a channel's, a thread's
+    /// parent channel's, none for a DM.
+    fn emoji_community(&self, conversation: &Conversation) -> Option<String> {
+        let channel_id = match conversation {
+            Conversation::Channel { id } => Some(id.clone()),
+            // The parent may have left its window (the channel jumped elsewhere): the channel
+            // noted when the thread opened stands in for it.
+            Conversation::Thread { parent_message_id } => self
+                .find_message(parent_message_id)
+                .and_then(|parent| parent.channel_id)
+                .or_else(|| self.reading.thread_channels.get(parent_message_id).cloned()),
+            Conversation::DirectMessage { .. } => None,
+        }?;
+        self.community_of_channel(&channel_id)
+    }
+
+    /// The custom emoji a conversation's composer can resolve `:name:` against. Empty until the
+    /// community's list has loaded, so the text then goes as typed.
+    pub(crate) fn emojis_for(&self, conversation: &Conversation) -> Vec<NamedRef> {
+        let Some(community_id) = self.emoji_community(conversation) else {
+            return Vec::new();
+        };
+        let key = keys::scoped(keys::EMOJIS, &community_id);
+        self.cache
+            .emojis(&key)
+            .map(|emojis| {
+                emojis
+                    .iter()
+                    .map(|emoji| NamedRef {
+                        id: emoji.id.clone(),
+                        name: emoji.name.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// A conversation is about to open: called before it becomes the one on screen. A thread
     /// reads its metadata, again if cached (no event says another device changed the subscription). A
     /// channel or DM newly opened takes its divider from the unread counts as they are now,
     /// before any read mark from this visit can change them.
     pub(crate) fn reading_opened(&mut self, conversation: &Conversation) {
+        if let Conversation::Thread { parent_message_id } = conversation
+            && let Some(channel_id) = self
+                .find_message(parent_message_id)
+                .and_then(|parent| parent.channel_id)
+        {
+            self.reading
+                .thread_channels
+                .insert(parent_message_id.clone(), channel_id);
+        }
+        // Typed `:name:` needs the community's list; ask as soon as a channel or thread opens.
+        if let Some(community_id) = self.emoji_community(conversation) {
+            self.ensure_query(keys::scoped(keys::EMOJIS, &community_id));
+        }
         self.w2_auto_read(conversation);
+        if self.focused {
+            self.w2_withdraw_conversation(conversation, None);
+        }
         match conversation {
             Conversation::Thread { parent_message_id } => {
                 let key = meta_key(parent_message_id);
@@ -891,6 +947,7 @@ fn project_hits(
                 message: StoredMessage::from_server(dto),
             };
             let me_id = state.me_id().to_owned();
+            let channels = |id: &str| channel_ref(&state.cache, id);
             let row = project(
                 &row,
                 &me_id,
@@ -910,6 +967,7 @@ fn project_hits(
                     user
                 },
                 &HashMap::new(),
+                &channels,
             );
             Some(SearchHit {
                 row,

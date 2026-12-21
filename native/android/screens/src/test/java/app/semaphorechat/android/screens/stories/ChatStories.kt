@@ -85,7 +85,7 @@ private val CONVERSATION: List<ChatMessage> = listOf(
             ChatPiece(" can you check the "),
             ChatPiece("type scale", style = PieceStyle(bold = true)),
             ChatPiece(" in "),
-            ChatPiece("#design-system", PieceKind.Mention(MentionTarget.Channel("ch-ds"))),
+            ChatPiece("#design-system", PieceKind.Mention(MentionTarget.Channel("ch-ds", "c-1"))),
             ChatPiece("? "),
             ChatPiece("https://lumen.studio/type", PieceKind.Link("https://lumen.studio/type")),
         ),

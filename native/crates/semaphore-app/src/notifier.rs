@@ -55,6 +55,7 @@ impl ToastNotifier {
             while let Ok(toast) = queued.recv().await {
                 cx.update(|cx| match toast {
                     Toast::Show { tag, title, body } => {
+                        log::debug!("notification shown tag={tag}");
                         cx.show_system_notification(SystemNotification {
                             tag: SharedString::from(tag),
                             title: title.into(),
@@ -62,7 +63,10 @@ impl ToastNotifier {
                             actions: Vec::new(),
                         })
                     }
-                    Toast::Dismiss(tag) => cx.dismiss_system_notification(&tag),
+                    Toast::Dismiss(tag) => {
+                        log::debug!("notification withdrawn tag={tag}");
+                        cx.dismiss_system_notification(&tag);
+                    }
                 });
             }
         })
@@ -126,6 +130,7 @@ mod tests {
             sender: None,
             conversation_title: None,
             is_group: false,
+            sent_at_ms: None,
         }
     }
 

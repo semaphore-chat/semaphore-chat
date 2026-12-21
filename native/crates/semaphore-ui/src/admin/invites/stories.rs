@@ -1,6 +1,8 @@
 //! The instance invites stories: loading, empty, failed, ready with each status, forty long rows,
-//! the create dialog filled in, invalid, busy and refused, an invite just copied, a delete refused,
-//! a reader who may only list them, and the phone layout.
+//! the create dialog filled in, invalid, with no community picked, with none to pick, loading them,
+//! failing to load them, busy and
+//! refused, an invite just copied, a delete refused, a reader who may only list them, and the phone
+//! layout.
 //! `rigs/shot/scripts/ua4-admin-communities-invites.steps` renders them on a desktop (dark) and a
 //! phone (light).
 
@@ -29,7 +31,7 @@ fn build_raw(
         page.set_clock(PanelClock::fixed(now()), cx);
         page.set_time(TimeFormat::fixed(now()), cx);
         page.set_link_base("https://chat.example.com".into(), cx);
-        page.set_communities(communities(), cx);
+        page.set_communities(communities(), LoadState::Ready, cx);
         page.set_view(view, cx);
         tweak(&mut page, window, cx);
         page
@@ -127,7 +129,30 @@ pub(super) fn stories() -> Vec<Story> {
         ("admin-invites-create-invalid", |_, w, cx| {
             build(owner(), ready(), w, cx, |page, window, cx| {
                 page.open_create("0", ExpiryPreset::Never, true, window, cx);
+            })
+        }),
+        ("admin-invites-create-no-community", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
                 page.pick_communities(&[], cx);
+            })
+        }),
+        ("admin-invites-create-none-exist", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.set_communities(Vec::new(), LoadState::Ready, cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+            })
+        }),
+        ("admin-invites-create-loading", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.set_communities(Vec::new(), LoadState::Loading, cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
+            })
+        }),
+        ("admin-invites-create-failed", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.set_communities(Vec::new(), failed(), cx);
+                page.open_create("", ExpiryPreset::Never, false, window, cx);
             })
         }),
         ("admin-invites-create-busy", |_, w, cx| {
@@ -165,8 +190,8 @@ pub(super) fn stories() -> Vec<Story> {
             )
         }),
         ("admin-invites-copied", |_, w, cx| {
-            build(owner(), ready(), w, cx, |page, _, _| {
-                page.mark_copied("fr33Pass");
+            build(owner(), ready(), w, cx, |page, _, cx| {
+                page.mark_copied("fr33Pass", cx);
             })
         }),
         ("admin-invites-delete-refused", |_, w, cx| {

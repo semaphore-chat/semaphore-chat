@@ -5,10 +5,11 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, AliasGroupRow,
-    AliasGroupView, AliasGroupsView, ChannelDraft, ChannelKind, ChannelMove, CommunityPatch,
-    CommunitySettingsView, CreatedWebhook, CustomEmojiRow, CustomEmojiView, DraftFile, ErrorView,
-    ImageChange, InviteDraft, InviteRow, InvitesView, LoadState, PrivateMemberRow,
-    PrivateMembersView, SoundDraft, UploadView, UserView, WebhookRow, WebhooksView,
+    AliasGroupView, AliasGroupsView, ChannelDraft, ChannelKind, ChannelMembersView, ChannelMove,
+    CommunityPatch, CommunitySettingsView, CreatedWebhook, CustomEmojiRow, CustomEmojiView,
+    DraftFile, ErrorView, ImageChange, InviteDraft, InviteRow, InvitesView, LoadState, MemberView,
+    PrivateMemberRow, PrivateMembersView, SoundDraft, UploadView, UserView, WebhookRow,
+    WebhooksView,
 };
 
 #[uniffi::remote(Record)]
@@ -144,6 +145,12 @@ pub struct PrivateMembersView {
     pub channel_id: String,
     pub members: Vec<PrivateMemberRow>,
     pub op: AdminOp,
+}
+
+#[uniffi::remote(Record)]
+pub struct ChannelMembersView {
+    pub state: LoadState,
+    pub members: Vec<MemberView>,
 }
 
 #[uniffi::remote(Record)]
@@ -296,6 +303,10 @@ impl SemaphoreCore {
 
     pub fn private_members(&self, channel_id: String) -> PrivateMembersView {
         self.sync(move |core| core.private_members(channel_id))
+    }
+
+    pub fn channel_members(&self, channel_id: String) -> ChannelMembersView {
+        self.sync(move |core| core.channel_members(channel_id))
     }
 
     pub async fn add_private_member(

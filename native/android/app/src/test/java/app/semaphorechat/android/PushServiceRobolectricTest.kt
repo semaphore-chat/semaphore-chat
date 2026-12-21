@@ -11,6 +11,8 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.app.NotificationCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,6 +49,8 @@ class PushServiceRobolectricTest {
         // A signed-in session owns the registration, as PushController sets it.
         PrefsPushStore(app).owner = PushOwner("https://chat.example.test", "me")
         manager.cancelAll()
+        ShortcutManagerCompat.removeAllDynamicShortcuts(app)
+        AndroidNotifier.createChannels(app)
     }
 
     private fun payload(
@@ -55,6 +59,8 @@ class PushServiceRobolectricTest {
         groupId: String? = null,
         title: String = "Priya mentioned you in #general",
         body: String = "are you around?",
+        messageId: String = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d15",
+        sentAt: Long? = null,
     ) = """
         {"title":"$title","body":"$body","tag":"ignored",
          "data":{"notificationId":"0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d13",
@@ -62,12 +68,34 @@ class PushServiceRobolectricTest {
                  "communityId":"0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d14",
                  "directMessageGroupId":${groupId?.let { "\"$it\"" } ?: "null"},
                  "type":"$type",
-                 "messageId":"0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d15"}}
+                 "messageId":"$messageId"${sentAt?.let { ",\"sentAt\":$it" } ?: ""}}}
     """.trimIndent().toByteArray()
+
+    private fun readPayload(
+        scope: String,
+        channelId: String? = null,
+        groupId: String? = null,
+        readUpTo: Long? = null,
+    ): ByteArray {
+        val data = buildList {
+            add("\"type\":\"NOTIFICATIONS_READ\"")
+            add("\"v\":1")
+            add("\"scope\":\"$scope\"")
+            channelId?.let { add("\"channelId\":\"$it\"") }
+            groupId?.let { add("\"directMessageGroupId\":\"$it\"") }
+            readUpTo?.let { add("\"readUpTo\":$it") }
+        }
+        return """{"title":"","body":"","data":{${data.joinToString(",")}}}""".toByteArray()
+    }
+
+    private fun messageId(n: Int) = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d%02x".format(n)
 
     private fun service() = Robolectric.buildService(SemaphorePushService::class.java).create().get()
 
     private fun posted(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
+
+    private fun style(tag: String) =
+        checkNotNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(checkNotNull(posted(tag)) { "not posted: $tag" }))
 
     @Test
     fun aMentionPushPostsOnTheMentionsChannelPrivatelyWithItsPublicVersion() {
@@ -150,6 +178,150 @@ class PushServiceRobolectricTest {
         )
         val loud = checkNotNull(posted("channel:0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d16")) { "not posted" }
         assertEquals("the channel's own alerting", Notification.GROUP_ALERT_ALL, loud.groupAlertBehavior)
+    }
+
+    @Test
+    fun aReadPushWithdrawsThatConversationsNotificationOnly() {
+        val service = service()
+        service.onMessage(PushMessage(payload(body = "Ada L: old"), true), INSTANCE_DEFAULT)
+        service.onMessage(
+            PushMessage(payload(type = "DIRECT_MESSAGE", channelId = null, groupId = group, title = "Priya", body = "hi"), true),
+            INSTANCE_DEFAULT,
+        )
+        val before = manager.activeNotifications.map { it.tag }.toSet()
+        assertEquals(setOf("channel:$channel", "dm:$group", AndroidNotifier.SUMMARY_TAG), before)
+        service.onMessage(PushMessage(readPayload("channel", channelId = channel), true), INSTANCE_DEFAULT)
+        assertNull("the channel's notification goes", posted("channel:$channel"))
+        assertTrue("the DM stays", posted("dm:$group") != null)
+        assertTrue("the summary stays while a message is left", posted(AndroidNotifier.SUMMARY_TAG) != null)
+        assertEquals(setOf("dm:$group", AndroidNotifier.SUMMARY_TAG), manager.activeNotifications.map { it.tag }.toSet())
+    }
+
+    @Test
+    fun aReadPushForAllWithdrawsEverythingButKeepsTheShortcuts() {
+        val service = service()
+        service.onMessage(PushMessage(payload(body = "Ada L: hello"), true), INSTANCE_DEFAULT)
+        service.onMessage(
+            PushMessage(payload(type = "DIRECT_MESSAGE", channelId = null, groupId = group, title = "Priya", body = "hi"), true),
+            INSTANCE_DEFAULT,
+        )
+        val shortcuts = ShortcutManagerCompat.getDynamicShortcuts(app).map { it.id }.toSet()
+        assertTrue(shortcuts.containsAll(listOf("channel:$channel", "dm:$group")))
+        service.onMessage(PushMessage(readPayload("all"), true), INSTANCE_DEFAULT)
+        assertTrue("no message notification and no summary", manager.activeNotifications.isEmpty())
+        val after = ShortcutManagerCompat.getDynamicShortcuts(app).map { it.id }.toSet()
+        assertTrue("the shortcuts stay", after.containsAll(listOf("channel:$channel", "dm:$group")))
+    }
+
+    @Test
+    fun aReadPushForAConversationWithNothingShowingDoesNothing() {
+        val service = service()
+        service.onMessage(PushMessage(readPayload("channel", channelId = channel), true), INSTANCE_DEFAULT)
+        assertTrue(manager.activeNotifications.isEmpty())
+        service.onMessage(
+            PushMessage(payload(type = "DIRECT_MESSAGE", channelId = null, groupId = group, title = "Priya", body = "hi"), true),
+            INSTANCE_DEFAULT,
+        )
+        val before = manager.activeNotifications.map { it.tag to it.id }.toSet()
+        service.onMessage(PushMessage(readPayload("channel", channelId = channel), true), INSTANCE_DEFAULT)
+        assertEquals(before, manager.activeNotifications.map { it.tag to it.id }.toSet())
+    }
+
+    @Test
+    fun aReadPushLeavesCallNotificationsAlone() {
+        val service = service()
+        val now = System.currentTimeMillis()
+        fun ring(dm: String) = IncomingCallNotification.show(
+            app,
+            Ring(dm, "Priya", "u-priya", "Priya", false, now, now + 30_000),
+            30_000,
+            inCall = false,
+        )
+        ring(group)
+        service.onMessage(
+            PushMessage(payload(type = "DIRECT_MESSAGE", channelId = null, groupId = group, title = "Priya", body = "hi"), true),
+            INSTANCE_DEFAULT,
+        )
+        service.onMessage(PushMessage(readPayload("directMessage", groupId = group), true), INSTANCE_DEFAULT)
+        assertNull("the message notification goes", posted("dm:$group"))
+        assertTrue("its call ring stays", posted(IncomingCallNotification.tag(group)) != null)
+
+        val other = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d22"
+        ring(other)
+        service.onMessage(PushMessage(payload(body = "Ada L: hello"), true), INSTANCE_DEFAULT)
+        service.onMessage(PushMessage(readPayload("all"), true), INSTANCE_DEFAULT)
+        assertNull("the channel notification goes", posted("channel:$channel"))
+        assertTrue("the call rings stay", posted(IncomingCallNotification.tag(group)) != null)
+        assertTrue("the other call ring stays", posted(IncomingCallNotification.tag(other)) != null)
+    }
+
+    @Test
+    fun aReadPushCutoffKeepsNewerMessagesSilentlyAndASecondPushStillWorks() {
+        val service = service()
+        val tag = "channel:$channel"
+        service.onMessage(PushMessage(payload(messageId = messageId(31), body = "Ada L: old", sentAt = 1_000L), true), INSTANCE_DEFAULT)
+        service.onMessage(PushMessage(payload(messageId = messageId(32), body = "Ada L: equal", sentAt = 2_000L), true), INSTANCE_DEFAULT)
+        service.onMessage(PushMessage(payload(messageId = messageId(33), body = "Ada L: newer", sentAt = 3_000L), true), INSTANCE_DEFAULT)
+        service.onMessage(PushMessage(payload(messageId = messageId(34), body = "Ada L: unknown"), true), INSTANCE_DEFAULT)
+
+        service.onMessage(PushMessage(readPayload("channel", channelId = channel, readUpTo = 2_000L), true), INSTANCE_DEFAULT)
+        val kept = style(tag).messages
+        assertEquals(listOf("Ada L: newer"), kept.map { it.text.toString() })
+        assertEquals(messageId(33), kept.single().extras.getString(TapExtras.MESSAGE))
+        assertEquals(3_000L, kept.single().extras.getLong(TapExtras.SENT_AT))
+        assertEquals("reposted silently", Notification.GROUP_ALERT_SUMMARY, posted(tag)!!.groupAlertBehavior)
+
+        // The repost kept its sent time, so a second read push removes it too.
+        service.onMessage(PushMessage(readPayload("channel", channelId = channel, readUpTo = 3_000L), true), INSTANCE_DEFAULT)
+        assertNull(posted(tag))
+        assertNull("the summary goes with the last", posted(AndroidNotifier.SUMMARY_TAG))
+    }
+
+    @Test
+    fun aReadPushCutoffForAllKeepsNewerMessagesAndDropsOlderEqualAndUnknownOnes() {
+        val service = service()
+        val tag = "channel:$channel"
+        val dm = "dm:$group"
+        service.onMessage(PushMessage(payload(messageId = messageId(41), body = "Ada L: old", sentAt = 1_000L), true), INSTANCE_DEFAULT)
+        service.onMessage(PushMessage(payload(messageId = messageId(42), body = "Ada L: newer", sentAt = 3_000L), true), INSTANCE_DEFAULT)
+        service.onMessage(
+            PushMessage(
+                payload(
+                    type = "DIRECT_MESSAGE",
+                    channelId = null,
+                    groupId = group,
+                    title = "Priya",
+                    body = "equal",
+                    messageId = messageId(43),
+                    sentAt = 2_000L,
+                ),
+                true,
+            ),
+            INSTANCE_DEFAULT,
+        )
+        service.onMessage(
+            PushMessage(
+                payload(
+                    type = "DIRECT_MESSAGE",
+                    channelId = null,
+                    groupId = group,
+                    title = "Priya",
+                    body = "unknown",
+                    messageId = messageId(44),
+                ),
+                true,
+            ),
+            INSTANCE_DEFAULT,
+        )
+        service.onMessage(PushMessage(readPayload("all", readUpTo = 2_000L), true), INSTANCE_DEFAULT)
+        assertEquals(listOf("Ada L: newer"), style(tag).messages.map { it.text.toString() })
+        assertEquals("silently", Notification.GROUP_ALERT_SUMMARY, posted(tag)!!.groupAlertBehavior)
+        assertNull("older, equal and unknown messages go", posted(dm))
+        assertTrue("the summary stays while one is left", posted(AndroidNotifier.SUMMARY_TAG) != null)
+
+        service.onMessage(PushMessage(readPayload("all", readUpTo = 3_000L), true), INSTANCE_DEFAULT)
+        assertNull(posted(tag))
+        assertNull(posted(AndroidNotifier.SUMMARY_TAG))
     }
 
     @Test

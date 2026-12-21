@@ -75,11 +75,13 @@ impl State {
             marked.extend(self.invalidate(&keys::op(op)));
         }
         let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
+        let windows = conversations.len();
         for conversation in conversations {
             marked.push(window_key(&conversation));
             self.mark_window_stale(&conversation);
         }
         self.note_invalidated(marked.clone());
+        log::debug!("resync start queries={} windows={}", marked.len(), windows);
         marked
     }
 
@@ -135,7 +137,12 @@ impl State {
                 views
             }
             keys::UNREAD => {
-                let mut views = vec![ViewKey::Communities, ViewKey::Rail, ViewKey::DirectMessages];
+                let mut views = vec![
+                    ViewKey::Badge,
+                    ViewKey::Communities,
+                    ViewKey::Rail,
+                    ViewKey::DirectMessages,
+                ];
                 views.extend(community_views());
                 views
             }
@@ -335,6 +342,7 @@ impl Core {
         let Some((epoch, oldest)) = begun else {
             return;
         };
+        log::debug!("resync window start");
         let fetched = self.fetch_until(&conversation, oldest.as_deref()).await;
         self.write(|state, _| {
             let held = {
@@ -345,9 +353,16 @@ impl Core {
                     && window.epoch == epoch
                 {
                     match window.apply_resync(rows.clone(), *reaches_oldest) {
-                        ResyncOutcome::Merged => false,
-                        ResyncOutcome::NeedsReset if window.is_held() => true,
+                        ResyncOutcome::Merged => {
+                            log::debug!("resync window outcome=merged rows={}", rows.len());
+                            false
+                        }
+                        ResyncOutcome::NeedsReset if window.is_held() => {
+                            log::debug!("resync window outcome=deferred rows={}", rows.len());
+                            true
+                        }
                         ResyncOutcome::NeedsReset => {
+                            log::debug!("resync window outcome=reset rows={}", rows.len());
                             window.apply_live_page(rows.clone(), token.clone());
                             false
                         }

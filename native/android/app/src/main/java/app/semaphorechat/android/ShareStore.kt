@@ -11,7 +11,6 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Log
 import android.webkit.MimeTypeMap
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
@@ -123,7 +122,11 @@ class ShareStore(
             val sources = finished?.first.orEmpty()
             // Out of time: the copier deleted what it had copied; nothing is attached.
             val result = finished?.second ?: ShareCopyResult(emptyList(), emptyList())
-            if (finished == null) Log.w(TAG, "share not taken: ${ShareFailure.Stalled}")
+            if (finished == null) AppLog.w(TAG, "share not taken: ${ShareFailure.Stalled}")
+            AppLog.d(
+                TAG,
+                "share copy outcome copied=${result.files.size} failed=${result.failures.size} total=${sources.size} timed_out=${finished == null} kinds=${result.failures.map { it.second.name }.distinct().joinToString(",").ifEmpty { "none" }}",
+            )
             val problem = problems.firstOrNull()
                 ?: (if (finished == null) SHARE_TIMED_OUT else null)
                 ?: failureText(result.failures, perFileLimit)

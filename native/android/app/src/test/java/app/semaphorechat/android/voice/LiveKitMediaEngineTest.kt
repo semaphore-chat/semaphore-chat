@@ -724,6 +724,89 @@ class LiveKitMediaEngineTest {
         )
     }
 
+    /**
+     * The backend's grant for someone a moderator muted who may share video: canPublish stays and
+     * only the microphone's source goes. The SDK throws on a mic it may not publish.
+     */
+    @Test
+    fun aJoinWhileServerMutedAsksForNoMicAndSaysSo() = runTest {
+        val gateway = FakeRoomGateway().apply { canPublishMicrophone = false }
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+        assertEquals("the mic isn't ours to publish", listOf(false), gateway.mic)
+        assertFalse("and the call says so", core.reports.last().second.local.maySpeak)
+    }
+
+    /** Lifting a moderator's mute gives the microphone back; the user unmutes (livekit.controller.ts). */
+    @Test
+    fun liftingAModeratorsMuteDoesNotOpenTheMicByItself() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val noMic = RoomGateway.Permissions.of(true, listOf("CAMERA", "SCREEN_SHARE", "SCREEN_SHARE_AUDIO"))
+        gateway.canPublishMicrophone = false
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(noMic))
+        runCurrent()
+        gateway.mic.clear()
+        gateway.canPublishMicrophone = null
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions.of(true, emptyList())))
+        runCurrent()
+        assertFalse("the mic opened on its own: ${gateway.mic}", gateway.mic.contains(true))
+    }
+
+    /** The user's unmute, pressed while the room won't let them speak, is not a mic left open for the lift. */
+    @Test
+    fun anUnmuteWithoutTheRightToSpeakStaysMutedAfterTheLift() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        val noMic = RoomGateway.Permissions.of(true, listOf("CAMERA", "SCREEN_SHARE", "SCREEN_SHARE_AUDIO"))
+        gateway.canPublishMicrophone = false
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(noMic))
+        runCurrent()
+        engine.setMuted(false)
+        runCurrent()
+        gateway.mic.clear()
+        gateway.canPublishMicrophone = null
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions.of(true, emptyList())))
+        runCurrent()
+        assertFalse("the mic opened at the lift: ${gateway.mic}", gateway.mic.contains(true))
+        assertTrue("and it shows muted", core.reports.last().second.muted)
+    }
+
+    /**
+     * The gateway has no permissions between a drop and the next join, which is no loss of the
+     * right to speak: a deafen toggled meanwhile must not leave the user muted.
+     */
+    @Test
+    fun aDeafenToggledDuringARejoinLeavesTheUserUnmuted() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+
+        gateway.drop()
+        runCurrent()
+        engine.setDeafened(true)
+        runCurrent()
+        engine.setDeafened(false)
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+        assertFalse("the user was muted by the rejoin", core.reports.last().second.muted)
+        assertTrue("and the mic is back on: ${gateway.mic}", gateway.mic.last())
+    }
+
     @Test
     fun aMicFailureLeavesTheEngineRunning() = runTest {
         // The first refusal is in connect's restore, the second inside the event collector.

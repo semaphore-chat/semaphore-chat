@@ -16,6 +16,7 @@ mod forgot;
 mod invite;
 mod register;
 mod reset;
+mod restore;
 #[cfg(test)]
 mod tests;
 
@@ -33,10 +34,11 @@ pub use reset::{
     TOO_LONG as RESET_TOO_LONG, TOO_SHORT as RESET_TOO_SHORT, can_submit as can_submit_reset,
     target_line as reset_target_line, validate_reset,
 };
+pub use restore::{restore_hint, restore_unreachable};
 
 use crate::kit::{
     Alert, Button, ButtonSize, LiveElement, SelectField, Severity, Spinner, TextField, Variant,
-    link, select_state, spacing, text, text_state,
+    link, select_state, spacing, submit_on_enter, text, text_state,
 };
 use crate::theme::{FONT_FAMILY, SemTheme};
 use gpui_kit::accesskit::Live;
@@ -46,19 +48,52 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::auth_forms::{sign_in_problem, sign_in_problem_text};
 use semaphore_core::links::{
     ServerInput, ServerScheme, canonical_server_url, server_input_from_saved, split_server_input,
 };
 use semaphore_core::model::{
-    BrowserSignInFailure, BrowserSignInView, RegisterRequirements, RegistrationMode, SessionState,
+    BrowserSignInFailure, BrowserSignInView, ProbeOutcome, RegisterRequirements, RegistrationMode,
+    SessionState,
 };
 use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
 
 /// The scheme dropdown's choices, in the order drawn.
 const SCHEME_LABELS: [&str; 2] = ["https://", "http://"];
+/// On the sign-in screen when this computer's password store failed: the session can't be kept.
+pub const NO_PASSWORD_STORE: &str = "Semaphore Chat can't use this computer's password store, so you'll need to sign in each time you start the app.";
 /// Under the host field while `http://` is chosen: the connection is readable on the network.
 pub const INSECURE_NOTICE: &str =
     "Not encrypted — messages and passwords can be read on the network.";
+/// A server with no users yet: the connect step and the Change server dialog say this.
+pub const SETUP_NEEDED_NOTICE: &str =
+    "This server isn't set up yet. Set it up in a browser first, then sign in here.";
+/// The longest server name the field takes, in characters, as the admin's instance name.
+pub const SERVER_NAME_MAX: usize = 100;
+
+/// A server name as typed: trimmed and cut at [`SERVER_NAME_MAX`] characters; empty is no name.
+pub fn clean_server_name(typed: &str) -> Option<String> {
+    let name: String = typed.trim().chars().take(SERVER_NAME_MAX).collect();
+    let name = name.trim_end();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// What a connect step or the Change server dialog says when testing an address ended some other
+/// way than a Semaphore server answering: the same words as Android's connect screen. `None` for
+/// a server that answered (a server still to be set up is [`SETUP_NEEDED_NOTICE`]'s).
+pub fn probe_problem_text(outcome: &ProbeOutcome) -> Option<String> {
+    Some(match outcome {
+        ProbeOutcome::Ok { .. } => return None,
+        ProbeOutcome::Unreachable { .. } => {
+            "Can't reach that server. Check the address and your connection, then try again.".into()
+        }
+        ProbeOutcome::TlsRefused { .. } => "The connection isn't secure. This computer doesn't trust the server's certificate, or the server doesn't use HTTPS at that address.".into(),
+        ProbeOutcome::NotSemaphore => "That isn't a Semaphore Chat server. Something answered at that address, but not Semaphore Chat. Check the address.".into(),
+        ProbeOutcome::Failed { error } => {
+            format!("The server answered with an error: {}", error.message)
+        }
+    })
+}
 
 fn scheme_index(scheme: ServerScheme) -> usize {
     match scheme {
@@ -67,7 +102,7 @@ fn scheme_index(scheme: ServerScheme) -> usize {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AuthEvent {
     /// U-freeze (US1): "Set it up in a browser": the owner opens `url` with the system's link
     /// handler (`ServerInfo::needs_setup`).
@@ -83,14 +118,55 @@ pub enum AuthEvent {
         server_url: String,
         username: String,
         password: String,
+        /// The number this attempt started under ([`AuthScreen::clear_busy`]).
+        number: u64,
     },
     BrowserSignIn {
         server_url: String,
     },
     CancelBrowserSignIn,
     ChangeServer,
+    /// "Cancel" on the connect step opened from a sign-in screen: back to the server in use,
+    /// which was never changed.
+    CancelChangeServer,
     ForgotPassword,
     Register,
+}
+
+/// Written by hand so a log of an event never holds the password.
+impl std::fmt::Debug for AuthEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OpenInBrowser { url } => {
+                f.debug_struct("OpenInBrowser").field("url", url).finish()
+            }
+            Self::ConnectServer { url, name } => f
+                .debug_struct("ConnectServer")
+                .field("url", url)
+                .field("name", name)
+                .finish(),
+            Self::SignIn {
+                server_url,
+                username,
+                number,
+                ..
+            } => f
+                .debug_struct("SignIn")
+                .field("server_url", server_url)
+                .field("username", username)
+                .field("number", number)
+                .finish_non_exhaustive(),
+            Self::BrowserSignIn { server_url } => f
+                .debug_struct("BrowserSignIn")
+                .field("server_url", server_url)
+                .finish(),
+            Self::CancelBrowserSignIn => f.write_str("CancelBrowserSignIn"),
+            Self::ChangeServer => f.write_str("ChangeServer"),
+            Self::CancelChangeServer => f.write_str("CancelChangeServer"),
+            Self::ForgotPassword => f.write_str("ForgotPassword"),
+            Self::Register => f.write_str("Register"),
+        }
+    }
 }
 
 /// `BrowserLoginPhase` and `BrowserLoginError`.
@@ -155,10 +231,22 @@ pub struct AuthScreen {
     server_scheme: Entity<SelectState<Vec<SharedString>>>,
     server_url: Entity<InputState>,
     server_name: Entity<InputState>,
+    /// The connect step shows "Cancel": there is a server to go back to.
+    server_cancel: bool,
     username: Entity<InputState>,
     password: Entity<InputState>,
     /// What the host field says is wrong, shown after a blur or Connect.
     url_error: Option<String>,
+    /// A sign-in is on its way: Enter and the button send nothing more until the app calls
+    /// [`AuthScreen::clear_busy`] for its number or [`AuthScreen::stop_waiting`].
+    busy: bool,
+    /// Numbers each submitted sign-in, so an older one ending leaves a newer one waiting.
+    sign_in: u64,
+    /// The system's password store failed, so this session won't be there at the next start.
+    password_store_unavailable: bool,
+    /// Under the username or password, until the next keystroke in that field.
+    username_error: Option<&'static str>,
+    password_error: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
     focus: FocusHandle,
     took_focus: bool,
@@ -197,10 +285,35 @@ impl AuthScreen {
             window,
             cx,
         );
-        let _subscriptions = vec![
+        let server_name = text_state(window, cx, false);
+        let username = text_state(window, cx, false);
+        let password = text_state(window, cx, true);
+        let mut _subscriptions = vec![
             cx.subscribe_in(&server_url, window, Self::on_server_url_event),
             cx.observe(&server_scheme, |_, _, cx| cx.notify()),
+            cx.subscribe(&username, |screen, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && screen.username_error.take().is_some() {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&password, |screen, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && screen.password_error.take().is_some() {
+                    cx.notify();
+                }
+            }),
         ];
+        _subscriptions.extend(submit_on_enter(
+            &[username.clone(), password.clone()],
+            window,
+            cx,
+            Self::submit_sign_in,
+        ));
+        _subscriptions.extend(submit_on_enter(
+            &[server_url.clone(), server_name.clone()],
+            window,
+            cx,
+            |screen, _, cx| screen.submit_server(cx),
+        ));
         Self {
             step,
             session: SessionState::SignedOut,
@@ -208,10 +321,16 @@ impl AuthScreen {
             setup_url: None,
             server_scheme,
             server_url,
-            server_name: text_state(window, cx, false),
-            username: text_state(window, cx, false),
-            password: text_state(window, cx, true),
+            server_name,
+            server_cancel: false,
+            username,
+            password,
             url_error: None,
+            busy: false,
+            sign_in: 0,
+            password_store_unavailable: false,
+            username_error: None,
+            password_error: None,
             _subscriptions,
             focus: cx.focus_handle(),
             took_focus: false,
@@ -281,6 +400,9 @@ impl AuthScreen {
     /// Connect: only a canonical address goes to the owner; anything else stays here as the
     /// field's error.
     fn submit_server(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.step, AuthStep::ServerUrl { testing: true, .. }) {
+            return;
+        }
         let input = ServerInput {
             scheme: self.selected_scheme(cx),
             host: self.server_url.read(cx).value().to_string(),
@@ -288,16 +410,91 @@ impl AuthScreen {
         match canonical_server_url(&input) {
             Ok(url) => {
                 self.url_error = None;
-                let name = self.server_name.read(cx).value().trim().to_owned();
-                cx.emit(AuthEvent::ConnectServer {
-                    url,
-                    name: (!name.is_empty()).then_some(name),
-                });
+                let name = clean_server_name(&self.server_name.read(cx).value());
+                cx.emit(AuthEvent::ConnectServer { url, name });
             }
             Err(error) => {
                 self.url_error = Some(error.to_string());
                 cx.notify();
             }
+        }
+    }
+
+    /// Sign in, for the button and Enter. Returns while a sign-in is on its way. An empty
+    /// username or password is named on its field, which takes focus, and nothing is sent.
+    pub(crate) fn submit_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let AuthStep::SignIn { server_url, .. } = &self.step else {
+            return;
+        };
+        let server_url = server_url.clone();
+        let username = self.username.read(cx).value().to_string();
+        let password = self.password.read(cx).value().to_string();
+        self.username_error = username.trim().is_empty().then_some("Enter your username.");
+        self.password_error = password.is_empty().then_some("Enter your password.");
+        if self.username_error.is_some() || self.password_error.is_some() {
+            let first = if self.username_error.is_some() {
+                &self.username
+            } else {
+                &self.password
+            };
+            first.update(cx, |field, cx| field.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        self.sign_in += 1;
+        let number = self.sign_in;
+        self.busy = true;
+        cx.notify();
+        cx.emit(AuthEvent::SignIn {
+            server_url,
+            username,
+            password,
+            number,
+        });
+    }
+
+    /// A sign-in ended, however it ended: the button and Enter send again. The app calls this
+    /// when `Core::sign_in` returns, since a second identical failure leaves the session as it
+    /// was and so never tells this screen. An end for an older number leaves a newer spinner.
+    pub fn clear_busy(&mut self, number: u64, cx: &mut Context<Self>) {
+        if self.busy && number == self.sign_in {
+            self.busy = false;
+            cx.notify();
+        }
+    }
+
+    /// Stops waiting for a sign-in (the screen is leaving): clears the spinner and makes every
+    /// running attempt's end stale.
+    pub fn stop_waiting(&mut self, cx: &mut Context<Self>) {
+        self.sign_in += 1;
+        if self.busy {
+            self.busy = false;
+            cx.notify();
+        }
+    }
+
+    /// Whether a sign-in is on its way (the button spins, Enter sends nothing).
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    /// Whether to say that the password store doesn't work (`Core::session_storage`).
+    pub fn set_password_store_unavailable(&mut self, unavailable: bool, cx: &mut Context<Self>) {
+        if self.password_store_unavailable != unavailable {
+            self.password_store_unavailable = unavailable;
+            cx.notify();
+        }
+    }
+
+    /// Whether the connect step offers "Cancel" (`auth-server-cancel`): true when it was opened
+    /// from a server's sign-in screen, which Cancel returns to.
+    pub fn set_server_cancel(&mut self, offered: bool, cx: &mut Context<Self>) {
+        if self.server_cancel != offered {
+            self.server_cancel = offered;
+            cx.notify();
         }
     }
 
@@ -320,6 +517,12 @@ impl AuthScreen {
         self.select_scheme(input.scheme, window, cx);
         self.url_error = None;
         cx.notify();
+    }
+
+    /// Empties the connect step's name: it was typed for another server.
+    pub fn clear_server_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.server_name
+            .update(cx, |field, cx| field.set_value("", window, cx));
     }
 
     pub fn set_session(&mut self, session: SessionState, cx: &mut Context<Self>) {
@@ -351,19 +554,23 @@ impl AuthScreen {
                 .child(brand(&sem).mb(spacing(1.)))
                 .child(title(&sem, "Set up this server").mb(spacing(2.)))
                 .child(
-                    div().w_full().mb(spacing(2.)).flex().justify_center().child(
-                        text(Variant::Body2, web_url.to_owned())
-                            .text_color(sem.role.text_secondary)
-                            .min_w_0()
-                            .truncate(),
-                    ),
+                    div()
+                        .w_full()
+                        .mb(spacing(2.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            text(Variant::Body2, web_url.to_owned())
+                                .text_color(sem.role.text_secondary)
+                                .min_w_0()
+                                .truncate(),
+                        ),
                 )
-                .child(
-                    div().w_full().mb(spacing(2.)).child(Alert::new("auth-alert-1", 
-                        Severity::Info,
-                        "This server isn't set up yet. Set it up in a browser first, then sign in here.",
-                    )),
-                )
+                .child(div().w_full().mb(spacing(2.)).child(Alert::new(
+                    "auth-alert-1",
+                    Severity::Info,
+                    SETUP_NEEDED_NOTICE,
+                )))
                 .child(
                     div().w_full().mb(spacing(2.)).child(
                         Button::new("auth-setup-open", "Open in browser")
@@ -382,15 +589,20 @@ impl AuthScreen {
                 )
                 .child({
                     let view = cx.entity().downgrade();
-                    link("auth-setup-change-server", "Change server", cx, move |_, cx| {
-                        view.update(cx, |screen, cx| {
-                            // The notice belongs to the server we're leaving.
-                            screen.setup_url = None;
-                            cx.emit(AuthEvent::ChangeServer);
-                            cx.notify();
-                        })
-                        .ok();
-                    })
+                    link(
+                        "auth-setup-change-server",
+                        "Change server",
+                        cx,
+                        move |_, cx| {
+                            view.update(cx, |screen, cx| {
+                                // The notice belongs to the server we're leaving.
+                                screen.setup_url = None;
+                                cx.emit(AuthEvent::ChangeServer);
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    )
                 }),
         )
     }
@@ -512,7 +724,19 @@ impl AuthScreen {
                         .on_click(move |_, _, cx| {
                             view.update(cx, |screen, cx| screen.submit_server(cx)).ok();
                         }),
-                ),
+                )
+                .when(self.server_cancel, |form| {
+                    let view = cx.entity().downgrade();
+                    form.child(
+                        Button::new("auth-server-cancel", "Cancel")
+                            .ghost()
+                            .full_width()
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |_, cx| cx.emit(AuthEvent::CancelChangeServer))
+                                    .ok();
+                            }),
+                    )
+                }),
         )
     }
 
@@ -528,7 +752,15 @@ impl AuthScreen {
         let sem = cx.sem().clone();
         let view = cx.entity().downgrade();
         let signing_in = matches!(self.session, SessionState::SigningIn);
-        let failed = matches!(self.session, SessionState::SignInFailed { .. });
+        // By the error's code alone: the server's own words are never shown here.
+        let failure = match &self.session {
+            SessionState::SignInFailed { error } => {
+                Some(sign_in_problem_text(sign_in_problem(error)))
+            }
+            _ => None,
+        };
+        let failed = failure.is_some();
+        let store_unavailable = self.password_store_unavailable;
         let server_line = {
             let view = view.clone();
             div()
@@ -556,29 +788,18 @@ impl AuthScreen {
                 ))
         };
 
-        let (username_state, password_state) = (self.username.clone(), self.password.clone());
         let submit = {
             let view = view.clone();
-            let server_url = server_url.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let username = username_state.read(cx).value().to_string();
-                let password = password_state.read(cx).value().to_string();
-                let server_url = server_url.clone();
-                view.update(cx, |_, cx| {
-                    cx.emit(AuthEvent::SignIn {
-                        server_url,
-                        username,
-                        password,
-                    });
-                })
-                .ok();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                view.update(cx, |screen, cx| screen.submit_sign_in(window, cx))
+                    .ok();
             }
         };
         let browser_available = browser != BrowserLogin::Unavailable;
         let login = Button::new("auth-login", "Sign in")
             .text()
             .full_width()
-            .loading(signing_in)
+            .loading(signing_in || self.busy)
             .on_click(submit);
         let login = if browser_available {
             login.soft()
@@ -598,11 +819,11 @@ impl AuthScreen {
                 .items_center()
                 .child(brand(&sem).mb(spacing(1.)))
                 .child(title(&sem, "Sign in").mb(spacing(2.)))
-                .when(failed, |form| {
+                .when_some(failure, |form, failure| {
                     form.child(div().w_full().mb(spacing(2.)).child(Alert::new(
                         "auth-alert-2",
                         Severity::Danger,
-                        "Couldn't sign in. Check your username and password and try again.",
+                        failure,
                     )))
                 })
                 .when_some(notice.filter(|_| !failed), |form, notice| {
@@ -610,6 +831,13 @@ impl AuthScreen {
                         "auth-alert-3",
                         Severity::Info,
                         notice,
+                    )))
+                })
+                .when(store_unavailable, |form| {
+                    form.child(div().w_full().mb(spacing(2.)).child(Alert::new(
+                        "auth-alert-store",
+                        Severity::Warning,
+                        NO_PASSWORD_STORE,
                     )))
                 })
                 .child(div().mb(spacing(2.)).child(server_line))
@@ -637,12 +865,22 @@ impl AuthScreen {
                     ))
                     .child(or_divider(&sem))
                 })
-                .child(div().w_full().mb(spacing(2.)).child(
-                    TextField::new("auth-username", &self.username, "Username").required(true),
-                ))
-                .child(div().w_full().mb(spacing(2.)).child(
-                    TextField::new("auth-password", &self.password, "Password").required(true),
-                ))
+                .child(
+                    div().w_full().mb(spacing(2.)).child(
+                        TextField::new("auth-username", &self.username, "Username")
+                            .required(true)
+                            .error(self.username_error.is_some())
+                            .when_some(self.username_error, |field, message| field.helper(message)),
+                    ),
+                )
+                .child(
+                    div().w_full().mb(spacing(2.)).child(
+                        TextField::new("auth-password", &self.password, "Password")
+                            .required(true)
+                            .error(self.password_error.is_some())
+                            .when_some(self.password_error, |field, message| field.helper(message)),
+                    ),
+                )
                 .child(div().w_full().mb(spacing(2.)).child(login))
                 .when(password_reset, |form| {
                     form.child(div().mb(spacing(1.)).child(link(
@@ -927,7 +1165,8 @@ impl Render for AuthScreen {
 #[cfg(feature = "stories")]
 pub fn stories() -> Vec<crate::stories::Story> {
     use crate::stories::Story;
-    use semaphore_core::model::ErrorView;
+    use semaphore_core::auth_forms::sign_out_notice;
+    use semaphore_core::model::{ErrorView, SignOutReason};
 
     fn sign_in(browser: BrowserLogin, notice: Option<&str>) -> AuthStep {
         AuthStep::SignIn {
@@ -946,6 +1185,34 @@ pub fn stories() -> Vec<crate::stories::Story> {
             screen
         })
         .into()
+    }
+
+    /// The sign-in screen after a failure the server (or the network) answered with `code`: the
+    /// message is one the screen must never show.
+    fn failed_screen(code: &str, window: &mut Window, cx: &mut App) -> AnyView {
+        screen(
+            sign_in(BrowserLogin::Idle, None),
+            SessionState::SignInFailed {
+                error: ErrorView {
+                    code: code.into(),
+                    message: "Unauthorized".into(),
+                    retryable: false,
+                    retry_after_ms: None,
+                },
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// The sign-in screen after a session ended for `reason`, with core's words for it.
+    fn ended_screen(reason: SignOutReason, window: &mut Window, cx: &mut App) -> AnyView {
+        screen(
+            sign_in(BrowserLogin::Idle, sign_out_notice(reason)),
+            SessionState::SignedOut,
+            window,
+            cx,
+        )
     }
 
     /// The connect screen as a saved server fills it: the dropdown takes the saved scheme.
@@ -1013,6 +1280,23 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 cx,
             )
         }),
+        // Opened from a server's sign-in screen: the address is filled in, and Cancel goes back.
+        Story::new("auth-server-url-cancel", |_, window, cx| {
+            cx.new(|cx| {
+                let mut screen = AuthScreen::new(
+                    AuthStep::ServerUrl {
+                        testing: false,
+                        error: None,
+                    },
+                    window,
+                    cx,
+                );
+                screen.set_server_url("https://chat.example.com", window, cx);
+                screen.set_server_cancel(true, cx);
+                screen
+            })
+            .into()
+        }),
         Story::new("auth-server-testing", |_, window, cx| {
             screen(
                 AuthStep::ServerUrl {
@@ -1062,6 +1346,15 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 cx,
             )
         }),
+        Story::new("auth-sign-in-empty-fields", |_, window, cx| {
+            cx.new(|cx| {
+                let mut screen = AuthScreen::new(sign_in(BrowserLogin::Idle, None), window, cx);
+                screen.username_error = Some("Enter your username.");
+                screen.password_error = Some("Enter your password.");
+                screen
+            })
+            .into()
+        }),
         Story::new("auth-signing-in", |_, window, cx| {
             screen(
                 sign_in(BrowserLogin::Idle, None),
@@ -1084,6 +1377,32 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 window,
                 cx,
             )
+        }),
+        Story::new("auth-sign-in-wrong-password", |_, window, cx| {
+            failed_screen("UNAUTHENTICATED", window, cx)
+        }),
+        Story::new("auth-sign-in-rate-limited", |_, window, cx| {
+            failed_screen("RATE_LIMITED", window, cx)
+        }),
+        Story::new("auth-sign-in-unreachable", |_, window, cx| {
+            failed_screen("CLIENT_UNREACHABLE", window, cx)
+        }),
+        Story::new("auth-signed-out-banned", |_, window, cx| {
+            ended_screen(SignOutReason::Banned, window, cx)
+        }),
+        Story::new("auth-signed-out-password-changed", |_, window, cx| {
+            ended_screen(SignOutReason::PasswordChanged, window, cx)
+        }),
+        Story::new("auth-signed-out-elsewhere", |_, window, cx| {
+            ended_screen(SignOutReason::SignedOutElsewhere, window, cx)
+        }),
+        Story::new("auth-sign-in-no-password-store", |_, window, cx| {
+            cx.new(|cx| {
+                let mut screen = AuthScreen::new(sign_in(BrowserLogin::Idle, None), window, cx);
+                screen.set_password_store_unavailable(true, cx);
+                screen
+            })
+            .into()
         }),
         Story::new("auth-signed-out-notice", |_, window, cx| {
             screen(
@@ -1179,5 +1498,6 @@ pub fn stories() -> Vec<crate::stories::Story> {
     .chain(forgot::stories())
     .chain(reset::stories())
     .chain(invite::stories())
+    .chain(restore::stories())
     .collect()
 }

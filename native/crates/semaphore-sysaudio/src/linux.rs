@@ -90,7 +90,10 @@ impl PipeWireCapture {
             thread: Some(thread),
         };
         match ready_rx.recv_timeout(START_TIMEOUT) {
-            Ok(Ok(())) => Ok(Capturing::new(running)),
+            Ok(Ok(())) => {
+                log::debug!("system audio capture started");
+                Ok(Capturing::new(running))
+            }
             Ok(Err(error)) => Err(error),
             Err(_) => {
                 running.stop();
@@ -108,6 +111,7 @@ struct Running {
 impl Running {
     fn stop(&mut self) {
         if let Some(stop) = self.stop.take() {
+            log::debug!("system audio capture stop");
             let _ = stop.send(());
         }
         if let Some(thread) = self.thread.take() {

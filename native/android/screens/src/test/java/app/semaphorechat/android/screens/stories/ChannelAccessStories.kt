@@ -98,6 +98,8 @@ val CHANNEL_ACCESS_STORIES: List<Story> = listOf(
     Story("channel-members-removing") { Members(MEMBERS_PAGE.copy(confirmRemove = MEMBERS[0], removing = true)) },
     Story("channel-members-remove-failed") { Members(MEMBERS_PAGE.copy(confirmRemove = MEMBERS[0], removeError = PrivateMembersText.REMOVE_FAILED)) },
     Story("channel-members-long") { Members(MEMBERS_PAGE.copy(channel = MODS.copy(name = "a-private-channel-name-that-goes-on-well-past-the-phone"), members = Load.Ready(PEOPLE))) },
+    Story("community-settings-private-add-only") { Members(MEMBERS_PAGE.copy(canAdd = true, canRemove = false)) },
+    Story("community-settings-private-remove-only") { Members(MEMBERS_PAGE.copy(canAdd = false, canRemove = true)) },
     Story("channel-webhooks") { Webhooks(HOOKS_PAGE) },
     Story("channel-webhooks-loading") { Webhooks(WebhooksModel(WALKS)) },
     Story("channel-webhooks-failed") { Webhooks(WebhooksModel(WALKS, Load.Failed("The server didn't answer. Check your connection."))) },
@@ -139,7 +141,7 @@ val CHANNEL_ACCESS_STORIES: List<Story> = listOf(
     },
     Story("channel-settings-row-all") {
         ChannelsScreen(
-            ChannelsPageModel(Load.Ready(CHANNELS), ChannelRights(create = true, update = true, delete = true, members = true, webhooks = true), open = "c-mods"),
+            ChannelsPageModel(Load.Ready(CHANNELS), ChannelRights(create = true, update = true, delete = true, addMembers = true, removeMembers = true, webhooks = true), open = "c-mods"),
             ChannelsPageActions(),
             onBack = {},
         )

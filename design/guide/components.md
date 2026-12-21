@@ -415,9 +415,47 @@ is not a live region: an error that appears after a submit is read out when the
 field gets focus again, not when it appears. Move focus to the first invalid
 field after a failed submit.
 
+**Enter submits.** In a single-line field inside a form, a plain Enter does what
+the form's own button does, so a click and Enter meet the same busy check. Shift+Enter
+and Ctrl/Cmd+Enter do not submit, and neither does Enter while an input method is
+composing text. (The web gets this from its `<form>`; the native kit has
+`submit_on_enter`.)
+
 Stories: `kit-text-field--states`, `kit-text-field--shapes`,
 `kit-text-field--multiline`, `kit-text-field--narrow`,
 `kit-text-field--states-light`, `kit-text-field--states-tinted`.
+
+## PasswordField
+
+A TextField for a password, with a button at its end that shows or hides the text.
+
+**Use it when** a password is typed or chosen: signing in, registering, setting
+or resetting a password.
+
+**Do not use it when** the text is not a secret (use TextField), or for a
+one-time code (a TextField).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the field. Shown above it.|
+|`helper`|text|none|A line of help under the field.|
+|`error`|text (web, Android); true, false (desktop, with `helper` as the message)|none|Marks the field invalid and shows the message in place of the helper.|
+|`required`|true, false|false|Marks the field as required.|
+|`disabled`|true, false|false|The field and its button are not available.|
+|`visible`|true, false|the field's own state, hidden|Whether the text shows. Pass it to show a password a dialog generated.|
+|`onVisibilityChange`|a function|none|Called with the new value when the button is pressed (desktop `on_visibility`, Android `onVisibleChange`).|
+|`autoComplete`|`current-password`, `new-password`|none (required on the web)|Which password a manager may fill: the one being entered, or a new one. On Android `contentType` says the same.|
+
+The button is named "Show password" in both states and is a pressed button
+(`aria-pressed`, selected on Android): its icon is an eye that is struck through
+while the text shows. Pressing it keeps the text, the caret and the focus
+where they were. The web hides the text again on a submit, so a password that
+was shown is never left on screen after signing in.
+
+Stories: on the web `kit-password-field--empty`, `--filled-hidden`, `--shown`,
+`--error`, `--disabled` and the light ones; on desktop and Android
+`kit-password-field` (hidden, shown, error, disabled, on a card), and
+`kit-password-field-light` on desktop.
 
 ## ColourField
 
@@ -1391,6 +1429,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |`failedReason`|text|none|Why it failed, shown in place of "Not sent".|
 |`retrying`|true, false|false|A retry is on its way: Retry is busy and ignores presses.|
 |`edited`, `pinned`|true, false|false|"(edited)" and the pin mark after the time.|
+|`tag`|text|none|A small neutral pill after the name ("APP"), so a post by an integration is not taken for a person's. Native only for now.|
 |`quote`, `body`, `attachments`, `reactions`, `footer`|kit pieces|none|The slots, in that order. Reactions wrap. `body` is a MessageText, or an inline Composer to edit.|
 |`actions`|IconButtons|none|The hover and focus toolbar (compact and wide; never on a device that cannot hover).|
 |`onOpenActions`|function of `{ via, x, y }` (`touch`, `pointer`) or `{ via }` (`keyboard`)|none|Long press, right-click or the context-menu key, and where.|
@@ -1402,9 +1441,17 @@ Stories: `kit-message-row--states`, `kit-message-row--states-light`,
 `kit-message-row--states-tinted`, `kit-message-row--long-content`,
 `kit-message-row--long-content-light`, `kit-message-row--actions`,
 `kit-message-row--actions-light`, `kit-message-row--editing`,
-`kit-message-row--editing-light`, `kit-message-row--toolbar-tab-order`.
+`kit-message-row--editing-light`, `kit-message-row--toolbar-tab-order`. Native, for the tag: `kit-message-row-tag`,
+`kit-message-row-tag-light`.
 
-**Native.** `focus` is a `RowFocus` (the row's `FocusHandle`, from the list,
+**Native.** `tag` is a `Pill` at its small size, on the row's surface, drawn in
+the header between the name and the time. The name gives way with an ellipsis
+before the tag or the time does, so a long name never pushes them off the row.
+A continued row has no header, so no tag is drawn; the row's accessible name
+still carries it ("Deploy bot, APP, 8:19 PM"), so a reader hears it on every
+post. The web gets the same prop in a follow-up.
+
+`focus` is a `RowFocus` (the row's `FocusHandle`, from the list,
 and `tab_stop`); the list moves focus between rows. The row's controls read
 `RowTabScope`, the native `RowTabScopeContext`: the kit's Button and IconButton
 and the chat pieces skip Tab outside the list's Tab stop row and a row focus is
@@ -1470,7 +1517,10 @@ chat screen is converted (B13). A channel mention with an internal `href` is
 pressable only with `on_mention`: the kit has no router. Inline code is drawn
 at the body size (a run cannot change size), the text is laid out left to
 right (GPUI has no bidi), and a custom emoji whose picture cannot be drawn is a
-quiet square rather than its `:name:`.
+quiet square rather than its `:name:`. A custom emoji shows its `:name:` as a
+Tooltip on hover, in a message list's rows too: an empty box over it, with no
+press of its own, so selecting text and following a link beside it work as
+before. A standard emoji has no tooltip.
 
 ### ListSeparator
 
@@ -1859,9 +1909,15 @@ notes.txt").
 Stories: `kit-attachment-tile--states`, `kit-attachment-tile--states-light`,
 `kit-attachment-tile--states-tinted`, `kit-attachment-tile--queued`,
 `kit-attachment-tile--queued-light`, `kit-attachment-tile--media-states`,
-`kit-attachment-tile--media-states-light`.
+`kit-attachment-tile--media-states-light`. Native, for the queued file:
+`kit-attachment-tile-queued-thumbnail`, `kit-attachment-tile-queued-thumbnail-light`.
 
-**Native.** A video or audio file plays through `player`, a builder that gets a
+**Native.** A queued file's thumbnail that cannot be drawn gives way to the
+paperclip, the same icon a file without one has, so the row never shows an empty
+square. Until the screen has the picture decoded it gives no `src`, and the
+paperclip shows.
+
+A video or audio file plays through `player`, a builder that gets a
 `PlayerSlot` (the box and its corner radius), the pattern of MediaTile's
 `video`: the screen brings the player (`semaphore-player`) once the reader has
 pressed Play, in place of the web's `src`. `width` and `height` are `size(w,
@@ -2005,6 +2061,20 @@ shortcut keys shown as KeyCaps, a `danger` tone for a destructive action, and a
 disabled state. A divider groups items. Put the destructive item last, apart
 from the rest.
 
+A **row** entry is a line of small square items side by side, such as the quick
+reactions on top of a message's menu. It has an `id`, a `label` that names the
+group ("Quick reactions") and a list of items; each item shows a `glyph` (an
+emoji) and keeps its `label` as its name ("React with thumbs up"). An item in a
+row may be `selected` ("Remove your thumbs up reaction"): it is drawn with the
+accent border and tint and announced as on, and choosing it does what its
+`onSelect` says. The row is one stop in the Up and Down order, Left and Right
+move inside it (and wrap at its ends, skipping an item that is disabled), and
+Enter chooses and closes. The menu opens with focus on the first item that is
+not disabled, which is the row's first item when the row comes first. A row
+never wraps: when it is wider than the menu would be, the menu grows. A row with
+no items draws nothing and is not a stop. Native only for now; the web gets the
+same entry in a follow-up.
+
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`open`|true, false|none (required)|Whether the menu is showing.|
@@ -2020,7 +2090,11 @@ An item has an `id`, a `label` and an `onSelect` function, and optionally an
 to true.
 
 Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
-`kit-menu--open-tinted`.
+`kit-menu--open-tinted`. Native, for the row: `kit-menu-reaction-row`,
+`kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
+`kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
+`kit-menu-reaction-row-selected-focused`,
+`kit-menu-reaction-row-selected-focused-light`.
 
 ## Popover
 
@@ -2236,6 +2310,17 @@ Stories: `kit-media-viewer--single`, `kit-media-viewer--single-light`,
 `kit-media-viewer--several-tinted`, `kit-media-viewer--tall`,
 `kit-media-viewer--loading`, `kit-media-viewer--long-name`,
 `kit-media-viewer--failed`.
+
+**Native.** `MediaViewer::new(id, items, index)` with `.on_index_change`,
+`.on_close(reason)` (the sheet's reasons), `.on_download(index)` and
+`.downloading`; an item is `MediaViewerItem { name, src, failed }`, and `src`
+`None` without `failed` is the spinner. It is built on the modal core with
+`ModalAlign::Fill` (the whole window in the ground colour), so the focus trap,
+Escape and focus return are Dialog's. Escape, Close and a press beside the
+picture close it; a press on the picture does not. Left and Right step, with
+no wrap and no-ops at an end, and a bidi control in a name is not drawn.
+Stories: `kit-media-viewer--{first,middle,last,single,loading,failed,long-name,narrow}`,
+each with a `-light` twin.
 
 **Touch variant (Android).** The Android kit has it as `MediaViewer`
 (`native/android/kit`, `kit/chat/MediaViewer.kt`), shaped for a phone as

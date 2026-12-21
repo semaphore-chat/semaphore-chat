@@ -473,6 +473,179 @@ pub(super) fn deafen_name(deafened: bool) -> &'static str {
 }
 
 #[cfg(test)]
+mod mic_tests {
+    use super::*;
+    use crate::dms::rig::{Rig, rig};
+    use crate::kit::BehaviourRoot;
+    use crate::voice::{CANNOT_SPEAK_REASON, PttState, TileDemand};
+    use core::prelude::v1::test;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use semaphore_core::model::{LocalMediaView, VoiceRoom, VoiceView};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl Recorder {
+        fn calls(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    impl VoiceController for Recorder {
+        fn set_muted(&self, muted: bool) {
+            self.0.lock().unwrap().push(format!("muted {muted}"));
+        }
+        fn set_deafened(&self, _: bool) {}
+        fn leave(&self) {}
+        fn set_video_demands(&self, _: Vec<TileDemand>) {}
+    }
+
+    type Body = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+    struct Host(Body);
+
+    impl EventEmitter<()> for Host {}
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            BehaviourRoot::new(div().w(px(288.)).child((self.0)(window, cx)))
+        }
+    }
+
+    fn stage(status: VoiceStatus, may_speak: bool) -> VoiceStageModel {
+        VoiceStageModel {
+            voice: VoiceView {
+                status,
+                room: Some(VoiceRoom::Channel {
+                    channel_id: "vc".into(),
+                    community_id: Some("c".into()),
+                }),
+                local: LocalMediaView {
+                    may_speak,
+                    ..LocalMediaView::default()
+                },
+                ..VoiceView::default()
+            },
+            channel_name: "Squad Up".into(),
+            ..VoiceStageModel::default()
+        }
+    }
+
+    fn bar_rig(cx: &mut TestAppContext, model: VoiceStageModel) -> (Rig<Host, ()>, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder::default());
+        let controller: Arc<dyn VoiceController> = recorder.clone();
+        let soundboard = SoundboardBar::default();
+        let rig = rig(cx, 900., move |_, _| {
+            let (model, controller, soundboard) =
+                (model.clone(), controller.clone(), soundboard.clone());
+            Host(Box::new(move |_, cx| {
+                voice_bar(&model, &soundboard, false, controller.clone(), cx).into_any_element()
+            }))
+        });
+        (rig, recorder)
+    }
+
+    fn look(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> (String, Option<String>) {
+        rig.with(cx, |_, window, _| {
+            let node = window.find("voice-mic");
+            (
+                node.label().unwrap_or_default().to_owned(),
+                node.description().map(str::to_owned),
+            )
+        })
+    }
+
+    fn said(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> Vec<String> {
+        rig.with(cx, |_, window, _| {
+            window
+                .find_all_by_role(Role::Status)
+                .iter()
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_call_view_mic_blocks_only_when_connected_and_not_allowed_to_speak(
+        cx: &mut TestAppContext,
+    ) {
+        let blocked = || stage(VoiceStatus::Connected, false);
+        let (rig, _) = bar_rig(cx, blocked());
+        assert_eq!(
+            look(&rig, cx),
+            (CANNOT_SPEAK_REASON.into(), Some("unavailable".into()))
+        );
+        for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
+            let (rig, _) = bar_rig(cx, stage(status, false));
+            assert_eq!(look(&rig, cx), ("Mute".into(), None), "{status:?}");
+        }
+        // A moderator's mute comes first and keeps its wording.
+        let mut moderated = blocked();
+        moderated.voice.server_muted = true;
+        let (rig, _) = bar_rig(cx, moderated);
+        assert_eq!(
+            look(&rig, cx),
+            ("A moderator muted you".into(), Some("unavailable".into()))
+        );
+        // Push to talk doesn't make the mic look usable when the call won't let you speak.
+        let mut ptt = blocked();
+        ptt.ptt = Some(PttState {
+            held: false,
+            key_label: "V".into(),
+        });
+        let (rig, _) = bar_rig(cx, ptt);
+        assert_eq!(
+            look(&rig, cx),
+            (CANNOT_SPEAK_REASON.into(), Some("unavailable".into()))
+        );
+        // Connected with may_speak true is an ordinary mic.
+        let (rig, _) = bar_rig(cx, stage(VoiceStatus::Connected, true));
+        assert_eq!(look(&rig, cx), ("Mute".into(), None));
+    }
+
+    #[gpui_kit::test]
+    fn a_blocked_call_view_mic_says_why_and_still_works_when_speaking_returns(
+        cx: &mut TestAppContext,
+    ) {
+        let mut connected = stage(VoiceStatus::Connected, false);
+        connected.voice.muted = true;
+        let (rig, calls) = bar_rig(cx, connected.clone());
+        rig.click(cx, "voice-mic");
+        assert!(calls.calls().is_empty(), "the mic stays shut");
+        assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+
+        // Push to talk is refused the same way: the reason, not a silent no-op.
+        let mut ptt = connected.clone();
+        ptt.ptt = Some(PttState {
+            held: false,
+            key_label: "V".into(),
+        });
+        let (rig, calls) = bar_rig(cx, ptt);
+        rig.click(cx, "voice-mic");
+        assert!(calls.calls().is_empty());
+        assert_eq!(said(&rig, cx), [CANNOT_SPEAK_REASON]);
+
+        // A moderator's mute still says its own reason.
+        let mut moderated = connected.clone();
+        moderated.voice.server_muted = true;
+        let (rig, calls) = bar_rig(cx, moderated);
+        rig.click(cx, "voice-mic");
+        assert!(calls.calls().is_empty());
+        assert_eq!(said(&rig, cx), ["A moderator muted you"]);
+
+        // The right to speak comes back: the button unmutes again.
+        let mut allowed = connected;
+        allowed.voice.local.may_speak = true;
+        let (rig, calls) = bar_rig(cx, allowed);
+        assert_eq!(look(&rig, cx), ("Unmute".into(), None));
+        rig.click(cx, "voice-mic");
+        assert_eq!(calls.calls(), ["muted false"]);
+        assert!(said(&rig, cx).is_empty());
+    }
+}
+
+#[cfg(test)]
 mod name_tests {
     use super::*;
     use std::prelude::rust_2024::test;

@@ -27,7 +27,6 @@ import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SettingsText
 import app.semaphorechat.android.screens.SignOutPhase
-import app.semaphorechat.android.screens.SoundChoice
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validateProfile
@@ -52,7 +51,6 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.NotificationSettings
 import uniffi.semaphore.NotificationSettingsPatch
 import uniffi.semaphore.NotificationSettingsView
-import uniffi.semaphore.NotifySound
 import uniffi.semaphore.ProfileEditView
 import uniffi.semaphore.ProfilePatch
 import uniffi.semaphore.ProfileView
@@ -99,11 +97,6 @@ fun notificationValues(settings: NotificationSettings): NotificationValues = Not
     dmNotifications = settings.dmNotifications,
     channelLevel = channelLevel(settings.defaultLevel),
     playSound = settings.playSound,
-    sound = when (settings.sound) {
-        NotifySound.DEFAULT -> SoundChoice.Default
-        NotifySound.MENTION -> SoundChoice.Mention
-        NotifySound.DM -> SoundChoice.DirectMessage
-    },
     doNotDisturb = settings.dnd,
     dndStart = settings.dndStart?.takeIf { it.isNotEmpty() } ?: app.semaphorechat.android.screens.DEFAULT_DND_START,
     dndEnd = settings.dndEnd?.takeIf { it.isNotEmpty() } ?: app.semaphorechat.android.screens.DEFAULT_DND_END,
@@ -119,11 +112,8 @@ fun notificationPatch(values: NotificationValues, timezone: String): Notificatio
     return NotificationSettingsPatch(
         desktopEnabled = values.enabled,
         playSound = values.playSound,
-        sound = when (values.sound) {
-            SoundChoice.Default -> NotifySound.DEFAULT
-            SoundChoice.Mention -> NotifySound.MENTION
-            SoundChoice.DirectMessage -> NotifySound.DM
-        },
+        // The sound belongs to Android's channel settings; leave the account's choice alone.
+        sound = null,
         dnd = values.doNotDisturb,
         dndStart = if (times) values.dndStart else null,
         dndEnd = if (times) values.dndEnd else null,

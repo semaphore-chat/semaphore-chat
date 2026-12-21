@@ -271,7 +271,8 @@ class ChatActions(
     val onSeenNewest: () -> Unit = {},
     /** A link was tapped: its checked address (`check_link`'s, never the text it was written as). */
     val onOpenLink: (String) -> Unit = {},
-    val onOpenChannel: (String) -> Unit = {},
+    /** A #channel mention was tapped: the channel and the community core says it is in. */
+    val onOpenChannel: (communityId: String, channelId: String) -> Unit = { _, _ -> },
     /** A person's profile, by user id: a message author's name or avatar, or an @mention. */
     val onOpenProfile: (String) -> Unit = {},
     /** The composer's text or caret changed. */
@@ -1348,7 +1349,7 @@ private fun ListTop(startLine: String, chat: ChatModel, onLoadOlder: () -> Unit)
 
 /** A tapped mention: a #channel opens it, an @person their profile; the rest are only drawn. */
 internal fun openMention(target: MentionTarget, actions: ChatActions) = when (target) {
-    is MentionTarget.Channel -> actions.onOpenChannel(target.id)
+    is MentionTarget.Channel -> actions.onOpenChannel(target.communityId, target.id)
     is MentionTarget.User -> actions.onOpenProfile(target.id)
-    MentionTarget.None -> Unit
+    MentionTarget.None, MentionTarget.Hidden -> Unit
 }

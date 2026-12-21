@@ -11,7 +11,7 @@ use crate::platform::CoreError;
 use crate::realtime::RealtimeError;
 use crate::resync::unavailable;
 use crate::store::{SendStatus, StoredMessage};
-use crate::text::{SpanInput, draft_to_spans};
+use crate::text::{NamedRef, SpanInput, draft_to_spans_with};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::events::{SEND_DIRECT_MESSAGE, SEND_MESSAGE, SEND_THREAD_REPLY};
 use semaphore_wire::types::{MessageDto, ReplyToPreviewDto, SendAckDto};
@@ -85,12 +85,15 @@ pub(crate) fn span_json(span: &SpanInput) -> Value {
     value
 }
 
-/// A draft's spans as sent. A message with no words but [has_files] still carries one empty
-/// `PLAINTEXT` span, as the web's `MessageInput` sends it: the backend requires at least one.
-/// Nothing at all (no words, no files) is nothing to send: [`Core::begin_send`] refuses it rather
-/// than putting an empty message on the wire.
-pub(crate) fn wire_spans(draft: &MessageDraft, has_files: bool) -> Vec<Value> {
-    let spans: Vec<Value> = draft_to_spans(draft).iter().map(span_json).collect();
+/// A draft's spans as sent, with the community's custom emoji resolved. A message with no words
+/// but [has_files] still carries one empty `PLAINTEXT` span, as the web's `MessageInput` sends it:
+/// the backend requires at least one. Nothing at all (no words, no files) is nothing to send:
+/// [`Core::begin_send`] refuses it rather than putting an empty message on the wire.
+pub(crate) fn wire_spans(draft: &MessageDraft, emojis: &[NamedRef], has_files: bool) -> Vec<Value> {
+    let spans: Vec<Value> = draft_to_spans_with(draft, emojis)
+        .iter()
+        .map(span_json)
+        .collect();
     if spans.is_empty() && has_files {
         return vec![json!({ "type": "PLAINTEXT", "text": "" })];
     }
@@ -402,8 +405,9 @@ impl Core {
         needs_row: bool,
     ) -> Result<String, CoreError> {
         self.services().ok_or_else(|| unavailable("sending"))?;
+        let emojis = self.read(|state| state.emojis_for(&conversation));
         // Nothing is not a message: an empty span would be a blank message on the wire.
-        if draft_to_spans(&draft).is_empty() && draft.files.is_empty() {
+        if draft_to_spans_with(&draft, &emojis).is_empty() && draft.files.is_empty() {
             return Err(CoreError::Failed {
                 message: "nothing to send".into(),
             });
@@ -414,7 +418,7 @@ impl Core {
         let file_count = files.len();
         let nonce = uuid::Uuid::new_v4().to_string();
         let client_id = format!("{OPTIMISTIC_ID_PREFIX}{nonce}");
-        let spans = wire_spans(&draft, file_count > 0);
+        let spans = wire_spans(&draft, &emojis, file_count > 0);
         let (event, mut payload) = wire_send(&conversation, &draft, &spans, &nonce);
         if file_count > 0 {
             payload["pendingAttachments"] = json!(file_count);
@@ -450,6 +454,7 @@ impl Core {
                     conversation.clone(),
                     client_id.clone(),
                     files,
+                    crate::uploads::has_text(&dto),
                     &mut state.next_upload_id,
                 );
                 state.uploads.insert(nonce.clone(), job);

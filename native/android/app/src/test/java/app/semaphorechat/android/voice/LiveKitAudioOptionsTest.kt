@@ -3,16 +3,16 @@
 package app.semaphorechat.android.voice
 
 import android.app.Application
+import app.semaphorechat.android.NativeSharingTestRunner
 import io.livekit.android.AudioType
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** Robolectric: [AudioType.CallAudioType] builds Android's `AudioAttributes`. */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LiveKitAudioOptionsTest {
     /**

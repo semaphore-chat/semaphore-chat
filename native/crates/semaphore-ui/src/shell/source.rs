@@ -3,8 +3,8 @@
 
 use semaphore_core::Core;
 use semaphore_core::model::{
-    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState, SessionState, UserView, ViewKey,
-    VoiceView,
+    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState, MemberView, SessionState,
+    UserView, ViewKey, VoiceView,
 };
 use std::sync::Arc;
 
@@ -26,6 +26,15 @@ pub struct MemberRow {
     pub display_role: Option<(String, i32)>,
 }
 
+fn member_row(member: MemberView) -> MemberRow {
+    MemberRow {
+        user: member.user,
+        status: member.status,
+        online: member.online,
+        display_role: member.display_role.map(|role| (role.name, role.position)),
+    }
+}
+
 /// The rail's counters: core's `RailCounts`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RailCounts {
@@ -38,13 +47,19 @@ pub trait ShellSource {
     fn communities(&self) -> Load<Vec<CommunityRow>>;
     fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>>;
     fn members(&self, community_id: &str) -> Load<Vec<MemberRow>>;
+    /// A private channel's own members. Loading by default, so a source that can't list them
+    /// never shows the whole community in a private channel.
+    fn channel_members(&self, _channel_id: &str) -> Load<Vec<MemberRow>> {
+        Load::Loading
+    }
     /// The community has more members than `members` lists.
     fn members_truncated(&self, _community_id: &str) -> bool {
         false
     }
     fn rail_counts(&self) -> RailCounts;
-    /// The channel mentions waiting for this user, the inbox's own count (`Core::inbox_mentions`).
-    /// Sources without one sum the communities' rows, so the dock and the inbox tabs agree.
+    /// The channel mentions waiting for this user, the inbox's own count
+    /// (`Core::inbox_unread().mentions`). Sources without one sum the communities' rows, so the
+    /// dock and the inbox tabs agree.
     fn inbox_mentions(&self, communities: &[CommunityRow]) -> u32 {
         super::lounge::lines::community_mentions(communities)
     }
@@ -107,17 +122,20 @@ impl ShellSource for CoreSource {
                 Load::Failed(error)
             }
             (_, _, None) | (_, LoadState::Loading, _) => Load::Loading,
-            (_, LoadState::Ready, Some(list)) => Load::Ready(
-                list.members
-                    .into_iter()
-                    .map(|member| MemberRow {
-                        user: member.user,
-                        status: member.status,
-                        online: member.online,
-                        display_role: member.display_role.map(|role| (role.name, role.position)),
-                    })
-                    .collect(),
-            ),
+            (_, LoadState::Ready, Some(list)) => {
+                Load::Ready(list.members.into_iter().map(member_row).collect())
+            }
+        }
+    }
+
+    fn channel_members(&self, channel_id: &str) -> Load<Vec<MemberRow>> {
+        // The view's state is Failed if either the list or presence failed, so never fall back
+        // to the community's members.
+        let view = self.0.channel_members(channel_id.to_owned());
+        match view.state {
+            LoadState::Loading => Load::Loading,
+            LoadState::Failed { error } => Load::Failed(error),
+            LoadState::Ready => Load::Ready(view.members.into_iter().map(member_row).collect()),
         }
     }
 
@@ -136,7 +154,7 @@ impl ShellSource for CoreSource {
     }
 
     fn inbox_mentions(&self, _: &[CommunityRow]) -> u32 {
-        self.0.inbox_mentions()
+        self.0.inbox_unread().mentions
     }
 
     fn voice(&self) -> VoiceView {

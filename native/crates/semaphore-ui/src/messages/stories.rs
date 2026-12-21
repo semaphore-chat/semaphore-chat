@@ -1,5 +1,6 @@
 //! The list's stories, drawn by `rig-shot`. Each is a fixed set of rows at a fixed time.
 
+use super::OpenFailure;
 use super::actions::{ListPermissions, MessageAction};
 use super::fixture::{self, Body, FixtureMedia, NOW_MS};
 use super::format::TimeFormat;
@@ -51,6 +52,9 @@ struct StoryList {
     third_party: bool,
     /// Room under the last row (`MessageList::set_bottom_room`).
     bottom_room: Option<f32>,
+    direct_message: bool,
+    /// A source other than the fixture's (the default).
+    media: Option<Rc<dyn MediaSource>>,
 }
 
 impl StoryList {
@@ -64,6 +68,8 @@ impl StoryList {
             top_seq: None,
             third_party: false,
             bottom_room: None,
+            direct_message: false,
+            media: None,
         }
     }
 
@@ -77,7 +83,8 @@ impl StoryList {
                     replies: self.replies,
                     status: self.status,
                 },
-                Rc::new(FixtureMedia::new()),
+                self.media
+                    .unwrap_or_else(|| Rc::new(FixtureMedia::new()) as Rc<dyn MediaSource>),
                 ListOptions {
                     time: TimeFormat::fixed(self.now_ms),
                     scrollbar: false,
@@ -85,6 +92,7 @@ impl StoryList {
                 },
                 cx,
             );
+            list.set_direct_message(self.direct_message, cx);
             list.set_selection(self.selection, cx);
             list.set_third_party_media(self.third_party, cx);
             if let Some(room) = self.bottom_room {
@@ -247,13 +255,20 @@ fn uploads(cx: &mut App) -> AnyView {
         fixture::Body::default().text("the files"),
     );
     row.client_nonce = Some("nonce-1".into());
-    row.pending_attachments = 3;
+    row.pending_attachments = 4;
     row.uploads = vec![
         UploadView {
             id: 1,
             name: "holiday-photos.zip".into(),
             size_bytes: 8_400_000,
             sent_bytes: 3_150_000,
+            failed: None,
+        },
+        UploadView {
+            id: 3,
+            name: "waiting-its-turn.pdf".into(),
+            size_bytes: 120_000,
+            sent_bytes: 0,
             failed: None,
         },
         UploadView {
@@ -414,11 +429,44 @@ fn mentions(cx: &mut App) -> AnyView {
                     "#general",
                     SegKind::ChannelMention {
                         channel_id: "c-general".into(),
+                        community_id: Some("comm".into()),
                     },
                     TextStyle::default(),
                 ),
         ),
     ];
+    StoryList::new(rows).view(cx)
+}
+
+/// Channel mentions: a visible one is a link to its channel, and a hidden one reads
+/// `#private-channel` in dim italic and does nothing.
+fn channel_mentions(cx: &mut App) -> AnyView {
+    let ava = fixture::user("u-ava", "ava", Some("Ava Chen"));
+    let rows = vec![fixture::message(
+        1,
+        ava,
+        NOW_MS - 60_000,
+        fixture::Body::default()
+            .text("Ask in ")
+            .seg(
+                "#general",
+                SegKind::ChannelMention {
+                    channel_id: "c-general".into(),
+                    community_id: Some("comm".into()),
+                },
+                TextStyle::default(),
+            )
+            .text(" or ")
+            .seg(
+                "#private-channel",
+                SegKind::ChannelMention {
+                    channel_id: "c-secret".into(),
+                    community_id: None,
+                },
+                TextStyle::default(),
+            )
+            .text(" for the details."),
+    )];
     StoryList::new(rows).view(cx)
 }
 
@@ -750,12 +798,22 @@ fn actions_story(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    actions_story_rows(fixture::actions(), permissions, setup, window, cx)
+}
+
+fn actions_story_rows(
+    rows: Vec<MessageRow>,
+    permissions: ListPermissions,
+    setup: Setup,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     init(cx);
     cx.new(|cx| {
         let mut list = MessageList::new(
             ListData {
                 me_id: fixture::me().id,
-                rows: fixture::actions(),
+                rows,
                 replies: HashMap::new(),
                 status: ListStatus::Ready,
             },
@@ -951,7 +1009,60 @@ pub fn stories() -> Vec<Story> {
     stories.extend(base_stories());
     // UM: GIFs, third-party pictures and "Seen by", in their own file.
     stories.extend(super::media_stories::stories());
+    // The right-click menu's reactions and the delete-with-replies dialog.
+    stories.extend(list_menu_stories());
+    stories.extend(messages_s3_stories());
     stories
+}
+
+/// My own message (seq 3) with `replies` thread replies, and its delete dialog open.
+fn delete_thread(replies: u32, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut rows = fixture::actions();
+    if let Some(row) = rows.iter_mut().find(|row| row.seq == 3) {
+        row.reply_count = replies;
+    }
+    actions_story_rows(
+        rows,
+        MEMBER,
+        |list, window, cx| list.run_action(3, MessageAction::Delete, Point::default(), window, cx),
+        window,
+        cx,
+    )
+}
+
+fn list_menu_stories() -> Vec<Story> {
+    vec![
+        Story::new("messages-delete-thread", |_, window, cx| {
+            delete_thread(3, window, cx)
+        }),
+        Story::new("messages-delete-thread-one", |_, window, cx| {
+            delete_thread(1, window, cx)
+        }),
+        Story::new("messages-delete-thread-narrow", |_, window, cx| {
+            let view = delete_thread(3, window, cx);
+            narrow(view, cx)
+        }),
+        // Someone else's message with a reaction of mine: its emoji is selected in the row.
+        Story::new("messages-menu-reacted", |_, window, cx| {
+            let mut rows = fixture::actions();
+            if let Some(row) = rows.iter_mut().find(|row| row.seq == 1) {
+                row.reactions = vec![semaphore_core::model::ReactionView {
+                    emoji: "\u{1F44D}".into(),
+                    count: 2,
+                    me: true,
+                    user_ids: vec![fixture::me().id],
+                    custom_emoji_id: None,
+                }];
+            }
+            actions_story_rows(
+                rows,
+                MEMBER,
+                |list, _, cx| list.open_menu(1, point(px(320.), px(60.)), cx),
+                window,
+                cx,
+            )
+        }),
+    ]
 }
 
 fn base_stories() -> Vec<Story> {
@@ -1064,10 +1175,176 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-links-checked", |_, _, cx| checked_links(cx)),
         Story::new("messages-links-bidi", |_, _, cx| links_bidi(cx)),
         Story::new("messages-mentions", |_, _, cx| mentions(cx)),
+        Story::new("messages-channel-mentions", |_, _, cx| channel_mentions(cx)),
+        Story::new("messages-load-failed", |_, _, cx| {
+            StoryList {
+                status: ListStatus::Failed(OpenFailure::Other),
+                ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
+        Story::new("messages-not-found", |_, _, cx| {
+            StoryList {
+                status: ListStatus::Failed(OpenFailure::NotFound),
+                ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
+        Story::new("messages-no-access", |_, _, cx| {
+            StoryList {
+                status: ListStatus::Failed(OpenFailure::NoAccess),
+                ..StoryList::new(Vec::new())
+            }
+            .view(cx)
+        }),
         Story::new("messages-chat-pane-typing", |_, _, cx| chat_pane_typing(cx)),
         Story::new("messages-links-checked-phone", |_, _, cx| {
             let view = checked_links(cx);
             narrow(view, cx)
+        }),
+    ]
+}
+
+// ---- Webhook posts and custom emoji reactions (S3). ----
+
+/// The fixture's pictures, plus a webhook's picture and a custom emoji's name.
+struct HookMedia(super::media_stories::StoryMedia);
+
+const HOOK_PICTURE: &str = "https://bots.example.com/deploy.png";
+
+impl MediaSource for HookMedia {
+    fn attachment(&self, attachment: &AttachmentView) -> MediaRef {
+        self.0.attachment(attachment)
+    }
+    fn emoji(&self, emoji_id: &str) -> MediaRef {
+        self.0.emoji(emoji_id)
+    }
+    fn avatar(&self, file_id: &str) -> MediaRef {
+        self.0.avatar(file_id)
+    }
+    fn link_image(&self, url: &str) -> MediaRef {
+        // Any picture the story has stands in for the bot's.
+        if url == HOOK_PICTURE {
+            self.0.link_image("https://blog.example.com/cover.png")
+        } else {
+            self.0.link_image(url)
+        }
+    }
+    fn emoji_name(&self, emoji_id: &str) -> Option<String> {
+        (emoji_id == "party").then(|| "partyparrot".to_owned())
+    }
+}
+
+fn hook_post(
+    seq: i64,
+    id: &str,
+    name: &str,
+    picture: Option<&str>,
+    text: &str,
+    minutes_ago: i64,
+) -> MessageRow {
+    let mut row = fixture::message(
+        seq,
+        semaphore_core::model::UserView::default(),
+        NOW_MS - minutes_ago * 60_000,
+        Body::default().text(text),
+    );
+    row.webhook = Some(semaphore_core::model::WebhookView {
+        id: id.into(),
+        name: name.into(),
+        avatar_url: picture.map(str::to_owned),
+    });
+    row
+}
+
+/// A person, a webhook with no picture, a long name, two posts in a row (grouped) and one under
+/// another name from the same webhook (not grouped). Its picture is set but the list does not
+/// allow pictures from other sites, so the initial shows.
+fn webhook_story(allowed: bool, cx: &mut App) -> AnyView {
+    let rows = vec![
+        fixture::message(
+            1,
+            fixture::user("u-ava", "ava", Some("Ava Chen")),
+            NOW_MS - 20 * 60_000,
+            Body::default().text("Deploying now."),
+        ),
+        hook_post(2, "wh-1", "Deploy bot", None, "Build 412 started.", 12),
+        hook_post(3, "wh-1", "Deploy bot", None, "Build 412 passed.", 11),
+        hook_post(
+            4,
+            "wh-1",
+            "Deploy bot (staging)",
+            Some(HOOK_PICTURE),
+            "Staging updated.",
+            10,
+        ),
+        hook_post(
+            5,
+            "wh-2",
+            "A webhook with a very long name that goes on and on past the width of the list",
+            Some(HOOK_PICTURE),
+            "Another service, same words.",
+            9,
+        ),
+    ];
+    StoryList {
+        third_party: allowed,
+        media: Some(Rc::new(HookMedia(super::media_stories::StoryMedia::new()))),
+        ..StoryList::new(rows)
+    }
+    .view(cx)
+}
+
+fn custom_emoji_story(cx: &mut App) -> AnyView {
+    let mut row = fixture::message(
+        1,
+        fixture::user("u-ava", "ava", Some("Ava Chen")),
+        NOW_MS - 60_000,
+        Body::default().text("Shipped it."),
+    );
+    row.reactions = vec![
+        semaphore_core::model::ReactionView {
+            emoji: "custom:party".into(),
+            count: 3,
+            me: true,
+            user_ids: Vec::new(),
+            custom_emoji_id: None,
+        },
+        semaphore_core::model::ReactionView {
+            emoji: "custom:gone".into(),
+            count: 1,
+            me: false,
+            user_ids: Vec::new(),
+            custom_emoji_id: None,
+        },
+        semaphore_core::model::ReactionView {
+            emoji: "\u{1F44D}".into(),
+            count: 2,
+            me: false,
+            user_ids: Vec::new(),
+            custom_emoji_id: None,
+        },
+    ];
+    row.id = Some("msg-custom".into());
+    StoryList {
+        media: Some(Rc::new(HookMedia(super::media_stories::StoryMedia::new()))),
+        ..StoryList::new(vec![row])
+    }
+    .view(cx)
+}
+
+pub fn messages_s3_stories() -> Vec<Story> {
+    vec![
+        Story::new("messages-webhook", |_, _, cx| webhook_story(false, cx)),
+        Story::new("messages-webhook-pictures-on", |_, _, cx| {
+            webhook_story(true, cx)
+        }),
+        Story::new("messages-webhook-phone", |_, _, cx| {
+            let view = webhook_story(false, cx);
+            narrow(view, cx)
+        }),
+        Story::new("messages-reaction-custom-emoji", |_, _, cx| {
+            custom_emoji_story(cx)
         }),
     ]
 }

@@ -737,5 +737,44 @@ describe('notificationHandlers', () => {
         [{ queryKey: unreadCountKey }],
       ]);
     });
+
+    it('invalidates the badge count because a dismissed unread row leaves it out', () => {
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+      handleNotificationDismissed({ notificationId: 'notif-1' }, queryClient);
+
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: unreadCountKey });
+    });
+
+    it('invalidates a notification list cached under query options', () => {
+      const optionKey = notificationsControllerGetNotificationsQueryKey({
+        query: { limit: 50, unreadOnly: false, includeDismissed: false },
+      });
+      queryClient.setQueryData(optionKey, makeNotificationList([]));
+
+      handleNotificationDismissed({ notificationId: 'notif-1' }, queryClient);
+
+      expect(
+        queryClient.getQueryCache().find({ queryKey: optionKey })?.state
+          .isInvalidated,
+      ).toBe(true);
+    });
+  });
+
+  describe('query options keys', () => {
+    it('updates a notification list cached under the useNotifications query options', () => {
+      const optionKey = notificationsControllerGetNotificationsQueryKey({
+        query: { limit: 50, unreadOnly: false, includeDismissed: false },
+      });
+      queryClient.setQueryData(optionKey, makeNotificationList([]));
+
+      handleNewNotification(
+        makeNotificationPayload({ notificationId: 'notif-1', read: false }),
+        queryClient,
+      );
+
+      const data = queryClient.getQueryData<NotificationListResponseDto>(optionKey);
+      expect(data!.notifications[0].id).toBe('notif-1');
+    });
   });
 });

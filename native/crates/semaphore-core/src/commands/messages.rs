@@ -14,31 +14,124 @@ use semaphore_wire::enums::MessagePageDirection;
 use semaphore_wire::events::{MARK_AS_READ, TYPING_START, TYPING_STOP};
 use serde_json::json;
 
+/// Why a conversation's first page didn't load: the list shows a different face for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenFailure {
+    NotFound,
+    NoAccess,
+    Other,
+}
+
+/// Reads the failure a first page load got as the three faces the list draws. Backend errors
+/// carry the server's code and status at the front of their message (`NOT_FOUND (404): ...`),
+/// where a refusal carries the code itself.
+pub fn open_failure(error: &CoreError) -> OpenFailure {
+    match error {
+        CoreError::Failed { message } => {
+            let (code, status) = match message.split_once(' ') {
+                Some((code, rest)) => {
+                    let status = rest
+                        .strip_prefix('(')
+                        .and_then(|rest| rest.split_once(')'))
+                        .and_then(|(status, _)| status.parse::<u16>().ok());
+                    (code, status)
+                }
+                None => (message.as_str(), None),
+            };
+            match code {
+                "NOT_FOUND" => OpenFailure::NotFound,
+                "FORBIDDEN" => OpenFailure::NoAccess,
+                _ => match status {
+                    Some(404) => OpenFailure::NotFound,
+                    Some(403) => OpenFailure::NoAccess,
+                    _ => OpenFailure::Other,
+                },
+            }
+        }
+        CoreError::Refused { code, .. } => match code.as_str() {
+            "NOT_FOUND" => OpenFailure::NotFound,
+            "FORBIDDEN" => OpenFailure::NoAccess,
+            _ => OpenFailure::Other,
+        },
+        _ => OpenFailure::Other,
+    }
+}
+
+/// The first page load this call started. Settles it for waiting calls with the loader's result,
+/// or an error if the loader is dropped first.
+struct FirstLoad {
+    core: Core,
+    conversation: Conversation,
+    settled: bool,
+}
+
+impl FirstLoad {
+    fn settle(&mut self, result: Result<(), CoreError>) {
+        self.settled = true;
+        self.core.write(|state, _| {
+            if let Some(window) = state.windows.get_mut(&self.conversation)
+                && let Some(outcome) = window.first_load.take()
+            {
+                outcome.send_replace(Some(result));
+            }
+        });
+    }
+}
+
+impl Drop for FirstLoad {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.settle(Err(CoreError::Failed {
+                message: "the load was cancelled".into(),
+            }));
+        }
+    }
+}
+
 impl Core {
     /// Makes this the conversation on screen, and sends its rows as `ListOp::Reset`. A thread opens
     /// beside the channel it's in. Returns once a first page has loaded, or failed to.
     pub async fn open_conversation(&self, conversation: Conversation) -> Result<(), CoreError> {
-        let needs_first_page = self.write(|state, _| {
-            let needs = state.open(&conversation);
-            let window = state.windows.get_mut(&conversation);
-            match window {
-                Some(window) if needs && !window.loading_first => {
-                    window.loading_first = true;
-                    true
-                }
-                _ => false,
-            }
-        });
-        if !needs_first_page {
-            return Ok(());
+        enum Step {
+            Load,
+            Wait(tokio::sync::watch::Receiver<Option<Result<(), CoreError>>>),
+            Done,
         }
-        let result = self.load_live_edge(&conversation).await;
-        self.write(|state, _| {
-            if let Some(window) = state.windows.get_mut(&conversation) {
-                window.loading_first = false;
+        let step = self.write(|state, _| {
+            let needs = state.open(&conversation);
+            match state.windows.get_mut(&conversation) {
+                // Another call is loading the first page: its outcome is this call's.
+                Some(window) if window.first_load.is_some() => {
+                    Step::Wait(window.first_load.as_ref().expect("checked").subscribe())
+                }
+                Some(window) if needs => {
+                    window.first_load = Some(tokio::sync::watch::channel(None).0);
+                    Step::Load
+                }
+                _ => Step::Done,
             }
         });
-        result
+        match step {
+            Step::Done => Ok(()),
+            Step::Wait(mut outcome) => match outcome.wait_for(|outcome| outcome.is_some()).await {
+                Ok(outcome) => outcome.clone().expect("waited for a value"),
+                // The window went away (trimmed, or the session ended) before the load settled.
+                Err(_) => Err(CoreError::Failed {
+                    message: "the conversation closed while it loaded".into(),
+                }),
+            },
+            Step::Load => {
+                // If this call is dropped mid-load, the guard still ends the load for any waiter.
+                let mut guard = FirstLoad {
+                    core: self.clone(),
+                    conversation: conversation.clone(),
+                    settled: false,
+                };
+                let result = self.load_live_edge(&conversation).await;
+                guard.settle(result.clone());
+                result
+            }
+        }
     }
 
     /// Nothing is on screen in the main column any more (a phone showing a list instead of the
@@ -546,5 +639,68 @@ impl Core {
             .map_err(|error| CoreError::Failed {
                 message: error.to_string(),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_failure_reads_the_server_code_and_status() {
+        let failed = |message: &str| CoreError::Failed {
+            message: message.into(),
+        };
+        assert_eq!(
+            open_failure(&failed("NOT_FOUND (404): Channel not found")),
+            OpenFailure::NotFound
+        );
+        assert_eq!(
+            open_failure(&failed("FORBIDDEN (403): Missing permission")),
+            OpenFailure::NoAccess
+        );
+        assert_eq!(
+            open_failure(&failed("INTERNAL_SERVER_ERROR (500): boom")),
+            OpenFailure::Other
+        );
+        assert_eq!(
+            open_failure(&failed("SOMETHING_NEW (404): gone")),
+            OpenFailure::NotFound
+        );
+        assert_eq!(
+            open_failure(&failed("SOMETHING_NEW (403): off limits")),
+            OpenFailure::NoAccess
+        );
+        assert_eq!(
+            open_failure(&failed("not available on this platform: the backend")),
+            OpenFailure::Other
+        );
+        assert_eq!(
+            open_failure(&CoreError::Refused {
+                code: "NOT_FOUND".into(),
+                message: "Channel not found".into(),
+            }),
+            OpenFailure::NotFound
+        );
+        assert_eq!(
+            open_failure(&CoreError::Refused {
+                code: "FORBIDDEN".into(),
+                message: "Missing permission".into(),
+            }),
+            OpenFailure::NoAccess
+        );
+        assert_eq!(
+            open_failure(&CoreError::Refused {
+                code: "RATE_LIMITED".into(),
+                message: "Slow down".into(),
+            }),
+            OpenFailure::Other
+        );
+        assert_eq!(
+            open_failure(&CoreError::Unavailable {
+                what: "the backend".into()
+            }),
+            OpenFailure::Other
+        );
     }
 }

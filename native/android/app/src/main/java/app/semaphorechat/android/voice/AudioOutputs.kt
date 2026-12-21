@@ -2,8 +2,11 @@
 
 package app.semaphorechat.android.voice
 
+import app.semaphorechat.android.AppLog
 import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.audio.AudioSwitchHandler
+
+private const val TAG = "SemaphoreAudio"
 
 /** An output the call can play through. */
 enum class AudioOutputKind { BLUETOOTH, WIRED, SPEAKER, EARPIECE }
@@ -19,6 +22,8 @@ data class AudioOutput(val kind: AudioOutputKind, val label: String)
  * used while looking at the screen, not held to the ear.
  */
 class AudioOutputs internal constructor(private val handler: AudioSwitchHandler) {
+    @Volatile private var lastKind: AudioOutputKind? = null
+
     init {
         handler.preferredDeviceList = PREFERRED
     }
@@ -28,13 +33,25 @@ class AudioOutputs internal constructor(private val handler: AudioSwitchHandler)
         handler.availableAudioDevices.mapNotNull(::output).sortedBy { it.kind.ordinal }
 
     /** The device the sound is going to, if the handler has started. */
-    fun selected(): AudioOutput? = handler.selectedAudioDevice?.let(::output)
+    fun selected(): AudioOutput? {
+        val current = handler.selectedAudioDevice?.let(::output)
+        val kind = current?.kind
+        if (kind != null && kind != lastKind) {
+            lastKind = kind
+            AppLog.d(TAG, "audio route changed to=${kind.name.lowercase()}")
+        }
+        return current
+    }
 
     /** Sends the sound to [output], if the device is still plugged in. */
     fun select(output: AudioOutput) {
         val device = handler.availableAudioDevices.firstOrNull { this.output(it)?.kind == output.kind }
             ?: return
         handler.selectDevice(device)
+        if (output.kind != lastKind) {
+            lastKind = output.kind
+            AppLog.d(TAG, "audio route changed to=${output.kind.name.lowercase()}")
+        }
     }
 
     private fun output(device: AudioDevice): AudioOutput? = when (device) {

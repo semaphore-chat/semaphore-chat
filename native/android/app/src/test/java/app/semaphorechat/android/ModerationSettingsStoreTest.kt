@@ -83,6 +83,21 @@ class ModerationSettingsStoreTest {
     }
 
     @Test
+    fun timeoutMembersWithoutViewBansOpensOnTimeoutsAndNeverReadsBans() = runTest {
+        val core = Fake(this, start)
+        core.rights = CommunityRights(timeoutMembers = true, viewModerationLog = true)
+        val store = ModerationSettingsStore("c1", core, backgroundScope)
+        store.open()
+        assertEquals(listOf(ModerationTab.Timeouts, ModerationTab.Log), store.model.value.tabs)
+        assertEquals(ModerationTab.Timeouts, store.model.value.tab)
+        assertEquals(listOf("timeouts"), core.reads)
+        // Neither choosing Bans nor a bans burst reads the ban list.
+        store.select(ModerationTab.Bans)
+        store.refresh(setOf(ViewKey.Bans("c1")), requested = false)
+        assertEquals(listOf("timeouts"), core.reads)
+    }
+
+    @Test
     fun nothingIsReadUntilTheRightsAreKnown() = runTest {
         val core = Fake(this, start)
         core.rights = null

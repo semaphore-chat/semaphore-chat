@@ -8,6 +8,7 @@ import {
 } from './device-login-grant.service';
 import type { AuthService } from './auth.service';
 import type { TokenBlacklistService } from './token-blacklist.service';
+import { accountBannedException } from './account-status.util';
 import { DatabaseService } from '@/database/database.service';
 import { UserFactory, createMockDatabase } from '@/test-utils';
 
@@ -249,6 +250,16 @@ describe('DeviceLoginGrantService', () => {
         service.redeem(second.id, verifier, desktop),
       ).resolves.toEqual({ ok: false, reason: 'user-unavailable' });
       expect(authService.issueLoginTokens).not.toHaveBeenCalled();
+    });
+
+    it('refuses a user banned while the sign-in was issuing tokens', async () => {
+      authService.issueLoginTokens.mockRejectedValue(accountBannedException());
+      const { id } = await service.createApproved(challenge, approver);
+
+      await expect(service.redeem(id, verifier, desktop)).resolves.toEqual({
+        ok: false,
+        reason: 'user-unavailable',
+      });
     });
   });
 });

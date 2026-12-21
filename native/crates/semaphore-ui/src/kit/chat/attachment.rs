@@ -368,13 +368,32 @@ impl AttachmentTile {
                 .bg(fill)
                 .text_color(sem.role.text)
         };
+        let tile_id = self.id.clone();
+        // A thumbnail that cannot be drawn gives way to the same icon a file without one has, so
+        // the row never shows an empty square.
         let leading = |src: Option<ImageSource>, icon: LoungeIcon| match src {
-            Some(src) => img(src)
-                .flex_shrink_0()
-                .size(px(AVATAR_MD))
-                .rounded(px(RADIUS_SM))
-                .object_fit(ObjectFit::Cover)
-                .into_any_element(),
+            Some(src) => {
+                let tile_id = tile_id.clone();
+                img(src)
+                    .flex_shrink_0()
+                    .size(px(AVATAR_MD))
+                    .rounded(px(RADIUS_SM))
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(move || {
+                        div()
+                            .id(child_id(&tile_id, "thumbnail-fallback"))
+                            .test_support()
+                            // The thumbnail's own box, so the icon sits where it would have.
+                            .size(px(AVATAR_MD))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(icon).color(secondary))
+                            .into_any_element()
+                    })
+                    .into_any_element()
+            }
             None => Icon::new(icon).color(secondary).into_any_element(),
         };
 

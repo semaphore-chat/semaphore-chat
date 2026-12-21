@@ -590,14 +590,26 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
         let body = self.capture_body(&request)?;
-        let clip = self
+        let clip = match self
             .replay_request(wait, || {
                 services
                     .backend
                     .livekit_controller_capture_replay(body.clone())
             })
             .await
-            .map_err(|failure| self.replay_error(failure, "the replay capture"))?;
+        {
+            Ok(clip) => clip,
+            // A proxy gave up before the server answered: the clip may still be made.
+            Err(ReplayFailure::Request(error)) if matches!(error.status, 502 | 504) => {
+                self.write(|state, _| {
+                    state.invalidate(&keys::op(keys::CLIPS));
+                });
+                return Err(CoreError::Failed {
+                    message: crate::model::REPLAY_SLOW_CLIP_MESSAGE.into(),
+                });
+            }
+            Err(failure) => return Err(self.replay_error(failure, "the replay capture")),
+        };
         self.write(|state, _| {
             state.invalidate(&keys::op(keys::CLIPS));
         });
@@ -618,6 +630,16 @@ impl Core {
         &self,
         request: CaptureRequest,
     ) -> Result<QueuedCapture, CoreError> {
+        self.queue_replay_capture_waiting(request, &ReplayWait::default())
+            .await
+    }
+
+    /// [`Core::queue_replay_capture`], with the busy wait `wait` calls off when the dialog closes.
+    pub async fn queue_replay_capture_waiting(
+        &self,
+        request: CaptureRequest,
+        wait: &ReplayWait,
+    ) -> Result<QueuedCapture, CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("capturing a replay"))?;
@@ -633,6 +655,16 @@ impl Core {
                 return Ok(QueuedCapture::SnapshotGone {
                     message: error.message,
                 });
+            }
+            Err(error) if request.snapshot_id.is_none() && queued_capture_unsupported(&error) => {
+                log::info!(
+                    "the server doesn't take replay/capture-async ({}); capturing with replay/capture",
+                    error.message
+                );
+                return self
+                    .capture_replay_waiting(request, wait)
+                    .await
+                    .map(|clip| QueuedCapture::Saved { clip });
             }
             Err(error) => return Err(self.backend_failed(error)),
         };
@@ -671,6 +703,11 @@ impl Core {
             Err(ReplayFailure::Request(error)) if error.status == 429 => {
                 return Ok(ReplaySnapshotResult::Busy {
                     message: error.message,
+                });
+            }
+            Err(ReplayFailure::Request(error)) if preview_unsupported(&error) => {
+                return Err(CoreError::Failed {
+                    message: crate::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE.into(),
                 });
             }
             Err(ReplayFailure::Request(error)) => return Err(self.replay_failure(error)),
@@ -816,4 +853,18 @@ impl Core {
 /// earlier share (400; the server says so only in its message, which this reads).
 fn snapshot_gone(error: &crate::backend::BackendError) -> bool {
     error.status == 404 || (error.status == 400 && error.message.contains("earlier screen share"))
+}
+
+/// Older servers refuse `replay/capture-async`: the route is missing (404), or the buffer records
+/// the old way and says to use `replay/capture` (409).
+fn queued_capture_unsupported(error: &crate::backend::BackendError) -> bool {
+    (error.status == 404 && error.message.starts_with("Cannot POST"))
+        || (error.status == 409 && error.message.contains("use replay/capture"))
+}
+
+/// Older servers refuse `replay/preview/snapshot`: the route is missing (404), or the buffer uses
+/// the old HLS preview (409).
+fn preview_unsupported(error: &crate::backend::BackendError) -> bool {
+    (error.status == 404 && error.message.starts_with("Cannot POST"))
+        || (error.status == 409 && error.message.contains("uses the HLS preview"))
 }

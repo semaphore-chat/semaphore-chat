@@ -38,9 +38,9 @@ use semaphore_core::model::{
     TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand,
     VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
-use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome};
+use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
-use semaphore_core::platform::{Clock, EventSink};
+use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
 use std::sync::Arc;
 
@@ -160,13 +160,29 @@ pub struct TextStyle {
 #[uniffi::remote(Enum)]
 pub enum SegKind {
     Text,
-    Link { url: String },
-    UserMention { user_id: String },
-    SpecialMention { kind: String },
-    CommunityMention { community_id: String },
-    AliasMention { alias_id: String },
-    ChannelMention { channel_id: String },
-    Emoji { emoji_id: String, name: String },
+    Link {
+        url: String,
+    },
+    UserMention {
+        user_id: String,
+    },
+    SpecialMention {
+        kind: String,
+    },
+    CommunityMention {
+        community_id: String,
+    },
+    AliasMention {
+        alias_id: String,
+    },
+    ChannelMention {
+        channel_id: String,
+        community_id: Option<String>,
+    },
+    Emoji {
+        emoji_id: String,
+        name: String,
+    },
     CodeBlock,
 }
 
@@ -769,6 +785,17 @@ pub enum ConnectionState {
     Offline,
 }
 
+/// Why the last session ended, for the sign-in screen to say (`sign_out_notice`).
+#[uniffi::remote(Enum)]
+pub enum SignOutReason {
+    SignedOut,
+    Expired,
+    PasswordChanged,
+    Banned,
+    Deleted,
+    SignedOutElsewhere,
+}
+
 #[uniffi::remote(Enum)]
 pub enum RestoreOutcome {
     SignedIn,
@@ -790,6 +817,12 @@ pub struct ResyncPlan {
     pub stale_queries: Vec<QueryKey>,
 }
 
+#[uniffi::remote(Record)]
+pub struct ReadMark {
+    pub message_id: String,
+    pub at_ms: i64,
+}
+
 #[uniffi::remote(Enum)]
 pub enum CoreEvent {
     ConnectionChanged {
@@ -808,8 +841,12 @@ pub enum CoreEvent {
     Notify {
         notification: semaphore_core::model::OsNotification,
     },
+    NotificationSound {
+        sound: semaphore_core::model::NotifySound,
+    },
     WithdrawNotifications {
         tag: String,
+        read: Option<ReadMark>,
     },
     DesktopSignedIn {
         ip_address: Option<String>,
@@ -1159,11 +1196,38 @@ impl SemaphoreCore {
             .await
     }
 
+    /// The ticket for starting a restore now, to pass to [`Self::restore_session_with`].
+    pub fn restore_ticket(&self) -> u64 {
+        self.sync(move |core| core.restore_ticket())
+    }
+
     /// Resumes the session stored for `server_url` at an earlier run, with no password. A host
     /// that remembers the last server (`semaphore-mobile`) calls this at start.
     pub async fn restore_session(&self, server_url: String) -> Result<RestoreOutcome, CoreError> {
         self.run(move |core| async move { core.restore_session(server_url).await })
             .await
+    }
+
+    /// [`Self::restore_session`], starting only while the attempt number is still `ticket`
+    /// ([`Self::restore_ticket`]); a cancel or new attempt since then changes nothing.
+    pub async fn restore_session_with(
+        &self,
+        server_url: String,
+        ticket: u64,
+    ) -> Result<RestoreOutcome, CoreError> {
+        self.run(move |core| async move { core.restore_session_with(server_url, ticket).await })
+            .await
+    }
+
+    /// Stops waiting for a restore that is running: its result writes nothing, and the stored
+    /// session is kept. Core is signed out afterwards.
+    pub fn cancel_restore(&self) {
+        self.sync(move |core| core.cancel_restore())
+    }
+
+    /// Why the last session ended, while signed out. `None` before any session has.
+    pub fn last_sign_out(&self) -> Option<SignOutReason> {
+        self.sync(move |core| core.last_sign_out())
     }
 
     pub async fn sign_out(&self) -> Result<(), CoreError> {
@@ -1450,8 +1514,8 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 150, "async exports found");
-        assert_eq!(syncs, 118, "sync exports found");
+        assert_eq!(asyncs, 151, "async exports found");
+        assert_eq!(syncs, 122, "sync exports found");
     }
 
     #[test]

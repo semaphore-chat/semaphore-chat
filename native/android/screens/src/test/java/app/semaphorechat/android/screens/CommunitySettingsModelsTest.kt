@@ -33,11 +33,13 @@ class CommunitySettingsModelsTest {
         assertEquals(listOf(CommunitySection.Overview), CommunityRights(deleteCommunity = true).sections())
         assertEquals(
             CommunitySection.entries,
-            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true, managePrivateMembers = true, updateRole = true, viewBans = true, addMembers = true, deleteAliasGroup = true, manageEmoji = true, createSound = true).sections(),
+            CommunityRights(createInvite = true, updateCommunity = true, createChannel = true, addPrivateMembers = true, updateRole = true, viewBans = true, addMembers = true, deleteAliasGroup = true, manageEmoji = true, createSound = true).sections(),
         )
         // Webhooks live on a channel's page: MANAGE_WEBHOOKS alone opens Channels.
         assertEquals(listOf(CommunitySection.Channels), CommunityRights(manageWebhooks = true).sections())
-        assertEquals(listOf(CommunitySection.PrivateChannels), CommunityRights(managePrivateMembers = true).sections())
+        // Private channels opens with either member right.
+        assertEquals(listOf(CommunitySection.PrivateChannels), CommunityRights(addPrivateMembers = true).sections())
+        assertEquals(listOf(CommunitySection.PrivateChannels), CommunityRights(removePrivateMembers = true).sections())
         // Members: adding, moderating or giving roles; Mention groups: any of its four rights.
         assertEquals(listOf(CommunitySection.Members), CommunityRights(moderate = true).sections())
         assertEquals(listOf(CommunitySection.Members), CommunityRights(assignRoles = true).sections())

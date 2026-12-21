@@ -7,9 +7,9 @@
 //! and a story must still render when a newer export adds another one.
 
 use crate::model::{
-    AttachmentKind, AttachmentView, ChannelKind, ChannelPreset, ChannelRow, CommunityRow,
-    Conversation, LinkPreviewView, MessageRow, ReactionView, ReplyToView, SendState, TextStyle,
-    UserView, VoiceView, WebhookView,
+    AttachmentKind, AttachmentView, ChannelKind, ChannelPreset, ChannelRef, ChannelRow,
+    CommunityRow, Conversation, LinkPreviewView, MessageRow, ReactionView, ReplyToView, SendState,
+    TextStyle, UserView, VoiceView, WebhookView,
 };
 use crate::platform::CoreError;
 use crate::text::{SpanInput, layout_spans};
@@ -64,7 +64,11 @@ fn time_ms(value: &Value) -> Option<i64> {
         .map(|at| at.as_millisecond())
 }
 
-fn reply_to_view(value: &Value, authors: &HashMap<String, UserView>) -> Option<ReplyToView> {
+fn reply_to_view(
+    value: &Value,
+    authors: &HashMap<String, UserView>,
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
+) -> Option<ReplyToView> {
     let message_id = string(get(value, "id"))?;
     let author_id = string(get(value, "authorId")).unwrap_or_default();
     let deleted = !get(value, "deletedAt").is_null();
@@ -83,7 +87,14 @@ fn reply_to_view(value: &Value, authors: &HashMap<String, UserView>) -> Option<R
         } else {
             list(get(value, "spans"))
                 .iter()
-                .filter_map(|span| get(span, "text").as_str())
+                .map(|span| {
+                    if get(span, "type").as_str() == Some("CHANNEL_MENTION") {
+                        let id = string(get(span, "channelId"));
+                        crate::text::resolve_channel_mention(id.as_deref(), channels).0
+                    } else {
+                        get(span, "text").as_str().unwrap_or_default().to_owned()
+                    }
+                })
                 .collect()
         },
         deleted,
@@ -290,6 +301,7 @@ fn message_row(
     message: &Value,
     authors: &HashMap<String, UserView>,
     me_id: &str,
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
 ) -> Result<MessageRow, CoreError> {
     let author_id = string(get(message, "authorId")).unwrap_or_default();
     let author = authors
@@ -307,7 +319,7 @@ fn message_row(
         (String::new(), Vec::new(), Vec::new(), Vec::new())
     } else {
         let spans: Vec<SpanInput> = list(get(message, "spans")).iter().map(span_input).collect();
-        let (display, segs) = layout_spans(&spans);
+        let (display, segs) = layout_spans(&spans, channels);
         (
             display,
             segs,
@@ -348,7 +360,7 @@ fn message_row(
         reply_to: if removed {
             None
         } else {
-            reply_to_view(get(message, "replyTo"), authors)
+            reply_to_view(get(message, "replyTo"), authors, channels)
         },
         link_previews: if removed {
             Vec::new()
@@ -376,10 +388,11 @@ fn conversation_rows(
     messages: &[Value],
     authors: &HashMap<String, UserView>,
     me_id: &str,
+    channels: &dyn Fn(&str) -> Option<ChannelRef>,
 ) -> Result<Vec<MessageRow>, CoreError> {
     let mut rows = messages
         .iter()
-        .map(|message| message_row(message, authors, me_id))
+        .map(|message| message_row(message, authors, me_id, channels))
         .collect::<Result<Vec<_>, _>>()?;
     rows.sort_by_key(|row| row.sent_at_ms);
     for (index, row) in rows.iter_mut().enumerate() {
@@ -447,13 +460,26 @@ pub fn from_json(json: &str) -> Result<ScenarioViews, CoreError> {
     }
 
     let channel_ids: HashSet<&str> = channels.iter().map(|row| row.id.as_str()).collect();
+    let channel_refs: HashMap<&str, ChannelRef> = channels
+        .iter()
+        .map(|row| {
+            (
+                row.id.as_str(),
+                ChannelRef {
+                    community_id: row.community_id.clone(),
+                    name: row.name.clone(),
+                },
+            )
+        })
+        .collect();
+    let channel_lookup = |id: &str| channel_refs.get(id).cloned();
     let mut conversations: Vec<(Conversation, Vec<MessageRow>)> = Vec::new();
     let mut visible_message_ids: HashSet<String> = HashSet::new();
     for (channel_id, messages) in entries(get(&root, "messagesByChannel")) {
         if !channel_ids.contains(channel_id.as_str()) {
             continue;
         }
-        let rows = conversation_rows(list(messages), &authors, &me_id)?;
+        let rows = conversation_rows(list(messages), &authors, &me_id, &channel_lookup)?;
         visible_message_ids.extend(rows.iter().filter_map(|row| row.id.clone()));
         conversations.push((
             Conversation::Channel {
@@ -467,7 +493,7 @@ pub fn from_json(json: &str) -> Result<ScenarioViews, CoreError> {
             Conversation::DirectMessage {
                 id: dm_group_id.clone(),
             },
-            conversation_rows(list(messages), &authors, &me_id)?,
+            conversation_rows(list(messages), &authors, &me_id, &channel_lookup)?,
         ));
     }
     for (parent_id, replies) in entries(get(&root, "threadRepliesByParent")) {
@@ -478,7 +504,7 @@ pub fn from_json(json: &str) -> Result<ScenarioViews, CoreError> {
             Conversation::Thread {
                 parent_message_id: parent_id.clone(),
             },
-            conversation_rows(list(replies), &authors, &me_id)?,
+            conversation_rows(list(replies), &authors, &me_id, &channel_lookup)?,
         ));
     }
     conversations.sort_by(|left, right| left.0.cmp(&right.0));

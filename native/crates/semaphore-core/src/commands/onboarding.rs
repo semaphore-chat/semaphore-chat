@@ -36,11 +36,14 @@ fn invalid(field: &str) -> CoreError {
     }
 }
 
-/// A refusal of a form, in the server's words ("Username already taken").
+/// A refusal of a form, in the server's words ("Username already taken"), except where one of our
+/// sentences covers it (too many attempts, no connection, TLS, a server error).
 fn refused(error: BackendError) -> CoreError {
-    CoreError::Failed {
-        message: error.message,
-    }
+    let message = match crate::auth_forms::form_failure_text(&error) {
+        Some(text) => text.to_owned(),
+        None => error.message,
+    };
+    CoreError::Failed { message }
 }
 
 /// A code the server won't honour: a 404 with one of its `INVITE_*` codes (or, from a build

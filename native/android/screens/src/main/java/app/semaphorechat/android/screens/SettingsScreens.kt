@@ -88,6 +88,8 @@ object SettingsTags {
     const val VERSION = "settings-version"
     const val ABOUT_SOURCE = "settings-about-source"
     const val ABOUT_LICENCES = "settings-about-licences"
+    const val ABOUT_DEBUG_LOGGING = "settings-about-debug-logging"
+    const val ABOUT_EXPORT_LOGS = "settings-about-export-logs"
     const val LICENCES_TEXT = "settings-licences-text"
     const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
@@ -419,12 +421,12 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
             enabled = enabled,
         )
         if (values.playSound) {
-            RadioGroup(
-                label = SettingsText.SOUND,
-                value = values.sound.name,
-                onValueChange = { edit(values.copy(sound = SoundChoice.valueOf(it))) },
-                options = SoundChoice.entries.map { RadioOption(it.name, it.label) },
+            ListRow(
+                SettingsText.SOUNDS_IN_ANDROID_SETTINGS,
+                leading = { Icon(Icons.Volume2, size = IconSize.Md) },
+                chevron = true,
                 enabled = enabled,
+                onClick = actions.onOpenSystemSettings,
             )
         }
     }
@@ -887,15 +889,22 @@ private fun SessionConfirmDialog(confirm: SessionConfirm?, actions: SessionsActi
 // ----- about ---------------------------------------------------------------------------------------
 
 /**
- * Settings > About: what this build is. Its [version] (from the app module's BuildConfig), the
- * licence, the source repository (opened in the browser, [onOpenSource]) and the third-party
- * licences, whose page ([onOpenLicences]) lists the bundled libraries and their full texts.
+ * Settings > About: what this build is. Its [AboutModel.version] (from the app module's
+ * BuildConfig), the licence, the source repository (opened in the browser, [onOpenSource]) and
+ * the third-party licences, whose page ([onOpenLicences]) lists the bundled libraries and their
+ * full texts. Below them are the device's log controls: a 24-hour debug switch and Export logs.
  */
 @Composable
-fun AboutScreen(version: String, onOpenSource: () -> Unit, onOpenLicences: () -> Unit, onBack: () -> Unit) {
+fun AboutScreen(
+    model: AboutModel,
+    actions: AboutActions,
+    onOpenSource: () -> Unit,
+    onOpenLicences: () -> Unit,
+    onBack: () -> Unit,
+) {
     SettingsFrame(AboutText.TITLE, onBack) {
         SettingsGroup(AboutText.APP) {
-            Text(AboutText.version(version), tone = TextTone.Secondary)
+            Text(AboutText.version(model.version), tone = TextTone.Secondary)
             Text(AboutText.LICENCE, tone = TextTone.Secondary)
         }
         ListRow(
@@ -911,6 +920,29 @@ fun AboutScreen(version: String, onOpenSource: () -> Unit, onOpenLicences: () ->
             onClick = onOpenLicences,
             modifier = Modifier.testTag(SettingsTags.ABOUT_LICENCES),
         )
+        SettingsGroup(AboutText.LOGGING) {
+            Switch(
+                checked = model.debugLogging,
+                onCheckedChange = actions.onDebugLogging,
+                label = AboutText.DEBUG_LOGGING,
+                description = AboutText.DEBUG_LOGGING_DESCRIPTION,
+                modifier = Modifier.testTag(SettingsTags.ABOUT_DEBUG_LOGGING),
+            )
+            ListRow(
+                AboutText.EXPORT_LOGS,
+                leading = { Icon(Icons.Download, size = IconSize.Md) },
+                busy = model.exporting,
+                onClick = actions.onExportLogs,
+                modifier = Modifier.testTag(SettingsTags.ABOUT_EXPORT_LOGS),
+            )
+        }
+        model.error?.let {
+            Alert(
+                AlertSeverity.Danger,
+                it,
+                onClose = actions.onDismissError,
+            )
+        }
     }
 }
 

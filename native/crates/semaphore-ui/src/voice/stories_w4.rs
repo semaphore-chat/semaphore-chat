@@ -586,6 +586,13 @@ fn server_muted_me(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_entity(call, window, cx).into()
 }
 
+fn cannot_speak(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.muted = true;
+    call.voice.local.may_speak = false;
+    stage_entity(call, window, cx).into()
+}
+
 fn server_muted_others(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut people: Vec<_> = (0..8).map(person).collect();
     people[1].server_muted = true;
@@ -915,6 +922,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-kick-busy", kick_busy),
         Story::new("voice-kick-error", kick_error),
         Story::new("voice-server-muted-me", server_muted_me),
+        Story::new("voice-cannot-speak", cannot_speak),
         Story::new("voice-server-muted-others", server_muted_others),
         Story::new("voice-bar-recording", bar_recording),
         Story::new("voice-soundboard-closed", soundboard_closed),

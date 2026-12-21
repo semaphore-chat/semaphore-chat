@@ -19,6 +19,7 @@ test-support = []
 [dependencies]
 semaphore-core.workspace = true
 semaphore-ffi = { path = "../semaphore-ffi" }
+semaphore-logfiles.workspace = true
 semaphore-net.workspace = true
 semaphore-update.workspace = true
 # The update check fetches the feed and its signature on the core's runtime.
@@ -31,8 +32,8 @@ uniffi = "0.32"
 [target.'cfg(target_os = "android")'.dependencies]
 # `NativeLib.init` below hands rustls-platform-verifier the JVM through semaphore-net.
 jni = { version = "0.22", default-features = false }
-# `log` records and panics to logcat, installed by `NativeLib.init` (Apache-2.0 OR MIT).
-android_logger = { version = "0.15", default-features = false }
+# Writes the logger's console lines to logcat, installed by `NativeLib.init` (Apache-2.0 OR MIT).
+android_log-sys = "0.3"
 
 [dev-dependencies]
 # Its own tests reach the fake server on 127.0.0.1 through the test switch.

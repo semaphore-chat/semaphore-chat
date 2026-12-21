@@ -17,14 +17,14 @@
 use crate::cache::keys;
 use crate::client::{Core, State, user_view};
 use crate::model::{
-    ChannelModeration, ChannelModerationView, LoadState, MentionKind, MessageDraft, PinnedList,
-    PinnedRow, ReactionUsers, UserView, ViewKey,
+    ChannelModeration, ChannelModerationView, Conversation, LoadState, MentionKind, MessageDraft,
+    PinnedList, PinnedRow, ReactionUsers, UserView, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::send::{is_optimistic_id, span_json};
-use crate::store::{Row, StoredMessage, project, span_input};
-use crate::text::{draft_to_spans, spans_to_text};
+use crate::store::{Row, StoredMessage, channel_ref, project, span_input};
+use crate::text::{draft_to_spans_with, spans_to_text};
 use semaphore_wire::enums::{InstanceRole, MessageRemoval, RbacAction};
 use semaphore_wire::types::{self as wire, MessageDto};
 use serde_json::Value;
@@ -98,6 +98,22 @@ fn copy_edit_fields(from: &MessageDto, to: &mut MessageDto) {
 /// The fields a pin or unpin writes.
 fn pin_fields(dto: &MessageDto) -> Value {
     serde_json::json!([dto.pinned, dto.pinned_by, dto.pinned_at])
+}
+
+/// The conversation a message belongs to, for looking up its community's emoji.
+fn message_conversation(dto: &MessageDto) -> Option<Conversation> {
+    // A thread reply carries its channel: that needs no parent, which may not be loaded.
+    if let Some(id) = &dto.channel_id {
+        return Some(Conversation::Channel { id: id.clone() });
+    }
+    if let Some(parent_message_id) = &dto.parent_message_id {
+        return Some(Conversation::Thread {
+            parent_message_id: parent_message_id.clone(),
+        });
+    }
+    dto.direct_message_group_id
+        .clone()
+        .map(|id| Conversation::DirectMessage { id })
 }
 
 fn draft_kind(kind: &str) -> Option<MentionKind> {
@@ -415,20 +431,8 @@ impl Core {
     pub fn edit_draft(&self, message_id: String) -> Option<MessageDraft> {
         self.read(|state| {
             let dto = state.find_message(&message_id)?;
-            let channel_name = |id: &str| -> Option<String> {
-                state
-                    .cache
-                    .keys_with_op(keys::CHANNELS)
-                    .iter()
-                    .find_map(|key| {
-                        state
-                            .cache
-                            .channels(key)?
-                            .iter()
-                            .find(|channel| channel.id == id)
-                            .map(|channel| channel.name.clone())
-                    })
-            };
+            let channel_name =
+                |id: &str| -> Option<String> { channel_ref(&state.cache, id).map(|c| c.name) };
             let mut draft = MessageDraft {
                 reply_to_message_id: dto.reply_to_id.clone(),
                 ..MessageDraft::default()
@@ -486,7 +490,17 @@ impl Core {
             return Err(failed("this message hasn't been sent yet"));
         }
         self.refuse_too_long(&draft)?;
-        let mut spans: Vec<Value> = draft_to_spans(&draft).iter().map(span_json).collect();
+        let emojis = self.read(|state| {
+            state
+                .find_message(&message_id)
+                .and_then(|dto| message_conversation(&dto))
+                .map(|conversation| state.emojis_for(&conversation))
+                .unwrap_or_default()
+        });
+        let mut spans: Vec<Value> = draft_to_spans_with(&draft, &emojis)
+            .iter()
+            .map(span_json)
+            .collect();
         if spans.is_empty() {
             // The web's rule: an edit always has a span.
             spans.push(serde_json::json!({ "type": "PLAINTEXT", "text": draft.text }));
@@ -896,6 +910,7 @@ impl Core {
                     known.or_else(|| embedded.get(id).cloned())
                 };
                 let uploads = HashMap::new();
+                let channels = |id: &str| channel_ref(cache, id);
                 pins.iter()
                     .filter_map(|pin| Some((pinned_message(pin)?, pin.parent_message_id.clone())))
                     .enumerate()
@@ -906,7 +921,7 @@ impl Core {
                             message: StoredMessage::from_server(dto),
                         };
                         PinnedRow {
-                            row: project(&row, &me_id, &mut author, &uploads),
+                            row: project(&row, &me_id, &mut author, &uploads, &channels),
                             parent_message_id,
                         }
                     })

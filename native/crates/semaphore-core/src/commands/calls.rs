@@ -367,6 +367,7 @@ impl State {
         {
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&previous.dm_group_id),
+                read: None,
             });
         }
         let tag = notification_tag(dm_group_id);
@@ -390,6 +391,7 @@ impl State {
                 sender: None,
                 conversation_title: None,
                 is_group: false,
+                sent_at_ms: None,
             },
         });
         self.w4.incoming = Some(IncomingCallView {
@@ -433,6 +435,7 @@ impl State {
             self.w4.stopped = Some((call.dm_group_id.clone(), call.expires_at_ms));
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&call.dm_group_id),
+                read: None,
             });
             self.view_changed(ViewKey::IncomingCall);
         }

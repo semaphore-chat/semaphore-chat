@@ -698,6 +698,24 @@ fn the_left_island_reports_channels_rooms_and_the_menu(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_room_persons_row_reports_a_right_click_with_their_id(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, 1280., |log, _, _, _| {
+        let menu = log.clone();
+        VoiceRoomCard::new(
+            "vc-squad",
+            "Squad Up",
+            people(&[("u-pri", "pri"), ("u-kwam3", "kwam3")]),
+        )
+        .on_menu(move |id, _, _, _| menu.borrow_mut().push(format!("menu {id}")))
+        .into_any_element()
+    });
+    rig.with(cx, |_, window, cx| {
+        window.right_click("room-person-vc-squad-u-pri", cx)
+    });
+    assert_eq!(entries(&log), ["menu u-pri"]);
+}
+
+#[gpui_kit::test]
 fn a_header_without_settings_has_no_menu_button(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, 1280., |_, _, _, _| {
         CommunityHeader::new(Some("Couch Co-op"))

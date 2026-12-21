@@ -8,10 +8,12 @@ use common::w5a::*;
 use common::*;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, ChannelDraft, ChannelKind, ChannelMove, CommunityPatch,
-    DraftFile, ImageChange, InviteDraft, LoadState, RemovalCause, SoundDraft,
+    Conversation, DraftFile, ImageChange, InviteDraft, LoadState, RemovalCause, SoundDraft,
+    ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 
 const TEXT_A: &str = "00000000-0000-4000-8000-00000000aa01";
 const TEXT_B: &str = "00000000-0000-4000-8000-00000000aa02";
@@ -528,6 +530,287 @@ async fn someone_deleting_a_channel_takes_it_out_and_announces_it() {
     assert!(!names(&rig).contains(&"general".to_owned()));
 }
 
+fn without_random() -> Vec<Value> {
+    vec![
+        channel_json(TEXT_A, "general", "TEXT", 0),
+        channel_json(VOICE_A, "lounge", "VOICE", 0),
+    ]
+}
+
+fn removed_from(events: &[CoreEvent], community: &str, channel: &str) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                CoreEvent::ChannelRemoved { community_id, channel_id }
+                    if community_id == community && channel_id == channel
+            )
+        })
+        .count()
+}
+
+fn refresh_channels(rig: &Rig) {
+    // Scoped to the community: the signed-in rig has another community's list cached too.
+    rig.core.ingest(event(
+        "privateChannelAdded",
+        json!({ "communityId": COMMUNITY, "channelId": TEXT_A }),
+    ));
+}
+
+#[tokio::test]
+async fn a_first_channel_list_announces_nothing() {
+    let rig = Rig::new();
+    *rig.backend.channels.lock().unwrap() = channels();
+    let mut rig = rig.signed_in().await;
+    rig.core.channels(COMMUNITY.into());
+    let events = rig.settle().await;
+    assert_eq!(removed_from(&events, COMMUNITY, TEXT_B), 0);
+    assert_eq!(names(&rig), ["general", "lounge", "random"]);
+}
+
+#[tokio::test]
+async fn a_failed_channel_list_drops_nothing() {
+    let mut rig = with_channels().await;
+    let random = Conversation::Channel { id: TEXT_B.into() };
+    let mut row = message("m-1", "someone", "hi");
+    row.channel_id = Some(TEXT_B.into());
+    rig.backend
+        .messages
+        .lock()
+        .unwrap()
+        .insert(TEXT_B.into(), vec![row]);
+    rig.core.open_conversation(random.clone()).await.unwrap();
+    let pages = rig.backend.page_requests.load(Ordering::SeqCst);
+
+    *rig.backend.channels_error.lock().unwrap() = Some(refusal(500, "INTERNAL_SERVER_ERROR"));
+    refresh_channels(&rig);
+    let events = rig.settle().await;
+    assert_eq!(removed_from(&events, COMMUNITY, TEXT_B), 0);
+    assert_eq!(names(&rig), ["general", "lounge", "random"]);
+    // The open chat keeps its rows: opening it again doesn't read the first page again.
+    rig.core.open_conversation(random).await.unwrap();
+    assert_eq!(rig.backend.page_requests.load(Ordering::SeqCst), pages);
+}
+
+#[tokio::test]
+async fn a_dirty_list_drops_nothing() {
+    let mut rig = with_channels().await;
+    let random = Conversation::Channel { id: TEXT_B.into() };
+    let mut row = message("m-1", "someone", "hi");
+    row.channel_id = Some(TEXT_B.into());
+    rig.backend
+        .messages
+        .lock()
+        .unwrap()
+        .insert(TEXT_B.into(), vec![row]);
+    rig.core.open_conversation(random.clone()).await.unwrap();
+    let pages = rig.backend.page_requests.load(Ordering::SeqCst);
+    let requests = rig.backend.channel_requests.load(Ordering::SeqCst);
+
+    *rig.backend.channels.lock().unwrap() = without_random();
+    let (release_first, first_gate) = tokio::sync::oneshot::channel();
+    *rig.backend.channels_gate.lock().unwrap() = Some(first_gate);
+    refresh_channels(&rig);
+    let driver = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.run_until_idle().await }
+    });
+    for _ in 0..10_000 {
+        if rig.backend.channel_requests.load(Ordering::SeqCst) > requests {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        rig.backend.channel_requests.load(Ordering::SeqCst),
+        requests + 1
+    );
+    // Changed while the read is on its way: the answer is old and read again.
+    refresh_channels(&rig);
+    let (release_second, second_gate) = tokio::sync::oneshot::channel();
+    *rig.backend.channels_gate.lock().unwrap() = Some(second_gate);
+    *rig.backend.channels.lock().unwrap() = channels();
+    release_first.send(()).unwrap();
+    for _ in 0..10_000 {
+        if rig.backend.channel_requests.load(Ordering::SeqCst) > requests + 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        rig.backend.channel_requests.load(Ordering::SeqCst),
+        requests + 2,
+        "the dirty answer is read again"
+    );
+
+    let staged = rig.sync();
+    assert_eq!(removed_from(&staged, COMMUNITY, TEXT_B), 0);
+    // Its messages stay cached while the read again is on its way.
+    rig.core.open_conversation(random).await.unwrap();
+    assert_eq!(rig.backend.page_requests.load(Ordering::SeqCst), pages);
+
+    release_second.send(()).unwrap();
+    driver.await.unwrap();
+    let after = rig.sync();
+    assert_eq!(removed_from(&after, COMMUNITY, TEXT_B), 0);
+    assert_eq!(names(&rig), ["general", "lounge", "random"]);
+}
+
+#[tokio::test]
+async fn a_channel_missing_from_a_dirty_list_is_dropped_by_the_read_after_it() {
+    let mut rig = with_channels().await;
+    let random = Conversation::Channel { id: TEXT_B.into() };
+    let mut row = message("m-1", "someone", "hi");
+    row.channel_id = Some(TEXT_B.into());
+    rig.backend
+        .messages
+        .lock()
+        .unwrap()
+        .insert(TEXT_B.into(), vec![row]);
+    rig.core.open_conversation(random.clone()).await.unwrap();
+    let pages = rig.backend.page_requests.load(Ordering::SeqCst);
+    let requests = rig.backend.channel_requests.load(Ordering::SeqCst);
+
+    *rig.backend.channels.lock().unwrap() = without_random();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.channels_gate.lock().unwrap() = Some(gate);
+    refresh_channels(&rig);
+    let driver = tokio::spawn({
+        let core = rig.core.clone();
+        async move { core.run_until_idle().await }
+    });
+    for _ in 0..10_000 {
+        if rig.backend.channel_requests.load(Ordering::SeqCst) > requests {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    // A second change while the read is on its way: its answer is stored, but read again.
+    refresh_channels(&rig);
+    release.send(()).unwrap();
+    driver.await.unwrap();
+
+    assert_eq!(
+        rig.backend.channel_requests.load(Ordering::SeqCst),
+        requests + 2
+    );
+    assert_eq!(removed_from(&rig.sync(), COMMUNITY, TEXT_B), 1);
+    rig.core.open_conversation(random).await.unwrap();
+    assert_eq!(rig.backend.page_requests.load(Ordering::SeqCst), pages + 1);
+}
+
+#[tokio::test]
+async fn a_channel_missing_from_a_fresh_list_is_dropped_and_announced_once() {
+    let mut rig = with_channels().await;
+    let random = Conversation::Channel { id: TEXT_B.into() };
+    let mut row = message("m-1", "someone", "hi");
+    row.channel_id = Some(TEXT_B.into());
+    rig.backend
+        .messages
+        .lock()
+        .unwrap()
+        .insert(TEXT_B.into(), vec![row]);
+    rig.core.open_conversation(random.clone()).await.unwrap();
+    let pages = rig.backend.page_requests.load(Ordering::SeqCst);
+
+    *rig.backend.channels.lock().unwrap() = without_random();
+    refresh_channels(&rig);
+    let events = rig.settle().await;
+    assert_eq!(removed_from(&events, COMMUNITY, TEXT_B), 1);
+    assert_eq!(names(&rig), ["general", "lounge"]);
+    // Its messages are gone: opening it again reads a new first page.
+    rig.core.open_conversation(random).await.unwrap();
+    assert_eq!(rig.backend.page_requests.load(Ordering::SeqCst), pages + 1);
+
+    // Still missing from a later list: not announced again.
+    refresh_channels(&rig);
+    let events = rig.settle().await;
+    assert_eq!(removed_from(&events, COMMUNITY, TEXT_B), 0);
+}
+
+#[tokio::test]
+async fn a_channel_lost_regained_and_lost_again_is_announced_twice() {
+    let mut rig = with_channels().await;
+    *rig.backend.channels.lock().unwrap() = without_random();
+    refresh_channels(&rig);
+    let first = rig.settle().await;
+    assert_eq!(removed_from(&first, COMMUNITY, TEXT_B), 1);
+    assert!(!names(&rig).contains(&"random".to_owned()));
+
+    // Back in a fresh list, then lost again: announced a second time.
+    *rig.backend.channels.lock().unwrap() = channels();
+    refresh_channels(&rig);
+    let regained = rig.settle().await;
+    assert_eq!(removed_from(&regained, COMMUNITY, TEXT_B), 0);
+    assert!(names(&rig).contains(&"random".to_owned()));
+
+    *rig.backend.channels.lock().unwrap() = without_random();
+    refresh_channels(&rig);
+    let second = rig.settle().await;
+    assert_eq!(removed_from(&second, COMMUNITY, TEXT_B), 1);
+}
+
+#[tokio::test]
+async fn a_channel_back_in_an_event_is_announced_when_lost_again() {
+    let mut rig = with_channels().await;
+    *rig.backend.channels.lock().unwrap() = without_random();
+    refresh_channels(&rig);
+    let first = rig.settle().await;
+    assert_eq!(removed_from(&first, COMMUNITY, TEXT_B), 1);
+
+    *rig.backend.channels.lock().unwrap() = channels();
+    rig.core.ingest(event(
+        "channelCreated",
+        json!({ "communityId": COMMUNITY, "channel": channel_json(TEXT_B, "random", "TEXT", 1) }),
+    ));
+    let restored = rig.settle().await;
+    assert_eq!(removed_from(&restored, COMMUNITY, TEXT_B), 0);
+    assert!(names(&rig).contains(&"random".to_owned()));
+
+    *rig.backend.channels.lock().unwrap() = without_random();
+    refresh_channels(&rig);
+    let second = rig.settle().await;
+    assert_eq!(removed_from(&second, COMMUNITY, TEXT_B), 1);
+}
+
+#[tokio::test]
+async fn a_fresh_list_for_one_community_keeps_another_communitys_channels() {
+    const OTHER: &str = "00000000-0000-4000-8000-0000000000c2";
+    const OTHER_TEXT: &str = "00000000-0000-4000-8000-00000000bb01";
+    let mut rig = with_channels().await;
+    let mut other_channel = channel_json(OTHER_TEXT, "other-general", "TEXT", 0);
+    other_channel["communityId"] = json!(OTHER);
+    *rig.backend.channels.lock().unwrap() = vec![other_channel];
+    rig.core.channels(OTHER.into());
+    rig.settle().await;
+    assert_eq!(
+        rig.core
+            .channels(OTHER.into())
+            .into_iter()
+            .map(|channel| channel.name)
+            .collect::<Vec<_>>(),
+        ["other-general"]
+    );
+
+    *rig.backend.channels.lock().unwrap() = without_random();
+    rig.core.ingest(event(
+        "privateChannelAdded",
+        json!({ "communityId": COMMUNITY, "channelId": TEXT_A }),
+    ));
+    let events = rig.settle().await;
+    assert_eq!(removed_from(&events, COMMUNITY, TEXT_B), 1);
+    assert_eq!(names(&rig), ["general", "lounge"]);
+    assert_eq!(
+        rig.core
+            .channels(OTHER.into())
+            .into_iter()
+            .map(|channel| channel.name)
+            .collect::<Vec<_>>(),
+        ["other-general"]
+    );
+}
+
 #[tokio::test]
 async fn moving_swaps_with_the_neighbour_of_its_kind_then_takes_the_servers_order() {
     let rig = with_channels().await;
@@ -667,6 +950,144 @@ async fn private_members_list_add_and_remove() {
         .await
         .unwrap();
     assert_eq!(rig.core.private_members(TEXT_A.into()).members.len(), 1);
+}
+
+#[tokio::test]
+async fn channel_members_join_the_list_with_presence_and_leave_roles_empty() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([
+            private_member_json("ann", TEXT_A),
+            private_member_json(BOB, TEXT_A)
+        ]),
+    );
+    rig.backend
+        .bulk_presence
+        .lock()
+        .unwrap()
+        .insert("ann".into(), true);
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert_eq!(view.state, LoadState::Loading);
+    assert!(view.members.is_empty());
+    rig.settle().await;
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert_eq!(view.state, LoadState::Ready);
+    assert_eq!(view.members.len(), 2);
+    assert_eq!(view.members[0].user.username, "ann");
+    assert!(view.members[0].online);
+    assert!(!view.members[1].online);
+    assert!(
+        view.members
+            .iter()
+            .all(|member| member.roles.is_empty() && member.display_role.is_none())
+    );
+}
+
+#[tokio::test]
+async fn channel_members_fail_on_403_and_never_fall_back_to_community_members() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .fail_next("private_members", refusal(403, "FORBIDDEN"));
+    assert_eq!(
+        rig.core.channel_members(TEXT_A.into()).state,
+        LoadState::Loading
+    );
+    rig.settle().await;
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert!(
+        matches!(view.state, LoadState::Failed { .. }),
+        "{:?}",
+        view.state
+    );
+    assert!(view.members.is_empty());
+}
+
+#[tokio::test]
+async fn channel_members_fail_when_the_presence_map_fails() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([private_member_json("ann", TEXT_A)]),
+    );
+    *rig.backend.presence_error.lock().unwrap() = Some(refusal(429, "RATE_LIMITED"));
+    rig.core.channel_members(TEXT_A.into());
+    rig.settle().await;
+    let view = rig.core.channel_members(TEXT_A.into());
+    assert!(
+        matches!(view.state, LoadState::Failed { .. }),
+        "{:?}",
+        view.state
+    );
+}
+
+#[tokio::test]
+async fn channel_members_read_again_after_a_kick_leave_or_ban() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([
+            private_member_json("ann", TEXT_A),
+            private_member_json(BOB, TEXT_A)
+        ]),
+    );
+    rig.core.channel_members(TEXT_A.into());
+    rig.settle().await;
+    assert_eq!(rig.core.channel_members(TEXT_A.into()).members.len(), 2);
+    assert_eq!(rig.backend.w4.count("private_members"), 1);
+
+    rig.backend.w4.answer(
+        "private_members",
+        json!([private_member_json("ann", TEXT_A)]),
+    );
+    for event_name in ["userKicked", "userBanned", "memberLeftCommunity"] {
+        let before = rig.backend.w4.count("private_members");
+        rig.core.ingest(event(
+            event_name,
+            json!({ "communityId": COMMUNITY, "userId": BOB, "moderatorId": ME }),
+        ));
+        rig.settle().await;
+        assert_eq!(
+            rig.backend.w4.count("private_members"),
+            before + 1,
+            "{event_name} re-reads the list"
+        );
+        let view = rig.core.channel_members(TEXT_A.into());
+        assert_eq!(view.members.len(), 1);
+        assert_eq!(view.members[0].user.username, "ann");
+    }
+}
+
+#[tokio::test]
+async fn a_channel_member_list_reads_again_when_presence_changes() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend.w4.answer(
+        "private_members",
+        json!([private_member_json("ann", TEXT_A)]),
+    );
+    rig.core.channel_members(TEXT_A.into());
+    rig.settle().await;
+
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": "ann" })));
+    let events = rig.settle().await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CoreEvent::ViewChanged { view: ViewKey::PrivateMembers { channel_id } }
+            if channel_id == TEXT_A
+    )));
+    assert!(rig.core.channel_members(TEXT_A.into()).members[0].online);
+
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": "stranger" })));
+    let events = rig.settle().await;
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        CoreEvent::ViewChanged {
+            view: ViewKey::PrivateMembers { .. }
+        }
+    )));
 }
 
 #[tokio::test]

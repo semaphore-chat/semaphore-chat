@@ -216,6 +216,7 @@ pub fn conversation() -> (Vec<MessageRow>, HashMap<i64, ReplyPreview>) {
                 "#ops",
                 SegKind::ChannelMention {
                     channel_id: "c-ops".into(),
+                    community_id: Some("comm".into()),
                 },
                 TextStyle::default(),
             )

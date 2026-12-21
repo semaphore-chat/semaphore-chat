@@ -188,6 +188,29 @@ export class ChannelAccessService {
       .map((c) => c.id);
   }
 
+  /**
+   * What the user may reach right now, read from the database (no cache):
+   * which of the given communities they belong to, and the channels they can
+   * see in those. Whoever joins sockets to rooms calls this after the join
+   * and leaves what is gone, so a change that committed meanwhile can't
+   * leave a socket in a room the user lost.
+   */
+  async currentAccess(
+    userId: string,
+    communityIds: string[],
+  ): Promise<{ communityIds: Set<string>; channelIds: Set<string> }> {
+    if (communityIds.length === 0) {
+      return { communityIds: new Set(), channelIds: new Set() };
+    }
+    const memberships = await this.databaseService.membership.findMany({
+      where: { userId, communityId: { in: communityIds } },
+      select: { communityId: true },
+    });
+    const member = memberships.map((m) => m.communityId);
+    const visible = await this.visibleChannelIds(userId, member);
+    return { communityIds: new Set(member), channelIds: new Set(visible) };
+  }
+
   /** Whether the user can see this channel (false if it doesn't exist). */
   async canViewChannel(userId: string, channelId: string): Promise<boolean> {
     const channel = await this.databaseService.channel.findUnique({

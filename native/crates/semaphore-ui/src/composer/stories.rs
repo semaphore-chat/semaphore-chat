@@ -70,6 +70,8 @@ impl MentionSource for Fixture {
 
 struct Host {
     composer: Entity<Composer>,
+    /// A fixed width, for a story of a squeezed panel; the window's otherwise.
+    width: Option<f32>,
 }
 
 impl Render for Host {
@@ -80,7 +82,12 @@ impl Render for Host {
             .flex()
             .flex_col()
             .justify_end()
-            .child(self.composer.clone())
+            .map(|root| match self.width {
+                Some(width) => root
+                    .items_start()
+                    .child(div().w(px(width)).child(self.composer.clone())),
+                None => root.child(self.composer.clone()),
+            })
     }
 }
 
@@ -137,7 +144,11 @@ fn host_mode(
     setup: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>),
 ) -> AnyView {
     let composer = new_composer(window, cx, mode, placeholder, setup);
-    cx.new(|_| Host { composer }).into()
+    cx.new(|_| Host {
+        composer,
+        width: None,
+    })
+    .into()
 }
 
 fn edit_attachment(id: &str, name: &str) -> AttachmentView {
@@ -229,16 +240,41 @@ fn with_files(composer: &mut Composer, window: &mut Window, cx: &mut Context<Com
         size_bytes: Some(1024),
         source: super::model::AttachmentSource::Path(name.into()),
         preview: None,
-    };
-    let photo = PendingAttachment {
-        preview: Some(thumbnail()),
-        ..file("photo.png")
+        key: super::model::next_key(),
+        is_picture: false,
     };
     composer.add_attachments(
         vec![
-            photo,
+            file("photo.png"),
             file("quarterly-report-final-v3-really-final-this-time.pdf"),
             file("notes.txt"),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// A picture with its preview, one that couldn't be decoded (the paperclip stays), a PDF and a long
+/// name. The preview is set here so the story needs no file on disk.
+fn with_pictures(composer: &mut Composer, window: &mut Window, cx: &mut Context<Composer>) {
+    let file = |name: &str, preview: Option<ImageSource>| PendingAttachment {
+        name: name.to_owned().into(),
+        size_bytes: Some(1024 * 1024),
+        source: super::model::AttachmentSource::Path(name.into()),
+        // No decode runs: a picture here has its preview already, a broken one has given up.
+        is_picture: false,
+        preview,
+        key: super::model::next_key(),
+    };
+    composer.add_attachments(
+        vec![
+            file("holiday.png", Some(thumbnail())),
+            file("broken.png", None),
+            file("itinerary.pdf", None),
+            file(
+                "a-photo-with-a-very-long-name-from-the-summer-trip-to-the-coast-final-v2.jpg",
+                Some(thumbnail()),
+            ),
         ],
         window,
         cx,
@@ -302,6 +338,51 @@ pub fn stories() -> Vec<Story> {
                 |c, window, cx| c.set_edit_content(MessageDraft::default(), Vec::new(), window, cx),
             )
         }),
+        Story::new("composer-edit-saving", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Edit {
+                    message_id: "m-4".into(),
+                },
+                "",
+                |c, window, cx| {
+                    fill_edit(c, true, window, cx);
+                    c.save_for_story(None, window, cx);
+                },
+            )
+        }),
+        Story::new("composer-edit-failed", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Edit {
+                    message_id: "m-4".into(),
+                },
+                "",
+                |c, window, cx| {
+                    fill_edit(c, true, window, cx);
+                    c.save_for_story(Some("You can't edit this message."), window, cx);
+                },
+            )
+        }),
+        Story::new("composer-thread-denied", |_, window, cx| {
+            host_mode(
+                window,
+                cx,
+                ComposerMode::Thread,
+                "Reply...",
+                |c, window, cx| {
+                    c.set_availability(
+                        Availability::NoPermission {
+                            channel_name: Some("announcements".into()),
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            )
+        }),
         Story::new("composer-thread", |_, window, cx| {
             host_mode(window, cx, ComposerMode::Thread, "Reply...", |_, _, _| {})
         }),
@@ -338,7 +419,21 @@ pub fn stories() -> Vec<Story> {
             })
         }),
         Story::new("composer-attachments", |_, window, cx| {
-            build(window, cx, with_files)
+            build(window, cx, with_pictures)
+        }),
+        Story::new("composer-attachments-narrow", |_, window, cx| {
+            let composer = new_composer(
+                window,
+                cx,
+                ComposerMode::Send,
+                "Type a message...",
+                with_pictures,
+            );
+            cx.new(|_| Host {
+                composer,
+                width: Some(280.),
+            })
+            .into()
         }),
         Story::new("composer-reply-files-draft", |_, window, cx| {
             build(window, cx, |c, window, cx| {

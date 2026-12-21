@@ -3,7 +3,9 @@
 //! and the invite code, which today's backend always takes.
 
 use super::{brand, card, event_link, page, title};
-use crate::kit::{Alert, Button, Severity, TextField, Variant, spacing, text, text_state};
+use crate::kit::{
+    Alert, Button, Severity, TextField, Variant, spacing, submit_on_enter, text, text_state,
+};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
@@ -29,9 +31,9 @@ pub struct RegisterScreen {
     mode: RegistrationMode,
     server_url: String,
     server_name: String,
-    username: Entity<InputState>,
+    pub(super) username: Entity<InputState>,
     email: Entity<InputState>,
-    password: Entity<InputState>,
+    pub(super) password: Entity<InputState>,
     code: Entity<InputState>,
     /// The code came with an invite link: it's shown, not typed.
     code_locked: bool,
@@ -50,10 +52,19 @@ impl RegisterScreen {
         let email = text_state(window, cx, false);
         let password = text_state(window, cx, true);
         let code = text_state(window, cx, false);
-        let _subscriptions = [&username, &email, &password, &code]
-            .into_iter()
+        let fields = [
+            username.clone(),
+            email.clone(),
+            password.clone(),
+            code.clone(),
+        ];
+        let mut _subscriptions: Vec<Subscription> = fields
+            .iter()
             .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
             .collect();
+        _subscriptions.extend(submit_on_enter(&fields, window, cx, |screen, _, cx| {
+            screen.submit(cx)
+        }));
         Self {
             mode: RegistrationMode::default(),
             server_url: String::new(),

@@ -153,8 +153,9 @@ fn main() -> ExitCode {
     // `SEMAPHORE_LOG` as before, to stderr; the size-capped files under the data directory join
     // once this process is the app (below), so a launch that only forwards a link never writes
     // into or rotates the running app's files.
-    let level = semaphore_app::logging::init();
     let log_dir = semaphore_app::logging::logs_dir(&data_dir);
+    let debug_until = semaphore_app::logging::debug_until(&log_dir);
+    let level = semaphore_app::logging::init(&log_dir, debug_until);
     semaphore_app::crash::install(&log_dir);
 
     // One app per user: a second launch hands its links to the first and exits, before it opens
@@ -199,8 +200,10 @@ fn main() -> ExitCode {
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    // A panic in a previous run left a report: say so here and do nothing else with it.
-    if let Some(report) = semaphore_app::crash::newest_report(&log_dir) {
+    // A panic in a previous run left a report that wasn't shown yet: read it before anything
+    // writes a new one. The crash notice marks it seen when it is shown.
+    let crash_report = semaphore_app::crash::unseen_report(&log_dir);
+    if let Some(report) = &crash_report {
         log::warn!(
             "a crash report from a previous run is at {}",
             report.display()
@@ -341,6 +344,7 @@ fn main() -> ExitCode {
                 )),
                 // Pictures from other sites never load from private addresses in the app.
                 media_allow_private: false,
+                crash_report,
             };
             let bounds =
                 semaphore_app::desktop::opening_bounds(config.settings.get().window.as_ref(), cx);
@@ -390,5 +394,7 @@ fn main() -> ExitCode {
     if let Some(answering) = answering {
         answering.release();
     }
+    // A clean end: the panics this run survived (a background thread's) are not a crash.
+    semaphore_app::crash::mark_seen(&log_dir);
     ExitCode::SUCCESS
 }

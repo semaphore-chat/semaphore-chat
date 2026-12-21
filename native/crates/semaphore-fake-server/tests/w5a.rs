@@ -386,6 +386,58 @@ async fn channels_are_made_renamed_moved_and_deleted_as_the_backend_does() {
 }
 
 #[tokio::test]
+async fn private_channel_members_are_listed_only_to_those_who_see_the_channel() {
+    let (_server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/channels",
+        json!({ "name": "secret", "communityId": couch, "type": "TEXT", "isPrivate": true }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let secret = body["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/channel-membership/channel/{secret}");
+    let samira = bearer_for(&client, &base, "samira-login", &id("u-samira")).await;
+
+    // A community member off the private channel's list can't read its members.
+    let (status, body) = send_as(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &path,
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+
+    // The owner sees it, and once samira is on the list she does too.
+    let (_, members) = get(&client, &base, &path).await;
+    assert_eq!(members.as_array().unwrap().len(), 1);
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/channel-membership",
+        json!({ "channelId": secret, "userId": id("u-samira") }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = send_as(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        &path,
+        &samira,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_private_channel_is_told_only_to_its_members_and_needs_them_added() {
     let (server, client, base) = showcase().await;
     let couch = id("c-couch");
@@ -499,10 +551,23 @@ async fn a_private_channel_is_told_only_to_its_members_and_needs_them_added() {
 }
 
 #[tokio::test]
-async fn changing_privacy_tells_the_community_to_read_permissions_again() {
+async fn changing_privacy_tells_the_community_to_read_permissions_again_and_keeps_the_actor() {
     let (server, client, base) = showcase().await;
     let couch = id("c-couch");
     let memes = id("cc-memes");
+    // A rename changes no privacy flag: no member row.
+    let (status, _) = patch(
+        &client,
+        &base,
+        &format!("/api/channels/{memes}"),
+        json!({ "name": "memes-new" }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let path = format!("/api/channel-membership/channel/{memes}");
+    let (status, body) = get(&client, &base, &path).await;
+    assert_eq!(status, 403, "{body}");
+
     let mut samira = connect_as(&base, &id("u-samira")).await;
     let (status, _) = patch(
         &client,
@@ -513,13 +578,75 @@ async fn changing_privacy_tells_the_community_to_read_permissions_again() {
     .await;
     assert_eq!(status, 200);
     let heard = settle(&server, &mut [&mut samira]).await;
-    // Private with no member list yet: only its viewers (the instance owner) are still in its
-    // room, so the community only learns to read permissions again.
+    // Only its viewers are still in its room, so samira and the community only learn to read
+    // permissions again.
     assert_eq!(names(&heard[0]), ["channelPermissionsUpdated"]);
     assert_eq!(
         heard[0][0].1,
         json!({ "communityId": couch, "channelId": memes })
     );
+    // The actor is on the member list, so they keep access.
+    let (status, body) = get(&client, &base, &path).await;
+    assert_eq!(status, 200, "{body}");
+    let rows: Vec<wire::ChannelMembershipResponseDto> = decode(&body);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].user_id, id("me"));
+    assert_eq!(rows[0].added_by.as_deref(), Some(id("me").as_str()));
+
+    // Making it public and private again doesn't add a second row.
+    let (status, _) = patch(
+        &client,
+        &base,
+        &format!("/api/channels/{memes}"),
+        json!({ "isPrivate": false }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, _) = patch(
+        &client,
+        &base,
+        &format!("/api/channels/{memes}"),
+        json!({ "isPrivate": true }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, body) = get(&client, &base, &path).await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    settle(&server, &mut [&mut samira]).await;
+}
+
+#[tokio::test]
+async fn general_cannot_be_deleted_but_a_channel_named_like_it_can() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let general = id("cc-general");
+    let mut mine = connect_as(&base, &id("me")).await;
+    let (status, body) = del(&client, &base, &format!("/api/channels/{general}")).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        body["message"],
+        "The general channel can't be deleted: new members are added to it."
+    );
+    let heard = settle(&server, &mut [&mut mine]).await;
+    assert!(heard[0].is_empty(), "{:?}", heard[0]);
+    let (_, list) = get(&client, &base, &format!("/api/channels/community/{couch}")).await;
+    assert!(channel_names(&list).contains(&"general".to_owned()));
+
+    // The exact, case-sensitive name: "General" is another channel and can be deleted.
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/channels",
+        json!({ "name": "General", "communityId": couch, "type": "TEXT", "isPrivate": false }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let other = body["id"].as_str().unwrap().to_owned();
+    let (status, body) = del(&client, &base, &format!("/api/channels/{other}")).await;
+    assert_eq!(status, 204, "{body}");
+    let heard = settle(&server, &mut [&mut mine]).await;
+    decoded(&heard[0]);
+    assert_eq!(names(&heard[0]), ["channelCreated", "channelDeleted"]);
 }
 
 // ----- members --------------------------------------------------------------------------------

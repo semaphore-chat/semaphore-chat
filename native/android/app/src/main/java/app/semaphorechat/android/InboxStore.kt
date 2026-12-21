@@ -23,7 +23,7 @@ import app.semaphorechat.android.screens.dmName
 import app.semaphorechat.android.screens.dmPreview
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.mentionTitle
-import app.semaphorechat.android.screens.mentionTypeLine
+import app.semaphorechat.android.screens.mentionPreview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +80,7 @@ fun isMentionNotification(row: NotificationRow): Boolean =
 fun mentionItem(row: NotificationRow): MentionItem {
     val kind = when (row.kind) {
         NotificationKind.MENTION -> MentionKind.Mention
+        NotificationKind.MENTION_EVERYONE -> MentionKind.Everyone
         NotificationKind.THREAD_REPLY -> MentionKind.ThreadReply
         else -> MentionKind.ChannelMessage
     }
@@ -89,11 +90,11 @@ fun mentionItem(row: NotificationRow): MentionItem {
     return MentionItem(
         id = row.id,
         title = mentionTitle(name, row.channelName, kind),
-        preview = row.preview.ifBlank { mentionTypeLine(kind) },
+        preview = mentionPreview(row.preview, row.channelName, kind),
         author = author?.let { DmPerson(it.id, personName(it), it.avatarFileId) },
         atMs = row.createdAtMs,
         read = row.read,
-        isMention = kind == MentionKind.Mention,
+        isMention = kind == MentionKind.Mention || kind == MentionKind.Everyone,
     )
 }
 

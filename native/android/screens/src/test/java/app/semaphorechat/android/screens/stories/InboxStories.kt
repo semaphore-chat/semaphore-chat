@@ -79,10 +79,11 @@ private val DMS = listOf(
 
 private val MENTIONS = listOf(
     MentionItem("n1", "Noor in #design", "@alex can you look at the type scale?", NOOR, NOW - 20 * MINUTE, read = false, isMention = true),
+    MentionItem("n3", "Priya in #design", "Mentioned everyone: @channel the type scale is ready for review", PRIYA, NOW - 10 * MINUTE, read = false, isMention = true),
     MentionItem("n2", "Sam replied in #general", "Agreed, Friday works", SAM, NOW - 3 * DAY, read = true, isMention = false),
 )
 
-private val COUNTS = InboxCounts(directMessages = 5, mentions = 1)
+private val COUNTS = InboxCounts(directMessages = 5, mentions = 2)
 
 private val none: () -> Unit = {}
 private val ignore: (String) -> Unit = {}

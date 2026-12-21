@@ -74,6 +74,9 @@ val MODERATION_SETTINGS_STORIES: List<Story> = listOf(
     },
     // Timeouts.
     Story("moderation-settings-timeouts") { Page(timeouts(Load.Ready(TIMEOUTS))) },
+    Story("moderation-tab-timeouts-only") {
+        Page(ModerationPageModel(listOf(ModerationTab.Timeouts), ModerationTab.Timeouts, timeouts = Load.Ready(TIMEOUTS)))
+    },
     Story("moderation-settings-timeouts-empty") { Page(timeouts(Load.Ready(emptyList()))) },
     Story("moderation-settings-timeouts-failed") { Page(timeouts(Load.Failed("The server answered with an error. Try again in a moment."))) },
     // The log.

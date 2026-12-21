@@ -99,15 +99,20 @@ patches above need rebasing too (see below).
 
 `gpui-base` 0.9.0 (gpui-kit, Apache-2.0). The single-line input already draws decoration layers
 (`InputExtras::decoration_layers`), but the textarea mode has no extras, so nothing outside the crate
-can underline a range of a `TextareaState`. The composer's spellcheck needs exactly that.
+can underline a range of a `TextareaState`. The composer's spellcheck needs exactly that. gpui also has
+Linux primary-selection support (`App::read_from_primary` / `write_to_primary`), but the field never
+uses it, and the needed methods are private, so middle-click paste and selection publishing are here
+too.
 
 | File | Change | Why |
 |---|---|---|
 | `src/input/base/kind.rs` | `TextareaMode` gets `TextareaExtras`: a list of `TextDecoration`s returned as its decoration layer. An edit drops the decorations it touches and shifts the ones after it; resetting the text clears them | Underlines must never sit on the wrong letters between an edit and the next check (300 ms later) |
 | `src/input/editor/decorations.rs` | `normalize` is `pub(crate)` | `set_text_decorations` clamps the ranges to char boundaries the same way the input does |
 | `src/input/textarea/mod.rs` | `InputBaseState<TextareaMode>::set_text_decorations` and `text_decorations` | The public API. Setting the same list again doesn't redraw |
+| `src/input/base/state.rs`, `src/input/base/element.rs` | Linux and FreeBSD only: a middle press pastes the primary selection's text at the pointer in an editable field, as one undo step; a left release that ends a mouse selection writes its text to primary, unless the field is masked or the selection is empty. Releases outside the field use the window-level handler | Middle-click paste and primary selection, as other Linux apps do. Masked fields never publish their text; empty selections never clear primary |
 
-Drop it when gpui-kit exposes decorations on the textarea itself.
+Drop the decorations when gpui-kit exposes them on the textarea itself, and the rest when its fields
+use the primary selection.
 
 ## Things learned while writing them
 

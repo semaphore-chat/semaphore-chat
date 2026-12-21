@@ -372,6 +372,12 @@ pub fn instance_action_groups() -> Vec<InstanceActionGroup> {
     semaphore_core::model::instance_action_groups()
 }
 
+/// A generated password to hand to a user, as the web's generator makes one.
+#[uniffi::export]
+pub fn generate_password() -> Result<String, CoreError> {
+    semaphore_core::password::generate_password()
+}
+
 #[uniffi::export]
 impl SemaphoreCore {
     // W6-A

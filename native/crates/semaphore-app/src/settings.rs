@@ -250,6 +250,40 @@ pub struct Settings {
     pub device_dictionaries: BTreeMap<String, Vec<String>>,
     /// The floating call card's corner and width. `None`: bottom right, the default width.
     pub call_card: Option<StoredCallCard>,
+    /// The call view's layout and "only show people sharing" switch, as last chosen. `None`: the
+    /// grid, everyone.
+    pub call_view: Option<StoredCallView>,
+    /// The name the person gave the server they use, for that server only (`url` is the address in
+    /// `last-server`); written after sign-in. It is a field of its own, not a second line of
+    /// `last-server`, so older builds still read that file, and it needs no new `version`.
+    #[serde(deserialize_with = "lenient_server_name")]
+    pub server_name: Option<SavedServerName>,
+}
+
+/// A name entry that doesn't read is no name, and never costs the rest of the settings.
+fn lenient_server_name<'de, D>(deserializer: D) -> Result<Option<SavedServerName>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok().flatten())
+}
+
+/// A server's name as the person typed it, with the server it was typed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedServerName {
+    pub url: String,
+    pub name: String,
+}
+
+impl Settings {
+    /// The name saved for this server: none for any other address.
+    pub fn name_for(&self, url: &str) -> Option<&str> {
+        self.server_name
+            .as_ref()
+            .filter(|saved| saved.url == url)
+            .map(|saved| saved.name.as_str())
+    }
 }
 
 /// The app's sounds on this device.
@@ -320,6 +354,8 @@ impl Default for Settings {
             spell_languages: Vec::new(),
             device_dictionaries: BTreeMap::new(),
             call_card: None,
+            call_view: None,
+            server_name: None,
         }
     }
 }
@@ -334,6 +370,9 @@ pub struct StoredCallCard {
     pub corner: String,
     #[serde(deserialize_with = "null_is_default")]
     pub width: f32,
+    /// Minimised to a pill. Missing or `null`: expanded.
+    #[serde(deserialize_with = "null_is_default")]
+    pub minimised: bool,
 }
 
 impl Default for StoredCallCard {
@@ -341,6 +380,28 @@ impl Default for StoredCallCard {
         Self {
             corner: "bottom-right".into(),
             width: 320.,
+            minimised: false,
+        }
+    }
+}
+
+/// What the call view remembers across calls and restarts: `layout` is "grid", "sidebar" or
+/// "spotlight" (one that doesn't parse is the grid) and `only_sharing` the "only show people
+/// sharing" switch. Missing or `null` fields read as their defaults, like [`StoredCallCard`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredCallView {
+    #[serde(deserialize_with = "null_is_default")]
+    pub layout: String,
+    #[serde(deserialize_with = "null_is_default")]
+    pub only_sharing: bool,
+}
+
+impl Default for StoredCallView {
+    fn default() -> Self {
+        Self {
+            layout: "grid".into(),
+            only_sharing: false,
         }
     }
 }
@@ -750,6 +811,11 @@ mod tests {
                 s.call_card = Some(StoredCallCard {
                     corner: "top-left".into(),
                     width: 400.,
+                    minimised: true,
+                });
+                s.call_view = Some(StoredCallView {
+                    layout: "spotlight".into(),
+                    only_sharing: true,
                 });
                 s.window = Some(WindowState {
                     x: -5,
@@ -804,6 +870,94 @@ mod tests {
             assert!(stored.width == 320. || stored.width == 0., "{card}");
             assert!(!dir.0.join("settings.json.corrupt").exists(), "{card}");
         }
+    }
+
+    /// The server's name is saved with its address, for that address only; a file from before it
+    /// existed, or with an entry that doesn't read, loads without one and keeps the rest.
+    #[test]
+    fn the_server_name_survives_a_restart_and_belongs_to_its_server() {
+        let dir = TempDir::new();
+        std::fs::write(dir.file(), r#"{"version":4,"close_to_tray":false}"#).unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        assert_eq!(store.get().server_name, None, "an old file has no name");
+        assert!(!store.get().close_to_tray);
+        store
+            .update(|s| {
+                s.server_name = Some(SavedServerName {
+                    url: "https://chat.example.com".into(),
+                    name: "Ladle".into(),
+                })
+            })
+            .unwrap();
+        let again = SettingsStore::load(&dir.0);
+        assert_eq!(
+            again.get().version,
+            CURRENT_VERSION,
+            "the version is the same"
+        );
+        assert_eq!(
+            again.get().name_for("https://chat.example.com"),
+            Some("Ladle"),
+            "it survives a restart"
+        );
+        assert_eq!(
+            again.get().name_for("https://other.example.org"),
+            None,
+            "a name for another address is ignored"
+        );
+        for bad in [r#"{"url":5}"#, r#""Ladle""#, "7", "null"] {
+            std::fs::write(
+                dir.file(),
+                format!(r#"{{"version":4,"close_to_tray":false,"server_name":{bad}}}"#),
+            )
+            .unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert_eq!(store.get().server_name, None, "{bad}");
+            assert!(!store.get().close_to_tray, "{bad}: the rest kept");
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{bad}");
+        }
+    }
+
+    /// A minimised flag and a call view entry that are missing, `null` or partial read as their
+    /// defaults (expanded; the grid, everyone); the rest of the file is kept.
+    #[test]
+    fn a_partial_call_view_and_a_missing_minimised_read_as_defaults() {
+        let read = |text: &str| {
+            let dir = TempDir::new();
+            std::fs::write(dir.file(), text).unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{text}");
+            store.get().clone()
+        };
+        for card in [
+            r#"{"corner":"top-left","width":400}"#,
+            r#"{"corner":"top-left","width":400,"minimised":null}"#,
+        ] {
+            let text = format!(r#"{{"version":4,"close_to_tray":true,"call_card":{card}}}"#);
+            let settings = read(&text);
+            assert!(settings.close_to_tray, "{card}: the rest kept");
+            assert!(!settings.call_card.expect("read").minimised, "{card}");
+        }
+        let text = r#"{"version":4,"call_card":{"minimised":true}}"#;
+        assert!(read(text).call_card.expect("read").minimised);
+        for (view, layout, only_sharing) in [
+            (r#"{"layout":"sidebar"}"#, "sidebar", false),
+            (r#"{"only_sharing":true}"#, "grid", true),
+            // A null layout reads as empty, which the stage takes as the grid.
+            (r#"{"layout":null,"only_sharing":null}"#, "", false),
+            (r#"{}"#, "grid", false),
+        ] {
+            let text = format!(r#"{{"version":4,"close_to_tray":true,"call_view":{view}}}"#);
+            let settings = read(&text);
+            assert!(settings.close_to_tray, "{view}: the rest kept");
+            let stored = settings.call_view.expect("read");
+            assert_eq!(
+                (stored.layout.as_str(), stored.only_sharing),
+                (layout, only_sharing),
+                "{view}"
+            );
+        }
+        assert_eq!(read(r#"{"version":4}"#).call_view, None, "never chosen");
     }
 
     #[test]

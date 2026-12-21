@@ -81,7 +81,8 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             createRole = view.caps.createRole,
             updateRole = view.caps.updateRole,
             deleteRole = view.caps.deleteRole,
-            managePrivateMembers = view.caps.managePrivateMembers,
+            addPrivateMembers = view.caps.addMembers,
+            removePrivateMembers = view.caps.removeMembers,
             manageWebhooks = view.caps.manageWebhooks,
             moderate = view.caps.kick || view.caps.timeout || view.caps.ban,
             manageEmoji = view.caps.manageEmoji,
@@ -93,6 +94,7 @@ fun communityRights(view: CommunityPermissionsView): CommunityRights? =
             updateAliasGroup = view.caps.updateAliasGroup,
             manageAliasMembers = view.caps.manageAliasMembers,
             deleteAliasGroup = view.caps.deleteAliasGroup,
+            timeoutMembers = view.caps.timeout,
             viewBans = view.caps.viewBans,
             viewModerationLog = view.caps.viewModerationLog,
         )

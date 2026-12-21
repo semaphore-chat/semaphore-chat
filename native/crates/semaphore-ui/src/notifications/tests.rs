@@ -5,6 +5,7 @@ use super::*;
 use crate::dms::rig::rig;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestQueryExt as _;
 use semaphore_core::model::{
     Conversation, ErrorView, LoadState, NotificationKind, NotificationRow, NotificationSettings,
     NotificationSettingsView, UserView,
@@ -237,6 +238,65 @@ fn a_reload_keeps_unsaved_changes() {
     assert!(form.is_dirty());
     form.discard();
     assert!(!form.is_dirty());
+}
+
+#[test]
+fn turning_dnd_on_fills_the_default_hours_and_patches_them() {
+    let mut form = SettingsForm::new(NotificationSettings::default());
+    form.set_dnd(true);
+    assert_eq!(form.draft.dnd_start.as_deref(), Some(DEFAULT_DND_START));
+    assert_eq!(form.draft.dnd_end.as_deref(), Some(DEFAULT_DND_END));
+    let patch = form.patch(Some("Europe/Berlin")).unwrap();
+    assert_eq!(patch.dnd, Some(true));
+    assert_eq!(patch.dnd_start.as_deref(), Some("22:00"));
+    assert_eq!(patch.dnd_end.as_deref(), Some("08:00"));
+    assert_eq!(patch.dnd_timezone.as_deref(), Some("Europe/Berlin"));
+}
+
+#[test]
+fn turning_dnd_on_and_off_again_is_not_a_change() {
+    let mut form = SettingsForm::new(NotificationSettings::default());
+    form.set_dnd(true);
+    form.set_dnd(false);
+    assert!(!form.is_dirty());
+    assert!(form.draft.dnd_start.is_none());
+    assert!(form.draft.dnd_end.is_none());
+    assert_eq!(form.patch(None), Ok(NotificationSettingsPatch::default()));
+}
+
+#[test]
+fn a_saved_all_day_dnd_never_fills_hours() {
+    let saved = NotificationSettings {
+        dnd: true,
+        dnd_start: None,
+        dnd_end: None,
+        ..NotificationSettings::default()
+    };
+    let mut form = SettingsForm::new(saved);
+    form.set_dnd(false);
+    assert!(form.draft.dnd_start.is_none());
+    assert!(form.draft.dnd_end.is_none());
+    form.set_dnd(true);
+    assert!(form.draft.dnd_start.is_none());
+    assert!(form.draft.dnd_end.is_none());
+    assert!(!form.is_dirty());
+}
+
+#[test]
+fn existing_dnd_hours_are_kept_when_toggled() {
+    let saved = NotificationSettings {
+        dnd: false,
+        dnd_start: Some("23:00".into()),
+        dnd_end: Some("06:00".into()),
+        ..NotificationSettings::default()
+    };
+    let mut form = SettingsForm::new(saved);
+    form.set_dnd(true);
+    assert_eq!(form.draft.dnd_start.as_deref(), Some("23:00"));
+    assert_eq!(form.draft.dnd_end.as_deref(), Some("06:00"));
+    form.set_dnd(false);
+    assert_eq!(form.draft.dnd_start.as_deref(), Some("23:00"));
+    assert_eq!(form.draft.dnd_end.as_deref(), Some("06:00"));
 }
 
 // ---- The centre. ----
@@ -581,4 +641,237 @@ fn without_call_sounds_the_block_isnt_drawn(cx: &mut TestAppContext) {
         section
     });
     assert!(!rig.has(cx, "call-sounds"));
+}
+
+fn settings_rig(
+    cx: &mut TestAppContext,
+    settings: NotificationSettings,
+) -> crate::dms::rig::Rig<NotificationSettingsSection, SettingsEvent> {
+    rig(cx, 900., move |window, cx| {
+        let mut section = NotificationSettingsSection::new(window, cx);
+        section.set_view(
+            NotificationSettingsView {
+                state: LoadState::Ready,
+                settings,
+            },
+            window,
+            cx,
+        );
+        section
+    })
+}
+
+#[gpui_kit::test]
+fn the_dnd_switch_fills_the_default_hours(cx: &mut TestAppContext) {
+    let rig = settings_rig(cx, NotificationSettings::default());
+    rig.click(cx, "notification-dnd");
+    let (on, start, end) = rig.with(cx, |section, _, cx| {
+        let form = section.read(cx).form().clone();
+        (form.draft.dnd, form.draft.dnd_start, form.draft.dnd_end)
+    });
+    assert!(on);
+    assert_eq!(start.as_deref(), Some("22:00"));
+    assert_eq!(end.as_deref(), Some("08:00"));
+    rig.click(cx, "notification-settings-save");
+    assert_eq!(
+        rig.events(),
+        [SettingsEvent::Save(NotificationSettingsPatch {
+            dnd: Some(true),
+            dnd_start: Some("22:00".into()),
+            dnd_end: Some("08:00".into()),
+            ..NotificationSettingsPatch::default()
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_save_keeps_the_draft_and_shows_the_message(cx: &mut TestAppContext) {
+    let rig = settings_rig(cx, NotificationSettings::default());
+    rig.click(cx, "notification-dms");
+    rig.click(cx, "notification-settings-save");
+    assert_eq!(
+        rig.events(),
+        [SettingsEvent::Save(NotificationSettingsPatch {
+            dm_notifications: Some(false),
+            ..NotificationSettingsPatch::default()
+        })]
+    );
+    let old = NotificationSettings::default();
+    rig.with(cx, |section, window, cx| {
+        section.update(cx, |section, cx| {
+            section.set_saving(true, cx);
+            // Core shows the change at once and takes it back when the server refuses: neither
+            // view may replace the draft.
+            for dm_notifications in [false, true] {
+                let settings = NotificationSettings {
+                    dm_notifications,
+                    ..old.clone()
+                };
+                let state = LoadState::Ready;
+                section.set_view(NotificationSettingsView { state, settings }, window, cx);
+            }
+            section.save_finished(
+                false,
+                NotificationSettingsView {
+                    state: LoadState::Ready,
+                    settings: old.clone(),
+                },
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(rig.has(cx, "notification-settings-bar"), "the bar stays");
+    rig.with(cx, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label("Couldn't save. Try again.")
+                .is_some(),
+            "the bar says the save failed"
+        );
+    });
+    let (draft, saved) = rig.with(cx, |section, _, cx| {
+        let form = section.read(cx).form().clone();
+        (form.draft, form.saved)
+    });
+    assert!(!draft.dm_notifications, "the draft is kept");
+    assert!(saved.dm_notifications, "saved comes from the view");
+
+    rig.click(cx, "notification-level-muted");
+    rig.with(cx, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label("Couldn't save. Try again.")
+                .is_none(),
+            "an edit clears the failure"
+        );
+    });
+}
+
+/// Switched off, saved, and switched back on before the save fails: nothing is left to save.
+#[gpui_kit::test]
+fn a_failed_save_of_a_change_taken_back_shows_no_bar(cx: &mut TestAppContext) {
+    let rig = settings_rig(cx, NotificationSettings::default());
+    rig.click(cx, "notification-dms");
+    rig.click(cx, "notification-settings-save");
+    rig.with(cx, |section, _, cx| {
+        section.update(cx, |section, cx| section.set_saving(true, cx))
+    });
+    rig.click(cx, "notification-dms");
+    rig.with(cx, |section, window, cx| {
+        section.update(cx, |section, cx| {
+            let view = NotificationSettingsView {
+                state: LoadState::Ready,
+                settings: NotificationSettings::default(),
+            };
+            section.save_finished(false, view, window, cx)
+        })
+    });
+    assert!(!rig.has(cx, "notification-settings-bar"));
+}
+
+#[gpui_kit::test]
+fn a_successful_save_clears_the_bar_even_with_the_zone_filled_in(cx: &mut TestAppContext) {
+    let rig = settings_rig(cx, NotificationSettings::default());
+    rig.with(cx, |section, _, cx| {
+        section.update(cx, |section, cx| {
+            section.set_local_timezone(Some("Europe/Berlin".into()), cx)
+        })
+    });
+    rig.click(cx, "notification-dnd");
+    rig.click(cx, "notification-settings-save");
+    let saved = NotificationSettings {
+        dnd: true,
+        dnd_start: Some("22:00".into()),
+        dnd_end: Some("08:00".into()),
+        dnd_timezone: Some("Europe/Berlin".into()),
+        ..NotificationSettings::default()
+    };
+    assert_eq!(
+        rig.events(),
+        [SettingsEvent::Save(NotificationSettingsPatch {
+            dnd: Some(true),
+            dnd_start: Some("22:00".into()),
+            dnd_end: Some("08:00".into()),
+            dnd_timezone: Some("Europe/Berlin".into()),
+            ..NotificationSettingsPatch::default()
+        })]
+    );
+    rig.with(cx, |section, window, cx| {
+        section.update(cx, |section, cx| {
+            section.save_finished(
+                true,
+                NotificationSettingsView {
+                    state: LoadState::Ready,
+                    settings: saved.clone(),
+                },
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(!rig.has(cx, "notification-settings-bar"), "the bar goes");
+    let (draft, saved_now) = rig.with(cx, |section, _, cx| {
+        let form = section.read(cx).form().clone();
+        (form.draft, form.saved)
+    });
+    assert_eq!(draft, saved);
+    assert_eq!(saved_now, saved);
+}
+
+#[gpui_kit::test]
+fn an_edit_made_while_saving_survives_the_answer(cx: &mut TestAppContext) {
+    let rig = settings_rig(cx, NotificationSettings::default());
+    rig.click(cx, "notification-dms");
+    rig.click(cx, "notification-settings-save");
+    rig.with(cx, |section, window, cx| {
+        section.update(cx, |section, cx| {
+            section.set_saving(true, cx);
+            // The optimistic view core sends while the save is on its way is not loaded.
+            section.set_view(
+                NotificationSettingsView {
+                    state: LoadState::Ready,
+                    settings: NotificationSettings::default(),
+                },
+                window,
+                cx,
+            );
+        })
+    });
+    rig.click(cx, "notification-level-muted");
+    let sent = NotificationSettings {
+        dm_notifications: false,
+        ..NotificationSettings::default()
+    };
+    rig.with(cx, |section, window, cx| {
+        section.update(cx, |section, cx| {
+            section.save_finished(
+                true,
+                NotificationSettingsView {
+                    state: LoadState::Ready,
+                    settings: sent.clone(),
+                },
+                window,
+                cx,
+            )
+        })
+    });
+    let (draft, saved) = rig.with(cx, |section, _, cx| {
+        let form = section.read(cx).form().clone();
+        (form.draft, form.saved)
+    });
+    assert_eq!(saved, sent, "the sent change is saved");
+    assert_eq!(
+        draft,
+        NotificationSettings {
+            dm_notifications: false,
+            default_level: NotifyLevel::Muted,
+            ..NotificationSettings::default()
+        },
+        "the edit made while saving is kept"
+    );
+    assert!(
+        rig.has(cx, "notification-settings-bar"),
+        "it is still unsaved"
+    );
 }

@@ -72,13 +72,14 @@ wait core watching 0
 wait core surface shown
 tick 100
 snap 02-live-surface
-# Watch opens the DM's call with her camera alone (Spotlight).
+# Watch opens the DM's call in the layout last chosen (Grid), her camera among the tiles.
 click call-watch-0
 wait core watching 1
 wait core route dm/$ID(dm-priya)
 wait core surface hidden
 wait core no-element call-card
-wait core spotlit camera $ID(u-priya)
+wait core stage-mode grid
+wait core element tile-$ID(u-priya)-camera
 # Elsewhere again, her picture in the card; its X stops it.
 click community-$ID(c-couch)
 click channel-$ID(cc-general)
@@ -166,8 +167,8 @@ press space
 expect settings /voice/push_to_talk_key "space"
 click settings-close
 wait core no-element voice-ptt-key
-# The image viewer is a focused clickable (a click closes it), and GPUI turns a focused clickable's
-# Space release into a click: holding and releasing the key talks and leaves the viewer open. (The
+# The image viewer's focus starts on its Close button, and GPUI turns a focused button's Space
+# release into a click: holding and releasing the key talks and leaves the viewer open. (The
 # picture is clicked near its corner.)
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
@@ -199,10 +200,10 @@ key-down space
 wait core engine ptt-pressed on
 key-up space
 wait core engine ptt-pressed off
-# Closed by a click outside the picture this time: the same.
+# Closed by a click beside the picture this time (the stage's corner): the same.
 click-row image "ptt picture" 0 at 8 8
 wait core viewer open
-click image-viewer 4 4
+click media-viewer-stage 4 4
 wait core viewer closed
 key-down space
 wait core engine ptt-pressed on
@@ -250,7 +251,7 @@ wait core dialog capture open
 tick 100
 snap 07-live-capture-dialog
 click capture-go
-wait core requests LivekitController_captureReplay >= 1
+wait core requests LivekitController_captureReplayAsync >= 1
 wait core dialog capture closed
 wait core label "Recording saved"
 save-as replay.mp4
@@ -313,11 +314,9 @@ click channel-$ID(vc-squad)
 wait core element voice-share
 wait core no-element voice-capture
 
-# A passthrough recording (the server's stream copy of the share): the trim previews a snapshot of
-# the buffer (one WebM, read in ranges with the session's token), and the clip is made after the
+# A new share: the trim previews a snapshot of the buffer, and the clip is made after the queued
 # capture returns: the dialog says so until the socket's end. The first is held and fails (the
 # server's words in the dialog); the second is saved ("Recording saved").
-server replay_recording "{\"mode\": \"passthrough\"}"
 click voice-share
 wait core label "Screen 1"
 click share-source-screen-1
@@ -339,7 +338,7 @@ tick 100
 snap 07b-live-snapshot-preview
 server hold_clip_jobs "{\"on\": true}"
 click capture-go
-wait core requests LivekitController_captureReplayAsync >= 1
+wait core requests LivekitController_captureReplayAsync >= 2
 wait core element capture-processing
 snap 07c-live-clip-processing
 server finish_clip_jobs "{\"error\": \"Encoding failed\"}"
@@ -347,7 +346,7 @@ wait core label "Encoding failed"
 wait core no-element capture-processing
 wait core dialog capture open
 click capture-go
-wait core requests LivekitController_captureReplayAsync >= 2
+wait core requests LivekitController_captureReplayAsync >= 3
 wait core element capture-processing
 server finish_clip_jobs "{}"
 wait core dialog capture closed
@@ -355,7 +354,6 @@ wait core label "Recording saved"
 wait core preview none
 wait core preview-players 0
 server hold_clip_jobs "{\"on\": false}"
-server replay_recording "{\"mode\": \"composite\"}"
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)
 wait core element call-stop-sharing
@@ -385,5 +383,5 @@ click-row message/name "ptt picture"
 wait core profile-open $ID(me)
 click profile-view-page
 wait core route profile/$ID(me)
-# The composite capture of step 7 and the passthrough one.
+# One clip from step 7 and one from step 8.
 wait core clips 2

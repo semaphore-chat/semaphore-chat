@@ -14,7 +14,7 @@ import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { UserFactory, createMockDatabase } from '@/test-utils';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { AuthenticatedRequest } from '@/types';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { ErrorCode } from '@semaphore-chat/shared';
 
 describe('AuthController', () => {
@@ -226,6 +226,46 @@ describe('AuthController', () => {
       );
       expect(mockRes.cookie).not.toHaveBeenCalled();
     });
+
+    it('refuses a banned login with ACCOUNT_BANNED and issues nothing', async () => {
+      const req = {
+        ...mockReq,
+        user: new UserEntity(UserFactory.build({ banned: true })),
+        headers: { 'user-agent': 'Mozilla/5.0' },
+      };
+
+      const error = await controller.login(req, mockRes).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+      expect(error.getResponse()).toMatchObject({
+        message: 'Account has been banned',
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
+      expect(authService.issueLoginTokens).not.toHaveBeenCalled();
+      expect(mockRes.cookie).not.toHaveBeenCalled();
+    });
+
+    it('answers a ban that lands while issuing tokens with ACCOUNT_BANNED', async () => {
+      authService.issueLoginTokens.mockRejectedValue(
+        new UnauthorizedException('Account has been banned', {
+          description: 'Unauthorized',
+          errorCode: ErrorCode.ACCOUNT_BANNED,
+        }),
+      );
+      const req = {
+        ...mockReq,
+        headers: { 'user-agent': 'Mozilla/5.0' },
+      };
+
+      const error = await controller.login(req, mockRes).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
+      expect(mockRes.cookie).not.toHaveBeenCalled();
+    });
   });
 
   describe('refresh', () => {
@@ -318,6 +358,7 @@ describe('AuthController', () => {
 
       expect(authService.verifyRefreshToken).toHaveBeenCalledWith(
         mockRefreshToken,
+        { reportDeletedAccount: true },
       );
       expect(authService.validateRefreshToken).toHaveBeenCalledWith(
         jti,
@@ -386,12 +427,70 @@ describe('AuthController', () => {
         cookies: { refresh_token: mockRefreshToken },
       };
 
-      await expect(controller.refresh(req, mockRes)).rejects.toThrow(
-        'Account has been banned',
-      );
+      const error = await controller.refresh(req, mockRes).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+      expect(error.getResponse()).toMatchObject({
+        message: 'Account has been banned',
+        errorCode: ErrorCode.ACCOUNT_BANNED,
+      });
       expect(authService.consumeRefreshToken).not.toHaveBeenCalled();
       expect(authService.login).not.toHaveBeenCalled();
     });
+
+    it('answers a deleted account at refresh with ACCOUNT_DELETED', async () => {
+      jest.spyOn(authService, 'verifyRefreshToken').mockRejectedValue(
+        new UnauthorizedException('Could not find user', {
+          description: 'Unauthorized',
+          errorCode: ErrorCode.ACCOUNT_DELETED,
+        }),
+      );
+      const req = {
+        ...mockReq,
+        cookies: { refresh_token: mockRefreshToken },
+      };
+
+      const error = await controller.refresh(req, mockRes).catch((e) => e);
+
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.getStatus()).toBe(401);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: ErrorCode.ACCOUNT_DELETED,
+      });
+      expect(authService.verifyRefreshToken).toHaveBeenCalledWith(
+        mockRefreshToken,
+        { reportDeletedAccount: true },
+      );
+      expect(authService.login).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['deleted', [], ErrorCode.ACCOUNT_DELETED, 'Could not find user'],
+      [
+        'banned',
+        [{ banned: true }],
+        ErrorCode.ACCOUNT_BANNED,
+        'Account has been banned',
+      ],
+    ])(
+      'answers a user %s while the refresh transaction holds its lock',
+      async (_label, lockRows, errorCode, message) => {
+        mockDatabase.$queryRaw.mockResolvedValue(lockRows);
+        const req = {
+          ...mockReq,
+          cookies: { refresh_token: mockRefreshToken },
+        };
+
+        const error = await controller.refresh(req, mockRes).catch((e) => e);
+
+        expect(error).toBeInstanceOf(UnauthorizedException);
+        expect(error.getStatus()).toBe(401);
+        expect(error.getResponse()).toMatchObject({ message, errorCode });
+        expect(authService.consumeRefreshToken).not.toHaveBeenCalled();
+        expect(authService.login).not.toHaveBeenCalled();
+      },
+    );
 
     it('should refresh tokens from body for Electron client', async () => {
       const req = {
@@ -404,6 +503,7 @@ describe('AuthController', () => {
 
       expect(authService.verifyRefreshToken).toHaveBeenCalledWith(
         mockRefreshToken,
+        { reportDeletedAccount: true },
       );
       expect(result).toEqual({
         accessToken: mockAccessToken,
@@ -580,7 +680,10 @@ describe('AuthController', () => {
         refreshToken: newRefreshToken,
       });
 
-      expect(authService.verifyRefreshToken).toHaveBeenCalledWith('body-token');
+      expect(authService.verifyRefreshToken).toHaveBeenCalledWith(
+        'body-token',
+        { reportDeletedAccount: true },
+      );
     });
 
     describe('a token presented again after it was rotated', () => {
@@ -1578,13 +1681,16 @@ describe('AuthController', () => {
             ok: false,
             reason,
           });
-          await expect(
-            controller.redeemDesktopLogin(
+          const error = await controller
+            .redeemDesktopLogin(
               electronReq,
-              { cookie: jest.fn() } as any,
+              { cookie: jest.fn() } as unknown as Response,
               body,
-            ),
-          ).rejects.toThrow('Invalid or expired sign-in code');
+            )
+            .catch((e) => e);
+          expect(error).toBeInstanceOf(UnauthorizedException);
+          expect(error.message).toBe('Invalid or expired sign-in code');
+          expect(error.getResponse()).not.toHaveProperty('errorCode');
         }
       });
     });

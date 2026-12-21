@@ -7,7 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreError;
 use semaphore_core::cache::keys;
-use semaphore_core::model::{Conversation, MessageRow};
+use semaphore_core::model::{
+    AttachmentKind, AttachmentView, Conversation, MessageDraft, MessageRow,
+};
 use semaphore_ui::composer::{
     AttachmentSource, Composer, ComposerConfig, ComposerEvent, ComposerMode, PendingAttachment,
     ReplyTarget,
@@ -15,7 +17,7 @@ use semaphore_ui::composer::{
 use semaphore_ui::emoji::{EmojiPick, EmojiPicker, EmojiPickerEvent};
 use semaphore_ui::kit::LiveElement;
 use semaphore_ui::kit::Toast;
-use semaphore_ui::messages::MessageListEvent;
+use semaphore_ui::messages::{MessageListEvent, author_label};
 use semaphore_ui::theme::SemTheme as _;
 use std::time::Duration;
 
@@ -45,15 +47,6 @@ pub(crate) struct OpenPicker {
     _subscription: Subscription,
 }
 
-/// A display name, else the username: what the web shows for an author.
-pub(crate) fn author_name(row: &MessageRow) -> String {
-    row.author
-        .display_name
-        .clone()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| row.author.username.clone())
-}
-
 /// Up in an empty composer: the newest row of mine that can be edited, reading from the bottom.
 /// In a thread row 0 is the channel's parent, which the thread's composer can't edit: `skip_parent`
 /// leaves it out, so a thread with no replies of mine gives nothing.
@@ -65,6 +58,30 @@ pub(crate) fn last_editable(rows: &[MessageRow], skip_parent: bool) -> Option<&M
             && row.send_state == semaphore_core::model::SendState::Sent
             && row.id.is_some()
     })
+}
+
+/// What the app opens for a pressed attachment: for the viewer, the pictures of the pressed one's
+/// message and its place among them (a PDF beside them is not in the set); otherwise the file alone.
+pub(crate) fn attachment_set(
+    rows: &[MessageRow],
+    file_id: &str,
+    how: OpenHow,
+) -> Option<(Vec<AttachmentView>, usize)> {
+    let all = rows
+        .iter()
+        .map(|row| &row.attachments)
+        .find(|attachments| attachments.iter().any(|a| a.file_id == file_id))?;
+    let pressed = all.iter().find(|a| a.file_id == file_id)?;
+    if how == OpenHow::View && pressed.kind == AttachmentKind::Image {
+        let pictures: Vec<AttachmentView> = all
+            .iter()
+            .filter(|a| a.kind == AttachmentKind::Image)
+            .cloned()
+            .collect();
+        let index = pictures.iter().position(|a| a.file_id == file_id)?;
+        return Some((pictures, index));
+    }
+    Some((vec![pressed.clone()], 0))
 }
 
 impl ConversationPane {
@@ -203,6 +220,18 @@ impl ConversationPane {
             MessageListEvent::OpenProfile { user_id } => cx.emit(PaneEvent::OpenProfile {
                 user_id: user_id.clone(),
             }),
+            MessageListEvent::OpenChannel {
+                community_id,
+                channel_id,
+            } => cx.emit(PaneEvent::Navigate {
+                community_id,
+                channel_id,
+            }),
+            MessageListEvent::RetryLoad => {
+                if which == Which::Main {
+                    self.retry_load(window, cx);
+                }
+            }
             MessageListEvent::OpenReply { message_id } => {
                 let Some(conversation) = self.conversation.clone() else {
                     return;
@@ -245,14 +274,8 @@ impl ConversationPane {
                     MessageListEvent::OpenExternally { .. } => OpenHow::Externally,
                     _ => OpenHow::View,
                 };
-                let attachment = self
-                    .rows_of(which)
-                    .iter()
-                    .flat_map(|row| row.attachments.iter())
-                    .find(|attachment| attachment.file_id == file_id)
-                    .cloned();
-                if let Some(attachment) = attachment {
-                    (self.open_attachment)(attachment, how, window, cx);
+                if let Some((set, index)) = attachment_set(self.rows_of(which), &file_id, how) {
+                    (self.open_attachment)(set, index, how, window, cx);
                 }
             }
             MessageListEvent::RetryUpload {
@@ -300,7 +323,7 @@ impl ConversationPane {
                 if let (Some(row), Some(composer)) = (row, self.composer.clone()) {
                     let reply = ReplyTarget {
                         message_id,
-                        author_name: author_name(&row),
+                        author_name: author_label(&row).to_string(),
                         snippet: row.display.clone(),
                     };
                     composer.update(cx, |composer, cx| {
@@ -379,13 +402,22 @@ impl ConversationPane {
         let Some(draft) = self.core.edit_draft(message_id.clone()) else {
             return;
         };
+        let _ = self.open_edit(which, message_id, draft, row.attachments, window, cx);
+    }
+
+    fn open_edit(
+        &mut self,
+        which: Which,
+        message_id: String,
+        draft: MessageDraft,
+        attachments: Vec<AttachmentView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Composer>> {
         let conversation = match which {
             Which::Main => self.conversation.clone(),
             Which::Thread => self.conversation_of(Which::Thread),
-        };
-        let Some(conversation) = conversation else {
-            return;
-        };
+        }?;
         self.finish_edit(window, cx);
         let config = ComposerConfig {
             conversation,
@@ -397,42 +429,121 @@ impl ConversationPane {
                 message_id: message_id.clone(),
             },
         };
-        let attachments = row.attachments.clone();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(config, window, cx);
             composer.set_edit_content(draft, attachments, window, cx);
             composer
         });
         let subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
-        if let Some(list) = self.list_of(which) {
+        let seq = self
+            .rows_of(which)
+            .iter()
+            .find(|row| row.id.as_deref() == Some(message_id.as_str()))
+            .map(|row| row.seq);
+        if let (Some(list), Some(seq)) = (self.list_of(which), seq) {
             let view: AnyView = composer.clone().into();
-            list.update(cx, |list, cx| list.set_editing(Some((row.seq, view)), cx));
+            list.update(cx, |list, cx| list.set_editing(Some((seq, view)), cx));
         }
         self.editing = Some(Editing {
             which,
             message_id,
-            composer,
+            composer: composer.clone(),
             _subscription: subscription,
         });
         cx.notify();
+        Some(composer)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn begin_edit_for_test(
+        &mut self,
+        which: Which,
+        message_id: &str,
+        draft: MessageDraft,
+        attachments: Vec<AttachmentView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Composer> {
+        self.open_edit(which, message_id.to_owned(), draft, attachments, window, cx)
+            .expect("the edit's conversation")
     }
 
     /// Puts the edit composer away, and the caret back in the composer the edit came from.
     pub(crate) fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_edit_with(true, window, cx);
+    }
+
+    fn finish_edit_with(
+        &mut self,
+        restore_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editing) = self.editing.take() else {
             return;
         };
         if let Some(list) = self.list_of(editing.which) {
             list.update(cx, |list, cx| list.set_editing(None, cx));
         }
-        let back = match editing.which {
-            Which::Thread => self.thread.as_ref().map(|thread| thread.composer.clone()),
-            _ => self.composer.clone(),
-        };
-        if let Some(composer) = back {
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        if restore_focus {
+            let back = match editing.which {
+                Which::Thread => self.thread.as_ref().map(|thread| thread.composer.clone()),
+                _ => self.composer.clone(),
+            };
+            if let Some(composer) = back {
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
         }
         cx.notify();
+    }
+
+    /// Closes the editor only when it still holds the caret; a late answer must not steal focus.
+    pub(crate) fn finish_edit_if_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.composer.read(cx).has_focus(window, cx));
+        self.finish_edit_with(focused, window, cx);
+    }
+
+    fn edited_row_is_loaded(&self) -> bool {
+        self.editing.as_ref().is_some_and(|editing| {
+            self.rows_of(editing.which)
+                .iter()
+                .any(|row| row.id.as_deref() == Some(editing.message_id.as_str()))
+        })
+    }
+
+    /// Answers a `SaveEdit`. The notice shows a refusal nobody would see in the editor: it was
+    /// closed, or its row is gone. A row that is gone may only have left the window (a reload, or
+    /// scrolling a long history), so the editor and its text stay for when it comes back.
+    pub(crate) fn save_edit_settled(
+        &mut self,
+        composer: &Entity<Composer>,
+        result: Result<(), CoreError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same = self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.composer == *composer);
+        if !same {
+            if let Err(error) = result {
+                self.report("editing the message", &error, cx);
+            }
+            return;
+        }
+        if let Err(error) = &result
+            && !self.edited_row_is_loaded()
+        {
+            self.report("editing the message", error, cx);
+        }
+        let result = result.map_err(|error| error.to_string());
+        let close = composer.update(cx, |composer, cx| composer.edit_settled(result, window, cx));
+        if close {
+            self.finish_edit_if_focused(window, cx);
+        }
     }
 
     /// Up in an empty composer: the newest message of mine that can be edited, in that list.
@@ -566,12 +677,20 @@ impl ConversationPane {
                 draft,
                 keep_attachment_ids,
             } => {
-                // Core shows the edit at once and puts it back if the server refuses.
-                self.finish_edit(window, cx);
-                self.command("editing the message", window, cx, async move {
-                    core.edit_message(message_id, draft, keep_attachment_ids)
-                        .await
-                });
+                // The editor stays open and busy until the server answers, so a refusal keeps
+                // what was typed. Core shows the edit at once and puts it back on a refusal.
+                let composer = composer.clone();
+                self.exec.run(
+                    window,
+                    cx,
+                    async move {
+                        core.edit_message(message_id, draft, keep_attachment_ids)
+                            .await
+                    },
+                    move |this, result, window, cx| {
+                        this.save_edit_settled(&composer, result, window, cx);
+                    },
+                );
             }
             ComposerEvent::CancelEdit { .. } => self.finish_edit(window, cx),
             // Unblock on a blocked DM's notice. Core's block list changes with it, and

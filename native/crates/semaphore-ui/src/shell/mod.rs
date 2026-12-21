@@ -174,6 +174,8 @@ pub enum ShellEvent {
     OpenInbox,
     /// Sign out, after the user confirmed it.
     SignOut,
+    /// The account menu's Keyboard shortcuts: the owner opens the shortcut sheet.
+    OpenShortcuts,
     /// The account menu's About Semaphore Chat.
     OpenAbout,
     OpenCommunitySettings {
@@ -188,6 +190,14 @@ pub enum ShellEvent {
     /// opens `moderation::ModerationMenu` for them at `position` (window coordinates).
     MemberMenu {
         community_id: String,
+        user_id: String,
+        position: Point<Pixels>,
+    },
+    /// A person's row in a voice room in the channel list was secondary-clicked: the owner
+    /// opens the participant menu for them at `position` (window coordinates), as a tile's does.
+    VoicePersonMenu {
+        community_id: String,
+        channel_id: String,
         user_id: String,
         position: Point<Pixels>,
     },
@@ -554,6 +564,7 @@ impl Shell {
             CoreEvent::QueriesInvalidated { .. }
             | CoreEvent::MessagesChanged { .. }
             | CoreEvent::Notify { .. }
+            | CoreEvent::NotificationSound { .. }
             | CoreEvent::WithdrawNotifications { .. }
             | CoreEvent::DesktopSignedIn { .. }
             | CoreEvent::ReplayClipFinished { .. }
