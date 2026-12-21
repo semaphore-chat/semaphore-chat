@@ -92,7 +92,29 @@ data class StorySize(val name: String, val widthDp: Int, val heightDp: Int) {
 val STORY_SIZES = listOf(StorySize("phone", 360, 800), StorySize("phone-large", 412, 915))
 
 /**
- * A story: an id (`kit-<component>`, `screen-<screen>-<state>`) and what it draws on the ground.
+ * The wide and landscape sizes a layout story renders at: a phone on its side (still the phone
+ * layout, under 480 dp high), a foldable, a tablet in portrait and a tablet in landscape.
+ */
+val WIDE_STORY_SIZES = listOf(
+    StorySize("phone-landscape", 800, 360),
+    StorySize("foldable", 673, 841),
+    StorySize("tablet", 800, 1280),
+    StorySize("tablet-landscape", 1280, 800),
+)
+
+/** Every size: phones by default; layout stories render at all of them. */
+val ALL_STORY_SIZES = STORY_SIZES + WIDE_STORY_SIZES
+
+/**
+ * A story: an id (`kit-<component>`, `screen-<screen>-<state>`), the sizes it renders at
+ * (phones by default; layout stories use [ALL_STORY_SIZES]) and what it draws on the ground.
  * This file is shared by the kit's and the screens' story tests (src/storyShared).
  */
-data class Story(val id: String, val content: @Composable () -> Unit)
+data class Story(
+    val id: String,
+    val sizes: List<StorySize> = STORY_SIZES,
+    val content: @Composable () -> Unit,
+) {
+    /** A story at the default phone sizes, with its content passed positionally. */
+    constructor(id: String, content: @Composable () -> Unit) : this(id, STORY_SIZES, content)
+}

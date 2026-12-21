@@ -371,6 +371,21 @@ follows the shown pane. `call_bar` takes a bar or a `CallStack`. The on-screen
 keyboard rules (the dock bar and the call's video giving way) are web only.
 Native stories: the web ids with one dash, `kit-three-islands-chat` and so on.
 
+**In the Android kit.** `ThreeIslands` has the same slots, ranges and labels
+(`leftLabel`, `centreLabel`); the range comes from `LocalWidthRange`, which
+`KitRoot` provides from the window's content size (`widthRangeOf`). A phone
+keeps the hidden pane composed but neither measures nor places it, so its
+scroll and `remember` state survive and nothing in it can be reached by touch,
+screen readers or focus; when the pane holding focus is hidden, focus moves to
+the pane now shown. `LocalDetailBeside` is true inside the centre at compact and
+wide. At compact and wide the dock sits above the left island and the call slot
+under it; on a phone the shown pane, then the call slot, then the dock bar.
+There is no right island yet: at every width the right content stays the
+existing Sheet and a thread is a centre pane. Stories:
+`kit-three-islands-chat`, `kit-three-islands-phone-left`,
+`kit-three-islands-in-call`, `kit-three-islands-no-dock`,
+`kit-three-islands-long-left`.
+
 ## Settings with side navigation
 
 For changing settings: a community's settings, a user's settings, anything that
@@ -455,6 +470,13 @@ Stories: `kit-settings-layout--community`, `kit-settings-layout--phone-nav`,
 **In the native kit.** `SettingsLayout`, the same; native stories
 `kit-settings-layout-community` and so on.
 
+**In the Android kit.** `SettingsLayout` has the nav and content islands, the
+same `PhonePane` choice and `LocalWidthRange` from `KitRoot`. Android leaves the
+optional dock out of settings at every width: settings are a screen over the
+app. The call slot sits under the nav island at compact and wide, and under the
+shown pane on a phone. Stories: `kit-settings-layout-section`,
+`kit-settings-layout-phone-nav`, `kit-settings-layout-in-call`.
+
 ## The full stage
 
 For watching or presenting media: a voice or video room, a screen share. One
@@ -521,6 +543,12 @@ and centred in it: content that sizes itself to the room (a 16:9 picture, with
 GPUI's `container_query`, the native `cqw`/`cqh`) fits it, and content with a
 fixed size larger than the stage is clipped rather than shrunk.
 Native stories `kit-stage-layout-sharing` and so on.
+
+**In the Android kit.** The Lounge's stage is the centre of `ThreeIslands` at
+compact and wide (the dock, the place and the call slot beside it), and fills
+the frame on a phone. The Android kit reads the width range from
+`LocalWidthRange` in `ThreeIslands` and `SettingsLayout`; it has no separate
+stage template.
 
 ## Single column
 
@@ -616,7 +644,7 @@ make up an answer on your own screen.
   made yet. Until it is, a phone may pan the page instead of resizing it.
 - **A phone thread as a full pane.** On a phone a thread covers the chat as a
   pane of its own. At compact it is the right Sheet, and at wide the right
-  island.
+  island. In the Android app a thread is a centre pane at every width for now.
 
 ## Registering a screen
 
