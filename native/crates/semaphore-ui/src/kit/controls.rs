@@ -321,6 +321,148 @@ impl RenderOnce for Button {
     }
 }
 
+/// A small clickable pill: the size and type of a small [`super::Pill`] (`Live`, a role), but a
+/// control. At rest it wears the pill's own look; hovered and pressed it tints like every button;
+/// `pressed(true)` (a toggle that is on) fills it. Give it a `text`, an `icon`, or both; with only
+/// an icon it is a round toggle the pill's height. `name` is the accessible name (and the
+/// tooltip's words, which the caller adds).
+#[derive(IntoElement)]
+pub struct PillButton {
+    id: ElementId,
+    name: SharedString,
+    text: Option<SharedString>,
+    icon: Option<LoungeIcon>,
+    tone: super::PillTone,
+    pressed: bool,
+    on: Option<Surface>,
+    focus: Option<FocusHandle>,
+    on_click: Option<ClickHandler>,
+}
+
+impl PillButton {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            text: None,
+            icon: None,
+            tone: super::PillTone::Neutral,
+            pressed: false,
+            on: None,
+            focus: None,
+            on_click: None,
+        }
+    }
+
+    /// The visible word.
+    pub fn text(mut self, text: impl Into<SharedString>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: LoungeIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// `Danger` or `Neutral` (the default); other tones read as neutral.
+    pub fn tone(mut self, tone: super::PillTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// A toggle that is on: the pill fills (danger, or accent for neutral).
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
+    pub fn on_surface(mut self, on: Surface) -> Self {
+        self.on = Some(on);
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+/// A pill button's paint: the pill's chip and tone colour at rest, the tone filled when pressed.
+fn pill_button_look(p: &Palette, tone: super::PillTone, pressed: bool, on: Surface) -> ButtonLook {
+    let chip = stand_out_fill(p, on);
+    let (background, label, hover_amount, pressed_amount) = match (tone, pressed) {
+        (super::PillTone::Danger, true) => (
+            p.danger,
+            p.on_danger,
+            STATE_HOVER_ON_FILL,
+            STATE_PRESSED_ON_FILL,
+        ),
+        (_, true) => (
+            p.accent,
+            p.on_accent,
+            STATE_HOVER_ON_FILL,
+            STATE_PRESSED_ON_FILL,
+        ),
+        (super::PillTone::Danger, false) => (chip, p.danger, STATE_HOVER, STATE_PRESSED),
+        (_, false) => (chip, p.text_secondary, STATE_HOVER, STATE_PRESSED),
+    };
+    ButtonLook {
+        background: Some(background),
+        label,
+        state_base: background,
+        hover_amount,
+        pressed_amount,
+    }
+}
+
+impl RenderOnce for PillButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.sem().roles;
+        let on = Surface::or_current(self.on, cx);
+        let look = pill_button_look(&p, self.tone, self.pressed, on);
+        let ink = c(look.label);
+        let round = self.text.is_none();
+        let mut button = pill(
+            self.id,
+            self.focus,
+            look,
+            &p,
+            Availability::of(false, false, false),
+            window,
+            cx,
+        )
+        .accessibility_label(self.name)
+        .h(px(ICON_LG))
+        .gap(px(SPACE_XS))
+        .when(round, |button| button.w(px(ICON_LG)))
+        .when(!round, |button| button.px(px(SPACE_SM)));
+        if let Some(handler) = self.on_click {
+            button = button.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        button
+            .children(
+                self.icon
+                    .map(|icon| Icon::new(icon).size(ICON_XS).color(ink)),
+            )
+            .children(self.text.map(|text| {
+                styled_text(TEXT_TAG, text)
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+            }))
+    }
+}
+
 /// The variants an icon button takes: the Button looks of those names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IconButtonVariant {
@@ -1701,6 +1843,29 @@ mod tests {
         let ready = Availability::of(false, false, false);
         assert!(ready.acts() && ready.focusable());
         assert_eq!(ready.opacity(), 1.);
+    }
+
+    #[test]
+    fn pill_buttons_rest_as_the_pill_and_fill_when_pressed() {
+        use crate::kit::PillTone;
+        for input in inputs() {
+            let p = Sem::new(input).roles;
+            let name = input.name();
+            let rest = pill_button_look(&p, PillTone::Danger, false, Surface::Surface);
+            assert_eq!(rest.background, Some(stand_out_fill(&p, Surface::Surface)));
+            assert_eq!(rest.label, p.danger);
+            assert_eq!(rest.hover_amount, STATE_HOVER);
+            let on = pill_button_look(&p, PillTone::Danger, true, Surface::Surface);
+            assert_eq!((on.background, on.label), (Some(p.danger), p.on_danger));
+            assert_eq!(on.hover_amount, STATE_HOVER_ON_FILL);
+            let camera = pill_button_look(&p, PillTone::Neutral, true, Surface::Surface);
+            assert_eq!((camera.background, camera.label), (Some(p.accent), p.on_accent));
+            // Pressed or not, the word reads on its fill.
+            for look in [rest, on, camera] {
+                let ratio = contrast_ratio(look.label, look.background.unwrap_or(p.surface));
+                assert!(ratio >= 3., "{name}: {ratio:.2}:1");
+            }
+        }
     }
 
     #[test]

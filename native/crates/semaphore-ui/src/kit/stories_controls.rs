@@ -5,8 +5,9 @@
 use super::look::{c, styled_text};
 use super::{
     Button, ButtonVariant, CheckState, Checkbox, ControlSize, FieldShape, IconButton,
-    IconButtonVariant, KeyCap, Orientation, PasswordField, RadioGroup, RadioOption, SelectField,
-    Slider, Surface, Switch, TabItem, Tabs, TextField, select_state, text_state,
+    IconButtonVariant, KeyCap, Orientation, PasswordField, Pill, PillButton, PillSize, PillTone,
+    RadioGroup, RadioOption, SelectField, Slider, Surface, Switch, TabItem, Tabs, TextField,
+    select_state, text_state,
 };
 use crate::stories::Story;
 use crate::theme::{DEFAULT_BASE, SemTheme, ThemeInput};
@@ -29,6 +30,8 @@ enum Which {
     IconButtonVariants,
     IconButtonStates,
     IconButtonFocused,
+    PillButtonStates,
+    PillButtonFocused,
     KeyCaps,
     TabsUnderline,
     TabsSegmented,
@@ -160,6 +163,7 @@ impl Controls {
         match which {
             Which::ButtonFocused(_)
             | Which::IconButtonFocused
+            | Which::PillButtonFocused
             | Which::SwitchFocused
             | Which::CheckboxFocused
             | Which::RadioFocused => {
@@ -317,6 +321,38 @@ impl Render for Controls {
             Which::IconButtonFocused => row()
                 .child(IconButton::new("ib-focused", LoungeIcon::Settings, "Settings").track_focus(&self.focus))
                 .child(IconButton::new("ib-beside", LoungeIcon::Pin, "Pin").variant(IconButtonVariant::Soft))
+                .into_any_element(),
+            Which::PillButtonStates => column()
+                .children([PillTone::Danger, PillTone::Neutral].map(|tone| {
+                    let id = |state: &str| ElementId::Name(format!("pb-{tone:?}-{state}").into());
+                    let (text, icon, name) = match tone {
+                        PillTone::Danger => (Some("Live"), LoungeIcon::Eye, "Watch Ann's screen"),
+                        _ => (None, LoungeIcon::Video, "Watch Ann's camera"),
+                    };
+                    let make = |state: &str, pressed: bool, glyph: bool| {
+                        let button = PillButton::new(id(state), name).tone(tone).pressed(pressed);
+                        let button = match text {
+                            Some(text) => button.text(text),
+                            None => button,
+                        };
+                        if glyph || text.is_none() { button.icon(icon) } else { button }
+                    };
+                    row()
+                        .child(make("rest", false, false))
+                        .child(make("pressed", true, true))
+                }))
+                .child(caption("In a voice room's row: the same height as the Live pill", cx))
+                .child(card(
+                    cx,
+                    row()
+                        .child(Pill::new("Live").tone(PillTone::Danger).size(PillSize::Sm))
+                        .child(PillButton::new("pb-beside", "Watch Ann's screen").tone(PillTone::Danger).text("Live"))
+                        .child(PillButton::new("pb-beside-on", "Stop watching Ann's screen").tone(PillTone::Danger).text("Live").icon(LoungeIcon::Eye).pressed(true))
+                        .child(PillButton::new("pb-beside-cam", "Watch Ann's camera").icon(LoungeIcon::Video)),
+                ))
+                .into_any_element(),
+            Which::PillButtonFocused => row()
+                .child(PillButton::new("pb-focused", "Watch Ann's screen").tone(PillTone::Danger).text("Live").track_focus(&self.focus))
                 .into_any_element(),
             Which::KeyCaps => column()
                 .child(row().children(["Ctrl", "K", "Esc", "Shift", "Enter", "\u{2191}"].map(KeyCap::new)))
@@ -575,6 +611,9 @@ const STORIES: &[(&str, Which)] = &[
     ("kit-icon-button-states", Which::IconButtonStates),
     ("kit-icon-button-states-light", Which::IconButtonStates),
     ("kit-icon-button-focused", Which::IconButtonFocused),
+    ("kit-pill-button-states", Which::PillButtonStates),
+    ("kit-pill-button-states-light", Which::PillButtonStates),
+    ("kit-pill-button-focused", Which::PillButtonFocused),
     ("kit-key-cap-keys", Which::KeyCaps),
     ("kit-key-cap-keys-light", Which::KeyCaps),
     ("kit-tabs-underline", Which::TabsUnderline),
@@ -652,6 +691,9 @@ pub fn stories() -> Vec<Story> {
         story!("kit-icon-button-states"),
         story!("kit-icon-button-states-light"),
         story!("kit-icon-button-focused"),
+        story!("kit-pill-button-states"),
+        story!("kit-pill-button-states-light"),
+        story!("kit-pill-button-focused"),
         story!("kit-key-cap-keys"),
         story!("kit-key-cap-keys-light"),
         story!("kit-tabs-underline"),

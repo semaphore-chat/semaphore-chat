@@ -11,8 +11,8 @@
 
 use super::{Act, RoomPerson, column, text_line};
 use crate::kit::{
-    Avatar, AvatarSize, Button, ControlSize, Icon, IconButton, IconButtonVariant, IconSize,
-    ListRow, Pill, PillSize, PillTone, Presence, RowSize, Spinner, with_tip,
+    Avatar, AvatarSize, Icon, IconSize, ListRow, Pill, PillButton, PillSize, PillTone, Presence,
+    RowSize, Spinner, with_tip,
 };
 use crate::theme::SemTheme;
 use crate::voice::StreamKind;
@@ -248,14 +248,12 @@ impl RenderOnce for VoiceRoomCard {
                             person.watching_camera,
                             watch_label(&person.name, StreamKind::Camera, person.watching_camera),
                         );
-                        let button = IconButton::new(
+                        let button = PillButton::new(
                             SharedString::from(format!("room-watch-camera-{}", person.id)),
-                            LoungeIcon::Video,
                             label.clone(),
                         )
-                        .small()
-                        .variant(IconButtonVariant::Ghost)
-                        .selected(watching)
+                        .icon(LoungeIcon::Video)
+                        .pressed(watching)
                         .on_click(move |_, window, cx| {
                             act(&user, StreamKind::Camera, !watching, window, cx)
                         });
@@ -281,22 +279,18 @@ impl RenderOnce for VoiceRoomCard {
                             person.watching_screen,
                             watch_label(&person.name, StreamKind::Screen, person.watching_screen),
                         );
-                        // Live in the danger colour (what the pill was); watching, the same word
-                        // soft with an eye, so the pressed state shows without a colour alone.
-                        let button = Button::new(
+                        // The Live pill, clickable: watching, it fills and shows an eye.
+                        let button = PillButton::new(
                             SharedString::from(format!("room-watch-screen-{}", person.id)),
-                            "Live",
+                            label.clone(),
                         )
-                        .accessibility_label(label.clone())
-                        .size(ControlSize::Sm)
+                        .text("Live")
+                        .tone(PillTone::Danger)
+                        .pressed(watching)
+                        .when(watching, |button| button.icon(LoungeIcon::Eye))
                         .on_click(move |_, window, cx| {
                             act(&user, StreamKind::Screen, !watching, window, cx)
                         });
-                        let button = if watching {
-                            button.soft().start_icon(LoungeIcon::Eye)
-                        } else {
-                            button.danger()
-                        };
                         with_tip(
                             div().id(SharedString::from(format!("room-live-tip-{}", person.id))),
                             label,

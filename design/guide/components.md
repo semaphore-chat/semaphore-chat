@@ -15,7 +15,7 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-seven components exist so far: Text, Button, Icon, IconButton, KeyCap,
+Fifty-eight components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
@@ -169,6 +169,26 @@ icon that is not in the set. Ask for it to be added.
 
 Stories: `kit-icon--all`, `kit-icon--sizes`, `kit-icon--tones`,
 `kit-icon--all-light`.
+
+## PillButton
+
+A small clickable pill: the height and type of a small Pill, as a control. Native kit only so far (the web's small toggles are IconButtons); the web follow-up is to add it there with the same options.
+
+**Use it when** a tag in a dense row is also an action or a toggle: the Live pill that starts watching a screen share in a voice room's row, and the camera toggle beside it.
+
+**Do not use it when** the pill only shows a status. Use Pill. Do not use it for a main action. Use Button, or IconButton for an icon in a toolbar.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`name`|text|none (required)|The accessible name (the tooltip says the same). Say what a press does, and change it with the state ("Watch Ann's screen", "Stop watching Ann's screen").|
+|`text`|text|none|The visible word. Without it the pill is an icon-only round toggle, as high as a small Pill.|
+|`icon`|a name from the icon set|none|An icon before the word, at the Pill's small icon size.|
+|`tone`|`neutral`, `danger`|`neutral`|The colour of the pill, as the Pill's.|
+|`pressed`|true, false|false|A toggle that is on: it fills (danger, or the accent for neutral), with the eye or the icon to say so without colour alone.|
+
+At rest it looks exactly like the Pill of its tone. Hover and pressed tint it as every button; keyboard focus draws the focus ring.
+
+Stories: `kit-pill-button-states`, `kit-pill-button-states-light`, `kit-pill-button-focused` (native).
 
 ## IconButton
 
