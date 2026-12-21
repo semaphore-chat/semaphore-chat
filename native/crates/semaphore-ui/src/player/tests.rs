@@ -757,3 +757,12 @@ fn the_registry_gives_videos_with_a_thumbnail_their_poster(cx: &mut TestAppConte
     });
     drop(rig);
 }
+
+#[test]
+fn the_control_bar_strip_shows_over_the_black_bars_of_a_tall_video() {
+    let strip = super::video::bar_strip();
+    // Over the letterbox (black) it must differ from black; over a picture it stays dark.
+    let over_black = gpui_kit::black().blend(strip);
+    assert!(over_black.l > 0.05, "{over_black:?}");
+    assert!(strip.a < 1. && strip.l < 0.2, "{strip:?}");
+}

@@ -479,7 +479,7 @@ impl VideoPlayer {
             .pt(px(4.))
             .pb(px(2.))
             .rounded_b(radius)
-            .bg(black().opacity(0.6))
+            .bg(bar_strip())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -614,6 +614,15 @@ impl VideoPlayer {
                 el.child(self.control_bar(radius, window, cx))
             })
     }
+}
+
+/// The control bar's strip: dark enough to read white controls over any picture, and lifted off
+/// pure black so it still shows over the black bars beside a tall video (plain translucent
+/// black is invisible there, and the strip looks as wide as the picture only).
+pub(super) fn bar_strip() -> Hsla {
+    let mut strip = black().blend(white().opacity(0.12));
+    strip.a = 0.85;
+    strip
 }
 
 impl PlayerView for VideoPlayer {
