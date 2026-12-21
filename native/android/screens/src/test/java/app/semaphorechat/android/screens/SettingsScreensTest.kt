@@ -5,8 +5,6 @@ package app.semaphorechat.android.screens
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -20,6 +18,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
@@ -360,6 +363,25 @@ class SettingsScreensTest {
             ),
             changes,
         )
+    }
+
+    @Test
+    fun theTelecomRowShowsOnlyWhenOfferedAndReportsItsToggle() {
+        val chosen = mutableListOf<Boolean>()
+        val actions = VoiceSettingsActions(onTelecom = { chosen += it })
+        var model by mutableStateOf(VoiceSettingsModel())
+        themed { VoiceSettingsScreen(model, actions, onBack = {}) }
+        rule.onNodeWithText(VoiceSettingsText.TELECOM).assertDoesNotExist()
+        rule.onNodeWithText(VoiceSettingsText.DM_CALLS).assertDoesNotExist()
+
+        model = VoiceSettingsModel(telecom = true)
+        rule.onNodeWithText(VoiceSettingsText.DM_CALLS).assertExists()
+        rule.onNodeWithText(VoiceSettingsText.TELECOM_DESCRIPTION).assertExists()
+        rule.onNodeWithText(VoiceSettingsText.TELECOM).performScrollTo().assertIsOn().performClick()
+
+        model = VoiceSettingsModel(telecom = false)
+        rule.onNodeWithText(VoiceSettingsText.TELECOM).performScrollTo().assertIsOff().performClick()
+        assertEquals(listOf(false, true), chosen)
     }
 
     @Test

@@ -57,6 +57,8 @@ import app.semaphorechat.android.screens.UpdateSettingsActions
 import app.semaphorechat.android.screens.UpdateSettingsModel
 import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.UpdatesScreen
+import app.semaphorechat.android.telecom.TelecomRuntime
+import app.semaphorechat.android.telecom.TelecomSwitch
 import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.MicPreset
@@ -325,8 +327,19 @@ private fun VoiceSettingsHost(model: AppModel) {
             delay(METER_REFRESH_MS)
         }
     }
+    // The phone's call system (#1008): the row shows only when the feature is offered and registered.
+    val context = LocalContext.current.applicationContext
+    var telecom by remember {
+        mutableStateOf(
+            if (TelecomSwitch.offered(context) && TelecomRuntime.registered) TelecomSwitch.isOn(context) else null,
+        )
+    }
     val actions = remember(store) {
         VoiceSettingsActions(
+            onTelecom = { on ->
+                TelecomSwitch.setOn(context, on)
+                telecom = on
+            },
             onNoiseSuppression = store::setNoiseSuppression,
             onEchoCancellation = store::setEchoCancellation,
             onAutoGain = store::setAutoGain,
@@ -341,7 +354,7 @@ private fun VoiceSettingsHost(model: AppModel) {
             onCallSound = { row, on -> sounds?.setRow(row, on) },
         )
     }
-    VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds), actions, onBack = model::back)
+    VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds, telecom = telecom), actions, onBack = model::back)
 }
 
 /** The stored settings and the mic's level and gate, as the section shows them. */

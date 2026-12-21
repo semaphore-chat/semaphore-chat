@@ -188,6 +188,9 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
 
     Story("settings-voice") { Voice(VoiceSettingsModel()) },
+    Story("settings-voice-telecom-on") { Voice(VoiceSettingsModel(telecom = true)) },
+    Story("settings-voice-telecom-off") { Voice(VoiceSettingsModel(telecom = false)) },
+    // Absent (the feature is not offered, or Telecom did not register) is "settings-voice" above.
     Story("settings-voice-in-call-sending") { Voice(VoiceSettingsModel(sensitivity = 30, level = 58f, sending = true)) },
     Story("settings-voice-in-call-gated") { Voice(VoiceSettingsModel(sensitivity = 45, level = 22f)) },
     Story("settings-voice-in-call-hangover") { Voice(VoiceSettingsModel(sensitivity = 30, level = 27f, sending = true)) },

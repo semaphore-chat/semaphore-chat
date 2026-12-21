@@ -22,6 +22,7 @@ import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.PersonItem
 import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.PrejoinModel
+import app.semaphorechat.android.screens.RESUME_REFUSED_TEXT
 import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.VoiceCallModel
@@ -874,6 +875,9 @@ class VoiceStore(
     /** Whether the last read saw a call up: only then does losing it stop the service. */
     private var inCall = false
 
+    /** Telecom would not resume the held call; shown as the call's error until a Resume works. */
+    private var resumeRefused = false
+
     /** Whether a [CallService] start was issued for the current call (stopped once, when it goes). */
     private var serviceUp = false
 
@@ -1497,6 +1501,14 @@ class VoiceStore(
         }
     }
 
+    /** Telecom would not resume [dm]'s call ([shown]): the call screen says so until a Resume works or the hold ends. */
+    fun resumeNotice(dm: String, shown: Boolean) {
+        work.launch {
+            resumeRefused = shown && (currentRoom as? DmCallRef)?.dmGroupId == dm
+            refresh()
+        }
+    }
+
     /** Pressing mute or deafen while held resumes; true when it did, so the toggle is skipped. */
     private fun resumeIfHeld(): Boolean {
         if (callState.value?.onHold != true) return false
@@ -1826,7 +1838,10 @@ class VoiceStore(
         if (model == null || model.status == CallStatus.Connecting || !model.micAllowed || micOff(model)) {
             releasePushToTalk()
         }
+        // A refused Resume only matters while the call is held.
+        if (!onHold) resumeRefused = false
         callState.value = model?.copy(
+            error = model.error ?: RESUME_REFUSED_TEXT.takeIf { resumeRefused },
             moderation = moderation,
             sheet = sheet,
             pushToTalk = pushToTalkMode,

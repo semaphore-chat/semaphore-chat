@@ -28,6 +28,7 @@ import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.telecom.TelecomFeed
 import app.semaphorechat.android.telecom.TelecomRuntime
 import app.semaphorechat.android.telecom.TelecomSession
+import app.semaphorechat.android.telecom.TelecomSwitch
 import app.semaphorechat.android.voice.CallAudioOwnership
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
@@ -489,7 +490,8 @@ object SemaphoreHost {
                     it.controller.update(inputs)
                     it.answering.refresh()
                 },
-                enabled = { TelecomRuntime.registered },
+                // Read live: Settings' switch counts from the next ring or call; one in Telecom goes on.
+                enabled = TelecomSwitch.feedEnabled(app),
                 answerable = it::answerable,
                 room = { voice.room.value },
                 // Of the room above: while a join moves us, the call model is still the last call's.

@@ -133,6 +133,7 @@ class CallServiceRobolectricTest {
         override suspend fun hold(): MuteState? = null
         override suspend fun resume(before: MuteState) = Unit
         override suspend fun setMuted(muted: Boolean) = Unit
+        override fun resumeNotice(dm: String, shown: Boolean) = Unit
         override suspend fun systemAnswered(ring: Ring, video: Boolean) = Unit
         override fun keepAlive(ring: Ring, refused: () -> Unit) = Unit
         override fun release(dm: String) = Unit

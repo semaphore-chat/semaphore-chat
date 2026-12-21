@@ -51,7 +51,7 @@ data class VoiceCallModel(
     val pushToTalk: Boolean = false,
     /** The push-to-talk button is down now. */
     val pushToTalkHeld: Boolean = false,
-    /** Telecom holds this DM call on hold: the mic and deafen buttons resume it. */
+    /** Telecom holds this DM call on hold: the screen says so and offers Resume where Mute is (deafen resumes too). */
     val onHold: Boolean = false,
     /** Our screen is shared (`VoiceView.local.screen` is `On`). */
     val sharing: Boolean = false,
@@ -180,6 +180,9 @@ fun shareButtonState(model: VoiceCallModel): String = if (model.sharing) "On" el
 fun shareButtonEnabled(model: VoiceCallModel): Boolean =
     model.status != CallStatus.Connecting && !model.shareStarting && (model.sharing || model.mayShare)
 
+/** The call screen's line when Telecom would not resume a held call. */
+const val RESUME_REFUSED_TEXT = "Couldn't resume. End the other call first."
+
 /** The error line the call shows: the call's own first, then a share that failed. */
 fun callErrorLine(model: VoiceCallModel): String? =
     model.error ?: model.shareError?.let { "Couldn't share your screen: $it" }
@@ -192,6 +195,7 @@ fun cameraButtonState(model: VoiceCallModel): String = if (model.cameraOn) "On" 
  * warning, and "Joining…" wins while the call is still connecting.
  */
 fun voiceStatusLine(model: VoiceCallModel): String = when {
+    model.onHold -> "On hold"
     model.status == CallStatus.Connecting -> callStatusLine(model.status, model.reconnectAttempt)
     model.deafened && !model.muted && !model.serverMuted -> "Deafened · your mic is on"
     else -> callStatusLine(model.status, model.reconnectAttempt)

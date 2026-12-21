@@ -46,6 +46,7 @@ class TelecomRuntimeRobolectricTest {
     @After
     fun off() {
         TelecomRuntime.switchForTest(app, on = false)
+        TelecomRuntime.forgetForTest(app)
     }
 
     @Test
@@ -58,6 +59,65 @@ class TelecomRuntimeRobolectricTest {
         assertNull(TelecomRuntime.controller)
         assertFalse(TelecomRuntime.tracksCall())
         assertNull("no channel for it either", manager.getNotificationChannel(NotifyChannels.ANSWERING))
+    }
+
+    @Test
+    fun nothingStoredMeansNotOfferedAndNothingStoredByTheCheck() {
+        assertFalse(TelecomSwitch.offered(app))
+        assertFalse(TelecomSwitch.enabled(app))
+        assertFalse("reading stores nothing", app.getSharedPreferences(TelecomSwitch.FILE, 0).contains(TelecomSwitch.KEY))
+    }
+
+    @Test
+    fun aStoredChoiceOffersItAndRegistersEvenWhenOff() {
+        TelecomSwitch.setOn(app, false)
+        assertTrue(TelecomSwitch.offered(app))
+        assertFalse(TelecomSwitch.isOn(app))
+        TelecomRuntime.init(app) { platform }
+        assertTrue("registered for the Settings row", TelecomRuntime.registered)
+        assertFalse("but the switch is off", TelecomSwitch.enabled(app))
+    }
+
+    @Test
+    fun theSwitchIsReadLiveBetweenTwoCallsAndRegistrationStays() {
+        TelecomSwitch.setOn(app, true)
+        TelecomRuntime.init(app) { platform }
+        assertTrue(TelecomSwitch.enabled(app))
+        val sent = mutableListOf<Boolean>()
+        // The same function the session's feed is built with (SemaphoreHost).
+        val feed = TelecomFeed({ sent += it.enabled }, TelecomSwitch.feedEnabled(app), { true }, { null }, { false }, { 0 })
+        feed.push(null)
+        TelecomSwitch.setOn(app, false)
+        feed.push(null)
+        TelecomSwitch.setOn(app, true)
+        feed.push(null)
+        assertEquals(listOf(true, false, true), sent)
+        assertEquals("one registration throughout", listOf("register:true"), platform.log)
+    }
+
+    @Test
+    fun theFeedsEnabledNeedsRegistrationAndFollowsTheSwitchLive() {
+        val enabled = TelecomSwitch.feedEnabled(app)
+        assertFalse("not registered, no choice stored", enabled())
+
+        TelecomSwitch.setOn(app, true)
+        assertFalse("the switch alone is not enough: Telecom is not registered", enabled())
+
+        TelecomRuntime.init(app) { platform }
+        assertTrue(enabled())
+        TelecomSwitch.setOn(app, false)
+        assertFalse("registered but the switch is off: a read of TelecomRuntime.registered alone would say true", enabled())
+        assertTrue(TelecomRuntime.registered)
+        TelecomSwitch.setOn(app, true)
+        assertTrue(enabled())
+    }
+
+    @Test
+    fun forgettingTheChoiceTakesTheOfferBack() {
+        TelecomRuntime.switchForTest(app, on = false)
+        assertTrue("false is a stored choice", TelecomSwitch.offered(app))
+        TelecomRuntime.forgetForTest(app)
+        assertFalse(TelecomSwitch.offered(app))
     }
 
     @Test

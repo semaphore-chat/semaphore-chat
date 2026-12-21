@@ -105,6 +105,7 @@ class CallSoundboardTest {
                         VoiceCallModel("Lounge", CallStatus.Connected, listOf(VoiceParticipant("me", "Me", self = true))),
                         none, none, none, none, none,
                         onSoundboard = if (withButton) ({ opened++ }) else null,
+                        onResume = none,
                     )
                 }
             }

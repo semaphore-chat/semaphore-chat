@@ -150,25 +150,52 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-call-bar") {
         Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Labelled("Connected") {
-                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none)
             }
             Labelled("Muted") {
-                CallBar("Lounge", "Connected", muted = true, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+                CallBar("Lounge", "Connected", muted = true, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none)
             }
             Labelled("Deafened") {
-                CallBar("Standup", "Connected", muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+                CallBar("Standup", "Connected", muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none)
             }
             Labelled("Connecting") {
-                CallBar("Lounge", "Connecting…", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none)
+                CallBar("Lounge", "Connecting…", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none, onResume = none)
             }
             Labelled("Reconnecting") {
-                CallBar("Lounge", "Reconnecting voice (3)…", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none)
+                CallBar("Lounge", "Reconnecting voice (3)…", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none, onResume = none)
             }
             Labelled("Long name") {
                 CallBar(
                     "A voice room with a name too long to fit on a phone",
                     "Reconnecting voice (12)…",
                     muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, busy = true, onOpen = none,
+                    onResume = none,
+                )
+            }
+        }
+    },
+    Story("kit-call-bar-on-hold") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("On hold: Resume where the mic button is") {
+                CallBar(
+                    "Priya Raman", "Connected", muted = true, deafened = true,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onHold = true, onResume = none,
+                )
+            }
+            Labelled("Long name") {
+                CallBar(
+                    "A group call with a name too long to fit on a phone",
+                    "Connected",
+                    muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onHold = true, onResume = none,
+                )
+            }
+            Labelled("Push to talk, on hold") {
+                CallBar(
+                    "Priya Raman", "Connected", muted = true, deafened = true,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, onHold = true, onResume = none,
                 )
             }
         }
@@ -180,6 +207,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     "Lounge", "Connected · 5 here", muted = false, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
                     onPushToTalk = hold, pushToTalkHeld = false,
+                    onResume = none,
                 )
             }
             Labelled("Held: the mic is open") {
@@ -187,6 +215,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     "Lounge", "Connected · 5 here", muted = false, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
                     onPushToTalk = hold, pushToTalkHeld = true,
+                    onResume = none,
                 )
             }
             Labelled("Muted: a tap unmutes") {
@@ -194,6 +223,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     "Lounge", "Connected · 5 here", muted = true, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
                     onPushToTalk = hold, pushToTalkHeld = false,
+                    onResume = none,
                 )
             }
             Labelled("No mic permission: a tap asks for it") {
@@ -201,6 +231,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     "Lounge", "Connected · 5 here", muted = false, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
                     onPushToTalk = hold, pushToTalkHeld = false, micAllowed = false,
+                    onResume = none,
                 )
             }
         }
@@ -212,6 +243,7 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
                     "Lounge", "Connected · 5 here", muted = false, deafened = false,
                     onMute = none, onDeafen = none, onLeave = none, onOpen = none,
                     cameraOn = true, onFlipCamera = none,
+                    onResume = none,
                 )
             }
         }
@@ -229,13 +261,14 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-call-bar-poor-connection") {
         Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Labelled("Poor") {
-                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, quality = CallQuality.Poor)
+                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none, quality = CallQuality.Poor)
             }
             Labelled("Lost, long name") {
                 CallBar(
                     "A voice room with a name too long to fit on a phone",
                     "Connected · 12 here",
                     muted = true, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, quality = CallQuality.Lost,
+                    onResume = none,
                 )
             }
         }

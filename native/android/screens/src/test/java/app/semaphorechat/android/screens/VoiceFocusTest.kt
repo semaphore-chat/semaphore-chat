@@ -54,7 +54,7 @@ class VoiceFocusTest {
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
-                    VoiceCallScreen(model, none, none, none, none, none)
+                    VoiceCallScreen(model, none, none, none, none, none, onResume = none)
                 }
             }
         }
@@ -86,6 +86,7 @@ class VoiceFocusTest {
                             VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobSharing)),
                             none, none, none, none, none,
                             onVideoTiles = { sent += it },
+                            onResume = none,
                         )
                     }
                 }
@@ -118,6 +119,7 @@ class VoiceFocusTest {
                         none, none, none, none, none,
                         onVideoTiles = { sent += it },
                         participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                        onResume = none,
                     )
                 }
             }
@@ -145,6 +147,7 @@ class VoiceFocusTest {
                         none, none, none, none, none,
                         focusedShare = "bob",
                         participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                        onResume = none,
                     )
                 }
             }
@@ -171,6 +174,7 @@ class VoiceFocusTest {
                         none, none, none, none, none,
                         onVideoTiles = { sent += it },
                         participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                        onResume = none,
                     )
                 }
             }

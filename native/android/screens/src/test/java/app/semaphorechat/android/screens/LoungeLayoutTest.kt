@@ -171,6 +171,7 @@ class LoungeLayoutTest {
                     VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bob)),
                     {}, {}, {}, {}, {},
                     focusedShare = "bob",
+                    onResume = {},
                 )
             })
         }
@@ -196,7 +197,7 @@ class LoungeLayoutTest {
         val bob = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob", screenWatched = true)
         themed {
             Lounge(phonePane = PhonePane.Centre, centre = {
-                VoiceCallScreen(VoiceCallModel("Lounge", CallStatus.Connected, listOf(bob)), {}, {}, {}, {}, {}, focusedShare = "bob", fullscreenOpen = true)
+                VoiceCallScreen(VoiceCallModel("Lounge", CallStatus.Connected, listOf(bob)), {}, {}, {}, {}, {}, onResume = {}, focusedShare = "bob", fullscreenOpen = true)
             })
         }
         val window = rule.onRoot().getUnclippedBoundsInRoot()

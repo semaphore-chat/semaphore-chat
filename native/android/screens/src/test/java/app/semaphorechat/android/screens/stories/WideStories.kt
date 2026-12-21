@@ -37,7 +37,7 @@ val WIDE_STORIES: List<Story> = listOf(
             selectedChannelId = WIDE_CHANNEL,
             phonePane = PhonePane.Centre,
             callSlot = {
-                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none)
+                CallBar("Lounge", "Connected · 5 here", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none)
             },
         ) { WideChat() }
     },

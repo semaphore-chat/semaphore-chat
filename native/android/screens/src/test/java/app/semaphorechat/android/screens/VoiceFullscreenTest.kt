@@ -59,6 +59,7 @@ class VoiceFullscreenTest {
                         focusedShare = "bob",
                         fullscreenWindow = window,
                         participants = ParticipantActions(watch = { id, kind, on -> watches += Triple(id, kind, on) }),
+                        onResume = none,
                     )
                 }
             }
@@ -186,6 +187,47 @@ class VoiceFullscreenTest {
         rule.onNodeWithContentDescription(VoiceCallText.EXIT_FULLSCREEN).assertDoesNotExist()
         rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).assertExists()
         assertEquals("the window was restored", 1, window.exits)
+    }
+
+    /** The share alone, as the story shows it: [model] decides hold, mute and push to talk. */
+    private fun showAlone(model: VoiceCallModel, onMute: () -> Unit = {}, onResume: () -> Unit = {}) =
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    FullscreenShare(
+                        model, bobSharing, onExit = none, onMute = onMute, onDeafen = none, onLeave = none, onResume = onResume,
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun aCallOnHoldSaysSoAndResumesWhereMuteIs() {
+        var resumed = 0
+        var mutes = 0
+        showAlone(call(listOf(me, bobSharing)).copy(onHold = true, muted = true), onMute = { mutes++ }, onResume = { resumed++ })
+
+        rule.onNodeWithText("On hold").assertExists()
+        rule.onNodeWithContentDescription("Unmute").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Mute").assertDoesNotExist()
+        rule.onNodeWithContentDescription(VoiceCallText.RESUME).performClick()
+        assertEquals(1, resumed)
+        assertEquals(0, mutes)
+    }
+
+    @Test
+    fun resumeWinsOverPushToTalkListenOnlyAndAModeratorsMute() {
+        showAlone(call(listOf(me, bobSharing)).copy(onHold = true, pushToTalk = true, micAllowed = false, serverMuted = true))
+        rule.onNodeWithContentDescription(VoiceCallText.RESUME).assertExists()
+        rule.onNodeWithContentDescription("Muted by a moderator").assertDoesNotExist()
+    }
+
+    @Test
+    fun aCallNotOnHoldKeepsMuteAndSaysNothingOfIt() {
+        showAlone(call(listOf(me, bobSharing)))
+        rule.onNodeWithText("On hold").assertDoesNotExist()
+        rule.onNodeWithContentDescription(VoiceCallText.RESUME).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Mute").assertExists()
     }
 
     private class FakeWindow : FullscreenWindow {

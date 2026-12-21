@@ -62,6 +62,9 @@ interface CoreActions {
     /** Resume: back to [before], what [hold] returned. */
     suspend fun resume(before: MuteState)
 
+    /** Telecom refused or never answered a Resume for [dm] ([shown]); a Resume that worked clears it. */
+    fun resumeNotice(dm: String, shown: Boolean)
+
     /** Set core's mute, as Telecom's mute state changed (a car or watch mute). */
     suspend fun setMuted(muted: Boolean)
 
@@ -580,9 +583,12 @@ class TelecomCallController(
                 runCatching {
                     AppLog.w(TAG, if (active == null) "telecom resume timed out" else "telecom resume refused")
                 }
+                // The call stays held; the call screen says why.
+                if (current(slot)) core.resumeNotice(dm, true)
                 return
             }
         }
+        core.resumeNotice(dm, false)
         if (current(slot)) unhold(slot)
     }
 

@@ -77,6 +77,10 @@ class TelecomCallControllerTest {
             deafened = before.deafened
         }
 
+        override fun resumeNotice(dm: String, shown: Boolean) {
+            log += "resumeNotice:$dm:$shown"
+        }
+
         override suspend fun setMuted(muted: Boolean) {
             log += "setMuted:$muted"
             this.muted = muted
@@ -371,6 +375,38 @@ class TelecomCallControllerTest {
     }
 
     @Test
+    fun theSwitchChangingMidCallLeavesTheCallInTelecomAndCountsFromTheNextOne() = runTest {
+        val h = harness()
+        val on = TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1)
+        h.controller.update(on)
+        runCurrent()
+        val first = h.platform.call("dm-1")!!
+        assertEquals(1, first.handle.setActiveCount)
+
+        // Switched off in Settings during the call: it goes on in Telecom, untouched.
+        h.controller.update(on.copy(enabled = false, othersInRoom = 2))
+        runCurrent()
+        assertTrue("dm-1" in h.controller.tracked.value)
+        assertTrue("no end", first.handle.disconnects.isEmpty())
+
+        h.controller.update(TelecomInputs(room = null, enabled = false))
+        runCurrent()
+        assertEquals(listOf(EndCause.LOCAL), first.handle.disconnects)
+
+        // The next call, with the switch off, takes the old path.
+        h.controller.update(TelecomInputs(room = DmCallRef("dm-2"), dmName = "Sam", enabled = false))
+        runCurrent()
+        assertNull(h.platform.call("dm-2"))
+        h.controller.update(TelecomInputs(room = null, enabled = false))
+        runCurrent()
+
+        // Switched back on: the one after that is added.
+        h.controller.update(TelecomInputs(room = DmCallRef("dm-3"), dmName = "Noor", enabled = true))
+        runCurrent()
+        assertNotNull(h.platform.call("dm-3"))
+    }
+
+    @Test
     fun aGroupDmWithVideoGoesActiveOnTheFirstOtherAndEndsLocal() = runTest {
         val h = harness()
         input(
@@ -537,6 +573,29 @@ class TelecomCallControllerTest {
         assertEquals("dm-1", h.controller.onHold.value?.dmGroupId)
         assertTrue(h.core.muted && h.core.deafened)
         assertTrue("not resumed", "resume" !in h.core.log)
+        assertEquals("the screen is told", listOf("resumeNotice:dm-1:true"), h.log.filter { it.startsWith("resumeNotice") })
+    }
+
+    @Test
+    fun aLaterResumeThatWorksClearsTheRefusedNotice() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1))
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        runCurrent()
+        val handle = h.platform.handle("dm-1")!!
+        handle.setActiveResult = false
+        h.controller.resume("dm-1")
+        runCurrent()
+
+        handle.setActiveResult = true
+        h.controller.resume("dm-1")
+        runCurrent()
+
+        assertEquals(
+            listOf("resumeNotice:dm-1:true", "resumeNotice:dm-1:false"),
+            h.log.filter { it.startsWith("resumeNotice") },
+        )
+        assertNull(h.controller.onHold.value)
     }
 
     @Test
@@ -558,6 +617,7 @@ class TelecomCallControllerTest {
         assertTrue(h.core.muted && h.core.deafened)
         assertTrue("not resumed", "resume" !in h.core.log)
         assertEquals(activeBefore + 1, handle.setActiveCount)
+        assertEquals("the screen is told", listOf("resumeNotice:dm-1:true"), h.log.filter { it.startsWith("resumeNotice") })
     }
 
     @Test
@@ -632,6 +692,58 @@ class TelecomCallControllerTest {
         h.controller.update(TelecomInputs(ring = ring("dm-2"), answerable = false))
         runCurrent()
         assertTrue(h.platform.addCalls.isEmpty())
+    }
+
+    /** The feed over the controller, with the switch as a flag the test flips between pushes. */
+    private fun feedOver(h: Harness, on: () -> Boolean) = TelecomFeed(
+        send = h.controller::update,
+        enabled = on,
+        answerable = { true },
+        room = { null },
+        connected = { false },
+        others = { 0 },
+    )
+
+    @Test
+    fun theSwitchGoingOnDuringARingLeavesThatRingOutOfTelecom() = runTest {
+        val h = harness()
+        var on = false
+        val feed = feedOver(h) { on }
+        feed.push(ring("dm-1"))
+        runCurrent()
+        assertTrue(h.platform.addCalls.isEmpty())
+
+        on = true
+        feed.push(ring("dm-1"))
+        runCurrent()
+        assertTrue("the ring in progress is not added", h.platform.addCalls.isEmpty())
+
+        // It rings on the old path, and answers there.
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        assertTrue("join:dm-1:video=false" in h.log)
+        assertTrue(h.platform.addCalls.isEmpty())
+    }
+
+    @Test
+    fun theSwitchGoingOffDuringARingLeavesItInTelecomAndAnswersThroughIt() = runTest {
+        val h = harness()
+        var on = true
+        val feed = feedOver(h) { on }
+        feed.push(ring("dm-1"))
+        runCurrent()
+        assertEquals(1, h.platform.adds("dm-1"))
+
+        on = false
+        feed.push(ring("dm-1"))
+        runCurrent()
+        assertEquals("not added again", 1, h.platform.adds("dm-1"))
+        assertTrue("not ended", h.platform.handle("dm-1")!!.disconnects.isEmpty())
+
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        assertTrue("join:dm-1:video=false" in h.log)
+        assertEquals("Telecom is told of the answer", listOf(false), h.platform.handle("dm-1")!!.answered)
     }
 
     @Test

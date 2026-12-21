@@ -60,6 +60,8 @@ object CallBarText {
     const val DEAFEN = "Deafen"
     const val UNDEAFEN = "Undeafen"
     const val LEAVE = "Leave call"
+    const val ON_HOLD = "On hold"
+    const val RESUME = "Resume"
 }
 
 /**
@@ -67,7 +69,8 @@ object CallBarText {
  * call's [status] ("Connecting…", "Reconnecting voice (3)…", or what the caller says when it is
  * fine), and mute, deafen and leave. [busy] puts a spinner where the call's icon is (connecting
  * or reconnecting). [onOpen] makes the left side open the call. A poor or lost [quality] shows
- * its bars in the call icon's place.
+ * its bars in the call icon's place. [onHold] (a DM call the phone put on hold) makes the status
+ * "On hold" and puts Resume ([onResume]) where the mic button is; deafen and Leave stay.
  */
 @Composable
 fun CallBar(
@@ -97,6 +100,8 @@ fun CallBar(
     /** Your camera is published: the strip offers the flip. */
     cameraOn: Boolean = false,
     onFlipCamera: (() -> Unit)? = null,
+    onHold: Boolean = false,
+    onResume: () -> Unit,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)
@@ -142,10 +147,11 @@ fun CallBar(
             Column(Modifier.weight(1f)) {
                 Text(roomName, variant = TextVariant.BodyStrong, truncate = true)
                 Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                    val line = if (onHold) CallBarText.ON_HOLD else status
                     if (LocalWidthRange.current == WidthRange.Phone) {
-                        Text(status, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                        Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary)
                     } else {
-                        CallStatusLine(status)
+                        CallStatusLine(line)
                     }
                 }
             }
@@ -153,7 +159,9 @@ fun CallBar(
         CompositionLocalProvider(
             LocalKitSurface provides if (Kit.surface == KitSurface.Fill) KitSurface.Surface else KitSurface.Fill,
             LocalContentColor provides palette.text) {
-            if (onPushToTalk != null) {
+            if (onHold) {
+                IconButton(icon = Icons.Play, label = CallBarText.RESUME, onClick = onResume)
+            } else if (onPushToTalk != null) {
                 if (!muted && micAllowed && !serverMuted) {
                     IconButton(
                         icon = Icons.Mic,

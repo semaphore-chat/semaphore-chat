@@ -235,7 +235,8 @@ user can always reach Leave. With no call bar there is no row and no gap.
 In the app the call bar shows the room and what is happening (joining, muted,
 who is talking, reconnecting with Cancel, "Hold V to talk", or why the mic is
 blocked), and **Mute, Deafen and Leave at every width** (Mute is a hold-to-talk
-control on a touch layout under push-to-talk). The room's name with its line is
+control on a touch layout under push-to-talk). On Android, a DM call the
+phone put on hold says "On hold" and has Resume where Mute is. The room's name with its line is
 itself the Open call view control at every width (a pressable row named "Open
 call view, <room>", described by its line, with a chevron); there is no
 separate Open button, on the bar or on the video above it, so the name has the

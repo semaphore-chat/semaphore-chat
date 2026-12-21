@@ -325,7 +325,11 @@ class DeviceTelecomIncomingTest {
             runCatching { scenario.close() }
             manager.cancelAll()
             runBlocking { SemaphoreHost.shutdownForTest() }
-            instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = false) }
+            // Off stores false, which counts as offered: take the stored key away.
+            instrumentation.runOnMainSync {
+                TelecomRuntime.switchForTest(context, on = false)
+                TelecomRuntime.forgetForTest(context)
+            }
             runCatching { UnifiedPush.unregister(context) }
         }
     }
