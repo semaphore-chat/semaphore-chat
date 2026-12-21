@@ -128,6 +128,37 @@ internal fun listRootOf(frame: Frame): Route? = when (frame) {
 }
 
 /**
+ * Whether the Lounge's left pane is the inbox: the New message picker belongs to that list, so it
+ * opens beside Friends or a DM too, not only when the inbox itself is the top route.
+ */
+fun isInboxPlace(frame: Frame): Boolean = (frame as? Frame.Lounge)?.place == Route.Inbox
+
+/**
+ * The community whose members and channel menu a Lounge frame shows, or null when none. At
+ * Compact and Wide it comes from the frame's place (the list beside the detail, whatever detail is
+ * open); on a phone it is still the top route's community only, as before.
+ */
+fun membersCommunityOf(frame: Frame, top: Route, range: WidthRange): String? {
+    if (range != WidthRange.Phone) return ((frame as? Frame.Lounge)?.place as? Route.Community)?.id
+    return when (top) {
+        is Route.Community -> top.id
+        is Route.Channel -> top.communityId
+        else -> null
+    }
+}
+
+/**
+ * Whether the page on top of a Lounge frame is the first page over its list, so its header has no
+ * Back arrow beside the list. A page over Friends counts as first-level only when it is a DM; a
+ * channel opened from an inbox mention over Friends is deeper and keeps its arrow.
+ */
+fun isFirstLevelPage(stack: List<Route>, frame: Frame.Lounge): Boolean {
+    val beneath = stack.getOrNull(stack.lastIndex - 1) ?: return false
+    val detail = frame.detail ?: return false
+    return beneath == frame.place || (beneath == Route.Friends && detail is Route.Dm)
+}
+
+/**
  * What [settle] reads to choose a list's default detail: each community's channels and settings
  * rights, the last channel opened there, and the user's instance rights.
  */

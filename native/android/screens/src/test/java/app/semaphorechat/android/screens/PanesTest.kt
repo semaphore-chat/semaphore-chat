@@ -5,7 +5,9 @@ package app.semaphorechat.android.screens
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PanesTest {
@@ -265,6 +267,73 @@ class PanesTest {
             ),
         )
         assertNull(settle(listOf(Route.Community(null)), WidthRange.Wide, defaults))
+    }
+
+    @Test
+    fun theCentrePaneIsNamedByWhatItShows() {
+        assertEquals(LoungePaneText.CENTRE, loungeCentreLabel(Route.Channel("c1", "general")))
+        assertEquals(LoungePaneText.CENTRE, loungeCentreLabel(Route.Dm("dm1")))
+        assertEquals(LoungePaneText.CENTRE, loungeCentreLabel(null))
+        assertEquals(LoungePaneText.THREAD, loungeCentreLabel(Route.Thread("p1", communityId = "c1", channelId = "general")))
+        assertEquals(LoungePaneText.FRIENDS, loungeCentreLabel(Route.Friends))
+        assertEquals(LoungePaneText.SEARCH, loungeCentreLabel(Route.Search("c1", "general")))
+        assertEquals(LoungePaneText.CALL, loungeCentreLabel(Route.Voice("c1", "lounge")))
+        assertEquals(LoungePaneText.CALL, loungeCentreLabel(Route.DmCall("g1")))
+    }
+
+    @Test
+    fun theNewMessagePickerBelongsToTheInboxListWhateverDetailIsBesideIt() {
+        assertTrue(isInboxPlace(Frame.Lounge(Route.Inbox, null)))
+        assertTrue(isInboxPlace(Frame.Lounge(Route.Inbox, Route.Friends)))
+        assertTrue(isInboxPlace(Frame.Lounge(Route.Inbox, Route.Dm("dm1"))))
+        assertTrue(isInboxPlace(Frame.Lounge(Route.Inbox, Route.Search(dmId = "dm1"))))
+        assertFalse(isInboxPlace(Frame.Lounge(Route.Community("c1"), Route.Channel("c1", "general"))))
+        assertFalse(isInboxPlace(Frame.SettingsPages(Route.Settings(), null)))
+    }
+
+    @Test
+    fun membersAndChannelMenuUseTheFramesCommunityAtTwoPane() {
+        val community = Route.Community("c1")
+        val channel = Route.Channel("c1", "general")
+        val thread = Route.Thread("p1", communityId = "c1", channelId = "general")
+        val voice = Route.Voice("c1", "lounge")
+        val search = Route.Search("c1", "general")
+        for (range in listOf(WidthRange.Compact, WidthRange.Wide)) {
+            for (top in listOf(community, channel, thread, voice, search)) {
+                val stack = if (top == community) listOf(community) else listOf(community, top)
+                assertEquals("c1", membersCommunityOf(frameOf(stack), top, range))
+            }
+            assertNull(membersCommunityOf(frameOf(listOf(Route.Inbox, Route.Friends)), Route.Friends, range))
+            assertNull(membersCommunityOf(frameOf(listOf(Route.Inbox, Route.Dm("dm1"))), Route.Dm("dm1"), range))
+        }
+        // A phone keeps the top route's community only.
+        assertEquals("c1", membersCommunityOf(frameOf(listOf(community, channel)), channel, WidthRange.Phone))
+        assertEquals("c1", membersCommunityOf(frameOf(listOf(community)), community, WidthRange.Phone))
+        assertNull(membersCommunityOf(frameOf(listOf(community, thread)), thread, WidthRange.Phone))
+        assertNull(membersCommunityOf(frameOf(listOf(community, voice)), voice, WidthRange.Phone))
+        assertNull(membersCommunityOf(frameOf(listOf(community, search)), search, WidthRange.Phone))
+    }
+
+    @Test
+    fun aPageOverFriendsIsFirstLevelOnlyWhenItIsADm() {
+        val community = Route.Community("c1")
+        val channel = Route.Channel("c1", "general")
+        val friends = listOf(Route.Inbox, Route.Friends)
+        assertTrue(isFirstLevelPage(listOf(community, channel), frameOf(listOf(community, channel)) as Frame.Lounge))
+        assertTrue(isFirstLevelPage(friends, frameOf(friends) as Frame.Lounge))
+        val threadStack = listOf(community, channel, Route.Thread("p1", "c1", "general"))
+        assertFalse(isFirstLevelPage(threadStack, frameOf(threadStack) as Frame.Lounge))
+        assertTrue(
+            isFirstLevelPage(
+                listOf(Route.Inbox, Route.Friends, Route.Dm("dm1")),
+                frameOf(listOf(Route.Inbox, Route.Friends, Route.Dm("dm1"))) as Frame.Lounge,
+            ),
+        )
+        // A channel opened from an inbox mention over Friends keeps its Back arrow.
+        val overFriends = listOf(Route.Inbox, Route.Friends, Route.Channel("c1", "general"))
+        assertFalse(isFirstLevelPage(overFriends, frameOf(overFriends) as Frame.Lounge))
+        val overInbox = listOf(Route.Inbox, Route.Channel("c1", "general"))
+        assertFalse(isFirstLevelPage(overInbox, frameOf(overInbox) as Frame.Lounge))
     }
 
     @Test

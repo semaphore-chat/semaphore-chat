@@ -114,7 +114,9 @@ class LoungeLayoutTest {
     @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
     fun aPhoneWithTheListShowsTheListAndTheDockOnly() {
         themed { Lounge(phonePane = PhonePane.Left) }
-        pane(LoungePaneText.CHANNELS).assertExists()
+        // A phone keeps the semantics it had before the two-pane template: no pane landmarks.
+        pane(LoungePaneText.CHANNELS).assertDoesNotExist()
+        pane(LoungePaneText.CENTRE).assertDoesNotExist()
         pane(LoungeText.DOCK).assertExists()
         rule.onNodeWithText("Centre page").assertDoesNotExist()
     }
@@ -203,6 +205,8 @@ class LoungeLayoutTest {
         assertEquals(window.right, share.right)
         assertEquals(window.top, share.top)
         assertEquals(window.bottom, share.bottom)
+        // The frame behind a fullscreen overlay is hidden from accessibility.
+        rule.onNodeWithText("design").assertDoesNotExist()
     }
 
     @Test

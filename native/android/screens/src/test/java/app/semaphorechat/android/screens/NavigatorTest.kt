@@ -543,6 +543,42 @@ class NavigatorTest {
     }
 
     @Test
+    fun twoPaneBackFromAThreadOrSearchOverItsRootPopsToTheRoot() {
+        for (range in listOf(WidthRange.Compact, WidthRange.Wide)) {
+            val community = Navigator(Route.Community("c1"))
+            community.push(Route.Thread("p1", communityId = "c1", channelId = "general"))
+            assertTrue(community.canBack(range))
+            assertTrue(community.back(range))
+            assertEquals(listOf<Route>(Route.Community("c1")), community.stack.value)
+
+            val search = Navigator(Route.Community("c1"))
+            search.push(Route.Search("c1", "general"))
+            assertTrue(search.back(range))
+            assertEquals(listOf<Route>(Route.Community("c1")), search.stack.value)
+
+            val inbox = Navigator(Route.Inbox)
+            inbox.push(Route.Search(dmId = "dm1"))
+            assertTrue(inbox.back(range))
+            assertEquals(listOf<Route>(Route.Inbox), inbox.stack.value)
+        }
+    }
+
+    @Test
+    fun replaceAndPushIfChangeTheWholeStackAtomically() {
+        val navigator = Navigator(Route.Inbox)
+        navigator.replace(Route.Community("c1"), Route.Channel("c1", "general"))
+        assertEquals(
+            listOf(Route.Community("c1"), Route.Channel("c1", "general")),
+            navigator.stack.value,
+        )
+        val expected = navigator.stack.value
+        assertFalse("a different stack is not pushed over", navigator.pushIf(listOf(Route.Community("c1")), Route.Channel("c1", "design")))
+        assertEquals(expected, navigator.stack.value)
+        assertTrue(navigator.pushIf(expected, Route.Thread("p1", "c1", "general")))
+        assertEquals(expected + Route.Thread("p1", "c1", "general"), navigator.stack.value)
+    }
+
+    @Test
     fun twoPaneBackNeverPopsTheBottomRootAndLeavesTheAppThere() {
         for (range in listOf(WidthRange.Compact, WidthRange.Wide)) {
             val lounge = Navigator(Route.Community("c1"))

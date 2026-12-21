@@ -106,6 +106,8 @@ import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.VoiceCallModel
 import app.semaphorechat.android.screens.frameOf
+import app.semaphorechat.android.screens.isInboxPlace
+import app.semaphorechat.android.screens.membersCommunityOf
 import java.time.ZoneId
 import org.unifiedpush.android.connector.UnifiedPush
 import uniffi.semaphore.Appearance
@@ -341,6 +343,7 @@ private fun AppRoot() {
 @Composable
 private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Unit) {
     val stack by model.navigator.stack.collectOnMain()
+    val frame = frameOf(stack)
     val voice = requireNotNull(model.voice) { "the app starts voice with the core" }
     val call by voice.call.collectOnMain()
     val ended by voice.ended.collectOnMain()
@@ -594,7 +597,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         )
     }
 
-    val callInSlot = range != WidthRange.Phone && frameOf(stack) is Frame.Lounge
+    val callInSlot = range != WidthRange.Phone && frame is Frame.Lounge
     Box {
         val route = stack.last()
         when (route) {
@@ -689,10 +692,10 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                 }
             }
             is Route.Community, Route.Inbox, Route.Friends, is Route.Dm, is Route.Search, is Route.DmCall,
-            is Route.Channel, is Route.Thread, is Route.Voice -> (frameOf(stack) as? Frame.Lounge)?.let { frame ->
+            is Route.Channel, is Route.Thread, is Route.Voice -> (frame as? Frame.Lounge)?.let { loungeFrame ->
                 LoungeHost(
                     model = model,
-                    frame = frame,
+                    frame = loungeFrame,
                     stack = stack,
                     inboxCount = inboxCounts.total,
                     links = links,
@@ -834,17 +837,15 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         onClose = { cameraSettingsOpen = false },
     )
     // After the sheets above and the screens: over everything the conversation or the inbox draws.
-    NewMessageHost(model, open = composing && sheetRoute == Route.Inbox, onClose = { composing = false })
+    // The picker belongs to the inbox list, which stays shown beside Friends or a DM.
+    NewMessageHost(model, open = composing && isInboxPlace(frame), onClose = { composing = false })
     val profileShown = profileUser
     if (sheetRoute is Route.Dm && profileShown == null) {
         DmSheetsHost(model, sheetRoute.id, dmSheet, onSheet = { dmSheet = it }, onOpenPerson = openProfile)
     }
-    // A community's members, over its home or one of its channels.
-    val membersCommunity = when (sheetRoute) {
-        is Route.Community -> sheetRoute.id
-        is Route.Channel -> sheetRoute.communityId
-        else -> null
-    }
+    // A community's members and channel menu: at two-pane the frame's place supplies the
+    // community even beside a call, thread or search; on a phone it is the top route as before.
+    val membersCommunity = membersCommunityOf(frame, sheetRoute, range)
     // A channel's sheet, over its community's home (a long press) or the channel (its header).
     val menuChannel = channelMenuFor
     if (menuChannel != null && membersCommunity != null) {

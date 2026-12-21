@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.ThreeIslands
@@ -30,6 +31,19 @@ object LoungePaneText {
     const val CHANNELS = "Channels"
     const val CONVERSATIONS = "Direct messages"
     const val CENTRE = "Conversation"
+    const val THREAD = "Thread"
+    const val FRIENDS = "Friends"
+    const val SEARCH = "Search"
+    const val CALL = "Call"
+}
+
+/** The centre pane's accessible name for [detail]: what is open there, in the screens' own words. */
+fun loungeCentreLabel(detail: Route?): String = when (detail) {
+    is Route.Thread -> LoungePaneText.THREAD
+    Route.Friends -> LoungePaneText.FRIENDS
+    is Route.Search -> LoungePaneText.SEARCH
+    is Route.DmCall, is Route.Voice -> LoungePaneText.CALL
+    else -> LoungePaneText.CENTRE
 }
 
 /**
@@ -58,6 +72,7 @@ fun LoungeLayout(
     leftLabel: String,
     left: @Composable () -> Unit,
     centre: @Composable () -> Unit,
+    centreLabel: String = LoungePaneText.CENTRE,
     onOpenSettings: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     onAddCommunity: ((CommunityAddStart) -> Unit)? = null,
@@ -70,48 +85,54 @@ fun LoungeLayout(
     val phone = LocalWidthRange.current == WidthRange.Phone
     // A phone's detail is its own whole screen: no dock bar, and the call bar stays at the top.
     val bare = phone && phonePane == PhonePane.Centre
+    val fullscreen = host.entries.any { it.fullscreen }
     Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalOverlayHost provides host) {
-            ThreeIslands(
-                left = left,
-                leftLabel = leftLabel,
-                centre = centre,
-                centreLabel = LoungePaneText.CENTRE,
-                dock = if (bare) {
-                    null
-                } else {
-                    {
-                        CommunityDock(
-                            communities,
-                            current,
-                            inboxCurrent,
-                            inboxCount,
-                            onOpenCommunity,
-                            onOpenInbox,
-                            onOpenAll,
-                            onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
-                        )
-                    }
-                },
-                callSlot = if (phone) null else callSlot,
-                phonePane = phonePane,
-                phoneCentreBare = true,
-            )
-        }
-        if (!bare) {
-            AllCommunitiesSheet(
-                open = allOpen,
-                communities = communities,
-                current = current,
-                query = sheetQuery,
-                onQuery = onSheetQuery,
-                onOpenCommunity = onOpenCommunity,
-                onClose = onCloseAll,
-                onOpenSettings = onOpenSettings,
-                onSignOut = onSignOut,
-                onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
-                onRetry = onRetry,
-            )
+        // A fullscreen viewer or share covers the frame: screen readers must not reach what is
+        // behind it.
+        Box(Modifier.fillMaxSize().then(if (fullscreen) Modifier.clearAndSetSemantics { } else Modifier)) {
+            CompositionLocalProvider(LocalOverlayHost provides host) {
+                ThreeIslands(
+                    left = left,
+                    leftLabel = leftLabel,
+                    centre = centre,
+                    centreLabel = centreLabel,
+                    dock = if (bare) {
+                        null
+                    } else {
+                        {
+                            CommunityDock(
+                                communities,
+                                current,
+                                inboxCurrent,
+                                inboxCount,
+                                onOpenCommunity,
+                                onOpenInbox,
+                                onOpenAll,
+                                onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+                            )
+                        }
+                    },
+                    callSlot = if (phone) null else callSlot,
+                    phonePane = phonePane,
+                    phoneCentreBare = true,
+                    phonePaneTitles = false,
+                )
+            }
+            if (!bare) {
+                AllCommunitiesSheet(
+                    open = allOpen,
+                    communities = communities,
+                    current = current,
+                    query = sheetQuery,
+                    onQuery = onSheetQuery,
+                    onOpenCommunity = onOpenCommunity,
+                    onClose = onCloseAll,
+                    onOpenSettings = onOpenSettings,
+                    onSignOut = onSignOut,
+                    onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+                    onRetry = onRetry,
+                )
+            }
         }
         host.entries.forEach { entry -> key(entry) { entry.content() } }
     }
@@ -119,7 +140,7 @@ fun LoungeLayout(
 
 /** What [Overlay] hands its content to: the frame that draws it over everything. */
 internal class OverlayHost {
-    class Entry(val content: @Composable () -> Unit)
+    class Entry(val fullscreen: Boolean, val content: @Composable () -> Unit)
 
     val entries = mutableStateListOf<Entry>()
 }
@@ -129,17 +150,18 @@ internal val LocalOverlayHost = compositionLocalOf<OverlayHost?> { null }
 /**
  * Draws [content] over the whole Lounge frame, not inside the pane that asks: a sheet or dialog
  * of a list or a page fills the window as it does on a phone. Outside a [LoungeLayout] it is
- * drawn where it is asked for. Its state stays with the caller.
+ * drawn where it is asked for. Its state stays with the caller. [fullscreen] also hides the frame
+ * behind it from accessibility while the overlay is up.
  */
 @Composable
-fun Overlay(content: @Composable () -> Unit) {
+fun Overlay(fullscreen: Boolean = false, content: @Composable () -> Unit) {
     val host = LocalOverlayHost.current
     if (host == null) {
         content()
         return
     }
     val latest by rememberUpdatedState(content)
-    val entry = remember(host) { OverlayHost.Entry { latest() } }
+    val entry = remember(host, fullscreen) { OverlayHost.Entry(fullscreen) { latest() } }
     DisposableEffect(host, entry) {
         host.entries.add(entry)
         onDispose { host.entries.remove(entry) }

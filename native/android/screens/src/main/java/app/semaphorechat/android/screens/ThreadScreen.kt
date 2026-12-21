@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,8 @@ import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.chat.ChatKitText
 import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.LocalAttachmentImages
+import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.DayDivider
 import app.semaphorechat.android.kit.chat.EmojiData
 import kotlinx.coroutines.launch
@@ -180,22 +183,31 @@ fun ThreadScreen(
                 }
             }
         }
-        AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
-        MessageActionsSheet(
-            actionMessage,
-            actionModel,
-            confirming,
-            onConfirmingChange = { confirming = it },
-            onClose = {
-                actionId = null
-                confirming = false
-            },
-            actions,
-            onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
-            emoji = emoji,
-        )
-        ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
-        ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
+        val attachmentImages = LocalAttachmentImages.current
+        val remotePictures = LocalRemotePictures.current
+        Overlay {
+            CompositionLocalProvider(
+                LocalAttachmentImages provides attachmentImages,
+                LocalRemotePictures provides remotePictures,
+            ) {
+                AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
+                MessageActionsSheet(
+                    actionMessage,
+                    actionModel,
+                    confirming,
+                    onConfirmingChange = { confirming = it },
+                    onClose = {
+                        actionId = null
+                        confirming = false
+                    },
+                    actions,
+                    onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
+                    emoji = emoji,
+                )
+                ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
+                ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
+            }
+        }
     }
 }
 

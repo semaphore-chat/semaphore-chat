@@ -151,6 +151,25 @@ class Navigator(
 
     fun push(route: Route) = change { stack -> if (stack.last() == route) stack else stack + route }
 
+    /**
+     * Pushes [route] only while the stack is still [expected], in one step: a settle never lands on
+     * a page opened while it was waiting to run. `true` if it pushed.
+     */
+    fun pushIf(expected: List<Route>, route: Route): Boolean {
+        var pushed = false
+        change { stack ->
+            pushed = stack == expected && stack.last() != route
+            if (pushed) stack + route else stack
+        }
+        return pushed
+    }
+
+    /** Replaces the stack with [place] and [target] (or more) in one step: nothing can settle between them. */
+    fun replace(vararg routes: Route) {
+        require(routes.isNotEmpty()) { "a stack needs at least one route" }
+        change { routes.toList() }
+    }
+
     /** One step back: `false`, and nothing changes, at the root. */
     fun pop(): Boolean = popIf { true }
 
@@ -185,10 +204,14 @@ class Navigator(
 
     private fun twoPaneBack(stack: List<Route>): List<Route> {
         if (stack.size <= 1) return stack
+        val top = stack.last()
         val rest = stack.dropLast(1)
         // Only the page's own list: settings over a community with no channel open return to that
         // community, though it is a bare root too.
         if (rest.last() != listRootOf(frameOf(stack))) return rest
+        // A thread or search directly over its list root leaves the root in place: settle fills the
+        // centre with its default detail again.
+        if (top is Route.Thread || top is Route.Search) return rest
         // Popping just the page would empty the centre: the bottom root stays (the platform takes
         // Back), and one above something is popped with the page over it.
         return if (rest.size == 1) stack else rest.dropLast(1)

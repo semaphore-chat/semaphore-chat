@@ -87,6 +87,11 @@ fun ThreeIslands(
      * its composition position, so a width change does not reset it.
      */
     phoneCentreBare: Boolean = false,
+    /**
+     * Whether the shown pane is a named landmark on a phone too. False keeps a phone's semantics
+     * as they were before the two-pane template (its list or detail is the whole screen).
+     */
+    phonePaneTitles: Boolean = true,
 ) {
     val phone = LocalWidthRange.current == WidthRange.Phone
     val bare = phone && phoneCentreBare && phonePane == PhonePane.Centre
@@ -109,13 +114,13 @@ fun ThreeIslands(
         ),
         content = {
             Slot(dock)
-            PaneHost(shown = leftShown, label = leftLabel, focus = focus, index = 0) {
+            PaneHost(shown = leftShown, label = if (phone && !phonePaneTitles) null else leftLabel, focus = focus, index = 0) {
                 Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
                     CompositionLocalProvider(LocalInPane provides true) { left() }
                 }
             }
             Slot(callSlot)
-            PaneHost(shown = centreShown, label = centreLabel, focus = focus, index = 1) {
+            PaneHost(shown = centreShown, label = if (phone && !phonePaneTitles) null else centreLabel, focus = focus, index = 1) {
                 if (bare) {
                     movableCentre()
                 } else {
@@ -261,16 +266,16 @@ internal fun rememberPaneFocus(shown: List<Boolean>, target: Int): PaneFocus {
 @Composable
 internal fun PaneHost(
     shown: Boolean,
-    label: String,
+    label: String?,
     focus: PaneFocus,
     index: Int,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val semantics = if (shown) {
-        Modifier.semantics { paneTitle = label }
-    } else {
-        Modifier.clearAndSetSemantics { }
+    val semantics = when {
+        !shown -> Modifier.clearAndSetSemantics { }
+        label != null -> Modifier.semantics { paneTitle = label }
+        else -> Modifier
     }
     Layout(
         modifier = Modifier

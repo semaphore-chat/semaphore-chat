@@ -70,6 +70,8 @@ import app.semaphorechat.android.screens.LoungeLayout
 import app.semaphorechat.android.screens.LoungePaneText
 import app.semaphorechat.android.screens.MentionOptionsSheet
 import app.semaphorechat.android.screens.Overlay
+import app.semaphorechat.android.screens.isFirstLevelPage
+import app.semaphorechat.android.screens.loungeCentreLabel
 import app.semaphorechat.android.screens.phonePaneOf
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
@@ -153,10 +155,19 @@ internal fun LoungeLeft(
             }
             var menuOpen by rememberSaveable(route.id) { mutableStateOf(false) }
             val menu = CommunityMenuModel.of(adminState?.rights)
+            // A pane a phone hides keeps its state, but its sheets close: they belong to the list
+            // on screen, not to a later return to it.
+            LaunchedEffect(shown, admin, channelAdmin) {
+                if (!shown) {
+                    menuOpen = false
+                    admin?.closeSheet()
+                    channelAdmin?.closeCreate()
+                }
+            }
             CommunityLeft(
                 communities = communities,
                 home = home,
-                onOpenChannel = model::openChannel,
+                onOpenChannel = model::openChannelFromList,
                 onRetry = model.store::retry,
                 onJoinVoice = { communityId, channelId ->
                     model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
@@ -223,6 +234,7 @@ internal fun LoungeLeft(
                 selectedDmId = (selected as? Route.Dm)?.id,
                 friendsSelected = selected == Route.Friends,
             )
+            LaunchedEffect(shown) { if (!shown) model.store.inbox.closeOptions() }
             if (shown) Overlay { MentionOptionsSheet(inbox, actions) }
         }
         else -> Unit
@@ -260,8 +272,7 @@ internal fun LoungeHost(
     val phone = LocalWidthRange.current == WidthRange.Phone
     val leftShown = !phone || phonePane == PhonePane.Left
     val detail = frame.detail
-    val beneath = stack.getOrNull(stack.lastIndex - 1)
-    val firstLevel = beneath == place || beneath == Route.Friends
+    val firstLevel = isFirstLevelPage(stack, frame)
     LoungeLayout(
         communities = communities,
         current = (place as? Route.Community)?.id,
@@ -275,6 +286,7 @@ internal fun LoungeHost(
         onOpenAll = model::openAll,
         onCloseAll = model::closeAll,
         leftLabel = if (place == Route.Inbox) LoungePaneText.CONVERSATIONS else LoungePaneText.CHANNELS,
+        centreLabel = loungeCentreLabel(detail),
         left = {
             LoungeLeft(
                 model = model,
@@ -789,16 +801,25 @@ private fun ConversationChat(
             ChatScreen(header, state, format, actions, chat.listState, composer.draft, composerState, attaching, onAttachingChange = { attaching = it }, emoji = chat.emoji, gifs = gifTab, audio = audioState)
         }
         viewerState.open?.let { (media, index) ->
-            MediaViewerHost(
-                items = media,
-                start = index,
-                onClose = { viewerState.open = null },
-                engines = engines,
-                onShare = shareMedia,
-                onSave = saveMedia,
-                saving = saving,
-                audio = playbackAudio,
-            )
+            Overlay(fullscreen = true) {
+                // The viewer fills the window at Compact and Wide: its portal is outside the chat's
+                // composition locals, so it gets the two picture loaders it reads.
+                CompositionLocalProvider(
+                    LocalAttachmentImages provides session.images,
+                    LocalViewerPictures provides session.viewerPictures,
+                ) {
+                    MediaViewerHost(
+                        items = media,
+                        start = index,
+                        onClose = { viewerState.open = null },
+                        engines = engines,
+                        onShare = shareMedia,
+                        onSave = saveMedia,
+                        saving = saving,
+                        audio = playbackAudio,
+                    )
+                }
+            }
         }
       }
     }

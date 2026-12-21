@@ -9,12 +9,10 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.kit.layout.WidthRange
-import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Frame
-import app.semaphorechat.android.screens.SettleDefaults
+import app.semaphorechat.android.screens.LoungeSettler
 import app.semaphorechat.android.screens.frameOf
-import app.semaphorechat.android.screens.settle
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.DmDetailsModel
@@ -36,12 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -157,8 +150,8 @@ class AppModel(
     /** The window's width range, set by the screen (see [setWidthRange]); a phone until it says. */
     val widthRange: StateFlow<WidthRange> = widthRangeState
 
-    /** The last channel opened in each community, for the list's default detail at Compact and Wide. */
-    private val lastViewed = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Settles a bare list root at two-pane, remembering last-viewed and removed channels. */
+    private val lounge = LoungeSettler(navigator, widthRange) { id -> store.watch(id) }
 
     /** Create an account, Forgot password and Reset password, over sign-in. */
     val auth = AuthStore(
@@ -309,8 +302,11 @@ class AppModel(
         scope.launch {
             store.notices.collect { notice ->
                 if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
-                if (notice is CoreNotice.ChannelRemoved) navigator.closeChannel(notice.channelId)
-                if (notice is CoreNotice.ChannelRemoved) navigator.closeChannelSettings(notice.channelId)
+                if (notice is CoreNotice.ChannelRemoved) {
+                    lounge.channelRemoved(notice.communityId, notice.channelId)
+                    navigator.closeChannel(notice.channelId)
+                    navigator.closeChannelSettings(notice.channelId)
+                }
                 // Its settings go with it.
                 if (notice is CoreNotice.CommunityRemoved) navigator.closeCommunitySettings(notice.communityId)
             }
@@ -329,16 +325,13 @@ class AppModel(
         scope.launch {
             navigator.stack.collect { routes ->
                 when (val top = routes.lastOrNull()) {
-                    is Route.Channel -> {
-                        lastViewed[top.communityId] = top.channelId
-                        recents.opened(ShareTarget.Channel(top.communityId, top.channelId).key)
-                    }
+                    is Route.Channel -> recents.opened(ShareTarget.Channel(top.communityId, top.channelId).key)
                     is Route.Dm -> recents.opened(ShareTarget.Dm(top.id).key)
                     else -> Unit
                 }
             }
         }
-        scope.launch { settleLounge() }
+        scope.launch { lounge.run() }
         if (lastServer == null) {
             navigator.reset(Route.Connect)
         } else {
@@ -795,7 +788,14 @@ class AppModel(
         server?.let { lastCommunity.set(it, id) }
     }
 
+    /** A channel pushed over the current screen, as a #mention and a created channel open it. */
     fun openChannel(id: String) {
+        val community = navigator.community ?: return
+        navigator.push(Route.Channel(community, id))
+    }
+
+    /** A channel tapped in the community's list: replaces the detail beside the list at two-pane. */
+    fun openChannelFromList(id: String) {
         val community = navigator.community ?: return
         navigator.openChannelFromList(community, id)
     }
@@ -803,32 +803,6 @@ class AppModel(
     /** The window's width range changed (a rotation, a fold, a resized window). */
     fun setWidthRange(range: WidthRange) {
         widthRangeState.value = range
-    }
-
-    /**
-     * At Compact and Wide a list with nothing open beside it opens its default detail (the last
-     * channel viewed, else the first; Friends for the inbox), as the web and the desktop do. Only
-     * in the Lounge: settings stay a full screen until they have their own two panes. A phone
-     * never settles, and what is open is never replaced.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun settleLounge() {
-        combine(navigator.stack, widthRange) { stack, range -> stack to range }
-            .flatMapLatest { (stack, range) ->
-                val id = (stack.last() as? Route.Community)?.id
-                if (id == null) {
-                    flowOf(Triple(stack, range, emptyMap<String, Load<CommunityChannels>>()))
-                } else {
-                    store.watch(id).map { Triple(stack, range, mapOf(id to it)) }
-                }
-            }
-            .collect { (stack, range, channels) ->
-                if (frameOf(stack) !is Frame.Lounge) return@collect
-                val next = settle(stack, range, SettleDefaults(channels = channels, lastViewed = lastViewed.toMap()))
-                    ?: return@collect
-                // The stack as it was read: another change in between settles on its own turn.
-                if (navigator.stack.value == stack) navigator.push(next)
-            }
     }
 
     /** The Join button of a voice room: its pre-join sheet, read from core. */
@@ -1073,14 +1047,15 @@ class AppModel(
      */
     fun openThread(communityId: String, channelId: String, parentMessageId: String, messageId: String? = null) {
         chat(channelId, communityId).focus(parentMessageId)
-        val top = navigator.top
-        if (top !is Route.Channel || top.communityId != communityId || top.channelId != channelId) {
-            navigator.reset(Route.Community(communityId))
-            server?.let { lastCommunity.set(it, communityId) }
-            navigator.push(Route.Channel(communityId, channelId))
-        }
         if (messageId != null && messageId != parentMessageId) threadChat(parentMessageId, communityId, channelId).focus(messageId)
-        navigator.push(Route.Thread(parentMessageId, communityId, channelId))
+        val top = navigator.top
+        val thread = Route.Thread(parentMessageId, communityId, channelId)
+        if (top !is Route.Channel || top.communityId != communityId || top.channelId != channelId) {
+            server?.let { lastCommunity.set(it, communityId) }
+            navigator.replace(Route.Community(communityId), Route.Channel(communityId, channelId), thread)
+        } else {
+            navigator.push(thread)
+        }
     }
 
     /** A message's thread in a DM: its conversation over the inbox, and Back returns there. */
@@ -1116,9 +1091,8 @@ class AppModel(
 
     /** [channelId] over its community's home, as a notification opens it: Back goes home. */
     private fun openChannelOver(communityId: String, channelId: String) {
-        navigator.reset(Route.Community(communityId))
         server?.let { lastCommunity.set(it, communityId) }
-        navigator.push(Route.Channel(communityId, channelId))
+        navigator.replace(Route.Community(communityId), Route.Channel(communityId, channelId))
     }
 
     /** Settings from the "All communities" sheet: the list, over the screen it was opened from. */
@@ -1405,15 +1379,13 @@ class AppModel(
                 is Conversation.Channel -> link.communityId?.let { openThread(it, conversation.id, parentMessageId, link.messageId) }
                 is Conversation.DirectMessage -> openThreadInDm(conversation.id, parentMessageId, link.messageId)
                 is Conversation.Thread -> {
-                    navigator.reset(Route.Community(link.communityId))
-                    navigator.push(Route.Thread(conversation.parentMessageId, link.communityId))
+                    navigator.replace(Route.Community(link.communityId), Route.Thread(conversation.parentMessageId, link.communityId))
                 }
             }
             return
         }
         if (conversation is Conversation.Thread) {
-            navigator.reset(Route.Community(link.communityId))
-            navigator.push(Route.Thread(conversation.parentMessageId, link.communityId))
+            navigator.replace(Route.Community(link.communityId), Route.Thread(conversation.parentMessageId, link.communityId))
             return
         }
         (conversation as? Conversation.DirectMessage)?.let { dm ->
@@ -1429,9 +1401,8 @@ class AppModel(
             if (navigator.top !is Route.Community) navigator.reset(Route.Community(navigator.community))
             return
         }
-        navigator.reset(Route.Community(community))
         server?.let { lastCommunity.set(it, community) }
-        navigator.push(Route.Channel(community, channel.id))
+        navigator.replace(Route.Community(community), Route.Channel(community, channel.id))
     }
 
     /** The system Back with no overlay open: one screen back, or `false` for the platform's. A

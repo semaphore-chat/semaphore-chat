@@ -44,12 +44,12 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.LoungeLayout
 import app.semaphorechat.android.screens.LoungePaneText
 import app.semaphorechat.android.screens.Navigator
+import app.semaphorechat.android.screens.LoungeSettler
 import app.semaphorechat.android.screens.Route
-import app.semaphorechat.android.screens.SettleDefaults
 import app.semaphorechat.android.screens.TextChannelItem
 import app.semaphorechat.android.screens.frameOf
 import app.semaphorechat.android.screens.phonePaneOf
-import app.semaphorechat.android.screens.settle
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,24 +79,21 @@ class TabletLayoutRobolectricTest {
     )
     private val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
     private val navigator = Navigator(Route.Community("c1"))
-    private var range by mutableStateOf(WidthRange.Wide)
-    private val lastViewed = mutableMapOf<String, String>()
+    private val width = MutableStateFlow(WidthRange.Wide)
+    private val channelLoads = MutableStateFlow<Load<CommunityChannels>>(Load.Ready(channels))
+    private val settler = LoungeSettler(navigator, width) { channelLoads }
     private lateinit var scroll: LazyListState
     private var chatInPane: Boolean? = null
     private var chatBeside: Boolean? = null
 
     private fun pane(label: String) = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, label))
 
-    /** [AppModel]'s settle collector and Screens' Lounge branch, over stand-in panes. */
+    /** The production settler and Screens' Lounge branch, over stand-in panes. */
     @Composable
     private fun Lounge() {
         val stack by navigator.stack.collectAsState()
-        val current = range
-        LaunchedEffect(stack, current) {
-            (stack.last() as? Route.Channel)?.let { lastViewed[it.communityId] = it.channelId }
-            settle(stack, current, SettleDefaults(channels = mapOf("c1" to Load.Ready(channels)), lastViewed = lastViewed))
-                ?.let { navigator.push(it) }
-        }
+        val current by width.collectAsState()
+        LaunchedEffect(settler) { settler.run() }
         val frame = frameOf(stack) as Frame.Lounge
         CompositionLocalProvider(LocalWidthRange provides current) {
             LoungeLayout(
@@ -170,7 +167,7 @@ class TabletLayoutRobolectricTest {
         assertTrue("scrolled", newest > 0)
         val chat = scroll
 
-        rule.runOnIdle { range = WidthRange.Phone }
+        rule.runOnIdle { width.value = WidthRange.Phone }
         rule.waitForIdle()
         // A phone: the chat alone, as the screen draws itself; the list is kept but not shown.
         rule.onNodeWithText("chat in general").assertExists()
@@ -182,7 +179,7 @@ class TabletLayoutRobolectricTest {
         assertTrue("the same list state", chat === scroll)
         assertEquals("the same newest message in view on a phone", newest, scroll.firstVisibleItemIndex)
 
-        rule.runOnIdle { range = WidthRange.Compact }
+        rule.runOnIdle { width.value = WidthRange.Compact }
         rule.waitForIdle()
         rule.onNodeWithText("the channel list").assertExists()
         assertEquals(true, chatInPane)
@@ -202,7 +199,7 @@ class TabletLayoutRobolectricTest {
         assertEquals(0, scroll.firstVisibleItemScrollOffset)
 
         for (to in listOf(WidthRange.Phone, WidthRange.Compact, WidthRange.Wide)) {
-            rule.runOnIdle { range = to }
+            rule.runOnIdle { width.value = to }
             rule.waitForIdle()
             assertEquals("still at the newest message at $to", 0, scroll.firstVisibleItemIndex)
             assertEquals("still at the end at $to", 0, scroll.firstVisibleItemScrollOffset)
@@ -211,7 +208,7 @@ class TabletLayoutRobolectricTest {
 
     @Test
     fun aPhoneShowsTheListAndBackFromAChatReturnsToIt() {
-        range = WidthRange.Phone
+        width.value = WidthRange.Phone
         show()
         // A phone never settles: the list is what it shows.
         assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
@@ -247,13 +244,13 @@ class TabletLayoutRobolectricTest {
         show()
         navigator.openChannelFromList("c1", "design")
         rule.waitForIdle()
-        rule.runOnIdle { range = WidthRange.Phone }
+        rule.runOnIdle { width.value = WidthRange.Phone }
         rule.waitForIdle()
         assertTrue(navigator.back(WidthRange.Phone))
         rule.waitForIdle()
         rule.onNodeWithText("the channel list").assertExists()
         rule.onNodeWithText("chat in design").assertDoesNotExist()
-        rule.runOnIdle { range = WidthRange.Compact }
+        rule.runOnIdle { width.value = WidthRange.Compact }
         rule.waitForIdle()
         rule.onNodeWithText("chat in design").assertExists()
         rule.onNodeWithText("the channel list").assertExists()

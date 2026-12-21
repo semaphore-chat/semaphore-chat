@@ -181,7 +181,7 @@ fun VoiceCallScreen(
     }
     if (fullscreen && sharer != null) {
         // Over the whole Lounge frame when there is one (Compact and Wide), not inside the centre island.
-        Overlay {
+        Overlay(fullscreen = true) {
             FullscreenShare(
                 model,
                 sharer,
@@ -244,7 +244,7 @@ fun VoiceCallScreen(
             }
             CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk)
         }
-        ParticipantSheet(model, participants)
+        Overlay { ParticipantSheet(model, participants) }
     }
 }
 

@@ -54,9 +54,10 @@ fun Sheet(
     onBack: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // Registered while open, after the screen's own handlers: the topmost layer takes the Back.
-    BackHandler(enabled = open, onBack = onBack ?: onClose)
     if (!open) return
+    // Only while open: a closed sheet must not hold a Back callback under a page that composes
+    // after it (the newest callback wins, so Back would go to that page instead of the sheet).
+    BackHandler(onBack = onBack ?: onClose)
     val palette = Kit.palette
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val maxSheet = maxHeight * 0.85f
