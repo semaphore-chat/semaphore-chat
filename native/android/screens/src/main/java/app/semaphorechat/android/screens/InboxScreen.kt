@@ -58,7 +58,9 @@ import app.semaphorechat.android.kit.TabsVariant
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.personColour
 
 private const val INBOX_SKELETON_ROWS = 6
@@ -169,6 +171,7 @@ fun InboxLeft(
 
 @Composable
 private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActions, friends: FriendsSummary?, selectedDmId: String?, friendsSelected: Boolean) {
+    val inListColumn = LocalWidthRange.current != WidthRange.Phone
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Text(InboxText.TITLE, variant = TextVariant.Title, heading = true) }
@@ -177,7 +180,8 @@ private fun InboxPane(inbox: InboxModel, format: ChatFormat, actions: InboxActio
         friends?.let { FriendsEntry(it, selected = friendsSelected, onClick = actions.onOpenFriends) }
         Tabs(
             tabs = InboxTab.entries.map { tab ->
-                TabItem(tab.name, tab.label, count = inbox.counts.of(tab).takeIf { it > 0 })
+                // In the list column beside a page the labels need the room; the rows carry the badges.
+                TabItem(tab.name, tab.label, count = inbox.counts.of(tab).takeIf { it > 0 && !inListColumn })
             },
             value = inbox.tab.name,
             onChange = { id -> actions.onTab(InboxTab.valueOf(id)) },
@@ -299,7 +303,12 @@ private fun DmRow(dm: DmItem, format: ChatFormat, selected: Boolean, onClick: ()
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (dm.preview != null && dm.atMs != null) {
-                    Text(format.listTime(dm.atMs), variant = TextVariant.Meta, tone = TextTone.Secondary)
+                    // On the accent fill the time takes the row's on-accent ink, as the primary and the preview do.
+                    Text(
+                        format.listTime(dm.atMs),
+                        variant = TextVariant.Meta,
+                        tone = if (selected) TextTone.Default else TextTone.Secondary,
+                    )
                 }
                 if (dm.unread > 0) {
                     Badge(label = InboxText.newMessages(dm.unread), count = dm.unread, tone = BadgeTone.Danger)
@@ -317,6 +326,7 @@ private fun DmRow(dm: DmItem, format: ChatFormat, selected: Boolean, onClick: ()
 @Composable
 private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> Unit, onOptions: () -> Unit) {
     val author = mention.author
+    val listColumn = LocalWidthRange.current != WidthRange.Phone
     ListRow(
         mention.title,
         secondary = mention.preview,
@@ -334,7 +344,9 @@ private fun MentionRow(mention: MentionItem, format: ChatFormat, onClick: () -> 
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs), verticalAlignment = Alignment.CenterVertically) {
                 Text(format.listTime(mention.atMs), variant = TextVariant.Meta, tone = TextTone.Secondary)
                 if (!mention.read && mention.isMention) Icon(Icons.AtSign, size = IconSize.Sm, colour = Kit.palette.accentText)
-                IconButton(Icons.EllipsisVertical, label = InboxText.OPTIONS, onClick = onOptions, size = ButtonSize.Sm)
+                // The long press opens the same options; in the list column beside a page the
+                // button's room goes to the title.
+                if (!listColumn) IconButton(Icons.EllipsisVertical, label = InboxText.OPTIONS, onClick = onOptions, size = ButtonSize.Sm)
             }
         },
         onClick = onClick,

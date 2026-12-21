@@ -367,7 +367,14 @@ private fun CommunityHome(
                         decorative = true,
                         picture = home.community.iconFileId,
                     )
-                    Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true, modifier = Modifier.weight(1f))
+                    // Beside a page the list column is narrow: the next smaller name style, so an ordinary name fits.
+                    Text(
+                        home.community.name,
+                        variant = if (LocalWidthRange.current == WidthRange.Phone) TextVariant.Title else TextVariant.Name,
+                        heading = true,
+                        truncate = true,
+                        modifier = Modifier.weight(1f),
+                    )
                     // The way in to the members on a phone (layouts.md): "N online", or
                     // "Members" while no count is known.
                     // Beside a conversation (Compact and Wide) the name needs the room: the chat's

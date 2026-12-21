@@ -130,11 +130,15 @@ class TabletLayoutRobolectricTest {
             scroll = rememberLazyListState()
             Column {
                 Text("chat in ${route.channelId}")
-                LazyColumn(Modifier.testTag("messages"), state = scroll) { items((0 until 60).toList()) { Text("message $it") } }
+                // Reversed like the real chat: item 0 is the newest message, at the bottom, and the list anchors there.
+                LazyColumn(Modifier.testTag("messages"), state = scroll, reverseLayout = true) { items((0 until MESSAGES).toList()) { Text("message $it") } }
                 BasicTextField(draft, { draft = it }, Modifier.testTag("draft"))
             }
         }
     }
+
+    /** Enough rows that the list is not clamped at its oldest end in a tall window (then the newest in view moves). */
+    private val MESSAGES = 600
 
     private fun show() {
         rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
@@ -159,10 +163,11 @@ class TabletLayoutRobolectricTest {
     fun theDraftAndTheScrollPositionSurviveAWidthChangeInOneComposition() {
         show()
         rule.onNodeWithTag("draft").performTextInput("half a thought")
-        rule.onNodeWithTag("messages").performScrollToIndex(30)
+        rule.onNodeWithTag("messages").performScrollToIndex(MESSAGES / 2)
         rule.waitForIdle()
-        val first = scroll.firstVisibleItemIndex
-        assertTrue("scrolled", first > 0)
+        // The newest message in view: the list's anchor, at the bottom of a reversed list.
+        val newest = scroll.firstVisibleItemIndex
+        assertTrue("scrolled", newest > 0)
         val chat = scroll
 
         rule.runOnIdle { range = WidthRange.Phone }
@@ -175,16 +180,33 @@ class TabletLayoutRobolectricTest {
         assertEquals(false, chatBeside)
         rule.onNodeWithTag("draft").assertExists()
         assertTrue("the same list state", chat === scroll)
-        // The window is a different height, so the first row on screen may differ by one or two.
-        assertTrue("the scroll position", kotlin.math.abs(first - scroll.firstVisibleItemIndex) <= 3)
+        assertEquals("the same newest message in view on a phone", newest, scroll.firstVisibleItemIndex)
 
         rule.runOnIdle { range = WidthRange.Compact }
         rule.waitForIdle()
         rule.onNodeWithText("the channel list").assertExists()
         assertEquals(true, chatInPane)
         assertTrue("the same list state after unfolding", chat === scroll)
-        assertTrue(kotlin.math.abs(first - scroll.firstVisibleItemIndex) <= 3)
+        assertEquals("the same newest message in view after unfolding", newest, scroll.firstVisibleItemIndex)
         rule.onNodeWithText("half a thought", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aListAtTheNewestMessageStaysThereAcrossAWidthChange() {
+        show()
+        rule.onNodeWithTag("messages").performScrollToIndex(MESSAGES / 2)
+        rule.waitForIdle()
+        rule.onNodeWithTag("messages").performScrollToIndex(0)
+        rule.waitForIdle()
+        assertEquals(0, scroll.firstVisibleItemIndex)
+        assertEquals(0, scroll.firstVisibleItemScrollOffset)
+
+        for (to in listOf(WidthRange.Phone, WidthRange.Compact, WidthRange.Wide)) {
+            rule.runOnIdle { range = to }
+            rule.waitForIdle()
+            assertEquals("still at the newest message at $to", 0, scroll.firstVisibleItemIndex)
+            assertEquals("still at the end at $to", 0, scroll.firstVisibleItemScrollOffset)
+        }
     }
 
     @Test

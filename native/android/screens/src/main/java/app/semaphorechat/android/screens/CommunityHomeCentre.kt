@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,8 +54,9 @@ fun CommunityHomeCentre(home: CommunityHomeModel?, onOpenMembers: (() -> Unit)?,
         Text(home.community.name, variant = TextVariant.Title, heading = true, truncate = true)
         when (val channels = home.channels) {
             Load.Loading -> {
-                Skeleton(SkeletonShape.TextLines())
-                Skeleton(SkeletonShape.TextLines())
+                // Bars the width of a dialog at most: across a wide centre they read as a page of text.
+                Skeleton(SkeletonShape.TextLines(), Modifier.widthIn(max = Tokens.Layout.DialogSm))
+                Skeleton(SkeletonShape.TextLines(), Modifier.widthIn(max = Tokens.Layout.DialogSm))
             }
             is Load.Failed -> Alert(
                 AlertSeverity.Danger,

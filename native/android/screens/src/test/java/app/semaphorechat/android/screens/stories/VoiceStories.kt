@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.layout.PhonePane
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.kit.stories.voiceRoom
@@ -305,6 +307,13 @@ val VOICE_STORIES: List<Story> = listOf(
             onLeave = none,
             onStopWatching = none,
         )
+    },
+    // At tablet sizes the share covers the whole window, dock and list included, as on a phone.
+    Story("screen-voice-share-fullscreen-wide", ALL_STORY_SIZES) {
+        val people = sharing(CLEAN(3), 1)
+        WideLounge(phonePane = PhonePane.Centre) {
+            VoiceCallScreen(call(people = people), none, none, none, none, none, focusedShare = people[1].id, fullscreenOpen = true)
+        }
     },
     Story("screen-voice-share-fullscreen-no-controls") {
         val people = sharing(CLEAN(3), 1)

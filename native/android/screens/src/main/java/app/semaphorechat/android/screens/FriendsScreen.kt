@@ -96,7 +96,7 @@ fun FriendsEntry(summary: FriendsSummary, selected: Boolean = false, onClick: ()
         FriendsText.TITLE,
         modifier = Modifier.testTag(FriendsText.ENTRY_TAG),
         secondary = FriendsText.entryLine(summary),
-        leading = { Icon(Icons.Users, size = IconSize.Lg, colour = Kit.palette.textSecondary) },
+        leading = { Icon(Icons.Users, size = IconSize.Lg, colour = if (selected) Kit.palette.onAccent else Kit.palette.textSecondary) },
         trailing = if (summary.incoming > 0) {
             { Badge(label = FriendsText.requests(summary.incoming), count = summary.incoming, tone = BadgeTone.Danger) }
         } else {

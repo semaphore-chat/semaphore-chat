@@ -28,6 +28,8 @@ import app.semaphorechat.android.kit.layout.LocalDetailBeside
 import app.semaphorechat.android.kit.layout.LocalInPane
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.stories.STORY_THEMES
+import app.semaphorechat.android.kit.voice.FocusedShareText
+import app.semaphorechat.android.kit.voice.VoiceParticipant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -158,6 +160,52 @@ class LoungeLayoutTest {
     }
 
     @Test
+    fun aFullscreenShareCoversTheWholeWindowAndBackLeavesIt() {
+        val me = VoiceParticipant("me", "Me", self = true)
+        val bob = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob", screenWatched = true)
+        themed {
+            Lounge(phonePane = PhonePane.Centre, centre = {
+                VoiceCallScreen(
+                    VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bob)),
+                    {}, {}, {}, {}, {},
+                    focusedShare = "bob",
+                )
+            })
+        }
+        rule.onNodeWithTag(VoiceCallText.FULLSCREEN_TAG).assertDoesNotExist()
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).performClick()
+        rule.waitForIdle()
+        val window = rule.onRoot().getUnclippedBoundsInRoot()
+        val share = rule.onNodeWithTag(VoiceCallText.FULLSCREEN_TAG).getUnclippedBoundsInRoot()
+        assertEquals("from the window's left edge, over the dock and the list", window.left, share.left)
+        assertEquals(window.top, share.top)
+        assertEquals("to the window's right edge", window.right, share.right)
+        assertEquals(window.bottom, share.bottom)
+
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(VoiceCallText.FULLSCREEN_TAG).assertDoesNotExist()
+        rule.onNodeWithContentDescription(FocusedShareText.FULLSCREEN).assertExists()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w673dp-h841dp-xhdpi")
+    fun aFullscreenShareCoversTheWholeWindowAtCompactToo() {
+        val bob = VoiceParticipant("bob", "Bob", screenTrack = "screen-bob", screenWatched = true)
+        themed {
+            Lounge(phonePane = PhonePane.Centre, centre = {
+                VoiceCallScreen(VoiceCallModel("Lounge", CallStatus.Connected, listOf(bob)), {}, {}, {}, {}, {}, focusedShare = "bob", fullscreenOpen = true)
+            })
+        }
+        val window = rule.onRoot().getUnclippedBoundsInRoot()
+        val share = rule.onNodeWithTag(VoiceCallText.FULLSCREEN_TAG).getUnclippedBoundsInRoot()
+        assertEquals(window.left, share.left)
+        assertEquals(window.right, share.right)
+        assertEquals(window.top, share.top)
+        assertEquals(window.bottom, share.bottom)
+    }
+
+    @Test
     fun theAllCommunitiesSheetIsOverTheFrame() {
         themed { Lounge(allOpen = true) }
         rule.onNodeWithTag(LoungeTags.SHEET).assertExists()
@@ -230,6 +278,45 @@ class LoungeLayoutTest {
     fun noCommunityDrawsNothing() {
         themed { CommunityHomeCentre(null, null, {}) }
         assertFalse(rule.onRoot().fetchSemanticsNode().children.any())
+    }
+
+    private val mention = MentionItem("m1", "Priya in #design", "Mentioned you", null, 0L, read = false, isMention = true)
+
+    @Composable
+    private fun InboxWithMention() = InboxScreen(
+        communities = Load.Ready(communities),
+        inbox = InboxModel(
+            tab = InboxTab.All,
+            counts = InboxCounts(directMessages = 5, mentions = 2),
+            dms = Load.Ready(emptyList()),
+            mentions = Load.Ready(listOf(mention)),
+        ),
+        format = ChatFormat.fixed(1_789_763_400_000L),
+        actions = InboxActions(),
+        allOpen = false,
+        sheetQuery = "",
+        onSheetQuery = {},
+        onOpenCommunity = {},
+        onOpenAll = {},
+        onCloseAll = {},
+        centre = { Text("A conversation") },
+    )
+
+    @Test
+    fun theListColumnKeepsTheTabLabelsWholeAndTheMentionTitleByLeavingOutCountsAndDots() {
+        themed { InboxWithMention() }
+        rule.onNodeWithContentDescription("Messages").assertExists()
+        rule.onNodeWithContentDescription("Messages, 5").assertDoesNotExist()
+        rule.onNodeWithContentDescription(InboxText.OPTIONS).assertDoesNotExist()
+        rule.onNodeWithText("Priya in #design").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+    fun aPhoneKeepsTheTabCountsAndTheMentionOptionsButton() {
+        themed { InboxWithMention() }
+        rule.onNodeWithContentDescription("Messages, 5").assertExists()
+        rule.onNodeWithContentDescription(InboxText.OPTIONS).assertExists()
     }
 
     @Test

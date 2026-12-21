@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -97,6 +98,7 @@ object VoiceCallText {
     const val OPEN_SETTINGS = "Open settings"
     const val NOT_NOW = "Not now"
     const val EXIT_FULLSCREEN = "Exit fullscreen"
+    const val FULLSCREEN_TAG = "fullscreen-share"
     const val SHOW_CONTROLS = "Show controls"
     const val HIDE_CONTROLS = "Hide controls"
 }
@@ -141,9 +143,11 @@ fun VoiceCallScreen(
     onFlipCamera: () -> Unit = {},
     /** The activity's window while a share is fullscreen; the app supplies it, stories leave it alone. */
     fullscreenWindow: FullscreenWindow = NoFullscreenWindow,
+    /** A story opens on the focused share fullscreen. */
+    fullscreenOpen: Boolean = false,
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
-    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var fullscreen by rememberSaveable { mutableStateOf(fullscreenOpen) }
     // A share that ended (or someone who left) takes its large view with it, fullscreen included.
     val sharer = model.participants.firstOrNull { it.id == focusedId && it.screenTrack != null && !it.self }
     // Forget the focus once its sharer is gone: the same person sharing again opens in the grid,
@@ -176,18 +180,21 @@ fun VoiceCallScreen(
         fullscreen = false
     }
     if (fullscreen && sharer != null) {
-        FullscreenShare(
-            model,
-            sharer,
-            fullscreenWindow,
-            onExit = { fullscreen = false },
-            onMute = onMute,
-            onDeafen = onDeafen,
-            onLeave = onLeave,
-            modifier = modifier,
-            onVideoTiles = onVideoTiles,
-            onStopWatching = stopWatching,
-        )
+        // Over the whole Lounge frame when there is one (Compact and Wide), not inside the centre island.
+        Overlay {
+            FullscreenShare(
+                model,
+                sharer,
+                fullscreenWindow,
+                onExit = { fullscreen = false },
+                onMute = onMute,
+                onDeafen = onDeafen,
+                onLeave = onLeave,
+                modifier = modifier,
+                onVideoTiles = onVideoTiles,
+                onStopWatching = stopWatching,
+            )
+        }
         return
     }
     PaneBox(modifier) {
@@ -280,7 +287,7 @@ fun FullscreenShare(
     }
     BackHandler(enabled = true) { onExit() }
     val palette = Kit.palette
-    BoxWithConstraints(modifier.fillMaxSize().background(palette.standOutFill(Kit.surface))) {
+    BoxWithConstraints(modifier.fillMaxSize().testTag(VoiceCallText.FULLSCREEN_TAG).background(palette.standOutFill(Kit.surface))) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.roundToPx() }
         val heightPx = with(density) { maxHeight.roundToPx() }
