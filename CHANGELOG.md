@@ -95,7 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A looping replay preview in the native desktop app no longer stops at the end of the selection.** It stopped when the player reached the end before its jump back to the start landed. (#1346)
 - **The Android app no longer shows an empty channel list for a moment when a community first loads.** The list could be read just before it arrived and its "loaded" state just after, so an empty list was shown as loaded until the next update (#1053). (#1217)
 - **In the native desktop call view's Sidebar on a phone-width or narrow portrait window, the marks and buttons on a strip tile no longer stick out above its picture.** They were placed against the tile's 120 px row, not its picture, so on a 390 px window they sat above the picture's top edge, and in a wider portrait window (such as 700 by 900) the picture was taller than its row. A strip tile is now exactly its picture, sized to fit the row.
-- CI only, no change for users: a failing Microsoft package server no longer fails the end-to-end and Electron checks. (#PRN)
+- CI only, no change for users: a failing Microsoft package server no longer fails the end-to-end and Electron checks. (#1389)
 
 ## [0.13.4] - 2026-12-08
 
