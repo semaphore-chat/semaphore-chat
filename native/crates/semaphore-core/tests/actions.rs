@@ -1702,7 +1702,7 @@ async fn a_refused_unpin_goes_back_to_what_someone_else_confirmed() {
 }
 
 #[tokio::test]
-async fn a_refused_pin_leaves_a_queued_unpin_sent_nowhere() {
+async fn a_refused_pin_still_sends_the_queued_unpin() {
     let id = uuid(1);
     let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
     let pin_gate = rig.backend.hold_next_action();
@@ -1730,8 +1730,8 @@ async fn a_refused_pin_leaves_a_queued_unpin_sent_nowhere() {
     rig.sync();
     assert_eq!(
         rig.backend.action_calls(),
-        vec![format!("pin {id}")],
-        "the unpin wasn't needed"
+        vec![format!("pin {id}"), format!("unpin {id}")],
+        "the pin may have reached the server, so the unpin is sent"
     );
     assert!(!rig.row(&id).pinned);
 }
@@ -1751,7 +1751,7 @@ async fn a_409_means_the_server_already_agrees() {
 }
 
 #[tokio::test]
-async fn rapid_changes_send_only_the_last_wish() {
+async fn rapid_changes_send_the_first_and_the_last_wish() {
     let id = uuid(1);
     let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
     let pin_gate = rig.backend.hold_next_action();
@@ -1785,7 +1785,11 @@ async fn rapid_changes_send_only_the_last_wish() {
     assert!(unpin.await.unwrap().is_ok());
     assert!(second.await.unwrap().is_ok());
     rig.sync();
-    assert_eq!(rig.backend.action_calls(), vec![format!("pin {id}")]);
+    assert_eq!(
+        rig.backend.action_calls(),
+        vec![format!("pin {id}"), format!("pin {id}")],
+        "the unpin in the middle isn't sent"
+    );
     assert!(rig.row(&id).pinned);
 }
 
@@ -2092,5 +2096,306 @@ async fn an_answer_after_sign_out_leaves_the_next_session_alone() {
         "an answer for an ended session"
     );
     rig.sync();
+    assert!(rig.row(&id).reactions.is_empty());
+}
+
+fn pinned_event(id: &str, by: &str) -> semaphore_core::realtime::RealtimeEvent {
+    event(
+        "messagePinned",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "pinnedBy": by,
+            "pinnedAt": "2026-09-22T19:00:00.000Z",
+        }),
+    )
+}
+
+fn unpinned_event(id: &str, by: &str) -> semaphore_core::realtime::RealtimeEvent {
+    event(
+        "messageUnpinned",
+        json!({ "messageId": id, "channelId": CHANNEL, "unpinnedBy": by }),
+    )
+}
+
+/// The message as the server has it, for when core reads it again.
+fn serve(rig: &Rig, message: MessageDto) {
+    rig.backend
+        .actions
+        .found
+        .lock()
+        .unwrap()
+        .insert(message.id.clone(), message);
+}
+
+fn pinned_by(id: &str, by: &str) -> MessageDto {
+    let mut value = message_json(id, "ava", "x");
+    value["pinned"] = json!(true);
+    value["pinnedBy"] = json!(by);
+    value["pinnedAt"] = json!("2026-09-22T19:00:00.000Z");
+    dto(value)
+}
+
+/// Runs a pin or unpin of the first message until its request is held at the backend.
+async fn held_pin(
+    rig: &mut Rig,
+    pinned: bool,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<(), CoreError>>,
+) {
+    held(rig, move |core| {
+        Box::pin(async move {
+            if pinned {
+                core.pin_message(uuid(1), None).await
+            } else {
+                core.unpin_message(uuid(1), None).await
+            }
+        })
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_unpin_is_sent_after_a_pin_whose_answer_was_lost() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, pin) = held_pin(&mut rig, true).await;
+    let core = rig.core.clone();
+    let unpin_id = id.clone();
+    let unpin = tokio::spawn(async move { core.unpin_message(unpin_id, None).await });
+    until(&mut rig, "the unpin shows", |rig| !rig.row(&id).pinned).await;
+    rig.backend.fail_next("pin", refusal(0, "NETWORK"));
+    gate.send(()).unwrap();
+    assert!(pin.await.unwrap().is_err());
+    unpin.await.unwrap().unwrap();
+    // The pin did reach the server: its event comes late.
+    rig.core.ingest(pinned_event(&id, ME));
+    rig.sync();
+    assert!(rig.backend.action_calls().contains(&format!("unpin {id}")));
+}
+
+#[tokio::test]
+async fn a_remove_is_sent_after_an_add_whose_answer_was_lost() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, add) = held(&mut rig, |core| {
+        Box::pin(async move { core.add_reaction(uuid(1), "👍".into()).await })
+    })
+    .await;
+    let core = rig.core.clone();
+    let remove_id = id.clone();
+    let remove = tokio::spawn(async move { core.remove_reaction(remove_id, "👍".into()).await });
+    until(&mut rig, "the removal shows", |rig| {
+        rig.row(&id).reactions.is_empty()
+    })
+    .await;
+    rig.backend.fail_next("add_reaction", refusal(0, "NETWORK"));
+    gate.send(()).unwrap();
+    assert!(add.await.unwrap().is_err());
+    remove.await.unwrap().unwrap();
+    assert!(
+        rig.backend
+            .action_calls()
+            .contains(&format!("remove_reaction {id} 👍"))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_pin_keeps_what_a_reconnect_read() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, pin) = held_pin(&mut rig, true).await;
+    rig.core.ingest(dropped());
+    rig.backend.set_messages(vec![pinned_by(&id, ME)]);
+    serve(&rig, pinned_by(&id, ME));
+    rig.core.ingest(connected());
+    rig.settle().await;
+    assert!(rig.row(&id).pinned, "precondition");
+    rig.backend.fail_next("pin", refusal(0, "NETWORK"));
+    gate.send(()).unwrap();
+    assert!(pin.await.unwrap().is_err());
+    rig.settle().await;
+    assert!(rig.row(&id).pinned, "the server has it pinned");
+}
+
+#[tokio::test]
+async fn a_409_keeps_who_pinned_it() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, pin) = held_pin(&mut rig, true).await;
+    rig.core.ingest(pinned_event(&id, "ava"));
+    serve(&rig, pinned_by(&id, "ava"));
+    rig.backend.fail_next("pin", refusal(409, "CONFLICT"));
+    gate.send(()).unwrap();
+    pin.await.unwrap().unwrap();
+    rig.settle().await;
+    assert_eq!(
+        rig.row(&id).pinned_by.as_ref().map(|user| user.id.as_str()),
+        Some("ava")
+    );
+}
+
+#[tokio::test]
+async fn a_409_does_not_undo_a_later_event() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, pin) = held_pin(&mut rig, true).await;
+    rig.core.ingest(pinned_event(&id, "ava"));
+    rig.core.ingest(unpinned_event(&id, "ava"));
+    serve(&rig, message(&id, "ava", "x"));
+    rig.backend.fail_next("pin", refusal(409, "CONFLICT"));
+    gate.send(()).unwrap();
+    pin.await.unwrap().unwrap();
+    rig.settle().await;
+    assert!(!rig.row(&id).pinned, "ava unpinned it last");
+}
+
+#[tokio::test]
+async fn a_failed_unpin_the_socket_confirmed_stays_out_of_the_list() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![pinned_by(&id, "ava")]).await;
+    rig.backend.set_pins(&[pinned_by(&id, "ava")]);
+    rig.core.pinned_messages(CHANNEL.into());
+    rig.settle().await;
+    let (gate, unpin) = held_pin(&mut rig, false).await;
+    rig.backend.set_pins(&[]);
+    serve(&rig, message(&id, "ava", "x"));
+    rig.core.ingest(unpinned_event(&id, ME));
+    rig.settle().await;
+    rig.backend.fail_next("unpin", refusal(0, "NETWORK"));
+    gate.send(()).unwrap();
+    assert!(unpin.await.unwrap().is_err());
+    rig.settle().await;
+    assert!(!rig.row(&id).pinned);
+    assert!(
+        rig.core.pinned_messages(CHANNEL.into()).rows.is_empty(),
+        "no ghost in the pins list"
+    );
+}
+
+#[tokio::test]
+async fn an_unpin_that_failed_although_it_was_applied_leaves_no_ghost() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![pinned_by(&id, "ava")]).await;
+    rig.backend.set_pins(&[pinned_by(&id, "ava")]);
+    rig.core.pinned_messages(CHANNEL.into());
+    rig.settle().await;
+    let (gate, unpin) = held_pin(&mut rig, false).await;
+    // The server unpinned it; the answer and the event were lost.
+    rig.backend.set_pins(&[]);
+    serve(&rig, message(&id, "ava", "x"));
+    rig.backend.fail_next("unpin", refusal(0, "NETWORK"));
+    gate.send(()).unwrap();
+    assert!(unpin.await.unwrap().is_err());
+    rig.settle().await;
+    assert!(!rig.row(&id).pinned);
+    assert!(rig.core.pinned_messages(CHANNEL.into()).rows.is_empty());
+}
+
+#[tokio::test]
+async fn an_unpin_whose_answer_is_lost_ends_pinned_when_the_server_has_it_pinned() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![pinned_by(&id, "ava")]).await;
+    rig.backend.set_pins(&[pinned_by(&id, "ava")]);
+    rig.core.pinned_messages(CHANNEL.into());
+    rig.settle().await;
+    serve(&rig, pinned_by(&id, "ava"));
+    rig.backend.fail_next("unpin", refusal(0, "NETWORK"));
+    assert!(rig.core.unpin_message(id.clone(), None).await.is_err());
+    rig.settle().await;
+    assert!(rig.row(&id).pinned);
+    let list = rig.core.pinned_messages(CHANNEL.into());
+    assert_eq!(list.rows.len(), 1, "the pins list shows it");
+}
+
+#[tokio::test]
+async fn a_dropped_pin_keeps_the_events_it_heard() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (_gate, pin) = held_pin(&mut rig, true).await;
+    rig.core.ingest(pinned_event(&id, ME));
+    rig.core.ingest(unpinned_event(&id, "ava"));
+    serve(&rig, message(&id, "ava", "x"));
+    pin.abort();
+    assert!(pin.await.unwrap_err().is_cancelled());
+    rig.settle().await;
+    assert!(!rig.row(&id).pinned, "ava unpinned it last");
+}
+
+#[tokio::test]
+async fn late_echoes_do_not_skip_the_newest_wish() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    rig.core.pin_message(id.clone(), None).await.unwrap();
+    rig.core.unpin_message(id.clone(), None).await.unwrap();
+    let (gate, pin) = held_pin(&mut rig, true).await;
+    rig.core.ingest(pinned_event(&id, ME));
+    rig.core.ingest(unpinned_event(&id, ME));
+    let core = rig.core.clone();
+    let unpin_id = id.clone();
+    let unpin = tokio::spawn(async move { core.unpin_message(unpin_id, None).await });
+    until(&mut rig, "the unpin shows", |rig| !rig.row(&id).pinned).await;
+    gate.send(()).unwrap();
+    pin.await.unwrap().unwrap();
+    unpin.await.unwrap().unwrap();
+    rig.core.ingest(pinned_event(&id, ME));
+    rig.settle().await;
+    let unpins = rig
+        .backend
+        .action_calls()
+        .into_iter()
+        .filter(|call| call.starts_with("unpin"))
+        .count();
+    assert_eq!(unpins, 2, "the last unpin is sent although its echo came");
+}
+
+#[tokio::test]
+async fn a_pin_wish_survives_a_whole_message_update() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, pin) = held_pin(&mut rig, true).await;
+    rig.core.ingest(event(
+        "updateMessage",
+        json!({ "message": message_json(&id, "ava", "edited") }),
+    ));
+    rig.sync();
+    assert!(rig.row(&id).pinned, "my unfinished pin stays on top");
+    // The answer fails: the update said it was not pinned.
+    rig.backend.fail_next("pin", refusal(500, "INTERNAL"));
+    serve(&rig, message(&id, "ava", "edited"));
+    gate.send(()).unwrap();
+    assert!(pin.await.unwrap().is_err());
+    rig.settle().await;
+    assert!(
+        !rig.row(&id).pinned,
+        "the update was what the server confirmed"
+    );
+}
+
+#[tokio::test]
+async fn a_reaction_wish_survives_a_whole_message_update() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, add) = held(&mut rig, |core| {
+        Box::pin(async move { core.add_reaction(uuid(1), "👍".into()).await })
+    })
+    .await;
+    rig.core.ingest(event(
+        "updateMessage",
+        json!({ "message": message_json(&id, "ava", "edited") }),
+    ));
+    rig.sync();
+    assert!(
+        rig.row(&id)
+            .reactions
+            .iter()
+            .any(|r| r.emoji == "👍" && r.me),
+        "my unfinished reaction stays on top"
+    );
+    rig.backend
+        .fail_next("add_reaction", refusal(500, "INTERNAL"));
+    serve(&rig, message(&id, "ava", "edited"));
+    gate.send(()).unwrap();
+    assert!(add.await.unwrap().is_err());
+    rig.settle().await;
     assert!(rig.row(&id).reactions.is_empty());
 }

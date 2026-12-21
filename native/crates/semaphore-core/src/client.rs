@@ -736,6 +736,11 @@ impl Core {
         read(&self.lock())
     }
 
+    /// Whether a panic left the state lock poisoned.
+    pub(crate) fn state_poisoned(&self) -> bool {
+        self.inner.state.is_poisoned()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.inner.state.lock().expect("core state lock poisoned")
     }

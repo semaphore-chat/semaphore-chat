@@ -411,6 +411,7 @@ impl State {
             }
         }
         self.blank_for_reader(&mut dto);
+        self.adopt_whole_message(&mut dto);
         self.edit_pins(&id, |pinned| *pinned = dto.clone());
         self.w2_dm_message_changed(&dto);
         let targets = [
