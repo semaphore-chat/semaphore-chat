@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.kit.layout
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -16,6 +17,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.OverlayFrame
 import app.semaphorechat.android.kit.SurfacePadding
 
 /**
@@ -52,6 +54,25 @@ fun SettingsLayout(
     /** Whether the shown pane is a named landmark on a phone too (false keeps a phone's semantics as they were). */
     phonePaneTitles: Boolean = true,
 ) {
+    // Over the whole frame: a page's sheets and dialogs cover both panes, the call slot and the
+    // gutters, not the island of the pane that asked.
+    OverlayFrame {
+        SettingsPanes(nav, navLabel, content, contentLabel, callSlot, phonePane, modifier, phoneContentBare, phonePaneTitles)
+    }
+}
+
+@Composable
+private fun SettingsPanes(
+    nav: @Composable () -> Unit,
+    navLabel: String,
+    content: @Composable () -> Unit,
+    contentLabel: String,
+    callSlot: (@Composable () -> Unit)? = null,
+    phonePane: PhonePane = PhonePane.Left,
+    modifier: Modifier = Modifier,
+    phoneContentBare: Boolean = false,
+    phonePaneTitles: Boolean = true,
+) {
     val phone = LocalWidthRange.current == WidthRange.Phone
     val bare = phone && phoneContentBare && phonePane == PhonePane.Centre
     val inPane by rememberUpdatedState(!bare)
@@ -73,7 +94,8 @@ fun SettingsLayout(
         content = {
             PaneHost(shown = navShown, label = if (phone && !phonePaneTitles) null else navLabel, focus = focus, index = 0) {
                 Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-                    CompositionLocalProvider(LocalInPane provides true) { nav() }
+                    // A Box: a page's siblings (its dialogs) stack, not queue in the island's column.
+                    Box(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalInPane provides true) { nav() } }
                 }
             }
             Slot(callSlot)
@@ -81,7 +103,7 @@ fun SettingsLayout(
                 if (bare) {
                     movableContent()
                 } else {
-                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { movableContent() }
+                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { Box(Modifier.fillMaxSize()) { movableContent() } }
                 }
             }
         },

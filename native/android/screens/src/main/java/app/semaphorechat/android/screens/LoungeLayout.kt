@@ -8,19 +8,8 @@
 
 package app.semaphorechat.android.screens
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import app.semaphorechat.android.kit.OverlayFrame
 import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.ThreeIslands
@@ -54,7 +43,7 @@ fun loungeCentreLabel(detail: Route?): String = when (detail) {
  * dock and the call slot then wait). The other pane stays composed.
  *
  * Sheets that belong to a pane (a community's menu, a mention's options) are drawn with
- * [Overlay], over the whole frame and not inside their island.
+ * [Overlay][app.semaphorechat.android.kit.Overlay], over the whole frame and not inside their island.
  */
 @Composable
 fun LoungeLayout(
@@ -81,89 +70,50 @@ fun LoungeLayout(
     phonePane: PhonePane = PhonePane.Left,
     callSlot: (@Composable () -> Unit)? = null,
 ) {
-    val host = remember { OverlayHost() }
     val phone = LocalWidthRange.current == WidthRange.Phone
     // A phone's detail is its own whole screen: no dock bar, and the call bar stays at the top.
     val bare = phone && phonePane == PhonePane.Centre
-    val fullscreen = host.entries.any { it.fullscreen }
-    Box(Modifier.fillMaxSize()) {
-        // A fullscreen viewer or share covers the frame: screen readers must not reach what is
-        // behind it.
-        Box(Modifier.fillMaxSize().then(if (fullscreen) Modifier.clearAndSetSemantics { } else Modifier)) {
-            CompositionLocalProvider(LocalOverlayHost provides host) {
-                ThreeIslands(
-                    left = left,
-                    leftLabel = leftLabel,
-                    centre = centre,
-                    centreLabel = centreLabel,
-                    dock = if (bare) {
-                        null
-                    } else {
-                        {
-                            CommunityDock(
-                                communities,
-                                current,
-                                inboxCurrent,
-                                inboxCount,
-                                onOpenCommunity,
-                                onOpenInbox,
-                                onOpenAll,
-                                onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
-                            )
-                        }
-                    },
-                    callSlot = if (phone) null else callSlot,
-                    phonePane = phonePane,
-                    phoneCentreBare = true,
-                    phonePaneTitles = false,
-                )
-            }
-            if (!bare) {
-                AllCommunitiesSheet(
-                    open = allOpen,
-                    communities = communities,
-                    current = current,
-                    query = sheetQuery,
-                    onQuery = onSheetQuery,
-                    onOpenCommunity = onOpenCommunity,
-                    onClose = onCloseAll,
-                    onOpenSettings = onOpenSettings,
-                    onSignOut = onSignOut,
-                    onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
-                    onRetry = onRetry,
-                )
-            }
+    OverlayFrame {
+        ThreeIslands(
+            left = left,
+            leftLabel = leftLabel,
+            centre = centre,
+            centreLabel = centreLabel,
+            dock = if (bare) {
+                null
+            } else {
+                {
+                    CommunityDock(
+                        communities,
+                        current,
+                        inboxCurrent,
+                        inboxCount,
+                        onOpenCommunity,
+                        onOpenInbox,
+                        onOpenAll,
+                        onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+                    )
+                }
+            },
+            callSlot = if (phone) null else callSlot,
+            phonePane = phonePane,
+            phoneCentreBare = true,
+            phonePaneTitles = false,
+        )
+        if (!bare) {
+            AllCommunitiesSheet(
+                open = allOpen,
+                communities = communities,
+                current = current,
+                query = sheetQuery,
+                onQuery = onSheetQuery,
+                onOpenCommunity = onOpenCommunity,
+                onClose = onCloseAll,
+                onOpenSettings = onOpenSettings,
+                onSignOut = onSignOut,
+                onAdd = onAddCommunity?.let { add -> { add(CommunityAddStart.Choose) } },
+                onRetry = onRetry,
+            )
         }
-        host.entries.forEach { entry -> key(entry) { entry.content() } }
-    }
-}
-
-/** What [Overlay] hands its content to: the frame that draws it over everything. */
-internal class OverlayHost {
-    class Entry(val fullscreen: Boolean, val content: @Composable () -> Unit)
-
-    val entries = mutableStateListOf<Entry>()
-}
-
-internal val LocalOverlayHost = compositionLocalOf<OverlayHost?> { null }
-
-/**
- * Draws [content] over the whole Lounge frame, not inside the pane that asks: a sheet or dialog
- * of a list or a page fills the window as it does on a phone. Outside a [LoungeLayout] it is
- * drawn where it is asked for. Its state stays with the caller. [fullscreen] also hides the frame
- * behind it from accessibility while the overlay is up.
- */
-@Composable
-fun Overlay(fullscreen: Boolean = false, content: @Composable () -> Unit) {
-    val host = LocalOverlayHost.current
-    if (host == null) {
-        content()
-        return
-    }
-    val latest by rememberUpdatedState(content)
-    val entry = remember(host, fullscreen) { OverlayHost.Entry(fullscreen) { latest() } }
-    DisposableEffect(host, entry) {
-        host.entries.add(entry)
-        onDispose { host.entries.remove(entry) }
     }
 }

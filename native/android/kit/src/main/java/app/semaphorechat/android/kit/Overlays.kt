@@ -44,8 +44,9 @@ import app.semaphorechat.android.kit.layout.WidthRange
  * A bottom sheet over the screen (the web kit's `Sheet` below the phone breakpoint): the scrim,
  * then a surface panel with rounded top corners, a title and a close button. While [open], the
  * system Back closes it before anything under it (design/behaviour/overlay-stack, rule 20); so
- * do a tap on the scrim and the close button. Draw it last inside the screen's root box, so it
- * covers the rest. With [onBack] the sheet is on a second page: a Back arrow before the title and
+ * do a tap on the scrim and the close button. Inside an [OverlayFrame] it covers the whole frame,
+ * not the pane that holds it; without one it is drawn in place (draw it last in the screen's root
+ * box). With [onBack] the sheet is on a second page: a Back arrow before the title and
  * the system Back go to the previous page, while Close and the scrim still close the sheet.
  */
 @Composable
@@ -57,9 +58,20 @@ fun Sheet(
     onBack: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Nothing registered while closed: a closed sheet must not hold a Back callback under a page
+    // that composes after it (the newest callback wins, so Back would go to that page).
     if (!open) return
-    // Only while open: a closed sheet must not hold a Back callback under a page that composes
-    // after it (the newest callback wins, so Back would go to that page instead of the sheet).
+    Overlay { SheetBody(onClose, title, modifier, onBack, content) }
+}
+
+@Composable
+private fun SheetBody(
+    onClose: () -> Unit,
+    title: String,
+    modifier: Modifier,
+    onBack: (() -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     BackHandler(onBack = onBack ?: onClose)
     val palette = Kit.palette
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {

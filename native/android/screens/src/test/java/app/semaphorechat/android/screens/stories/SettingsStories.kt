@@ -150,6 +150,13 @@ val SETTINGS_STORIES: List<Story> = listOf(
             content = { Notifications(notifications(DIRTY.copy(flagged = true))) },
         )
     },
+    // A page's question over the whole window, not inside its pane: the scrim covers the list too.
+    Story("screen-settings-wide-confirm", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { SettingsListScreen(ACCOUNT, none, {}, none, version = "0.13.0", selected = SettingsSection.Sessions) },
+            content = { Sessions(SessionsModel(Load.Ready(SESSIONS), SessionConfirm.One("s2", "Firefox on Linux"))) },
+        )
+    },
     Story("settings-list") { ListScreen() },
     Story("settings-list-sign-out-confirm") { ListScreen(SignOutPhase.Confirming) },
     Story("settings-list-sign-out-working") { ListScreen(SignOutPhase.Working) },

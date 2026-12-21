@@ -10,10 +10,19 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import app.semaphorechat.android.kit.KitPalette
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
@@ -299,5 +308,36 @@ class SettingsPagesHostRobolectricTest {
             Thread.sleep(50)
         }
         assertEquals(settled, model.navigator.stack.value)
+    }
+
+    @Test
+    fun aSessionsQuestionOpensOverTheWholeWindowAndCancels() {
+        show()
+        // Another device is signed in too, so the page has a question to ask. Its page is open
+        // before anything takes its store (a store made before is dropped by the next stack change).
+        val control = java.net.URL("$server/__control/add_session").openConnection() as java.net.HttpURLConnection
+        control.requestMethod = "POST"
+        control.doOutput = true
+        control.setRequestProperty("Content-Type", "application/json")
+        control.outputStream.use { it.write("""{"deviceName":"Other phone","ipAddress":"203.0.113.9","id":"7b8a3f10-0000-4000-8000-0000000000a2"}""".toByteArray()) }
+        check(control.responseCode == 200) { "the fake server refused add_session: ${control.responseCode}" }
+        control.inputStream.close()
+        model.openSettings()
+        model.openSettingsSection(SettingsSection.Sessions)
+        until("the other device listed") { runCatching { rule.onNodeWithTag("sign-out-others").assertExists() }.isSuccess }
+
+        tap("sign-out-others")
+
+        val panel = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, SettingsText.SIGN_OUT_OTHERS_TITLE)
+        fun inQuestion(text: String) = rule.onNode(hasText(text) and hasAnyAncestor(panel))
+        until("the question") { runCatching { inQuestion(SettingsText.SIGN_OUT_OTHERS_CONFIRM).assertExists() }.isSuccess }
+        inQuestion(SettingsText.SIGN_OUT_OTHERS_CONFIRM).assertIsDisplayed()
+        val bounds = inQuestion(SettingsText.SIGN_OUT_OTHERS_CONFIRM).getUnclippedBoundsInRoot()
+        assertTrue("the button has a real size: $bounds", bounds.height > 20.dp && bounds.width > 20.dp)
+
+        inQuestion("Cancel").performClick()
+        rule.waitForIdle()
+        until("the question gone") { runCatching { rule.onNode(panel).assertExists() }.isFailure }
+        rule.onNodeWithTag("sign-out-others").assertExists()
     }
 }

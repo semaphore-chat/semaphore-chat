@@ -93,6 +93,13 @@ val COMMUNITY_SETTINGS_STORIES: List<Story> = listOf(
             content = { Overview(OVERVIEW) },
         )
     },
+    // A row's sheet over the whole window, not inside the page's pane.
+    Story("screen-community-settings-wide-sheet", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { CommunitySettingsListScreen(LUMEN, CommunitySection.entries, onOpen = {}, onBack = {}, selected = CommunitySection.Invites) },
+            content = { Invites(InvitesPageModel(Load.Ready(rows()), open = rows()[0])) },
+        )
+    },
     // Invite people.
     Story("invite-sheet-making") { Sheet(InviteSheetModel(LUMEN)) },
     Story("invite-sheet") { Sheet(InviteSheetModel(LUMEN, link = READY)) },
