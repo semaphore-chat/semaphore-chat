@@ -72,6 +72,13 @@ impl VirtualIo {
         list.push(device(id, false));
     }
 
+    /// Makes `id` the system's default mic, as picking one in the OS does.
+    pub fn set_default_input(&self, id: &str) {
+        for input in &mut self.lock().devices.inputs {
+            input.is_default = input.id == id;
+        }
+    }
+
     /// Takes the device away, and fails any stream open on it, as a USB headset does.
     pub fn unplug(&self, id: &str) {
         let mut state = self.lock();
