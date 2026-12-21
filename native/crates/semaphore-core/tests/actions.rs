@@ -2399,3 +2399,39 @@ async fn a_reaction_wish_survives_a_whole_message_update() {
     rig.settle().await;
     assert!(rig.row(&id).reactions.is_empty());
 }
+
+/// Both of my pin events arrive after both commands answered: the first one is old news (#1411).
+#[tokio::test]
+async fn a_late_echo_of_a_pin_does_not_undo_the_unpin() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    rig.core.pin_message(id.clone(), None).await.unwrap();
+    rig.core.unpin_message(id.clone(), None).await.unwrap();
+    rig.sync();
+    assert!(!rig.row(&id).pinned);
+    let pinned = |by: &str| {
+        event(
+            "messagePinned",
+            json!({
+                "messageId": uuid(1), "channelId": CHANNEL, "pinnedBy": by,
+                "pinnedAt": "2026-09-22T19:00:00.000Z",
+            }),
+        )
+    };
+    let unpinned = || {
+        event(
+            "messageUnpinned",
+            json!({ "messageId": uuid(1), "channelId": CHANNEL, "unpinnedBy": ME }),
+        )
+    };
+    rig.core.ingest(pinned(ME));
+    rig.sync();
+    assert!(!rig.row(&id).pinned, "my own late echo");
+    rig.core.ingest(unpinned());
+    rig.sync();
+    assert!(!rig.row(&id).pinned);
+    // Both echoes are in: a later pin, mine from another device, is news.
+    rig.core.ingest(pinned(ME));
+    rig.sync();
+    assert!(rig.row(&id).pinned);
+}

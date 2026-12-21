@@ -28,7 +28,7 @@ use crate::text::{draft_to_spans_with, spans_to_text};
 use semaphore_wire::enums::{InstanceRole, MessageRemoval, RbacAction};
 use semaphore_wire::types::{self as wire, MessageDto};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Weak};
 
 /// How many reactors a tooltip names: the web's `ReactionTooltip`.
@@ -268,6 +268,9 @@ pub(crate) struct ActionsState {
     pub pending_edits: HashMap<String, PendingEdit>,
     pending_pins: HashMap<String, PendingPin>,
     pin_queues: TurnQueues,
+    /// By message id, my pin changes the server has answered but not yet echoed over the socket,
+    /// oldest first (#1411).
+    pin_echoes: HashMap<String, VecDeque<bool>>,
     pending_reactions: HashMap<(String, String), PendingReaction>,
     reaction_queues: TurnQueues,
     /// Counts reaction events per message while a reaction command of mine is unfinished.
@@ -277,6 +280,28 @@ pub(crate) struct ActionsState {
 }
 
 impl ActionsState {
+    /// An echo of mine for `message_id` arrived: true when a newer one of mine is still to come,
+    /// so this one says nothing about the message as it is.
+    fn take_pin_echo(&mut self, message_id: &str, pinned: bool) -> bool {
+        let Some(echoes) = self.pin_echoes.get_mut(message_id) else {
+            return false;
+        };
+        if echoes.front() != Some(&pinned) {
+            return false;
+        }
+        echoes.pop_front();
+        let superseded = !echoes.is_empty();
+        if !superseded {
+            self.pin_echoes.remove(message_id);
+        }
+        superseded
+    }
+
+    /// The socket dropped: an echo not heard by now never comes.
+    pub(crate) fn forget_pin_echoes(&mut self) {
+        self.pin_echoes.clear();
+    }
+
     fn reaction_wishes(&self, message_id: &str) -> Vec<(String, bool)> {
         self.pending_reactions
             .iter()
@@ -518,6 +543,9 @@ impl State {
         at: Option<jiff::Timestamp>,
     ) -> bool {
         let me = self.me_id().to_owned();
+        if by == me && self.actions.take_pin_echo(message_id, pinned) {
+            return true;
+        }
         let Some(pending) = self.actions.pending_pins.get_mut(message_id) else {
             return false;
         };
@@ -601,6 +629,10 @@ impl State {
             return false;
         };
         let command = pending.commands.remove(index);
+        if end == PinEnd::Done && !command.heard {
+            let echoes = self.actions.pin_echoes.entry(message_id.to_owned());
+            echoes.or_default().push_back(command.pinned);
+        }
         let wish = ConfirmedPin::wish(command.pinned, &me, command.at);
         let applied = match end {
             PinEnd::Done => !command.heard,

@@ -1056,6 +1056,7 @@ impl State {
                 log::debug!("socket disconnected: {reason}");
                 // Events missed from here on would make the waiting ones wrong.
                 self.w2.pending_presence.clear();
+                self.actions.forget_pin_echoes();
                 // Offline and suspended win, because they explain the drop and carry their own way back.
                 if self.connection == ConnectionState::Connected {
                     self.set_connection(ConnectionState::Disconnected);
