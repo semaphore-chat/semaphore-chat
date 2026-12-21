@@ -69,7 +69,7 @@ import app.semaphorechat.android.screens.InboxLeft
 import app.semaphorechat.android.screens.LoungeLayout
 import app.semaphorechat.android.screens.LoungePaneText
 import app.semaphorechat.android.screens.MentionOptionsSheet
-import app.semaphorechat.android.screens.Overlay
+import app.semaphorechat.android.kit.Overlay
 import app.semaphorechat.android.screens.isFirstLevelPage
 import app.semaphorechat.android.screens.loungeCentreLabel
 import app.semaphorechat.android.screens.phonePaneOf
@@ -183,22 +183,20 @@ internal fun LoungeLeft(
                 onCreateChannel = menuActions.onCreateChannel?.takeIf { menu.createChannel },
             )
             if (shown) {
-                // Over the whole frame, not inside the list's island.
-                Overlay {
-                    if (home != null && leaveActions != null) {
-                        CommunityMenuOverlay(
-                            home,
-                            CommunityLeaveModel(leavePhase, inCall),
-                            leaveActions,
-                            menu,
-                            menuActions,
-                            open = menuOpen,
-                            onClose = { menuOpen = false },
-                        )
-                    }
-                    if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
-                    if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
+                // The sheets and dialogs draw over the whole frame, not inside the list's island.
+                if (home != null && leaveActions != null) {
+                    CommunityMenuOverlay(
+                        home,
+                        CommunityLeaveModel(leavePhase, inCall),
+                        leaveActions,
+                        menu,
+                        menuActions,
+                        open = menuOpen,
+                        onClose = { menuOpen = false },
+                    )
                 }
+                if (admin != null) InviteSheetHost(admin, home?.community?.name.orEmpty())
+                if (channelAdmin != null) CreateChannelSheetHost(model, channelAdmin)
             }
         }
         Route.Inbox -> {
@@ -235,7 +233,7 @@ internal fun LoungeLeft(
                 friendsSelected = selected == Route.Friends,
             )
             LaunchedEffect(shown) { if (!shown) model.store.inbox.closeOptions() }
-            if (shown) Overlay { MentionOptionsSheet(inbox, actions) }
+            if (shown) MentionOptionsSheet(inbox, actions)
         }
         else -> Unit
     }

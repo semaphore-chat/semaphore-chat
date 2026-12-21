@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Native desktop chat:** pictures in the composer's tray as thumbnails, Download in the video player's bar, and a group DM's members grouped Online and Offline with live presence. (#1413)
 - **Native desktop navigation:** each community reopens on the text channel you last viewed, also after a restart; your account card shows your custom status, Idle or Offline. (#1413)
 - **The Android app uses the space on tablets and unfolded phones.** The channel or conversation list stays beside the chat, with the call bar under it. (#1392)
+- **The Android app uses the space on tablets and unfolded phones.** The channel or conversation list stays beside the chat, with the call bar under it, and settings show their list beside the open section. (#1392, #1404)
 - **The web and desktop (Electron) apps show when someone is idle.** An idle person gets the amber away dot and "Idle" in members, friends, DMs and profiles, and still counts as online. Your own idle or active change is sent at once. (#1381)
 - **The native desktop app shows when someone is idle.** An idle person gets the amber away dot and "Idle" in the members list, DMs, Friends and the user card, and still counts as online. (#1385)
 - **The Android app shows when someone is idle** (the amber away dot and "Idle"), and tells others you're idle while it's in the background but still connected. (#1387)
@@ -77,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **Native desktop: the call returns to your mic and speakers when they are plugged in again** (or stays on the default if they won't open), and the video player's controls stay readable over a tall video. (#1413)
+- **Android: the instance role editor and the instance settings ask before unsaved changes are left.** Leaving them by Back or a tap in the settings list now shows the "Careful" bar instead of dropping what you typed. (#1404)
 - **Pins and reactions keep what you chose, in the native apps.** On a slow connection, a message you unpinned right after pinning it could stay pinned, and tapping two reactions quickly could make one of yours disappear from your screen. (#1402)
 - **Android: joining a call right after leaving one keeps the new call running in the background.** The last call's stop could take the new call's background service down, and a slow hang-up could end the new call. The app also no longer crashes when that service, or the one that keeps it connected, is stopped and started within a few milliseconds. (#1399)
 - **A DM call you already declined or answered no longer rings a second time** when its other alert (push or live) arrives late, in the native apps. (#1395)

@@ -9,7 +9,6 @@ package app.semaphorechat.android.screens
 
 import app.semaphorechat.android.kit.chat.RemotePicture
 import app.semaphorechat.android.kit.chat.RemoteKind
-import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.LinkCard
 import app.semaphorechat.android.kit.UiDispatcher
@@ -36,7 +35,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -572,34 +570,24 @@ fun ChatScreen(
                 contentDescription = announcement
             },
     )
-    // Over the frame at two-pane, so the sheets fill the window; the picker's pictures come from
-    // the chat's own locals, which the portal is outside of.
-    val attachmentImages = LocalAttachmentImages.current
-    val remotePictures = LocalRemotePictures.current
-    Overlay {
-        CompositionLocalProvider(
-            LocalAttachmentImages provides attachmentImages,
-            LocalRemotePictures provides remotePictures,
-        ) {
-            AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
-            MessageActionsSheet(
-                actionMessage,
-                actionModel,
-                confirming,
-                onConfirmingChange = { confirming = it },
-                onClose = {
-                    actionKey = null
-                    confirming = false
-                },
-                actions,
-                onMoreReactions = emoji?.let { { key -> reactKey = key } },
-                onReplyInThread = { message -> actions.onOpenThread(message) },
-                emoji = emoji,
-            )
-            ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
-            ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
-        }
-    }
+    // The sheets draw over the frame themselves, with the chat's locals (the picker's pictures).
+    AttachSheet(attaching, onClose = { onAttachingChange(false) }, actions)
+    MessageActionsSheet(
+        actionMessage,
+        actionModel,
+        confirming,
+        onConfirmingChange = { confirming = it },
+        onClose = {
+            actionKey = null
+            confirming = false
+        },
+        actions,
+        onMoreReactions = emoji?.let { { key -> reactKey = key } },
+        onReplyInThread = { message -> actions.onOpenThread(message) },
+        emoji = emoji,
+    )
+    ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
+    ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)
     }
 }
 
@@ -1153,7 +1141,7 @@ private fun ChatList(
             )
         }
     }
-    Overlay { SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false }) }
+    SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false })
 }
 
 /** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */

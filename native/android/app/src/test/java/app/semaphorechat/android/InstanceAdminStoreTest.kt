@@ -638,6 +638,78 @@ class InstanceAdminStoreTest {
     }
 
     @Test
+    fun usersTappedWhileOpenReadsAgainAfterTheReset() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Users)
+        store.setSearch("zed")
+        advanceUntilIdle()
+        assertEquals("zed", core.queries.last().search)
+        store.startUsers()
+        assertEquals(UsersQuery(), store.model.value.users.query)
+        assertEquals("the list was read again for the empty search", UsersQuery(), core.queries.last())
+    }
+
+    @Test
+    fun theBannedTileFromTheDashboardReadsTheFilteredList() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Dashboard)
+        store.openBannedUsers()
+        // The Users page opens after it and finds its section already open: no other read is needed.
+        store.open(InstanceAdminSection.Users)
+        store.close(InstanceAdminSection.Dashboard)
+        assertEquals(UsersStatusFilter.Banned, core.queries.last().status)
+        assertEquals(InstanceAdminSection.Users, store.model.value.section)
+    }
+
+    @Test
+    fun aRoleEditorKnowsWhatIsUnsavedAndResetsToTheSavedRole() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole(null, isNew = true)
+        assertTrue("an untouched new role holds nothing", !store.model.value.roles.editor!!.hasUnsaved())
+        store.setRoleName("Moderator")
+        assertTrue(store.model.value.roles.editor!!.hasUnsaved())
+        store.flagRole()
+        assertTrue(store.model.value.roles.editor!!.flagged)
+        store.setRoleName("Moderators")
+        assertTrue("an edit takes the flag down", !store.model.value.roles.editor!!.flagged)
+        store.resetRole()
+        assertTrue(!store.model.value.roles.editor!!.hasUnsaved())
+        store.openRole("r1", isNew = false)
+        val saved = store.model.value.roles.editor!!
+        assertTrue(!saved.hasUnsaved())
+        store.setRoleName("Support team")
+        assertTrue(store.model.value.roles.editor!!.hasUnsaved())
+        store.resetRole()
+        assertEquals(saved.name, store.model.value.roles.editor!!.name)
+        assertTrue(!store.model.value.roles.editor!!.hasUnsaved())
+    }
+
+    @Test
+    fun theSettingsFormFlagsAndResets() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Settings)
+        val saved = (store.model.value.settings as Load.Ready).value
+        store.changeField(SettingsField.Name, saved.name + " Lab")
+        store.flagSettings()
+        assertTrue((store.model.value.settings as Load.Ready).value.flagged)
+        store.changeField(SettingsField.Name, saved.name + " Labs")
+        assertTrue("an edit takes the flag down", !(store.model.value.settings as Load.Ready).value.flagged)
+        store.resetSettings()
+        val reset = (store.model.value.settings as Load.Ready).value
+        assertEquals(saved.name, reset.name)
+        assertTrue(!reset.dirty)
+    }
+
+    @Test
     fun aRotationOrComingBackFromAUserKeepsTheFilters() = runTest {
         val core = FakeBackend()
         val store = InstanceAdminStore(core, this)

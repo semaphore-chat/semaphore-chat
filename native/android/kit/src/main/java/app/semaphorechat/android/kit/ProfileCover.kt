@@ -11,10 +11,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +24,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.unit.Constraints
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** The cover's test tags. */
 object ProfileCoverText {
@@ -118,8 +120,7 @@ private fun CoverFrame(
             Modifier
                 .padding(bottom = Tokens.Avatar.Xl / 2 + ring)
                 .fillMaxWidth()
-                .heightIn(max = Tokens.Layout.DialogSm / BANNER_RATIO)
-                .aspectRatio(BANNER_RATIO, matchHeightConstraintsFirst = false)
+                .bannerHeight()
                 .clip(RoundedCornerShape(Tokens.Radius.Card)),
         )
         Box(
@@ -132,6 +133,18 @@ private fun CoverFrame(
             avatar()
         }
     }
+}
+
+/**
+ * As wide as offered and 3:1, up to the height of a banner a small dialog wide. Not `heightIn` with
+ * `aspectRatio`: where both can't hold, `aspectRatio` drops the limit and the banner covers what is
+ * around it.
+ */
+private fun Modifier.bannerHeight(): Modifier = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = min((width / BANNER_RATIO).roundToInt(), (Tokens.Layout.DialogSm / BANNER_RATIO).roundToPx())
+    val placeable = measurable.measure(Constraints.fixed(width, height))
+    layout(width, height) { placeable.place(0, 0) }
 }
 
 @Composable

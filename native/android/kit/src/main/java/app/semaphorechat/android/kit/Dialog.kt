@@ -46,8 +46,9 @@ private val DIALOG_WIDTH = 400.dp
  * given, so the safe one comes first (design/guide, Dialog).
  *
  * The parent decides whether it closes: [onClose] is the system Back and a tap on the scrim, and
- * the dialog stays while [open]. Draw it last inside the screen's root, after any sheet it opens
- * from, so it covers them and takes the Back first.
+ * the dialog stays while [open]. It is drawn over the whole [OverlayFrame] when there is one, else
+ * in place (then draw it last in the screen's root); either way it is above the sheet it opens from
+ * and takes the Back first.
  */
 @Composable
 fun Dialog(
@@ -59,10 +60,22 @@ fun Dialog(
     content: (@Composable ColumnScope.() -> Unit)? = null,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
-    // Only while open: a closed dialog must not hold a Back callback under a sheet that opens
-    // after it (the newest callback wins, so the sheet would take Back from the open dialog).
-    if (open) BackHandler(onBack = onClose)
+    // Nothing registered while closed: a closed dialog must not hold a Back callback under a sheet
+    // that opens after it (the newest callback wins, so the sheet would take Back from the dialog).
     if (!open) return
+    Overlay { DialogBody(onClose, title, modifier, description, content, actions) }
+}
+
+@Composable
+private fun DialogBody(
+    onClose: () -> Unit,
+    title: String,
+    modifier: Modifier,
+    description: String?,
+    content: (@Composable ColumnScope.() -> Unit)?,
+    actions: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler(onBack = onClose)
     val palette = Kit.palette
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(

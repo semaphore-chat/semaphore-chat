@@ -226,6 +226,8 @@ fun CommunitySettingsListScreen(
     sections: List<CommunitySection>?,
     onOpen: (CommunitySection) -> Unit,
     onBack: () -> Unit,
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: CommunitySection? = null,
 ) {
     SettingsFrame(community.ifBlank { InviteText.SETTINGS }, onBack) {
         if (sections == null) {
@@ -242,6 +244,7 @@ fun CommunitySettingsListScreen(
                     size = ListRowSize.Lg,
                     leading = { Icon(section.icon(), size = IconSize.Md) },
                     chevron = true,
+                    selected = section == selected,
                     onClick = { onOpen(section) },
                     modifier = Modifier.testTag(CommunitySettingsTags.section(section)),
                 )

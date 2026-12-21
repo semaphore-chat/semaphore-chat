@@ -217,6 +217,12 @@ class Navigator(
         return if (rest.size == 1) stack else rest.dropLast(1)
     }
 
+    /** Pops back to [route] (it becomes the top). Nothing changes if it is not on the stack. */
+    fun popTo(route: Route) = change { stack ->
+        val at = stack.lastIndexOf(route)
+        if (at < 0) stack else stack.take(at + 1)
+    }
+
     /** One step back if the top is [what]'s: `false`, and nothing changes, at the root or otherwise. */
     fun popIf(what: (Route) -> Boolean): Boolean {
         var popped = false

@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Overlay
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
@@ -248,7 +249,7 @@ fun VoiceCallScreen(
             }
             CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk, onResume)
         }
-        Overlay { ParticipantSheet(model, participants) }
+        ParticipantSheet(model, participants)
     }
 }
 

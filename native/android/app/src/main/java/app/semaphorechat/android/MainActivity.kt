@@ -607,7 +607,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         )
     }
 
-    val callInSlot = range != WidthRange.Phone && frame is Frame.Lounge
+    val callInSlot = range != WidthRange.Phone && (frame is Frame.Lounge || frame is Frame.SettingsPages)
     Box {
         val route = stack.last()
         when (route) {
@@ -719,17 +719,18 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     onAddFriend = { addingFriend = true },
                 )
             }
-            is Route.Settings -> SettingsHost(model, route, updates, openWeb)
-            is Route.CommunitySettings -> CommunitySettingsHost(model, route)
-            is Route.InstanceAdmin -> InstanceAdminHost(model, route, openWeb)
-            is Route.ChannelSettings -> ChannelSettingsHost(model, route)
-            is Route.MentionGroupSettings -> MentionGroupSettingsHost(model, route)
-            is Route.RoleSettings -> RoleSettingsHost(model, route)
-            is Route.RoleMembers -> RoleMembersHost(model, route)
-            is Route.MemberRoles -> MemberRolesHost(model, route)
-            Route.PushSetup -> PushSetupHost(model)
-            Route.PushTroubleshoot -> PushTroubleshootHost(model)
-            Route.Licences -> LicencesHost(model)
+            is Route.Settings, is Route.CommunitySettings, is Route.InstanceAdmin, is Route.ChannelSettings,
+            is Route.MentionGroupSettings, is Route.RoleSettings, is Route.RoleMembers, is Route.MemberRoles,
+            Route.PushSetup, Route.PushTroubleshoot, Route.Licences -> (frame as? Frame.SettingsPages)?.let { settingsFrame ->
+                SettingsPagesHost(
+                    model = model,
+                    frame = settingsFrame,
+                    stack = stack,
+                    updates = updates,
+                    openWeb = openWeb,
+                    callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
+                )
+            }
         }
         Column(
             // At Compact and Wide the Lounge's centre island starts after its left column: the
