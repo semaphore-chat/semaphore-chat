@@ -267,7 +267,9 @@ jobs:
       - name: Smoke test packed app
         working-directory: frontend
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          # A 403 from a repository we don't use must not fail this (see e2e-tests.yml).
+          sudo apt-get update -qq || echo "apt-get update failed; trying the install anyway"
+          sudo apt-get install -y -qq xvfb
           ELECTRON_SMOKE=1 xvfb-run -a timeout 60 ./release/linux-unpacked/semaphore-chat --no-sandbox > smoke.log 2>&1 || true
           cat smoke.log
           grep -q ELECTRON_SMOKE_OK smoke.log || { echo "Electron smoke test FAILED: packed app never reached ready state (no ELECTRON_SMOKE_OK)"; exit 1; }
