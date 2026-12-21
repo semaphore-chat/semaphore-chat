@@ -84,6 +84,14 @@ class FriendsModelsTest {
     }
 
     @Test
+    fun anIdleFriendStaysInTheOnlineTabAndCount() {
+        val idle = data.copy(friends = listOf(FriendItem("f-idle", ava, online = true, idle = true)))
+        assertEquals(listOf("u-ava"), shownFriends(FriendsTab.Online, idle, "").map { it.person.id })
+        assertEquals(1, idle.summary.online)
+        assertFalse(tabIsEmpty(FriendsTab.Online, idle))
+    }
+
+    @Test
     fun theSummaryCountsOnlineFriendsAndIncomingRequests() {
         assertEquals(FriendsSummary(online = 2, incoming = 1), data.summary)
         assertEquals("2 online", FriendsText.entryLine(data.summary))

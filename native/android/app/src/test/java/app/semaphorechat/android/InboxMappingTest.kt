@@ -31,8 +31,8 @@ class InboxMappingTest {
     private val ava = UserView("u-ava", "ava", "Ava", null)
     private val ben = UserView("u-ben", "benny", null, null)
 
-    private fun dm(id: String, group: Boolean, members: List<UserView>, last: DmPreview? = null, unread: UInt = 0u, online: Boolean = false, name: String? = null) =
-        DmRow(id, name, group, members, last, unread, 0u, online, false)
+    private fun dm(id: String, group: Boolean, members: List<UserView>, last: DmPreview? = null, unread: UInt = 0u, online: Boolean = false, name: String? = null, idle: Boolean = false) =
+        DmRow(id, name, group, members, last, unread, 0u, online, idle)
 
     private fun notification(id: String, kind: NotificationKind, conversation: Conversation, read: Boolean = false, channel: String? = "general", author: UserView = ava, preview: String = "hi") =
         NotificationRow(id, kind, author, MessageLink("c", conversation, "m"), null, channel, preview, 1_000L, read)
@@ -49,17 +49,19 @@ class InboxMappingTest {
 
     @Test
     fun aDmRowIsItsInboxRow() {
-        val oneToOne = dmItem(dm("a", false, listOf(ava), DmPreview("u-ava", "see you", 50L), unread = 2u, online = true), "me")
+        val oneToOne = dmItem(dm("a", false, listOf(ava), DmPreview("u-ava", "see you", 50L), unread = 2u, online = true, idle = true), "me")
         assertEquals("Ava", oneToOne.name)
         assertEquals("see you", oneToOne.preview)
         assertEquals(50L, oneToOne.atMs)
         assertEquals(2, oneToOne.unread)
         assertEquals(true, oneToOne.online)
+        assertEquals(true, oneToOne.idle)
 
-        val group = dmItem(dm("g", true, listOf(ava, ben), DmPreview("me", "on my way", 60L), online = true), "me")
+        val group = dmItem(dm("g", true, listOf(ava, ben), DmPreview("me", "on my way", 60L), online = true, idle = true), "me")
         assertEquals("Ava, benny", group.name)
         assertEquals("You: on my way", group.preview)
         assertNull("a group has no presence", group.online)
+        assertFalse("a group has no idle state", group.idle)
         assertEquals(listOf(DmPerson("u-ava", "Ava"), DmPerson("u-ben", "benny")), group.people)
 
         val quiet = dmItem(dm("q", false, listOf(ben)), "me")
@@ -67,9 +69,10 @@ class InboxMappingTest {
         assertNull(quiet.atMs)
         assertEquals("Crew", dmItem(dm("n", true, listOf(ava), name = "Crew"), "me").name)
 
-        val header = dmHeader(dm("a", false, listOf(ava), online = true))
+        val header = dmHeader(dm("a", false, listOf(ava), online = true, idle = true))
         assertFalse(header.isGroup)
         assertEquals(true, header.online)
+        assertTrue(header.idle)
     }
 
     @Test

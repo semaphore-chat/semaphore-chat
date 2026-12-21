@@ -78,6 +78,8 @@ data class DmItem(
     val unread: Int = 0,
     /** A 1:1's other person is online; null for a group. */
     val online: Boolean? = null,
+    /** A 1:1's other person is online but idle. */
+    val idle: Boolean = false,
 )
 
 /** What kind of notification a mention row is (core's `NotificationKind`, less DMs and calls). */
@@ -221,10 +223,11 @@ fun dmPreview(text: String, authorId: String, meId: String?, isGroup: Boolean, p
 /** "2 new messages, online": what a conversation row's trailing slot and avatar say, for its name. */
 fun dmTrailingLabel(dm: DmItem): String? = listOfNotNull(
     if (dm.unread > 0) InboxText.newMessages(dm.unread) else null,
-    when (dm.online) {
-        null -> null
-        true -> "online"
-        false -> "offline"
+    when {
+        dm.online == null -> null
+        dm.online == false -> "offline"
+        dm.idle -> "idle"
+        else -> "online"
     },
 ).joinToString(", ").ifEmpty { null }
 
@@ -259,6 +262,8 @@ data class DmHeaderModel(
     val people: List<DmPerson>,
     /** A 1:1's other person is online; null for a group, or not known yet. */
     val online: Boolean? = null,
+    /** A 1:1's other person is online but idle. */
+    val idle: Boolean = false,
 )
 
 /** The header's second line (the web's `DmHeader`): "Online", "Offline", or "3 members" for a group. */
@@ -268,6 +273,7 @@ fun dmSubtitle(header: DmHeaderModel): String? = when {
         val count = header.people.size + 1
         if (count == 1) "1 member" else "$count members"
     }
+    header.online == true && header.idle -> "Idle"
     header.online == true -> "Online"
     header.online == false -> "Offline"
     else -> null

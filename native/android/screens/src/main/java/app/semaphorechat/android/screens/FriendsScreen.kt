@@ -228,12 +228,20 @@ private fun FriendRow(friend: FriendItem, actions: FriendsActions) {
         size = ListRowSize.Lg,
         muted = !friend.online,
         enabled = !friend.busy,
-        leading = { PersonAvatar(person, if (friend.online) Presence.Online else Presence.Offline) },
+        leading = { PersonAvatar(person, presenceOf(friend.online, friend.idle)) },
         trailing = {
             if (friend.busy) {
                 Spinner()
             } else {
-                IconButton(Icons.MessageSquare, label = "${FriendsText.MESSAGE} ${person.name}", onClick = { actions.onMessage(person.id) })
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (friend.online && friend.idle) {
+                        Text(FriendsText.IDLE, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                    }
+                    IconButton(Icons.MessageSquare, label = "${FriendsText.MESSAGE} ${person.name}", onClick = { actions.onMessage(person.id) })
+                }
             }
         },
         onClick = { actions.onOpenProfile(person.id) },

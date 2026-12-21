@@ -51,7 +51,6 @@ import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
-import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
@@ -229,6 +228,7 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
     Sheet(open = open, onClose = actions.onClose, title = if (model.isGroup) PeopleText.MEMBERS else model.name) {
         val subtitle = when {
             model.isGroup -> memberCountText(model.members.size)
+            model.online == true && model.idle -> PeopleText.IDLE
             model.online == true -> PeopleText.ONLINE
             model.online == false -> PeopleText.OFFLINE
             else -> null
@@ -251,7 +251,7 @@ fun DmDetailsSheet(open: Boolean, model: DmDetailsModel, actions: DmDetailsActio
                         Avatar(
                             member.name,
                             colour = personColour(member.id),
-                            presence = if (model.isGroup) null else model.online?.let { if (it) Presence.Online else Presence.Offline },
+                            presence = if (model.isGroup) null else presenceOf(model.online, model.idle),
                             decorative = true,
                             picture = member.avatarFileId,
                         )

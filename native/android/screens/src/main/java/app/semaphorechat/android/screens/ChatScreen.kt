@@ -72,7 +72,6 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.AvatarStack
-import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.kit.StackPerson
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.Button
@@ -224,11 +223,7 @@ internal fun DmLeading(dm: DmHeaderModel, size: AvatarSize = AvatarSize.Md, max:
             first.name,
             colour = personColour(first.id),
             size = size,
-            presence = when (dm.online) {
-                null -> null
-                true -> Presence.Online
-                false -> Presence.Offline
-            },
+            presence = presenceOf(dm.online, dm.idle),
             decorative = true,
             picture = first.avatarFileId,
         )

@@ -35,6 +35,7 @@ object PeopleText {
     const val LEAVE_FAILED = "Couldn't leave the group. Try again."
     const val YOU = "you"
     const val ONLINE = "Online"
+    const val IDLE = "Idle"
     const val OFFLINE = "Offline"
     const val RESULTS_TAG = "people-results"
     const val MEMBERS_TAG = "dm-members"
@@ -102,6 +103,8 @@ data class DmDetailsModel(
     val members: List<DmMember>,
     /** A 1:1's other person is online; null for a group. */
     val online: Boolean? = null,
+    /** A 1:1's other person is online but idle. */
+    val idle: Boolean = false,
 )
 
 /** The members line: "3 members". */

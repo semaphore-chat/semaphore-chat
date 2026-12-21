@@ -150,4 +150,11 @@ class HostLifecycle {
 
     /** Whether the app is in the foreground: the window has started and not stopped. */
     val foreground: Boolean get() = !backgrounded
+
+    /**
+     * Whether core, if connected, should be marked idle: the app is in the background while a
+     * call, the connection service or an action keeps core connected. A suspended core is offline,
+     * not idle; the foreground marks core active again.
+     */
+    val idle: Boolean get() = hasSession && backgrounded && !suspended
 }

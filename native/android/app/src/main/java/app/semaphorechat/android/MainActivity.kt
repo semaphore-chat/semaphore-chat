@@ -1149,6 +1149,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             communityId = profileCommunity,
             dmOnline = dmOnline,
             format = rememberChatFormat(context),
+            dmIdle = theirDm?.idle == true,
             onClose = { profileUser = null },
             // In the 1:1 itself (not a thread of it), Message has nowhere to go but back to it.
             inTheirDm = theirDm != null && sheetRoute is Route.Dm,

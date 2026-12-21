@@ -2,10 +2,12 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.screens.FriendConfirm
 import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.SearchStatus
+import app.semaphorechat.android.screens.presenceOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -72,7 +74,7 @@ class FriendsStoreTest {
         val NOOR = user("u-noor", "noor")
         val VIEW = FriendsView(
             LoadState.Ready,
-            listOf(FriendRow("f-ava", AVA, true, false, "here", null, false)),
+            listOf(FriendRow("f-ava", AVA, true, true, "here", null, false)),
             listOf(FriendRequestRow("r-sam", SAM, 0, false)),
             emptyList(),
             listOf(BlockedRow(NOOR, false)),
@@ -97,6 +99,9 @@ class FriendsStoreTest {
         assertEquals(1, backend.reads)
         val data = (store.model.value.data as Load.Ready).value
         assertEquals("Ava", data.friends.single().person.name)
+        assertTrue("idle is still online", data.friends.single().online)
+        assertTrue(data.friends.single().idle)
+        assertEquals(Presence.Away, presenceOf(data.friends.single().online, data.friends.single().idle))
         assertEquals("sam", data.incoming.single().person.name)
         assertEquals("u-noor", data.blocked.single().person.id)
         assertEquals(1, store.summary?.online)

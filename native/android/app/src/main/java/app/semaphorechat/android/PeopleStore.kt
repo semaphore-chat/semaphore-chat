@@ -171,6 +171,7 @@ fun dmDetails(row: DmRow, me: UserView?): DmDetailsModel {
         isGroup = row.isGroup,
         members = members,
         online = if (row.isGroup) null else row.online,
+        idle = if (row.isGroup) false else row.idle,
     )
 }
 

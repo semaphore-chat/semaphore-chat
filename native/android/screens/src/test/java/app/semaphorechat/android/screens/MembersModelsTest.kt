@@ -16,7 +16,8 @@ class MembersModelsTest {
         position: Int? = null,
         status: String? = null,
         inRoom: String? = null,
-    ) = MemberItem(id, name, role = role, rolePosition = position, online = online, status = status, inRoom = inRoom)
+        idle: Boolean = false,
+    ) = MemberItem(id, name, role = role, rolePosition = position, online = online, status = status, inRoom = inRoom, idle = idle)
 
     private fun titles(groups: List<MemberGroup>) = groups.map { MembersText.groupTitle(it) }
     private fun names(group: MemberGroup) = group.members.map { it.name }
@@ -77,6 +78,18 @@ class MembersModelsTest {
     fun theSpokenStateCarriesTheRole() {
         assertEquals("Admin, online", memberStateLabel(m("a", role = "Admin", position = 1)))
         assertEquals("offline", memberStateLabel(m("a", online = false)))
+    }
+
+    @Test
+    fun idleMembersStayInTheOnlineGroupCountAndSayIdle() {
+        val idle = m("a", idle = true)
+        val groups = groupMembers(listOf(idle, m("b", online = false)))
+        assertEquals(listOf("Online — 1", "Offline — 1"), titles(groups))
+        assertEquals(listOf("a"), names(groups[0]))
+        assertEquals("idle", memberStateLabel(idle))
+        assertEquals(1, onlineCount(MembersModel(Load.Ready(listOf(idle)))))
+        assertEquals(app.semaphorechat.android.kit.Presence.Away, presenceOf(idle.online, idle.idle))
+        assertEquals(app.semaphorechat.android.kit.Presence.Offline, presenceOf(false, true))
     }
 
     @Test

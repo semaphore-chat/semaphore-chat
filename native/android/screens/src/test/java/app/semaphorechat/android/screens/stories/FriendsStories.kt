@@ -70,6 +70,18 @@ private val FOUND = listOf(PRIYA, MAE, LONG, FriendPerson("u-troll", "not_a_trol
 /** The Friends screen and Add friend (`screen-friends-*`), each state (#1174). */
 val FRIENDS_STORIES: List<Story> = listOf(
     Story("screen-friends-online") { Friends(ready(FriendsTab.Online)) },
+    Story("screen-friends-idle") {
+        Friends(
+            ready(
+                FriendsTab.Online,
+                DATA.copy(
+                    friends = DATA.friends.map {
+                        if (it.person.id == "u-sam") it.copy(idle = true) else it
+                    },
+                ),
+            ),
+        )
+    },
     Story("screen-friends-all") { Friends(ready(FriendsTab.All)) },
     Story("screen-friends-pending") { Friends(ready(FriendsTab.Pending)) },
     Story("screen-friends-blocked") { Friends(ready(FriendsTab.Blocked)) },

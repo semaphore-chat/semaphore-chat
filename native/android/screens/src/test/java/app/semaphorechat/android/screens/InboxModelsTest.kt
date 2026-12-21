@@ -82,15 +82,19 @@ class InboxModelsTest {
         assertEquals("lunch?", mentionPreview("lunch?", "general", MentionKind.Mention))
         assertEquals("Someone new message", mentionTitle(null, "", MentionKind.ChannelMessage))
         assertEquals("2 new messages, online", dmTrailingLabel(dm("a", 1, unread = 2).copy(online = true)))
+        assertEquals("2 new messages, idle", dmTrailingLabel(dm("a", 1, unread = 2).copy(online = true, idle = true)))
         assertEquals("1 new message", dmTrailingLabel(dm("a", 1, unread = 1)))
         assertNull(dmTrailingLabel(dm("a", 1)))
         assertEquals("offline", dmTrailingLabel(dm("a", 1).copy(online = false)))
+        assertEquals("offline", dmTrailingLabel(dm("a", 1).copy(online = false, idle = true)))
     }
 
     @Test
     fun aConversationsHeaderAndStart() {
         assertEquals("Online", dmSubtitle(DmHeaderModel(false, listOf(ava), online = true)))
+        assertEquals("Idle", dmSubtitle(DmHeaderModel(false, listOf(ava), online = true, idle = true)))
         assertEquals("Offline", dmSubtitle(DmHeaderModel(false, listOf(ava), online = false)))
+        assertEquals("Offline", dmSubtitle(DmHeaderModel(false, listOf(ava), online = false, idle = true)))
         assertNull(dmSubtitle(DmHeaderModel(false, listOf(ava))))
         // The members core lists leave the reader out: two others make three.
         assertEquals("3 members", dmSubtitle(DmHeaderModel(true, listOf(ava, ben))))

@@ -76,6 +76,7 @@ private fun Profile(
     state: ProfileState,
     member: MemberItem? = null,
     dmOnline: Boolean? = null,
+    dmIdle: Boolean = false,
     message: MessagePhase = MessagePhase.Idle,
     images: Boolean = false,
     moreActions: Boolean = false,
@@ -85,7 +86,7 @@ private fun Profile(
         UnderChannel()
         ProfileSheet(
             open = true,
-            model = profileModel(state, member, dmOnline, message, FORMAT),
+            model = profileModel(state, member, dmOnline, message, FORMAT, dmIdle),
             actions = ProfileSheetActions(),
             moreActions = when {
                 friend != null -> { { ProfileFriendButtons(friend, ProfileFriendActions()) } }

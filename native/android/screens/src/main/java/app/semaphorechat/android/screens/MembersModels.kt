@@ -48,6 +48,8 @@ data class MemberItem(
     val inRoom: String? = null,
     /** When they joined the community, for their profile's "Member since". */
     val joinedAtMs: Long? = null,
+    /** Online but idle: still in the Online group and count, with the away dot. */
+    val idle: Boolean = false,
 )
 
 /** One group of the sheet: a role's name, "Online" or "Offline", and its members. */
@@ -89,7 +91,11 @@ fun memberLine(member: MemberItem): String? =
 
 /** A row's accessible state after its name: "Admin, online", or "offline". */
 fun memberStateLabel(member: MemberItem): String {
-    val state = if (member.online) "online" else "offline"
+    val state = when {
+        !member.online -> "offline"
+        member.idle -> "idle"
+        else -> "online"
+    }
     return member.role?.let { "$it, $state" } ?: state
 }
 

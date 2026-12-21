@@ -57,6 +57,14 @@ class FriendsScreenTest {
     }
 
     @Test
+    fun anIdleFriendIsLabeledIdleAndStaysInTheOnlineTab() {
+        val idle = data.copy(friends = listOf(FriendItem("f-ava", ava, online = true, idle = true)))
+        themed { FriendsScreen(FriendsModel(FriendsTab.Online, data = Load.Ready(idle)), FriendsActions()) }
+        rule.onNodeWithText(FriendsText.IDLE).assertExists()
+        rule.onNodeWithText("Ava").assertExists()
+    }
+
+    @Test
     fun pendingAnswersIncomingAndCancelsOutgoing() {
         val calls = mutableListOf<String>()
         themed {

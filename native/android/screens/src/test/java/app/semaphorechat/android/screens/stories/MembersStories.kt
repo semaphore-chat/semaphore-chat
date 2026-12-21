@@ -97,6 +97,7 @@ private fun Home(online: Int?) = LoungeScreen(
 /** The community's members sheet (`screen-members-*`) and its two ways in. */
 val MEMBERS_STORIES: List<Story> = listOf(
     Story("screen-members-mixed") { Members(MembersModel(Load.Ready(MIXED))) },
+    Story("screen-members-idle") { Members(MembersModel(Load.Ready(MIXED.map { if (it.id == "u-noor") it.copy(idle = true) else it }))) },
     Story("screen-members-all-offline") { Members(MembersModel(Load.Ready(MIXED.map { it.copy(online = false) }))) },
     Story("screen-members-empty") { Members(MembersModel(Load.Ready(emptyList()))) },
     Story("screen-members-loading") { Members(MembersModel(Load.Loading)) },
