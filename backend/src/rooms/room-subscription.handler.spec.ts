@@ -7,6 +7,7 @@ import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import { LivekitService } from '@/livekit/livekit.service';
 import { createMockDatabase } from '@/test-utils';
 import { ServerEvents } from '@semaphore-chat/shared';
+import { ChannelType } from '@prisma/client';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { publishGrantFor } from '@/livekit/publish-grant.util';
 
@@ -900,14 +901,100 @@ describe('RoomSubscriptionHandler', () => {
   });
 
   describe('onChannelDeleted', () => {
-    it('should remove all sockets from the deleted channel room', () => {
+    it('should remove all sockets from the deleted channel room', async () => {
       const channelId = 'channel-123';
 
-      handler.onChannelDeleted({ channelId });
+      await handler.onChannelDeleted({ channelId });
 
       expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
         channelId,
         channelId,
+      );
+    });
+
+    it('closes a deleted voice channel: clears presence (leave events) and deletes the LiveKit room', async () => {
+      const channelId = 'voice-1';
+      voicePresenceService.getChannelPresence.mockResolvedValue([
+        { id: 'user-1' },
+        { id: 'user-2' },
+      ] as never);
+
+      await handler.onChannelDeleted({
+        channelId,
+        type: ChannelType.VOICE,
+      });
+
+      expect(voicePresenceService.getChannelPresence).toHaveBeenCalledWith(
+        channelId,
+      );
+      expect(voicePresenceService.leaveVoiceChannel).toHaveBeenCalledWith(
+        channelId,
+        'user-1',
+      );
+      expect(voicePresenceService.leaveVoiceChannel).toHaveBeenCalledWith(
+        channelId,
+        'user-2',
+      );
+      expect(livekitService.deleteRoom).toHaveBeenCalledWith(channelId);
+      expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+        channelId,
+        channelId,
+      );
+    });
+
+    it('sends the leaves before the sockets go, and closes the LiveKit room last', async () => {
+      const order: string[] = [];
+      voicePresenceService.getChannelPresence.mockResolvedValue([
+        { id: 'user-1' },
+      ] as never);
+      voicePresenceService.leaveVoiceChannel.mockImplementation(() => {
+        order.push('leave');
+        return Promise.resolve();
+      });
+      websocketService.removeSocketsFromRoom.mockImplementation(() => {
+        order.push('sockets');
+      });
+      livekitService.deleteRoom.mockImplementation(() => {
+        order.push('livekit');
+        return Promise.resolve();
+      });
+
+      await handler.onChannelDeleted({
+        channelId: 'voice-1',
+        type: ChannelType.VOICE,
+      });
+
+      expect(order).toEqual(['leave', 'sockets', 'livekit']);
+    });
+
+    it('leaves text channels alone', async () => {
+      await handler.onChannelDeleted({
+        channelId: 'text-1',
+        type: ChannelType.TEXT,
+      });
+
+      expect(voicePresenceService.getChannelPresence).not.toHaveBeenCalled();
+      expect(voicePresenceService.leaveVoiceChannel).not.toHaveBeenCalled();
+      expect(livekitService.deleteRoom).not.toHaveBeenCalled();
+    });
+
+    it('logs and still removes the sockets when LiveKit or presence fails', async () => {
+      voicePresenceService.getChannelPresence.mockRejectedValue(
+        new Error('redis down'),
+      );
+      livekitService.deleteRoom.mockRejectedValue(new Error('livekit down'));
+
+      await expect(
+        handler.onChannelDeleted({
+          channelId: 'voice-1',
+          type: ChannelType.VOICE,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(livekitService.deleteRoom).toHaveBeenCalledWith('voice-1');
+      expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+        'voice-1',
+        'voice-1',
       );
     });
   });

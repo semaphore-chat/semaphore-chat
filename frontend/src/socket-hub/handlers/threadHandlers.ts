@@ -20,7 +20,7 @@ export const handleNewThreadReply: SocketEventHandler<typeof ServerEvents.NEW_TH
   queryClient: QueryClient,
 ) => {
   const queryKey = getRepliesQueryKey(payload.parentMessageId);
-  await cancelBeforeWrite(queryClient, queryKey);
+  const writeDone = await cancelBeforeWrite(queryClient, queryKey);
   queryClient.setQueryData(queryKey, (old: ThreadRepliesResponseDto | undefined) => {
     if (!old) return old;
     if (old.replies.some((r) => r.id === payload.reply.id)) return old;
@@ -29,4 +29,5 @@ export const handleNewThreadReply: SocketEventHandler<typeof ServerEvents.NEW_TH
       replies: [...old.replies, payload.reply],
     };
   });
+  writeDone();
 };

@@ -4,7 +4,11 @@ import { VoiceSessionType } from "../contexts/VoiceContext";
 import { useSendMessage } from "./useSendMessage";
 import { useOptimisticSendMessage } from "./useOptimisticSendMessage";
 import { useFileCache } from "../contexts/AvatarCacheContext";
-import { sendMessageWithAttachments } from "../utils/attachmentSend";
+import { describeError, sendMessageWithAttachments } from "../utils/attachmentSend";
+import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
+import { messagesQueryKeyFor } from "../utils/optimisticSend";
+import { isDeletedWhileSending } from "../utils/sendAck";
+import { restoreComposerDraftIfEmpty } from "./useComposerDraft";
 import type { Span } from "../types/message.type";
 
 interface UseMessageFileUploadOptions {
@@ -45,7 +49,9 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
     [fileCache],
   );
 
-  const handleSendMessage = async (_messageContent: string, spans: Span[], files?: File[], replyToId?: string) => {
+  const draftKey = `${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`;
+
+  const handleSendMessage = async (messageContent: string, spans: Span[], files?: File[], replyToId?: string) => {
     const msg = {
       ...(contextType === VoiceSessionType.Channel
         ? { channelId: contextId }
@@ -75,10 +81,19 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
       return;
     }
 
-    // Failures surface inline via the message's 'failed' sendStatus
-    // (retry/delete UI in MessageComponent) instead of a toast — the
-    // optimistic bubble IS the error affordance here.
-    await sendOptimisticMessage(msg);
+    // In a list detached from the live edge there is no optimistic row to show
+    // the failure on, so report it like the attachment sender does and put the
+    // text back into the composer (never over newer text). A live-edge failure
+    // still surfaces inline via the row's 'failed' sendStatus (Retry/Delete),
+    // with no extra toast.
+    const detached = isDetachedFromLiveEdge(
+      queryClient.getQueryData(messagesQueryKeyFor(contextType, contextId)),
+    );
+    const result = await sendOptimisticMessage(msg);
+    if (detached && !result.success && !isDeletedWhileSending(result.error)) {
+      onError(describeError(result.error, "Failed to send message"));
+      restoreComposerDraftIfEmpty(draftKey, messageContent);
+    }
   };
 
   return { handleSendMessage };

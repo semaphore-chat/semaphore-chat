@@ -55,6 +55,28 @@ function writeDraft(draftKey: string, text: string): void {
 
 type DraftState = { key: string; text: string };
 
+type DraftRestorer = (text: string) => void;
+
+/** Mounted composers by draft key, so a failed detached send can put its text back. */
+const activeDrafts = new Map<string, Set<DraftRestorer>>();
+
+/**
+ * Puts `text` back into the composer for `draftKey` when it is still empty:
+ * the text of a message whose send failed without an optimistic row (a
+ * detached list, #833). Newer text the reader typed meanwhile is never
+ * overwritten; with no composer mounted, the saved draft is restored only if
+ * it is still empty.
+ */
+export function restoreComposerDraftIfEmpty(draftKey: string, text: string): void {
+  if (!text) return;
+  const restorers = activeDrafts.get(draftKey);
+  if (restorers && restorers.size > 0) {
+    for (const restore of restorers) restore(text);
+    return;
+  }
+  if (!readDraft(draftKey)) writeDraft(draftKey, text);
+}
+
 /**
  * Returns `[text, setText, clearDraft]` for the conversation named by
  * `draftKey` (e.g. `channel:<id>` or `dm:<id>`). Changing the key swaps in
@@ -92,6 +114,24 @@ export function useComposerDraft(
   useEffect(() => {
     writeDraft(state.key, state.text);
   }, [state]);
+
+  useEffect(() => {
+    const restore: DraftRestorer = (text) => {
+      setState((prev) =>
+        prev.key === draftKey && prev.text === '' ? { key: draftKey, text } : prev,
+      );
+    };
+    let restorers = activeDrafts.get(draftKey);
+    if (!restorers) {
+      restorers = new Set();
+      activeDrafts.set(draftKey, restorers);
+    }
+    restorers.add(restore);
+    return () => {
+      restorers.delete(restore);
+      if (restorers.size === 0) activeDrafts.delete(draftKey);
+    };
+  }, [draftKey]);
 
   return [current.text, setText, clearDraft];
 }

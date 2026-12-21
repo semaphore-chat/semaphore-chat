@@ -93,7 +93,7 @@ function flattenText(spans: NewMessagePayload["spans"] | undefined): string {
 }
 
 /** A short reason from an Error or a thrown API error body (`{ statusCode, message }`). */
-function describeError(error: unknown, fallback: string): string {
+export function describeError(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
   if (error && typeof error === "object" && "message" in error) {
     const { message } = error as { message?: unknown };
