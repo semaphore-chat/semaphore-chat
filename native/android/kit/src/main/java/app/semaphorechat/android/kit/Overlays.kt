@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -61,6 +62,9 @@ fun Sheet(
     val palette = Kit.palette
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val maxSheet = maxHeight * 0.85f
+        // design/guide: a panel in the middle above the phone width (at most layout.dialogMd wide),
+        // a bottom sheet below it.
+        val panel = maxWidth >= Tokens.Breakpoint.Phone
         Box(
             Modifier
                 .fillMaxSize()
@@ -68,10 +72,15 @@ fun Sheet(
                 .clearAndSetSemantics { }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClose),
         )
-        val shape = RoundedCornerShape(topStart = Tokens.Radius.Island, topEnd = Tokens.Radius.Island)
+        val shape = if (panel) {
+            RoundedCornerShape(Tokens.Radius.Island)
+        } else {
+            RoundedCornerShape(topStart = Tokens.Radius.Island, topEnd = Tokens.Radius.Island)
+        }
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(if (panel) Alignment.Center else Alignment.BottomCenter)
+                .then(if (panel) Modifier.widthIn(max = Tokens.Layout.DialogMd) else Modifier)
                 .fillMaxWidth()
                 .heightIn(max = maxSheet)
                 .clip(shape)
