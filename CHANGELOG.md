@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Android: joining a call right after leaving one keeps the new call running in the background.** The last call's stop could take the new call's background service down, and a slow hang-up could end the new call. The app also no longer crashes when that service, or the one that keeps it connected, is stopped and started within a few milliseconds. (#PRNUM)
 - **A DM call you already declined or answered no longer rings a second time** when its other alert (push or live) arrives late, in the native apps. (#1395)
 - **The native apps now really count as idle.** Being away was cancelled by the next heartbeat, so people on the desktop and Android apps never showed as idle. (#1390)
 - **The native desktop app says when it can't keep you signed in.** If the computer's password store doesn't work, the sign-in screen says you will need to sign in at each start. (#1375)

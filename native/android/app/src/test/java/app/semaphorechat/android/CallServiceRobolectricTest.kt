@@ -702,4 +702,60 @@ class CallServiceRobolectricTest {
         assertEquals(listOf(true), controls.mutes)
         assertEquals(0, controls.resumes)
     }
+
+    /** Android's rule for `stopSelfResult`: only the latest command asked for ends the service. */
+    private class LatestOnlyService : CallService() {
+        var latest = 0
+        val ended = mutableListOf<Int>()
+
+        override fun stopSelfLatest(startId: Int): Boolean {
+            if (startId != latest) return false
+            ended += startId
+            return super.stopSelfLatest(startId)
+        }
+    }
+
+    private fun latestOnly() =
+        Robolectric.buildService(LatestOnlyService::class.java, startIntent()).create().get()
+
+    @Test
+    fun aCallJoinedRightAfterAnotherEndedKeepsTheService() {
+        val service = latestOnly()
+        service.latest = 1
+        service.onStartCommand(startIntent(), 0, 1)
+        // The next call's start is on its way before the last call's stop runs.
+        service.latest = 3
+        service.onStartCommand(actionIntent(CallService.ACTION_STOP), 0, 2)
+        assertEquals("Android kills the app when the service goes now", emptyList<Int>(), service.ended)
+
+        service.onStartCommand(startIntent(), 0, 3)
+        assertTrue(CallService.running)
+        assertEquals(emptyList<Int>(), service.ended)
+    }
+
+    @Test
+    fun anUpdateBehindTheStopEndsTheServiceInstead() {
+        val service = latestOnly()
+        service.onStartCommand(startIntent(), 0, 1)
+        service.latest = 3
+        service.onStartCommand(actionIntent(CallService.ACTION_STOP), 0, 2)
+        service.onStartCommand(actionIntent(CallService.ACTION_UPDATE), 0, 3)
+        assertEquals("not left behind without a call", listOf(3), service.ended)
+        assertFalse(CallService.running)
+    }
+
+    @Test
+    fun aSlowLeaveDoesNotEndTheCallJoinedMeanwhile() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        val gate = CompletableDeferred<Unit>()
+        controls.leaveGate = gate
+        service.onStartCommand(actionIntent(CallService.ACTION_LEAVE), 0, 2)
+        idle()
+        service.onStartCommand(startIntent(), 0, 3)
+        gate.complete(Unit)
+        idle()
+        assertTrue("the service is the new call's", CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+    }
 }
