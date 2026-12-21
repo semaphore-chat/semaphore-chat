@@ -20,7 +20,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -96,7 +98,7 @@ data class TelecomInputs(
     val dmName: String = "",
     val enabled: Boolean = true,
     val answerable: Boolean = true,
-    /** False while only incoming calls go through Telecom: a DM room we joined is not added as outgoing. */
+    /** A DM room we joined ourselves is added to Telecom as an outgoing call. */
     val outgoing: Boolean = true,
     val ringEnd: EndCause = EndCause.MISSED,
 )
@@ -131,7 +133,7 @@ class TelecomCallController(
     private val core: CoreActions,
     scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
-    /** Told which Telecom calls hold the audio now: answered, active or held, with their handles. */
+    /** Told which Telecom calls hold the audio now: answered, dialing, active or held, with their handles. */
     private val onAudio: (List<TelecomAudio>) -> Unit = {},
 ) {
     private val work = scope + dispatcher
@@ -179,20 +181,25 @@ class TelecomCallController(
      * the `phoneCall` foreground type, which the system allows only for a call Telecom tracks.
      * Written on the controller's dispatcher, read from anywhere.
      */
-    @Volatile
-    var tracked: Set<String> = emptySet()
-        private set
+    private val _tracked = MutableStateFlow<Set<String>>(emptySet())
+    val tracked: StateFlow<Set<String>> = _tracked.asStateFlow()
 
-    /** The calls Telecom holds answered, active or held now, with their handles, for audio routes. */
+    /** The DM whose call is on hold in Telecom now, or null; set and cleared with the phase. */
+    private val _onHold = MutableStateFlow<String?>(null)
+    val onHold: StateFlow<String?> = _onHold.asStateFlow()
+
+    /** The calls Telecom holds answered, dialing, active or held now, with their handles, for audio routes. */
     @Volatile
     var audio: List<TelecomAudio> = emptyList()
         private set
 
     private fun publish() {
-        tracked = calls.values.filter { it.held }.map { it.dmGroupId }.toSet()
+        _tracked.value = calls.values.filter { it.held }.map { it.dmGroupId }.toSet()
+        _onHold.value = calls.values.firstOrNull { it.phase == Phase.HELD }?.dmGroupId
         val next = calls.values.mapNotNull { slot ->
             val handle = slot.ready ?: return@mapNotNull null
-            val owns = slot.phase == Phase.ANSWERING || slot.phase == Phase.ACTIVE || slot.phase == Phase.HELD
+            val owns = slot.phase == Phase.ANSWERING || slot.phase == Phase.DIALING ||
+                slot.phase == Phase.ACTIVE || slot.phase == Phase.HELD
             if (slot.held && owns) TelecomAudio(slot.dmGroupId, handle) else null
         }
         if (next != audio) {
@@ -216,6 +223,9 @@ class TelecomCallController(
      */
     private val endedRings = mutableMapOf<String, Ring>()
 
+    /** DMs hung up from the system whose room core has not left yet: still that call, not a new one. */
+    private val leaving = mutableSetOf<String>()
+
     private var currentRing: Ring? = null
 
     /** The last app state pushed in: applied again when a system answer ends. */
@@ -234,21 +244,6 @@ class TelecomCallController(
     /** Decline pressed here; [token] is the push's when the ring came by push. */
     fun decline(dmGroupId: String, token: String? = null): Job =
         enqueue { declineNow(dmGroupId, token) }
-
-    /** Left in the app or from the notification. */
-    fun leave(dmGroupId: String) {
-        enqueue { disconnectCall(dmGroupId, EndCause.LOCAL) }
-    }
-
-    /** Removed from the call by a moderator. */
-    fun removedFromCall(dmGroupId: String) {
-        enqueue { disconnectCall(dmGroupId, EndCause.REMOTE) }
-    }
-
-    /** A 1:1 outgoing call the callee declined (core's `w4_declined` ends our call). */
-    fun callDeclined(dmGroupId: String) {
-        enqueue { disconnectCall(dmGroupId, EndCause.REJECTED) }
-    }
 
     /** Resume pressed in our UI: tell Telecom, then restore core's mute and deafen. */
     fun resume(dmGroupId: String) {
@@ -274,16 +269,12 @@ class TelecomCallController(
         }
     }
 
-    /** A rejoin after network loss was given up on (the final attempt failed). */
-    fun rejoinFailed(dmGroupId: String) {
-        enqueue { disconnectCall(dmGroupId, EndCause.ERROR) }
-    }
-
     /** Signed out or the session ended: every call is disconnected. */
     fun signOut() {
         enqueue {
             for (slot in calls.values.toList()) end(slot, EndCause.LOCAL)
             endedRings.clear()
+            leaving.clear()
             currentRing = null
         }
     }
@@ -294,6 +285,7 @@ class TelecomCallController(
         currentRing = ring
         endedRings.values.removeAll { !it.sameRing(ring) }
         val roomDm = (inputs.room as? DmCallRef)?.dmGroupId
+        leaving.retainAll { it == roomDm }
 
         // A ring answered some other way than through the controller (a Join in the DM's header):
         // the room is that DM's, so it is an answer, not a ring that stopped.
@@ -324,10 +316,15 @@ class TelecomCallController(
             }
         }
 
+        // A ring core stopped may ring again as the same call: a late message about the call before
+        // can stop it. Only a call that ended while core still rings stays ended.
+        endedRings.values.removeAll { !it.sameRing(ring) }
+
         if (ring != null && ring.dmGroupId !in calls && !ring.sameRing(endedRings[ring.dmGroupId])) {
             addIncoming(ring, inputs)
         }
-        if (inputs.outgoing && roomDm != null && roomDm !in calls && endedRings[roomDm] == null && ring?.dmGroupId != roomDm) {
+        val outgoing = inputs.outgoing && roomDm != null && roomDm !in calls && roomDm !in leaving
+        if (outgoing && endedRings[roomDm] == null && ring?.dmGroupId != roomDm) {
             addOutgoing(roomDm, inputs)
         }
 
@@ -567,10 +564,6 @@ class TelecomCallController(
         core.resume(before)
     }
 
-    private fun disconnectCall(dm: String, cause: EndCause) {
-        calls[dm]?.let { end(it, cause) }
-    }
-
     /** The call is over here: its slot goes now, and Telecom is told when it can be. */
     private fun end(slot: Slot, cause: EndCause) {
         drop(slot)
@@ -605,6 +598,7 @@ class TelecomCallController(
             core.decline(slot.dmGroupId, slot.ring?.declineToken)
         } else {
             // A hang-up from the headset, car or dialer after the answer: leave it, or stop joining it.
+            leaving += slot.dmGroupId
             core.leave(slot.dmGroupId)
         }
     }

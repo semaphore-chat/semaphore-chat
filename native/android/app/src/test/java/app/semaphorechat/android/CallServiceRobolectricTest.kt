@@ -14,8 +14,18 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Looper
+import app.semaphorechat.android.telecom.CoreActions
+import app.semaphorechat.android.telecom.FakeTelecomPlatform
+import app.semaphorechat.android.telecom.MuteState
+import app.semaphorechat.android.telecom.TelecomCallController
+import app.semaphorechat.android.telecom.TelecomInputs
+import app.semaphorechat.android.telecom.TelecomRuntime
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,9 +74,14 @@ class CallServiceRobolectricTest {
         }
 
         var shareStops = 0
+        var resumes = 0
 
         override suspend fun stopScreenShare() {
             shareStops++
+        }
+
+        override suspend fun resumeHeld() {
+            resumes++
         }
 
         override suspend fun setCamera(on: Boolean): Boolean? {
@@ -102,6 +117,26 @@ class CallServiceRobolectricTest {
         }
     }
 
+    /** Refuses a foreground type with `phoneCall` in it, as a system without the Telecom call would. */
+    private class NoPhoneCallTypeService : CallService() {
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
+            if (type and ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL != 0) throw SecurityException("no phone call")
+            super.startForegroundCompat(id, notification, type)
+        }
+    }
+
+    private class NoCoreActions : CoreActions {
+        override suspend fun answer(dm: String, video: Boolean, held: Boolean) = Unit
+        override suspend fun decline(dm: String, token: String?) = Unit
+        override suspend fun leave(dm: String) = Unit
+        override suspend fun hold(): MuteState? = null
+        override suspend fun resume(before: MuteState) = Unit
+        override suspend fun setMuted(muted: Boolean) = Unit
+        override suspend fun systemAnswered(ring: Ring, video: Boolean) = Unit
+        override fun keepAlive(ring: Ring, refused: () -> Unit) = Unit
+        override fun release(dm: String) = Unit
+    }
+
     @Before
     fun setUp() {
         CallService.resetForTest()
@@ -113,15 +148,39 @@ class CallServiceRobolectricTest {
     @After
     fun tearDown() {
         CallService.resetForTest()
+        TelecomRuntime.controllerForTest(null)
         SemaphoreHost.inCall(false)
     }
 
-    private fun startIntent(micAllowed: Boolean = true, muted: Boolean = false, cameraOn: Boolean = false) =
-        Intent(app, CallService::class.java)
-            .putExtra(CallService.EXTRA_ROOM, "Design standup")
-            .putExtra(CallService.EXTRA_MIC_ALLOWED, micAllowed)
-            .putExtra(CallService.EXTRA_MUTED, muted)
-            .putExtra(CallService.EXTRA_CAMERA, cameraOn)
+    private fun startIntent(
+        micAllowed: Boolean = true,
+        muted: Boolean = false,
+        cameraOn: Boolean = false,
+        onHold: Boolean = false,
+    ) = Intent(app, CallService::class.java)
+        .putExtra(CallService.EXTRA_ROOM, "Design standup")
+        .putExtra(CallService.EXTRA_MIC_ALLOWED, micAllowed)
+        .putExtra(CallService.EXTRA_MUTED, muted)
+        .putExtra(CallService.EXTRA_CAMERA, cameraOn)
+        .putExtra(CallService.EXTRA_ON_HOLD, onHold)
+
+    private fun TestScope.trackingController(): Pair<FakeTelecomPlatform, TelecomCallController> {
+        val platform = FakeTelecomPlatform()
+        val controller = TelecomCallController(
+            platform = platform,
+            core = NoCoreActions(),
+            scope = backgroundScope,
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+        TelecomRuntime.controllerForTest(controller)
+        return platform to controller
+    }
+
+    private fun actionLabels(notification: Notification): List<String?> =
+        notification.actions.orEmpty().map { it.title?.toString() }
+
+    private fun hasAction(notification: Notification, action: String): Boolean =
+        notification.actions.orEmpty().any { shadowOf(it.actionIntent).savedIntent.action == action }
 
     private fun actionIntent(action: String) =
         Intent(app, CallService::class.java).setAction(action)
@@ -148,6 +207,11 @@ class CallServiceRobolectricTest {
     private fun muteLabel(notification: Notification): String? =
         notification.actions.orEmpty()
             .firstOrNull { it.title.toString() in muteLabels }
+            ?.title?.toString()
+
+    private fun resumeLabel(notification: Notification): String? =
+        notification.actions.orEmpty()
+            .firstOrNull { it.title?.toString() == app.getString(R.string.call_resume) }
             ?.title?.toString()
 
     @Test
@@ -500,5 +564,142 @@ class CallServiceRobolectricTest {
         )
         assertEquals("no Telecom call, no phoneCall", mic, CallService.foregroundType(micAllowed = true, sdk = 34))
         assertEquals("before Android 10 there are no types", 0, CallService.foregroundType(micAllowed = true, phoneCall = true, sdk = 28))
+    }
+
+    @Test
+    fun aHeldCallWithItsCameraOnOffersResume() {
+        val held = CallNotification.build(
+            app, "Design standup", micAllowed = true, muted = true, cameraOn = true, onHold = true,
+        )
+        assertNotNull(resumeLabel(held))
+        assertTrue("one extra action only", cameraActions(held).isEmpty())
+    }
+
+    @Test
+    fun aHeldCallNotificationSaysOnHoldAndOffersResumeInsteadOfMute() {
+        val held = CallNotification.build(
+            app, "Design standup", micAllowed = true, muted = true, onHold = true,
+        )
+        assertEquals("On hold", held.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("On hold", checkNotNull(held.publicVersion).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(hasAction(held, CallService.ACTION_LEAVE))
+        assertTrue(hasAction(held, CallService.ACTION_RESUME))
+        assertNull("Mute is replaced by Resume", muteLabel(held))
+        assertEquals(app.getString(R.string.call_resume), resumeLabel(held))
+    }
+
+    @Test
+    fun aCallNotOnHoldOffersMuteOrTurnOffCamera() {
+        val shown = CallNotification.build(app, "Design standup", micAllowed = true, muted = false)
+        assertEquals("In a voice call", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(hasAction(shown, CallService.ACTION_LEAVE))
+        assertTrue(hasAction(shown, CallService.ACTION_TOGGLE_MUTE))
+        assertEquals(app.getString(R.string.call_mute), muteLabel(shown))
+        assertNull(resumeLabel(shown))
+
+        val camera = CallNotification.build(app, "Design standup", micAllowed = true, muted = false, cameraOn = true)
+        assertTrue(cameraActions(camera).isNotEmpty())
+        assertNull(muteLabel(camera))
+        assertNull(resumeLabel(camera))
+    }
+
+    @Test
+    fun resumeActionCallsResumeHeld() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        service.onStartCommand(actionIntent(CallService.ACTION_RESUME), 0, 2)
+        idle()
+        assertEquals(1, controls.resumes)
+        assertTrue("the call stays up", CallService.running)
+    }
+
+    @Test
+    fun aHeldStartShowsResumeAndMuteActionAlsoResumes() {
+        val service = build()
+        service.onStartCommand(startIntent(onHold = true), 0, 1)
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertEquals("On hold", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertNotNull(resumeLabel(shown))
+
+        // A stale Mute action while held resumes instead of toggling core's mic.
+        service.onStartCommand(actionIntent(CallService.ACTION_TOGGLE_MUTE), 0, 2)
+        idle()
+        assertEquals(1, controls.resumes)
+        assertTrue(controls.mutes.isEmpty())
+    }
+
+    @Test
+    fun updateOnHoldChangesTheNotification() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        CallService.updateOnHold(app, true)
+        val sent = checkNotNull(shadowOf(app).nextStartedService)
+        assertEquals(CallService.ACTION_UPDATE, sent.action)
+        assertTrue(sent.getBooleanExtra(CallService.EXTRA_ON_HOLD, false))
+
+        service.onStartCommand(sent, 0, 2)
+        idle()
+        val shown = shadowOf(manager).allNotifications.single()
+        assertEquals("On hold", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(app.getString(R.string.call_resume), resumeLabel(shown))
+    }
+
+    @Test
+    fun telecomTrackingAfterTheStartAddsAndRemovesThePhoneCallType() = runTest {
+        val (_, controller) = trackingController()
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        idle()
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        assertEquals(base, foregroundType(service))
+
+        controller.update(TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya"))
+        runCurrent()
+        idle()
+        assertEquals(base or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL, foregroundType(service))
+
+        controller.update(TelecomInputs(room = null))
+        runCurrent()
+        idle()
+        assertEquals("the type goes when Telecom stops tracking", base, foregroundType(service))
+        assertTrue(CallService.running)
+    }
+
+    @Test
+    fun aRefusedPhoneCallTypeWhileTrackingKeepsTheCallGoing() = runTest {
+        val (_, controller) = trackingController()
+        val service = Robolectric.buildService(NoPhoneCallTypeService::class.java, startIntent()).create().get()
+        service.onStartCommand(startIntent(), 0, 1)
+        idle()
+        val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        assertEquals(base, foregroundType(service))
+
+        controller.update(TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya"))
+        runCurrent()
+        idle()
+        assertEquals("kept without the refused type", base, foregroundType(service))
+        assertTrue(CallService.running)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun withTelecomOffNoTypeOrHoldNotificationChanges() {
+        TelecomRuntime.controllerForTest(null)
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            foregroundType(service),
+        )
+        val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
+        assertNotNull(muteLabel(shown))
+        assertNull(resumeLabel(shown))
+
+        service.onStartCommand(actionIntent(CallService.ACTION_TOGGLE_MUTE), 0, 2)
+        idle()
+        assertEquals(listOf(true), controls.mutes)
+        assertEquals(0, controls.resumes)
     }
 }

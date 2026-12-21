@@ -36,6 +36,7 @@ import app.semaphorechat.android.voice.MediaSettings
 import app.semaphorechat.android.voice.TelecomAudio
 import app.semaphorechat.android.voice.VoiceEngineControls
 import app.semaphorechat.android.telecom.TelecomAudioRoutes
+import app.semaphorechat.android.telecom.TelecomCallController
 import app.semaphorechat.android.telecom.TelecomCallHandle
 import java.text.DateFormat
 import java.util.Date
@@ -233,6 +234,9 @@ interface CallPlatform {
     /** The camera went on or off: the service's foreground type follows it. */
     suspend fun updateCamera(cameraOn: Boolean)
 
+    /** The call went on or off hold: the notification says "On hold" with Resume. */
+    suspend fun updateOnHold(onHold: Boolean) = Unit
+
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
@@ -267,6 +271,9 @@ class AndroidCallPlatform(private val context: Context) : CallPlatform {
 
     override suspend fun updateCamera(cameraOn: Boolean) =
         withContext(UiDispatcher) { CallService.updateCamera(context, cameraOn) }
+
+    override suspend fun updateOnHold(onHold: Boolean) =
+        withContext(UiDispatcher) { CallService.updateOnHold(context, onHold) }
 
     override val micDowngraded: StateFlow<Boolean> get() = CallService.micDowngraded
 }
@@ -527,6 +534,8 @@ fun voiceCallModel(
     videoSurface: (trackSid: String) -> VideoSurface? = { null },
     /** A DM call's other person (or group), for "Calling …" while nobody else is in it. */
     waitingFor: String? = null,
+    /** Telecom holds this DM call on hold. */
+    onHold: Boolean = false,
     /** The streams we watch: someone else's camera or share is drawn (and downloaded) only then. */
     watched: Set<WatchedStream> = emptySet(),
 ): VoiceCallModel? {
@@ -581,6 +590,7 @@ fun voiceCallModel(
         mayShare = view.local.mayShare,
         shareError = (view.local.screen as? LocalShare.Failed)?.message,
         waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
+        onHold = onHold && view.room is VoiceRoom.Dm,
     )
 }
 
@@ -774,9 +784,27 @@ class VoiceStore(
     /** The room the call is in or joining, for the DM header's call state; null with no call. */
     val room: StateFlow<CallRoomRef?> = roomState.asStateFlow()
 
+    /** Telecom's controller, set by the session when Telecom is on; null keeps DM calls off Telecom. */
+    @Volatile
+    var telecom: TelecomCallController? = null
+        set(value) {
+            field = value
+            holdJob?.cancel()
+            holdJob = value?.let { controller ->
+                work.launch { controller.onHold.collect { refresh() } }
+            }
+        }
+    private var holdJob: Job? = null
+
     /** The name of the room the call is in (the sheet's own name is the sheet's, not the call's). */
+    @Volatile
     private var callRoomName = ""
+    @Volatile
     private var lastMicAllowed = true
+
+    /** Whether the DM call in the room was started with video, for Telecom's call. */
+    @Volatile
+    private var callVideo = false
 
     /** The join on its way, from the press until core answered; null when none is. */
     private val attempt = MutableStateFlow<JoinAttempt?>(null)
@@ -810,6 +838,9 @@ class VoiceStore(
 
     /** What the last read said the camera was, for the service's foreground type. */
     private var notifiedCamera: Boolean? = null
+
+    /** What the last read said about hold, for the notification. */
+    private var notifiedOnHold: Boolean? = null
 
     /**
      * The streams the user watches. Held here, for the process, not in the call screen: an
@@ -924,6 +955,12 @@ class VoiceStore(
 
     /** The room the app is in, for the call bar to open and for a retry. */
     fun currentRoom(): CallRoomRef? = currentRoom
+
+    /** The room's name, for Telecom's call when the room we joined is a DM's. */
+    fun currentRoomName(): String = callRoomName
+
+    /** Whether the DM call was started with video, for Telecom's call. */
+    fun currentRoomVideo(): Boolean = callVideo
 
     /** Keeps the room the audio owner sees in step with the store's, before any connect. */
     private fun publishRoom(room: CallRoomRef?) {
@@ -1208,6 +1245,7 @@ class VoiceStore(
         val mine = answered ?: JoinAttempt(room)
         attempt.value = mine
         val name = dm?.name ?: prejoinState.value?.roomName.orEmpty()
+        val video = dm?.video == true
         // Before anything shows a join: without the service there is none.
         if (answered != null && !startService(name, micAllowed, muted)) {
             attempt.value = null
@@ -1215,14 +1253,17 @@ class VoiceStore(
             deferredStart = null
             return if (inForeground()) AnsweredJoin.Failed else AnsweredJoin.NotVisible
         }
+        val previous = Triple(callRoomName, lastMicAllowed, callVideo)
+        // The room, its name and video are set before the feed sees the room: Telecom gets them
+        // at once, while the join itself runs on.
+        callRoomName = name
+        lastMicAllowed = micAllowed
+        callVideo = video
         publishRoom(room)
         joinErrorState.value = null
         endedState.value = null
         dismissed = null
         prejoinState.value = prejoinState.value?.copy(joiningMuted = muted)
-        val previous = callRoomName to lastMicAllowed
-        callRoomName = name
-        lastMicAllowed = micAllowed
         // The service first, from the press (the app is visible), so the call is kept alive and
         // core stays connected for the whole connect.
         if (answered == null) startService(name, micAllowed, muted)
@@ -1240,6 +1281,7 @@ class VoiceStore(
         if (failure != null || mine.left) {
             callRoomName = previous.first
             lastMicAllowed = previous.second
+            callVideo = previous.third
             // A call that was hung up did not fail: nothing to say, nothing to retry.
             if (failure != null && !mine.left) {
                 retryTarget = RetryTarget.Join(dm, muted, micAllowed)
@@ -1257,6 +1299,7 @@ class VoiceStore(
         prejoinState.value = null
         prejoinRoom = null
         notifiedMuted = null
+        notifiedOnHold = null
         refresh()
         // The call ended before this read: no service and no call screen for a call that is gone.
         if (callState.value == null) {
@@ -1402,9 +1445,10 @@ class VoiceStore(
         callState.value = callState.value?.copy(sheet = sheet)
     }
 
-    /** Mute or unmute, as core decides: a moderator's mute refuses the unmute. */
+    /** Mute or unmute, as core decides: a moderator's mute refuses the unmute. While on hold, this resumes. */
     fun toggleMute() {
         work.launch {
+            if (resumeIfHeld()) return@launch
             val view = core.view()
             if (!view.muted && view.serverMuted) return@launch
             runCatching { core.setMuted(!view.muted) }
@@ -1412,13 +1456,30 @@ class VoiceStore(
         }
     }
 
-    /** Deafen or undeafen: core mutes the mic with it, and the server hears of it too. */
+    /** Deafen or undeafen: core mutes the mic with it, and the server hears of it too. While on hold, this resumes. */
     fun toggleDeafen() {
         work.launch {
+            if (resumeIfHeld()) return@launch
             val deafened = core.view().deafened
             runCatching { core.setDeafened(!deafened) }
             refresh()
         }
+    }
+
+    /** Resume the held DM call: Telecom makes it active, then core's mute and deafen come back. */
+    fun resumeHeld() {
+        work.launch {
+            val dm = (currentRoom as? DmCallRef)?.dmGroupId ?: telecom?.onHold?.value ?: return@launch
+            telecom?.resume(dm)
+        }
+    }
+
+    /** Pressing mute or deafen while held resumes; true when it did, so the toggle is skipped. */
+    private fun resumeIfHeld(): Boolean {
+        if (callState.value?.onHold != true) return false
+        val dm = (currentRoom as? DmCallRef)?.dmGroupId ?: telecom?.onHold?.value ?: return false
+        telecom?.resume(dm)
+        return true
     }
 
     /** Leave the call: core leaves the room, and the call service stops with it. */
@@ -1442,8 +1503,9 @@ class VoiceStore(
             joinErrorState.value = null
             if (joining) return@launch
             attempt.value = JoinAttempt(ended.room)
-            val previousName = callRoomName
+            val previous = Triple(callRoomName, lastMicAllowed, callVideo)
             callRoomName = ended.model.roomName
+            callVideo = ended.room is DmCallRef && callVideo
             // Only while the app is visible; in the background it waits for the next foreground.
             startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
             publishRoom(ended.room)
@@ -1452,7 +1514,9 @@ class VoiceStore(
             attempt.value = null
             val failure = result.exceptionOrNull()
             if (failure != null) {
-                callRoomName = previousName
+                callRoomName = previous.first
+                lastMicAllowed = previous.second
+                callVideo = previous.third
                 retryTarget = RetryTarget.Ended(ended)
                 joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
                 refresh()
@@ -1462,6 +1526,7 @@ class VoiceStore(
             currentRoom = ended.room
             runCatching { AppLog.d(TAG, "call connection created ${callRoomFields(ended.room)}") }
             notifiedMuted = null
+            notifiedOnHold = null
             refresh()
             if (callState.value == null) {
                 stopService()
@@ -1618,6 +1683,7 @@ class VoiceStore(
             demandsStale = false
             currentRoom = null
             dmJoin = null
+            callVideo = false
             publishRoom(null)
             refresh()
         }
@@ -1680,6 +1746,9 @@ class VoiceStore(
             demandsStale = false
             runCatching { core.setVideoDemands(lastDemands) }
         }
+        val roomDm = (view.room as? VoiceRoom.Dm)?.dmGroupId
+        val heldDm = telecom?.onHold?.value
+        val onHold = heldDm != null && roomDm == heldDm
         val model = voiceCallModel(
             view,
             callRoomName,
@@ -1688,6 +1757,7 @@ class VoiceStore(
             cameraAllowed = cameraAllowed(),
             videoSurface = videoSurface,
             waitingFor = callRoomName,
+            onHold = onHold,
             watched = watches.streams,
         )
         // Someone who left takes their open sheet with them.
@@ -1720,6 +1790,7 @@ class VoiceStore(
             if (!joining) publishRoom(null)
             notifiedMuted = null
             notifiedCamera = null
+            notifiedOnHold = null
             lastDemands = emptyList()
             demandsStale = false
         } else {
@@ -1736,6 +1807,10 @@ class VoiceStore(
                 val changed = notifiedCamera != null
                 notifiedCamera = cameraOn
                 if (changed) platform.updateCamera(cameraOn)
+            }
+            if (onHold != notifiedOnHold) {
+                notifiedOnHold = onHold
+                platform.updateOnHold(onHold)
             }
             if (room != null) {
                 currentRoom = room

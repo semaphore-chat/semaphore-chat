@@ -1,17 +1,27 @@
 // Semaphore Chat's Android client. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE.md.
 
 package app.semaphorechat.android.voice
-
+import app.semaphorechat.android.DmCallRef
+import app.semaphorechat.android.Ring
+import app.semaphorechat.android.telecom.CoreActions
 import app.semaphorechat.android.telecom.FakeTelecomHandle
+import app.semaphorechat.android.telecom.FakeTelecomPlatform
+import app.semaphorechat.android.telecom.MuteState
+import app.semaphorechat.android.telecom.TelecomCallController
+import app.semaphorechat.android.telecom.TelecomInputs
 import app.semaphorechat.android.voice.SwitchableAudioHandler.Mode
 import io.livekit.android.audio.AudioHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -165,5 +175,79 @@ class AudioOwnerFollowerTest {
         advanceTimeBy(AUDIO_FALLBACK_MS * 2)
         runCurrent()
         assertEquals(listOf("start", "stop"), w.calls)
+    }
+
+    private class NoCore : CoreActions {
+        override suspend fun answer(dm: String, video: Boolean, held: Boolean) = Unit
+        override suspend fun decline(dm: String, token: String?) = Unit
+        override suspend fun leave(dm: String) = Unit
+        override suspend fun hold(): MuteState? = null
+        override suspend fun resume(before: MuteState) = Unit
+        override suspend fun setMuted(muted: Boolean) = Unit
+        override suspend fun systemAnswered(ring: Ring, video: Boolean) = Unit
+        override fun keepAlive(ring: Ring, refused: () -> Unit) = Unit
+        override fun release(dm: String) = Unit
+    }
+
+    @Test
+    fun anOutgoingCallFromDialingToActiveToEndedHasOneOwnerAndNoHandlerStartAfterTelecom() = runTest {
+        val inner = Recording()
+        val handler = SwitchableAudioHandler(inner)
+        val ownership = CallAudioOwnership().apply { room(DmCallRef("dm-1")) }
+        var connecting = false
+        var roomOpen = true
+        val follower = AudioOwnerFollower(
+            handler = handler,
+            owner = ownership.owner,
+            scope = backgroundScope,
+            connecting = { connecting },
+            roomLive = { roomOpen },
+        )
+        val platform = FakeTelecomPlatform()
+        val controller = TelecomCallController(
+            platform = platform,
+            core = NoCore(),
+            scope = backgroundScope,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            onAudio = ownership::telecom,
+        )
+        val owners = mutableListOf<TelecomAudio?>()
+        backgroundScope.launch { ownership.owner.collect { owners += it } }
+        runCurrent()
+
+        // The room connects while Telecom is still adding the outgoing call.
+        connecting = true
+        runCurrent()
+        follower.beforeConnect()
+        handler.start()
+        assertEquals(listOf("start"), inner.calls)
+
+        controller.update(TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya"))
+        runCurrent()
+        assertTrue("Telecom owns the sound while dialing", ownership.owner.value != null)
+        assertEquals(Mode.TELECOM, handler.mode)
+        assertEquals(listOf("start", "stop"), inner.calls)
+
+        // Room.connect's own start after Telecom took over must not bring LiveKit's handler back.
+        handler.start()
+        assertEquals(listOf("start", "stop"), inner.calls)
+        connecting = false
+
+        controller.update(
+            TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1),
+        )
+        runCurrent()
+        assertEquals(1, platform.handle("dm-1")!!.setActiveCount)
+        assertEquals("one owner through active", listOf("start", "stop"), inner.calls)
+        assertTrue(ownership.owner.value != null)
+
+        roomOpen = false
+        controller.update(TelecomInputs(room = null))
+        runCurrent()
+        assertNull(ownership.owner.value)
+        advanceTimeBy(AUDIO_FALLBACK_MS * 2)
+        runCurrent()
+        assertEquals("no LiveKit start after Telecom took over", listOf("start", "stop"), inner.calls)
+        assertEquals("exactly one Telecom owner", 1, owners.count { it != null })
     }
 }

@@ -5,6 +5,7 @@ package app.semaphorechat.android.telecom
 import app.semaphorechat.android.CallRoomRef
 import app.semaphorechat.android.DmCallRef
 import app.semaphorechat.android.Ring
+import app.semaphorechat.android.VoiceRoomRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +19,8 @@ class TelecomFeedTest {
         var others = 0
         var enabled = true
         var mic = true
+        var name = ""
+        var video = false
         val sent = mutableListOf<TelecomInputs>()
         val feed = TelecomFeed(
             send = { sent += it },
@@ -26,6 +29,8 @@ class TelecomFeedTest {
             room = { room },
             connected = { connected },
             others = { others },
+            dmName = { name },
+            dmVideo = { video },
         )
     }
 
@@ -45,10 +50,37 @@ class TelecomFeedTest {
     }
 
     @Test
-    fun onlyIncomingCallsGoThroughTelecomForNow() {
+    fun aDmRoomWeJoinedCarriesItsNameVideoAndOutgoingFlag() {
+        val w = World().apply {
+            room = DmCallRef("dm-2")
+            name = "Priya"
+            video = true
+        }
+        w.feed.push(null)
+        val input = w.sent.single()
+        assertEquals(DmCallRef("dm-2"), input.room)
+        assertTrue(input.outgoing)
+        assertEquals("Priya", input.dmName)
+        assertTrue(input.dmVideo)
+    }
+
+    @Test
+    fun aChannelRoomIsSentAsAChannelAndNotAsADm() {
+        val w = World().apply { room = VoiceRoomRef("c-couch", "vc-squad") }
+        w.feed.push(null)
+        val input = w.sent.single()
+        assertEquals(VoiceRoomRef("c-couch", "vc-squad"), input.room)
+        assertTrue(input.outgoing)
+        assertFalse(input.dmVideo)
+    }
+
+    @Test
+    fun aChangedNumberOfOthersIsPushedAgain() {
         val w = World()
         w.feed.push(null)
-        assertFalse(w.sent.single().outgoing)
+        w.others = 1
+        w.feed.push(null)
+        assertEquals(listOf(0, 1), w.sent.map { it.othersInRoom })
     }
 
     @Test

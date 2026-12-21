@@ -140,7 +140,7 @@ class TelecomSession(
     platform: TelecomPlatform,
     private val context: Context,
     core: SemaphoreCore,
-    voice: VoiceStore,
+    private val voice: VoiceStore,
     scope: CoroutineScope,
     private val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
     private val micGranted: () -> Boolean,
@@ -159,6 +159,10 @@ class TelecomSession(
         dispatcher,
         onAudio = audioOwnership::telecom,
     ).also { answerActions.controller = it }
+
+    init {
+        voice.telecom = controller
+    }
 
     /** A system answer could be joined now: the microphone is ours, and its screen can open. */
     fun answerable(): Boolean = micGranted() && IncomingCallNotification.canShowAnswering(context)
@@ -186,5 +190,6 @@ class TelecomSession(
         answering.close()
         if (Answers.driver === answering) Answers.driver = null
         if (TelecomRuntime.controller === controller) TelecomRuntime.controller = null
+        if (voice.telecom === controller) voice.telecom = null
     }
 }
