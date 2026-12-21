@@ -25,6 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -129,6 +130,100 @@ class TelecomRuntimeRobolectricTest {
         assertNull(calls.ring.value)
         until("the notification gone") { outputs.log.lastOrNull { it == "show" || it == "withdraw" } == "withdraw" }
         assertEquals("core still rings: that is how a caller who leaves is noticed", "dm-1", sent.last().ring?.dmGroupId)
+    }
+
+    /** The queued service intents are for this test's own starts only. */
+    private fun drainStarted() {
+        while (shadowOf(app).nextStartedService != null) Unit
+    }
+
+    @Test
+    fun aStopForAnOldRingLeavesTheServiceAndANewerRing() {
+        drainStarted()
+        val service = Robolectric.buildService(RingService::class.java).create().get()
+        RingService.start(app, "dm-old", "Old") {}
+        val startOld = shadowOf(app).nextStartedService
+        RingService.stop(app, "dm-old")
+        val stopOld = shadowOf(app).nextStartedService
+        RingService.start(app, "dm-new", "New") {}
+        val startNew = shadowOf(app).nextStartedService
+        try {
+            service.onStartCommand(startOld, 0, 1)
+            assertNotNull(shadowOf(service).lastForegroundNotification)
+            service.onStartCommand(stopOld, 0, 2)
+            assertFalse("the newer ring keeps the service", shadowOf(service).isStoppedBySelf)
+            assertEquals(setOf("dm-new"), RingService.holding())
+
+            service.onStartCommand(startNew, 0, 3)
+            assertNotNull("its startForegroundService is answered", shadowOf(service).lastForegroundNotification)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertEquals(setOf("dm-new"), RingService.holding())
+        } finally {
+            RingService.stop(app, "dm-new")
+            drainStarted()
+        }
+    }
+
+    @Test
+    fun aStopWithNothingLeftStopsTheService() {
+        drainStarted()
+        val service = Robolectric.buildService(RingService::class.java).create().get()
+        RingService.start(app, "dm-gone", "Gone") {}
+        val start = shadowOf(app).nextStartedService
+        RingService.stop(app, "dm-gone")
+        val stop = shadowOf(app).nextStartedService
+        try {
+            service.onStartCommand(start, 0, 1)
+            assertTrue(RingService.holding().isEmpty())
+            service.onStartCommand(stop, 0, 2)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            assertTrue(RingService.holding().isEmpty())
+        } finally {
+            drainStarted()
+        }
+    }
+
+    @Test
+    fun twoRingsEachReleasedEndsStopped() {
+        drainStarted()
+        val service = Robolectric.buildService(RingService::class.java).create().get()
+        RingService.start(app, "dm-one", "One") {}
+        val startOne = shadowOf(app).nextStartedService
+        RingService.start(app, "dm-two", "Two") {}
+        val startTwo = shadowOf(app).nextStartedService
+        try {
+            service.onStartCommand(startOne, 0, 1)
+            service.onStartCommand(startTwo, 0, 2)
+            RingService.stop(app, "dm-one")
+            assertNull("no stop while the other rings", shadowOf(app).nextStartedService)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertEquals(setOf("dm-two"), RingService.holding())
+
+            RingService.stop(app, "dm-two")
+            val stop = shadowOf(app).nextStartedService
+            service.onStartCommand(stop, 0, 3)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            assertTrue(RingService.holding().isEmpty())
+        } finally {
+            RingService.stop(app, "dm-one")
+            RingService.stop(app, "dm-two")
+            drainStarted()
+        }
+    }
+
+    @Test
+    fun destroyingTheServiceDoesNotDropRingsOfOthers() {
+        drainStarted()
+        RingService.start(app, "dm-other", "Other") {}
+        shadowOf(app).nextStartedService
+        try {
+            val service = Robolectric.buildService(RingService::class.java).create().get()
+            service.onDestroy()
+            assertEquals(setOf("dm-other"), RingService.holding())
+        } finally {
+            RingService.stop(app, "dm-other")
+            drainStarted()
+        }
     }
 
     @Test

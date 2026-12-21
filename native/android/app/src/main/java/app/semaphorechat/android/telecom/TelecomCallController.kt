@@ -10,6 +10,7 @@ package app.semaphorechat.android.telecom
 import app.semaphorechat.android.CallRoomRef
 import app.semaphorechat.android.DmCallRef
 import app.semaphorechat.android.Ring
+import app.semaphorechat.android.voice.TelecomAudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -125,6 +126,8 @@ class TelecomCallController(
     private val core: CoreActions,
     scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    /** Told which Telecom calls hold the audio now: answered, active or held, with their handles. */
+    private val onAudio: (List<TelecomAudio>) -> Unit = {},
 ) {
     private val work = scope + dispatcher
 
@@ -133,6 +136,9 @@ class TelecomCallController(
     private class Slot(val dmGroupId: String, val direction: Direction, var ring: Ring?, var phase: Phase) {
         /** Telecom's call once its add returned; null: refused, or never offered. */
         var handle: Deferred<TelecomCallHandle?>? = null
+
+        /** The handle once [handle] returned it, for the audio routes. */
+        var ready: TelecomCallHandle? = null
 
         /** Telecom holds the call now. */
         var held: Boolean = false
@@ -150,6 +156,9 @@ class TelecomCallController(
 
         /** What a hold took away, until the resume; gone with the call. */
         var beforeHold: MuteState? = null
+
+        /** Held before the answer has joined: there is no call to mute yet, so it joins muted. */
+        var holdWhileAnswering: Boolean = false
     }
 
     private val calls = LinkedHashMap<String, Slot>()
@@ -163,8 +172,22 @@ class TelecomCallController(
     var tracked: Set<String> = emptySet()
         private set
 
+    /** The calls Telecom holds answered, active or held now, with their handles, for audio routes. */
+    @Volatile
+    var audio: List<TelecomAudio> = emptyList()
+        private set
+
     private fun publish() {
         tracked = calls.values.filter { it.held }.map { it.dmGroupId }.toSet()
+        val next = calls.values.mapNotNull { slot ->
+            val handle = slot.ready ?: return@mapNotNull null
+            val owns = slot.phase == Phase.ANSWERING || slot.phase == Phase.ACTIVE || slot.phase == Phase.HELD
+            if (slot.held && owns) TelecomAudio(slot.dmGroupId, handle) else null
+        }
+        if (next != audio) {
+            audio = next
+            onAudio(next)
+        }
     }
 
     /** Runs [block] as the controller's next piece of work (not `launch`: inside a coroutine that is the coroutine's own). */
@@ -183,6 +206,9 @@ class TelecomCallController(
     private val endedRings = mutableMapOf<String, Ring>()
 
     private var currentRing: Ring? = null
+
+    /** The last app state pushed in: applied again when a system answer ends. */
+    private var lastInputs: TelecomInputs? = null
 
     /** The current app state, as the [TelecomInputs] description says. */
     fun update(inputs: TelecomInputs) {
@@ -228,8 +254,12 @@ class TelecomCallController(
                 return@enqueue
             }
             slot.bySystem = false
+            // The room may have gone while the answer was still on its way: apply the inputs now
+            // that the room-gone check is no longer skipped for a system answer.
+            lastInputs?.let { apply(it) }
+            if (!current(slot)) return@enqueue
             slot.entered = true
-            if (slot.phase == Phase.ANSWERING) active(slot)
+            if (slot.phase == Phase.ANSWERING) joined(slot)
         }
     }
 
@@ -247,7 +277,8 @@ class TelecomCallController(
         }
     }
 
-    private fun apply(inputs: TelecomInputs) {
+    private suspend fun apply(inputs: TelecomInputs) {
+        lastInputs = inputs
         val ring = inputs.ring
         currentRing = ring
         endedRings.values.removeAll { !it.sameRing(ring) }
@@ -259,6 +290,7 @@ class TelecomCallController(
             slot.entered = true
             if (slot.phase == Phase.RINGING) {
                 slot.phase = Phase.ANSWERING
+                publish()
                 tell(slot) { it.answer(inputs.dmVideo) }
             }
         }
@@ -289,9 +321,10 @@ class TelecomCallController(
         }
 
         val slot = roomDm?.let(calls::get) ?: return
-        if (slot.phase == Phase.ANSWERING && !slot.bySystem && inputs.connected) active(slot)
+        if (slot.phase == Phase.ANSWERING && !slot.bySystem && inputs.connected) joined(slot)
         if (slot.phase == Phase.DIALING && inputs.othersInRoom > 0) {
             slot.phase = Phase.ACTIVE
+            publish()
             // Refused: the next input asks again.
             tell(slot) { if (!it.setActive() && slot.phase == Phase.ACTIVE) slot.phase = Phase.DIALING }
         }
@@ -301,6 +334,21 @@ class TelecomCallController(
         slot.phase = Phase.ACTIVE
         core.release(slot.dmGroupId)
     }
+
+    /** The answer joined: the call goes active, or held if the system held it meanwhile. */
+    private suspend fun joined(slot: Slot) {
+        if (!slot.holdWhileAnswering) return active(slot)
+        slot.holdWhileAnswering = false
+        slot.phase = Phase.HELD
+        core.hold()
+        // It joined muted only because of the hold.
+        slot.beforeHold = MuteState(muted = false, deafened = false)
+        core.release(slot.dmGroupId)
+    }
+
+    /** [ring]'s answer joins muted: the system held the call already. Asked on [dispatcher]. */
+    fun joinsHeld(ring: Ring): Boolean =
+        calls[ring.dmGroupId]?.let { ring.sameRing(it.ring) && it.holdWhileAnswering } == true
 
     private fun addIncoming(ring: Ring, inputs: TelecomInputs) {
         val slot = Slot(ring.dmGroupId, Direction.INCOMING, ring, Phase.RINGING)
@@ -344,6 +392,7 @@ class TelecomCallController(
             }
             if (handle != null && current(slot)) {
                 slot.held = true
+                slot.ready = handle
                 watchSystemMuted(slot, handle)
                 val ring = slot.ring
                 if (ring != null && slot.phase == Phase.RINGING) core.keepAlive(ring) { enqueue { keepAliveRefused(slot) } }
@@ -386,6 +435,7 @@ class TelecomCallController(
         tell(slot) { it.disconnect(EndCause.ERROR) }
         slot.handle = null
         slot.held = false
+        slot.ready = null
     }
 
     private fun watchSystemMuted(slot: Slot, handle: TelecomCallHandle) {
@@ -405,7 +455,11 @@ class TelecomCallController(
         val slot = calls[dm]
         val ringing = slot?.phase == Phase.RINGING
         // Before core is asked, so an input saying the ring is gone isn't read as a missed call.
-        if (ringing) slot!!.phase = Phase.ANSWERING
+        if (ringing) {
+            slot!!.phase = Phase.ANSWERING
+            // The answered call owns audio before the room starts connecting.
+            publish()
+        }
         // Whatever Telecom thinks of this call, the press joins it.
         core.answer(dm, video)
         if (slot == null || slot.phase != Phase.ANSWERING) return
@@ -464,6 +518,7 @@ class TelecomCallController(
         // Marked before the call, so an input saying the ring is gone isn't read as a missed call.
         slot.phase = Phase.ANSWERING
         slot.bySystem = true
+        publish()
         core.systemAnswered(ring, video)
         return true
     }
@@ -485,13 +540,17 @@ class TelecomCallController(
         when (slot.phase) {
             // Some surfaces answer a ringing call by making it active.
             Phase.RINGING -> return onSystemAnswer(slot, video = false)
-            Phase.ANSWERING -> Unit
+            Phase.ANSWERING -> slot.holdWhileAnswering = false
             else -> unhold(slot)
         }
         return true
     }
 
     private suspend fun onSystemSetInactive(slot: Slot): Boolean {
+        if (slot.phase == Phase.ANSWERING) {
+            slot.holdWhileAnswering = true
+            return true
+        }
         slot.phase = Phase.HELD
         // A second hold keeps what the first one took away.
         if (slot.beforeHold == null) slot.beforeHold = core.hold()
