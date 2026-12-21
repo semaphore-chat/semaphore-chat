@@ -186,6 +186,7 @@ class ConnectionServiceTest {
         service.onStartCommand(startIntent(), 0, 3)
         assertTrue(ConnectionService.running)
         assertEquals(emptyList<Int>(), service.ended)
+        assertFalse(shadowOf(service).isStoppedBySelf)
     }
 
     @Test

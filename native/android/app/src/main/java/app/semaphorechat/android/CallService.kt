@@ -16,7 +16,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import app.semaphorechat.android.telecom.TelecomRuntime
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -433,6 +432,9 @@ open class CallService : Service() {
          */
         private val startsOwed = AtomicInteger()
 
+        /** Held while a command is sent: a stop must not decide on a count another thread's start is changing. */
+        private val commands = Any()
+
         private fun startAnswered() {
             startsOwed.updateAndGet { owed -> maxOf(0, owed - 1) }
         }
@@ -486,18 +488,22 @@ open class CallService : Service() {
             micAllowed: Boolean,
             muted: Boolean = false,
             cameraOn: Boolean = false,
-        ): Boolean {
+        ): Boolean = synchronized(commands) {
             startsOwed.incrementAndGet()
             try {
-                ContextCompat.startForegroundService(
-                    context,
+                val started = context.startForegroundService(
                     Intent(context, CallService::class.java)
                         .putExtra(EXTRA_ROOM, room)
                         .putExtra(EXTRA_MIC_ALLOWED, micAllowed)
                         .putExtra(EXTRA_MUTED, muted)
                         .putExtra(EXTRA_CAMERA, cameraOn),
                 )
-                return true
+                // Null: the system dropped the start without a word, so none is owed.
+                if (started == null) {
+                    startAnswered()
+                    AppLog.w(TAG, "not starting: the system dropped the start")
+                }
+                return started != null
             } catch (refused: IllegalStateException) {
                 startAnswered()
                 AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
@@ -541,7 +547,7 @@ open class CallService : Service() {
          * a command that runs after it: stopping before `startForeground` is what Android kills
          * the app for.
          */
-        fun stop(context: Context) {
+        fun stop(context: Context): Unit = synchronized(commands) {
             val intent = Intent(context, CallService::class.java).setAction(ACTION_STOP)
             if (running || startsOwed.get() > 0) {
                 try {

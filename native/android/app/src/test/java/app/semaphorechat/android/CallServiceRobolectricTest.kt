@@ -731,6 +731,20 @@ class CallServiceRobolectricTest {
         service.onStartCommand(startIntent(), 0, 3)
         assertTrue(CallService.running)
         assertEquals(emptyList<Int>(), service.ended)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun aStartAskedForBeforeTheOldServiceIsDestroyedIsStillOwed() {
+        val old = Robolectric.buildService(CallService::class.java, startIntent()).create()
+        old.get().onStartCommand(startIntent(), 0, 1)
+        old.get().onStartCommand(actionIntent(CallService.ACTION_STOP), 0, 2)
+        assertTrue(CallService.start(app, "Next", micAllowed = true))
+        assertNull(shadowOf(app).nextStartedService.action)
+        old.destroy()
+        // Not `stopService`, which would take the new start down before its startForeground.
+        CallService.stop(app)
+        assertEquals(CallService.ACTION_STOP, shadowOf(app).nextStartedService.action)
     }
 
     @Test

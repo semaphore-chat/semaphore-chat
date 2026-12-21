@@ -111,6 +111,9 @@ class DeviceServiceRestartTest {
             }
             instrumentation.waitForIdleSync()
             until("start ${round + 2}") { running() }
+            // Both commands have run by now, and an old stop would have taken the service down.
+            SystemClock.sleep(SETTLE_MS)
+            assertTrue("start ${round + 2} did not last", running())
         }
     }
 
@@ -122,6 +125,7 @@ class DeviceServiceRestartTest {
 
     private companion object {
         const val ROUNDS = 10
+        const val SETTLE_MS = 100L
         const val STOP_ROUNDS = 60
         const val STOP_DELAYS_MS = 12
     }

@@ -18,7 +18,6 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 import org.unifiedpush.android.connector.UnifiedPush
@@ -132,6 +131,9 @@ open class ConnectionService : Service() {
          */
         private val startsOwed = AtomicInteger()
 
+        /** Held while a command is sent: a stop must not decide on a count another thread's start is changing. */
+        private val commands = Any()
+
         private fun startAnswered() {
             startsOwed.updateAndGet { owed -> maxOf(0, owed - 1) }
         }
@@ -215,16 +217,22 @@ open class ConnectionService : Service() {
                 stop(context)
                 return
             }
-            startsOwed.incrementAndGet()
-            try {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, ConnectionService::class.java).putExtra(EXTRA_HOST, hostOf(server)),
-                )
-            } catch (refused: IllegalStateException) {
-                // Android 12+ refuses a start from the background (ForegroundServiceStartNotAllowedException).
-                startAnswered()
-                AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+            synchronized(commands) {
+                startsOwed.incrementAndGet()
+                try {
+                    val started = context.startForegroundService(
+                        Intent(context, ConnectionService::class.java).putExtra(EXTRA_HOST, hostOf(server)),
+                    )
+                    // Null: the system dropped the start without a word, so none is owed.
+                    if (started == null) {
+                        startAnswered()
+                        AppLog.w(TAG, "not starting: the system dropped the start")
+                    }
+                } catch (refused: IllegalStateException) {
+                    // Android 12+ refuses a start from the background (ForegroundServiceStartNotAllowedException).
+                    startAnswered()
+                    AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+                }
             }
         }
 
@@ -235,7 +243,7 @@ open class ConnectionService : Service() {
          * what Android kills the app for (ForegroundServiceDidNotStartInTimeException), an immediate
          * `stopService` included.
          */
-        fun stop(context: Context) {
+        fun stop(context: Context): Unit = synchronized(commands) {
             val intent = Intent(context, ConnectionService::class.java).setAction(ACTION_STOP)
             if (running || startsOwed.get() > 0) {
                 try {
