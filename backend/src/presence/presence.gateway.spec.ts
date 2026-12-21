@@ -16,6 +16,12 @@ describe('PresenceGateway', () => {
     gateway = unit;
     presenceService = unitRef.get(PresenceService);
     websocketService = unitRef.get(WebsocketService);
+    presenceService.updateStatus.mockResolvedValue({
+      changed: false,
+      status: 'online',
+    });
+    presenceService.presenceAudienceRooms.mockResolvedValue([]);
+    presenceService.currentStatus.mockResolvedValue('online');
   });
 
   afterEach(() => {
@@ -75,7 +81,7 @@ describe('PresenceGateway', () => {
   });
 
   describe('handleMessage (PRESENCE_ONLINE)', () => {
-    it('should add connection and broadcast when user goes online', async () => {
+    it('adds the connection, marks it seen and broadcasts userOnline with status on the first connection', async () => {
       const mockClient = {
         id: 'socket-123',
         handshake: {
@@ -88,7 +94,11 @@ describe('PresenceGateway', () => {
         },
       } as any;
 
-      presenceService.addConnection.mockResolvedValue(true); // User went online
+      presenceService.addConnection.mockResolvedValue(true);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: true,
+        status: 'online',
+      });
       presenceService.presenceAudienceRooms.mockResolvedValue([
         'community:c1',
         'dm:g1',
@@ -103,6 +113,16 @@ describe('PresenceGateway', () => {
         'socket-123',
         60,
       );
+      expect(presenceService.setConnectionIdle).toHaveBeenCalledWith(
+        'user-123',
+        'socket-123',
+        false,
+      );
+      expect(presenceService.touchSeen).toHaveBeenCalledWith(
+        'user-123',
+        'socket-123',
+      );
+      expect(presenceService.updateStatus).toHaveBeenCalledWith('user-123');
       expect(websocketService.sendToRooms).toHaveBeenCalledWith(
         ['community:c1', 'dm:g1', 'user:f1'],
         ServerEvents.USER_ONLINE,
@@ -111,9 +131,67 @@ describe('PresenceGateway', () => {
           username: 'testuser',
           displayName: 'Test User',
           avatarUrl: 'https://example.com/avatar.jpg',
+          status: 'online',
         },
       );
       expect(websocketService.sendToAll).not.toHaveBeenCalled();
+    });
+
+    it('broadcasts userOnline with status idle when the status flips to idle', async () => {
+      const mockClient = {
+        id: 'socket-idle-flip',
+        handshake: {
+          user: {
+            id: 'user-idle-flip',
+            username: 'flip',
+            displayName: 'Flip',
+            avatarUrl: null,
+          },
+        },
+      } as any;
+
+      presenceService.addConnection.mockResolvedValue(false);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: true,
+        status: 'idle',
+      });
+      presenceService.presenceAudienceRooms.mockResolvedValue(['community:c1']);
+      presenceService.currentStatus.mockResolvedValue('idle');
+
+      await gateway.handleMessage(mockClient, { idle: true });
+
+      expect(websocketService.sendToRooms).toHaveBeenCalledWith(
+        ['community:c1'],
+        ServerEvents.USER_ONLINE,
+        expect.objectContaining({ userId: 'user-idle-flip', status: 'idle' }),
+      );
+    });
+
+    it('does not broadcast when the status did not change', async () => {
+      const mockClient = {
+        id: 'socket-456',
+        handshake: {
+          user: {
+            id: 'user-456',
+            username: 'existinguser',
+            displayName: 'Existing User',
+            avatarUrl: null,
+          },
+        },
+      } as any;
+
+      presenceService.addConnection.mockResolvedValue(false);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: false,
+        status: 'online',
+      });
+
+      const result = await gateway.handleMessage(mockClient);
+
+      expect(result).toBe('ACK');
+      expect(presenceService.updateStatus).toHaveBeenCalledWith('user-456');
+      expect(websocketService.sendToAll).not.toHaveBeenCalled();
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
     });
 
     it('should not emit when the user has no communities, friends or DMs', async () => {
@@ -129,39 +207,16 @@ describe('PresenceGateway', () => {
         },
       } as any;
       presenceService.addConnection.mockResolvedValue(true);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: true,
+        status: 'online',
+      });
       presenceService.presenceAudienceRooms.mockResolvedValue([]);
 
       await gateway.handleMessage(mockClient);
 
       expect(websocketService.sendToRooms).not.toHaveBeenCalled();
       expect(websocketService.sendToAll).not.toHaveBeenCalled();
-    });
-
-    it('should not broadcast when user already online', async () => {
-      const mockClient = {
-        id: 'socket-456',
-        handshake: {
-          user: {
-            id: 'user-456',
-            username: 'existinguser',
-            displayName: 'Existing User',
-            avatarUrl: null,
-          },
-        },
-      } as any;
-
-      presenceService.addConnection.mockResolvedValue(false); // User was already online
-
-      const result = await gateway.handleMessage(mockClient);
-
-      expect(result).toBe('ACK');
-      expect(presenceService.addConnection).toHaveBeenCalledWith(
-        'user-456',
-        'socket-456',
-        60,
-      );
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
-      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
     });
 
     it('should call setConnectionIdle with true when idle flag is true', async () => {
@@ -236,41 +291,32 @@ describe('PresenceGateway', () => {
       );
     });
 
-    it('should handle multiple clients from same user', async () => {
-      const mockClient1 = {
-        id: 'socket-1',
+    it('skips the broadcast when the stored status no longer matches after the audience lookup', async () => {
+      const mockClient = {
+        id: 'socket-stale',
         handshake: {
           user: {
-            id: 'user-multi',
-            username: 'multiuser',
-            displayName: 'Multi User',
+            id: 'user-stale',
+            username: 'staleuser',
+            displayName: 'Stale User',
             avatarUrl: null,
           },
         },
       } as any;
 
-      const mockClient2 = {
-        id: 'socket-2',
-        handshake: {
-          user: {
-            id: 'user-multi',
-            username: 'multiuser',
-            displayName: 'Multi User',
-            avatarUrl: null,
-          },
-        },
-      } as any;
-
+      presenceService.addConnection.mockResolvedValue(false);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: true,
+        status: 'idle',
+      });
       presenceService.presenceAudienceRooms.mockResolvedValue(['community:c1']);
-      presenceService.addConnection
-        .mockResolvedValueOnce(true) // First connection - goes online
-        .mockResolvedValueOnce(false); // Second connection - already online
+      // A newer handler already wrote online while this one awaited the DB.
+      presenceService.currentStatus.mockResolvedValue('online');
 
-      await gateway.handleMessage(mockClient1);
-      await gateway.handleMessage(mockClient2);
+      await gateway.handleMessage(mockClient, { idle: true });
 
-      expect(websocketService.sendToRooms).toHaveBeenCalledTimes(1);
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
+      expect(presenceService.currentStatus).toHaveBeenCalledWith('user-stale');
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
     });
 
     it('records last activity on each heartbeat', async () => {
@@ -290,7 +336,7 @@ describe('PresenceGateway', () => {
   });
 
   describe('handleDisconnect', () => {
-    it('should remove connection and broadcast when user goes offline', async () => {
+    it('removes the connection and broadcasts userOffline with status offline on the last connection', async () => {
       const mockClient = {
         id: 'socket-789',
         handshake: {
@@ -303,7 +349,7 @@ describe('PresenceGateway', () => {
         },
       } as any;
 
-      presenceService.removeConnection.mockResolvedValue(true); // User went offline
+      presenceService.removeConnection.mockResolvedValue(true);
       presenceService.presenceAudienceRooms.mockResolvedValue(['community:c1']);
 
       await gateway.handleDisconnect(mockClient);
@@ -312,6 +358,7 @@ describe('PresenceGateway', () => {
         'user-789',
         'socket-789',
       );
+      expect(presenceService.updateStatus).not.toHaveBeenCalled();
       expect(websocketService.sendToAll).not.toHaveBeenCalled();
       expect(websocketService.sendToRooms).toHaveBeenCalledWith(
         ['community:c1'],
@@ -321,11 +368,12 @@ describe('PresenceGateway', () => {
           username: 'disconnectuser',
           displayName: 'Disconnect User',
           avatarUrl: 'https://example.com/avatar2.jpg',
+          status: 'offline',
         },
       );
     });
 
-    it('should not broadcast when user still has other connections', async () => {
+    it('broadcasts userOnline idle when the last active device disconnects and only idle ones remain', async () => {
       const mockClient = {
         id: 'socket-999',
         handshake: {
@@ -338,7 +386,13 @@ describe('PresenceGateway', () => {
         },
       } as any;
 
-      presenceService.removeConnection.mockResolvedValue(false); // User still online
+      presenceService.removeConnection.mockResolvedValue(false);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: true,
+        status: 'idle',
+      });
+      presenceService.presenceAudienceRooms.mockResolvedValue(['community:c1']);
+      presenceService.currentStatus.mockResolvedValue('idle');
 
       await gateway.handleDisconnect(mockClient);
 
@@ -346,8 +400,68 @@ describe('PresenceGateway', () => {
         'user-999',
         'socket-999',
       );
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
+      expect(presenceService.updateStatus).toHaveBeenCalledWith('user-999');
       expect(presenceService.touchLastActive).not.toHaveBeenCalled();
+      expect(websocketService.sendToRooms).toHaveBeenCalledWith(
+        ['community:c1'],
+        ServerEvents.USER_ONLINE,
+        expect.objectContaining({ userId: 'user-999', status: 'idle' }),
+      );
+    });
+
+    it('does not broadcast when a non-last disconnect leaves the status unchanged', async () => {
+      const mockClient = {
+        id: 'socket-999',
+        handshake: {
+          user: {
+            id: 'user-999',
+            username: 'activeuser',
+            displayName: 'Active User',
+            avatarUrl: null,
+          },
+        },
+      } as any;
+
+      presenceService.removeConnection.mockResolvedValue(false);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: false,
+        status: 'online',
+      });
+
+      await gateway.handleDisconnect(mockClient);
+
+      expect(websocketService.sendToAll).not.toHaveBeenCalled();
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
+      expect(presenceService.touchLastActive).not.toHaveBeenCalled();
+    });
+
+    it('skips the broadcast when the stored status changed before the audience lookup resolved', async () => {
+      const mockClient = {
+        id: 'socket-stale-disconnect',
+        handshake: {
+          user: {
+            id: 'user-stale-disconnect',
+            username: 'stale',
+            displayName: 'Stale',
+            avatarUrl: null,
+          },
+        },
+      } as any;
+
+      presenceService.removeConnection.mockResolvedValue(false);
+      presenceService.updateStatus.mockResolvedValue({
+        changed: true,
+        status: 'idle',
+      });
+      presenceService.presenceAudienceRooms.mockResolvedValue(['community:c1']);
+      presenceService.currentStatus.mockResolvedValue('online');
+
+      await gateway.handleDisconnect(mockClient);
+
+      expect(presenceService.currentStatus).toHaveBeenCalledWith(
+        'user-stale-disconnect',
+      );
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
     });
 
     it('forces a last-activity write when the last connection goes', async () => {

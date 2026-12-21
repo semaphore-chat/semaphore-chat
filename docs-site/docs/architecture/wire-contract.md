@@ -58,6 +58,16 @@ Declared in `socket-events.json`, but not exercised end to end:
 
 ---
 
+## Presence
+
+Presence is per user and goes only to the people who already see online/offline (a shared community, a DM group or an accepted friend; instance admins get no exemption). A user is `online`, `idle` or `offline`.
+
+`userOnline` is sent when a user comes online and **again whenever they move between online and idle** (both ways), with `status` saying which (`online` or `idle`). `userOffline` carries `status: 'offline'`. `status` is optional in the schema because the same payload type is shared with `userOffline`, but the server always sends it: a missing `status` on `userOnline` means `online` (from an older server).
+
+REST: `GET /api/presence/user/:userId` returns `status` and `isOnline` (`status !== 'offline'`). The bulk and multi-user endpoints return `presence` plus `idleUserIds`, the idle subset of the `true` keys (idle users remain `true`). The community endpoint returns `onlineUserIds`, `onlineCount` and `idleUserIds`; idle users are included in `onlineUserIds` and `onlineCount`. A missing `idleUserIds` from an older server means nobody is idle.
+
+The server derives idle from the `idle` flag clients send on `presenceOnline` (the same flag that says push may be delivered): a user shows idle once every live connection has been idle for at least five minutes. One active device keeps the user online. Idle is a display state only; it never removes the user from online counts or lists. Broadcasts can still arrive out of order across replicas in rare races; clients refetch presence on reconnect.
+
 ## Push notifications
 
 A device registers a Web Push subscription with `POST /api/push/subscribe` (`endpoint`, `keys.p256dh`, `keys.auth`, and an optional `userAgent`). `GET /api/push/vapid-public-key` gives the instance's application server key, and `DELETE /api/push/unsubscribe` forgets a subscription. This is the same subscription the PWA's service worker makes; a UnifiedPush distributor hands an Android app one.

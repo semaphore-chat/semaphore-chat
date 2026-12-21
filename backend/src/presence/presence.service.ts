@@ -5,14 +5,117 @@ import { DatabaseService } from '@/database/database.service';
 import { RoomName } from '@/common/utils/room-name.util';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { CommunityPresenceResponseDto } from './dto/presence-response.dto';
+import type { PresenceStatus } from '@/common/enums/swagger-enums';
 
 const ONLINE_USERS_SET = 'presence:online-users';
 const USER_PRESENCE_KEY_PREFIX = 'presence:user:';
 const USER_CONNECTIONS_KEY_PREFIX = 'presence:connections:';
 const USER_IDLE_KEY_PREFIX = 'presence:idle:';
+const USER_SEEN_KEY_PREFIX = 'presence:seen:';
+const USER_STATUS_KEY_PREFIX = 'presence:status:';
 const USER_LAST_ACTIVE_KEY_PREFIX = 'presence:last-active:';
 const LAST_ACTIVE_TTL_SECONDS = 300; // 5 minutes
 const DEFAULT_TTL_SECONDS = 60; // 1 minute, can be adjusted
+
+/**
+ * Atomically compute the presence status from the live connections and idle
+ * hash, then swap it into the status key. Mirrors computePresenceStatus.
+ *
+ * KEYS: seen, idle, status
+ * ARGV: now, staleAfterMs, graceMs, ttlSeconds
+ * Returns {status, previous}.
+ */
+const UPDATE_STATUS_SCRIPT = `
+local seenKey = KEYS[1]
+local idleKey = KEYS[2]
+local statusKey = KEYS[3]
+local now = tonumber(ARGV[1])
+local staleAfterMs = tonumber(ARGV[2])
+local graceMs = tonumber(ARGV[3])
+local ttlSeconds = tonumber(ARGV[4])
+
+local minScore = string.format('%.0f', now - staleAfterMs)
+local live = redis.call('ZRANGEBYSCORE', seenKey, minScore, '+inf')
+if #live == 0 then
+  redis.call('DEL', statusKey)
+  return {'offline', false}
+end
+
+local idleEntries = redis.call('HGETALL', idleKey)
+local idleSince = {}
+for i = 1, #idleEntries, 2 do
+  idleSince[idleEntries[i]] = idleEntries[i + 1]
+end
+
+local allIdle = true
+local latestIdleSince = nil
+for i = 1, #live do
+  local raw = idleSince[live[i]]
+  if raw == nil then
+    allIdle = false
+    break
+  end
+  local value = nil
+  if raw ~= '1' then
+    value = tonumber(raw)
+  end
+  if value == nil then
+    value = now
+  end
+  if latestIdleSince == nil or value > latestIdleSince then
+    latestIdleSince = value
+  end
+end
+
+local status = 'online'
+if allIdle then
+  local since = latestIdleSince or now
+  if now - since >= graceMs then
+    status = 'idle'
+  end
+end
+
+local previous = redis.call('GETSET', statusKey, status)
+redis.call('EXPIRE', statusKey, ttlSeconds)
+return {status, previous}
+`;
+
+/** How long every live connection must stay idle before the user shows idle. */
+export const IDLE_DISPLAY_GRACE_MS = 5 * 60_000;
+
+/** A connection is live if it was seen within three heartbeats. */
+export const STALE_AFTER_MS = 90_000;
+
+/**
+ * Decide a user's presence from their live connections and the idle start
+ * time of each connection. Pure so the rules can be tested directly.
+ *
+ * - no live connection: offline
+ * - every live connection is idle and the latest of them started idling at
+ *   least `graceMs` ago: idle (one active device keeps the user online)
+ * - otherwise: online
+ */
+export function computePresenceStatus(
+  liveConnections: string[],
+  idleSinceByConnection: Record<string, string | undefined>,
+  now: number,
+  graceMs: number = IDLE_DISPLAY_GRACE_MS,
+): PresenceStatus {
+  if (liveConnections.length === 0) return 'offline';
+
+  let latestIdleSince: number | null = null;
+  for (const connectionId of liveConnections) {
+    const raw = idleSinceByConnection[connectionId];
+    if (raw === undefined) return 'online';
+    // Legacy idle values were '1' (idle since unknown): treat them as now.
+    const parsed = raw === '1' ? NaN : Number(raw);
+    const idleSince = Number.isFinite(parsed) ? parsed : now;
+    if (latestIdleSince === null || idleSince > latestIdleSince) {
+      latestIdleSince = idleSince;
+    }
+  }
+  return now - (latestIdleSince ?? now) >= graceMs ? 'idle' : 'online';
+}
 
 @Injectable()
 export class PresenceService {
@@ -22,6 +125,16 @@ export class PresenceService {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly databaseService: DatabaseService,
   ) {}
+
+  /** The idle-display grace: PRESENCE_IDLE_GRACE_MS when valid, else 5 minutes. */
+  private idleGraceMs(): number {
+    const raw = process.env.PRESENCE_IDLE_GRACE_MS;
+    if (raw === undefined || raw.trim() === '') return IDLE_DISPLAY_GRACE_MS;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0
+      ? parsed
+      : IDLE_DISPLAY_GRACE_MS;
+  }
 
   /**
    * Rooms that receive a user's online/offline events: every community the
@@ -172,10 +285,13 @@ export class PresenceService {
   ): Promise<boolean> {
     const connectionsKey = USER_CONNECTIONS_KEY_PREFIX + userId;
     const idleKey = USER_IDLE_KEY_PREFIX + userId;
+    const seenKey = USER_SEEN_KEY_PREFIX + userId;
+    const statusKey = USER_STATUS_KEY_PREFIX + userId;
 
-    // Remove connection from user's connections set and idle hash
+    // Remove connection from user's connections set, idle hash and seen set
     await this.redis.srem(connectionsKey, connectionId);
     await this.redis.hdel(idleKey, connectionId);
+    await this.redis.zrem(seenKey, connectionId);
 
     // Get remaining connection count
     const connectionCount = await this.redis.scard(connectionsKey);
@@ -186,6 +302,8 @@ export class PresenceService {
       await this.redis.del(USER_PRESENCE_KEY_PREFIX + userId);
       await this.redis.del(connectionsKey);
       await this.redis.del(idleKey);
+      await this.redis.del(seenKey);
+      await this.redis.del(statusKey);
       return true; // User went from online to offline
     }
 
@@ -233,8 +351,9 @@ export class PresenceService {
   ): Promise<void> {
     const connectionsKey = USER_CONNECTIONS_KEY_PREFIX + userId;
 
-    // Refresh TTL on connections set
+    // Refresh TTL on connections set and seen set
     await this.redis.expire(connectionsKey, ttlSeconds);
+    await this.redis.expire(USER_SEEN_KEY_PREFIX + userId, ttlSeconds);
 
     // Refresh user presence TTL
     await this.redis.set(
@@ -273,10 +392,14 @@ export class PresenceService {
     await this.redis.del(USER_PRESENCE_KEY_PREFIX + userId);
     await this.redis.del(USER_CONNECTIONS_KEY_PREFIX + userId);
     await this.redis.del(USER_IDLE_KEY_PREFIX + userId);
+    await this.redis.del(USER_SEEN_KEY_PREFIX + userId);
+    await this.redis.del(USER_STATUS_KEY_PREFIX + userId);
   }
 
   /**
-   * Set the idle state for a specific connection.
+   * Set the idle state for a specific connection. While idle, the hash value is
+   * the millisecond timestamp when that connection started idling; HSETNX keeps
+   * the first time across repeated heartbeats.
    * TTL matches the connections key so orphaned idle hashes expire automatically.
    */
   async setConnectionIdle(
@@ -287,12 +410,98 @@ export class PresenceService {
   ): Promise<void> {
     const idleKey = USER_IDLE_KEY_PREFIX + userId;
     if (idle) {
-      await this.redis.hset(idleKey, connectionId, '1');
+      const set = await this.redis.hsetnx(
+        idleKey,
+        connectionId,
+        String(Date.now()),
+      );
+      // A value from before idle start times ('1') is replaced once, so a
+      // connection idle across the upgrade can still turn idle after the grace.
+      if (!set) {
+        const since = await this.redis.hget(idleKey, connectionId);
+        if (
+          since === '1' ||
+          (since !== null && !Number.isFinite(Number(since)))
+        ) {
+          await this.redis.hset(idleKey, connectionId, String(Date.now()));
+        }
+      }
     } else {
       await this.redis.hdel(idleKey, connectionId);
     }
     // Refresh TTL to prevent orphaned idle hashes if cleanup cron doesn't fire
     await this.redis.expire(idleKey, ttlSeconds);
+  }
+
+  /**
+   * Record that a connection was seen (a heartbeat) and prune connections not
+   * seen within STALE_AFTER_MS. TTL matches the connections key.
+   */
+  async touchSeen(
+    userId: string,
+    connectionId: string,
+    now: number = Date.now(),
+    ttlSeconds: number = DEFAULT_TTL_SECONDS,
+  ): Promise<void> {
+    const seenKey = USER_SEEN_KEY_PREFIX + userId;
+    await this.redis.zadd(seenKey, now, connectionId);
+    await this.redis.zremrangebyscore(seenKey, '-inf', now - STALE_AFTER_MS);
+    await this.redis.expire(seenKey, ttlSeconds);
+  }
+
+  /**
+   * Compute a user's presence status from their live connections and idle
+   * start times in one MULTI round trip.
+   */
+  async computeStatus(
+    userId: string,
+    now: number = Date.now(),
+  ): Promise<PresenceStatus> {
+    const results = await this.redis
+      .multi()
+      .zrangebyscore(
+        USER_SEEN_KEY_PREFIX + userId,
+        now - STALE_AFTER_MS,
+        '+inf',
+      )
+      .hgetall(USER_IDLE_KEY_PREFIX + userId)
+      .exec();
+
+    const live = (results?.[0]?.[1] as string[] | undefined) ?? [];
+    const idle =
+      (results?.[1]?.[1] as Record<string, string> | undefined) ?? {};
+    return computePresenceStatus(live, idle, now, this.idleGraceMs());
+  }
+
+  /**
+   * Recompute and store the user's broadcast status in one atomic Lua script:
+   * the computation reads the same snapshot it swaps into the status key, so
+   * a replica holding an old computation cannot overwrite a newer status.
+   */
+  async updateStatus(
+    userId: string,
+    now: number = Date.now(),
+    ttlSeconds: number = DEFAULT_TTL_SECONDS,
+  ): Promise<{ changed: boolean; status: PresenceStatus }> {
+    const result = (await this.redis.eval(
+      UPDATE_STATUS_SCRIPT,
+      3,
+      USER_SEEN_KEY_PREFIX + userId,
+      USER_IDLE_KEY_PREFIX + userId,
+      USER_STATUS_KEY_PREFIX + userId,
+      String(now),
+      String(STALE_AFTER_MS),
+      String(this.idleGraceMs()),
+      String(ttlSeconds),
+    )) as [PresenceStatus, string | null];
+    const [status, previous] = result;
+    if (status === 'offline') return { changed: false, status };
+    return { changed: previous !== status, status };
+  }
+
+  /** The stored status key, or null when unset. */
+  async currentStatus(userId: string): Promise<string | null> {
+    return (await this.redis.get(USER_STATUS_KEY_PREFIX + userId)) ?? null;
   }
 
   /**
@@ -308,16 +517,31 @@ export class PresenceService {
     const online = await this.isOnline(userId);
     if (!online) return false;
 
-    // Get all connections for the user
-    const connectionsKey = USER_CONNECTIONS_KEY_PREFIX + userId;
-    const connections = await this.redis.smembers(connectionsKey);
-    if (connections.length === 0) return false;
+    const seenKey = USER_SEEN_KEY_PREFIX + userId;
+    const seenExists = await this.redis.exists(seenKey);
+    let liveConnections: string[];
+    if (!seenExists) {
+      // Rolling-deploy fallback: replicas from before seen-tracking don't write
+      // presence:seen:<uid>. Remove this fallback one release later.
+      liveConnections = await this.redis.smembers(
+        USER_CONNECTIONS_KEY_PREFIX + userId,
+      );
+    } else {
+      // Only live connections count: a crashed replica's stale socket id must
+      // not hold the user active forever.
+      liveConnections = await this.redis.zrangebyscore(
+        seenKey,
+        Date.now() - STALE_AFTER_MS,
+        '+inf',
+      );
+    }
+    if (liveConnections.length === 0) return false;
 
-    // Check idle hash — if ANY connection is NOT in the idle hash, user is active
+    // Check idle hash — if ANY live connection is NOT in the idle hash, user is active
     const idleKey = USER_IDLE_KEY_PREFIX + userId;
-    const idleValues = await this.redis.hmget(idleKey, ...connections);
+    const idleValues = await this.redis.hmget(idleKey, ...liveConnections);
 
-    // idleValues[i] is '1' if connection i is idle, null if not idle
+    // idleValues[i] is non-null if connection i is idle, null if not idle
     return idleValues.some((v) => v === null);
   }
 
@@ -351,10 +575,36 @@ export class PresenceService {
   }
 
   /**
-   * Who of one community is online now, plus the community's size. Two
-   * fixed-cost round trips regardless of member count: one ids-only query for
-   * the membership rows, one batched MGET over their presence keys (the same
-   * "online" test areOnline uses, so no second definition).
+   * Check which of `userIds` have the idle status in a single Redis round-trip.
+   */
+  async areIdle(userIds: string[]): Promise<Record<string, boolean>> {
+    if (userIds.length === 0) return {};
+    const keys = userIds.map((id) => USER_STATUS_KEY_PREFIX + id);
+    const results = await this.redis.mget(...keys);
+    const idle: Record<string, boolean> = {};
+    userIds.forEach((id, i) => {
+      idle[id] = results[i] === 'idle';
+    });
+    return idle;
+  }
+
+  /**
+   * Single-user presence: offline, idle or online, from one batched MGET.
+   */
+  async getUserStatus(userId: string): Promise<PresenceStatus> {
+    const [presence, status] = await this.redis.mget(
+      USER_PRESENCE_KEY_PREFIX + userId,
+      USER_STATUS_KEY_PREFIX + userId,
+    );
+    if (!presence) return 'offline';
+    return status === 'idle' ? 'idle' : 'online';
+  }
+
+  /**
+   * Who of one community is online now (and who of them is idle), plus the
+   * community's size. Fixed-cost round trips regardless of member count: one
+   * ids-only query for the membership rows, one batched MGET over their
+   * presence keys, and one over the online ids' status keys.
    *
    * Authorization is the controller's job (READ_MEMBER on the community): the
    * caller shares the community with every id returned, which is exactly the
@@ -368,14 +618,21 @@ export class PresenceService {
       select: { userId: true },
     });
     if (members.length === 0) {
-      return { onlineUserIds: [], onlineCount: 0, memberCount: 0 };
+      return {
+        onlineUserIds: [],
+        idleUserIds: [],
+        onlineCount: 0,
+        memberCount: 0,
+      };
     }
 
     const memberIds = members.map((m) => m.userId);
     const online = await this.areOnline(memberIds);
     const onlineUserIds = memberIds.filter((id) => online[id]);
+    const idle = await this.areIdle(onlineUserIds);
     return {
       onlineUserIds,
+      idleUserIds: onlineUserIds.filter((id) => idle[id]),
       onlineCount: onlineUserIds.length,
       memberCount: memberIds.length,
     };
@@ -398,10 +655,21 @@ export class PresenceService {
       );
 
       if (!presenceExists) {
+        // A live connection seen by a replica still writing seen keys means the
+        // user is not gone; skip them rather than deleting their keys.
+        const liveSeen = await this.redis.zcount(
+          USER_SEEN_KEY_PREFIX + userId,
+          Date.now() - STALE_AFTER_MS,
+          '+inf',
+        );
+        if (liveSeen > 0) continue;
+
         // Presence expired but user is still in set - clean up
         await this.redis.srem(ONLINE_USERS_SET, userId);
         await this.redis.del(USER_CONNECTIONS_KEY_PREFIX + userId);
         await this.redis.del(USER_IDLE_KEY_PREFIX + userId);
+        await this.redis.del(USER_SEEN_KEY_PREFIX + userId);
+        await this.redis.del(USER_STATUS_KEY_PREFIX + userId);
       }
     }
   }

@@ -1,4 +1,4 @@
-import type { PresenceOnlineDto } from '@/websocket/dto/socket-events.dto';
+import { PresenceOnlineDto } from '@/websocket/dto/socket-events.dto';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { Logger, UseFilters, UseGuards } from '@nestjs/common';
@@ -14,6 +14,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { PresenceService } from './presence.service';
+import type { PresenceStatus } from '@/common/enums/swagger-enums';
 import { ClientEvents, ServerEvents } from '@semaphore-chat/shared';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { WsJwtAuthGuard } from '@/auth/ws-jwt-auth.guard';
@@ -61,24 +62,25 @@ export class PresenceGateway
     const connectionId = client.id;
     const idle = data?.idle === true;
 
-    // Add this connection and check if user went from offline to online
-    const wentOnline = await this.presenceService.addConnection(
+    // Add this connection, update its idle state and mark it seen
+    await this.presenceService.addConnection(
       userId,
       connectionId,
       60, // 1 minute TTL
     );
-
-    // Update idle state for this connection
     await this.presenceService.setConnectionIdle(userId, connectionId, idle);
+    await this.presenceService.touchSeen(userId, connectionId);
 
     // Not awaited: it must not delay the heartbeat, and it never throws
     void this.presenceService.touchLastActive(userId);
 
-    // Only broadcast if this is the user's first connection
-    if (wentOnline) {
+    // Broadcast on first connection and whenever the status flips online/idle
+    const { changed, status } = await this.presenceService.updateStatus(userId);
+    if (changed && status !== 'offline') {
       await this.broadcastPresence(
         ServerEvents.USER_ONLINE,
         client.handshake.user,
+        status,
       );
     }
 
@@ -92,14 +94,22 @@ export class PresenceGateway
   private async broadcastPresence(
     event: typeof ServerEvents.USER_ONLINE | typeof ServerEvents.USER_OFFLINE,
     user: UserEntity,
+    status: PresenceStatus,
   ): Promise<void> {
     const rooms = await this.presenceService.presenceAudienceRooms(user.id);
     if (rooms.length === 0) return;
+    if (event === ServerEvents.USER_ONLINE) {
+      // The audience lookup awaits the database; a newer handler may have
+      // written a different status since this handler computed its own.
+      const current = await this.presenceService.currentStatus(user.id);
+      if (current !== status) return;
+    }
     this.websocketService.sendToRooms(rooms, event, {
       userId: user.id,
       username: user.username,
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
+      status,
     });
   }
 
@@ -120,13 +130,25 @@ export class PresenceGateway
         connectionId,
       );
 
-      // Only broadcast if this was the user's last connection
+      // Only broadcast offline if this was the user's last connection
       if (wentOffline) {
         void this.presenceService.touchLastActive(userId, true);
         await this.broadcastPresence(
           ServerEvents.USER_OFFLINE,
           client.handshake.user,
+          'offline',
         );
+      } else {
+        // Removing the active device can leave only idle ones: online -> idle.
+        const { changed, status } =
+          await this.presenceService.updateStatus(userId);
+        if (changed && status !== 'offline') {
+          await this.broadcastPresence(
+            ServerEvents.USER_ONLINE,
+            client.handshake.user,
+            status,
+          );
+        }
       }
     }
   }

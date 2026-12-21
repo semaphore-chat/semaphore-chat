@@ -481,21 +481,24 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     // the old array response, i.e. everyone rendered "offline" regardless of
     // this handler's data. `/users/bulk` (a static path) must come before
     // `/users/:userIds` below, or the dynamic route swallows it first.
-    http.get('/api/presence/user/:userId', ({ params }) =>
-      HttpResponse.json({
+    http.get('/api/presence/user/:userId', ({ params }) => {
+      const isOnline = isFixtureUserOnline(scenario, String(params.userId));
+      return HttpResponse.json({
         userId: String(params.userId),
-        isOnline: isFixtureUserOnline(scenario, String(params.userId)),
-      } satisfies UserPresenceResponseDto)),
+        isOnline,
+        status: isOnline ? 'online' : 'offline',
+      } satisfies UserPresenceResponseDto);
+    }),
     http.get('/api/presence/users/bulk', () => {
       const presence: Record<string, boolean> = {};
       for (const u of allScenarioUsers(scenario)) presence[u.id] = isFixtureUserOnline(scenario, u.id);
-      return HttpResponse.json({ presence } satisfies BulkPresenceResponseDto);
+      return HttpResponse.json({ presence, idleUserIds: [] } satisfies BulkPresenceResponseDto);
     }),
     http.get('/api/presence/users/:userIds', ({ params }) => {
       const ids = String(params.userIds).split(',').filter(Boolean);
       const presence: Record<string, boolean> = {};
       for (const id of ids) presence[id] = isFixtureUserOnline(scenario, id);
-      return HttpResponse.json({ presence } satisfies BulkPresenceResponseDto);
+      return HttpResponse.json({ presence, idleUserIds: [] } satisfies BulkPresenceResponseDto);
     }),
 
     // ── Voice ────────────────────────────────────────────────────────
