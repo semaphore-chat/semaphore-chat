@@ -61,6 +61,7 @@ struct ModalFocus {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn modal(
     id: ElementId,
+    label: SharedString,
     kind: LayerKind,
     align: ModalAlign,
     place_focus: bool,
@@ -159,6 +160,7 @@ pub(crate) fn modal(
         None => popup.into_any_element(),
     };
     base::Dialog::new(cx)
+        .label(label)
         .focus_handle(host)
         .close_on_escape(false)
         .open(true)

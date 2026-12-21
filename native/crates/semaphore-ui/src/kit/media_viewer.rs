@@ -181,6 +181,7 @@ impl RenderOnce for MediaViewer {
         });
         modal(
             id,
+            name.clone(),
             LayerKind::Dialog,
             ModalAlign::Fill,
             true,

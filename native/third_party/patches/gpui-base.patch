@@ -2,6 +2,44 @@ Semaphore patch: text decorations on a plain textarea (TextareaState::set_text_d
 composer's spellcheck underlines, and primary-selection middle-click paste and selection publishing on
 Linux. See third_party/PATCHES.md.
 
+--- a/src/dialog.rs
++++ b/src/dialog.rs
+@@ -125,6 +125,7 @@
+     style: StyleRefinement,
+     focus: FocusHandle,
+     role: Role,
++    label: Option<gpui::SharedString>,
+     layer: usize,
+     keyboard: bool,
+     overlay_closable: bool,
+@@ -426,6 +427,7 @@
+             style: StyleRefinement::default(),
+             focus: cx.focus_handle(),
+             role: Role::Dialog,
++            label: None,
+             layer: 0,
+             keyboard: true,
+             overlay_closable: true,
+@@ -486,6 +488,11 @@
+         self.dismiss_below_y = value;
+         self
+     }
++    /// The dialog's accessible name, written on the element that has its role.
++    pub fn label(mut self, label: impl Into<gpui::SharedString>) -> Self {
++        self.label = Some(label.into());
++        self
++    }
+     pub(crate) fn role(mut self, role: Role) -> Self {
+         self.role = role;
+         self
+@@ -561,6 +568,7 @@
+                     .items_center()
+                     .justify_center()
+                     .role(self.role)
++                    .when_some(self.label, |this, label| this.aria_label(label))
+                     .track_focus(&self.focus)
+                     .focus_trap(format!("dialog-{}", self.layer), &self.focus)
+                     .when(self.keyboard, |this| this.key_context(CONTEXT))
 --- a/src/input/base/element.rs
 +++ b/src/input/base/element.rs
 @@ -783,14 +783,25 @@

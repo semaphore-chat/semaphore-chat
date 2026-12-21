@@ -125,6 +125,7 @@ pub struct Dialog {
     style: StyleRefinement,
     focus: FocusHandle,
     role: Role,
+    label: Option<gpui::SharedString>,
     layer: usize,
     keyboard: bool,
     overlay_closable: bool,
@@ -426,6 +427,7 @@ impl Dialog {
             style: StyleRefinement::default(),
             focus: cx.focus_handle(),
             role: Role::Dialog,
+            label: None,
             layer: 0,
             keyboard: true,
             overlay_closable: true,
@@ -484,6 +486,11 @@ impl Dialog {
     }
     pub fn dismiss_below_y(mut self, value: Pixels) -> Self {
         self.dismiss_below_y = value;
+        self
+    }
+    /// The dialog's accessible name, written on the element that has its role.
+    pub fn label(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.label = Some(label.into());
         self
     }
     pub(crate) fn role(mut self, role: Role) -> Self {
@@ -561,6 +568,7 @@ impl RenderOnce for Dialog {
                     .items_center()
                     .justify_center()
                     .role(self.role)
+                    .when_some(self.label, |this, label| this.aria_label(label))
                     .track_focus(&self.focus)
                     .focus_trap(format!("dialog-{}", self.layer), &self.focus)
                     .when(self.keyboard, |this| this.key_context(CONTEXT))

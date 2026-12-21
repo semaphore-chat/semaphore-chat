@@ -4,8 +4,9 @@
 use super::lists::{LineTone, RowPaint, line_tone, row_name};
 use super::overlays::{MenuKey, menu_key, state_over};
 use super::{
-    Button, Dialog, DialogCloseReason, ListRow, Menu, MenuCloseReason, MenuEntry, MenuItem, Pill,
-    Placement, Popover, PopoverPadding, PopoverPanel, Table, TableColumn, TableRow, with_tip,
+    Button, Dialog, DialogCloseReason, Drawer, ListRow, Menu, MenuCloseReason, MenuEntry, MenuItem,
+    Pill, Placement, Popover, PopoverPadding, PopoverPanel, Sheet, Table, TableColumn, TableRow,
+    with_tip,
 };
 use crate::dms::rig::{Rig, rig};
 use crate::theme::color::hsla_of;
@@ -357,6 +358,39 @@ fn a_dialog_starts_on_its_first_action(cx: &mut TestAppContext) {
         *log.borrow(),
         ["cancel"],
         "a stray Enter does the safe thing"
+    );
+}
+
+/// The host has the dialog role, so the name has to be on it: a label on the panel, which has no
+/// role, is left out of the accessibility tree (#1360).
+fn assert_dialog_named(cx: &mut TestAppContext, view: fn(&Log) -> AnyElement, name: &str) {
+    let (rig, _) = host(cx, view);
+    rig.with(cx, |_, window, _| {
+        let dialog = window.find("dialog-0");
+        assert_eq!(dialog.label(), Some(name));
+    });
+}
+
+#[gpui_kit::test]
+fn a_dialog_is_named(cx: &mut TestAppContext) {
+    assert_dialog_named(cx, dialog, "Delete #memes?");
+}
+
+#[gpui_kit::test]
+fn a_sheet_is_named(cx: &mut TestAppContext) {
+    assert_dialog_named(
+        cx,
+        |_| Sheet::new("call-sheet", "Call options").into_any_element(),
+        "Call options",
+    );
+}
+
+#[gpui_kit::test]
+fn a_drawer_is_named(cx: &mut TestAppContext) {
+    assert_dialog_named(
+        cx,
+        |_| Drawer::new("nav-drawer", "Navigation", 280.).into_any_element(),
+        "Navigation",
     );
 }
 
