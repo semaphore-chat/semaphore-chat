@@ -41,6 +41,7 @@ impl Realtime for NoRealtime {
     fn restart_transport(&self) {}
     fn suspend(&self) {}
     fn resume(&self, _: bool) {}
+    fn set_idle(&self, _: bool) {}
     async fn emit(&self, _: String, _: Value) -> Result<(), RealtimeError> {
         Ok(())
     }

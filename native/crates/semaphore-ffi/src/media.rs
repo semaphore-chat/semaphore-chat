@@ -566,6 +566,7 @@ mod tests {
         fn restart_transport(&self) {}
         fn suspend(&self) {}
         fn resume(&self, _refresh: bool) {}
+        fn set_idle(&self, _idle: bool) {}
         async fn emit(
             &self,
             _event: String,

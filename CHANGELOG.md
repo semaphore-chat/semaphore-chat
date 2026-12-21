@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The native apps now really count as idle.** Being away was cancelled by the next heartbeat, so people on the desktop and Android apps never showed as idle. (#PRN)
 - **The native desktop app says when it can't keep you signed in.** If the computer's password store doesn't work, the sign-in screen says you will need to sign in at each start. (#1375)
 - **Changing server in the native desktop app no longer signs you out before the new server has answered.** (#1375)
 - **Making a channel private no longer locks you out of it.** The person who does it is now put on its member list. (#1371)
