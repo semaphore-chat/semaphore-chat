@@ -41,7 +41,7 @@ CHUNK_SECONDS=${CHUNK_SECONDS:-20}
 LK_PORT=${LK_PORT:-7880}
 RTC_PORTS=${RTC_PORTS:-50000-50100}
 LK_URL=ws://127.0.0.1:$LK_PORT
-PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.64.0-noble
+PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.65.2-noble
 REDIS_PORT=16379
 METRICS_PORT=18090
 SESSION=e2e-session-1
@@ -93,7 +93,7 @@ if [[ $PUB == chromium ]]; then
   if [[ ! -d $NODE_DIR/node_modules/livekit-client ]]; then
     log "installing livekit-client and playwright"
     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 -v "$NODE_DIR:/w" -w /w \
-      $PLAYWRIGHT_IMAGE sh -c 'echo "{}" > package.json && npm install --no-audit --no-fund livekit-client@2.22.3 playwright@1.64.0' >/dev/null
+      $PLAYWRIGHT_IMAGE sh -c 'echo "{}" > package.json && npm install --no-audit --no-fund livekit-client@2.22.3 playwright@1.65.2' >/dev/null
   fi
   cp "$HERE/pub.mjs" "$NODE_DIR/pub.mjs"
   docker run -d --name $P-pub --network host --ipc=host -u "$(id -u):$(id -g)" -e HOME=/tmp \
