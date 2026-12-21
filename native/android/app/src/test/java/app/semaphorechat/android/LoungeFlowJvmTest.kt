@@ -164,6 +164,33 @@ class LoungeFlowJvmTest {
         connection.disconnect()
     }
 
+    /** Signs in on the fake server itself, as the Lounge's account, for an HTTP call of its own. */
+    private fun serverAccessToken(): String {
+        val connection = URI("$server/api/auth/login").toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.outputStream.use { it.write("""{"username":"me","password":"pw"}""".toByteArray()) }
+        assertEquals("login answered", 200, connection.responseCode)
+        val body = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        connection.disconnect()
+        return checkNotNull(Regex(""""accessToken":"([^"]+)"""").find(body)?.groupValues?.get(1)) {
+            "no access token in $body"
+        }
+    }
+
+    /**
+     * Deletes the channel through the server's own route, so the server really drops it and sends
+     * `channelDeleted` to everyone who could see it, not this client's local delete.
+     */
+    private fun deleteChannelOnServer(channelId: String) {
+        val connection = URI("$server/api/channels/$channelId").toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "DELETE"
+        connection.setRequestProperty("Authorization", "Bearer ${serverAccessToken()}")
+        assertEquals("delete answered", 204, connection.responseCode)
+        connection.disconnect()
+    }
+
     private fun signInAt(run: Run, range: WidthRange) {
         val model = run.model
         model.setWidthRange(range)
@@ -361,7 +388,7 @@ class LoungeFlowJvmTest {
             // Hold the list refresh, then remove the channel on the server event path.
             val held = run.core.gateChannels(id, created).also { gate = it }
             control("delay_route", """{"operationId":"ChannelsController_findAllForCommunity","ms":10000}""")
-            control("emit", """{"event":"channelDeleted","payload":{"communityId":"$id","channelId":"$created"}}""")
+            deleteChannelOnServer(created)
             check(held.entered.await(timeoutMs, TimeUnit.MILLISECONDS)) { "the delayed channel list refresh never started" }
 
             // Before the refresh lands, settle must not open the removed channel again.
