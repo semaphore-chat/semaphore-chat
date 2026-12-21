@@ -292,7 +292,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun savedHoursAreSentOnlyWhenTheyChangeAndEmptyingBothClearsThem() = runTest {
+    fun changingOneHourSendsBothAndEmptyingBothClearsThem() = runTest {
         val backend = FakeBackend().apply {
             notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = true, start = "21:30", end = "06:45"))
         }
@@ -300,7 +300,8 @@ class SettingsStoreTest {
         store.change(store.ready().values.copy(dndEnd = "07:00"))
         store.save()
         runCurrent()
-        assertNull(backend.notifyPatches.last().dndStart)
+        // Both, as the server may have lost the other one since this was read.
+        assertEquals("21:30", backend.notifyPatches.last().dndStart)
         assertEquals("07:00", backend.notifyPatches.last().dndEnd)
         store.change(store.ready().values.copy(dndStart = ""))
         assertFalse("one time alone can't be saved", store.ready().values.valid)
@@ -309,6 +310,20 @@ class SettingsStoreTest {
         runCurrent()
         assertEquals("", backend.notifyPatches.last().dndStart)
         assertEquals("", backend.notifyPatches.last().dndEnd)
+    }
+
+    @Test
+    fun turningDoNotDisturbOnSendsTheHoursItShows() = runTest {
+        val backend = FakeBackend().apply {
+            notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = false, start = "21:30", end = "06:45"))
+        }
+        val store = notifications(backend).also { it.read() }
+        store.change(store.ready().values.copy(doNotDisturb = true))
+        store.save()
+        runCurrent()
+        val sent = backend.notifyPatches.single()
+        assertEquals("21:30", sent.dndStart)
+        assertEquals("06:45", sent.dndEnd)
     }
 
     @Test

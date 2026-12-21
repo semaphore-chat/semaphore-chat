@@ -107,22 +107,27 @@ fun notificationValues(settings: NotificationSettings): NotificationValues = Not
 
 /**
  * The patch that saves [values] over [saved]: every field set and the device's time zone, as the
- * web sends it, except the Do Not Disturb hours, which go only when changed (no hours means all
- * day, which saving something else must not undo). An emptied time is sent as "", which clears it.
+ * web sends it, except the Do Not Disturb hours, which go only when one changed or the switch was
+ * turned on (no hours means all day, which saving something else must not undo). They go as a pair:
+ * [saved] can be older than the server's, and one time alone also means all day there. An emptied
+ * time is sent as "", which clears it.
  */
-fun notificationPatch(values: NotificationValues, saved: NotificationValues, timezone: String): NotificationSettingsPatch =
-    NotificationSettingsPatch(
+fun notificationPatch(values: NotificationValues, saved: NotificationValues, timezone: String): NotificationSettingsPatch {
+    val sendHours = values.dndStart != saved.dndStart || values.dndEnd != saved.dndEnd ||
+        (values.doNotDisturb && !saved.doNotDisturb)
+    return NotificationSettingsPatch(
         desktopEnabled = values.enabled,
         playSound = values.playSound,
         // The sound belongs to Android's channel settings; leave the account's choice alone.
         sound = null,
         dnd = values.doNotDisturb,
-        dndStart = values.dndStart.takeIf { it != saved.dndStart },
-        dndEnd = values.dndEnd.takeIf { it != saved.dndEnd },
+        dndStart = values.dndStart.takeIf { sendHours },
+        dndEnd = values.dndEnd.takeIf { sendHours },
         dndTimezone = timezone,
         defaultLevel = notifyLevel(values.channelLevel),
         dmNotifications = values.dmNotifications,
     )
+}
 
 /**
  * [next] with the hours the Do Not Disturb switch implies, as desktop's `set_dnd`: turning it on
