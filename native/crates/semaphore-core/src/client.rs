@@ -765,6 +765,8 @@ impl Core {
     /// another thread is delivering returns at once and leaves its events to that thread; a
     /// command whose caller applies its result after its events awaits this before it returns.
     /// Never block on it inside [`EventSink::on_event`], which is what it waits for.
+    /// After a sink panics it returns without the batch that panic lost: those events go out with
+    /// the next change, so a waiter never hangs on them.
     pub async fn events_delivered(&self) {
         let mut delivered = self.inner.delivered.subscribe();
         let target = {

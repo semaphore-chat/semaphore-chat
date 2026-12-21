@@ -1022,6 +1022,8 @@ impl SemaphoreCore {
     /// Runs an async command on the host's runtime and waits for it; see the module docs. The
     /// task outlives the returned future: dropping that only stops waiting. Returns after the
     /// listener has had the command's events, even those another thread is delivering.
+    /// A runtime shut down during that wait drops the task, so the caller sees the command as
+    /// abandoned even when its work was done: the same answer as a shutdown during the command.
     pub(crate) async fn run<F, Fut, R>(&self, command: F) -> R
     where
         F: FnOnce(Core) -> Fut,
