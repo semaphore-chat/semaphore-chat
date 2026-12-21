@@ -562,13 +562,12 @@ sign-outs and accounts, never sent to the server.
 | Data saver on metered connections | `videoTrackCaptureDefaults` and `videoTrackPublishDefaults`: 360p, 15 fps, one layer of 400 kbps on a metered network (mobile data, hotspots) | when the camera turns on, and mid-call when the network turns metered or unmetered (a default-network callback; the engine sizes the camera again) |
 
 **DM calls (the phone's call system, #1008).** The switch "Use the phone's call system"
-sits in its own group after the input mode, and only while the feature is offered
-(`TelecomSwitch.offered`: `TelecomSwitch.DEFAULT` is on, or a choice is stored, as the device tests
-and a debug build's `shared_prefs/telecom.xml` do) and Telecom registered. `DEFAULT` is false until
-the device test has passed, so with nothing stored nothing of Telecom exists and no row shows. It
-is stored by `TelecomSwitch` (the `telecom` preferences file), not in `MediaSettings`. Registration
-and the session's controller follow "offered"; the switch itself is read live by the feed, so a
-change counts from the next ring or call, and a call already in Telecom goes on. While a cellular
+sits in its own group after the input mode, and is off unless turned on (`TelecomSwitch.DEFAULT`)
+until it has been tried on real phones. The app registers with Telecom at its start whatever the
+switch says, so it can be turned on without a restart; on a phone that refuses, no row shows. It
+is stored by `TelecomSwitch` (the `telecom` preferences file), not in `MediaSettings`. The switch is
+read live by the feed, so a change counts from the next ring or call, and a call already in Telecom
+goes on. Off, no ring or call reaches Telecom. While a cellular
 call holds a DM call, the call bar and the call screen say "On hold" and offer Resume where Mute is
 (`VoiceStore.resumeHeld()`).
 

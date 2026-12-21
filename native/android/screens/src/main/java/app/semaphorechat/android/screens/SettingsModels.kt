@@ -488,8 +488,8 @@ data class VoiceSettingsModel(
     /** The call sounds this phone plays (#1183). */
     val callSounds: CallSoundsModel = CallSoundsModel(),
     /**
-     * DM calls go through the phone's call system (Telecom, #1008). Null hides the row: the feature
-     * is not offered, or Telecom did not register.
+     * DM calls go through the phone's call system (Telecom, #1008). Null hides the row: Telecom
+     * did not register.
      */
     val telecom: Boolean? = null,
 )

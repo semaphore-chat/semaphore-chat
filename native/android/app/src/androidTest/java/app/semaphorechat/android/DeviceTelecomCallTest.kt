@@ -20,6 +20,7 @@ import app.semaphorechat.android.telecom.TelecomRuntime
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -279,9 +280,8 @@ class DeviceTelecomCallTest : DeviceTelecom() {
         val me = argument("voiceIdentity")
         val scenario = prepareSession(server, telecomOn = false)
         try {
-            assertFalse("not registered with telecom", TelecomRuntime.registered)
-            assertNull("no telecom platform", TelecomRuntime.platform)
-            assertNull("no telecom controller", TelecomRuntime.controller)
+            // As the app starts for everyone: registered, with a controller for its own Answer and Decline.
+            assertNotNull("the session has its controller", TelecomRuntime.controller)
 
             // An outgoing DM call works, and Telecom is never told about it.
             startDmCall(dm)

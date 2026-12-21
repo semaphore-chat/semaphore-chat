@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 import uniffi.semaphore.IncomingCallView
 import uniffi.semaphore.UserView
 
-/** The switch: off, nothing of Telecom exists and a ring takes the path it took before. */
+/** The switch: registered whatever it says, and off, no ring or call reaches Telecom. */
 @RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,38 +44,26 @@ class TelecomRuntimeRobolectricTest {
     private val platform = FakeTelecomPlatform()
 
     @After
-    fun off() {
-        TelecomRuntime.switchForTest(app, on = false)
-        TelecomRuntime.forgetForTest(app)
-    }
+    fun off() = TelecomRuntime.resetForTest(app)
 
     @Test
-    fun itIsOffByDefaultAndThenRegistersNothing() {
+    fun untouchedItIsRegisteredAndOff() {
         assertFalse(TelecomSwitch.DEFAULT)
+        TelecomRuntime.init(app) { platform }
+        assertTrue("Settings can show the switch", TelecomRuntime.registered)
         assertFalse(TelecomSwitch.isOn(app))
-        TelecomRuntime.init(app) { throw AssertionError("made a platform") }
-        assertNull(TelecomRuntime.platform)
-        assertFalse(TelecomRuntime.registered)
-        assertNull(TelecomRuntime.controller)
-        assertFalse(TelecomRuntime.tracksCall())
-        assertNull("no channel for it either", manager.getNotificationChannel(NotifyChannels.ANSWERING))
-    }
-
-    @Test
-    fun nothingStoredMeansNotOfferedAndNothingStoredByTheCheck() {
-        assertFalse(TelecomSwitch.offered(app))
-        assertFalse(TelecomSwitch.enabled(app))
+        assertFalse("no ring or call goes to Telecom", TelecomSwitch.enabled(app))
         assertFalse("reading stores nothing", app.getSharedPreferences(TelecomSwitch.FILE, 0).contains(TelecomSwitch.KEY))
     }
 
     @Test
-    fun aStoredChoiceOffersItAndRegistersEvenWhenOff() {
-        TelecomSwitch.setOn(app, false)
-        assertTrue(TelecomSwitch.offered(app))
-        assertFalse(TelecomSwitch.isOn(app))
+    fun turnedOnLaterItCountsWithoutARestart() {
         TelecomRuntime.init(app) { platform }
-        assertTrue("registered for the Settings row", TelecomRuntime.registered)
-        assertFalse("but the switch is off", TelecomSwitch.enabled(app))
+        val enabled = TelecomSwitch.feedEnabled(app)
+        assertFalse(enabled())
+        TelecomSwitch.setOn(app, true)
+        assertTrue(enabled())
+        assertEquals("one registration", listOf("register:true"), platform.log)
     }
 
     @Test
@@ -110,14 +98,6 @@ class TelecomRuntimeRobolectricTest {
         assertTrue(TelecomRuntime.registered)
         TelecomSwitch.setOn(app, true)
         assertTrue(enabled())
-    }
-
-    @Test
-    fun forgettingTheChoiceTakesTheOfferBack() {
-        TelecomRuntime.switchForTest(app, on = false)
-        assertTrue("false is a stored choice", TelecomSwitch.offered(app))
-        TelecomRuntime.forgetForTest(app)
-        assertFalse(TelecomSwitch.offered(app))
     }
 
     @Test

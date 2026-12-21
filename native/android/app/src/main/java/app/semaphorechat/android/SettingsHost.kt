@@ -327,11 +327,11 @@ private fun VoiceSettingsHost(model: AppModel) {
             delay(METER_REFRESH_MS)
         }
     }
-    // The phone's call system (#1008): the row shows only when the feature is offered and registered.
+    // The phone's call system (#1008): the row shows only when the phone registered it.
     val context = LocalContext.current.applicationContext
     var telecom by remember {
         mutableStateOf(
-            if (TelecomSwitch.offered(context) && TelecomRuntime.registered) TelecomSwitch.isOn(context) else null,
+            if (TelecomRuntime.registered) TelecomSwitch.isOn(context) else null,
         )
     }
     val actions = remember(store) {
