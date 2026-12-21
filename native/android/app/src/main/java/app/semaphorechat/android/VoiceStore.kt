@@ -28,7 +28,6 @@ import app.semaphorechat.android.screens.VoiceCallModel
 import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.removeError
 import app.semaphorechat.android.screens.serverMuteError
-import app.semaphorechat.android.voice.AudioOutput
 import app.semaphorechat.android.voice.CallAudioOwnership
 import app.semaphorechat.android.voice.CallAudioRoutes
 import app.semaphorechat.android.voice.CallWatches
@@ -328,13 +327,15 @@ class VoiceOutputs(
     }
 
     fun available(): List<AudioOutputOption> =
-        routes()?.available()?.map { AudioOutputOption(outputId(it.kind), it.kind.toKit(), it.label) }.orEmpty()
+        routes()?.available()?.map { AudioOutputOption(it.id, it.kind.toKit(), it.label) }.orEmpty()
 
-    fun selectedId(): String? = routes()?.selected()?.kind?.let(::outputId)
+    fun selectedId(): String? = routes()?.selected()?.id
+
+    fun selectedKind(): app.semaphorechat.android.voice.AudioOutputKind? = routes()?.selected()?.kind
 
     fun select(id: String) {
         val route = routes() ?: return
-        route.available().firstOrNull { outputId(it.kind) == id }?.let(route::select)
+        route.available().firstOrNull { it.id == id }?.let(route::select)
     }
 
     companion object {
@@ -347,8 +348,6 @@ class VoiceOutputs(
         ): VoiceOutputs = if (outputs == null) None else VoiceOutputs(outputs, ownership, scope)
     }
 }
-
-private fun outputId(kind: app.semaphorechat.android.voice.AudioOutputKind): String = kind.name.lowercase()
 
 private fun app.semaphorechat.android.voice.AudioOutputKind.toKit(): AudioOutputKind = when (this) {
     app.semaphorechat.android.voice.AudioOutputKind.BLUETOOTH -> AudioOutputKind.Bluetooth
@@ -979,8 +978,14 @@ class VoiceStore(
      * [video] turns the camera on once joined, when the camera is allowed. Joining while in
      * another call moves you (core leaves it first).
      */
-    fun pressDmJoin(dmGroupId: String, name: String, video: Boolean, permissions: VoicePermissionState): VoiceJoinDecision {
-        val decision = voiceJoinDecision(JoinMode.Full, permissions, muted = false)
+    fun pressDmJoin(
+        dmGroupId: String,
+        name: String,
+        video: Boolean,
+        permissions: VoicePermissionState,
+        held: Boolean = false,
+    ): VoiceJoinDecision {
+        val decision = voiceJoinDecision(JoinMode.Full, permissions, muted = held)
         work.launch {
             if (joining) {
                 runCatching { AppLog.i("SemaphoreVoice", "a DM call join is already on its way") }
@@ -992,7 +997,7 @@ class VoiceStore(
             when (decision) {
                 is VoiceJoinDecision.Join -> join(decision.muted, decision.micAllowed)
                 VoiceJoinDecision.ListenOnly -> join(muted = true, micAllowed = false)
-                VoiceJoinDecision.RequestPermissions -> pendingJoinMuted = false
+                VoiceJoinDecision.RequestPermissions -> pendingJoinMuted = held
             }
         }
         return decision
@@ -1584,6 +1589,9 @@ class VoiceStore(
 
     fun selectedOutputId(): String? = outputs.selectedId()
 
+    /** Emits when the call's output devices or its selection may have changed. */
+    val outputChanges: Flow<Unit> get() = outputs.changes
+
     fun selectOutput(option: AudioOutputOption) {
         outputs.select(option.id)
         // The read of core's view is an FFI call: not on the caller's (main) thread.
@@ -1660,14 +1668,7 @@ class VoiceStore(
         lastStatus = view.status
         val communityId = (currentRoom as? VoiceRoomRef)?.communityId
         val room = view.room?.let { voiceRoomRef(it, communityId) }
-        val output = outputs.selectedId()?.let { id ->
-            when (id) {
-                "bluetooth" -> AudioOutputKind.Bluetooth
-                "wired" -> AudioOutputKind.Wired
-                "earpiece" -> AudioOutputKind.Earpiece
-                else -> AudioOutputKind.Speaker
-            }
-        }
+        val output = outputs.selectedKind()?.toKit()
         // A room that lets us only listen has no mic to ask the permission for.
         val micAllowed = lastMicAllowed || !view.local.maySpeak
         val channelId = (view.room as? VoiceRoom.Channel)?.channelId

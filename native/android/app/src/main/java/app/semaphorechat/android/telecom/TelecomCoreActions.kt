@@ -96,9 +96,9 @@ class TelecomCoreActions(
     @Volatile
     var model: AppModel? = null
 
-    override suspend fun answer(dm: String, video: Boolean) {
+    override suspend fun answer(dm: String, video: Boolean, held: Boolean) {
         answering.answeredHere(dm)
-        model?.requestAnswer(dm, video)
+        model?.requestAnswer(dm, video, held)
     }
 
     override suspend fun decline(dm: String, token: String?) =

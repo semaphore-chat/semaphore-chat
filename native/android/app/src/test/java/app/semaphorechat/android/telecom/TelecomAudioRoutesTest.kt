@@ -49,34 +49,59 @@ class TelecomAudioRoutesTest {
         override val systemMuted: Flow<Boolean> = emptyFlow()
     }
 
-    private fun endpoint(name: String, type: Int) =
-        CallEndpointCompat(name, type, ParcelUuid(UUID(0L, 0L)))
+    private fun endpoint(name: String, type: Int, id: UUID = UUID(0L, 0L)) =
+        CallEndpointCompat(name, type, ParcelUuid(id))
 
-    private val earpiece = AudioOutput(AudioOutputKind.EARPIECE, "Phone")
-    private val speaker = AudioOutput(AudioOutputKind.SPEAKER, "Phone speaker")
-    private val wired = AudioOutput(AudioOutputKind.WIRED, "Headset wire")
-    private val bluetooth = AudioOutput(AudioOutputKind.BLUETOOTH, "Headset")
+    private fun endpointId(id: UUID): String = ParcelUuid(id).toString()
+
+    private val earpiece = AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.EARPIECE, "Phone")
+    private val speaker = AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.SPEAKER, "Phone speaker")
+    private val wired = AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.WIRED, "Headset wire")
+    private val bluetooth = AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.BLUETOOTH, "Headset")
 
     @Test
     fun endpointTypesMapOntoTheAppsOutputsAndStreamingIsHidden() {
         assertEquals(
-            AudioOutput(AudioOutputKind.BLUETOOTH, "BT"),
+            AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.BLUETOOTH, "BT"),
             CoreTelecomPlatform.audioOutput(endpoint("BT", CallEndpointCompat.TYPE_BLUETOOTH)),
         )
         assertEquals(
-            AudioOutput(AudioOutputKind.WIRED, "Wire"),
+            AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.WIRED, "Wire"),
             CoreTelecomPlatform.audioOutput(endpoint("Wire", CallEndpointCompat.TYPE_WIRED_HEADSET)),
         )
         assertEquals(
-            AudioOutput(AudioOutputKind.SPEAKER, "Speaker"),
+            AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.SPEAKER, "Speaker"),
             CoreTelecomPlatform.audioOutput(endpoint("Speaker", CallEndpointCompat.TYPE_SPEAKER)),
         )
         assertEquals(
-            AudioOutput(AudioOutputKind.EARPIECE, "Phone"),
+            AudioOutput(endpointId(UUID(0L, 0L)), AudioOutputKind.EARPIECE, "Phone"),
             CoreTelecomPlatform.audioOutput(endpoint("Phone", CallEndpointCompat.TYPE_EARPIECE)),
         )
         assertNull(CoreTelecomPlatform.audioOutput(endpoint("Cast", CallEndpointCompat.TYPE_STREAMING)))
         assertNull(CoreTelecomPlatform.audioOutput(endpoint("Unknown", CallEndpointCompat.TYPE_UNKNOWN)))
+    }
+
+    @Test
+    fun twoBluetoothDevicesKeepTheirEndpointIdsAndSelectionUsesTheId() = runTest {
+        val firstId = UUID(1L, 0L)
+        val secondId = UUID(2L, 0L)
+        val first = AudioOutput(endpointId(firstId), AudioOutputKind.BLUETOOTH, "Buds A")
+        val second = AudioOutput(endpointId(secondId), AudioOutputKind.BLUETOOTH, "Buds B")
+        assertEquals(first, CoreTelecomPlatform.audioOutput(endpoint("Buds A", CallEndpointCompat.TYPE_BLUETOOTH, firstId)))
+        assertEquals(second, CoreTelecomPlatform.audioOutput(endpoint("Buds B", CallEndpointCompat.TYPE_BLUETOOTH, secondId)))
+
+        val handle = FakeHandle()
+        val routes = TelecomAudioRoutes(handle, backgroundScope)
+        runCurrent()
+        handle.endpointsState.value = listOf(first, second)
+        handle.endpointState.value = first
+        runCurrent()
+        assertEquals(listOf(first, second), routes.available())
+        assertEquals(first, routes.selected())
+
+        routes.select(second)
+        runCurrent()
+        assertEquals(listOf(second), handle.selected)
     }
 
     @Test

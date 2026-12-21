@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -36,8 +38,11 @@ data class MuteState(val muted: Boolean, val deafened: Boolean)
  * and the call notification's decline path; the tests' fake records each call.
  */
 interface CoreActions {
-    /** Answer pressed in the app: join the DM call from its screen (after the mic dialog, if any). */
-    suspend fun answer(dm: String, video: Boolean)
+    /**
+     * Answer pressed in the app: join the DM call from its screen (after the mic dialog, if any).
+     * [held]: the system holds the call already, so the join starts muted.
+     */
+    suspend fun answer(dm: String, video: Boolean, held: Boolean)
 
     /** Decline: through core when it holds the ring, else with the push's [token]. */
     suspend fun decline(dm: String, token: String?)
@@ -159,6 +164,12 @@ class TelecomCallController(
 
         /** Held before the answer has joined: there is no call to mute yet, so it joins muted. */
         var holdWhileAnswering: Boolean = false
+
+        /** Its join started muted only because of [holdWhileAnswering]. */
+        var joinMuted: Boolean = false
+
+        /** Serializes a hold with a resume: a resume waits for the hold it undoes. */
+        val holdLock = Mutex()
     }
 
     private val calls = LinkedHashMap<String, Slot>()
@@ -291,7 +302,7 @@ class TelecomCallController(
             if (slot.phase == Phase.RINGING) {
                 slot.phase = Phase.ANSWERING
                 publish()
-                tell(slot) { it.answer(inputs.dmVideo) }
+                tellAnswer(slot, inputs.dmVideo)
             }
         }
 
@@ -336,19 +347,33 @@ class TelecomCallController(
     }
 
     /** The answer joined: the call goes active, or held if the system held it meanwhile. */
-    private suspend fun joined(slot: Slot) {
-        if (!slot.holdWhileAnswering) return active(slot)
+    private suspend fun joined(slot: Slot) = slot.holdLock.withLock {
+        if (!current(slot)) return@withLock
+        if (!slot.holdWhileAnswering) {
+            // The hold ended while the join was on its way: the mute our join added goes now.
+            if (slot.joinMuted) {
+                slot.joinMuted = false
+                core.setMuted(false)
+            }
+            active(slot)
+            return@withLock
+        }
         slot.holdWhileAnswering = false
         slot.phase = Phase.HELD
-        core.hold()
-        // It joined muted only because of the hold.
-        slot.beforeHold = MuteState(muted = false, deafened = false)
+        val before = core.hold()
+        // Keep what the user had, without the mute that only our held join added.
+        slot.beforeHold = before?.let { if (slot.joinMuted) it.copy(muted = false) else it }
+        slot.joinMuted = false
         core.release(slot.dmGroupId)
     }
 
     /** [ring]'s answer joins muted: the system held the call already. Asked on [dispatcher]. */
-    fun joinsHeld(ring: Ring): Boolean =
-        calls[ring.dmGroupId]?.let { ring.sameRing(it.ring) && it.holdWhileAnswering } == true
+    fun joinsHeld(ring: Ring): Boolean {
+        val slot = calls[ring.dmGroupId] ?: return false
+        if (!ring.sameRing(slot.ring) || !slot.holdWhileAnswering) return false
+        slot.joinMuted = true
+        return true
+    }
 
     private fun addIncoming(ring: Ring, inputs: TelecomInputs) {
         val slot = Slot(ring.dmGroupId, Direction.INCOMING, ring, Phase.RINGING)
@@ -378,6 +403,8 @@ class TelecomCallController(
 
             override suspend fun onDisconnect(cause: EndCause) = here(slot, Unit) { onSystemDisconnect(slot) }
 
+            override suspend fun onGone() = here(slot, Unit) { onSystemGone(slot) }
+
             override suspend fun onSetActive(): Boolean = here(slot, false) { onSystemSetActive(slot) }
 
             override suspend fun onSetInactive(): Boolean = here(slot, false) { onSystemSetInactive(slot) }
@@ -390,7 +417,8 @@ class TelecomCallController(
             } catch (refused: Exception) {
                 null // refused: the slot stays as this call's fallback
             }
-            if (handle != null && current(slot)) {
+            // slot.handle is null when onGone already reported the accepted call gone before add returned.
+            if (handle != null && current(slot) && slot.handle != null) {
                 slot.held = true
                 slot.ready = handle
                 watchSystemMuted(slot, handle)
@@ -422,6 +450,43 @@ class TelecomCallController(
             before?.join()
             val call = handle.await() ?: return@enqueue
             withTimeoutOrNull(TELECOM_MS) { block(call) }
+        }
+    }
+
+    /**
+     * Tells Telecom that we answered this call. If it refuses or does not answer in time, its
+     * call is ended and forgotten: LiveKit's handler takes the sound over, and the DM call goes on.
+     */
+    private fun tellAnswer(slot: Slot, video: Boolean) {
+        val handle = slot.handle ?: return
+        val before = slot.told
+        slot.told = enqueue {
+            before?.join()
+            val call = handle.await() ?: return@enqueue
+            val answered = withTimeoutOrNull(TELECOM_MS) { call.answer(video) }
+            if (answered == true || !current(slot) || slot.handle == null) return@enqueue
+            work.launch {
+                withTimeoutOrNull(TELECOM_MS) { call.disconnect(EndCause.ERROR) }
+            }
+            withoutTelecom(slot)
+        }
+    }
+
+    /** Telecom no longer has [slot]'s answered call, which goes on without it. */
+    private suspend fun withoutTelecom(slot: Slot) {
+        slot.muteJob?.cancel()
+        slot.handle = null
+        slot.held = false
+        slot.ready = null
+        publish()
+        // Nobody is left to end a hold, so it ends here; the user would stay muted and deafened.
+        slot.holdLock.withLock {
+            if (!current(slot)) return@withLock
+            when (slot.phase) {
+                Phase.ANSWERING -> slot.holdWhileAnswering = false
+                Phase.HELD -> endHold(slot)
+                else -> Unit
+            }
         }
     }
 
@@ -460,11 +525,13 @@ class TelecomCallController(
             // The answered call owns audio before the room starts connecting.
             publish()
         }
+        val held = slot != null && slot.phase == Phase.ANSWERING && slot.holdWhileAnswering
+        if (held) slot!!.joinMuted = true
         // Whatever Telecom thinks of this call, the press joins it.
-        core.answer(dm, video)
+        core.answer(dm, video, held)
         if (slot == null || slot.phase != Phase.ANSWERING) return
         slot.bySystem = false
-        if (ringing) tell(slot) { it.answer(video) }
+        if (ringing) tellAnswer(slot, video)
         // The join may never start (the app closed at the microphone's dialog).
         enqueue {
             delay(LOCAL_JOIN_MS)
@@ -487,7 +554,13 @@ class TelecomCallController(
         if (current(slot)) unhold(slot)
     }
 
-    private suspend fun unhold(slot: Slot) {
+    private suspend fun unhold(slot: Slot) = slot.holdLock.withLock {
+        // The call may have ended while this waited: the mute is another call's now.
+        if (current(slot)) endHold(slot)
+    }
+
+    /** The call is active again, with the mute it had before the hold. Under the slot's hold lock. */
+    private suspend fun endHold(slot: Slot) {
         slot.phase = Phase.ACTIVE
         val before = slot.beforeHold ?: return
         slot.beforeHold = null
@@ -536,25 +609,33 @@ class TelecomCallController(
         }
     }
 
-    private suspend fun onSystemSetActive(slot: Slot): Boolean {
-        when (slot.phase) {
-            // Some surfaces answer a ringing call by making it active.
-            Phase.RINGING -> return onSystemAnswer(slot, video = false)
-            Phase.ANSWERING -> slot.holdWhileAnswering = false
-            else -> unhold(slot)
-        }
-        return true
+    /** Telecom lost an accepted call without a disconnect: fall back, keeping the room and call. */
+    private suspend fun onSystemGone(slot: Slot) {
+        if (slot.phase == Phase.RINGING) core.release(slot.dmGroupId)
+        withoutTelecom(slot)
     }
 
-    private suspend fun onSystemSetInactive(slot: Slot): Boolean {
+    private suspend fun onSystemSetActive(slot: Slot): Boolean {
+        // Some surfaces answer a ringing call by making it active.
+        if (slot.phase == Phase.RINGING) return onSystemAnswer(slot, video = false)
+        return slot.holdLock.withLock {
+            // The call may have ended while this waited: the mute is another call's now.
+            if (!current(slot)) return@withLock false
+            if (slot.phase == Phase.ANSWERING) slot.holdWhileAnswering = false else endHold(slot)
+            true
+        }
+    }
+
+    private suspend fun onSystemSetInactive(slot: Slot): Boolean = slot.holdLock.withLock {
+        if (!current(slot)) return@withLock false
         if (slot.phase == Phase.ANSWERING) {
             slot.holdWhileAnswering = true
-            return true
+        } else {
+            slot.phase = Phase.HELD
+            // A second hold keeps what the first one took away.
+            if (slot.beforeHold == null) slot.beforeHold = core.hold()
         }
-        slot.phase = Phase.HELD
-        // A second hold keeps what the first one took away.
-        if (slot.beforeHold == null) slot.beforeHold = core.hold()
-        return true
+        true
     }
 
     companion object {

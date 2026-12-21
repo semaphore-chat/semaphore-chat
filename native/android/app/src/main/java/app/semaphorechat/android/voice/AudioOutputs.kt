@@ -13,8 +13,11 @@ private const val TAG = "SemaphoreAudio"
 /** An output the call can play through. */
 enum class AudioOutputKind { BLUETOOTH, WIRED, SPEAKER, EARPIECE }
 
-/** One selectable output device: where the call's sound goes. */
-data class AudioOutput(val kind: AudioOutputKind, val label: String)
+/**
+ * One selectable output device: where the call's sound goes. [id] is what tells two devices of
+ * the same kind apart (two Bluetooth headsets, say); [kind] is only for the icon and preference.
+ */
+data class AudioOutput(val id: String, val kind: AudioOutputKind, val label: String)
 
 /**
  * The call's output devices, over the SDK's [AudioSwitchHandler].
@@ -35,11 +38,11 @@ class AudioOutputs internal constructor(private val handler: AudioSwitchHandler)
 
     /** The devices to offer now, in preference order. Empty until the room's audio handler starts. */
     override fun available(): List<AudioOutput> =
-        handler.availableAudioDevices.mapNotNull(::output).sortedBy { it.kind.ordinal }
+        handler.availableAudioDevices.map(::audioOutput).sortedBy { it.kind.ordinal }
 
     /** The device the sound is going to, if the handler has started. */
     override fun selected(): AudioOutput? {
-        val current = handler.selectedAudioDevice?.let(::output)
+        val current = handler.selectedAudioDevice?.let(::audioOutput)
         val kind = current?.kind
         if (kind != null && kind != lastKind) {
             lastKind = kind
@@ -50,7 +53,7 @@ class AudioOutputs internal constructor(private val handler: AudioSwitchHandler)
 
     /** Sends the sound to [output], if the device is still plugged in. */
     override fun select(output: AudioOutput) {
-        val device = handler.availableAudioDevices.firstOrNull { this.output(it)?.kind == output.kind }
+        val device = handler.availableAudioDevices.firstOrNull { audioOutput(it).id == output.id }
             ?: return
         handler.selectDevice(device)
         changeEvents.tryEmit(Unit)
@@ -58,13 +61,6 @@ class AudioOutputs internal constructor(private val handler: AudioSwitchHandler)
             lastKind = output.kind
             AppLog.d(TAG, "audio route changed to=${output.kind.name.lowercase()}")
         }
-    }
-
-    private fun output(device: AudioDevice): AudioOutput? = when (device) {
-        is AudioDevice.BluetoothHeadset -> AudioOutput(AudioOutputKind.BLUETOOTH, device.name)
-        is AudioDevice.WiredHeadset -> AudioOutput(AudioOutputKind.WIRED, device.name)
-        is AudioDevice.Speakerphone -> AudioOutput(AudioOutputKind.SPEAKER, device.name)
-        is AudioDevice.Earpiece -> AudioOutput(AudioOutputKind.EARPIECE, device.name)
     }
 
     private companion object {
@@ -75,4 +71,15 @@ class AudioOutputs internal constructor(private val handler: AudioSwitchHandler)
             AudioDevice.Earpiece::class.java,
         )
     }
+}
+
+/** One AudioSwitchHandler device as an output: its name and kind tell same-kind devices apart. */
+internal fun audioOutput(device: AudioDevice): AudioOutput {
+    val kind = when (device) {
+        is AudioDevice.BluetoothHeadset -> AudioOutputKind.BLUETOOTH
+        is AudioDevice.WiredHeadset -> AudioOutputKind.WIRED
+        is AudioDevice.Speakerphone -> AudioOutputKind.SPEAKER
+        is AudioDevice.Earpiece -> AudioOutputKind.EARPIECE
+    }
+    return AudioOutput("${kind.name.lowercase()}:${device.name}", kind, device.name)
 }

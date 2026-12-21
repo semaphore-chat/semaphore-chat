@@ -27,11 +27,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * [TelecomPlatform] over `androidx.core:core-telecom`'s [CallsManager]: on Android 14 and up the
@@ -83,36 +85,51 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             val during = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))
             val control = suspend { scopeRef.await() }
             try {
-                calls.addCall(
-                    attributes,
-                    { type ->
-                        val video = type == CallAttributesCompat.CALL_TYPE_VIDEO_CALL
-                        AppLog.i(TAG, "telecom asked to answer")
-                        val ok = try {
-                            callbacks.onAnswer(video)
-                        } catch (failed: CancellationException) {
-                            throw failed
-                        } catch (failed: Exception) {
-                            false
-                        }
-                        if (!ok) runCatching { control().disconnect(DisconnectCause(DisconnectCause.ERROR)) }
-                    },
-                    { cause ->
-                        AppLog.i(TAG, "telecom disconnected cause=${cause.code}")
-                        callbacks.onDisconnect(endCause(cause.code))
-                    },
-                    { callbacks.onSetActive() },
-                    { callbacks.onSetInactive() },
-                ) {
-                    scopeRef.complete(this)
-                    ready.complete(Handle(this, during))
+                var accepted = false
+                val disconnected = AtomicBoolean(false)
+                val failed = try {
+                    calls.addCall(
+                        attributes,
+                        { type ->
+                            val video = type == CallAttributesCompat.CALL_TYPE_VIDEO_CALL
+                            AppLog.i(TAG, "telecom asked to answer")
+                            val ok = try {
+                                callbacks.onAnswer(video)
+                            } catch (failed: CancellationException) {
+                                throw failed
+                            } catch (failed: Exception) {
+                                false
+                            }
+                            if (!ok) runCatching { control().disconnect(DisconnectCause(DisconnectCause.ERROR)) }
+                        },
+                        { cause ->
+                            disconnected.set(true)
+                            AppLog.i(TAG, "telecom disconnected cause=${cause.code}")
+                            callbacks.onDisconnect(endCause(cause.code))
+                        },
+                        { callbacks.onSetActive() },
+                        { callbacks.onSetInactive() },
+                    ) {
+                        accepted = true
+                        scopeRef.complete(this)
+                        ready.complete(Handle(this, during))
+                    }
+                    null
+                } catch (stopped: Exception) {
+                    // Our own cancellation goes on up; the library's own means its call is over.
+                    coroutineContext.ensureActive()
+                    stopped
                 }
-            } catch (failed: CancellationException) {
-                throw failed
-            } catch (refused: Exception) {
-                // CallException (the system refused the call), or anything the library throws.
-                AppLog.w(TAG, "telecom refused a call: ${refused.javaClass.simpleName}")
-                ready.complete(null)
+                if (accepted) {
+                    // An accepted call can end by addCall returning or throwing without onDisconnect:
+                    // the handle is gone, so the app must fall its audio back to LiveKit.
+                    if (failed != null) AppLog.w(TAG, "telecom call ended with an error: ${failed.javaClass.simpleName}")
+                    if (!disconnected.get()) callbacks.onGone()
+                } else if (failed != null) {
+                    // CallException (the system refused the call), or anything the library throws.
+                    AppLog.w(TAG, "telecom refused a call: ${failed.javaClass.simpleName}")
+                    ready.complete(null)
+                }
             } finally {
                 during.cancel()
                 ready.complete(null)
@@ -146,7 +163,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
 
         override suspend fun selectEndpoint(output: AudioOutput): Boolean {
             val endpoint = endpointsCompat.value
-                .firstOrNull { CoreTelecomPlatform.audioOutput(it)?.kind == output.kind }
+                .firstOrNull { CoreTelecomPlatform.audioOutput(it)?.id == output.id }
                 ?: return false
             return ok { control.requestEndpointChange(endpoint) }
         }
@@ -196,12 +213,15 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         }
 
         /** A Telecom endpoint as an output; streaming and unknown endpoints are hidden. */
-        fun audioOutput(endpoint: CallEndpointCompat): AudioOutput? = when (endpoint.type) {
-            CallEndpointCompat.TYPE_BLUETOOTH -> AudioOutput(AudioOutputKind.BLUETOOTH, endpoint.name.toString())
-            CallEndpointCompat.TYPE_WIRED_HEADSET -> AudioOutput(AudioOutputKind.WIRED, endpoint.name.toString())
-            CallEndpointCompat.TYPE_SPEAKER -> AudioOutput(AudioOutputKind.SPEAKER, endpoint.name.toString())
-            CallEndpointCompat.TYPE_EARPIECE -> AudioOutput(AudioOutputKind.EARPIECE, endpoint.name.toString())
-            else -> null
+        fun audioOutput(endpoint: CallEndpointCompat): AudioOutput? {
+            val kind = when (endpoint.type) {
+                CallEndpointCompat.TYPE_BLUETOOTH -> AudioOutputKind.BLUETOOTH
+                CallEndpointCompat.TYPE_WIRED_HEADSET -> AudioOutputKind.WIRED
+                CallEndpointCompat.TYPE_SPEAKER -> AudioOutputKind.SPEAKER
+                CallEndpointCompat.TYPE_EARPIECE -> AudioOutputKind.EARPIECE
+                else -> return null
+            }
+            return AudioOutput(endpoint.identifier.toString(), kind, endpoint.name.toString())
         }
     }
 }

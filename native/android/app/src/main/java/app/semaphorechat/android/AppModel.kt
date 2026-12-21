@@ -839,11 +839,11 @@ class AppModel(
     }
 
     /** The screen joins the DM's call now (the mic dialog first, if it must). */
-    fun requestAnswer(dmGroupId: String, video: Boolean) {
+    fun requestAnswer(dmGroupId: String, video: Boolean, held: Boolean = false) {
         val name = ringNames.remove(dmGroupId)
             ?: runCatching { core.incomingCall()?.takeIf { it.dmGroupId == dmGroupId }?.groupName }.getOrNull()
             ?: ""
-        answerState.value = AnswerRequest(dmGroupId, name, video)
+        answerState.value = AnswerRequest(dmGroupId, name, video, held)
     }
 
     /** The screen took the Answer. */
@@ -1455,7 +1455,13 @@ private fun savedConnectState(url: String, notice: String? = null): ConnectState
 data class CallTap(val ring: Ring, val answer: Boolean)
 
 /** An Answer the screen carries out: the DM whose call to join, and its name for the call screen. */
-data class AnswerRequest(val dmGroupId: String, val name: String, val video: Boolean = false)
+data class AnswerRequest(
+    val dmGroupId: String,
+    val name: String,
+    val video: Boolean = false,
+    /** The system holds the call already, so the join starts muted. */
+    val held: Boolean = false,
+)
 
 /** Leave community's question for one community, and where it is. */
 data class CommunityLeave(val communityId: String, val phase: LeavePhase)

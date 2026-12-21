@@ -1829,6 +1829,19 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun aDmCallAnsweredWhileTheSystemHoldsJoinsMuted() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        assertEquals(
+            VoiceJoinDecision.Join(muted = true, micAllowed = true),
+            voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, held = true),
+        )
+        runCurrent()
+        assertEquals(listOf("dm-priya" to VoiceJoinOptions(muted = true, deafened = false)), core.dmJoins)
+        assertTrue("core's mute follows the join's", core.view.muted)
+    }
+
+    @Test
     fun aDmCallAsksForTheMicFirstAndJoinsOnTheAnswer() = runTest {
         val core = FakeVoiceCore(view = disconnected())
         val voice = voice(core)
