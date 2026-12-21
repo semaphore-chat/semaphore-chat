@@ -1999,6 +1999,33 @@ async fn going_idle_tells_the_transport_and_the_server_once() {
 }
 
 #[tokio::test]
+async fn coming_back_is_sent_at_once_after_signing_in_while_idle() {
+    let rig = w2_unsigned();
+    rig.core.set_idle(true);
+    let rig = rig.signed_in().await;
+    rig.core.set_idle(false);
+    rig.core.run_until_idle().await;
+    let sent = rig.realtime.emitted.lock().unwrap().clone();
+    let idle: Vec<&Value> = sent
+        .iter()
+        .filter(|(name, _)| name == "presenceOnline")
+        .map(|(_, payload)| payload)
+        .collect();
+    assert_eq!(idle, [&json!({ "idle": false })]);
+}
+
+#[tokio::test]
+async fn a_session_lost_over_the_socket_clears_the_transports_idle() {
+    let rig = w2_rig().await;
+    rig.core.set_idle(true);
+    rig.core
+        .ingest(semaphore_core::realtime::RealtimeEvent::AuthLost { reason: None });
+    let calls = rig.realtime.calls();
+    let last = calls.iter().rfind(|call| call.starts_with("set_idle"));
+    assert_eq!(last.map(String::as_str), Some("set_idle(false)"));
+}
+
+#[tokio::test]
 async fn a_friend_request_from_someone_else_reads_the_list_again_at_once() {
     let rig = w2_rig().await;
     script_friends(&rig);
