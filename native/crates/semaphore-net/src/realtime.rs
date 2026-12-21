@@ -49,6 +49,7 @@ struct Live {
 struct State {
     core: Option<Core>,
     live: Option<Live>,
+    idle: bool,
 }
 
 pub struct SocketRealtime {
@@ -79,7 +80,9 @@ impl SocketRealtime {
     pub fn detach(&self) {
         let mut state = self.lock();
         state.core = None;
+        state.idle = false;
         if let Some(live) = state.live.take() {
+            live.client.set_idle(false);
             live.client.disconnect();
         }
     }
@@ -138,13 +141,25 @@ impl Realtime for SocketRealtime {
         let (client, events) =
             SocketClient::start(config, Arc::new(BackendTokens(self.backend.clone())));
         forward(core, events);
+        client.set_idle(state.idle);
         client.connect();
         state.live = Some(Live { base_url, client });
     }
 
     fn disconnect(&self) {
-        if let Some(client) = self.client() {
-            client.disconnect();
+        let mut state = self.lock();
+        state.idle = false;
+        if let Some(live) = &state.live {
+            live.client.set_idle(false);
+            live.client.disconnect();
+        }
+    }
+
+    fn set_idle(&self, idle: bool) {
+        let mut state = self.lock();
+        state.idle = idle;
+        if let Some(live) = &state.live {
+            live.client.set_idle(idle);
         }
     }
 

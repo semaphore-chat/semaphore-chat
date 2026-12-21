@@ -17,6 +17,7 @@ use semaphore_core::model::{
     NotifyLevel, SessionState, ViewKey,
 };
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
+use semaphore_core::realtime::Realtime;
 use semaphore_core::{Core, Services};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource, entity_uuid};
 use semaphore_net::socket::SocketConfig;
@@ -130,15 +131,34 @@ struct Rig {
     server: FakeServer,
     core: Core,
     events: Arc<Recorder>,
+    realtime: Arc<SocketRealtime>,
 }
 
-async fn rig() -> Rig {
+impl Rig {
+    async fn sign_in(&self) {
+        self.core
+            .sign_in(self.server.base_url(), "me".into(), "pw".into())
+            .await
+            .unwrap();
+        until("sign-in", || {
+            matches!(self.core.session(), SessionState::SignedIn { .. })
+        })
+        .await;
+        until("the socket", || {
+            self.core.connection() == ConnectionState::Connected
+        })
+        .await;
+    }
+}
+
+async fn build_rig(presence_interval: Duration) -> Rig {
     let server = FakeServer::start(ScenarioSource::Named("showcase"))
         .await
         .expect("the scenario loads");
     let backend = HttpBackend::new(Arc::new(MemSecrets::default()), ClientInfo::desktop());
     let mut config = SocketConfig::new("unused");
     config.reconnect_delay = Duration::from_millis(50);
+    config.presence_interval = presence_interval;
     let realtime = SocketRealtime::new(config, backend.clone());
     let events = Arc::new(Recorder::default());
     let core = Core::with_services(
@@ -153,22 +173,66 @@ async fn rig() -> Rig {
     realtime.attach(core.clone());
     let driver = core.clone();
     tokio::spawn(async move { driver.drive().await });
-    core.sign_in(server.base_url(), "me".into(), "pw".into())
-        .await
-        .unwrap();
-    until("sign-in", || {
-        matches!(core.session(), SessionState::SignedIn { .. })
-    })
-    .await;
-    until("the socket", || {
-        core.connection() == ConnectionState::Connected
-    })
-    .await;
     Rig {
         server,
         core,
         events,
+        realtime,
     }
+}
+
+async fn rig() -> Rig {
+    let rig = build_rig(Duration::from_secs(30)).await;
+    rig.sign_in().await;
+    rig
+}
+
+fn handshakes(server: &FakeServer) -> usize {
+    server
+        .requests()
+        .iter()
+        .filter(|record| matches!(record, Record::Socket { event, .. } if event == "handshake"))
+        .count()
+}
+
+fn presence_states(server: &FakeServer) -> Vec<bool> {
+    server
+        .requests()
+        .iter()
+        .filter_map(|record| match record {
+            Record::Socket {
+                event,
+                payload: Some(payload),
+                ..
+            } if event == "presenceOnline" => payload["idle"].as_bool(),
+            _ => None,
+        })
+        .collect()
+}
+
+fn presence_after_last_handshake(server: &FakeServer) -> Option<bool> {
+    let records = server.requests();
+    let handshake = records.iter().rposition(
+        |record| matches!(record, Record::Socket { event, .. } if event == "handshake"),
+    )?;
+    records[handshake + 1..]
+        .iter()
+        .find_map(|record| match record {
+            Record::Socket {
+                event,
+                payload: Some(payload),
+                ..
+            } if event == "presenceOnline" => payload["idle"].as_bool(),
+            _ => None,
+        })
+}
+
+async fn first_presence_after_last_handshake(server: &FakeServer) -> bool {
+    until("presenceOnline after the handshake", || {
+        presence_after_last_handshake(server).is_some()
+    })
+    .await;
+    presence_after_last_handshake(server).expect("the presenceOnline is there")
 }
 
 /// Another user's socket, as the fake allows: `userId` in the handshake makes it theirs.
@@ -236,6 +300,7 @@ async fn every_w2_call_over_the_wire() {
         server,
         core,
         events,
+        ..
     } = rig().await;
     let me = entity_uuid("me");
     let priya = entity_uuid("u-priya");
@@ -490,6 +555,7 @@ async fn a_dm_conversation_over_the_wire() {
         server,
         core,
         events,
+        ..
     } = rig().await;
     let priya_id = entity_uuid("u-priya");
     let dm = entity_uuid("dm-priya");
@@ -660,4 +726,109 @@ async fn a_dm_conversation_over_the_wire() {
             view: ViewKey::Badge
         }
     )));
+}
+
+#[tokio::test]
+async fn idle_survives_heartbeats_and_reconnects() {
+    let rig = build_rig(Duration::from_millis(100)).await;
+    rig.sign_in().await;
+
+    until("the first heartbeat", || {
+        presence_states(&rig.server).len() >= 2
+    })
+    .await;
+    assert!(
+        presence_states(&rig.server).iter().all(|idle| !*idle),
+        "presence starts active"
+    );
+
+    rig.core.set_idle(true);
+    until("the idle presenceOnline", || {
+        presence_states(&rig.server).last() == Some(&true)
+    })
+    .await;
+    let states = presence_states(&rig.server);
+    let first_idle = states.len() - 1;
+    until("two idle heartbeats", || {
+        presence_states(&rig.server).len() >= first_idle + 3
+    })
+    .await;
+    let states = presence_states(&rig.server);
+    assert!(
+        states[first_idle..].iter().all(|idle| *idle),
+        "a heartbeat after going idle says false: {states:?}"
+    );
+
+    let handshakes_before = handshakes(&rig.server);
+    rig.server.drop_connections().await;
+    until("the reconnected handshake", || {
+        handshakes(&rig.server) > handshakes_before
+    })
+    .await;
+    assert!(
+        first_presence_after_last_handshake(&rig.server).await,
+        "the first presenceOnline after reconnecting says idle"
+    );
+
+    rig.core.set_idle(false);
+    until("the active presenceOnline", || {
+        presence_states(&rig.server).last() == Some(&false)
+    })
+    .await;
+    let states = presence_states(&rig.server);
+    let first_active = states.len() - 1;
+    until("a heartbeat after becoming active", || {
+        presence_states(&rig.server).len() > first_active + 1
+    })
+    .await;
+    let states = presence_states(&rig.server);
+    assert!(
+        states[first_active..].iter().all(|idle| !*idle),
+        "a heartbeat after becoming active says idle: {states:?}"
+    );
+}
+
+#[tokio::test]
+async fn idle_set_before_connect_is_on_the_first_presence() {
+    let rig = build_rig(Duration::from_millis(100)).await;
+    rig.realtime.set_idle(true);
+    rig.sign_in().await;
+    assert!(
+        first_presence_after_last_handshake(&rig.server).await,
+        "the first presenceOnline after connect carries the stored idle"
+    );
+}
+
+#[tokio::test]
+async fn sign_out_clears_idle_for_the_next_sign_in() {
+    let rig = build_rig(Duration::from_millis(100)).await;
+    rig.sign_in().await;
+    rig.core.set_idle(true);
+    until("idle before sign-out", || {
+        presence_states(&rig.server).last() == Some(&true)
+    })
+    .await;
+    let states = presence_states(&rig.server);
+    let first_idle = states.len() - 1;
+    until("an idle heartbeat before sign-out", || {
+        presence_states(&rig.server).len() > first_idle + 1
+    })
+    .await;
+    assert!(
+        presence_states(&rig.server).last() == Some(&true),
+        "a heartbeat before sign-out says idle"
+    );
+
+    rig.core.sign_out().await.unwrap();
+    assert_eq!(rig.core.session(), SessionState::SignedOut);
+    let handshakes_before = handshakes(&rig.server);
+    rig.sign_in().await;
+    until("the next session's handshake", || {
+        handshakes(&rig.server) > handshakes_before
+    })
+    .await;
+    assert!(
+        !first_presence_after_last_handshake(&rig.server).await,
+        "the new session's first presenceOnline is active"
+    );
 }
