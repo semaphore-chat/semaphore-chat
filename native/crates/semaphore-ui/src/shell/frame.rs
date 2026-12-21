@@ -1130,6 +1130,38 @@ impl Render for Shell {
     }
 }
 
+/// A person's row in a voice room. In the room you are in (`live`: their entry in the call) it
+/// has their mic, ears, screen and camera, and what you watch. In another room it has what voice
+/// presence says: headphones off, and a moderator's mute (#1120). A self-mute is the call's to
+/// know, and so are Live and the camera.
+pub(super) fn room_person(
+    row: &ChannelRow,
+    user: &UserView,
+    live: Option<&ParticipantView>,
+    watched: &WatchSet,
+) -> RoomPerson {
+    let watching = |p: &ParticipantView, kind| watched.contains(&Watch::new(&p.identity, kind));
+    RoomPerson {
+        id: user.id.clone(),
+        name: shown_name(user.display_name.as_deref(), &user.username),
+        file: user.avatar_file_id.clone(),
+        muted: match live {
+            Some(p) => p.muted || p.server_muted,
+            None => row.voice_server_muted.contains(&user.id),
+        },
+        deafened: match live {
+            Some(p) => p.deafened,
+            None => row.voice_deafened.contains(&user.id),
+        },
+        streaming: live.is_some_and(|p| p.screen_share.is_some()),
+        camera: live.is_some_and(|p| p.camera.is_some()),
+        // Your own streams are on your screen already.
+        watchable: live.is_some_and(|p| !p.is_self),
+        watching_screen: live.is_some_and(|p| watching(p, StreamKind::Screen)),
+        watching_camera: live.is_some_and(|p| watching(p, StreamKind::Camera)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DockCurrent, dock_current, pane_for};
@@ -1175,37 +1207,5 @@ mod tests {
             DockCurrent::Inbox
         );
         assert_eq!(dock_current(&Route::Home), DockCurrent::None);
-    }
-}
-
-/// A person's row in a voice room. In the room you are in (`live`: their entry in the call) it
-/// has their mic, ears, screen and camera, and what you watch. In another room it has what voice
-/// presence says: headphones off, and a moderator's mute (#1120). A self-mute is the call's to
-/// know, and so are Live and the camera.
-pub(super) fn room_person(
-    row: &ChannelRow,
-    user: &UserView,
-    live: Option<&ParticipantView>,
-    watched: &WatchSet,
-) -> RoomPerson {
-    let watching = |p: &ParticipantView, kind| watched.contains(&Watch::new(&p.identity, kind));
-    RoomPerson {
-        id: user.id.clone(),
-        name: shown_name(user.display_name.as_deref(), &user.username),
-        file: user.avatar_file_id.clone(),
-        muted: match live {
-            Some(p) => p.muted || p.server_muted,
-            None => row.voice_server_muted.contains(&user.id),
-        },
-        deafened: match live {
-            Some(p) => p.deafened,
-            None => row.voice_deafened.contains(&user.id),
-        },
-        streaming: live.is_some_and(|p| p.screen_share.is_some()),
-        camera: live.is_some_and(|p| p.camera.is_some()),
-        // Your own streams are on your screen already.
-        watchable: live.is_some_and(|p| !p.is_self),
-        watching_screen: live.is_some_and(|p| watching(p, StreamKind::Screen)),
-        watching_camera: live.is_some_and(|p| watching(p, StreamKind::Camera)),
     }
 }
