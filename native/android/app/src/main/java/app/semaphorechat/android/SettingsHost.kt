@@ -45,6 +45,7 @@ import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SessionsActions
 import app.semaphorechat.android.screens.SessionsScreen
 import app.semaphorechat.android.screens.SettingsAccount
+import app.semaphorechat.android.screens.SettingsGuard
 import app.semaphorechat.android.screens.SettingsListScreen
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SignOutDialog
@@ -87,6 +88,10 @@ fun SettingsHost(
     route: Route.Settings,
     updates: UpdateController? = null,
     openWeb: (String) -> Unit = {},
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: SettingsSection? = null,
+    /** Asked before the list leaves the open page: a page with unsaved changes flags them and stays. */
+    guard: SettingsGuard? = null,
 ) {
     val settings = model.store.settings
     val section = route.section
@@ -96,12 +101,20 @@ fun SettingsHost(
         val me = (session as? SessionState.SignedIn)?.me
         SettingsListScreen(
             account = me?.let { SettingsAccount(it.id, personName(it), it.username, it.avatarFileId) },
-            onBack = model::back,
-            onOpen = model::openSettingsSection,
-            onSignOut = model.signOut::ask,
+            onBack = { if (guard?.blocked() != true) model.back() },
+            onOpen = { next ->
+                if (guard?.blocked() != true) {
+                    // A section replaced by another stops being read; a clean draft goes with it.
+                    model.navigator.stack.value.filterIsInstance<Route.Settings>()
+                        .mapNotNull { it.section }.filter { it != next }.forEach(settings::close)
+                    model.navigator.openSectionFromList(Route.Settings(next))
+                }
+            },
+            onSignOut = { if (guard?.blocked() != true) model.signOut.ask() },
             version = BuildConfig.VERSION_NAME,
             instanceAdmin = adminState.rights?.showAdmin == true,
-            onInstanceAdmin = { model.navigator.openInstanceAdmin() },
+            onInstanceAdmin = { if (guard?.blocked() != true) model.navigator.openInstanceAdmin() },
+            selected = selected,
         )
         return
     }

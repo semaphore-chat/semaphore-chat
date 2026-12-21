@@ -159,6 +159,22 @@ fun isFirstLevelPage(stack: List<Route>, frame: Frame.Lounge): Boolean {
 }
 
 /**
+ * Whether the page on top of a settings frame is a first-level section: the first page over its
+ * list, so its header has no Back arrow while the list is beside it. A role editor, a user's page
+ * and the like sit deeper and keep theirs.
+ */
+fun isFirstLevelSection(stack: List<Route>, frame: Frame.SettingsPages): Boolean {
+    if (frame.detail == null) return false
+    return stack.getOrNull(stack.lastIndex - 1) == frame.list
+}
+
+/** The accessible names of a settings layout's two panes. */
+object SettingsPaneText {
+    const val SECTIONS = "Sections"
+    const val PAGE = "Settings page"
+}
+
+/**
  * What [settle] reads to choose a list's default detail: each community's channels and settings
  * rights, the last channel opened there, and the user's instance rights.
  */

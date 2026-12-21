@@ -2,16 +2,22 @@
 
 package app.semaphorechat.android.kit.layout
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.OverlayFrame
 import app.semaphorechat.android.kit.SurfacePadding
 
 /**
@@ -40,22 +46,64 @@ fun SettingsLayout(
     callSlot: (@Composable () -> Unit)? = null,
     phonePane: PhonePane = PhonePane.Left,
     modifier: Modifier = Modifier,
+    /**
+     * A phone showing the content draws it bare, as [ThreeIslands]' centre: the section draws its
+     * own frame, as it does as the whole window. The content keeps its composition position.
+     */
+    phoneContentBare: Boolean = false,
+    /** Whether the shown pane is a named landmark on a phone too (false keeps a phone's semantics as they were). */
+    phonePaneTitles: Boolean = true,
+) {
+    // Over the whole frame: a page's sheets and dialogs cover both panes, the call slot and the
+    // gutters, not the island of the pane that asked.
+    OverlayFrame {
+        SettingsPanes(nav, navLabel, content, contentLabel, callSlot, phonePane, modifier, phoneContentBare, phonePaneTitles)
+    }
+}
+
+@Composable
+private fun SettingsPanes(
+    nav: @Composable () -> Unit,
+    navLabel: String,
+    content: @Composable () -> Unit,
+    contentLabel: String,
+    callSlot: (@Composable () -> Unit)? = null,
+    phonePane: PhonePane = PhonePane.Left,
+    modifier: Modifier = Modifier,
+    phoneContentBare: Boolean = false,
+    phonePaneTitles: Boolean = true,
 ) {
     val phone = LocalWidthRange.current == WidthRange.Phone
+    val bare = phone && phoneContentBare && phonePane == PhonePane.Centre
+    val inPane by rememberUpdatedState(!bare)
+    val beside by rememberUpdatedState(!phone)
+    val contentBody by rememberUpdatedState(content)
+    val movableContent = remember {
+        movableContentOf {
+            CompositionLocalProvider(LocalInPane provides inPane, LocalDetailBeside provides beside) { contentBody() }
+        }
+    }
     val navShown = !phone || phonePane == PhonePane.Left
     val contentShown = !phone || phonePane == PhonePane.Centre
     val target = if (phone && phonePane == PhonePane.Left) 0 else 1
     val focus = rememberPaneFocus(listOf(navShown, contentShown), target)
     Layout(
-        modifier = modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Layout.Gutter),
+        modifier = modifier.fillMaxSize().then(
+            if (bare) Modifier else Modifier.safeDrawingPadding().padding(Tokens.Layout.Gutter),
+        ),
         content = {
-            PaneHost(shown = navShown, label = navLabel, focus = focus, index = 0) {
-                Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) { nav() }
+            PaneHost(shown = navShown, label = if (phone && !phonePaneTitles) null else navLabel, focus = focus, index = 0) {
+                Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
+                    // A Box: a page's siblings (its dialogs) stack, not queue in the island's column.
+                    Box(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalInPane provides true) { nav() } }
+                }
             }
             Slot(callSlot)
-            PaneHost(shown = contentShown, label = contentLabel, focus = focus, index = 1) {
-                CompositionLocalProvider(LocalDetailBeside provides !phone) {
-                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { content() }
+            PaneHost(shown = contentShown, label = if (phone && !phonePaneTitles) null else contentLabel, focus = focus, index = 1) {
+                if (bare) {
+                    movableContent()
+                } else {
+                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { Box(Modifier.fillMaxSize()) { movableContent() } }
                 }
             }
         },

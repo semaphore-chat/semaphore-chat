@@ -377,4 +377,36 @@ class PanesTest {
             ),
         )
     }
+
+    @Test
+    fun aSettingsPageIsFirstLevelOnlyWhenItSitsDirectlyOverItsList() {
+        fun first(vararg stack: Route): Boolean {
+            val frame = frameOf(stack.toList()) as Frame.SettingsPages
+            return isFirstLevelSection(stack.toList(), frame)
+        }
+        val chat = listOf(Route.Community("c1"), Route.Channel("c1", "general"))
+        assertTrue(first(*chat.toTypedArray(), Route.Settings(), Route.Settings(SettingsSection.Profile)))
+        assertFalse("the bare list has no page", first(*chat.toTypedArray(), Route.Settings()))
+        assertFalse("licences sit over About", first(Route.Settings(), Route.Settings(SettingsSection.About), Route.Licences))
+        assertTrue(first(Route.Community("c1"), Route.CommunitySettings("c1"), Route.CommunitySettings("c1", CommunitySection.Roles)))
+        assertFalse(
+            "a role editor is deeper",
+            first(
+                Route.Community("c1"),
+                Route.CommunitySettings("c1"),
+                Route.CommunitySettings("c1", CommunitySection.Roles),
+                Route.RoleSettings("c1", "r1"),
+            ),
+        )
+        assertTrue(first(Route.Settings(), Route.InstanceAdmin(), Route.InstanceAdmin(InstanceAdminSection.Users)))
+        assertFalse(
+            "a user's page is deeper",
+            first(
+                Route.Settings(),
+                Route.InstanceAdmin(),
+                Route.InstanceAdmin(InstanceAdminSection.Users),
+                Route.InstanceAdmin(InstanceAdminSection.Users, userId = "u1"),
+            ),
+        )
+    }
 }
