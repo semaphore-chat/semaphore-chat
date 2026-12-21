@@ -100,7 +100,8 @@ object SettingsTags {
     const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
 
-private class Frame4(
+/** What [SettingsFrame] was last given, for its movable header and body to read. */
+private class FrameParts(
     val title: String,
     val onBack: () -> Unit,
     val dirty: Boolean,
@@ -159,7 +160,7 @@ internal fun SettingsFrame(
         onDispose { unregister?.invoke() }
     }
     val showBack = !(LocalFirstLevelBeside.current && LocalDetailBeside.current)
-    val current by rememberUpdatedState(Frame4(title, onBack, dirty, onFlag, content))
+    val current by rememberUpdatedState(FrameParts(title, onBack, dirty, onFlag, content))
     // One composition of the header and the body, moved between the pane and the whole-window
     // frame: a width change keeps the section's scroll position and what it holds.
     val header = remember {

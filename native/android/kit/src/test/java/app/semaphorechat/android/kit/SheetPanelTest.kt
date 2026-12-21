@@ -43,7 +43,8 @@ class SheetPanelTest {
         val bounds = panel()
         assertEquals(Tokens.Layout.DialogMd, bounds.right - bounds.left)
         assertTrue("centred", kotlin.math.abs((bounds.left - 0.dp).value - (root.right - bounds.right).value) < 1f)
-        assertTrue("not at the bottom edge", bounds.bottom < root.bottom || bounds.top > 0.dp)
+        assertTrue("clear of the bottom edge", bounds.bottom < root.bottom)
+        assertTrue("clear of the top edge", bounds.top > root.top)
     }
 
     @Test

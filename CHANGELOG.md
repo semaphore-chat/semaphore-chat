@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **The Android app uses the space on tablets and unfolded phones.** The channel or conversation list stays beside the chat, with the call bar under it. (#1392)
+- **The Android app uses the space on tablets and unfolded phones.** The channel or conversation list stays beside the chat, with the call bar under it, and settings show their list beside the open section. (#1392, #PRNUM)
 - **The web and desktop (Electron) apps show when someone is idle.** An idle person gets the amber away dot and "Idle" in members, friends, DMs and profiles, and still counts as online. Your own idle or active change is sent at once. (#1381)
 - **The native desktop app shows when someone is idle.** An idle person gets the amber away dot and "Idle" in the members list, DMs, Friends and the user card, and still counts as online. (#1385)
 - **The Android app shows when someone is idle** (the amber away dot and "Idle"), and tells others you're idle while it's in the background but still connected. (#1387)

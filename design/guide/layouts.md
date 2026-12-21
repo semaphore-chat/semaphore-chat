@@ -483,8 +483,13 @@ Stories: `kit-settings-layout--community`, `kit-settings-layout--phone-nav`,
 same `PhonePane` choice and `LocalWidthRange` from `KitRoot`. Android leaves the
 optional dock out of settings at every width: settings are a screen over the
 app. The call slot sits under the nav island at compact and wide, and under the
-shown pane on a phone. Stories: `kit-settings-layout-section`,
-`kit-settings-layout-phone-nav`, `kit-settings-layout-in-call`.
+shown pane on a phone. Settings, community settings and the instance admin use
+it (`SettingsPagesHost`): beside the list, a section has no Back arrow, a deeper
+page keeps its own, and a page with unsaved changes asks before another section
+opens. Stories: `kit-settings-layout-section`, `kit-settings-layout-phone-nav`,
+`kit-settings-layout-in-call`, `screen-settings-wide`,
+`screen-settings-wide-dirty`, `screen-community-settings-wide`,
+`screen-instance-admin-wide`.
 
 ## The full stage
 
