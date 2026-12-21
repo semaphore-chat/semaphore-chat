@@ -48,6 +48,7 @@ describe('LivekitService', () => {
     listRooms: jest.fn(),
     listParticipants: jest.fn(),
     updateParticipant: jest.fn(),
+    deleteRoom: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -942,6 +943,47 @@ describe('LivekitService', () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  describe('deleteRoom', () => {
+    it('closes the room', async () => {
+      await service.deleteRoom('voice-1');
+
+      expect(mockRoomServiceClient.deleteRoom).toHaveBeenCalledWith('voice-1');
+    });
+
+    it('swallows errors and logs a warning', async () => {
+      mockRoomServiceClient.deleteRoom.mockRejectedValue(
+        new Error('room not found'),
+      );
+      const warnSpy = jest.spyOn(service['logger'], 'warn');
+
+      await expect(service.deleteRoom('voice-1')).resolves.toBeUndefined();
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to delete LiveKit room voice-1'),
+      );
+    });
+
+    it('logs and does nothing when LiveKit is not configured', async () => {
+      const { unit: serviceWithoutClient } = await TestBed.solitary(
+        LivekitService,
+      )
+        .mock(ConfigService)
+        .final(createMockConfigService(mockConfig))
+        .mock(ROOM_SERVICE_CLIENT)
+        .final(null as any)
+        .compile();
+      const warnSpy = jest.spyOn(serviceWithoutClient['logger'], 'warn');
+
+      await expect(
+        serviceWithoutClient.deleteRoom('voice-1'),
+      ).resolves.toBeUndefined();
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('LiveKit credentials not configured'),
+      );
     });
   });
 

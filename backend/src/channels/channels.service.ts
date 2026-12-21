@@ -434,8 +434,12 @@ export class ChannelsService {
       });
     });
 
-    // Emit domain event — the RoomSubscriptionHandler will remove sockets
-    this.eventEmitter.emit(RoomEvents.CHANNEL_DELETED, { channelId: id });
+    // Emit domain event — the RoomSubscriptionHandler will remove sockets and,
+    // for a voice channel, close its LiveKit room and clear its voice presence
+    this.eventEmitter.emit(RoomEvents.CHANNEL_DELETED, {
+      channelId: id,
+      type: channel.type,
+    });
   }
 
   async createDefaultGeneralChannel(

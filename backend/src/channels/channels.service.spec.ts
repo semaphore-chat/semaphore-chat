@@ -774,7 +774,24 @@ describe('ChannelsService', () => {
       });
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         RoomEvents.CHANNEL_DELETED,
-        { channelId: channel.id },
+        { channelId: channel.id, type: channel.type },
+      );
+    });
+
+    it('emits the channel type for a deleted voice channel after the database delete', async () => {
+      const channel = ChannelFactory.buildVoice();
+
+      mockDatabase.channel.findUnique.mockResolvedValue(channel);
+      mockDatabase.channel.delete.mockResolvedValue(channel);
+
+      await service.remove(channel.id);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.CHANNEL_DELETED,
+        { channelId: channel.id, type: ChannelType.VOICE },
+      );
+      expect(eventEmitter.emit.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockDatabase.channel.delete.mock.invocationCallOrder[0],
       );
     });
 
@@ -814,7 +831,7 @@ describe('ChannelsService', () => {
       });
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         RoomEvents.CHANNEL_DELETED,
-        { channelId: channel.id },
+        { channelId: channel.id, type: channel.type },
       );
     });
   });

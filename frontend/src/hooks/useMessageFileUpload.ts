@@ -4,7 +4,11 @@ import { VoiceSessionType } from "../contexts/VoiceContext";
 import { useSendMessage } from "./useSendMessage";
 import { useOptimisticSendMessage } from "./useOptimisticSendMessage";
 import { useFileCache } from "../contexts/AvatarCacheContext";
-import { sendMessageWithAttachments } from "../utils/attachmentSend";
+import { describeError, sendMessageWithAttachments } from "../utils/attachmentSend";
+import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
+import { findSavedByNonce, messagesQueryKeyFor, type MessagesInfiniteData } from "../utils/optimisticSend";
+import { isDeletedWhileSending } from "../utils/sendAck";
+import { beginComposerSend } from "./useComposerDraft";
 import type { Span } from "../types/message.type";
 
 interface UseMessageFileUploadOptions {
@@ -45,7 +49,10 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
     [fileCache],
   );
 
-  const handleSendMessage = async (_messageContent: string, spans: Span[], files?: File[], replyToId?: string) => {
+  const draftKey = `${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`;
+
+  const handleSendMessage = async (messageContent: string, spans: Span[], files?: File[], replyToId?: string) => {
+    const restore = beginComposerSend(draftKey);
     const msg = {
       ...(contextType === VoiceSessionType.Channel
         ? { channelId: contextId }
@@ -59,8 +66,16 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
       ...(replyToId ? { replyToId } : {}),
     };
 
+    // In a list detached from the live edge there is no optimistic row to show
+    // a failure on: report it and put the text and files back into the
+    // composer. A live-edge failure surfaces inline via the row's 'failed'
+    // sendStatus (Retry/Delete, the files wait), with no extra toast.
+    const queryKey = messagesQueryKeyFor(contextType, contextId);
+    const detached = isDetachedFromLiveEdge(queryClient.getQueryData<MessagesInfiniteData>(queryKey));
+
     if (files && files.length > 0) {
-      await sendMessageWithAttachments({
+      // Reports its own detached failure, through notifyError.
+      const result = await sendMessageWithAttachments({
         runtime: {
           queryClient,
           contextType,
@@ -72,13 +87,19 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
         files,
         send: rawSendMessage,
       });
+      if (detached && !result.success && !isDeletedWhileSending(result.error)) {
+        restore(messageContent, files);
+      }
       return;
     }
 
-    // Failures surface inline via the message's 'failed' sendStatus
-    // (retry/delete UI in MessageComponent) instead of a toast — the
-    // optimistic bubble IS the error affordance here.
-    await sendOptimisticMessage(msg);
+    const result = await sendOptimisticMessage(msg);
+    if (!detached || result.success || isDeletedWhileSending(result.error)) return;
+    const { clientNonce } = result;
+    // An ack can time out for a message the server did save.
+    if (clientNonce && findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)) return;
+    onError(describeError(result.error, "Failed to send message"));
+    restore(messageContent);
   };
 
   return { handleSendMessage };

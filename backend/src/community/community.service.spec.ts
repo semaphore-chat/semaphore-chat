@@ -6,6 +6,7 @@ import { ChannelsService } from '@/channels/channels.service';
 import { CommunityRolesService } from '@/roles/community-roles.service';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { RoomEvents } from '@/rooms/room-subscription.events';
+import { ChannelType } from '@prisma/client';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
@@ -456,6 +457,68 @@ describe('CommunityService', () => {
       ).rejects.toThrow('Community not found');
     });
 
+    it('marks the old avatar for deletion when cleared to null', async () => {
+      const oldAvatarId = 'old-avatar-file-id';
+      const community = CommunityFactory.build({ avatar: oldAvatarId });
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.file.updateMany.mockResolvedValue({ count: 1 });
+      mockDatabase.community.update.mockResolvedValue({
+        ...community,
+        avatar: null,
+      });
+
+      await service.update(community.id, { avatar: null }, 'user-1');
+
+      expect(mockDatabase.file.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: oldAvatarId,
+          resourceType: 'COMMUNITY_AVATAR',
+          OR: [{ fileCommunityId: community.id }, { fileCommunityId: null }],
+        },
+        data: { deletedAt: expect.any(Date) },
+      });
+    });
+
+    it('marks the old banner for deletion when cleared to null', async () => {
+      const oldBannerId = 'old-banner-file-id';
+      const community = CommunityFactory.build({ banner: oldBannerId });
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.file.updateMany.mockResolvedValue({ count: 1 });
+      mockDatabase.community.update.mockResolvedValue({
+        ...community,
+        banner: null,
+      });
+
+      await service.update(community.id, { banner: null }, 'user-1');
+
+      expect(mockDatabase.file.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: oldBannerId,
+          resourceType: 'COMMUNITY_BANNER',
+          OR: [{ fileCommunityId: community.id }, { fileCommunityId: null }],
+        },
+        data: { deletedAt: expect.any(Date) },
+      });
+    });
+
+    it('does not mark images for deletion when the fields are omitted (undefined)', async () => {
+      const oldAvatarId = 'old-avatar-file-id';
+      const oldBannerId = 'old-banner-file-id';
+      const community = CommunityFactory.build({
+        avatar: oldAvatarId,
+        banner: oldBannerId,
+      });
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.community.update.mockResolvedValue({
+        ...community,
+        name: 'Renamed',
+      });
+
+      await service.update(community.id, { name: 'Renamed' }, 'user-1');
+
+      expect(mockDatabase.file.updateMany).not.toHaveBeenCalled();
+    });
+
     it('should handle both avatar and banner replacement in one update', async () => {
       const oldAvatarId = 'old-avatar';
       const oldBannerId = 'old-banner';
@@ -559,7 +622,7 @@ describe('CommunityService', () => {
 
       expect(mockDatabase.channel.findMany).toHaveBeenCalledWith({
         where: { communityId: community.id },
-        select: { id: true },
+        select: { id: true, type: true },
       });
       expect(mockDatabase.notification.deleteMany).toHaveBeenCalled();
       expect(
@@ -589,6 +652,43 @@ describe('CommunityService', () => {
       // CommunityRolesService — remove() must bump the community epoch explicitly.
       expect(permissionsCacheService.bumpCommunityEpoch).toHaveBeenCalledWith(
         community.id,
+      );
+    });
+
+    it('emits CHANNEL_DELETED for its voice channels after the database delete', async () => {
+      const community = CommunityFactory.build();
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.channel.findMany.mockResolvedValue([
+        { id: 'voice-1', type: ChannelType.VOICE },
+        { id: 'text-1', type: ChannelType.TEXT },
+      ]);
+      mockDatabase.community.delete.mockResolvedValue(community);
+
+      await service.remove(community.id);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.CHANNEL_DELETED,
+        { channelId: 'voice-1', type: ChannelType.VOICE },
+      );
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        RoomEvents.CHANNEL_DELETED,
+        expect.objectContaining({ channelId: 'text-1' }),
+      );
+      const channelDeletedCall = eventEmitter.emit.mock.calls.find(
+        ([event, payload]) =>
+          event === RoomEvents.CHANNEL_DELETED &&
+          typeof payload === 'object' &&
+          payload !== null &&
+          'channelId' in payload &&
+          payload.channelId === 'voice-1',
+      );
+      expect(channelDeletedCall).toBeDefined();
+      expect(
+        eventEmitter.emit.mock.invocationCallOrder[
+          eventEmitter.emit.mock.calls.indexOf(channelDeletedCall!)
+        ],
+      ).toBeGreaterThan(
+        mockDatabase.community.delete.mock.invocationCallOrder[0],
       );
     });
 
