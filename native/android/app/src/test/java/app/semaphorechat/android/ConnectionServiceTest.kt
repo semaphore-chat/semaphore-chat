@@ -154,4 +154,65 @@ class ConnectionServiceTest {
         assertEquals("", ConnectionService.hostOf(null))
         assertEquals("", ConnectionService.hostOf("not a url"))
     }
+
+    /** Android's rule for `stopSelfResult`: only the latest command asked for ends the service. */
+    private class LatestOnlyService : ConnectionService() {
+        var latest = 0
+        val ended = mutableListOf<Int>()
+
+        override fun stopSelfLatest(startId: Int): Boolean {
+            if (startId != latest) return false
+            ended += startId
+            return super.stopSelfLatest(startId)
+        }
+    }
+
+    private fun latestOnly() = Robolectric.buildService(LatestOnlyService::class.java).create().get()
+
+    @Test
+    fun aStartRightAfterAStopIsNotStoppedUnderIt() {
+        shadowOf(manager).setNotificationsEnabled(true)
+        val service = latestOnly()
+        service.latest = 1
+        service.onStartCommand(startIntent(), 0, 1)
+        // Signed out and in again: both commands are on their way before the stop runs.
+        ConnectionService.stop(app)
+        val stop = shadowOf(app).nextStartedService
+        ConnectionService.start(app, "https://chat.example.org")
+        service.latest = 3
+        service.onStartCommand(stop, 0, 2)
+        assertEquals("Android kills the app when the service goes now", emptyList<Int>(), service.ended)
+
+        service.onStartCommand(startIntent(), 0, 3)
+        assertTrue(ConnectionService.running)
+        assertEquals(emptyList<Int>(), service.ended)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun twoStopsInARowEndItWithTheSecond() {
+        shadowOf(manager).setNotificationsEnabled(true)
+        val service = latestOnly()
+        service.onStartCommand(startIntent(), 0, 1)
+        val stop = Intent(app, ConnectionService::class.java).setAction(ConnectionService.ACTION_STOP)
+        service.latest = 3
+        service.onStartCommand(stop, 0, 2)
+        service.onStartCommand(stop, 0, 3)
+        assertEquals(listOf(3), service.ended)
+        assertFalse(ConnectionService.running)
+    }
+
+    @Test
+    fun aStartAskedForBeforeTheOldServiceIsDestroyedIsStillOwed() {
+        shadowOf(manager).setNotificationsEnabled(true)
+        val old = Robolectric.buildService(ConnectionService::class.java, startIntent()).create()
+        old.get().onStartCommand(startIntent(), 0, 1)
+        old.get().onStartCommand(Intent(app, ConnectionService::class.java).setAction(ConnectionService.ACTION_STOP), 0, 2)
+        ConnectionService.start(app, "https://chat.example.org")
+        assertNull(shadowOf(app).nextStartedService.action)
+        old.destroy()
+        // Not `stopService`, which would take the new start down before its startForeground.
+        ConnectionService.stop(app)
+        assertEquals(ConnectionService.ACTION_STOP, shadowOf(app).nextStartedService.action)
+    }
 }

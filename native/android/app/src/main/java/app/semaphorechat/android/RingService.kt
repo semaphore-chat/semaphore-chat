@@ -35,11 +35,15 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class RingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
-    private val timeout = Runnable { stopSelf() }
+
+    /** The command delivered last: a later one on its way may be another ring's start, which must not go down with this one. */
+    private var lastStartId = 0
+    private val timeout = Runnable { stopSelfResult(lastStartId) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_STOP) {
             // A newer ring may have started after this stop was sent: its startForegroundService
             // must still be answered by us, not stopped under it.
@@ -68,7 +72,7 @@ class RingService : Service() {
             AppLog.w(TAG, "ring service not running: ${refused.javaClass.simpleName}")
             val lost = rings.values.toList()
             rings.clear()
-            stopSelf()
+            stopSelfResult(startId)
             lost.forEach { it() }
             return START_NOT_STICKY
         }

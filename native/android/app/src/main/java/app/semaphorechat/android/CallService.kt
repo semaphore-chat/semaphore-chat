@@ -16,8 +16,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import app.semaphorechat.android.telecom.TelecomRuntime
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -124,6 +124,15 @@ open class CallService : Service() {
     /** Telecom holds the call on hold: the notification says "On hold" with Resume. */
     private var onHold = false
 
+    /** The command delivered last, for [end]. */
+    private var lastStartId = 0
+
+    /** Stopped, but a later command was on its way (see [end]). */
+    private var ending = false
+
+    /** How many calls this service was started for, so a slow Leave ends only its own. */
+    private var calls = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -135,15 +144,23 @@ open class CallService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
+        if (ending && intent?.action != null) {
+            // For the call that is over: nothing to do but end.
+            end()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_LEAVE -> {
                 AppLog.i(TAG, "leave asked")
                 AppLog.d(TAG, "call service stop reason=leave")
                 // The service stays foreground until core has left, at most [LEAVE_TIMEOUT_MS]:
                 // leaving may take a moment, and the process must outlive the call for it.
+                val call = calls
                 scope.launch {
                     withTimeoutOrNull(LEAVE_TIMEOUT_MS) { controls.leave() }
-                    stop()
+                    // Another call may have started meanwhile: the service is that call's now.
+                    if (call == calls) stop()
                 }
                 return START_NOT_STICKY
             }
@@ -199,6 +216,8 @@ open class CallService : Service() {
                 return START_NOT_STICKY
             }
         }
+        ending = false
+        calls++
         room = intent?.getStringExtra(EXTRA_ROOM).orEmpty()
         micAllowed = intent?.getBooleanExtra(EXTRA_MIC_ALLOWED, true) ?: true
         muted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
@@ -209,13 +228,13 @@ open class CallService : Service() {
         downgraded.value = false
         AndroidNotifier.createChannels(this)
         if (!enterForeground()) {
-            starting = false
             AppLog.d(TAG, "call service stop reason=foreground_refused")
-            stopSelf()
+            startAnswered()
+            end()
             return START_NOT_STICKY
         }
-        starting = false
         running = true
+        startAnswered()
         SemaphoreHost.inCall(true)
         watchTelecom()
         AppLog.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
@@ -350,13 +369,22 @@ open class CallService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         AppLog.d(TAG, "notification cancelled channel=${NotifyChannels.CALLS} id=$NOTIFICATION_ID")
         running = false
-        starting = false
-        stopSelf()
+        end()
     }
+
+    /**
+     * Ends the service, unless a later command is on its way: that may be a start, which would go
+     * down with it. The start then takes over, and any other command ends the service in its turn.
+     */
+    private fun end() {
+        ending = !stopSelfLatest(lastStartId)
+    }
+
+    /** `stopSelfResult`, overridable so a test can have a later command on its way. */
+    internal open fun stopSelfLatest(startId: Int): Boolean = stopSelfResult(startId)
 
     override fun onDestroy() {
         running = false
-        starting = false
         scope.cancel()
         SemaphoreHost.inCall(false)
         AppLog.i(TAG, "stopped")
@@ -397,9 +425,19 @@ open class CallService : Service() {
         var running = false
             private set
 
-        /** `startForegroundService` returned and its command has not run yet (read by [stop]). */
-        @Volatile
-        private var starting = false
+        /**
+         * Starts asked for whose `startForeground` has not run yet (read by [stop]). A count, and
+         * only [startAnswered] takes from it: a stop or an old instance's `onDestroy` can run
+         * after the next start was asked for, and must not forget that one.
+         */
+        private val startsOwed = AtomicInteger()
+
+        /** Held while a command is sent: a stop must not decide on a count another thread's start is changing. */
+        private val commands = Any()
+
+        private fun startAnswered() {
+            startsOwed.updateAndGet { owed -> maxOf(0, owed - 1) }
+        }
 
         /** A test's core instead of the app's (set before the service is built). */
         @Volatile
@@ -408,7 +446,7 @@ open class CallService : Service() {
         /** For tests: forget a start or run a previous test left (Robolectric keeps statics). */
         internal fun resetForTest() {
             running = false
-            starting = false
+            startsOwed.set(0)
             controlsForTest = null
             downgraded.value = false
         }
@@ -451,11 +489,10 @@ open class CallService : Service() {
             muted: Boolean = false,
             cameraOn: Boolean = false,
             onHold: Boolean = false,
-        ): Boolean {
-            starting = true
+        ): Boolean = synchronized(commands) {
+            startsOwed.incrementAndGet()
             try {
-                ContextCompat.startForegroundService(
-                    context,
+                val started = context.startForegroundService(
                     Intent(context, CallService::class.java)
                         .putExtra(EXTRA_ROOM, room)
                         .putExtra(EXTRA_MIC_ALLOWED, micAllowed)
@@ -463,9 +500,14 @@ open class CallService : Service() {
                         .putExtra(EXTRA_CAMERA, cameraOn)
                         .putExtra(EXTRA_ON_HOLD, onHold),
                 )
-                return true
+                // Null: the system dropped the start without a word, so none is owed.
+                if (started == null) {
+                    startAnswered()
+                    AppLog.w(TAG, "not starting: the system dropped the start")
+                }
+                return started != null
             } catch (refused: IllegalStateException) {
-                starting = false
+                startAnswered()
                 AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
                 return false
             }
@@ -490,7 +532,7 @@ open class CallService : Service() {
         }
 
         private fun update(context: Context, extras: Intent, what: String) {
-            if (!running && !starting) return
+            if (!running && startsOwed.get() == 0) return
             try {
                 context.startService(
                     Intent(context, CallService::class.java).setAction(ACTION_UPDATE).apply {
@@ -507,9 +549,9 @@ open class CallService : Service() {
          * a command that runs after it: stopping before `startForeground` is what Android kills
          * the app for.
          */
-        fun stop(context: Context) {
+        fun stop(context: Context): Unit = synchronized(commands) {
             val intent = Intent(context, CallService::class.java).setAction(ACTION_STOP)
-            if (running || starting) {
+            if (running || startsOwed.get() > 0) {
                 try {
                     context.startService(intent)
                     return
