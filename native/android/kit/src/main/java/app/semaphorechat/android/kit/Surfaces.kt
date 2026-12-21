@@ -58,14 +58,27 @@ fun Island(
     modifier: Modifier = Modifier,
     padding: SurfacePadding = SurfacePadding.Lg,
     content: @Composable ColumnScope.() -> Unit,
+) = IslandFrame(framed = true, modifier = modifier, padding = padding, content = content)
+
+/**
+ * An [Island], or with [framed] false only its column: no surface, shape, shadow or colours of its
+ * own. One call site and one layout node either way, so [content] keeps its composition (state,
+ * focus, views) when [framed] changes, as it does when a phone unfolds.
+ */
+@Composable
+fun IslandFrame(
+    framed: Boolean,
+    modifier: Modifier = Modifier,
+    padding: SurfacePadding = SurfacePadding.Lg,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Island)
     val shadow = Tokens.Shadow.Island
     val alpha = if (palette.dark) shadow.alpha else shadow.alphaLight
-    Column(
+    val frame = if (framed) {
         // As wide as its parent, like the web's block-level island; a caller's width comes first.
-        modifier = modifier
+        Modifier
             .fillMaxWidth()
             .shadow(
                 elevation = shadow.blur / 2,
@@ -75,11 +88,13 @@ fun Island(
             )
             .clip(shape)
             .background(palette.surface)
-            .padding(padding.value),
-    ) {
+    } else {
+        Modifier
+    }
+    Column(modifier = modifier.then(frame).padding(padding.value)) {
         CompositionLocalProvider(
-            LocalKitSurface provides KitSurface.Surface,
-            LocalContentColor provides palette.text,
+            LocalKitSurface provides if (framed) KitSurface.Surface else Kit.surface,
+            LocalContentColor provides if (framed) palette.text else LocalContentColor.current,
         ) { content() }
     }
 }
