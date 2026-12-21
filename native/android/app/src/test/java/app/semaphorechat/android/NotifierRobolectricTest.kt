@@ -50,13 +50,13 @@ class NotifierRobolectricTest {
         shadowOf(manager).setNotificationsEnabled(true)
     }
 
-    private fun mention(channel: String, body: String = "are you around?") = OsNotification(
+    private fun mention(channel: String, body: String = "are you around?", message: Int = 91) = OsNotification(
         id = "n-$channel",
         tag = "channel:$channel",
         kind = NotificationKind.MENTION,
         title = "Priya mentioned you in #general",
         body = body,
-        link = MessageLink(id(90), Conversation.Channel(channel), id(91)),
+        link = MessageLink(id(90), Conversation.Channel(channel), id(message)),
         parentMessageId = null,
         sound = NotifySound.MENTION,
     )
@@ -122,7 +122,7 @@ class NotifierRobolectricTest {
         assertTrue(posted(AndroidNotifier.SUMMARY_TAG)!!.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0)
 
         // A newer one in the same conversation replaces it.
-        notifier.show(mention(id(1), body = "still there?"))
+        notifier.show(mention(id(1), body = "still there?", message = 92))
         assertEquals(1, manager.activeNotifications.count { it.tag == "channel:${id(1)}" })
         assertEquals("still there?", posted("channel:${id(1)}")!!.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
     }

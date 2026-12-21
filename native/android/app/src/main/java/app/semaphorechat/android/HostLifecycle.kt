@@ -158,3 +158,16 @@ class HostLifecycle {
      */
     val idle: Boolean get() = hasSession && backgrounded && !suspended
 }
+
+/**
+ * Sends core's current idle state, serialized with every other send. The state is re-read under
+ * the caller's lifecycle lock while this sender's own lock is held, so a send delayed behind a
+ * foreground transition sends the foreground's value, never a stale background one.
+ */
+class IdleSender(private val idle: () -> Boolean) {
+    private val lock = Any()
+
+    fun sync(send: (Boolean) -> Unit) {
+        synchronized(lock) { send(idle()) }
+    }
+}

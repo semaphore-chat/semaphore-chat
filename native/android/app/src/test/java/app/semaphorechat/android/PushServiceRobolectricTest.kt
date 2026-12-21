@@ -27,6 +27,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.data.PushMessage
+import uniffi.semaphore.Conversation
+import uniffi.semaphore.MessageLink
+import uniffi.semaphore.NotificationKind
+import uniffi.semaphore.NotifySound
+import uniffi.semaphore.OsNotification
 
 /**
  * [SemaphorePushService.onMessage] against Android's own NotificationManager (Robolectric): the
@@ -97,6 +102,17 @@ class PushServiceRobolectricTest {
     private fun style(tag: String) =
         checkNotNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(checkNotNull(posted(tag)) { "not posted: $tag" }))
 
+    private fun coreMessage(channelId: String, messageId: String?, body: String) = OsNotification(
+        id = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d13",
+        tag = "channel:$channelId",
+        kind = NotificationKind.MENTION,
+        title = "Priya mentioned you in #general",
+        body = body,
+        link = MessageLink("0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d14", Conversation.Channel(channelId), messageId),
+        parentMessageId = null,
+        sound = NotifySound.MENTION,
+    )
+
     @Test
     fun aMentionPushPostsOnTheMentionsChannelPrivatelyWithItsPublicVersion() {
         service().onMessage(PushMessage(payload(), true), INSTANCE_DEFAULT)
@@ -121,6 +137,43 @@ class PushServiceRobolectricTest {
         val shown = checkNotNull(posted("dm:$group")) { "not posted" }
         assertEquals(NotifyChannels.DIRECT_MESSAGES, shown.channelId)
         assertEquals("New message", checkNotNull(shown.publicVersion).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test
+    fun theSameMessageFromTheSocketAndAPushIsListedOnceInEitherOrder() {
+        val service = service()
+        // Socket first, then the push for the same message.
+        AndroidNotifier(app).show(coreMessage(channel, messageId(51), "Ada L: hello"))
+        service.onMessage(PushMessage(payload(messageId = messageId(51), body = "Ada L: hello"), true), INSTANCE_DEFAULT)
+        assertEquals(listOf("Ada L: hello"), style("channel:$channel").messages.map { it.text.toString() })
+
+        // Push first, then the socket for the same message.
+        val other = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d17"
+        service.onMessage(PushMessage(payload(channelId = other, messageId = messageId(52), body = "Ada L: hi"), true), INSTANCE_DEFAULT)
+        AndroidNotifier(app).show(coreMessage(other, messageId(52), "Ada L: hi"))
+        assertEquals(listOf("Ada L: hi"), style("channel:$other").messages.map { it.text.toString() })
+    }
+
+    @Test
+    fun twoDifferentMessagesInOneConversationAreListedTwice() {
+        val service = service()
+        service.onMessage(PushMessage(payload(messageId = messageId(53), body = "Ada L: one"), true), INSTANCE_DEFAULT)
+        AndroidNotifier(app).show(coreMessage(channel, messageId(54), "Ada L: two"))
+        assertEquals(
+            listOf("Ada L: one", "Ada L: two"),
+            style("channel:$channel").messages.map { it.text.toString() },
+        )
+    }
+
+    @Test
+    fun aMessageWithNoIdStillPosts() {
+        val notifier = AndroidNotifier(app)
+        notifier.show(coreMessage(channel, null, "Ada L: first"))
+        notifier.show(coreMessage(channel, null, "Ada L: second"))
+        assertEquals(
+            listOf("Ada L: first", "Ada L: second"),
+            style("channel:$channel").messages.map { it.text.toString() },
+        )
     }
 
     @Test

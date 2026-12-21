@@ -139,6 +139,9 @@ object SemaphoreHost {
      */
     private val state = HostLifecycle()
 
+    /** Sends core's current idle state, serialized so a late background send can't overwrite foreground. */
+    private val idleSender = IdleSender { synchronized(lifecycle) { state.idle } }
+
     /** Started already, or null. */
     fun current(): Session? = session
 
@@ -259,7 +262,7 @@ object SemaphoreHost {
             started.model.store.refresh()
         }
         // Back on screen: no longer idle, whether or not the socket was closed meanwhile.
-        started.host.core().setIdle(false)
+        idleSender.sync { started.host.core().setIdle(it) }
     }
 
     /**
@@ -290,7 +293,7 @@ object SemaphoreHost {
         // notifications arrive. Core connected in the background is idle (a call does not stop it).
         when {
             suspend -> core.suspend()
-            idle -> core.setIdle(true)
+            idle -> idleSender.sync { core.setIdle(it) }
         }
         runBlocking(Dispatchers.IO) { started.host.flush(FLUSH_BOUND_MS) }
     }
@@ -329,9 +332,9 @@ object SemaphoreHost {
                 started.host.core().resume()
                 // The views went stale while the socket was closed; read them again.
                 started.model.store.refresh()
-                if (idle) started.host.core().setIdle(true)
+                if (idle) idleSender.sync { started.host.core().setIdle(it) }
             }
-            HostLifecycle.Action.None -> if (idle) started.host.core().setIdle(true)
+            HostLifecycle.Action.None -> if (idle) idleSender.sync { started.host.core().setIdle(it) }
         }
     }
 
@@ -544,7 +547,7 @@ object SemaphoreHost {
         }
         when {
             suspend -> core.suspend()
-            idle -> core.setIdle(true)
+            idle -> idleSender.sync { core.setIdle(it) }
         }
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
