@@ -1740,15 +1740,13 @@ fn the_account_menu_opens_the_shortcuts(cx: &mut TestAppContext) {
 /// [`Couch`] whose channel list the test can change: two text channels and a voice room.
 struct Changing(Rc<RefCell<Vec<ChannelRow>>>);
 
-impl Changing {
-    fn new() -> (Rc<dyn ShellSource>, Rc<RefCell<Vec<ChannelRow>>>) {
-        let list = Rc::new(RefCell::new(vec![
-            channel("general", ChannelKind::Text, 0),
-            channel("news", ChannelKind::Text, 1),
-            channel("squad", ChannelKind::Voice, 2),
-        ]));
-        (Rc::new(Self(list.clone())), list)
-    }
+fn changing() -> (Rc<dyn ShellSource>, Rc<RefCell<Vec<ChannelRow>>>) {
+    let list = Rc::new(RefCell::new(vec![
+        channel("general", ChannelKind::Text, 0),
+        channel("news", ChannelKind::Text, 1),
+        channel("squad", ChannelKind::Voice, 2),
+    ]));
+    (Rc::new(Changing(list.clone())), list)
 }
 
 impl ShellSource for Changing {
@@ -1801,7 +1799,7 @@ fn remembered(events: &Events) -> Vec<(String, Option<String>)> {
 fn a_community_opens_on_the_channel_the_owner_kept_and_says_when_it_changes(
     cx: &mut TestAppContext,
 ) {
-    let (source, _) = Changing::new();
+    let (source, _) = changing();
     let (view, cx, events, _) = shell_on(cx, 1280., Route::Home, source);
     // What the owner kept from the last run.
     cx.update(|_, cx| {
@@ -1831,7 +1829,7 @@ fn a_community_opens_on_the_channel_the_owner_kept_and_says_when_it_changes(
 fn a_kept_channel_that_is_gone_or_hidden_falls_back_to_the_first_text_channel(
     cx: &mut TestAppContext,
 ) {
-    let (source, list) = Changing::new();
+    let (source, list) = changing();
     let (view, cx, events, _) = shell_on(cx, 1280., Route::Home, source);
     let first = Route::Channel {
         community_id: "c1".into(),
