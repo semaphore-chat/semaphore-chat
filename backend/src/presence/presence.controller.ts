@@ -42,12 +42,13 @@ export class PresenceController {
     const visible = await this.presenceService.visibleUserIds(req.user.id, [
       userId,
     ]);
-    const isOnline = visible.has(userId)
-      ? await this.presenceService.isOnline(userId)
-      : false;
+    const status = visible.has(userId)
+      ? await this.presenceService.getUserStatus(userId)
+      : 'offline';
     return {
       userId,
-      isOnline,
+      isOnline: status !== 'offline',
+      status,
     };
   }
 
@@ -68,7 +69,11 @@ export class PresenceController {
       if (visible.has(userId)) presence[userId] = true;
     }
 
-    return { presence };
+    const onlineIds = Object.keys(presence).filter((id) => presence[id]);
+    const idle = onlineIds.length
+      ? await this.presenceService.areIdle(onlineIds)
+      : {};
+    return { presence, idleUserIds: onlineIds.filter((id) => idle[id]) };
   }
 
   @Get('users/:userIds')
@@ -89,7 +94,12 @@ export class PresenceController {
     const online = await this.presenceService.areOnline(visibleIds);
     const presence: Record<string, boolean> = {};
     for (const id of userIdArray) presence[id] = online[id] ?? false;
-    return { presence };
+
+    const onlineIds = Object.keys(presence).filter((id) => presence[id]);
+    const idle = onlineIds.length
+      ? await this.presenceService.areIdle(onlineIds)
+      : {};
+    return { presence, idleUserIds: onlineIds.filter((id) => idle[id]) };
   }
 
   // The same permission the member list needs (READ_MEMBER), so a non-member

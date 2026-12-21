@@ -163,3 +163,8 @@ export const NotificationSoundTypeValues = [
   'mention',
   'dm',
 ] as const;
+
+/** Presence of a user on the wire: active, idle (away), or offline. */
+export const PresenceStatusValues = ['online', 'idle', 'offline'] as const;
+
+export type PresenceStatus = (typeof PresenceStatusValues)[number];

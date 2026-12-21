@@ -1,7 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { NotificationType } from '@prisma/client';
+import { IsBoolean, IsOptional } from 'class-validator';
 import { ChannelDto } from '@/channels/dto/channel-response.dto';
-import { NotificationTypeValues } from '@/common/enums/swagger-enums';
+import {
+  NotificationTypeValues,
+  PresenceStatusValues,
+  type PresenceStatus,
+} from '@/common/enums/swagger-enums';
 import {
   NotificationAuthorDto,
   NotificationMessageDto,
@@ -129,7 +134,14 @@ export class NotificationDismissedPayloadDto {
   notificationId: string;
 }
 
-/** USER_ONLINE and USER_OFFLINE. */
+/**
+ * USER_ONLINE (the user is online; `status` says whether idle) and USER_OFFLINE
+ * (`status: 'offline'`). USER_ONLINE is sent again whenever the user moves
+ * between online and idle, in either direction.
+ *
+ * `status` is optional in the schema so the type stays shared with USER_OFFLINE,
+ * but the server always sends it.
+ */
 export class UserPresencePayloadDto {
   userId: string;
   @ApiPropertyOptional()
@@ -138,6 +150,13 @@ export class UserPresencePayloadDto {
   displayName?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true })
   avatarUrl?: string | null;
+  @ApiPropertyOptional({
+    enum: PresenceStatusValues,
+    enumName: 'PresenceStatus',
+    description:
+      'online or idle on USER_ONLINE; offline on USER_OFFLINE. Always sent by the server.',
+  })
+  status?: PresenceStatus;
 }
 
 export class UserTypingPayloadDto {
@@ -478,5 +497,7 @@ export class UserProfileUpdatedPayloadDto {
 /** PRESENCE_ONLINE: `idle` when the client is connecting while idle. */
 export class PresenceOnlineDto {
   @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
   idle?: boolean;
 }

@@ -1,5 +1,10 @@
 import { TestBed } from '@suites/unit';
-import { PresenceService } from './presence.service';
+import {
+  PresenceService,
+  computePresenceStatus,
+  IDLE_DISPLAY_GRACE_MS,
+  STALE_AFTER_MS,
+} from './presence.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { DatabaseService } from '@/database/database.service';
 import { RoomName } from '@/common/utils/room-name.util';
@@ -25,9 +30,17 @@ describe('PresenceService', () => {
       set: jest.fn(),
       del: jest.fn(),
       hset: jest.fn(),
+      hsetnx: jest.fn(),
+      hget: jest.fn(),
       hdel: jest.fn(),
+      hgetall: jest.fn(),
       hmget: jest.fn(),
       mget: jest.fn(),
+      zadd: jest.fn(),
+      zrem: jest.fn(),
+      zremrangebyscore: jest.fn(),
+      zrangebyscore: jest.fn(),
+      multi: jest.fn(),
     };
 
     mockDb = {
@@ -159,6 +172,12 @@ describe('PresenceService', () => {
       expect(mockRedis.del).toHaveBeenCalledWith('presence:user:user-123');
       expect(mockRedis.del).toHaveBeenCalledWith(
         'presence:connections:user-123',
+      );
+      expect(mockRedis.del).toHaveBeenCalledWith('presence:seen:user-123');
+      expect(mockRedis.del).toHaveBeenCalledWith('presence:status:user-123');
+      expect(mockRedis.zrem).toHaveBeenCalledWith(
+        'presence:seen:user-123',
+        'conn-1',
       );
     });
 
@@ -447,6 +466,8 @@ describe('PresenceService', () => {
         'user-2',
       );
       expect(mockRedis.del).toHaveBeenCalledWith('presence:connections:user-2');
+      expect(mockRedis.del).toHaveBeenCalledWith('presence:seen:user-2');
+      expect(mockRedis.del).toHaveBeenCalledWith('presence:status:user-2');
       expect(mockRedis.srem).toHaveBeenCalledTimes(1);
     });
 
@@ -473,21 +494,77 @@ describe('PresenceService', () => {
   });
 
   describe('setConnectionIdle', () => {
-    it('should set idle flag in Redis hash when idle is true', async () => {
-      mockRedis.hset.mockResolvedValue(1);
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('sets the idle start time in Redis with HSETNX when idle is true', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+      mockRedis.hsetnx.mockResolvedValue(1);
       mockRedis.expire.mockResolvedValue(1);
+
+      await service.setConnectionIdle('user-1', 'conn-1', true);
+
+      expect(mockRedis.hsetnx).toHaveBeenCalledWith(
+        'presence:idle:user-1',
+        'conn-1',
+        '1700000000000',
+      );
+      expect(mockRedis.hset).not.toHaveBeenCalled();
+      expect(mockRedis.expire).toHaveBeenCalledWith('presence:idle:user-1', 60);
+    });
+
+    it('keeps the first idle time across repeated heartbeats', async () => {
+      const values = new Map<string, string>();
+      mockRedis.hsetnx.mockImplementation(
+        (_key: string, field: string, value: string) => {
+          if (values.has(field)) return Promise.resolve(0);
+          values.set(field, value);
+          return Promise.resolve(1);
+        },
+      );
+      mockRedis.hget.mockImplementation((_key: string, field: string) =>
+        Promise.resolve(values.get(field) ?? null),
+      );
+      jest
+        .spyOn(Date, 'now')
+        .mockReturnValueOnce(1000)
+        .mockReturnValueOnce(2000);
+
+      await service.setConnectionIdle('user-1', 'conn-1', true);
+      await service.setConnectionIdle('user-1', 'conn-1', true);
+
+      expect(mockRedis.hsetnx).toHaveBeenNthCalledWith(
+        1,
+        'presence:idle:user-1',
+        'conn-1',
+        '1000',
+      );
+      expect(mockRedis.hsetnx).toHaveBeenNthCalledWith(
+        2,
+        'presence:idle:user-1',
+        'conn-1',
+        '2000',
+      );
+      expect(values.get('conn-1')).toBe('1000');
+      expect(mockRedis.hset).not.toHaveBeenCalled();
+    });
+
+    it('replaces a value from before idle start times once', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(5000);
+      mockRedis.hsetnx.mockResolvedValue(0);
+      mockRedis.hget.mockResolvedValue('1');
 
       await service.setConnectionIdle('user-1', 'conn-1', true);
 
       expect(mockRedis.hset).toHaveBeenCalledWith(
         'presence:idle:user-1',
         'conn-1',
-        '1',
+        '5000',
       );
-      expect(mockRedis.expire).toHaveBeenCalledWith('presence:idle:user-1', 60);
     });
 
-    it('should remove idle flag from Redis hash when idle is false', async () => {
+    it('removes the idle entry when idle is false', async () => {
       mockRedis.hdel.mockResolvedValue(1);
       mockRedis.expire.mockResolvedValue(1);
 
@@ -501,6 +578,255 @@ describe('PresenceService', () => {
     });
   });
 
+  describe('touchSeen', () => {
+    it('records the heartbeat, prunes stale entries and refreshes the TTL', async () => {
+      mockRedis.zadd.mockResolvedValue(1);
+      mockRedis.zremrangebyscore.mockResolvedValue(0);
+      mockRedis.expire.mockResolvedValue(1);
+      const now = 1_700_000_000_000;
+
+      await service.touchSeen('user-1', 'conn-1', now);
+
+      expect(mockRedis.zadd).toHaveBeenCalledWith(
+        'presence:seen:user-1',
+        now,
+        'conn-1',
+      );
+      expect(mockRedis.zremrangebyscore).toHaveBeenCalledWith(
+        'presence:seen:user-1',
+        '-inf',
+        now - STALE_AFTER_MS,
+      );
+      expect(mockRedis.expire).toHaveBeenCalledWith('presence:seen:user-1', 60);
+    });
+  });
+
+  describe('computePresenceStatus (pure)', () => {
+    const now = 1_000_000_000;
+    const grace = 300_000;
+
+    it('is offline with no live connections', () => {
+      expect(computePresenceStatus([], {}, now, grace)).toBe('offline');
+    });
+
+    it('keeps a user online when one live connection is active and another idle', () => {
+      expect(
+        computePresenceStatus(
+          ['active', 'idle'],
+          { idle: String(now - grace - 1) },
+          now,
+          grace,
+        ),
+      ).toBe('online');
+    });
+
+    it('keeps a user online while every idle connection is under the grace', () => {
+      expect(
+        computePresenceStatus(
+          ['conn-1', 'conn-2'],
+          {
+            'conn-1': String(now - grace - 1),
+            'conn-2': String(now - grace + 1),
+          },
+          now,
+          grace,
+        ),
+      ).toBe('online');
+    });
+
+    it('is idle once every idle connection is at or past the grace', () => {
+      expect(
+        computePresenceStatus(
+          ['conn-1', 'conn-2'],
+          { 'conn-1': String(now - grace - 1), 'conn-2': String(now - grace) },
+          now,
+          grace,
+        ),
+      ).toBe('idle');
+    });
+
+    it('uses the latest idle start time', () => {
+      const later = now - grace - 1_000;
+      expect(
+        computePresenceStatus(
+          ['old', 'new'],
+          { old: String(now - grace * 2), new: String(later) },
+          now,
+          grace,
+        ),
+      ).toBe('idle');
+    });
+
+    it('treats a legacy "1" idle value as idle since now', () => {
+      expect(
+        computePresenceStatus(['conn-1'], { 'conn-1': '1' }, now, grace),
+      ).toBe('online');
+    });
+
+    it('only considers the live connections it is given (a stale one is ignored)', () => {
+      expect(
+        computePresenceStatus(
+          ['live-idle'],
+          { 'live-idle': String(now - grace), stale: undefined },
+          now,
+          grace,
+        ),
+      ).toBe('idle');
+    });
+  });
+
+  describe('computeStatus', () => {
+    function mockMulti(live: string[], idle: Record<string, string>) {
+      const chain = {
+        zrangebyscore: jest.fn().mockReturnThis(),
+        hgetall: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue([
+          [null, live],
+          [null, idle],
+        ]),
+      };
+      mockRedis.multi.mockReturnValue(chain);
+      return chain;
+    }
+
+    afterEach(() => {
+      delete process.env.PRESENCE_IDLE_GRACE_MS;
+    });
+
+    it('reads live connections and idle times in one MULTI round trip', async () => {
+      const now = 1_000_000_000;
+      const chain = mockMulti(['conn-1'], { 'conn-1': String(now - 1000) });
+
+      const status = await service.computeStatus('user-1', now);
+
+      expect(status).toBe('online');
+      expect(mockRedis.multi).toHaveBeenCalledTimes(1);
+      expect(chain.zrangebyscore).toHaveBeenCalledWith(
+        'presence:seen:user-1',
+        now - STALE_AFTER_MS,
+        '+inf',
+      );
+      expect(chain.hgetall).toHaveBeenCalledWith('presence:idle:user-1');
+      expect(chain.exec).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses PRESENCE_IDLE_GRACE_MS when valid', async () => {
+      process.env.PRESENCE_IDLE_GRACE_MS = '1000';
+      const now = 1_000_000_000;
+      mockMulti(['conn-1'], { 'conn-1': String(now - 1500) });
+
+      await expect(service.computeStatus('user-1', now)).resolves.toBe('idle');
+    });
+
+    it('falls back to five minutes for an invalid grace', async () => {
+      process.env.PRESENCE_IDLE_GRACE_MS = 'nope';
+      const now = 1_000_000_000;
+      mockMulti(['conn-1'], {
+        'conn-1': String(now - IDLE_DISPLAY_GRACE_MS + 1000),
+      });
+
+      await expect(service.computeStatus('user-1', now)).resolves.toBe(
+        'online',
+      );
+    });
+  });
+
+  describe('updateStatus', () => {
+    function mockStatus(status: 'online' | 'idle' | 'offline') {
+      const chain = {
+        zrangebyscore: jest.fn().mockReturnThis(),
+        hgetall: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue(
+          status === 'offline'
+            ? [
+                [null, []],
+                [null, {}],
+              ]
+            : [
+                [null, ['conn-1']],
+                [null, {}],
+              ],
+        ),
+      };
+      mockRedis.multi.mockReturnValueOnce(chain);
+    }
+
+    function mockSwap(previous: string | null) {
+      const swap = {
+        getset: jest.fn().mockReturnThis(),
+        expire: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue([
+          [null, previous],
+          [null, 1],
+        ]),
+      };
+      mockRedis.multi.mockReturnValueOnce(swap);
+      return swap;
+    }
+
+    afterEach(() => {
+      delete process.env.PRESENCE_IDLE_GRACE_MS;
+    });
+
+    it('reports changed on the first connection (previous nil) and stores online', async () => {
+      process.env.PRESENCE_IDLE_GRACE_MS = '1000';
+      mockStatus('online');
+      const swap = mockSwap(null);
+
+      const result = await service.updateStatus('user-1', 1_000_000);
+
+      expect(result).toEqual({ changed: true, status: 'online' });
+      expect(swap.getset).toHaveBeenCalledWith(
+        'presence:status:user-1',
+        'online',
+      );
+      expect(swap.expire).toHaveBeenCalledWith('presence:status:user-1', 60);
+    });
+
+    it('reports unchanged when the previous status equals the new one', async () => {
+      process.env.PRESENCE_IDLE_GRACE_MS = '1000';
+      mockStatus('online');
+      mockSwap('online');
+
+      await expect(service.updateStatus('user-1')).resolves.toEqual({
+        changed: false,
+        status: 'online',
+      });
+    });
+
+    it('reports changed when the status flips online -> idle', async () => {
+      process.env.PRESENCE_IDLE_GRACE_MS = '0';
+      mockStatus('online');
+      // with grace 0 the conn without an idle entry is online; simulate idle directly
+      mockRedis.multi.mockReset();
+      mockRedis.multi.mockReturnValueOnce({
+        zrangebyscore: jest.fn().mockReturnThis(),
+        hgetall: jest.fn().mockReturnThis(),
+        exec: jest.fn().mockResolvedValue([
+          [null, ['conn-1']],
+          [null, { 'conn-1': '1000' }],
+        ]),
+      });
+      mockSwap('online');
+
+      await expect(service.updateStatus('user-1', 2000)).resolves.toEqual({
+        changed: true,
+        status: 'idle',
+      });
+    });
+
+    it('deletes the status key when offline and does not broadcast', async () => {
+      mockStatus('offline');
+
+      await expect(service.updateStatus('user-1')).resolves.toEqual({
+        changed: false,
+        status: 'offline',
+      });
+      expect(mockRedis.del).toHaveBeenCalledWith('presence:status:user-1');
+      expect(mockRedis.multi).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('isActive', () => {
     it('should return false when user is offline', async () => {
       mockRedis.get.mockResolvedValue(null);
@@ -510,45 +836,52 @@ describe('PresenceService', () => {
       expect(result).toBe(false);
     });
 
-    it('should return false when user is online but has no connections', async () => {
+    it('should return false when user is online but has no live connections', async () => {
       mockRedis.get.mockResolvedValue('1');
-      mockRedis.smembers.mockResolvedValue([]);
+      mockRedis.zrangebyscore.mockResolvedValue([]);
+
+      const result = await service.isActive('user-1');
+
+      expect(result).toBe(false);
+      expect(mockRedis.hmget).not.toHaveBeenCalled();
+    });
+
+    it('should return true when user has at least one non-idle live connection', async () => {
+      mockRedis.get.mockResolvedValue('1');
+      mockRedis.zrangebyscore.mockResolvedValue(['conn-1', 'conn-2']);
+      // conn-1 is idle (timestamp), conn-2 is not idle (null)
+      mockRedis.hmget.mockResolvedValue(['1000', null]);
+
+      const result = await service.isActive('user-1');
+
+      expect(result).toBe(true);
+      expect(mockRedis.zrangebyscore).toHaveBeenCalledWith(
+        'presence:seen:user-1',
+        expect.any(Number),
+        '+inf',
+      );
+    });
+
+    it('should return false when all live connections are idle', async () => {
+      mockRedis.get.mockResolvedValue('1');
+      mockRedis.zrangebyscore.mockResolvedValue(['conn-1', 'conn-2']);
+      mockRedis.hmget.mockResolvedValue(['1000', '1000']);
 
       const result = await service.isActive('user-1');
 
       expect(result).toBe(false);
     });
 
-    it('should return true when user has at least one non-idle connection', async () => {
+    it('should ignore stale connections not returned as live', async () => {
       mockRedis.get.mockResolvedValue('1');
-      mockRedis.smembers.mockResolvedValue(['conn-1', 'conn-2']);
-      // conn-1 is idle ('1'), conn-2 is not idle (null)
-      mockRedis.hmget.mockResolvedValue(['1', null]);
+      mockRedis.zrangebyscore.mockResolvedValue(['conn-idle']);
+      mockRedis.hmget.mockResolvedValue(['1000']);
 
-      const result = await service.isActive('user-1');
-
-      expect(result).toBe(true);
-    });
-
-    it('should return false when all connections are idle', async () => {
-      mockRedis.get.mockResolvedValue('1');
-      mockRedis.smembers.mockResolvedValue(['conn-1', 'conn-2']);
-      // Both connections are idle
-      mockRedis.hmget.mockResolvedValue(['1', '1']);
-
-      const result = await service.isActive('user-1');
-
-      expect(result).toBe(false);
-    });
-
-    it('should return true when user has a single non-idle connection', async () => {
-      mockRedis.get.mockResolvedValue('1');
-      mockRedis.smembers.mockResolvedValue(['conn-1']);
-      mockRedis.hmget.mockResolvedValue([null]);
-
-      const result = await service.isActive('user-1');
-
-      expect(result).toBe(true);
+      await expect(service.isActive('user-1')).resolves.toBe(false);
+      expect(mockRedis.hmget).toHaveBeenCalledWith(
+        'presence:idle:user-1',
+        'conn-idle',
+      );
     });
   });
 
@@ -656,6 +989,52 @@ describe('PresenceService', () => {
     });
   });
 
+  describe('areIdle', () => {
+    it('maps the status keys to idle booleans in one MGET', async () => {
+      mockRedis.mget.mockResolvedValue(['idle', 'online', null]);
+
+      await expect(service.areIdle(['u1', 'u2', 'u3'])).resolves.toEqual({
+        u1: true,
+        u2: false,
+        u3: false,
+      });
+      expect(mockRedis.mget).toHaveBeenCalledWith(
+        'presence:status:u1',
+        'presence:status:u2',
+        'presence:status:u3',
+      );
+    });
+
+    it('does no Redis call for an empty input', async () => {
+      await expect(service.areIdle([])).resolves.toEqual({});
+      expect(mockRedis.mget).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getUserStatus', () => {
+    it('reads presence and status in one MGET and returns idle', async () => {
+      mockRedis.mget.mockResolvedValue(['1', 'idle']);
+
+      await expect(service.getUserStatus('u1')).resolves.toBe('idle');
+      expect(mockRedis.mget).toHaveBeenCalledWith(
+        'presence:user:u1',
+        'presence:status:u1',
+      );
+    });
+
+    it('returns online when presence exists and status is online or missing', async () => {
+      mockRedis.mget.mockResolvedValue(['1', null]);
+      await expect(service.getUserStatus('u1')).resolves.toBe('online');
+      mockRedis.mget.mockResolvedValue(['1', 'online']);
+      await expect(service.getUserStatus('u1')).resolves.toBe('online');
+    });
+
+    it('returns offline when presence does not exist', async () => {
+      mockRedis.mget.mockResolvedValue([null, 'idle']);
+      await expect(service.getUserStatus('u1')).resolves.toBe('offline');
+    });
+  });
+
   describe('getCommunityPresence', () => {
     const communityId = 'community-1';
 
@@ -665,12 +1044,15 @@ describe('PresenceService', () => {
         { userId: 'offline-1' },
         { userId: 'online-2' },
       ]);
-      mockRedis.mget.mockResolvedValue(['1', null, '1']);
+      mockRedis.mget
+        .mockResolvedValueOnce(['1', null, '1'])
+        .mockResolvedValueOnce(['idle', 'online']);
 
       const result = await service.getCommunityPresence(communityId);
 
       expect(result).toEqual({
         onlineUserIds: ['online-1', 'online-2'],
+        idleUserIds: ['online-1'],
         onlineCount: 2,
         memberCount: 3,
       });
@@ -678,22 +1060,38 @@ describe('PresenceService', () => {
         where: { communityId },
         select: { userId: true },
       });
-      expect(mockRedis.mget).toHaveBeenCalledWith(
+      expect(mockRedis.mget).toHaveBeenNthCalledWith(
+        1,
         'presence:user:online-1',
         'presence:user:offline-1',
         'presence:user:online-2',
+      );
+      expect(mockRedis.mget).toHaveBeenNthCalledWith(
+        2,
+        'presence:status:online-1',
+        'presence:status:online-2',
       );
     });
 
     it('never includes someone online who is not a member', async () => {
       mockDb.membership.findMany.mockResolvedValue([{ userId: 'member-1' }]);
-      mockRedis.mget.mockResolvedValue(['1']);
+      mockRedis.mget
+        .mockResolvedValueOnce(['1'])
+        .mockResolvedValueOnce(['online']);
 
       const result = await service.getCommunityPresence(communityId);
 
       expect(result.onlineUserIds).toEqual(['member-1']);
+      expect(result.idleUserIds).toEqual([]);
       // Only member ids are asked about; an online outsider is never read.
-      expect(mockRedis.mget).toHaveBeenCalledWith('presence:user:member-1');
+      expect(mockRedis.mget).toHaveBeenNthCalledWith(
+        1,
+        'presence:user:member-1',
+      );
+      expect(mockRedis.mget).toHaveBeenNthCalledWith(
+        2,
+        'presence:status:member-1',
+      );
       expect(mockRedis.smembers).not.toHaveBeenCalled();
     });
 
@@ -704,21 +1102,24 @@ describe('PresenceService', () => {
 
       expect(result).toEqual({
         onlineUserIds: [],
+        idleUserIds: [],
         onlineCount: 0,
         memberCount: 0,
       });
       expect(mockRedis.mget).not.toHaveBeenCalled();
     });
 
-    it('costs one query and one Redis round trip however many members there are', async () => {
+    it('costs one query and fixed Redis round trips however many members there are', async () => {
       mockDb.membership.findMany.mockResolvedValue([
         { userId: 'a' },
         { userId: 'b' },
       ]);
-      mockRedis.mget.mockResolvedValue(['1', null]);
+      mockRedis.mget
+        .mockResolvedValueOnce(['1', null])
+        .mockResolvedValueOnce(['online']);
       await service.getCommunityPresence(communityId);
       expect(mockDb.membership.findMany).toHaveBeenCalledTimes(1);
-      expect(mockRedis.mget).toHaveBeenCalledTimes(1);
+      expect(mockRedis.mget).toHaveBeenCalledTimes(2);
 
       jest.clearAllMocks();
       const ids = Array.from({ length: 2000 }, (_, i) => `user-${i}`);
@@ -732,8 +1133,9 @@ describe('PresenceService', () => {
       expect(result.onlineCount).toBe(2000);
       expect(result.memberCount).toBe(2000);
       expect(mockDb.membership.findMany).toHaveBeenCalledTimes(1);
-      expect(mockRedis.mget).toHaveBeenCalledTimes(1);
+      expect(mockRedis.mget).toHaveBeenCalledTimes(2);
       expect(mockRedis.mget.mock.calls[0]).toHaveLength(2000);
+      expect(mockRedis.mget.mock.calls[1]).toHaveLength(2000);
     });
   });
 });

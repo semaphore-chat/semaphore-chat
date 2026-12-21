@@ -16033,9 +16033,26 @@
           "token"
         ]
       },
+      "PresenceStatus": {
+        "type": "string",
+        "enum": [
+          "online",
+          "idle",
+          "offline"
+        ],
+        "description": "online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== \"offline\"."
+      },
       "UserPresenceResponseDto": {
         "type": "object",
         "properties": {
+          "status": {
+            "description": "online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== \"offline\".",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PresenceStatus"
+              }
+            ]
+          },
           "userId": {
             "type": "string"
           },
@@ -16044,6 +16061,7 @@
           }
         },
         "required": [
+          "status",
           "userId",
           "isOnline"
         ]
@@ -16056,10 +16074,18 @@
             "additionalProperties": {
               "type": "boolean"
             }
+          },
+          "idleUserIds": {
+            "description": "The subset of the true presence keys whose user is idle. Idle users remain true in presence.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "presence"
+          "presence",
+          "idleUserIds"
         ]
       },
       "CommunityPresenceResponseDto": {
@@ -16067,6 +16093,13 @@
         "properties": {
           "onlineUserIds": {
             "description": "Ids of the community members who are online now.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "idleUserIds": {
+            "description": "The subset of onlineUserIds whose user is idle. Idle users are still counted as online.",
             "type": "array",
             "items": {
               "type": "string"
@@ -16085,6 +16118,7 @@
         },
         "required": [
           "onlineUserIds",
+          "idleUserIds",
           "onlineCount",
           "memberCount"
         ]
@@ -18298,6 +18332,14 @@
           "avatarUrl": {
             "type": "string",
             "nullable": true
+          },
+          "status": {
+            "description": "online or idle on USER_ONLINE; offline on USER_OFFLINE. Always sent by the server.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PresenceStatus"
+              }
+            ]
           },
           "userId": {
             "type": "string"

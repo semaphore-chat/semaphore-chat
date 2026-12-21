@@ -427,6 +427,10 @@ export type UserPresencePayloadDto = {
     username?: string;
     displayName?: string | null;
     avatarUrl?: string | null;
+    /**
+     * online or idle on USER_ONLINE; offline on USER_OFFLINE. Always sent by the server.
+     */
+    status?: PresenceStatus;
     userId: string;
 };
 
@@ -759,3 +763,17 @@ export const NotificationsReadScope = {
 } as const;
 
 export type NotificationsReadScope = typeof NotificationsReadScope[keyof typeof NotificationsReadScope];
+
+/**
+ * online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline".
+ */
+export const PresenceStatus = {
+    ONLINE: 'online',
+    IDLE: 'idle',
+    OFFLINE: 'offline'
+} as const;
+
+/**
+ * online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline".
+ */
+export type PresenceStatus = typeof PresenceStatus[keyof typeof PresenceStatus];

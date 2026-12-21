@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **The server tells clients when someone is away (idle).** After five minutes with every device idle, a user's presence becomes `idle`: the presence endpoints gain `status` and `idleUserIds`, and `userOnline` is sent again with `status` when someone goes idle or comes back. One active device keeps you online. The apps show it in later releases; older apps ignore the new fields. (#PRN)
 - **The native desktop app keeps trying to reach your server when it starts.** It waits a little longer after each try, up to a minute, and tries at once when the network is back or the computer wakes. "Try again" and "Sign in again" stay. The Android app does the same while it is open. (#1375)
 - **Change server asks first in the native desktop app.** The dialog tests the new address before it signs you out, can be cancelled until then, and lets you name the server. The sign-in screen's "Change server" has Cancel too, and the name is kept over a restart. (#1375)
 - **A note after a crash in the native desktop app.** The next start says that the app closed unexpectedly and offers the folder with the report. Nothing is sent. (#1375)
