@@ -298,6 +298,7 @@ pub fn group_members(rows: &[MemberRow], channels: &[ChannelRow]) -> MemberGroup
             file: row.user.avatar_file_id.clone(),
             role: row.display_role.as_ref().map(|(name, _)| name.clone()),
             online: row.online,
+            idle: row.online && row.idle,
             status: row.status.clone(),
             in_room: room_of(&row.user.id),
         };

@@ -85,6 +85,17 @@ impl MembersIsland {
 /// name is dimmed by `muted`, an ink that keeps 4.5:1, not by an alpha.
 const OFFLINE_AVATAR_OPACITY: f32 = 0.5;
 
+/// A member's dot: offline, away when idle, else online.
+pub(crate) fn member_presence(member: &MemberSummary) -> Presence {
+    if !member.online {
+        Presence::Offline
+    } else if member.idle {
+        Presence::Away
+    } else {
+        Presence::Online
+    }
+}
+
 fn member_row(
     member: &MemberSummary,
     rows: &Rows,
@@ -108,18 +119,20 @@ fn member_row(
                     .size(AvatarSize::Md)
                     .colour(person_colour(Some(&member.id)))
                     .file(member.file.as_deref())
-                    .presence(if offline {
-                        Presence::Offline
-                    } else {
-                        Presence::Online
-                    })
+                    .presence(member_presence(member))
                     .decorative(true),
             ),
     );
     if let Some(line) = member_line(member) {
         row = row.secondary(line);
     }
-    let state = if offline { "offline" } else { "online" };
+    let state = if offline {
+        "offline"
+    } else if member.idle {
+        "idle"
+    } else {
+        "online"
+    };
     row = row.trailing_label(match &member.role {
         Some(role) => format!("{role}, {state}"),
         None => state.to_owned(),

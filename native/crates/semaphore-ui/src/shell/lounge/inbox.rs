@@ -11,6 +11,7 @@
 //! pin the tabs, ordering, badge sum and mention wording without a window.
 
 use super::{Act, Face, Retry, Rows, column, focused};
+use crate::dms::face::presence_of;
 use crate::dms::names::{dm_name, user_name};
 use crate::kit::{
     Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, ControlSize, IconButton,
@@ -337,7 +338,14 @@ pub fn dm_row_label(row: &DmRow, me: Option<&str>) -> String {
         parts.push(new_messages(row.unread));
     }
     if !row.is_group {
-        parts.push(if row.online { "online" } else { "offline" }.to_owned());
+        parts.push(
+            match (row.online, row.idle) {
+                (false, _) => "offline",
+                (true, true) => "idle",
+                (true, false) => "online",
+            }
+            .to_owned(),
+        );
     }
     if let Some(last) = &row.last_message
         && !last.text.trim().is_empty()
@@ -519,18 +527,12 @@ impl InboxLeft {
         inbox_counts(&self.dms.rows, self.mention_count)
     }
 
-    fn avatar(&self, user: &UserView, online: Option<bool>) -> Avatar {
+    fn avatar(&self, user: &UserView, presence: Option<crate::kit::Presence>) -> Avatar {
         Avatar::new(user_name(user))
             .size(AvatarSize::Md)
             .file(user.avatar_file_id.as_deref())
             .colour(person_colour(Some(user.id.as_str())))
-            .presence(online.map(|online| {
-                if online {
-                    crate::kit::Presence::Online
-                } else {
-                    crate::kit::Presence::Offline
-                }
-            }))
+            .presence(presence)
             .decorative(true)
     }
 
@@ -564,8 +566,11 @@ impl InboxLeft {
         let leading: AnyElement = if row.is_group || row.members.is_empty() {
             self.group_avatar(row).into_any_element()
         } else {
-            self.avatar(&row.members[0], (!row.is_group).then_some(row.online))
-                .into_any_element()
+            self.avatar(
+                &row.members[0],
+                (!row.is_group).then(|| presence_of(row.online, row.idle)),
+            )
+            .into_any_element()
         };
         // The time over the badge, as Discord's dense list: side by side, the two leave too
         // little of the island for a group's name.
@@ -1106,18 +1111,12 @@ impl DmAside {
         matches!(&self.state, DmAsideState::Ready { row, .. } if row.is_group)
     }
 
-    fn person(&self, user: &UserView, online: Option<bool>) -> Avatar {
+    fn person(&self, user: &UserView, presence: Option<crate::kit::Presence>) -> Avatar {
         Avatar::new(user_name(user))
             .size(AvatarSize::Lg)
             .file(user.avatar_file_id.as_deref())
             .colour(person_colour(Some(user.id.as_str())))
-            .presence(online.map(|online| {
-                if online {
-                    crate::kit::Presence::Online
-                } else {
-                    crate::kit::Presence::Offline
-                }
-            }))
+            .presence(presence)
             .decorative(true)
     }
 
@@ -1261,7 +1260,7 @@ impl Render for DmAside {
                 let mut details = column().gap(spacing(2.));
                 if let Some(user) = other {
                     details = details
-                        .child(self.person(user, Some(row.online)))
+                        .child(self.person(user, Some(presence_of(row.online, row.idle))))
                         .child(
                             text(Variant::H5, user_name(user))
                                 .font_weight(FontWeight(700.))
@@ -1275,9 +1274,13 @@ impl Render for DmAside {
                         .child(
                             text(
                                 Variant::Caption,
-                                if row.online { "Online" } else { "Offline" },
+                                match (row.online, row.idle) {
+                                    (false, _) => "Offline",
+                                    (true, true) => "Idle",
+                                    (true, false) => "Online",
+                                },
                             )
-                            .text_color(if row.online {
+                            .text_color(if row.online && !row.idle {
                                 sem.role.positive
                             } else {
                                 sem.role.text_secondary

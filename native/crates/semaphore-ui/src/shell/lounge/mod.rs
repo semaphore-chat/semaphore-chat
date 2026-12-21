@@ -134,6 +134,8 @@ pub struct MemberSummary {
     /// The hoisted role, as written ("Mods").
     pub role: Option<String>,
     pub online: bool,
+    /// Online but idle: the away dot, still in the Online groups and counts.
+    pub idle: bool,
     pub status: Option<String>,
     /// The voice room of this community they are in.
     pub in_room: Option<String>,

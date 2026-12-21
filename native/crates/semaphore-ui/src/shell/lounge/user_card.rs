@@ -9,9 +9,8 @@
 
 use super::lines::{CallStatus, Mic, call_state};
 use super::{Act, column, text_line};
-use crate::kit::{
-    Avatar, AvatarSize, Card, ControlSize, Icon, IconButton, Padding, Presence, Skeleton,
-};
+use crate::dms::face::presence_of;
+use crate::kit::{Avatar, AvatarSize, Card, ControlSize, Icon, IconButton, Padding, Skeleton};
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -22,6 +21,15 @@ use std::rc::Rc;
 /// The account button's name.
 pub const ACCOUNT_MENU_LABEL: &str = "Account menu";
 
+/// The word under your name when there is no status line: Idle is Discord's word for away.
+pub(crate) fn state_word(online: bool, idle: bool) -> &'static str {
+    match (online, idle) {
+        (false, _) => "Offline",
+        (true, true) => "Idle",
+        (true, false) => "Online",
+    }
+}
+
 #[derive(IntoElement)]
 pub struct UserCard {
     /// None while your profile loads.
@@ -29,6 +37,7 @@ pub struct UserCard {
     id: Option<String>,
     file: Option<String>,
     online: bool,
+    idle: bool,
     line: Option<SharedString>,
     call: Option<CallStatus>,
     on_account: Option<Act>,
@@ -44,6 +53,7 @@ impl UserCard {
             id: None,
             file: None,
             online: true,
+            idle: false,
             line: None,
             call: None,
             on_account: None,
@@ -64,7 +74,13 @@ impl UserCard {
         self
     }
 
-    /// "In Squad Up", or your status text; none says Online or Offline.
+    /// Online but idle: the away dot and "Idle".
+    pub fn idle(mut self, idle: bool) -> Self {
+        self.idle = idle;
+        self
+    }
+
+    /// "In Squad Up", or your status text; none says Online, Idle or Offline.
     pub fn line(mut self, line: Option<impl Into<SharedString>>) -> Self {
         self.line = line.map(Into::into);
         self
@@ -142,7 +158,8 @@ impl RenderOnce for UserCard {
             .is_some_and(|call| call.mic == Mic::On && !call.deafened);
         let line = self
             .line
-            .unwrap_or_else(|| if self.online { "Online" } else { "Offline" }.into());
+            .unwrap_or_else(|| state_word(self.online, self.idle).into());
+        let presence = presence_of(self.online, self.idle);
         Card::new("user-card").padding(Padding::Md).child(
             div()
                 .flex()
@@ -152,11 +169,7 @@ impl RenderOnce for UserCard {
                     Avatar::new(name.clone())
                         .colour(person_colour(self.id.as_deref()))
                         .file(self.file.as_deref())
-                        .presence(if self.online {
-                            Presence::Online
-                        } else {
-                            Presence::Offline
-                        }),
+                        .presence(presence),
                 )
                 .child(
                     column()

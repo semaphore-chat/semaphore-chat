@@ -282,6 +282,7 @@ fn member_row(membership: &Value) -> MemberRow {
         .min_by_key(|(_, position)| *position);
     MemberRow {
         online: id == "me" || status.is_some(),
+        idle: false,
         user: UserView {
             id,
             username: text(&user["username"]).unwrap_or_default(),

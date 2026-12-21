@@ -1,9 +1,11 @@
 //! The conversation list, after `DirectMessageList.tsx` and `DmListItem.tsx`.
 
-use super::face::{group_face, user_face};
+use super::face::{group_face, presence_of, user_face};
 use super::names::{UnreadMark, dm_name, dm_preview, last_message_time, row_label, unread_mark};
 use super::{DmListEvent, DmListView};
-use crate::kit::{Badge, Button, CountMeaning, Skeleton, Variant, count_words, spacing, text};
+use crate::kit::{
+    Badge, Button, CountMeaning, Presence, Skeleton, Variant, count_words, spacing, text,
+};
 use crate::panel::common::{design_icon, error_block, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base;
@@ -40,10 +42,15 @@ impl DmListView {
         let face = if row.is_group {
             group_face(crate::kit::AvatarSize::Lg, cx)
         } else {
-            let online = row
-                .members
-                .first()
-                .map(|user| row.online || self.online.contains(&user.id));
+            let online = row.members.first().map(|user| {
+                if row.online {
+                    presence_of(true, row.idle)
+                } else if self.online.contains(&user.id) {
+                    Presence::Online
+                } else {
+                    Presence::Offline
+                }
+            });
             match row.members.first() {
                 Some(user) => user_face(user, crate::kit::AvatarSize::Lg, online, cx),
                 None => group_face(crate::kit::AvatarSize::Lg, cx),

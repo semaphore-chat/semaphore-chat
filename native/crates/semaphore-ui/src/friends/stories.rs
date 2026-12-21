@@ -32,6 +32,19 @@ fn friend(user: UserView, online: bool, status: Option<&str>, seen_ago: Option<i
     }
 }
 
+/// The same people with four of the online ones idle: two with status text, two without.
+fn idle_view() -> FriendsView {
+    let mut view = page_view();
+    for friend in &mut view.friends {
+        friend.idle = friend.online
+            && matches!(
+                friend.user.id.as_str(),
+                "u-aiko" | "u-chloe" | "u-kwame" | "u-priya"
+            );
+    }
+    view
+}
+
 fn request(user: UserView, ago: i64) -> FriendRequestRow {
     FriendRequestRow {
         friendship_id: format!("r-{}", user.id),
@@ -260,6 +273,13 @@ pub fn stories() -> Vec<Story> {
         Story::new("friends-page-online-light", |env, window, cx| {
             crate::stories::light_theme(cx);
             page(page_view(), FriendsTab::Online, None, env, window, cx)
+        }),
+        Story::new("friends-page-idle", |env, window, cx| {
+            page(idle_view(), FriendsTab::Online, None, env, window, cx)
+        }),
+        Story::new("friends-page-idle-light", |env, window, cx| {
+            crate::stories::light_theme(cx);
+            page(idle_view(), FriendsTab::Online, None, env, window, cx)
         }),
         Story::new("friends-page-all", |env, window, cx| {
             page(page_view(), FriendsTab::All, None, env, window, cx)

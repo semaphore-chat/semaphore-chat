@@ -4,7 +4,8 @@
 //!
 //! - Online and All: friends grouped under their instance, each row with its presence dot, its
 //!   status line ("seen 2h ago" when offline), Message and a More menu (View profile, Remove
-//!   friend, Block; the last two ask first). Idle counts as online: the server sends no idle.
+//!   friend, Block; the last two ask first). Idle counts as online: an idle friend
+//!   shows the away dot and "Idle", and stays in the Online tab.
 //! - Pending: one list, Incoming (accept, decline) then Sent (cancel).
 //! - Blocked: the people this user blocked, each with Unblock.
 //! - Add friend (`AddFriendForm`): in place of the list, a user search on this instance with each

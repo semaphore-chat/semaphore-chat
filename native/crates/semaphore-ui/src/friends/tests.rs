@@ -7,6 +7,7 @@ use crate::dms::picker::Found;
 use crate::dms::rig::rig;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::model::{
     BlockedRow, ErrorView, FriendRequestRow, FriendRow, LoadState, UserView,
 };
@@ -370,6 +371,19 @@ fn panel(cx: &mut TestAppContext) -> crate::dms::rig::Rig<FriendsPanel, FriendsE
     })
 }
 
+fn label_of(
+    rig: &crate::dms::rig::Rig<FriendsPanel, FriendsEvent>,
+    cx: &mut TestAppContext,
+    id: &str,
+) -> Option<String> {
+    let id = id.to_owned();
+    rig.with(cx, move |_, window, _| {
+        window
+            .try_find(id)
+            .and_then(|found| found.label().map(str::to_owned))
+    })
+}
+
 fn show(
     rig: &crate::dms::rig::Rig<FriendsPanel, FriendsEvent>,
     cx: &mut TestAppContext,
@@ -378,6 +392,43 @@ fn show(
     rig.with(cx, |panel, _, cx| {
         panel.update(cx, |panel, cx| panel.set_tab(tab, cx))
     });
+}
+
+#[test]
+fn an_idle_friend_stays_in_the_online_tab() {
+    let mut rows = view().friends;
+    rows[0].idle = true;
+    let online = filter_friends(&rows, true, "");
+    assert_eq!(online.len(), 1);
+    assert!(online[0].idle, "idle is online, still listed under Online");
+}
+
+#[gpui_kit::test]
+fn an_idle_friend_reads_idle_with_no_status_and_the_status_with_one(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1000., |_, cx| {
+        let mut panel = FriendsPanel::new(cx);
+        panel.set_instance("moss.social", cx);
+        let mut idle = view();
+        idle.friends[0].idle = true;
+        idle.friends.insert(
+            1,
+            FriendRow {
+                status: Some("brb".into()),
+                idle: true,
+                ..friend("cat", true, false)
+            },
+        );
+        panel.set_view(idle, cx);
+        panel
+    });
+    assert_eq!(
+        label_of(&rig, cx, "friend-f-ava").as_deref(),
+        Some("ava, Idle")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "friend-f-cat").as_deref(),
+        Some("cat, brb")
+    );
 }
 
 #[gpui_kit::test]

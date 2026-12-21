@@ -215,6 +215,7 @@ fn row(id: &str, name: &str, online: bool, role: Option<(&str, i32)>) -> MemberR
         user: user(id, name, None),
         status: None,
         online,
+        idle: false,
         display_role: role.map(|(name, position)| (name.into(), position)),
     }
 }
@@ -377,6 +378,7 @@ fn a_members_line_is_their_status_then_their_room() {
         file: None,
         role: None,
         online: true,
+        idle: false,
         status: None,
         in_room: None,
     };
@@ -838,6 +840,7 @@ fn summary(id: &str, online: bool, role: Option<&str>) -> MemberSummary {
         file: None,
         role: role.map(Into::into),
         online,
+        idle: false,
         status: None,
         in_room: None,
     }
@@ -870,6 +873,88 @@ fn a_member_row_opens_the_profile_and_a_right_click_the_menu(cx: &mut TestAppCon
     assert_eq!(
         label_of(&rig, cx, "member-row-samira").as_deref(),
         Some("samira, admin, online")
+    );
+}
+
+#[test]
+fn an_idle_member_gets_the_away_dot_and_stays_in_the_online_groups() {
+    use super::members_island::member_presence;
+    use crate::kit::Presence;
+    let idle = |id: &str, online: bool, role: Option<&str>| MemberSummary {
+        idle: online,
+        ..summary(id, online, role)
+    };
+    assert_eq!(member_presence(&idle("a", true, None)), Presence::Away);
+    assert_eq!(member_presence(&summary("b", true, None)), Presence::Online);
+    assert_eq!(
+        member_presence(&summary("c", false, None)),
+        Presence::Offline
+    );
+    let groups = group_summaries([
+        (idle("samira", true, Some("admin")), Some(1)),
+        (idle("aiko", true, None), None),
+        (summary("ben", true, None), None),
+        (summary("zara", false, None), None),
+    ]);
+    let titles: Vec<_> = groups.groups.iter().map(|g| g.title.as_str()).collect();
+    assert_eq!(titles, ["admin", "Online", "Offline"]);
+    assert_eq!(groups.online(), 3, "idle people count as online");
+}
+
+#[test]
+fn the_core_idle_flag_reaches_the_member_summary_only_when_online() {
+    let mut row = row("ana", "Ana", true, None);
+    row.idle = true;
+    let groups = group_members(std::slice::from_ref(&row), &[]);
+    assert!(groups.members().next().is_some_and(|member| member.idle));
+    row.online = false;
+    let groups = group_members(&[row], &[]);
+    assert!(groups.members().next().is_some_and(|member| !member.idle));
+}
+
+#[gpui_kit::test]
+fn an_idle_members_row_says_idle(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, 1280., |_, _, _, _| {
+        let groups = group_summaries([
+            (
+                MemberSummary {
+                    idle: true,
+                    ..summary("samira", true, Some("admin"))
+                },
+                Some(1),
+            ),
+            (
+                MemberSummary {
+                    idle: true,
+                    ..summary("aiko", true, None)
+                },
+                None,
+            ),
+        ]);
+        MembersIsland::new(groups, Face::Ready)
+            .around(Some(2))
+            .into_any_element()
+    });
+    assert_eq!(
+        label_of(&rig, cx, "member-row-samira").as_deref(),
+        Some("samira, admin, idle")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "member-row-aiko").as_deref(),
+        Some("aiko, idle")
+    );
+}
+
+#[test]
+fn the_user_card_says_idle_when_idle_and_online_otherwise() {
+    use super::user_card::state_word;
+    assert_eq!(state_word(true, true), "Idle");
+    assert_eq!(state_word(true, false), "Online");
+    assert_eq!(state_word(false, false), "Offline");
+    assert_eq!(
+        state_word(false, true),
+        "Offline",
+        "idle never outlives online"
     );
 }
 

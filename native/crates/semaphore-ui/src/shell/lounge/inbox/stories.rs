@@ -196,6 +196,13 @@ fn replies() -> Vec<NotificationRow> {
     vec![dm, channel]
 }
 
+/// The conversations with Ava online but idle (her row and, selected, her details).
+fn idle_conversations() -> Vec<DmRow> {
+    let mut rows = conversations();
+    rows[0].idle = true;
+    rows
+}
+
 fn long_mentions() -> Vec<NotificationRow> {
     let long_author = person(
         "long",
@@ -579,6 +586,16 @@ pub(crate) fn stories() -> Vec<Story> {
             ..base()
         }),
         story!("shell-inbox-dm-one-light", || light(Scene {
+            selected: Some("dm-ava"),
+            ..base()
+        })),
+        story!("shell-inbox-dm-idle", || Scene {
+            dms: idle_conversations(),
+            selected: Some("dm-ava"),
+            ..base()
+        }),
+        story!("shell-inbox-dm-idle-light", || light(Scene {
+            dms: idle_conversations(),
             selected: Some("dm-ava"),
             ..base()
         })),

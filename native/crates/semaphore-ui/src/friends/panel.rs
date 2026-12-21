@@ -2,11 +2,11 @@
 
 use super::{Confirming, FriendsEvent, FriendsPanel, FriendsTab};
 use crate::community_settings::common::Confirm;
-use crate::dms::face::user_face;
+use crate::dms::face::{presence_of, user_face};
 use crate::dms::names::user_name;
 use crate::kit::{
     AvatarSize, Button, ControlSize, FieldShape, Icon, IconButton, IconButtonVariant, Menu,
-    MenuItem, Skeleton, TabItem, Tabs, TextField, Variant, spacing, text,
+    MenuItem, Presence, Skeleton, TabItem, Tabs, TextField, Variant, spacing, text,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{error_block_lounge, is_phone};
@@ -135,7 +135,7 @@ pub(crate) type RowClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) fn person_row(
     id: SharedString,
     user: &UserView,
-    online: Option<bool>,
+    online: Option<Presence>,
     secondary: String,
     busy: bool,
     touch: bool,
@@ -269,7 +269,8 @@ impl FriendsPanel {
         let user_id = row.user.id.clone();
         let busy = row.busy;
         let secondary = if row.online {
-            row.status.clone().unwrap_or_else(|| "Online".to_owned())
+            let word = if row.idle { "Idle" } else { "Online" };
+            row.status.clone().unwrap_or_else(|| word.to_owned())
         } else {
             last_seen(now, row.last_seen_ms)
         };
@@ -331,7 +332,7 @@ impl FriendsPanel {
         person_row(
             SharedString::from(format!("friend-{id}")),
             &row.user,
-            Some(row.online),
+            Some(presence_of(row.online, row.idle)),
             secondary,
             busy,
             touch,

@@ -220,10 +220,13 @@ fn afk() -> Room {
 struct You {
     line: Option<&'static str>,
     call: Option<CallStatus>,
+    /// Online but idle: the away dot and "Idle".
+    idle: bool,
 }
 
 fn in_call(mic: Mic, deafened: bool) -> You {
     You {
+        idle: false,
         line: Some("In Squad Up"),
         call: Some(CallStatus {
             mic,
@@ -240,6 +243,7 @@ fn member(id: &str, name: &str) -> MemberSummary {
         file: None,
         role: None,
         online: true,
+        idle: false,
         status: None,
         in_room: None,
     }
@@ -265,6 +269,14 @@ fn away(id: &str, name: &str) -> MemberSummary {
 }
 
 /// A lower position ranks higher; a role the stories don't know sorts last.
+/// An online member who is idle: the away dot, still in the Online groups.
+fn idle(member: MemberSummary) -> MemberSummary {
+    MemberSummary {
+        idle: true,
+        ..member
+    }
+}
+
 fn role_position(role: &str) -> i32 {
     match role {
         "Admin" => 0,
@@ -658,6 +670,7 @@ impl Render for Demo {
             islands = islands.left_footer(
                 UserCard::new(Some("alexk"))
                     .person(YOU, None)
+                    .idle(you.idle)
                     .line(you.line)
                     .call(you.call.clone()),
             );
@@ -847,7 +860,17 @@ pub fn stories() -> Vec<Story> {
             rooms: vec![room("vc-squad", "Squad Up", squad()[..2].to_vec()), afk()],
             you: Some(You {
                 line: Some("keeping it chill"),
-                call: None
+                call: None,
+                idle: false,
+            }),
+            ..left()
+        }),
+        story!("community-left-user-card-idle", || Scene {
+            rooms: Vec::new(),
+            you: Some(You {
+                line: None,
+                call: None,
+                idle: true,
             }),
             ..left()
         }),
@@ -995,6 +1018,28 @@ pub fn stories() -> Vec<Story> {
             mockup_members(),
             Some(9)
         )),
+        story!("members-island-idle", || {
+            // Idle people sit with the online ones: a role's group, the Online group, and with
+            // a status line, a voice room or nothing under the name.
+            let mut people = mockup_people();
+            for person in &mut people {
+                if matches!(
+                    person.id.as_str(),
+                    "u-samira" | "u-aiko" | "u-chlo" | "u-kwam3"
+                ) {
+                    person.idle = person.online;
+                }
+            }
+            members(grouped(people), Some(9))
+        }),
+        story!("members-island-idle-light", || {
+            let mut people = mockup_people();
+            people[0] = idle(people[0].clone());
+            Scene {
+                mode: Mode::Light,
+                ..members(grouped(people), Some(9))
+            }
+        }),
         story!("members-island-light", || Scene {
             mode: Mode::Light,
             ..members(mockup_members(), Some(9))
