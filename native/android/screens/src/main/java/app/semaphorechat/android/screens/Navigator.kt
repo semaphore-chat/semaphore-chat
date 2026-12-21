@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.layout.WidthRange
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -153,6 +154,46 @@ class Navigator(
     /** One step back: `false`, and nothing changes, at the root. */
     fun pop(): Boolean = popIf { true }
 
+    /**
+     * Back has somewhere to go inside the app in [range]. On a phone that is any push. At
+     * Compact and Wide it is false when Back would pop past the bottom root (the platform takes
+     * it, as on a phone at its root).
+     */
+    fun canBack(range: WidthRange): Boolean = when (range) {
+        WidthRange.Phone -> canPop
+        WidthRange.Compact, WidthRange.Wide -> twoPaneBack(routes.value) != routes.value
+    }
+
+    /**
+     * One step back in [range]. On a phone the same as [pop]. At Compact and Wide a page directly
+     * over its own list root (which is already showing beside it) takes that root with it when
+     * something is under the root; when the root is the bottom of the stack, nothing is popped and
+     * the platform gets Back. `false` when nothing changed.
+     */
+    fun back(range: WidthRange): Boolean = when (range) {
+        WidthRange.Phone -> pop()
+        WidthRange.Compact, WidthRange.Wide -> {
+            var popped = false
+            change { stack ->
+                val next = twoPaneBack(stack)
+                popped = next != stack
+                next
+            }
+            popped
+        }
+    }
+
+    private fun twoPaneBack(stack: List<Route>): List<Route> {
+        if (stack.size <= 1) return stack
+        val rest = stack.dropLast(1)
+        // Only the page's own list: settings over a community with no channel open return to that
+        // community, though it is a bare root too.
+        if (rest.last() != listRootOf(frameOf(stack))) return rest
+        // Popping just the page would empty the centre: the bottom root stays (the platform takes
+        // Back), and one above something is popped with the page over it.
+        return if (rest.size == 1) stack else rest.dropLast(1)
+    }
+
     /** One step back if the top is [what]'s: `false`, and nothing changes, at the root or otherwise. */
     fun popIf(what: (Route) -> Boolean): Boolean {
         var popped = false
@@ -206,6 +247,22 @@ class Navigator(
         reset(Route.Inbox)
     }
 
+    /**
+     * A channel tapped in a community's list: over its community's home, replacing whatever
+     * detail is over it; at two-pane the stack never grows channel after channel, and on a phone
+     * the list is only shown at its home, so it matches a push. A detail opened without its
+     * community's home under it (a thread from a notification) gets that home first.
+     */
+    fun openChannelFromList(communityId: String, channelId: String) =
+        openOverList(Route.Community(communityId), Route.Channel(communityId, channelId))
+
+    /** [detail] over the last [list] in the stack, replacing what is over it; [list] is added if missing. */
+    private fun openOverList(list: Route, detail: Route) = change { stack ->
+        val at = stack.indexOfLast { it == list }
+        val base = if (at >= 0) stack.take(at + 1) else stack + list
+        base + detail
+    }
+
     /** Friends, from the inbox's entry: over the inbox, so Back goes there. Opened again it changes nothing. */
     fun openFriends() = change { stack -> if (stack.last() == Route.Friends) stack else listOf(Route.Inbox, Route.Friends) }
 
@@ -232,6 +289,16 @@ class Navigator(
 
     /** A section over the settings list: Back returns to the list. */
     fun openSettingsSection(section: SettingsSection) = push(Route.Settings(section))
+
+    /**
+     * A settings list row: replaces the section over its list, truncating to that list and
+     * pushing [section]. On a phone the list is only shown when it is top, so it matches a push.
+     */
+    fun openSectionFromList(section: Route) {
+        val list = (frameOf(listOf(section)) as? Frame.SettingsPages)?.list
+        // Only a settings page has a list to replace over, and the list itself is not a page.
+        if (list == null || list == section) push(section) else openOverList(list, section)
+    }
 
     /** The instance admin's list, over Settings. */
     fun openInstanceAdmin() = push(Route.InstanceAdmin())

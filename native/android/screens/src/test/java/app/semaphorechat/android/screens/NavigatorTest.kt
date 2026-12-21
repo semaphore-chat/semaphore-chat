@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.layout.WidthRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -435,5 +436,259 @@ class NavigatorTest {
         navigator.push(Route.Community("c1"))
         assertFalse(navigator.pop())
         assertEquals(start + 2, navigator.revisions.value)
+    }
+
+    @Test
+    fun aChannelFromTheListReplacesTheDetailOverItsCommunityAndMentionsStillPush() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.openChannelFromList("c1", "general")
+        assertEquals(listOf<Route>(Route.Community("c1"), Route.Channel("c1", "general")), navigator.stack.value)
+        // Another list tap replaces the channel rather than stacking channel after channel.
+        navigator.openChannelFromList("c1", "design")
+        assertEquals(listOf<Route>(Route.Community("c1"), Route.Channel("c1", "design")), navigator.stack.value)
+        // Whatever detail was over the root leaves with it.
+        navigator.push(Route.Thread("p1", communityId = "c1", channelId = "design"))
+        navigator.openChannelFromList("c1", "general")
+        assertEquals(listOf<Route>(Route.Community("c1"), Route.Channel("c1", "general")), navigator.stack.value)
+        // It truncates above the right community, keeping what came before that root.
+        navigator.reset(Route.Community("c2"))
+        navigator.push(Route.Channel("c2", "other"))
+        navigator.push(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "design"))
+        navigator.openChannelFromList("c1", "general")
+        assertEquals(
+            listOf(
+                Route.Community("c2"),
+                Route.Channel("c2", "other"),
+                Route.Community("c1"),
+                Route.Channel("c1", "general"),
+            ),
+            navigator.stack.value,
+        )
+        // A mention in a chat still pushes: Back returns to the channel it was in.
+        navigator.reset(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.push(Route.Channel("c1", "design"))
+        assertEquals(
+            listOf(Route.Community("c1"), Route.Channel("c1", "general"), Route.Channel("c1", "design")),
+            navigator.stack.value,
+        )
+    }
+
+    @Test
+    fun aSettingsListRowReplacesTheSectionOverThatList() {
+        val navigator = Navigator(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.openSettings()
+        navigator.openSettingsSection(SettingsSection.Profile)
+        navigator.openSectionFromList(Route.Settings(SettingsSection.Sessions))
+        assertEquals(
+            listOf(
+                Route.Community("c1"),
+                Route.Channel("c1", "general"),
+                Route.Settings(),
+                Route.Settings(SettingsSection.Sessions),
+            ),
+            navigator.stack.value,
+        )
+        // A page over the current section is replaced too.
+        navigator.push(Route.Licences)
+        navigator.openSectionFromList(Route.Settings(SettingsSection.About))
+        assertEquals(
+            listOf(
+                Route.Community("c1"),
+                Route.Channel("c1", "general"),
+                Route.Settings(),
+                Route.Settings(SettingsSection.About),
+            ),
+            navigator.stack.value,
+        )
+        // On a phone's stack (the list and the section alone) it is today's push.
+        navigator.reset(Route.Settings())
+        navigator.openSectionFromList(Route.Settings(SettingsSection.Profile))
+        navigator.openSectionFromList(Route.Settings(SettingsSection.Sessions))
+        assertEquals(listOf(Route.Settings(), Route.Settings(SettingsSection.Sessions)), navigator.stack.value)
+
+        // A community's settings list.
+        navigator.reset(Route.Community("c1"))
+        navigator.push(Route.Channel("c1", "general"))
+        navigator.openCommunitySettings("c1")
+        navigator.openCommunitySection("c1", CommunitySection.Roles)
+        navigator.openSectionFromList(Route.CommunitySettings("c1", CommunitySection.Invites))
+        assertEquals(
+            listOf(
+                Route.Community("c1"),
+                Route.Channel("c1", "general"),
+                Route.CommunitySettings("c1"),
+                Route.CommunitySettings("c1", CommunitySection.Invites),
+            ),
+            navigator.stack.value,
+        )
+
+        // The instance admin's list.
+        navigator.reset(Route.Settings())
+        navigator.openSettingsSection(SettingsSection.Profile)
+        navigator.openInstanceAdmin()
+        navigator.openInstanceAdminSection(InstanceAdminSection.Dashboard)
+        navigator.openSectionFromList(Route.InstanceAdmin(InstanceAdminSection.Users))
+        assertEquals(
+            listOf(
+                Route.Settings(),
+                Route.Settings(SettingsSection.Profile),
+                Route.InstanceAdmin(),
+                Route.InstanceAdmin(InstanceAdminSection.Users),
+            ),
+            navigator.stack.value,
+        )
+    }
+
+    @Test
+    fun twoPaneBackNeverPopsTheBottomRootAndLeavesTheAppThere() {
+        for (range in listOf(WidthRange.Compact, WidthRange.Wide)) {
+            val lounge = Navigator(Route.Community("c1"))
+            lounge.push(Route.Channel("c1", "general"))
+            assertFalse("Back leaves the app at [Community, Channel]", lounge.canBack(range))
+            assertFalse(lounge.back(range))
+            assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), lounge.stack.value)
+
+            val inbox = Navigator(Route.Inbox)
+            inbox.openFriends()
+            assertFalse("Back leaves the app at [Inbox, Friends]", inbox.canBack(range))
+            assertFalse(inbox.back(range))
+            assertEquals(listOf(Route.Inbox, Route.Friends), inbox.stack.value)
+
+            val root = Navigator(Route.Community("c1"))
+            assertFalse(root.canBack(range))
+            assertFalse(root.back(range))
+            assertEquals(listOf<Route>(Route.Community("c1")), root.stack.value)
+        }
+        // Phone keeps today's pop.
+        val phone = Navigator(Route.Community("c1"))
+        phone.push(Route.Channel("c1", "general"))
+        assertTrue(phone.canBack(WidthRange.Phone))
+        assertTrue(phone.back(WidthRange.Phone))
+        assertEquals(Route.Community("c1"), phone.top)
+        assertFalse(phone.canBack(WidthRange.Phone))
+        assertFalse(phone.back(WidthRange.Phone))
+    }
+
+    @Test
+    fun twoPaneBackPopsDeeperPagesOneStepAndClosesSettingsInOneBack() {
+        val inbox = Navigator(Route.Inbox)
+        inbox.openFriends()
+        inbox.openDm("dm-a")
+        assertTrue(inbox.canBack(WidthRange.Compact))
+        assertTrue(inbox.back(WidthRange.Compact))
+        assertEquals(listOf(Route.Inbox, Route.Friends), inbox.stack.value)
+        assertFalse(inbox.canBack(WidthRange.Compact))
+        assertFalse(inbox.back(WidthRange.Compact))
+
+        val chat = Navigator(Route.Community("c1"))
+        chat.push(Route.Channel("c1", "general"))
+        chat.push(Route.Channel("c1", "design"))
+        chat.push(Route.Thread("p1", communityId = "c1", channelId = "design"))
+        assertTrue(chat.back(WidthRange.Wide))
+        assertEquals(Route.Channel("c1", "design"), chat.top)
+        assertTrue(chat.back(WidthRange.Wide))
+        assertEquals(Route.Channel("c1", "general"), chat.top)
+        // At [Community, Channel], Back leaves the app.
+        assertFalse(chat.back(WidthRange.Wide))
+        assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), chat.stack.value)
+
+        // Settings over a chat: one Back closes the section and its list together.
+        chat.openSettings()
+        chat.openSettingsSection(SettingsSection.Profile)
+        assertTrue(chat.canBack(WidthRange.Compact))
+        assertTrue(chat.back(WidthRange.Compact))
+        assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), chat.stack.value)
+
+        // A settings list root over a chat pops itself.
+        chat.openSettings()
+        assertTrue(chat.canBack(WidthRange.Compact))
+        assertTrue(chat.back(WidthRange.Compact))
+        assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), chat.stack.value)
+
+        // On a phone the same stack takes two Backs.
+        val phone = Navigator(Route.Community("c1"))
+        phone.push(Route.Channel("c1", "general"))
+        phone.openSettings()
+        phone.openSettingsSection(SettingsSection.Profile)
+        assertTrue(phone.back(WidthRange.Phone))
+        assertEquals(Route.Settings(), phone.top)
+        assertTrue(phone.back(WidthRange.Phone))
+        assertEquals(Route.Channel("c1", "general"), phone.top)
+
+        // A role editor returns to the Roles section; the section then closes settings in one Back.
+        val settings = Navigator(Route.Community("c1"))
+        settings.push(Route.Channel("c1", "general"))
+        settings.openCommunitySettings("c1")
+        settings.openCommunitySection("c1", CommunitySection.Roles)
+        settings.openRoleSettings("c1", "mods")
+        assertTrue(settings.back(WidthRange.Wide))
+        assertEquals(Route.CommunitySettings("c1", CommunitySection.Roles), settings.top)
+        assertTrue(settings.back(WidthRange.Wide))
+        assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), settings.stack.value)
+
+        // Instance admin: a user page returns to the Users section, the section closes the admin
+        // back to Settings, and the settings section closes back to the chat.
+        val admin = Navigator(Route.Community("c1"))
+        admin.push(Route.Channel("c1", "general"))
+        admin.openSettings()
+        admin.openSettingsSection(SettingsSection.Profile)
+        admin.openInstanceAdmin()
+        admin.openInstanceAdminSection(InstanceAdminSection.Users)
+        admin.openInstanceAdminUser("u1")
+        assertTrue(admin.back(WidthRange.Wide))
+        assertEquals(Route.InstanceAdmin(InstanceAdminSection.Users), admin.top)
+        assertTrue(admin.back(WidthRange.Wide))
+        assertEquals(Route.Settings(SettingsSection.Profile), admin.top)
+        assertTrue(admin.back(WidthRange.Wide))
+        assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "general")), admin.stack.value)
+    }
+
+    @Test
+    fun twoPaneBackFromAListRootOverAnotherPlacePopsOnlyThatRoot() {
+        // A community with no text channel stays a bare root; settings over it, opened or still
+        // waiting for their rights, close back to it instead of leaving the app.
+        val empty = Navigator(Route.Community("c1"))
+        empty.openCommunitySettings("c1")
+        assertTrue(empty.canBack(WidthRange.Compact))
+        assertTrue(empty.back(WidthRange.Compact))
+        assertEquals(listOf<Route>(Route.Community("c1")), empty.stack.value)
+        empty.openSettings()
+        empty.openSettingsSection(SettingsSection.Profile)
+        assertTrue(empty.back(WidthRange.Compact))
+        assertEquals(listOf<Route>(Route.Community("c1")), empty.stack.value)
+
+        // The admin's list over a bare Settings list (a phone unfolded there) returns to Settings.
+        val admin = Navigator(Route.Community("c1"))
+        admin.openSettings()
+        admin.openInstanceAdmin()
+        assertTrue(admin.back(WidthRange.Wide))
+        assertEquals(listOf(Route.Community("c1"), Route.Settings()), admin.stack.value)
+    }
+
+    @Test
+    fun aListTapAddsItsListWhenTheDetailWasOpenedWithoutOne() {
+        val thread = Route.Thread("p1", communityId = "c1", channelId = "general")
+        val navigator = Navigator(Route.Inbox)
+        navigator.push(thread)
+        navigator.openChannelFromList("c1", "general")
+        navigator.openChannelFromList("c1", "design")
+        assertEquals(
+            listOf(Route.Inbox, thread, Route.Community("c1"), Route.Channel("c1", "design")),
+            navigator.stack.value,
+        )
+        assertTrue(navigator.back(WidthRange.Compact))
+        assertEquals(listOf(Route.Inbox, thread), navigator.stack.value)
+
+        navigator.reset(Route.Inbox)
+        navigator.push(Route.PushSetup)
+        navigator.openSectionFromList(Route.Settings(SettingsSection.Profile))
+        navigator.openSectionFromList(Route.Settings(SettingsSection.Sessions))
+        assertEquals(
+            listOf(Route.Inbox, Route.PushSetup, Route.Settings(), Route.Settings(SettingsSection.Sessions)),
+            navigator.stack.value,
+        )
     }
 }
