@@ -27,9 +27,11 @@ pub struct IncomingCallView {
     pub caller: UserView,
     /// A group DM's call, not a one-to-one's. False until the DM list says so.
     pub is_group: bool,
+    /// Which call this is: the server's start, the same in the socket's ring and the push's, or
+    /// ours when an older server doesn't say. By the server's clock, so not for measuring time.
     pub started_at_ms: u64,
-    /// `started_at_ms + RING_MS`. The host calls `Core::expire_incoming_call` then: core has no
-    /// timers.
+    /// When the ring gives up, by our clock. The host calls `Core::expire_incoming_call` then:
+    /// core has no timers.
     pub expires_at_ms: u64,
 }
 
