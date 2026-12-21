@@ -1233,6 +1233,19 @@ impl Core {
         }
     }
 
+    /// Whose mic this user turned off for themselves (volume 0), by identity (their user id).
+    pub fn muted_for_you(&self) -> std::collections::HashSet<String> {
+        self.read(|state| {
+            state
+                .w4
+                .volumes
+                .iter()
+                .filter(|(_, percent)| **percent == 0)
+                .map(|(identity, _)| identity.clone())
+                .collect()
+        })
+    }
+
     /// W4: how loud the audio of a participant's screen share plays here, 0 to 200 percent, apart
     /// from their mic. Straight to the media engine, which remembers it too.
     pub fn set_screen_share_volume(&self, identity: String, percent: u32) {

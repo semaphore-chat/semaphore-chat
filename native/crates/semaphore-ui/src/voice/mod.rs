@@ -7,6 +7,7 @@ mod debug;
 pub mod demands;
 pub(crate) mod frames;
 mod icons;
+pub(crate) use icons::voice_mark;
 mod incoming;
 mod menu;
 mod model;

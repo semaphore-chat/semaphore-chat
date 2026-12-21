@@ -16,6 +16,7 @@ use crate::kit::{
 };
 use crate::theme::SemTheme;
 use crate::voice::StreamKind;
+use crate::voice::voice_mark;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -304,21 +305,35 @@ impl RenderOnce for VoiceRoomCard {
                         .into_any_element(),
                 });
             }
+            // A moderator's mute is amber and says so; your own of them is apart from theirs.
             if person.muted {
-                marks.push(
-                    Icon::new(LoungeIcon::MicOff)
-                        .size(ICON_SM)
-                        .color(sem.role.text_secondary)
-                        .into_any_element(),
-                );
+                let (color, label) = if person.server_muted {
+                    (sem.role.warning, "Muted by a moderator")
+                } else {
+                    (sem.role.text_secondary, "Muted")
+                };
+                marks.push(voice_mark(
+                    format!("room-muted-{}", person.id),
+                    LoungeIcon::MicOff,
+                    color,
+                    label,
+                ));
             }
             if person.deafened {
-                marks.push(
-                    Icon::new(LoungeIcon::HeadphoneOff)
-                        .size(ICON_SM)
-                        .color(sem.role.text_secondary)
-                        .into_any_element(),
-                );
+                marks.push(voice_mark(
+                    format!("room-deafened-{}", person.id),
+                    LoungeIcon::HeadphoneOff,
+                    sem.role.text_secondary,
+                    "Deafened",
+                ));
+            }
+            if person.muted_for_you {
+                marks.push(voice_mark(
+                    format!("room-muted-for-you-{}", person.id),
+                    LoungeIcon::VolumeX,
+                    sem.role.text_secondary,
+                    "Muted for you",
+                ));
             }
             let menu_id = person.id.clone();
             div()

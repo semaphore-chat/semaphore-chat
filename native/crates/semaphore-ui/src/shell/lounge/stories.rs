@@ -1004,10 +1004,14 @@ pub fn stories() -> Vec<Story> {
                         },
                         RoomPerson {
                             muted: true,
+                            server_muted: true,
                             deafened: true,
                             ..person("u-gracie", "gracie")
                         },
-                        person("u-pri", "pri"),
+                        RoomPerson {
+                            muted_for_you: true,
+                            ..person("u-pri", "pri")
+                        },
                     ]
                 ),
             ],

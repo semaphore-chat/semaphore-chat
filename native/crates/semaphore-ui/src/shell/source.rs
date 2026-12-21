@@ -67,6 +67,10 @@ pub trait ShellSource {
         super::lounge::lines::community_mentions(communities)
     }
     fn voice(&self) -> VoiceView;
+    /// Whose voice this user turned off for themselves (volume 0), for their rows' mark.
+    fn muted_for_you(&self) -> std::collections::HashSet<String> {
+        Default::default()
+    }
     /// W5: what this user may do in the community, for the shell's gated entries (the settings
     /// button, the channel list's "+"). All false until known, and in sources that don't say.
     fn community_caps(&self, _community_id: &str) -> CommunityCaps {
@@ -171,6 +175,10 @@ impl ShellSource for CoreSource {
 
     fn voice(&self) -> VoiceView {
         self.0.voice()
+    }
+
+    fn muted_for_you(&self) -> std::collections::HashSet<String> {
+        self.0.muted_for_you()
     }
 
     fn community_caps(&self, community_id: &str) -> CommunityCaps {

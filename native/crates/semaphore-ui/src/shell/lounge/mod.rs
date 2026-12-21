@@ -122,7 +122,11 @@ pub struct RoomPerson {
     pub name: String,
     pub file: Option<String>,
     pub muted: bool,
+    /// The mute is a moderator's, not their own.
+    pub server_muted: bool,
     pub deafened: bool,
+    /// You turned their volume off for yourself.
+    pub muted_for_you: bool,
     /// Sharing their screen.
     pub streaming: bool,
     /// Their camera is on. Known only in the room you are in, like `streaming`.
