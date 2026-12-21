@@ -6,6 +6,8 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import app.semaphorechat.android.CallRoomRef
+import app.semaphorechat.android.DmCallRef
 import app.semaphorechat.android.IncomingCalls
 import app.semaphorechat.android.NativeSharingTestRunner
 import app.semaphorechat.android.NotifyChannels
@@ -53,6 +55,7 @@ class TelecomRuntimeRobolectricTest {
         TelecomRuntime.init(app) { throw AssertionError("made a platform") }
         assertNull(TelecomRuntime.platform)
         assertFalse(TelecomRuntime.registered)
+        assertNull(TelecomRuntime.controller)
         assertFalse(TelecomRuntime.tracksCall())
         assertNull("no channel for it either", manager.getNotificationChannel(NotifyChannels.ANSWERING))
     }
@@ -130,6 +133,36 @@ class TelecomRuntimeRobolectricTest {
         assertNull(calls.ring.value)
         until("the notification gone") { outputs.log.lastOrNull { it == "show" || it == "withdraw" } == "withdraw" }
         assertEquals("core still rings: that is how a caller who leaves is noticed", "dm-1", sent.last().ring?.dmGroupId)
+    }
+
+    @Test
+    fun aChangedNumberOfOthersIsPushedToTelecom() = runTest {
+        val outputs = Outputs()
+        val calls = MutableStateFlow(0)
+        var others = 0
+        val sent = mutableListOf<TelecomInputs>()
+        val feed = TelecomFeed(
+            send = { sent += it },
+            enabled = { true },
+            answerable = { true },
+            room = { DmCallRef("dm-1") },
+            connected = { true },
+            others = { others },
+            dmName = { "Priya" },
+            dmVideo = { false },
+        )
+        IncomingCalls(
+            { null }, emptyFlow(), calls, { DmCallRef("dm-1") }, backgroundScope, outputs, {},
+            foreground = true, telecom = feed, rooms = MutableStateFlow<CallRoomRef?>(DmCallRef("dm-1")),
+        )
+        runCurrent()
+        until("the first push") { sent.isNotEmpty() }
+        assertEquals(0, sent.last().othersInRoom)
+
+        others = 1
+        calls.value += 1
+        runCurrent()
+        until("the changed number of others") { sent.last().othersInRoom == 1 }
     }
 
     /** The queued service intents are for this test's own starts only. */

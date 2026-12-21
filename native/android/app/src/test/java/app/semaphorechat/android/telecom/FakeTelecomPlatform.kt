@@ -68,6 +68,11 @@ class FakeTelecomPlatform(
         requireNotNull(call(dm)) { "no call for $dm" }.callbacks.onDisconnect(cause)
     }
 
+    /** Telecom's accepted call ended without a disconnect (addCall returned or threw). */
+    suspend fun fireGone(dm: String) {
+        requireNotNull(call(dm)) { "no call for $dm" }.callbacks.onGone()
+    }
+
     /** Telecom resumed the call (a cellular call ended). */
     suspend fun fireSetActive(dm: String): Boolean? = call(dm)?.callbacks?.onSetActive()
 
@@ -88,6 +93,9 @@ class FakeTelecomHandle(
     /** Telecom never answers what it is told. */
     var hang: Boolean = false
 
+    /** Telecom never answers answer(), while still taking the other calls. */
+    var hangAnswer: Boolean = false
+
     var answerResult: Boolean = true
     var setActiveResult: Boolean = true
     var setInactiveResult: Boolean = true
@@ -107,7 +115,7 @@ class FakeTelecomHandle(
     private val endpointState = MutableStateFlow<AudioOutput?>(null)
 
     override suspend fun answer(video: Boolean): Boolean {
-        if (hang) awaitCancellation()
+        if (hang || hangAnswer) awaitCancellation()
         answered += video
         log += "answer:$dmGroupId:video=$video"
         return answerResult

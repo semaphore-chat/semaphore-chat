@@ -86,5 +86,10 @@ object TelecomRuntime {
     }
 
     /** Whether Telecom holds a call now: [app.semaphorechat.android.CallService] takes the `phoneCall` type for it. */
-    fun tracksCall(): Boolean = controller?.tracked?.isNotEmpty() == true
+    fun tracksCall(): Boolean = controller?.tracked?.value?.isNotEmpty() == true
+
+    /** For tests: a running session's controller without starting a session. */
+    internal fun controllerForTest(value: TelecomCallController?) {
+        controller = value
+    }
 }

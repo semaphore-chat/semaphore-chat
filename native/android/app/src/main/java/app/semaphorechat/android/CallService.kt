@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import app.semaphorechat.android.telecom.TelecomRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,10 +54,16 @@ interface CallControls {
 
     /** Stops the screen share: the share notification's "Stop sharing". */
     suspend fun stopScreenShare()
+
+    /** Resumes the held DM call (the notification's Resume, or Mute while held). */
+    suspend fun resumeHeld()
 }
 
-/** [CallControls] over the generated [SemaphoreCore]. */
-class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
+/** [CallControls] over the generated [SemaphoreCore]; [resume] over the session's voice store. */
+class CoreCallControls(
+    private val core: () -> SemaphoreCore?,
+    private val resume: () -> Unit = {},
+) : CallControls {
     override suspend fun leave() {
         core()?.let { runCatching { it.leaveVoice() } }
     }
@@ -76,6 +83,10 @@ class CoreCallControls(private val core: () -> SemaphoreCore?) : CallControls {
 
     override suspend fun stopScreenShare() {
         core()?.let { runCatching { it.stopScreenShare() } }
+    }
+
+    override suspend fun resumeHeld() {
+        resume()
     }
 }
 
@@ -102,14 +113,25 @@ open class CallService : Service() {
     private var muted = false
     private var cameraOn = false
 
-    /** The call is one Telecom holds: the `phoneCall` foreground type, which the system allows only then. */
+    /** Telecom tracks the call now (the controller's tracked set is non-empty). */
+    private var tracked = false
+
+    /** The `phoneCall` foreground type was taken: only while Telecom tracks the call. */
     private var phoneCall = false
+
+    private var telecomWatch: Job? = null
+
+    /** Telecom holds the call on hold: the notification says "On hold" with Resume. */
+    private var onHold = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        controls = controlsForTest ?: CoreCallControls { SemaphoreHost.current()?.host?.core() }
+        controls = controlsForTest ?: CoreCallControls(
+            core = { SemaphoreHost.current()?.host?.core() },
+            resume = { SemaphoreHost.current()?.voice?.resumeHeld() },
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -126,7 +148,10 @@ open class CallService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_MUTE -> {
-                if (micAllowed) {
+                if (onHold) {
+                    // A held call's Mute is Resume too: never toggle the mic out from under a hold.
+                    scope.launch { controls.resumeHeld() }
+                } else if (micAllowed) {
                     scope.launch {
                         controls.toggleMute()?.let { state ->
                             muted = state
@@ -134,6 +159,10 @@ open class CallService : Service() {
                         }
                     }
                 }
+                return START_NOT_STICKY
+            }
+            ACTION_RESUME -> {
+                scope.launch { controls.resumeHeld() }
                 return START_NOT_STICKY
             }
             ACTION_CAMERA_OFF -> {
@@ -158,6 +187,7 @@ open class CallService : Service() {
             ACTION_UPDATE -> {
                 muted = intent?.getBooleanExtra(EXTRA_MUTED, muted) ?: muted
                 cameraOn = intent?.getBooleanExtra(EXTRA_CAMERA, cameraOn) ?: cameraOn
+                onHold = intent?.getBooleanExtra(EXTRA_ON_HOLD, onHold) ?: onHold
                 // Changing the camera type is another startForeground with the same notification.
                 if (running) refreshForeground() else refreshNotification()
                 return START_NOT_STICKY
@@ -173,7 +203,9 @@ open class CallService : Service() {
         micAllowed = intent?.getBooleanExtra(EXTRA_MIC_ALLOWED, true) ?: true
         muted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
         cameraOn = intent?.getBooleanExtra(EXTRA_CAMERA, false) ?: false
-        phoneCall = TelecomRuntime.tracksCall()
+        onHold = intent?.getBooleanExtra(EXTRA_ON_HOLD, false) ?: false
+        tracked = TelecomRuntime.tracksCall()
+        phoneCall = tracked
         downgraded.value = false
         AndroidNotifier.createChannels(this)
         if (!enterForeground()) {
@@ -185,6 +217,7 @@ open class CallService : Service() {
         starting = false
         running = true
         SemaphoreHost.inCall(true)
+        watchTelecom()
         AppLog.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
         AppLog.d(TAG, "call service started mic=$micAllowed camera=$cameraOn")
         return START_NOT_STICKY
@@ -257,6 +290,13 @@ open class CallService : Service() {
         try {
             startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn, phoneCall = phoneCall))
         } catch (failed: RuntimeException) {
+            if (phoneCall) {
+                // Telecom stopped tracking the call (or the system refuses the type): the types it had before.
+                phoneCall = false
+                AppLog.w(TAG, "phoneCall foreground type refused (${failed.javaClass.simpleName}); without it")
+                refreshForeground()
+                return
+            }
             if (cameraOn) {
                 dropCamera(failed)
                 runCatching {
@@ -268,6 +308,22 @@ open class CallService : Service() {
         }
     }
 
+    /** Follows the controller's tracked calls: add or drop the `phoneCall` type as Telecom starts or stops tracking. */
+    private fun watchTelecom() {
+        // Another start while running (a move to another room) follows on from here.
+        telecomWatch?.cancel()
+        val controller = TelecomRuntime.controller ?: return
+        telecomWatch = scope.launch {
+            controller.tracked.collect { dms ->
+                val next = dms.isNotEmpty()
+                if (next == tracked) return@collect
+                tracked = next
+                phoneCall = next
+                if (running) refreshForeground()
+            }
+        }
+    }
+
     /** `ServiceCompat.startForeground`, overridable so a test can refuse the first (mic) call. */
     internal open fun startForegroundCompat(id: Int, notification: Notification, type: Int) {
         ServiceCompat.startForeground(this, id, notification, type)
@@ -275,7 +331,14 @@ open class CallService : Service() {
         AppLog.d(TAG, "notification posted channel=${NotifyChannels.CALLS} id=$id")
     }
 
-    private fun notification() = CallNotification.build(this, room, micAllowed, muted, cameraOn)
+    private fun notification() = CallNotification.build(
+        this,
+        room,
+        micAllowed,
+        muted,
+        cameraOn,
+        onHold = onHold,
+    )
 
     private fun refreshNotification() {
         runCatching {
@@ -314,11 +377,13 @@ open class CallService : Service() {
         const val ACTION_UPDATE = "app.semaphorechat.android.action.CALL_UPDATE"
         const val ACTION_STOP = "app.semaphorechat.android.action.CALL_STOP"
         const val ACTION_STOP_SHARE = "app.semaphorechat.android.action.CALL_STOP_SHARE"
+        const val ACTION_RESUME = "app.semaphorechat.android.action.CALL_RESUME"
 
         const val EXTRA_ROOM = "room"
         const val EXTRA_MIC_ALLOWED = "mic_allowed"
         const val EXTRA_MUTED = "muted"
         const val EXTRA_CAMERA = "camera"
+        const val EXTRA_ON_HOLD = "on_hold"
 
         /**
          * Whether the mic foreground type was refused and the call fell back to listen-only:
@@ -415,6 +480,11 @@ open class CallService : Service() {
         /** The camera went on or off: the service's foreground type follows it. */
         fun updateCamera(context: Context, cameraOn: Boolean) {
             update(context, Intent().putExtra(EXTRA_CAMERA, cameraOn), "camera")
+        }
+
+        /** The call went on or off hold: the notification says "On hold" with Resume. */
+        fun updateOnHold(context: Context, onHold: Boolean) {
+            update(context, Intent().putExtra(EXTRA_ON_HOLD, onHold), "hold")
         }
 
         private fun update(context: Context, extras: Intent, what: String) {

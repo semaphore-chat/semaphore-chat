@@ -25,13 +25,13 @@ interface CallAudioRoutes {
     val changes: Flow<Unit>
 }
 
-/** A Telecom call that owns the call's audio: its DM and its handle while answered, active or held. */
+/** A Telecom call that owns the call's audio: its DM and its handle while answered, dialing, active or held. */
 data class TelecomAudio(val dmGroupId: String, val handle: TelecomCallHandle)
 
 /**
  * The one state that decides which side owns the call's audio: Telecom only when the room we are
- * in is the DM whose Telecom call is answered, active or held; every other call belongs to
- * LiveKit's switch handler. Updated by the voice store (the room) and Telecom's controller (its
+ * in is the DM whose Telecom call is answered, dialing, active or held; every other call belongs
+ * to LiveKit's switch handler. Updated by the voice store (the room) and Telecom's controller (its
  * calls), so both the gateway's audio mode and the output routes read the same answer.
  */
 class CallAudioOwnership {
@@ -49,7 +49,7 @@ class CallAudioOwnership {
         update()
     }
 
-    /** Telecom's calls that are answered, active or held now. */
+    /** Telecom's calls that are answered, dialing, active or held now. */
     fun telecom(calls: List<TelecomAudio>) = synchronized(lock) {
         this.calls = calls
         update()

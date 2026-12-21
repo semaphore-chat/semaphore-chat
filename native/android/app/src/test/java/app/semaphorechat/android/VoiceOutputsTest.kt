@@ -44,7 +44,7 @@ class VoiceOutputsTest {
 
     private class FakeCore : CoreActions {
         val log = mutableListOf<String>()
-        override suspend fun answer(dm: String, video: Boolean) { log += "answer:$dm" }
+        override suspend fun answer(dm: String, video: Boolean, held: Boolean) { log += "answer:$dm" }
         override suspend fun decline(dm: String, token: String?) = Unit
         override suspend fun leave(dm: String) { log += "leave:$dm" }
         override suspend fun hold(): MuteState? = null
@@ -65,7 +65,7 @@ class VoiceOutputsTest {
             dispatcher = StandardTestDispatcher(scope.testScheduler),
             onAudio = ownership::telecom,
         )
-        val switch = FakeRoutes("switch", listOf(AudioOutput(AudioOutputKind.SPEAKER, "switch")))
+        val switch = FakeRoutes("switch", listOf(AudioOutput("speaker", AudioOutputKind.SPEAKER, "switch")))
         private val telecom = mutableMapOf<TelecomCallHandle, FakeRoutes>()
         val outputs = VoiceOutputs(
             switch = switch,
@@ -73,7 +73,7 @@ class VoiceOutputsTest {
             scope = scope.backgroundScope,
             makeTelecom = { handle, _ ->
                 telecom.getOrPut(handle) {
-                    FakeRoutes("telecom", listOf(AudioOutput(AudioOutputKind.EARPIECE, "telecom")))
+                    FakeRoutes("telecom", listOf(AudioOutput("earpiece", AudioOutputKind.EARPIECE, "telecom")))
                 }
             },
         )
@@ -155,6 +155,22 @@ class VoiceOutputsTest {
         runCurrent()
         assertEquals("no Telecom call owns audio now", null, w.ownership.owner.value)
         assertEquals("switch", w.routeName())
+    }
+
+    @Test
+    fun twoBluetoothDevicesStayApartByIdNotByKind() = runTest {
+        val first = AudioOutput("bt-1", AudioOutputKind.BLUETOOTH, "Buds A")
+        val second = AudioOutput("bt-2", AudioOutputKind.BLUETOOTH, "Buds B")
+        val speaker = AudioOutput("speaker", AudioOutputKind.SPEAKER, "Phone speaker")
+        val switch = FakeRoutes("switch", listOf(first, second, speaker))
+        val outputs = VoiceOutputs(switch = switch, ownership = CallAudioOwnership(), scope = backgroundScope)
+        runCurrent()
+
+        assertEquals(listOf("bt-1", "bt-2", "speaker"), outputs.available().map { it.id })
+        assertEquals("bt-1", outputs.selectedId())
+        outputs.select("bt-2")
+        assertEquals(listOf(second), switch.selected)
+        assertEquals("bt-2", outputs.selectedId())
     }
 
     @Test
