@@ -977,6 +977,13 @@ impl State {
         });
     }
 
+    /// The running replay start left a buffer nobody wants: its stop runs now, ahead of whatever
+    /// waits.
+    pub(crate) fn w4_replay_stop_first(&mut self) {
+        self.w4.replay_running = true;
+        self.push_effect(Effect::StopReplay);
+    }
+
     /// A replay start or stop finished: the one waiting, if any, runs.
     pub(crate) fn w4_replay_op_done(&mut self) {
         self.w4.replay_running = false;
