@@ -97,7 +97,7 @@ class RemoteContentFlowJvmTest {
             start(MobileConfig(dir.path, "Semaphore-Android/0.0.0 (JVM test)", "JVM remote test", "0.0.0"), secrets, Clock, pipe, null)
         }.also { it.allowPrivateMediaThroughJna() }
         val core = host.core()
-        val pictures = RemotePictureLoader({ url, kind -> host.thirdPartyImage(url, kind.ffi()) }, scope, maxSide = 320)
+        val pictures = RemotePictureLoader({ url, kind -> host.thirdPartyImage(url, kind.ffi()) }, scope, maxSide = { 320 })
         val remote = RemoteContent(
             wrap(CoreRemoteContent(core)),
             HostThirdPartySwitch(host, core),

@@ -252,6 +252,9 @@ class TabletLayoutRobolectricTest {
         )
     }
 
+    // Guards the layout and the navigator: one composition crosses the width ranges without
+    // resetting the stack, the draft and its selection, or the open menu. It cannot tell whether the
+    // activity restarts (DeviceUnfoldTest does), and the real panes' focus is LoungeUnfoldTest's.
     @Test
     fun phoneToTabletAndBackKeepsTheOpenChannelTheDraftSelectionAndTheOpenMessageMenu() {
         width.value = WidthRange.Phone

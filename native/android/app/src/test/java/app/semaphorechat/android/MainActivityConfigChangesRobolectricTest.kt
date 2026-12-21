@@ -10,7 +10,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,8 +18,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * MainActivity survives the configuration changes a rotation, a fold or a moved split-screen
- * divider make, and a fullscreen share still restores the orientation it found.
+ * MainActivity declares the configuration changes a rotation, a fold (also onto a screen of
+ * another density or colour mode) or a moved split-screen divider make, and a fullscreen share
+ * keeps and restores the orientation it found. The activity really surviving them is
+ * DeviceUnfoldTest's; this class only reads the manifest and drives the fullscreen controller.
  */
 @RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -29,19 +30,20 @@ class MainActivityConfigChangesRobolectricTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun mainActivityHandlesOnlyOrientationAndWindowSizeChanges() {
+    fun mainActivityHandlesOnlyOrientationWindowSizeDensityAndColorModeChanges() {
         val app = RuntimeEnvironment.getApplication()
         val info = app.packageManager.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
         val expected = ActivityInfo.CONFIG_ORIENTATION or
             ActivityInfo.CONFIG_SCREEN_SIZE or
             ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or
-            ActivityInfo.CONFIG_SCREEN_LAYOUT
+            ActivityInfo.CONFIG_SCREEN_LAYOUT or
+            ActivityInfo.CONFIG_DENSITY or
+            ActivityInfo.CONFIG_COLOR_MODE
         // Robolectric's PackageManager also reports the MNC/MCC bits on an activity that declares
-        // configChanges; the four declared flags are the rest.
+        // configChanges; the six declared flags are the rest.
         val declared = info.configChanges and (ActivityInfo.CONFIG_MCC or ActivityInfo.CONFIG_MNC).inv()
         assertEquals("MainActivity's configChanges", expected, declared)
         assertEquals(0, info.configChanges and ActivityInfo.CONFIG_UI_MODE)
-        assertEquals(0, info.configChanges and ActivityInfo.CONFIG_DENSITY)
     }
 
     @Test
@@ -57,9 +59,10 @@ class MainActivityConfigChangesRobolectricTest {
                 activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0,
             )
 
-            // The landscape switch is a configuration change MainActivity handles itself, as its
-            // configChanges declares: the activity and window survive it, and a repeated enter
-            // keeps the orientation that was there before fullscreen.
+            // After the landscape switch (delivered to onConfigurationChanged, as for an activity
+            // that handles it) a repeated enter keeps the orientation from before fullscreen,
+            // not the landscape it set itself. This plain activity is not MainActivity: it does
+            // not prove MainActivity is not recreated.
             val changed = Configuration(activity.resources.configuration).apply {
                 orientation = Configuration.ORIENTATION_LANDSCAPE
                 val swap = screenWidthDp
@@ -73,7 +76,6 @@ class MainActivityConfigChangesRobolectricTest {
             onConfigurationChanged.invoke(activity, changed)
             window.enter()
             assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
-            assertFalse("not being recreated", activity.isChangingConfigurations)
 
             window.exit()
             assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)

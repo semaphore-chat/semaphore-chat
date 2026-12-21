@@ -420,12 +420,12 @@ object SemaphoreHost {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         // Opened files left by an earlier run (another session's, maybe) go first.
         val files = FileOpener(app, core).also { runCatching { it.clear() } }
-        val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = imageSide(app))
-        val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = screenSide(app))
+        val images = AttachmentLoader({ fileId, thumbnail -> core.file(fileId, thumbnail) }, modelScope, maxSide = { imageSide(app) })
+        val viewerPictures = ViewerPictureLoader({ fileId -> core.file(fileId, false) }, modelScope, maxSide = { screenSide(app) })
         val fetchAvatar: suspend (String, Boolean) -> ByteArray = { fileId, thumbnail -> core.file(fileId, thumbnail) }
         val avatars = AvatarLoaders(
-            small = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Md), budgetBytes = smallAvatarCacheBytes(), cover = true),
-            large = AttachmentLoader(fetchAvatar, modelScope, maxSide = avatarSide(app, Tokens.Avatar.Xl), budgetBytes = largeAvatarCacheBytes(), cover = true),
+            small = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Md) }, budgetBytes = smallAvatarCacheBytes(), cover = true),
+            large = AttachmentLoader(fetchAvatar, modelScope, maxSide = { avatarSide(app, Tokens.Avatar.Xl) }, budgetBytes = largeAvatarCacheBytes(), cover = true),
         )
         // The network back: pictures that failed while it was gone, and still on screen, try again.
         val network = connectivity?.let {
@@ -436,7 +436,7 @@ object SemaphoreHost {
         }
         // Pictures from other sites: only ever through the library's gate, off until core's rule
         // says otherwise for the account signed in (RemoteContent).
-        val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = imageSide(app))
+        val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = { imageSide(app) })
         val remoteContent = RemoteContent(
             core = CoreRemoteContent(core),
             switch = HostThirdPartySwitch(started, core),

@@ -321,8 +321,8 @@ entry with the scenario's incoming request on its badge, Accept on Pending, Add 
 username, and Block (confirmed) then Unblock on a friend's profile. The other side of each request
 is the scenario's: the fake server serves one signed-in user, not a second live client.
 
-`DeviceUnfoldTest` unfolds and folds the phone with `wm size` (800 dp, back, 1250 dp, back; the window is
-always reset, also on failure): MainActivity handles the size change itself, so the activity stays the same
+`DeviceUnfoldTest` unfolds and folds the phone with `wm size` (800 dp, back, 1250 dp, back), each size also at
+another density with `wm density` (the window and the density are always reset, also on failure): MainActivity handles the size change itself, so the activity stays the same
 instance, and a channel's composer and a settings page's field keep their typed text and their focus.
 
 `DeviceCallTeardownTest` joins the LiveKit stack's room 12 times (`teardownRuns=<n>` in
