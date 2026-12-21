@@ -29,6 +29,7 @@ use semaphore_wire::enums::{InstanceRole, MessageRemoval, RbacAction};
 use semaphore_wire::types::{self as wire, MessageDto};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 /// How many reactors a tooltip names: the web's `ReactionTooltip`.
 pub const REACTION_USERS_SHOWN: usize = 15;
@@ -46,13 +47,218 @@ pub(crate) struct PendingEdit {
     shown: Value,
 }
 
-/// A reaction on its way, by message id and emoji.
+/// What the server last confirmed about a message's pin, while commands of mine are unfinished.
 #[derive(Debug, Clone)]
-struct PendingReaction {
+struct ConfirmedPin {
+    pinned: bool,
+    pinned_by: Option<String>,
+    pinned_at: Option<jiff::Timestamp>,
+}
+
+impl ConfirmedPin {
+    fn of(dto: &MessageDto) -> Self {
+        Self {
+            pinned: dto.pinned,
+            pinned_by: dto.pinned_by.clone(),
+            pinned_at: dto.pinned_at,
+        }
+    }
+
+    fn wish(pinned: bool, me: &str, at: jiff::Timestamp) -> Self {
+        Self {
+            pinned,
+            pinned_by: pinned.then(|| me.to_owned()),
+            pinned_at: pinned.then_some(at),
+        }
+    }
+}
+
+fn apply_pin(dto: &mut MessageDto, pin: &ConfirmedPin) {
+    dto.pinned = pin.pinned;
+    dto.pinned_by = pin.pinned_by.clone();
+    dto.pinned_at = pin.pinned_at;
+}
+
+/// A pin or unpin on its way.
+#[derive(Debug)]
+struct PendingPinCommand {
     change: u64,
-    /// A `reactionAdded`/`reactionRemoved` for it arrived meanwhile: the server has spoken, so a
-    /// failed request (a timeout after the server applied it) doesn't roll it back.
+    pinned: bool,
+    /// The time its wish shows.
+    at: jiff::Timestamp,
+    /// It has its turn and its request is out.
+    sent: bool,
+    /// Any pin event for the message arrived since it was sent.
+    event_seen: bool,
+    /// My own event for this command arrived since it was sent.
     heard: bool,
+}
+
+/// How a pin command ended.
+#[derive(Clone, Copy, PartialEq)]
+enum PinEnd {
+    Done,
+    /// The server said it is in that state already.
+    Conflict,
+    Failed,
+    /// Its future was dropped.
+    Dropped,
+}
+
+#[derive(Debug)]
+struct PendingPin {
+    channel_id: String,
+    /// What the server last confirmed: events from anyone, and my own finished calls.
+    confirmed: ConfirmedPin,
+    /// Unfinished commands, in call order.
+    commands: Vec<PendingPinCommand>,
+}
+
+/// A reaction on its way, by message id and emoji.
+#[derive(Debug)]
+struct PendingReactionCommand {
+    change: u64,
+    add: bool,
+    /// Once its request is out: how many reaction events had arrived for the message.
+    sent: Option<u64>,
+}
+
+#[derive(Debug)]
+struct PendingReaction {
+    /// Whether I had reacted with this emoji as last confirmed, events included: where a failed
+    /// request goes back to, so one that timed out after the server applied it stays.
+    confirmed: bool,
+    /// Unfinished commands for this emoji, in call order.
+    commands: Vec<PendingReactionCommand>,
+}
+
+type TurnQueue = Arc<tokio::sync::Mutex<()>>;
+type TurnQueues = HashMap<String, Weak<tokio::sync::Mutex<()>>>;
+
+fn turn_queue(queues: &mut TurnQueues, message_id: &str) -> TurnQueue {
+    forget_unused_queues(queues);
+    if let Some(queue) = queues.get(message_id).and_then(Weak::upgrade) {
+        return queue;
+    }
+    let queue = Arc::new(tokio::sync::Mutex::new(()));
+    queues.insert(message_id.to_owned(), Arc::downgrade(&queue));
+    queue
+}
+
+fn forget_unused_queues(queues: &mut TurnQueues) {
+    queues.retain(|_, queue| queue.strong_count() > 0);
+}
+
+/// Cleans up after a pin/unpin command whose future was dropped, and releases its turn.
+struct PinTurn {
+    core: Core,
+    message_id: String,
+    change: u64,
+    epoch: u64,
+    queue: Option<TurnQueue>,
+    locked: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl PinTurn {
+    fn new(core: Core, message_id: String, change: u64, epoch: u64, queue: TurnQueue) -> Self {
+        Self {
+            core,
+            message_id,
+            change,
+            epoch,
+            queue: Some(queue),
+            locked: None,
+        }
+    }
+
+    async fn lock(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            self.locked = Some(queue.lock_owned().await);
+        }
+    }
+}
+
+impl Drop for PinTurn {
+    fn drop(&mut self) {
+        // A panic that poisoned the lock is unwinding: don't panic again.
+        if self.core.state_poisoned() {
+            return;
+        }
+        self.core.write(|state, _| {
+            if state.session_epoch != self.epoch {
+                return;
+            }
+            state.end_pin_command(&self.message_id, self.change, PinEnd::Dropped);
+        });
+        self.locked = None;
+        self.queue = None;
+        self.core.write(|state, _| {
+            if state.session_epoch != self.epoch {
+                return;
+            }
+            forget_unused_queues(&mut state.actions.pin_queues);
+        });
+    }
+}
+
+/// Cleans up after a reaction command whose future was dropped, and releases its turn.
+struct ReactionTurn {
+    core: Core,
+    message_id: String,
+    emoji: String,
+    change: u64,
+    epoch: u64,
+    queue: Option<TurnQueue>,
+    locked: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl ReactionTurn {
+    fn new(
+        core: Core,
+        message_id: String,
+        emoji: String,
+        change: u64,
+        epoch: u64,
+        queue: TurnQueue,
+    ) -> Self {
+        Self {
+            core,
+            message_id,
+            emoji,
+            change,
+            epoch,
+            queue: Some(queue),
+            locked: None,
+        }
+    }
+
+    async fn lock(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            self.locked = Some(queue.lock_owned().await);
+        }
+    }
+}
+
+impl Drop for ReactionTurn {
+    fn drop(&mut self) {
+        if self.core.state_poisoned() {
+            return;
+        }
+        self.core.write(|state, _| {
+            if state.session_epoch != self.epoch {
+                return;
+            }
+            state.drop_reaction_command(&self.message_id, &self.emoji, self.change);
+        });
+        self.locked = None;
+        self.queue = None;
+        self.core.write(|state, _| {
+            if state.session_epoch != self.epoch {
+                return;
+            }
+            forget_unused_queues(&mut state.actions.reaction_queues);
+        });
+    }
 }
 
 /// What these commands keep between calls. Forgotten at sign-out.
@@ -60,9 +266,57 @@ struct PendingReaction {
 pub(crate) struct ActionsState {
     /// By message id, the newest edit. A row here shows `edit_pending`.
     pub pending_edits: HashMap<String, PendingEdit>,
+    pending_pins: HashMap<String, PendingPin>,
+    pin_queues: TurnQueues,
     pending_reactions: HashMap<(String, String), PendingReaction>,
+    reaction_queues: TurnQueues,
+    /// Counts reaction events per message while a reaction command of mine is unfinished.
+    reaction_events: HashMap<String, u64>,
     /// The reaction tooltips read lately, by message id and emoji, newest last.
     watched_reactions: Vec<(String, String)>,
+}
+
+impl ActionsState {
+    fn reaction_wishes(&self, message_id: &str) -> Vec<(String, bool)> {
+        self.pending_reactions
+            .iter()
+            .filter(|((id, _), _)| id == message_id)
+            .filter_map(|((_, emoji), pending)| {
+                pending
+                    .commands
+                    .last()
+                    .map(|command| (emoji.clone(), command.add))
+            })
+            .collect()
+    }
+}
+
+fn set_reaction_membership(dto: &mut MessageDto, me: &str, emoji: &str, mine: bool) {
+    match dto
+        .reactions
+        .iter_mut()
+        .find(|reaction| reaction.emoji == emoji)
+    {
+        Some(reaction) => {
+            reaction.user_ids.retain(|id| id != me);
+            if mine {
+                reaction.user_ids.push(me.to_owned());
+            }
+        }
+        None if mine => dto.reactions.push(wire::ReactionDto {
+            emoji: emoji.to_owned(),
+            user_ids: vec![me.to_owned()],
+        }),
+        None => {}
+    }
+    dto.reactions
+        .retain(|reaction| !reaction.user_ids.is_empty());
+}
+
+fn has_my_reaction(reactions: &[wire::ReactionDto], emoji: &str, me: &str) -> bool {
+    reactions
+        .iter()
+        .any(|reaction| reaction.emoji == emoji && reaction.user_ids.iter().any(|id| id == me))
 }
 
 fn failed(message: impl Into<String>) -> CoreError {
@@ -93,11 +347,6 @@ fn copy_edit_fields(from: &MessageDto, to: &mut MessageDto) {
     to.spans = from.spans.clone();
     to.edited_at = from.edited_at;
     to.attachments = from.attachments.clone();
-}
-
-/// The fields a pin or unpin writes.
-fn pin_fields(dto: &MessageDto) -> Value {
-    serde_json::json!([dto.pinned, dto.pinned_by, dto.pinned_at])
 }
 
 /// The conversation a message belongs to, for looking up its community's emoji.
@@ -161,6 +410,9 @@ impl State {
 
     /// Replaces a message wherever it's loaded, with what the server sent.
     pub(crate) fn replace_everywhere(&mut self, dto: &MessageDto) {
+        let mut dto = dto.clone();
+        self.adopt_whole_message(&mut dto);
+        let dto = &dto;
         for window in self.windows.values_mut() {
             window.note_update(&dto.id, Some(dto.clone()));
             window.update(dto.clone(), None);
@@ -210,15 +462,281 @@ impl State {
             .is_some_and(|dto| fields(&dto) == *shown)
     }
 
-    /// A `reactionAdded` or `reactionRemoved` arrived: a request on its way for the same reaction
-    /// no longer rolls back if it fails.
-    pub(crate) fn heard_reaction(&mut self, message_id: &str, emoji: &str) {
+    /// A `reactionAdded` or `reactionRemoved` arrived: an answer to a request sent before it may
+    /// carry an older list.
+    pub(crate) fn heard_reaction(&mut self, message_id: &str) {
+        if let Some(events) = self.actions.reaction_events.get_mut(message_id) {
+            *events += 1;
+        }
+    }
+
+    pub(crate) fn confirm_reaction_added(
+        &mut self,
+        message_id: &str,
+        reaction: &wire::ReactionDto,
+    ) {
+        let mine = reaction.user_ids.iter().any(|id| id == self.me_id());
         if let Some(pending) = self
             .actions
             .pending_reactions
-            .get_mut(&(message_id.to_owned(), emoji.to_owned()))
+            .get_mut(&(message_id.to_owned(), reaction.emoji.clone()))
         {
-            pending.heard = true;
+            pending.confirmed = mine;
+        }
+    }
+
+    pub(crate) fn confirm_reactions(&mut self, message_id: &str, reactions: &[wire::ReactionDto]) {
+        let me = self.me_id().to_owned();
+        for ((id, emoji), pending) in &mut self.actions.pending_reactions {
+            if id == message_id {
+                pending.confirmed = has_my_reaction(reactions, emoji, &me);
+            }
+        }
+    }
+
+    /// Re-applies my unfinished reaction wishes on top of a whole reaction list.
+    pub(crate) fn reapply_pending_reactions(&mut self, message_id: &str) {
+        let wishes = self.actions.reaction_wishes(message_id);
+        if wishes.is_empty() {
+            return;
+        }
+        let me = self.me_id().to_owned();
+        self.edit_everywhere(message_id, |dto| {
+            for (emoji, mine) in &wishes {
+                set_reaction_membership(dto, &me, emoji, *mine);
+            }
+        });
+    }
+
+    /// A `messagePinned`/`messageUnpinned` arrived. While a pin command of mine is unfinished,
+    /// it updates what the server confirmed instead of the row; true when it did.
+    pub(crate) fn pin_event(
+        &mut self,
+        message_id: &str,
+        pinned: bool,
+        by: &str,
+        at: Option<jiff::Timestamp>,
+    ) -> bool {
+        let me = self.me_id().to_owned();
+        let Some(pending) = self.actions.pending_pins.get_mut(message_id) else {
+            return false;
+        };
+        pending.confirmed = if pinned {
+            ConfirmedPin {
+                pinned: true,
+                pinned_by: Some(by.to_owned()),
+                pinned_at: at,
+            }
+        } else {
+            ConfirmedPin {
+                pinned: false,
+                pinned_by: None,
+                pinned_at: None,
+            }
+        };
+        for command in pending.commands.iter_mut().filter(|command| command.sent) {
+            command.event_seen = true;
+            command.heard |= by == me && command.pinned == pinned;
+        }
+        true
+    }
+
+    /// A whole message came in (a read, an update): it is what the server confirms now, and my
+    /// unfinished wishes go on top of it again.
+    pub(crate) fn adopt_whole_message(&mut self, dto: &mut MessageDto) {
+        let me = self.me_id().to_owned();
+        if let Some(pending) = self.actions.pending_pins.get_mut(&dto.id) {
+            pending.confirmed = ConfirmedPin::of(dto);
+            if let Some(last) = pending.commands.last() {
+                apply_pin(dto, &ConfirmedPin::wish(last.pinned, &me, last.at));
+            }
+        }
+        for ((id, emoji), pending) in &mut self.actions.pending_reactions {
+            if *id != dto.id {
+                continue;
+            }
+            pending.confirmed = has_my_reaction(&dto.reactions, emoji, &me);
+            if let Some(last) = pending.commands.last() {
+                set_reaction_membership(dto, &me, emoji, last.add);
+            }
+        }
+    }
+
+    /// Takes this command's turn for a pin: true when it should send. Only a command with a newer
+    /// one waiting is skipped; whether the server confirmed that state is only a guess.
+    fn begin_pin_command(&mut self, message_id: &str, change: u64) -> bool {
+        let Some(pending) = self.actions.pending_pins.get_mut(message_id) else {
+            return false;
+        };
+        let Some(index) = pending
+            .commands
+            .iter()
+            .position(|command| command.change == change)
+        else {
+            return false;
+        };
+        if index + 1 < pending.commands.len() {
+            pending.commands.remove(index);
+            return false;
+        }
+        // Older ones that never had their turn are void, so call order holds.
+        pending.commands.drain(..index);
+        pending.commands[0].sent = true;
+        true
+    }
+
+    /// A pin command ended. Whatever the last one of a message ends in but a clean success, the
+    /// row goes to the best known state and the message is read again, which has the last word.
+    /// Returns true when this was the last command and the message is confirmed pinned.
+    fn end_pin_command(&mut self, message_id: &str, change: u64, end: PinEnd) -> bool {
+        let me = self.me_id().to_owned();
+        let Some(pending) = self.actions.pending_pins.get_mut(message_id) else {
+            return false;
+        };
+        let Some(index) = pending
+            .commands
+            .iter()
+            .position(|command| command.change == change)
+        else {
+            return false;
+        };
+        let command = pending.commands.remove(index);
+        let wish = ConfirmedPin::wish(command.pinned, &me, command.at);
+        let applied = match end {
+            PinEnd::Done => !command.heard,
+            PinEnd::Conflict => !command.event_seen,
+            PinEnd::Failed | PinEnd::Dropped => false,
+        };
+        if applied {
+            pending.confirmed = wish.clone();
+        }
+        if !pending.commands.is_empty() {
+            return false;
+        }
+        let confirmed = pending.confirmed.clone();
+        let channel_id = pending.channel_id.clone();
+        self.actions.pending_pins.remove(message_id);
+        let show = match end {
+            PinEnd::Done | PinEnd::Conflict if applied => Some(wish),
+            PinEnd::Dropped if command.sent && !command.event_seen => None,
+            _ => Some(confirmed.clone()),
+        };
+        if let Some(show) = show {
+            self.edit_everywhere(message_id, |dto| apply_pin(dto, &show));
+        }
+        if end != PinEnd::Done && (end != PinEnd::Dropped || command.sent) {
+            self.push_effect(crate::client::Effect::RefetchMessage(message_id.to_owned()));
+        }
+        self.invalidate(&keys::scoped(keys::PINS, &channel_id));
+        confirmed.pinned
+    }
+
+    pub(crate) fn reaction_event_count(&self, message_id: &str) -> u64 {
+        self.actions
+            .reaction_events
+            .get(message_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Takes this command's turn for a reaction: Some(event count) when it should send. As with
+    /// pins, only a command with a newer one waiting is skipped.
+    fn begin_reaction_command(
+        &mut self,
+        message_id: &str,
+        emoji: &str,
+        change: u64,
+    ) -> Option<u64> {
+        let events = self.reaction_event_count(message_id);
+        let pending = self
+            .actions
+            .pending_reactions
+            .get_mut(&(message_id.to_owned(), emoji.to_owned()))?;
+        let index = pending
+            .commands
+            .iter()
+            .position(|command| command.change == change)?;
+        if index + 1 < pending.commands.len() {
+            pending.commands.remove(index);
+            return None;
+        }
+        pending.commands.drain(..index);
+        pending.commands[0].sent = Some(events);
+        Some(events)
+    }
+
+    /// Takes a reaction command off its list: it, what was confirmed before, and whether newer
+    /// ones remain. `answered` is my membership in the server's answer, kept as confirmed when
+    /// newer commands remain.
+    fn take_reaction_command(
+        &mut self,
+        message_id: &str,
+        emoji: &str,
+        change: u64,
+        answered: Option<bool>,
+    ) -> Option<(PendingReactionCommand, bool, bool)> {
+        let key = (message_id.to_owned(), emoji.to_owned());
+        let pending = self.actions.pending_reactions.get_mut(&key)?;
+        let index = pending
+            .commands
+            .iter()
+            .position(|command| command.change == change)?;
+        let command = pending.commands.remove(index);
+        let confirmed = pending.confirmed;
+        let remaining = !pending.commands.is_empty();
+        if remaining && let Some(mine) = answered {
+            pending.confirmed = mine;
+        }
+        if !remaining {
+            self.actions.pending_reactions.remove(&key);
+            if !self
+                .actions
+                .pending_reactions
+                .keys()
+                .any(|(id, _)| id == message_id)
+            {
+                self.actions.reaction_events.remove(message_id);
+            }
+        }
+        Some((command, confirmed, remaining))
+    }
+
+    /// Back to what the server confirmed for my reaction, and the message read again.
+    fn reaction_to_confirmed(
+        &mut self,
+        message_id: &str,
+        emoji: &str,
+        confirmed: bool,
+        read: bool,
+    ) {
+        let me = self.me_id().to_owned();
+        self.edit_everywhere(message_id, |dto| {
+            set_reaction_membership(dto, &me, emoji, confirmed);
+        });
+        self.reaction_users_changed(Some(message_id));
+        if read {
+            self.push_effect(crate::client::Effect::RefetchMessage(message_id.to_owned()));
+        }
+    }
+
+    /// A reaction command's future was dropped. If it was the last, the row takes what the server
+    /// confirmed when the request never went out or an event came meanwhile; one that went out is
+    /// read again.
+    fn drop_reaction_command(&mut self, message_id: &str, emoji: &str, change: u64) {
+        let events = self.reaction_event_count(message_id);
+        let Some((command, confirmed, remaining)) =
+            self.take_reaction_command(message_id, emoji, change, None)
+        else {
+            return;
+        };
+        if remaining {
+            return;
+        }
+        let event_seen = command.sent.is_some_and(|at| events > at);
+        if command.sent.is_none() || event_seen {
+            self.reaction_to_confirmed(message_id, emoji, confirmed, command.sent.is_some());
+        } else {
+            self.push_effect(crate::client::Effect::RefetchMessage(message_id.to_owned()));
         }
     }
 
@@ -404,21 +922,7 @@ impl State {
     fn set_my_reaction(&mut self, message_id: &str, emoji: &str, mine: bool) {
         let me = self.me_id().to_owned();
         self.edit_everywhere(message_id, |dto| {
-            match dto.reactions.iter_mut().find(|r| r.emoji == emoji) {
-                Some(reaction) => {
-                    reaction.user_ids.retain(|id| *id != me);
-                    if mine {
-                        reaction.user_ids.push(me.clone());
-                    }
-                }
-                None if mine => dto.reactions.push(wire::ReactionDto {
-                    emoji: emoji.to_owned(),
-                    user_ids: vec![me.clone()],
-                }),
-                None => {}
-            }
-            dto.reactions
-                .retain(|reaction| !reaction.user_ids.is_empty());
+            set_reaction_membership(dto, &me, emoji, mine);
         });
         self.reaction_users_changed(Some(message_id));
     }
@@ -779,6 +1283,7 @@ impl Core {
                 .channel_id
                 .clone()
                 .ok_or_else(|| failed("only channel messages can be pinned"))?;
+            let confirmed = ConfirmedPin::of(&dto);
             // An unpin leaves the pins list at once; kept to put back.
             let key = keys::scoped(keys::PINS, &channel_id);
             let unlisted = if pinned {
@@ -804,11 +1309,43 @@ impl Core {
                 dto.pinned_by = pinned.then(|| me.clone());
                 dto.pinned_at = pinned.then_some(at);
             });
-            let shown = state.find_message(&message_id).map(|dto| pin_fields(&dto));
-            Ok((dto, channel_id, unlisted, shown))
+            let change = state.next_change();
+            let epoch = state.session_epoch;
+            let queue = turn_queue(&mut state.actions.pin_queues, &message_id);
+            let pending = state
+                .actions
+                .pending_pins
+                .entry(message_id.clone())
+                .or_insert_with(|| PendingPin {
+                    channel_id: channel_id.clone(),
+                    confirmed,
+                    commands: Vec::new(),
+                });
+            pending.commands.push(PendingPinCommand {
+                change,
+                pinned,
+                at,
+                sent: false,
+                event_seen: false,
+                heard: false,
+            });
+            Ok((channel_id, unlisted, change, epoch, queue))
         })?;
-        let (original, channel_id, unlisted, shown) = begun;
-        let result = if pinned {
+        let (channel_id, unlisted, change, epoch, queue) = begun;
+        let mut turn = PinTurn::new(self.clone(), message_id.clone(), change, epoch, queue);
+        turn.lock().await;
+        let step = self.write(|state, _| {
+            if state.session_epoch != epoch {
+                return None;
+            }
+            Some(state.begin_pin_command(&message_id, change))
+        });
+        match step {
+            None => return self.same_session(epoch),
+            Some(false) => return Ok(()),
+            Some(true) => {}
+        }
+        let outcome = if pinned {
             services
                 .backend
                 .moderation_controller_pin_message(
@@ -825,42 +1362,34 @@ impl Core {
                 )
                 .await
         }
-        .map_err(|error| self.backend_failed(error));
+        .map(|_| ());
+        // A 409 here means the server is already in the state asked for.
+        let (end, result) = match outcome {
+            Ok(()) => (PinEnd::Done, Ok(())),
+            Err(error) if error.status == 409 => (PinEnd::Conflict, Ok(())),
+            Err(error) => (PinEnd::Failed, Err(self.backend_failed(error))),
+        };
         self.write(|state, _| {
-            let key = keys::scoped(keys::PINS, &channel_id);
-            match &result {
-                Ok(_) => {
-                    state.invalidate(&key);
-                }
-                Err(_) => {
-                    if shown
-                        .as_ref()
-                        .is_some_and(|shown| state.still_shown(&message_id, pin_fields, shown))
-                    {
-                        let (was, by, at) = (
-                            original.pinned,
-                            original.pinned_by.clone(),
-                            original.pinned_at,
-                        );
-                        state.edit_everywhere(&message_id, |dto| {
-                            dto.pinned = was;
-                            dto.pinned_by = by.clone();
-                            dto.pinned_at = at;
-                        });
-                    }
-                    if let Some((index, pin)) = unlisted
-                        && let Some(pins) = state.cache.pins_mut(&key)
-                        && !pins.iter().any(|listed| listed.id == pin.id)
-                    {
-                        pins.insert(index.min(pins.len()), pin);
-                        state.view_changed(ViewKey::Pins {
-                            channel_id: channel_id.clone(),
-                        });
-                    }
-                }
+            if state.session_epoch != epoch {
+                return;
+            }
+            let confirmed_pinned = state.end_pin_command(&message_id, change, end);
+            // A refused unpin goes back to the list only if the message is still pinned.
+            if end == PinEnd::Failed
+                && confirmed_pinned
+                && let Some((index, pin)) = unlisted
+                && let key = keys::scoped(keys::PINS, &channel_id)
+                && let Some(pins) = state.cache.pins_mut(&key)
+                && !pins.iter().any(|listed| listed.id == pin.id)
+            {
+                pins.insert(index.min(pins.len()), pin);
+                state.view_changed(ViewKey::Pins {
+                    channel_id: channel_id.clone(),
+                });
             }
         });
-        result.map(|_| ())
+        self.same_session(epoch)?;
+        result
     }
 
     /// A channel's pinned messages, oldest pin first. Fetched on first read; re-read after
@@ -984,19 +1513,63 @@ impl Core {
         if self.reacted(&message_id, &emoji) == add {
             return Ok(());
         }
-        let key = (message_id.clone(), emoji.clone());
-        let change = self.write(|state, _| {
+        let begun = self.write(|state, _| {
+            let epoch = state.session_epoch;
+            let key = (message_id.clone(), emoji.clone());
+            let confirmed = if state.actions.pending_reactions.contains_key(&key) {
+                false
+            } else {
+                let me = state.me_id().to_owned();
+                state.find_message(&message_id).is_some_and(|dto| {
+                    dto.reactions.iter().any(|reaction| {
+                        reaction.emoji == emoji && reaction.user_ids.iter().any(|id| id == &me)
+                    })
+                })
+            };
             state.set_my_reaction(&message_id, &emoji, add);
             let change = state.next_change();
-            state.actions.pending_reactions.insert(
-                key.clone(),
-                PendingReaction {
-                    change,
-                    heard: false,
-                },
-            );
-            change
+            let queue = turn_queue(&mut state.actions.reaction_queues, &message_id);
+            state
+                .actions
+                .reaction_events
+                .entry(message_id.clone())
+                .or_insert(0);
+            let pending = state
+                .actions
+                .pending_reactions
+                .entry(key)
+                .or_insert_with(|| PendingReaction {
+                    confirmed,
+                    commands: Vec::new(),
+                });
+            pending.commands.push(PendingReactionCommand {
+                change,
+                add,
+                sent: None,
+            });
+            (change, epoch, queue)
         });
+        let (change, epoch, queue) = begun;
+        let mut turn = ReactionTurn::new(
+            self.clone(),
+            message_id.clone(),
+            emoji.clone(),
+            change,
+            epoch,
+            queue,
+        );
+        turn.lock().await;
+        let step = self.write(|state, _| {
+            if state.session_epoch != epoch {
+                return None;
+            }
+            Some(state.begin_reaction_command(&message_id, &emoji, change))
+        });
+        let events_at_send = match step {
+            None => return self.same_session(epoch),
+            Some(None) => return Ok(()),
+            Some(Some(events)) => events,
+        };
         let result = if add {
             services
                 .backend
@@ -1016,34 +1589,46 @@ impl Core {
         }
         .map_err(|error| self.backend_failed(error));
         self.write(|state, _| {
-            let pending = match state.actions.pending_reactions.get(&key) {
-                Some(pending) if pending.change == change => {
-                    state.actions.pending_reactions.remove(&key)
-                }
-                // A later request for the same reaction owns it now.
-                _ => None,
+            if state.session_epoch != epoch {
+                return;
+            }
+            let me = state.me_id().to_owned();
+            let current_events = state.reaction_event_count(&message_id);
+            let answer_membership = result
+                .as_ref()
+                .ok()
+                .map(|answer| has_my_reaction(&answer.reactions, &emoji, &me));
+            let Some((_, confirmed, remaining)) =
+                state.take_reaction_command(&message_id, &emoji, change, answer_membership)
+            else {
+                return;
             };
             match &result {
                 Ok(answer) => {
-                    let reactions = answer.reactions.clone();
-                    state.edit_everywhere(&answer.id, |dto| dto.reactions = reactions.clone());
+                    if current_events > events_at_send {
+                        let mine = answer_membership.unwrap_or(false);
+                        state.edit_everywhere(&answer.id, |dto| {
+                            set_reaction_membership(dto, &me, &emoji, mine);
+                        });
+                    } else {
+                        let reactions = answer.reactions.clone();
+                        state.edit_everywhere(&answer.id, |dto| {
+                            dto.reactions = reactions.clone();
+                        });
+                    }
+                    state.reapply_pending_reactions(&answer.id);
                     state.reaction_users_changed(Some(&answer.id));
                 }
-                // Back only if this is still the newest request, the server hasn't said anything
-                // about this reaction since, and the row still shows the change.
+                // Back only my membership of this emoji, to what was last confirmed, and only
+                // when no newer command for it is waiting; the message is read again.
                 Err(_) => {
-                    let still_shown = state.find_message(&message_id).is_some_and(|dto| {
-                        dto.reactions.iter().any(|reaction| {
-                            reaction.emoji == emoji
-                                && reaction.user_ids.iter().any(|id| id == state.me_id())
-                        }) == add
-                    });
-                    if pending.is_some_and(|pending| !pending.heard) && still_shown {
-                        state.set_my_reaction(&message_id, &emoji, !add);
+                    if !remaining {
+                        state.reaction_to_confirmed(&message_id, &emoji, confirmed, true);
                     }
                 }
             }
         });
+        self.same_session(epoch)?;
         result.map(|_| ())
     }
 
