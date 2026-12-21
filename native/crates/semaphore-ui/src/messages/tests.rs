@@ -3247,3 +3247,108 @@ fn a_webhook_then_a_person_does_not_group(cx: &mut TestAppContext) {
     ];
     assert_eq!(grouped(rows, cx), [false, false]);
 }
+
+#[gpui_kit::test]
+fn a_row_carries_the_full_date_and_a_thread_footer_its_last_reply(cx: &mut TestAppContext) {
+    let (rows, _) = fixture::conversation();
+    let threaded = rows
+        .iter()
+        .find(|row| row.reply_count > 0)
+        .expect("a threaded row")
+        .seq;
+    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    scroll_to(&view, threaded, 0., cx);
+    let full = view.read_with(cx, |view, _| {
+        let row = view.shared.rows.borrow().by_seq(threaded).cloned();
+        let row = row.expect("the threaded row");
+        view.shared.prepared_for(&row).full_time.clone()
+    });
+    assert!(full.contains(", 20") && full.contains(" at "), "{full}");
+    cx.update(|window, _| {
+        assert!(
+            window
+                .try_find(("thread-last-reply", threaded as u64))
+                .is_some(),
+            "no last reply beside the count"
+        );
+    });
+}
+
+#[test]
+fn a_failed_send_says_why() {
+    let reason = |code: &str, message: &str, retry_after_ms: Option<u64>| {
+        super::row::failed_reason(&semaphore_core::model::ErrorView {
+            code: code.into(),
+            message: message.into(),
+            retryable: true,
+            retry_after_ms,
+        })
+    };
+    let cases = [
+        (
+            "SLOWMODE",
+            "Slowmode is enabled.",
+            Some(29_200),
+            "slow mode is on, wait 30 seconds",
+        ),
+        (
+            "RATE_LIMITED",
+            "Too many",
+            Some(1_000),
+            "you're sending too fast, wait 1 second",
+        ),
+        (
+            "TIMED_OUT",
+            "Timed out",
+            Some(61_000),
+            "you're timed out for 2 minutes",
+        ),
+        (
+            "SLOWMODE",
+            "x",
+            Some(3_600_000),
+            "slow mode is on, wait 1 hour",
+        ),
+        (
+            "SLOWMODE",
+            "x",
+            Some(3_600_001),
+            "slow mode is on, wait 2 hours",
+        ),
+        (
+            "MESSAGE_TOO_LONG",
+            "shorter please",
+            None,
+            "the message is too long",
+        ),
+        ("NOT_CONNECTED", "Not connected.", None, "you're offline"),
+        (
+            "ACK_TIMEOUT",
+            "Timed out.",
+            None,
+            "the server didn't answer",
+        ),
+        // The server's words otherwise, and when slow mode comes without a wait.
+        (
+            "SLOWMODE",
+            "Slowmode is enabled.",
+            None,
+            "Slowmode is enabled.",
+        ),
+        (
+            "FORBIDDEN",
+            "You can't send messages here",
+            None,
+            "You can't send messages here",
+        ),
+    ];
+    for (code, message, wait, why) in cases {
+        assert_eq!(
+            reason(code, message, wait),
+            format!("Failed to send: {why}"),
+            "{code}"
+        );
+    }
+    assert_eq!(reason("INTERNAL", "Failed to send", None), "Failed to send");
+    assert_eq!(reason("UNKNOWN", "", None), "Failed to send");
+}

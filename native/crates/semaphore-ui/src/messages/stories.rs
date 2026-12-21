@@ -1158,6 +1158,13 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-failed", |_, _, cx| {
             StoryList::new(fixture::send_states()).view(cx)
         }),
+        Story::new("messages-failed-reasons", |_, _, cx| {
+            StoryList::new(fixture::failure_reasons()).view(cx)
+        }),
+        Story::new("messages-failed-reasons-narrow", |_, _, cx| {
+            let view = StoryList::new(fixture::failure_reasons()).view(cx);
+            narrow(view, cx)
+        }),
         Story::new("messages-selection", |_, _, cx| with_selection(cx)),
         Story::new("messages-missing-images", |_, _, cx| missing_images(cx)),
         // WT: the image boxes, in every shape the server sends and with a thumbnail or without.

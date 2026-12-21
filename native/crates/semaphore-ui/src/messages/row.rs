@@ -36,7 +36,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::links::check_link;
 use semaphore_core::model::{
-    AttachmentKind, AttachmentView, GifEmbed, LinkPreviewView, MessageRow, ReactionUsers, SendState,
+    AttachmentKind, AttachmentView, ErrorView, GifEmbed, LinkPreviewView, MessageRow,
+    ReactionUsers, SendState,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::chat::{IMAGE_MAX, image_box, strip_bidi};
@@ -90,6 +91,8 @@ pub(crate) struct Prepared {
     /// The words as the kit's segments, and where they sit as drawn.
     pub text: Rc<RowText>,
     pub clock: SharedString,
+    /// The full date and time, for the time's tooltip.
+    pub full_time: SharedString,
     pub author: SharedString,
     pub mentions_me: bool,
 }
@@ -476,6 +479,37 @@ impl Shared {
     }
 }
 
+/// Why a send failed, for the row's red line. The server's words where they say it, else ours.
+/// The wait is the server's at the time it refused: it doesn't count down.
+pub(crate) fn failed_reason(error: &ErrorView) -> String {
+    let wait = error.retry_after_ms.filter(|ms| *ms > 0).map(wait_text);
+    let why = match (error.code.as_str(), wait) {
+        ("SLOWMODE", Some(wait)) => format!("slow mode is on, wait {wait}"),
+        ("RATE_LIMITED", Some(wait)) => format!("you're sending too fast, wait {wait}"),
+        ("TIMED_OUT", Some(wait)) => format!("you're timed out for {wait}"),
+        ("MESSAGE_TOO_LONG", _) => "the message is too long".to_owned(),
+        ("NOT_CONNECTED", _) => "you're offline".to_owned(),
+        ("ACK_TIMEOUT", _) => "the server didn't answer".to_owned(),
+        _ if error.message.is_empty() || error.message == "Failed to send" => {
+            return "Failed to send".to_owned();
+        }
+        _ => error.message.clone(),
+    };
+    format!("Failed to send: {why}")
+}
+
+/// A wait, rounded up so it is never too short: "30 seconds", "5 minutes", "2 hours".
+fn wait_text(ms: u64) -> String {
+    let seconds = ms.div_ceil(1000);
+    let (count, unit) = match seconds {
+        0..60 => (seconds, "second"),
+        60..3600 => (seconds.div_ceil(60), "minute"),
+        _ => (seconds.div_ceil(3600), "hour"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural}")
+}
+
 /// A webhook's name without bidi or control characters (line breaks included), or `None` when
 /// none is left to show.
 fn webhook_name(row: &MessageRow) -> Option<SharedString> {
@@ -524,6 +558,7 @@ fn prepare(row: &MessageRow, shared: &Shared) -> Prepared {
         revision: row.revision,
         text: Rc::new(row_text(row, &shared.me_id)),
         clock: shared.time.clock(row.sent_at_ms).into(),
+        full_time: shared.time.full(row.sent_at_ms).into(),
         author,
         mentions_me: text::mentions_user(row, &shared.me_id),
     }
@@ -1299,24 +1334,47 @@ fn render_thread_footer(shared: &Rc<Shared>, row: &MessageRow, cx: &mut App) -> 
     let event_shared = shared.clone();
     let message_id = row.id.clone();
     let focus = shared.thread_footer_focus(row.seq, cx);
+    let last = row.last_reply_at_ms.map(|at| {
+        format!(
+            "Last reply {}",
+            crate::panel::relative_time(shared.time.now.now_ms(), at)
+        )
+    });
+    let name = match &last {
+        Some(last) => format!("{label}, {last}, open the thread"),
+        None => format!("{label}, open the thread"),
+    };
+    let button = KitButton::new(("thread", row.seq as u64), label)
+        .text()
+        .size(ControlSize::Sm)
+        .start_icon(LoungeIcon::MessagesSquare)
+        .accessibility_label(name)
+        .track_focus(&focus)
+        .on_click(move |_, _, cx| {
+            if let Some(message_id) = message_id.clone() {
+                event_shared.emit(
+                    MessageListEvent::OpenThread {
+                        message_id,
+                        from_replies: true,
+                    },
+                    cx,
+                );
+            }
+        });
+    let last = last.map(|last| {
+        type_text(TEXT_SMALL, last)
+            .id(("thread-last-reply", row.seq as u64))
+            .test_support()
+            .text_color(cx.sem().role.text_secondary)
+    });
     Some(
-        KitButton::new(("thread", row.seq as u64), label.clone())
-            .text()
-            .size(ControlSize::Sm)
-            .start_icon(LoungeIcon::MessagesSquare)
-            .accessibility_label(format!("{label}, open the thread"))
-            .track_focus(&focus)
-            .on_click(move |_, _, cx| {
-                if let Some(message_id) = message_id.clone() {
-                    event_shared.emit(
-                        MessageListEvent::OpenThread {
-                            message_id,
-                            from_replies: true,
-                        },
-                        cx,
-                    );
-                }
-            })
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .child(button)
+            .children(last)
             .into_any_element(),
     )
 }
@@ -1444,6 +1502,7 @@ pub(crate) fn render_row(
         prepared.author.clone(),
         prepared.clock.clone(),
     )
+    .time_label(prepared.full_time.clone())
     .continued(decor.grouped)
     .mentioned(prepared.mentions_me)
     .highlighted(shared.highlight.get() == Some(row.seq))
@@ -1491,11 +1550,7 @@ pub(crate) fn render_row(
     }
     if let SendState::Failed { error } = &row.send_state {
         let nonce = row.client_nonce.clone().unwrap_or_default();
-        kit_row = kit_row.failed_reason(if error.retryable || error.message.is_empty() {
-            "Failed to send".to_owned()
-        } else {
-            format!("Failed to send: {}", error.message)
-        });
+        kit_row = kit_row.failed_reason(failed_reason(error));
         if error.retryable {
             let retry_shared = shared.clone();
             let retry_nonce = nonce.clone();

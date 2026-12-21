@@ -17,6 +17,7 @@ pub(crate) mod stories;
 mod tests;
 
 pub use common::PanelClock;
+pub(crate) use common::relative_time;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
