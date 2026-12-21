@@ -620,6 +620,9 @@ impl State {
             presence.apply(user_id, online, idle);
             self.members_changed(Some(user_id));
             self.w2_presence_changed();
+            if user_id == self.me_id() {
+                self.own_presence_changed();
+            }
         } else {
             self.w2
                 .pending_presence

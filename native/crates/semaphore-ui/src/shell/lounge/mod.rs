@@ -34,6 +34,7 @@ pub use inbox::{
     inbox_time, mention_item, tab_load,
 };
 pub use members_island::MembersIsland;
+pub(crate) use user_card::account_state;
 pub use user_card::{ACCOUNT_MENU_LABEL, UserCard};
 pub use voice_room::VoiceRoomCard;
 

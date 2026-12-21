@@ -610,10 +610,21 @@ impl Shell {
                 _ => None,
             }
         });
-        let line = in_call.then(|| match room_name {
+        let in_call_line = in_call.then(|| match room_name {
             Some(name) => format!("In {name}"),
             None => "In a call".to_owned(),
         });
+        let presence = self.source.own_presence();
+        let (line, online, idle) = super::lounge::account_state(
+            in_call_line,
+            self.source.own_status().as_deref(),
+            !matches!(
+                self.connection,
+                ConnectionState::Disconnected | ConnectionState::Offline
+            ),
+            presence.online,
+            presence.idle,
+        );
         let call = in_call.then_some(CallStatus {
             mic: if voice.server_muted {
                 Mic::ServerMuted
@@ -630,6 +641,8 @@ impl Shell {
             UserCard::new(Some(shown_name(me.display_name.as_deref(), &me.username)))
                 .person(me.id.clone(), me.avatar_file_id.clone())
                 .line(line)
+                .online(online)
+                .idle(idle)
                 .call(call)
                 .menu_focus(&self.account_focus)
                 .account_menu(

@@ -222,11 +222,14 @@ struct You {
     call: Option<CallStatus>,
     /// Online but idle: the away dot and "Idle".
     idle: bool,
+    /// No connection: the grey dot and "Offline".
+    offline: bool,
 }
 
 fn in_call(mic: Mic, deafened: bool) -> You {
     You {
         idle: false,
+        offline: false,
         line: Some("In Squad Up"),
         call: Some(CallStatus {
             mic,
@@ -670,6 +673,7 @@ impl Render for Demo {
             islands = islands.left_footer(
                 UserCard::new(Some("alexk"))
                     .person(YOU, None)
+                    .online(!you.offline)
                     .idle(you.idle)
                     .line(you.line)
                     .call(you.call.clone()),
@@ -862,6 +866,7 @@ pub fn stories() -> Vec<Story> {
                 line: Some("keeping it chill"),
                 call: None,
                 idle: false,
+                offline: false,
             }),
             ..left()
         }),
@@ -871,6 +876,29 @@ pub fn stories() -> Vec<Story> {
                 line: None,
                 call: None,
                 idle: true,
+                offline: false,
+            }),
+            ..left()
+        }),
+        story!("community-left-user-card-offline", || Scene {
+            rooms: Vec::new(),
+            you: Some(You {
+                line: None,
+                call: None,
+                idle: false,
+                offline: true,
+            }),
+            ..left()
+        }),
+        story!("community-left-user-card-long-status", || Scene {
+            rooms: Vec::new(),
+            you: Some(You {
+                line: Some(
+                    "Out for the afternoon, back around five, ping me if the build breaks again"
+                ),
+                call: None,
+                idle: false,
+                offline: false,
             }),
             ..left()
         }),
