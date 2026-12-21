@@ -22,6 +22,8 @@
     <string name="call_channel_description">Shows a voice call in progress</string>
     <string name="channel_incoming_calls">Incoming calls</string>
     <string name="channel_incoming_calls_description">Rings for a direct message call</string>
+    <string name="channel_call_answering">Answering calls</string>
+    <string name="channel_call_answering_description">The call screen that opens when you answer a call from a headset, car or watch</string>
     <string name="channel_call_waiting">Calls while in a call</string>
     <string name="channel_call_waiting_description">A direct message call ringing while you are in another call</string>
     <string name="call_in_progress">In a voice call</string>

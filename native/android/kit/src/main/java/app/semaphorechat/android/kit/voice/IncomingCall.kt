@@ -46,6 +46,9 @@ object IncomingCallText {
     const val JOIN = "Join"
     const val ANSWER = "Answer"
     const val DECLINE = "Decline"
+
+    /** The full-screen screen after an answer from a headset, car or watch, until the call is joined. */
+    const val ANSWERING = "Answering…"
 }
 
 /**
@@ -116,6 +119,8 @@ fun IncomingCallScreen(
     modifier: Modifier = Modifier,
     /** The caller's avatar file id, as [IncomingCallBanner]'s. */
     picture: String? = null,
+    /** The call was answered from a headset, car or watch and is being joined: no buttons, "Answering…". */
+    answering: Boolean = false,
 ) {
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Lg)) {
         Column(
@@ -127,9 +132,9 @@ fun IncomingCallScreen(
             Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(IncomingCallText.calling(name), variant = TextVariant.Title, heading = true)
             }
-            Text(IncomingCallText.kind(isGroup), tone = TextTone.Secondary)
+            Text(if (answering) IncomingCallText.ANSWERING else IncomingCallText.kind(isGroup), tone = TextTone.Secondary)
         }
-        Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
+        if (!answering) Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 Button(
                     IncomingCallText.DECLINE,

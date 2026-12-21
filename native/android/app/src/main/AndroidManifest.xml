@@ -21,6 +21,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- DM calls through Telecom (#1008): a self-managed call needs MANAGE_OWN_CALLS, and the phoneCall
+         foreground type (the ring service, CallService) needs FOREGROUND_SERVICE_PHONE_CALL. core-telecom
+         merges its own backport ConnectionService (BIND_TELECOM_CONNECTION_SERVICE) for Android below 14. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Screen share: the LiveKit SDK's own ScreenCaptureService (merged from its manifest, type
@@ -207,7 +212,15 @@
         <service
             android:name=".CallService"
             android:exported="false"
-            android:foregroundServiceType="camera|microphone|mediaPlayback" />
+            android:foregroundServiceType="camera|microphone|mediaPlayback|phoneCall" />
+
+        <!-- Keeps the process running while a DM rings through Telecom, so a headset, car or watch
+             Answer always reaches the app (a cached process is frozen: the Telecom spike). Started
+             only for a ring that Telecom holds; stopped when the call is answered, declined or over. -->
+        <service
+            android:name=".RingService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall" />
 
         <!-- A message notification's Reply and Mark as read: started only by this app's own
              notification actions, for as long as the send or read mark takes (a short service,
