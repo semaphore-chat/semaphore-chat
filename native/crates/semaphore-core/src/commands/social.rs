@@ -19,7 +19,9 @@ use semaphore_wire::enums::{FriendshipDirection, FriendshipStatus};
 use semaphore_wire::types as wire;
 
 /// No input for this long makes the user idle, as the web's `useActivityDetector`. A hidden or
-/// minimised window is idle at once. The app watches input and calls [`Core::set_idle`].
+/// minimised window is idle at once. The app watches input and calls [`Core::set_idle`]. The
+/// server shows the user as idle to others once every live connection has been idle past its
+/// own five-minute grace.
 pub const IDLE_AFTER_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Clone, Copy)]
@@ -49,12 +51,12 @@ impl State {
         }
     }
 
-    fn friend_online(&self, user_id: &str) -> bool {
+    fn friend_presence(&self, user_id: &str) -> (bool, bool) {
         self.cache
             .presence(&keys::op(keys::PRESENCE))
-            .and_then(|presence| presence.get(user_id))
-            .copied()
-            .unwrap_or(false)
+            .map_or((false, false), |presence| {
+                (presence.is_online(user_id), presence.is_idle(user_id))
+            })
     }
 
     /// Presence changed: friends show it. Their view is told to read again, which lays the new
@@ -64,7 +66,9 @@ impl State {
         if !self.w2.pending_presence.is_empty()
             && let Some(presence) = self.cache.presence_mut(&keys::op(keys::PRESENCE))
         {
-            presence.extend(self.w2.pending_presence.drain());
+            for (user_id, (online, idle)) in self.w2.pending_presence.drain() {
+                presence.apply(&user_id, online, idle);
+            }
         }
         if self.cache.friends(&keys::op(keys::FRIENDS)).is_some() {
             self.view_changed(ViewKey::Friends);
@@ -153,27 +157,31 @@ impl Core {
                 friends: data
                     .friends
                     .iter()
-                    .map(|friend| FriendRow {
-                        friendship_id: friend.friendship_id.clone(),
-                        user: UserView {
-                            id: friend.id.clone(),
-                            username: friend.username.clone(),
-                            display_name: friend.display_name.clone(),
-                            avatar_file_id: friend.avatar_url.clone(),
-                        },
-                        online: state.friend_online(&friend.id),
-                        status: friend
-                            .status
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|status| !status.is_empty())
-                            .map(str::to_owned),
-                        last_seen_ms: friend.last_seen.map(|at| at.as_millisecond()),
-                        busy: state
-                            .w2
-                            .busy_friendships
-                            .contains_key(&friend.friendship_id)
-                            || state.w2.busy_blocks.contains_key(&friend.id),
+                    .map(|friend| {
+                        let (online, idle) = state.friend_presence(&friend.id);
+                        FriendRow {
+                            friendship_id: friend.friendship_id.clone(),
+                            user: UserView {
+                                id: friend.id.clone(),
+                                username: friend.username.clone(),
+                                display_name: friend.display_name.clone(),
+                                avatar_file_id: friend.avatar_url.clone(),
+                            },
+                            online,
+                            idle,
+                            status: friend
+                                .status
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|status| !status.is_empty())
+                                .map(str::to_owned),
+                            last_seen_ms: friend.last_seen.map(|at| at.as_millisecond()),
+                            busy: state
+                                .w2
+                                .busy_friendships
+                                .contains_key(&friend.friendship_id)
+                                || state.w2.busy_blocks.contains_key(&friend.id),
+                        }
                     })
                     .collect(),
                 incoming: data
@@ -336,7 +344,8 @@ impl Core {
     }
 
     /// The user went idle, or came back. Sent to the server at once and with every later
-    /// heartbeat. The server shows no one as idle; it only stops push notifications meanwhile.
+    /// heartbeat. The server shows the user as idle once every live connection has been idle for
+    /// five minutes; meanwhile idle stops push notifications.
     pub fn set_idle(&self, idle: bool) {
         self.queue_idle(idle);
     }

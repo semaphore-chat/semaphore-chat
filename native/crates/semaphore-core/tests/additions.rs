@@ -688,6 +688,84 @@ async fn online_comes_from_presence_and_follows_events() {
     ));
 }
 
+#[tokio::test]
+async fn idle_is_a_subset_of_online_and_follows_status_events() {
+    let mut rig = Rig::new().signed_in().await;
+    set_members(&rig, 2);
+    rig.backend
+        .bulk_presence
+        .lock()
+        .unwrap()
+        .insert("user-0".into(), true);
+    rig.backend
+        .bulk_idle
+        .lock()
+        .unwrap()
+        .insert("user-0".into());
+    let list = read_members(&mut rig).await;
+    assert!(list.members[0].online && list.members[0].idle);
+    assert!(!list.members[1].online && !list.members[1].idle);
+
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "user-1", "status": "online" }),
+    ));
+    let member = &rig.core.members("comm".into()).unwrap().members[1];
+    assert!(member.online && !member.idle);
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "user-1", "status": "idle" }),
+    ));
+    let member = &rig.core.members("comm".into()).unwrap().members[1];
+    assert!(member.online && member.idle);
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "user-1", "status": "online" }),
+    ));
+    let member = &rig.core.members("comm".into()).unwrap().members[1];
+    assert!(member.online && !member.idle, "active again");
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "user-1", "status": "idle" }),
+    ));
+    rig.core
+        .ingest(event("userOffline", json!({ "userId": "user-1" })));
+    let member = &rig.core.members("comm".into()).unwrap().members[1];
+    assert!(!member.online, "an old server's userOffline has no status");
+    assert!(!member.idle, "offline clears idle");
+
+    rig.core.ingest(event(
+        "userOffline",
+        json!({ "userId": "user-0", "status": "offline" }),
+    ));
+    let member = &rig.core.members("comm".into()).unwrap().members[0];
+    assert!(!member.online && !member.idle);
+}
+
+#[tokio::test]
+async fn an_old_servers_presence_reads_as_nobody_idle() {
+    let mut rig = Rig::new().signed_in().await;
+    set_members(&rig, 2);
+    // A server before `idleUserIds` sends only `presence`.
+    let old: semaphore_wire::BulkPresenceResponseDto =
+        serde_json::from_value(json!({ "presence": { "user-1": true } }))
+            .expect("an old server's bulk presence decodes");
+    assert!(old.idle_user_ids.is_empty());
+    rig.backend
+        .bulk_presence
+        .lock()
+        .unwrap()
+        .insert("user-1".into(), true);
+    let list = read_members(&mut rig).await;
+    assert!(list.members[1].online && !list.members[1].idle);
+
+    // `userOnline` with no `status` is online, not idle.
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": "user-0" })));
+    let member = &rig.core.members("comm".into()).unwrap().members[0];
+    assert!(member.online && !member.idle);
+}
+
 fn presence_error(status: u16) -> semaphore_core::backend::BackendError {
     semaphore_core::backend::BackendError {
         status,
@@ -835,6 +913,50 @@ async fn presence_heard_before_the_map_is_not_lost() {
     release_again.send(()).unwrap();
     settle.await.unwrap();
     assert!(rig.core.members("comm".into()).unwrap().members[1].online);
+}
+
+/// An idle change that comes while the map is on its way goes on top of a non-idle answer.
+#[tokio::test]
+async fn idle_heard_before_the_map_is_not_lost() {
+    let rig = Rig::new().signed_in().await;
+    set_members(&rig, 2);
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.presence_gate.lock().unwrap() = Some(gate);
+    assert_eq!(rig.core.members("comm".into()), None);
+    let core = rig.core.clone();
+    let settle = tokio::spawn(async move { core.run_until_idle().await });
+    let requests = || rig.backend.bulk_presence_requests.load(Ordering::SeqCst);
+    while requests() == 0 {
+        tokio::task::yield_now().await;
+    }
+    // The answer on its way says user-1 is online, not idle; meanwhile they go idle.
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "user-1", "status": "idle" }),
+    ));
+    rig.backend
+        .bulk_presence
+        .lock()
+        .unwrap()
+        .insert("user-1".into(), true);
+    rig.backend
+        .bulk_idle
+        .lock()
+        .unwrap()
+        .insert("user-1".into());
+    let (release_again, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.presence_gate.lock().unwrap() = Some(gate);
+    release.send(()).unwrap();
+    while requests() < 2 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(rig.core.members_presence(), LoadState::Ready);
+    let member = &rig.core.members("comm".into()).unwrap().members[1];
+    assert!(member.online && member.idle, "idle laid over the answer");
+    release_again.send(()).unwrap();
+    settle.await.unwrap();
+    let member = &rig.core.members("comm".into()).unwrap().members[1];
+    assert!(member.online && member.idle);
 }
 
 /// Waiting events are dropped on a disconnect: the next answer is newer than any of them.

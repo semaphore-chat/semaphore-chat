@@ -6,8 +6,10 @@ use super::{LoadState, UserView};
 pub struct FriendRow {
     pub friendship_id: String,
     pub user: UserView,
-    /// Online or idle: the server tells no one apart from the other, so idle shows as online.
+    /// Online now (idle included).
     pub online: bool,
+    /// Online, but idle: the server shows them away.
+    pub idle: bool,
     /// The friend's own status line ("back at 9"), if they set one.
     pub status: Option<String>,
     /// When the server last saw them, for "seen 2h ago" on an offline row.

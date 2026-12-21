@@ -44,9 +44,13 @@ impl State {
     fn is_online(&self, user_id: &str) -> bool {
         self.cache
             .presence(&keys::op(keys::PRESENCE))
-            .and_then(|presence| presence.get(user_id))
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|presence| presence.is_online(user_id))
+    }
+
+    fn is_idle(&self, user_id: &str) -> bool {
+        self.cache
+            .presence(&keys::op(keys::PRESENCE))
+            .is_some_and(|presence| presence.is_idle(user_id))
     }
 
     fn dm_row(&self, group: &wire::DmGroupResponseDto) -> DmRow {
@@ -61,6 +65,7 @@ impl State {
         let online = !group.is_group
             && members.len() == 1
             && members.iter().all(|member| self.is_online(&member.id));
+        let idle = online && members.iter().all(|member| self.is_idle(&member.id));
         DmRow {
             id: group.id.clone(),
             name: group.name.clone().filter(|name| !name.is_empty()),
@@ -79,6 +84,7 @@ impl State {
             unread,
             mentions,
             online,
+            idle,
         }
     }
 

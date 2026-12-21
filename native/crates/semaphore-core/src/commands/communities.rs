@@ -137,7 +137,7 @@ impl Core {
             state.ensure_query(presence_key.clone());
             let me_id = state.me_id().to_owned();
             let pages = state.cache.members(&key)?;
-            let online = state.cache.presence(&presence_key);
+            let presence = state.cache.presence(&presence_key);
             let members = pages
                 .members
                 .iter()
@@ -171,10 +171,8 @@ impl Core {
                         status: user.and_then(|user| user.status.clone()),
                         // This client is connected even before the map says so.
                         online: member.user_id == me_id
-                            || online
-                                .and_then(|online| online.get(&member.user_id))
-                                .copied()
-                                .unwrap_or(false),
+                            || presence.is_some_and(|presence| presence.is_online(&member.user_id)),
+                        idle: presence.is_some_and(|presence| presence.is_idle(&member.user_id)),
                         display_role,
                         roles,
                         joined_at_ms: Some(member.joined_at.as_millisecond()),

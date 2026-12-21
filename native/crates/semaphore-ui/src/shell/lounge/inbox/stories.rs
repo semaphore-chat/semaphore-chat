@@ -62,6 +62,7 @@ fn dm(
         unread,
         mentions: 0,
         online,
+        idle: false,
     }
 }
 

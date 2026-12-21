@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use semaphore_fake_server::{FakeServer, entity_uuid, message_uuid};
+use semaphore_fake_server::{FakeServer, PresenceStatus, entity_uuid, message_uuid};
 use serde_json::{Value, json};
 
 fn id(readable: &str) -> String {
@@ -1524,6 +1524,69 @@ async fn presence_online_is_recorded_and_acknowledged() {
     assert_eq!(
         idle,
         vec![json!({ "idle": true }), json!({ "idle": false })]
+    );
+}
+
+#[tokio::test]
+async fn presence_reports_idle_users_and_sends_status_events() {
+    let (server, client, base) = showcase().await;
+    let mut me = connect_as(&base, &id("me")).await;
+    let priya = id("u-priya");
+
+    assert!(server.set_idle(&priya, true));
+    let (_, args) = parse_event(&me.next_text().await).expect("an event frame");
+    assert_eq!(args[0], "userOnline");
+    assert_eq!(args[1]["userId"], priya);
+    assert_eq!(args[1]["status"], "idle");
+    let (_, body) = get(&client, &base, "/api/presence/users/bulk").await;
+    assert_eq!(body["presence"][priya.as_str()], true);
+    assert!(
+        body["idleUserIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value.as_str() == Some(priya.as_str()))
+    );
+
+    assert!(server.set_idle(&priya, false));
+    let (_, args) = parse_event(&me.next_text().await).expect("an event frame");
+    assert_eq!(args[0], "userOnline");
+    assert_eq!(args[1]["status"], "online");
+    let (_, body) = get(&client, &base, "/api/presence/users/bulk").await;
+    assert!(
+        !body["idleUserIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value.as_str() == Some(priya.as_str()))
+    );
+
+    assert!(server.set_presence(&priya, PresenceStatus::Offline));
+    let (_, args) = parse_event(&me.next_text().await).expect("an event frame");
+    assert_eq!(args[0], "userOffline");
+    assert_eq!(args[1]["status"], "offline");
+    let (_, body) = get(&client, &base, "/api/presence/users/bulk").await;
+    assert!(body["presence"].get(priya.as_str()).is_none());
+
+    // The control does the same for a slice script.
+    let (status, _) = post(
+        &client,
+        &base,
+        "/__control/set_idle",
+        json!({ "userId": priya, "idle": true }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, args) = parse_event(&me.next_text().await).expect("an event frame");
+    assert_eq!(args[0], "userOnline");
+    assert_eq!(args[1]["status"], "idle");
+    let (_, body) = get(&client, &base, "/api/presence/users/bulk").await;
+    assert!(
+        body["idleUserIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value.as_str() == Some(priya.as_str()))
     );
 }
 

@@ -400,6 +400,15 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `PresenceStatus`: online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline".
+        PresenceStatus {
+            Online = "online",
+            Idle = "idle",
+            Offline = "offline",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `RbacAction`
         RbacAction {
             DeleteMessage = "DELETE_MESSAGE",
@@ -1319,6 +1328,13 @@ pub mod types {
     ///`BulkPresenceResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct BulkPresenceResponseDto {
+        ///The subset of the true presence keys whose user is idle. Idle users remain true in presence. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "idleUserIds",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub idle_user_ids: ::std::vec::Vec<::std::string::String>,
         pub presence: ::std::collections::HashMap<::std::string::String, bool>,
     }
     ///`CaptureReplayDto`
@@ -1743,6 +1759,9 @@ pub mod types {
     ///`CommunityPresenceResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CommunityPresenceResponseDto {
+        ///The subset of onlineUserIds whose user is idle. Idle users are still counted as online.
+        #[serde(rename = "idleUserIds")]
+        pub idle_user_ids: ::std::vec::Vec<::std::string::String>,
         ///Total members of the community.
         #[serde(rename = "memberCount")]
         pub member_count: i64,
@@ -8183,6 +8202,9 @@ pub mod types {
             default
         )]
         pub display_name: ::std::option::Option<::std::string::String>,
+        ///online or idle on USER_ONLINE; offline on USER_OFFLINE. Always sent by the server.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub status: ::std::option::Option<semaphore_wire::enums::PresenceStatus>,
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
@@ -8193,6 +8215,9 @@ pub mod types {
     pub struct UserPresenceResponseDto {
         #[serde(rename = "isOnline")]
         pub is_online: bool,
+        ///online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline". Missing on a server older than this field (below the contract's floor): None.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub status: ::std::option::Option<semaphore_wire::enums::PresenceStatus>,
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }

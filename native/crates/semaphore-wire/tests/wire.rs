@@ -5,9 +5,9 @@
 //! the server really sent, so these tests fail if a newer server could break a client.
 
 use semaphore_wire::{
-    AnchoredMessagesResponseDto, CommunitySearchResultDto, MessageDto, MessageReactionsDto,
-    PaginatedMessagesResponseDto, ThreadRepliesResponseDto,
-    enums::{ErrorCode, SpanType},
+    AnchoredMessagesResponseDto, BulkPresenceResponseDto, CommunitySearchResultDto, MessageDto,
+    MessageReactionsDto, PaginatedMessagesResponseDto, ThreadRepliesResponseDto,
+    enums::{ErrorCode, PresenceStatus, SpanType},
     events::ServerEvent,
 };
 use serde_json::{Value, json};
@@ -140,6 +140,33 @@ fn decoding_never_fails() {
             assert!(!error.is_empty(), "the deserializer's error is kept");
         }
         other => panic!("a wrong-typed payload must be Malformed, got {other:?}"),
+    }
+}
+
+#[test]
+fn presence_decodes_an_old_server_and_the_new_status_fields() {
+    // A server before `idleUserIds` sends only `presence`: nobody is idle.
+    let old: BulkPresenceResponseDto =
+        serde_json::from_value(json!({ "presence": { "u-1": true } }))
+            .expect("an old server's bulk presence decodes");
+    assert!(old.presence["u-1"]);
+    assert!(old.idle_user_ids.is_empty());
+
+    let current: BulkPresenceResponseDto = serde_json::from_value(json!({
+        "presence": { "u-1": true, "u-2": true },
+        "idleUserIds": ["u-1"],
+    }))
+    .expect("a current bulk presence decodes");
+    assert_eq!(current.idle_user_ids, ["u-1"]);
+
+    // `userOnline` without `status` is from a server before it: the client reads it as online.
+    match ServerEvent::decode("userOnline", json!({ "userId": "u-1" })) {
+        ServerEvent::UserOnline(payload) => assert!(payload.status.is_none()),
+        other => panic!("expected userOnline, got {other:?}"),
+    }
+    match ServerEvent::decode("userOnline", json!({ "userId": "u-1", "status": "idle" })) {
+        ServerEvent::UserOnline(payload) => assert_eq!(payload.status, Some(PresenceStatus::Idle)),
+        other => panic!("expected userOnline, got {other:?}"),
     }
 }
 

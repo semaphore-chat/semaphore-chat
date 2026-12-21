@@ -257,14 +257,13 @@ async fn members_of_community(
     )
 }
 
-/// The sandbox's rule: `me`, and anyone with a status, is online. Only the online are listed.
+/// Only the online are listed; the idle ones are a subset of them.
 async fn bulk_presence(State(inner): State<Arc<Inner>>) -> Response {
-    let scenario = &inner.scenario;
-    let online: HashMap<&str, bool> = std::iter::once(&scenario.me)
-        .chain(scenario.users.iter().filter(|user| user.status.is_some()))
-        .map(|user| (user.id.as_str(), true))
-        .collect();
-    json_response(StatusCode::OK, json!({ "presence": online }))
+    let (presence, idle_user_ids) = lock(&inner.presence).bulk();
+    json_response(
+        StatusCode::OK,
+        json!({ "presence": presence, "idleUserIds": idle_user_ids }),
+    )
 }
 
 async fn notification_count(State(inner): State<Arc<Inner>>) -> Response {

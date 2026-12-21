@@ -1,6 +1,6 @@
 # The contract every generator reads. Update only with scripts/pin-contract.sh <git-ref>.
 ref=origin/main
-commit=f3c75eeaf6a433c1466889112e7bb430cbd19ec9
-openapi.json=0530ee39c6f085801304b57e3133e76aac7e29990d8609bb089367f8d0a26855
+commit=141f47562d13e7b8ef4822ed074a0d491da99b55
+openapi.json=87569d9ee5824badfd7d68eb561cba61d29583a6468c76a7024d7c91593ec1ff
 socket-events.json=3d03f5ba943519fd529a942a3ee1bb2170faed53770ec4b76a60545da1dbde4c
-wire-contract.md=7afb12c40605daa10fb9d64d63ef7cff2a0c828be56a4f8d02a056439c321a41
+wire-contract.md=abc57dd80eab5e702045cc4dea5fa954558b4de15315ed7615538324fdac4b45

@@ -32,7 +32,7 @@ class InboxMappingTest {
     private val ben = UserView("u-ben", "benny", null, null)
 
     private fun dm(id: String, group: Boolean, members: List<UserView>, last: DmPreview? = null, unread: UInt = 0u, online: Boolean = false, name: String? = null) =
-        DmRow(id, name, group, members, last, unread, 0u, online)
+        DmRow(id, name, group, members, last, unread, 0u, online, false)
 
     private fun notification(id: String, kind: NotificationKind, conversation: Conversation, read: Boolean = false, channel: String? = "general", author: UserView = ava, preview: String = "hi") =
         NotificationRow(id, kind, author, MessageLink("c", conversation, "m"), null, channel, preview, 1_000L, read)

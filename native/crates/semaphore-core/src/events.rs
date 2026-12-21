@@ -15,7 +15,7 @@ use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey}
 use crate::platform::ReadMark;
 use crate::realtime::RealtimeEvent;
 use crate::store::Window;
-use semaphore_wire::enums::{NotificationType, NotificationsReadScope};
+use semaphore_wire::enums::{NotificationType, NotificationsReadScope, PresenceStatus};
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types::{self as wire, MessageDto, ReauthenticateResultDto};
 
@@ -607,17 +607,22 @@ impl State {
         }
     }
 
-    /// Direct, as these fire on every connect and disconnect in the instance. Before the map has
-    /// loaded they wait, and go on top of it when it comes (`w2_presence_changed`).
-    fn on_presence(&mut self, user_id: &str, online: bool) {
+    /// Direct, as these fire on every connect, disconnect and online<->idle change in the
+    /// instance. `None` (a server without `status`) is online. Before the map has loaded they
+    /// wait, and go on top of it when it comes (`w2_presence_changed`).
+    fn on_presence(&mut self, user_id: &str, status: Option<PresenceStatus>) {
+        let online = !matches!(status, Some(PresenceStatus::Offline));
+        let idle = matches!(status, Some(PresenceStatus::Idle));
         let key = keys::op(keys::PRESENCE);
         self.note_direct_update(&key);
         if let Some(presence) = self.cache.presence_mut(&key) {
-            presence.insert(user_id.to_owned(), online);
+            presence.apply(user_id, online, idle);
             self.members_changed(Some(user_id));
             self.w2_presence_changed();
         } else {
-            self.w2.pending_presence.insert(user_id.to_owned(), online);
+            self.w2
+                .pending_presence
+                .insert(user_id.to_owned(), (online, idle));
         }
     }
 
@@ -851,8 +856,10 @@ impl State {
                 self.token_expires_at_ms = Some(event.expires_at.as_millisecond().max(0) as u64);
                 self.push_effect(Effect::RefreshToken);
             }
-            ServerEvent::UserOnline(event) => self.on_presence(&event.user_id, true),
-            ServerEvent::UserOffline(event) => self.on_presence(&event.user_id, false),
+            ServerEvent::UserOnline(event) => self.on_presence(&event.user_id, event.status),
+            ServerEvent::UserOffline(event) => {
+                self.on_presence(&event.user_id, Some(PresenceStatus::Offline))
+            }
             // The reason is kept for the end of the session: it picks which of our sentences the
             // sign-in screen says, and ends nothing (the refused refresh does). Only a live
             // session has one; the last event wins.
