@@ -34,7 +34,7 @@ The native clients are still a **preview** next to the Electron app, which stays
 
 ### Security
 
-- **The notifications list now follows channel access.** It could list a notification for a channel the user could no longer see. (#1218)
+- **The notifications list follows channel access.** (#1218)
 - **The replay recorder's `golang.org/x/net` is 0.64.0** for CVE-2026-97044 and CVE-2026-97047. (#1340)
 - **Network addresses are redacted from the native apps' logs and voice diagnostics report,** which also carries no room ids. (#1223, #1286)
 - **Dependencies:** `tar` 8, `semver` 7.8.6 and `minimatch` 11.0.10 are forced through pnpm overrides. (#1382)
@@ -57,7 +57,7 @@ The native clients are still a **preview** next to the Electron app, which stays
 - **Admin and settings:** reset a user's password with a visible, generated password you can copy; last seen in the user list; instance invites with no community, copied when created; the Banned number on the dashboard opens the banned users; each right in settings works on its own (add people to a private channel, remove them, see timeouts). (#1374, #1372)
 - **A blocked 1:1 DM shows a notice with Unblock.** (#1288, #1281)
 - **Typing stops showing after 5 seconds without typing,** not only when you send. (#1208)
-- **Middle-click paste on Linux,** pasting the text you last selected; selecting text makes it available to other apps. A password field never shares its text.
+- **Middle-click paste on Linux,** pasting the text you last selected; selecting text makes it available to other apps. A password field never shares its text. (#1361)
 - **Debug logging for 24 hours and log export,** with debug lines for connections, REST, voice and the platform. (#1339, #1342)
 - **Role pills in the members list stay within two fifths of the row** beside long names. (#1227)
 
@@ -98,9 +98,9 @@ The native clients are still a **preview** next to the Electron app, which stays
 - **The `general` channel can't be deleted** (it can still be renamed); the server refuses it and the desktop app no longer offers it. (#1371, #1374)
 - **An @here or @channel mention says "mentioned everyone"** in the web and native apps. (#1367, #1370)
 - **The Android app's notification sound choice is gone,** replaced by a link to Android's notification settings. Android decides the sound, so the choice did nothing on the phone. (#1370)
-- **The native apps' @ and # suggestions put the best match first:** an exact name, then names that start with what you typed, people ahead of groups and `@here`.
+- **The native apps' @ and # suggestions put the best match first:** an exact name, then names that start with what you typed, people ahead of groups and `@here`. (#1361)
 - **The native apps use the server's upload limit** in both composers, instead of a fixed 10 MB (see Fixed). (#1198)
-- **The Android app lets you remove an upload while it is waiting or in progress.** A message left with no text, files or replies is deleted, as in the web app.
+- **The Android app lets you remove an upload while it is waiting or in progress.** A message left with no text, files or replies is deleted, as in the web app. (#1361)
 - **Invites in the native apps follow the server's community rules.** (#1263)
 - **A server refusal of a settings change shows only the server's words,** without a code prefix, in the native apps. (#1305)
 - **An instance owner can moderate past rank,** and Remove timeout follows who set it, in the native apps. (#1278)
@@ -113,7 +113,7 @@ The native clients are still a **preview** next to the Electron app, which stays
 
 ### Fixed
 
-- **Desktop uploads over 10 MB work again.** Released desktop builds (0.13.4 and earlier) refuse any file over 10 MB, whatever the server allows (up to 1 GB), and the server never saw the upload. The native desktop and Android composers now use the server's limit, and the error names it ("exceeds the 5 MB size limit"). If you can't update yet, upload large files from the web app. (#1198, issue #1412)
+- **The native desktop app uploads files over 10 MB.** Released native desktop builds (0.13.4 and earlier) refuse any file over 10 MB, whatever the server allows (up to 1 GB), and the server never saw the upload. The native desktop and Android composers now use the server's limit, and the error names it ("exceeds the 5 MB size limit"). If you can't update yet, upload large files from the web app. (#1198, issue #1412)
 - **Screen shares from the native desktop apps ramp to their bitrate, so they and their replays stop macroblocking.** The sending connection had no maximum, so a 3440x1440 share at 60 fps sent its top layer at about 1.6 Mbps against the 17.3 Mbps it is allowed; it now has a 100 Mbps ceiling and the top layer reaches its rate within seconds. Replays of busy desktop shares get bigger (up to about 2 MB a second); static screens stay small. (#1201, #1156)
 - **The native apps' mic works again after a moderator's mute or a timeout ends,** and you can join a voice channel to listen without the right to speak. The mic button says "You can't speak here right now" when you can't. On Android the mic no longer opens by itself when a mute is lifted. (#1347, #1363)
 - **The native apps now really count as idle,** and idle lasts through heartbeats and reconnects. (#1390)
