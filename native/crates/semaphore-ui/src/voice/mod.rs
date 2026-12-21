@@ -47,11 +47,12 @@ pub use menu::{
     toggled_volume,
 };
 pub use model::{
-    CANNOT_SPEAK_REASON, CallViewPrefs, NoController, PttState, QualityLevel, ShareLook,
-    StageLayout, StageMode, StageView, StreamKind, TileDemand, TileFilter, VoiceController,
-    VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles, camera_label, cannot_speak,
-    display_name, drop_unpublished, filter_tiles, grid_columns, mic_blocked_reason, published,
-    screen_label,
+    CANNOT_SHARE_REASON, CANNOT_SPEAK_REASON, CANNOT_VIDEO_REASON, CallViewPrefs, NoController,
+    PttState, QualityLevel, ShareLook, StageLayout, StageMode, StageView, StreamKind, TileDemand,
+    TileFilter, VoiceController, VoiceStageModel, Watch, WatchSet, bar_subtitle, build_tiles,
+    camera_label, camera_label_for, cannot_speak, display_name, drop_unpublished, filter_tiles,
+    grid_columns, mic_blocked_reason, published, screen_label, screen_label_for,
+    speak_blocked_reason, timed_out_reason,
 };
 pub use offer::OfferRow;
 pub use picker::{

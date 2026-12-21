@@ -348,6 +348,10 @@ struct Wanted {
     ptt_pressed: bool,
     input_device: Option<String>,
     output_device: Option<String>,
+    /// The chosen mic isn't plugged in: the call is on the system default until it is back. The
+    /// choice itself stays, so its return can be told from a stranger's.
+    input_gone: bool,
+    output_gone: bool,
     demands: HashMap<String, VideoDemand>,
     /// The streams the user watches: only those are received, besides mics and the soundboard.
     watched: Vec<WatchedStream>,
@@ -1123,7 +1127,12 @@ impl LiveKitEngine {
             "audio device changed kind=input default={}",
             device.is_none()
         );
-        lock(&self.inner.wanted).input_device = device;
+        {
+            let mut wanted = lock(&self.inner.wanted);
+            wanted.input_device = device;
+            // A new choice starts afresh: the next poll finds out whether it is plugged in.
+            wanted.input_gone = false;
+        }
         self.inner.input_lost.store(true, Ordering::Relaxed);
         self.inner.reopen_lost_streams();
     }
@@ -1133,7 +1142,11 @@ impl LiveKitEngine {
             "audio device changed kind=output default={}",
             device.is_none()
         );
-        lock(&self.inner.wanted).output_device = device;
+        {
+            let mut wanted = lock(&self.inner.wanted);
+            wanted.output_device = device;
+            wanted.output_gone = false;
+        }
         self.inner.output_lost.store(true, Ordering::Relaxed);
         self.inner.reopen_lost_streams();
     }
@@ -2666,7 +2679,10 @@ impl Inner {
 
     fn open_input(&self, mic_tx: mpsc::Sender<Vec<i16>>) {
         *lock(&self.mic_tx) = Some(mic_tx.clone());
-        let device = lock(&self.wanted).input_device.clone();
+        let device = {
+            let wanted = lock(&self.wanted);
+            wanted.input_device.clone().filter(|_| !wanted.input_gone)
+        };
         log::debug!("audio device pick kind=input default={}", device.is_none());
         let gate = self.mic_gate.clone();
         let apm = lock(&self.apm).clone();
@@ -2716,7 +2732,10 @@ impl Inner {
     }
 
     fn open_output(&self) {
-        let device = lock(&self.wanted).output_device.clone();
+        let device = {
+            let wanted = lock(&self.wanted);
+            wanted.output_device.clone().filter(|_| !wanted.output_gone)
+        };
         log::debug!("audio device pick kind=output default={}", device.is_none());
         let mixer = self.mixer.clone();
         let render_latency = self.render_latency.clone();
@@ -2783,53 +2802,74 @@ impl Inner {
 
     /// Hot-plug. Neither cpal nor the SDK has a device-changed event we can trust everywhere, so
     /// this polls: a plugged-in headset shows in the list within `device_poll`, and if the device
-    /// in use goes away the call falls back to the system default.
+    /// in use goes away the call falls back to the system default, and goes back to the chosen
+    /// one when it returns (`apply_devices`).
     async fn watch_devices(self: Arc<Self>) {
         let mut interval = tokio::time::interval(self.device_poll);
-        let mut last: Option<AudioDevices> = None;
+        let mut watch = DeviceWatch::default();
         loop {
             interval.tick().await;
             let io = self.io.clone();
             let Ok(Ok(devices)) = tokio::task::spawn_blocking(move || io.devices()).await else {
                 continue;
             };
-            if last.as_ref() != Some(&devices) {
-                let default_changed = last.as_ref().is_some_and(|previous| {
-                    default_of(&previous.inputs) != default_of(&devices.inputs)
-                        || default_of(&previous.outputs) != default_of(&devices.outputs)
-                });
-                {
-                    let mut wanted = lock(&self.wanted);
-                    if let Some(id) = wanted.input_device.clone()
-                        && !devices.inputs.iter().any(|device| device.id == id)
-                    {
-                        log::info!("selected mic {id} is gone, using the default");
-                        wanted.input_device = None;
-                        self.input_lost.store(true, Ordering::Relaxed);
-                    }
-                    if let Some(id) = wanted.output_device.clone()
-                        && !devices.outputs.iter().any(|device| device.id == id)
-                    {
-                        log::info!("selected speakers {id} are gone, using the default");
-                        wanted.output_device = None;
-                        self.output_lost.store(true, Ordering::Relaxed);
-                    }
-                    if default_changed {
-                        log::debug!("audio default device changed");
-                        // A stream on "the default" must move when the default does.
-                        if wanted.input_device.is_none() {
-                            self.input_lost.store(true, Ordering::Relaxed);
-                        }
-                        if wanted.output_device.is_none() {
-                            self.output_lost.store(true, Ordering::Relaxed);
-                        }
-                    }
-                }
-                self.update_snapshot(|snapshot| snapshot.devices = devices.clone());
-                last = Some(devices);
-            }
-            self.reopen_lost_streams();
+            self.apply_devices(&mut watch, devices);
         }
+    }
+
+    /// One poll's list of devices: what the call does about it.
+    ///
+    /// - The chosen device is gone: its stream moves to the default at once (the choice is kept).
+    /// - The chosen device is back: the stream returns to it once it has been listed on
+    ///   `DEVICE_BACK_POLLS` polls in a row, so a headset that drops in and out doesn't restart
+    ///   the stream each time. Only the chosen device's return matters: another device coming
+    ///   and going touches nothing.
+    /// - The system default moved: a stream on "the default" (chosen, or fallen back to) moves
+    ///   with it.
+    fn apply_devices(&self, watch: &mut DeviceWatch, devices: AudioDevices) {
+        let default_changed = watch.last.as_ref().is_some_and(|previous| {
+            default_of(&previous.inputs) != default_of(&devices.inputs)
+                || default_of(&previous.outputs) != default_of(&devices.outputs)
+        });
+        {
+            let mut wanted = lock(&self.wanted);
+            let wanted = &mut *wanted;
+            let input = track_choice(
+                wanted.input_device.as_deref(),
+                &mut wanted.input_gone,
+                &mut watch.input_back,
+                &devices.inputs,
+            );
+            let output = track_choice(
+                wanted.output_device.as_deref(),
+                &mut wanted.output_gone,
+                &mut watch.output_back,
+                &devices.outputs,
+            );
+            if input != ChoiceChange::None {
+                log::info!("the chosen mic is {input:?}");
+                self.input_lost.store(true, Ordering::Relaxed);
+            }
+            if output != ChoiceChange::None {
+                log::info!("the chosen speakers are {output:?}");
+                self.output_lost.store(true, Ordering::Relaxed);
+            }
+            if default_changed {
+                log::debug!("audio default device changed");
+                // A stream on "the default" must move when the default does.
+                if wanted.input_device.is_none() || wanted.input_gone {
+                    self.input_lost.store(true, Ordering::Relaxed);
+                }
+                if wanted.output_device.is_none() || wanted.output_gone {
+                    self.output_lost.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        if watch.last.as_ref() != Some(&devices) {
+            self.update_snapshot(|snapshot| snapshot.devices = devices.clone());
+            watch.last = Some(devices);
+        }
+        self.reopen_lost_streams();
     }
 
     /// Says what `call` is doing, with its number written in the same report: a reader can never
@@ -3034,6 +3074,67 @@ fn server_meant_it(reason: DisconnectReason) -> bool {
             | DisconnectReason::ParticipantRemoved
             | DisconnectReason::RoomDeleted
     )
+}
+
+/// How many polls in a row a chosen device must be listed before the call goes back to it.
+const DEVICE_BACK_POLLS: u8 = 2;
+
+/// What `watch_devices` remembers between polls.
+#[derive(Default)]
+struct DeviceWatch {
+    last: Option<AudioDevices>,
+    /// Polls in a row the chosen mic has been listed again since it went.
+    input_back: u8,
+    output_back: u8,
+}
+
+/// What a poll did to the chosen device's standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChoiceChange {
+    None,
+    /// It was listed and isn't now.
+    Gone,
+    /// It has been listed again, steadily.
+    Back,
+}
+
+/// Updates `gone` from this poll's list for the device the user chose (`None`: the default,
+/// nothing to track).
+fn track_choice(
+    chosen: Option<&str>,
+    gone: &mut bool,
+    back_polls: &mut u8,
+    listed: &[crate::audio::AudioDevice],
+) -> ChoiceChange {
+    let Some(id) = chosen else {
+        *gone = false;
+        *back_polls = 0;
+        return ChoiceChange::None;
+    };
+    let present = listed.iter().any(|device| device.id == id);
+    match (present, *gone) {
+        (false, false) => {
+            *gone = true;
+            *back_polls = 0;
+            ChoiceChange::Gone
+        }
+        (true, true) => {
+            *back_polls += 1;
+            if *back_polls >= DEVICE_BACK_POLLS {
+                *gone = false;
+                *back_polls = 0;
+                ChoiceChange::Back
+            } else {
+                ChoiceChange::None
+            }
+        }
+        // Still away: a glitch's return doesn't count.
+        (false, true) => {
+            *back_polls = 0;
+            ChoiceChange::None
+        }
+        (true, false) => ChoiceChange::None,
+    }
 }
 
 fn default_of(devices: &[crate::audio::AudioDevice]) -> Option<&str> {
@@ -4656,5 +4757,205 @@ mod tests {
                 && error.is_none()),
             "{seen:?}"
         );
+    }
+    // ---- Hot-plug: a chosen device that comes back. ----
+
+    /// A call's audio on a virtual card with a USB headset, polled by hand.
+    struct Plugged {
+        io: crate::audio::virtual_io::VirtualIo,
+        engine: LiveKitEngine,
+        watch: DeviceWatch,
+        _mic_rx: mpsc::Receiver<Vec<i16>>,
+    }
+
+    impl Plugged {
+        /// The headset chosen for both mic and speakers, with audio open on it.
+        fn chosen() -> Self {
+            let io = crate::audio::virtual_io::VirtualIo::new();
+            io.plug_in("usb", true);
+            io.plug_in("usb", false);
+            let engine = LiveKitEngine::new(EngineOptions {
+                audio_io: Arc::new(io.clone()),
+                ..EngineOptions::default()
+            });
+            engine.select_input(Some("usb".into()));
+            engine.select_output(Some("usb".into()));
+            let (tx, rx) = mpsc::channel(8);
+            engine.inner.start_audio(tx);
+            let mut plugged = Self {
+                io,
+                engine,
+                watch: DeviceWatch::default(),
+                _mic_rx: rx,
+            };
+            plugged.poll();
+            plugged
+        }
+
+        /// One poll of the device list.
+        fn poll(&mut self) {
+            let devices = self.io.devices().expect("devices");
+            self.engine.inner.apply_devices(&mut self.watch, devices);
+        }
+
+        fn mics(&self) -> Vec<Option<String>> {
+            self.io.opened_inputs()
+        }
+
+        fn speakers(&self) -> Vec<Option<String>> {
+            self.io.opened_outputs()
+        }
+    }
+
+    fn usb() -> Option<String> {
+        Some("usb".into())
+    }
+
+    /// The headset drops out and comes back mid-call: the call falls back to the default, then
+    /// returns to the headset, both mic and speakers. The choice is never lost.
+    #[test]
+    fn the_chosen_headset_returns_to_the_call_when_it_is_plugged_back_in() {
+        let mut call = Plugged::chosen();
+        assert_eq!(call.mics(), [usb()]);
+        assert_eq!(call.speakers(), [usb()]);
+
+        call.io.unplug("usb");
+        call.poll();
+        assert_eq!(call.mics(), [usb(), None], "on the default meanwhile");
+        assert_eq!(call.speakers(), [usb(), None]);
+
+        call.io.plug_in("usb", true);
+        call.io.plug_in("usb", false);
+        // Listed once: not yet trusted.
+        call.poll();
+        assert_eq!(call.mics(), [usb(), None]);
+        call.poll();
+        assert_eq!(call.mics(), [usb(), None, usb()], "back on the headset");
+        assert_eq!(call.speakers(), [usb(), None, usb()]);
+        // And steady from here on: more polls open nothing.
+        call.poll();
+        call.poll();
+        assert_eq!(call.mics().len(), 3);
+        assert_eq!(call.speakers().len(), 3);
+        let choices = call.engine.choices();
+        assert_eq!(
+            choices.input_device,
+            usb(),
+            "the choice outlives the unplug"
+        );
+        assert_eq!(choices.output_device, usb());
+    }
+
+    /// A headset that glitches (listed one poll, gone the next) restarts nothing on its way back,
+    /// and each sustained absence costs one move to the default, not one per poll.
+    #[test]
+    fn a_headset_that_comes_and_goes_does_not_restart_the_audio_each_time() {
+        let mut call = Plugged::chosen();
+        call.io.unplug("usb");
+        call.poll();
+        call.poll();
+        call.poll();
+        assert_eq!(call.mics(), [usb(), None], "away for three polls: one move");
+
+        for _ in 0..4 {
+            call.io.plug_in("usb", true);
+            call.poll();
+            call.io.unplug("usb");
+            call.poll();
+        }
+        assert_eq!(
+            call.mics(),
+            [usb(), None],
+            "each glitch was too short to trust"
+        );
+        assert_eq!(call.speakers().len(), 2);
+
+        // The same list again and again opens nothing either.
+        for _ in 0..5 {
+            call.poll();
+        }
+        assert_eq!(call.mics().len(), 2);
+    }
+
+    /// Another device appearing, or leaving, does nothing for a call that isn't using it.
+    #[test]
+    fn a_stranger_device_coming_and_going_touches_nothing() {
+        let mut call = Plugged::chosen();
+        call.io.plug_in("other", true);
+        call.poll();
+        call.poll();
+        call.io.unplug("other");
+        call.poll();
+        call.poll();
+        assert_eq!(call.mics(), [usb()]);
+        assert_eq!(call.speakers(), [usb()]);
+    }
+
+    /// Someone who picks another device while the first is away keeps it when the first returns.
+    #[test]
+    fn a_device_picked_meanwhile_is_kept_when_the_first_one_returns() {
+        let mut call = Plugged::chosen();
+        call.io.unplug("usb");
+        call.poll();
+        call.io.plug_in("desk", true);
+        call.poll();
+        call.engine.select_input(Some("desk".into()));
+        assert_eq!(call.mics(), [usb(), None, Some("desk".into())]);
+
+        call.io.plug_in("usb", true);
+        call.io.plug_in("usb", false);
+        call.poll();
+        call.poll();
+        call.poll();
+        assert_eq!(
+            call.mics(),
+            [usb(), None, Some("desk".into())],
+            "the first headset's return changes nothing for the mic"
+        );
+        // The speakers still wanted the headset, and went back to it.
+        assert_eq!(call.speakers(), [usb(), None, usb()]);
+    }
+
+    /// The default moving still moves a stream that is on the default, whether chosen or fallen
+    /// back to.
+    #[test]
+    fn a_stream_on_the_fallback_follows_the_default() {
+        let mut call = Plugged::chosen();
+        call.io.unplug("usb");
+        call.poll();
+        assert_eq!(call.mics(), [usb(), None]);
+        call.io.plug_in("dock", true);
+        call.io.set_default_input("dock");
+        call.poll();
+        assert_eq!(
+            call.mics(),
+            [usb(), None, None],
+            "reopened on the new default"
+        );
+    }
+
+    /// The reason strings the engine writes for the endings the server meant are the ones core
+    /// sorts (`VoiceEndReason::from_engine_error`).
+    #[test]
+    fn the_endings_the_server_meant_are_the_ones_core_names() {
+        use semaphore_core::model::VoiceEndReason;
+        for (reason, sorted) in [
+            (
+                DisconnectReason::DuplicateIdentity,
+                VoiceEndReason::DuplicateIdentity,
+            ),
+            (
+                DisconnectReason::ParticipantRemoved,
+                VoiceEndReason::ParticipantRemoved,
+            ),
+            (DisconnectReason::RoomDeleted, VoiceEndReason::RoomDeleted),
+        ] {
+            assert!(server_meant_it(reason));
+            assert_eq!(
+                VoiceEndReason::from_engine_error(&format!("{reason:?}")),
+                Some(sorted),
+                "{reason:?}"
+            );
+        }
     }
 }

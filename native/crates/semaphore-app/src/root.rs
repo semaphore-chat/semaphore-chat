@@ -600,7 +600,9 @@ impl AppRoot {
                 .unwrap_or_default(),
         });
         let connected = voice.status == VoiceStatus::Connected;
+        let timed_out_until = self.timed_out_until_label(&core);
         VoiceStageModel {
+            timed_out_until,
             reconnect_attempt: voice.reconnect_attempt,
             voice,
             channel_name,
@@ -617,6 +619,14 @@ impl AppRoot {
                 .as_ref()
                 .map(semaphore_ui::voice::CallStats::from_media),
         }
+    }
+
+    /// When my community timeout ends, in the app's time format, while one runs in this call's
+    /// channel: what the mic, camera and share say when they can't be used.
+    fn timed_out_until_label(&self, core: &semaphore_core::Core) -> Option<String> {
+        let until = core.voice_timed_out_until_ms()?;
+        let time = self.config.time;
+        (until > time.now.now_ms()).then(|| semaphore_ui::voice::prejoin::until_label(&time, until))
     }
 
     /// Push to talk is on in settings and this call supports it: the mode the key and the bar's
@@ -1758,7 +1768,12 @@ impl AppRoot {
             )
         });
         let look = semaphore_ui::voice::ShareLook::of(&local.screen, local.may_share);
-        let share_label = semaphore_ui::voice::screen_label(look);
+        let share_label = semaphore_ui::voice::screen_label_for(
+            look,
+            self.core()
+                .and_then(|core| self.timed_out_until_label(&core))
+                .as_deref(),
+        );
         let this = cx.entity().downgrade();
         let (share, settings, close, done) =
             (this.clone(), this.clone(), this.clone(), this.clone());

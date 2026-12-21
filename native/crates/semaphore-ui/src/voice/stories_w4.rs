@@ -162,17 +162,6 @@ fn incoming_accepting(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
-fn incoming_error(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
-    incoming(
-        cx,
-        ring("Ava Chen", caller("Ava Chen", true)),
-        IncomingProps {
-            error: Some("Couldn't join the call: the media server didn't answer".into()),
-            ..IncomingProps::default()
-        },
-    )
-}
-
 // DM call buttons.
 
 fn dm_controls(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
@@ -593,6 +582,16 @@ fn cannot_speak(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_entity(call, window, cx).into()
 }
 
+fn timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.muted = true;
+    call.voice.local.may_speak = false;
+    call.voice.local.may_camera = false;
+    call.voice.local.may_share = false;
+    call.timed_out_until = Some("3:40 PM".into());
+    stage_entity(call, window, cx).into()
+}
+
 fn server_muted_others(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut people: Vec<_> = (0..8).map(person).collect();
     people[1].server_muted = true;
@@ -900,7 +899,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-incoming-group", incoming_group),
         Story::new("voice-incoming-long", incoming_long),
         Story::new("voice-incoming-accepting", incoming_accepting),
-        Story::new("voice-incoming-error", incoming_error),
         Story::new("voice-dm-controls", dm_controls),
         Story::new("voice-menu-member", menu_member),
         Story::new("voice-menu-self", menu_self),
@@ -923,6 +921,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-kick-error", kick_error),
         Story::new("voice-server-muted-me", server_muted_me),
         Story::new("voice-cannot-speak", cannot_speak),
+        Story::new("voice-timed-out", timed_out),
         Story::new("voice-server-muted-others", server_muted_others),
         Story::new("voice-bar-recording", bar_recording),
         Story::new("voice-soundboard-closed", soundboard_closed),

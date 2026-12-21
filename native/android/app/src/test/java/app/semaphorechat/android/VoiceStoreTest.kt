@@ -63,6 +63,7 @@ import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.ShareVideoCodec
 import uniffi.semaphore.UserView
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.VoiceEndReason
 import uniffi.semaphore.VoiceEnded
 import uniffi.semaphore.VoiceJoinMode
 import uniffi.semaphore.VoiceJoinOptions
@@ -1020,7 +1021,7 @@ class VoiceStoreTest {
     fun theEndedCallBecomesTheNotice() {
         val ended = VoiceEnded(
             room = VoiceRoom.Channel("vc-squad", "c-couch"),
-            whileReconnecting = true,
+            reason = VoiceEndReason.OTHER, whileReconnecting = true,
             error = "gone",
             options = VoiceJoinOptions(muted = true, deafened = false),
         )
@@ -1283,7 +1284,7 @@ class VoiceStoreTest {
         val voice = voice(core, platform, inForeground = { foreground })
         joinSquad(voice)
         val options = VoiceJoinOptions(muted = false, deafened = false)
-        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), false, "dropped", options))
+        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), VoiceEndReason.OTHER, false, "dropped", options))
         events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
         runCurrent()
         assertEquals(1, platform.starts.size)
@@ -1309,7 +1310,7 @@ class VoiceStoreTest {
         val voice = voice(core, platform, inForeground = { foreground })
         joinSquad(voice)
         val options = VoiceJoinOptions(muted = false, deafened = false)
-        val endedView = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), false, "dropped", options))
+        val endedView = disconnected(ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), VoiceEndReason.OTHER, false, "dropped", options))
         core.view = endedView
         events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
         runCurrent()
@@ -1334,7 +1335,7 @@ class VoiceStoreTest {
         voice.onJoined = { joined += it }
         core.endsDuringJoin = disconnected(
             ended = VoiceEnded(
-                VoiceRoom.Channel("vc-squad", "c-couch"), whileReconnecting = false, error = "kicked",
+                VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.OTHER, whileReconnecting = false, error = "kicked",
                 options = VoiceJoinOptions(muted = false, deafened = false),
             ),
         )
@@ -1684,7 +1685,7 @@ class VoiceStoreTest {
         val voice = voice(core)
         joinSquad(voice)
         core.view = disconnected(
-            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), true, "gone", VoiceJoinOptions(muted = false, deafened = false)),
+            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), VoiceEndReason.OTHER, true, "gone", VoiceJoinOptions(muted = false, deafened = false)),
         )
         events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
         runCurrent()
@@ -1855,7 +1856,7 @@ class VoiceStoreTest {
         runCurrent()
         val options = VoiceJoinOptions(muted = true, deafened = false)
         core.view = disconnected(
-            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), whileReconnecting = true, error = "dropped", options = options),
+            ended = VoiceEnded(VoiceRoom.Channel("vc-squad", "c-couch"), reason = VoiceEndReason.OTHER, whileReconnecting = true, error = "dropped", options = options),
         )
         events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
         runCurrent()
@@ -2071,7 +2072,7 @@ class VoiceStoreTest {
         held.core.view = disconnected(
             ended = VoiceEnded(
                 VoiceRoom.Dm("dm-priya"),
-                whileReconnecting = false,
+                reason = VoiceEndReason.OTHER, whileReconnecting = false,
                 error = "dropped",
                 options = VoiceJoinOptions(muted = true, deafened = true),
             ),
@@ -2100,7 +2101,7 @@ class VoiceStoreTest {
         held.core.view = disconnected(
             ended = VoiceEnded(
                 VoiceRoom.Dm("dm-priya"),
-                whileReconnecting = false,
+                reason = VoiceEndReason.OTHER, whileReconnecting = false,
                 error = "dropped",
                 options = VoiceJoinOptions(muted = true, deafened = true),
             ),
@@ -2401,7 +2402,7 @@ class VoiceStoreTest {
         core.view = disconnected(
             ended = VoiceEnded(
                 VoiceRoom.Dm("dm-priya"),
-                whileReconnecting = false,
+                reason = VoiceEndReason.OTHER, whileReconnecting = false,
                 error = "dropped",
                 options = VoiceJoinOptions(muted = false, deafened = false),
             ),
@@ -2466,7 +2467,7 @@ class VoiceStoreTest {
         val voice = voice(core)
         voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
         runCurrent()
-        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Dm("dm-priya"), false, "dropped", VoiceJoinOptions(muted = true, deafened = false)))
+        core.view = disconnected(ended = VoiceEnded(VoiceRoom.Dm("dm-priya"), VoiceEndReason.OTHER, false, "dropped", VoiceJoinOptions(muted = true, deafened = false)))
         events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
         runCurrent()
         assertEquals(DmCallRef("dm-priya"), voice.ended.value?.room)
