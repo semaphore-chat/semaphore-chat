@@ -436,6 +436,7 @@ impl State {
             keys::PRESENCE => {
                 self.members_changed(None);
                 self.w2_presence_changed();
+                self.own_presence_changed();
             }
             keys::NOTIFICATION_COUNT => self.badge_changed(),
             keys::DMS => {

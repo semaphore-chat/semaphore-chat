@@ -958,6 +958,59 @@ fn the_user_card_says_idle_when_idle_and_online_otherwise() {
     );
 }
 
+#[test]
+fn the_account_card_says_where_you_are_then_your_status_then_how_you_are() {
+    let state = |call: Option<&str>, status: Option<&str>, connected, online, idle| {
+        account_state(call.map(str::to_owned), status, connected, online, idle)
+    };
+    let said = |line: &str| Some(line.to_owned());
+    // In a call, the room beats a status.
+    assert_eq!(
+        state(Some("In Squad Up"), Some("back at 9"), true, true, false),
+        (said("In Squad Up"), true, false)
+    );
+    // A status beats the word; a blank one is none.
+    assert_eq!(
+        state(None, Some("  back at 9 "), true, true, false),
+        (said("back at 9"), true, false)
+    );
+    assert_eq!(
+        state(None, Some("  "), true, true, false),
+        (None, true, false)
+    );
+    // No status: the card's word (`state_word`) goes with these flags.
+    assert_eq!(state(None, None, true, true, true), (None, true, true));
+    assert_eq!(state(None, None, true, true, false), (None, true, false));
+    // No connection: offline, never idle, but a status still shows.
+    assert_eq!(state(None, None, false, true, true), (None, false, false));
+    assert_eq!(
+        state(None, Some("back at 9"), false, true, false),
+        (said("back at 9"), false, false)
+    );
+}
+
+#[gpui_kit::test]
+fn the_account_card_draws_its_status_or_the_word_for_each_state(cx: &mut TestAppContext) {
+    for (line, online, idle, word) in [
+        (None, true, false, "Online"),
+        (None, true, true, "Idle"),
+        (None, false, false, "Offline"),
+        (Some("back at 9"), true, true, "back at 9"),
+    ] {
+        let (rig, _) = host(cx, 1280., move |_, _, _, _| {
+            UserCard::new(Some("alexk"))
+                .online(online)
+                .idle(idle)
+                .line(line)
+                .into_any_element()
+        });
+        assert!(
+            label_of(&rig, cx, "user-card-line").as_deref() == Some(word),
+            "{word}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn the_user_cards_button_opens_the_account_menu(cx: &mut TestAppContext) {
     let (rig, log) = host(cx, 1280., |log, _, _, _| {

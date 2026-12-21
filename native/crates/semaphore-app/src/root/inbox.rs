@@ -1447,6 +1447,7 @@ pub(super) mod tests {
             server: None,
             auth: None,
             shell: None,
+            last_channel_save: None,
             pane: None,
             pane_subscription: None,
             shown: None,

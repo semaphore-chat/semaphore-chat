@@ -11,7 +11,8 @@
 use crate::cache::{CacheValue, FriendsData, keys};
 use crate::client::{Core, State, user_view};
 use crate::model::{
-    BlockedRow, FriendRequestRow, FriendRow, FriendsView, FriendshipState, UserView, ViewKey,
+    BlockedRow, FriendRequestRow, FriendRow, FriendsView, FriendshipState, OwnPresence, UserView,
+    ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
@@ -57,6 +58,27 @@ impl State {
             .map_or((false, false), |presence| {
                 (presence.is_online(user_id), presence.is_idle(user_id))
             })
+    }
+
+    /// [`Core::own_presence`]'s read.
+    pub(crate) fn own_presence_now(&self) -> OwnPresence {
+        let me = self.me_id();
+        self.cache
+            .presence(&keys::op(keys::PRESENCE))
+            .filter(|presence| presence.online.contains_key(me))
+            .map(|presence| OwnPresence {
+                online: presence.is_online(me),
+                idle: presence.is_idle(me),
+            })
+            .unwrap_or_default()
+    }
+
+    /// Our own presence may have changed: the account card reads it with the profile.
+    pub(crate) fn own_presence_changed(&mut self) {
+        let user_id = self.me_id().to_owned();
+        if !user_id.is_empty() {
+            self.view_changed(ViewKey::Profile { user_id });
+        }
     }
 
     /// Presence changed: friends show it. Their view is told to read again, which lays the new
@@ -136,6 +158,16 @@ impl Core {
             requests: requests.map_err(|error| self.backend_failed(error))?,
             blocked: blocked.map_err(|error| self.backend_failed(error))?,
         }))
+    }
+
+    /// This user's own presence, from the map the server's `userOnline` events keep (it sends
+    /// ours to us too): online and active until the map has loaded or has no entry for us.
+    /// `ViewKey::Profile` of this user says when to read again.
+    pub fn own_presence(&self) -> OwnPresence {
+        self.write(|state, _| {
+            state.ensure_query(keys::op(keys::PRESENCE));
+            state.own_presence_now()
+        })
     }
 
     /// Friends and pending requests. `ViewKey::Friends` says when to read again. A read fetches

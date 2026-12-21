@@ -17,11 +17,11 @@ use core::prelude::v1::test;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
-use semaphore_core::ConnectionState;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, SessionState,
-    UserView, VoiceRoom, VoiceStatus, VoiceView,
+    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, OwnPresence,
+    SessionState, UserView, VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_core::{ConnectionState, CoreEvent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1735,4 +1735,230 @@ fn the_account_menu_opens_the_shortcuts(cx: &mut TestAppContext) {
         count(&events, |event| matches!(event, ShellEvent::OpenShortcuts)),
         1
     );
+}
+
+/// [`Couch`] whose channel list the test can change: two text channels and a voice room.
+struct Changing(Rc<RefCell<Vec<ChannelRow>>>);
+
+impl Changing {
+    fn new() -> (Rc<dyn ShellSource>, Rc<RefCell<Vec<ChannelRow>>>) {
+        let list = Rc::new(RefCell::new(vec![
+            channel("general", ChannelKind::Text, 0),
+            channel("news", ChannelKind::Text, 1),
+            channel("squad", ChannelKind::Voice, 2),
+        ]));
+        (Rc::new(Self(list.clone())), list)
+    }
+}
+
+impl ShellSource for Changing {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, _: &str) -> Load<Vec<ChannelRow>> {
+        Load::Ready(self.0.borrow().clone())
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        VoiceView::default()
+    }
+}
+
+fn community() -> Route {
+    Route::Community {
+        community_id: "c1".into(),
+    }
+}
+
+fn open(cx: &mut VisualTestContext, view: &Entity<Shell>, route: Route) -> Route {
+    cx.update(|_, cx| view.update(cx, |shell, cx| shell.navigate(route, cx)));
+    cx.update(|_, cx| view.read(cx).nav().current().clone())
+}
+
+fn remembered(events: &Events) -> Vec<(String, Option<String>)> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            ShellEvent::LastChannel {
+                community_id,
+                channel_id,
+            } => Some((community_id.clone(), channel_id.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_community_opens_on_the_channel_the_owner_kept_and_says_when_it_changes(
+    cx: &mut TestAppContext,
+) {
+    let (source, _) = Changing::new();
+    let (view, cx, events, _) = shell_on(cx, 1280., Route::Home, source);
+    // What the owner kept from the last run.
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.last_channel.insert("c1".into(), "news".into());
+        })
+    });
+    let at = |channel: &str| Route::Channel {
+        community_id: "c1".into(),
+        channel_id: channel.into(),
+    };
+    assert_eq!(open(cx, &view, community()), at("news"));
+    assert!(remembered(&events).is_empty(), "nothing new to keep");
+    // Another text channel is the new one to come back to, once.
+    assert_eq!(open(cx, &view, at("general")), at("general"));
+    assert_eq!(open(cx, &view, at("general")), at("general"));
+    assert_eq!(remembered(&events), [("c1".into(), Some("general".into()))]);
+    assert_eq!(open(cx, &view, Route::Home), Route::Home);
+    assert_eq!(open(cx, &view, community()), at("general"));
+    // A voice room is a call, not a place to come back to.
+    open(cx, &view, at("squad"));
+    assert_eq!(remembered(&events).len(), 1);
+    assert_eq!(open(cx, &view, community()), at("general"));
+}
+
+#[gpui_kit::test]
+fn a_kept_channel_that_is_gone_or_hidden_falls_back_to_the_first_text_channel(
+    cx: &mut TestAppContext,
+) {
+    let (source, list) = Changing::new();
+    let (view, cx, events, _) = shell_on(cx, 1280., Route::Home, source);
+    let first = Route::Channel {
+        community_id: "c1".into(),
+        channel_id: "general".into(),
+    };
+    for kept in ["deleted", "squad"] {
+        cx.update(|_, cx| {
+            view.update(cx, |shell, _| {
+                shell.last_channel.insert("c1".into(), kept.into());
+            })
+        });
+        assert_eq!(open(cx, &view, community()), first, "{kept}");
+        open(cx, &view, Route::Home);
+    }
+    // One the user can no longer see leaves the list the same way.
+    list.borrow_mut().retain(|channel| channel.id != "news");
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.last_channel.insert("c1".into(), "news".into());
+        })
+    });
+    assert_eq!(open(cx, &view, community()), first);
+    // And a channel that goes while kept is forgotten, for the owner too.
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.last_channel.insert("c1".into(), "general".into());
+        })
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |shell, cx| {
+            shell.on_core(
+                &CoreEvent::ChannelRemoved {
+                    community_id: "c1".into(),
+                    channel_id: "general".into(),
+                },
+                cx,
+            )
+        })
+    });
+    assert_eq!(remembered(&events), [("c1".into(), None)]);
+}
+
+/// [`Couch`] with your own presence and status the test chooses.
+struct Me {
+    presence: OwnPresence,
+    status: Option<&'static str>,
+}
+
+impl ShellSource for Me {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, id: &str) -> Load<Vec<ChannelRow>> {
+        Couch.channels(id)
+    }
+    fn members(&self, id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        VoiceView::default()
+    }
+    fn own_presence(&self) -> OwnPresence {
+        self.presence
+    }
+    fn own_status(&self) -> Option<String> {
+        self.status.map(str::to_owned)
+    }
+}
+
+#[gpui_kit::test]
+fn the_account_card_shows_your_status_else_how_you_are(cx: &mut TestAppContext) {
+    let (online, idle) = (
+        OwnPresence {
+            online: true,
+            idle: false,
+        },
+        OwnPresence {
+            online: true,
+            idle: true,
+        },
+    );
+    for (presence, status, word) in [
+        (online, None, "Online"),
+        (idle, None, "Idle"),
+        (online, Some("back at 9"), "back at 9"),
+        (idle, Some("back at 9"), "back at 9"),
+        (idle, Some("   "), "Idle"),
+    ] {
+        let source = Rc::new(Me { presence, status });
+        let (_, cx, _, _) = shell_on(cx, 1280., general(), source);
+        let label = cx.update(|window, _| {
+            window
+                .try_find("user-card-line")
+                .and_then(|found| found.label().map(str::to_owned))
+        });
+        assert_eq!(label.as_deref(), Some(word), "{status:?} {presence:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn without_a_connection_the_account_card_says_offline(cx: &mut TestAppContext) {
+    let source = Rc::new(Me {
+        presence: OwnPresence::default(),
+        status: None,
+    });
+    let (view, cx, _, _) = shell_on(cx, 1280., general(), source);
+    cx.update(|_, cx| {
+        view.update(cx, |shell, cx| {
+            shell.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Offline,
+                },
+                cx,
+            )
+        })
+    });
+    draw(cx);
+    let label = cx.update(|window, _| {
+        window
+            .try_find("user-card-line")
+            .and_then(|found| found.label().map(str::to_owned))
+    });
+    assert_eq!(label.as_deref(), Some("Offline"));
 }
