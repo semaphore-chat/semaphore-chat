@@ -71,7 +71,7 @@ tokens in [Tokens and colour](tokens-and-colour.md).
 
 |Range|Width|What it is|
 |---|---|---|
-|Phone|Below 600 px|A phone, or a window dragged very narrow|
+|Phone|Below 600 wide, or below 480 high|A phone, or a window dragged very narrow|
 |Compact|600 px up to 1199 px|A tablet, or a desktop window that is not full width|
 |Wide|1200 px and above|A desktop window with room for a side panel to stay open|
 

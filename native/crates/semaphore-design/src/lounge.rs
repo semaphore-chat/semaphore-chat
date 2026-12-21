@@ -189,6 +189,9 @@ pub const MOTION_TOAST_ACTION_MS: u32 = 8000;
 /// `breakpoint.phone`, px.
 pub const BREAKPOINT_PHONE: f32 = 600.0;
 
+/// `breakpoint.phoneHeight`, px.
+pub const BREAKPOINT_PHONE_HEIGHT: f32 = 480.0;
+
 /// `breakpoint.narrow`, px.
 pub const BREAKPOINT_NARROW: f32 = 1024.0;
 

@@ -17,11 +17,12 @@ interface Fake {
 }
 
 /**
- * Evaluates a media query against a width. It understands every shape `media` builds: `(min-width: N)`,
- * `not all and (min-width: N)` and `(min-width: A) and (not (min-width: B))`. Anything else throws, so a new
+ * Evaluates a media query against a width and height. It understands every shape `media` builds:
+ * `(min-width: W) and (min-height: H)`, `not all and (min-width: W) and (min-height: H)` and
+ * `(min-width: A) and (not (min-width: B)) and (min-height: H)`. Anything else throws, so a new
  * query form cannot slip through unchecked.
  */
-export function matches(query: string, width: number): boolean {
+export function matches(query: string, width: number, height = 800): boolean {
   // The touch-device query (`data/touchFirst`): the fake is a mouse-and-keyboard device.
   if (query === '(hover: none) and (pointer: coarse)') return false;
   // The OS colour scheme ("match system" in Settings > Appearance): the fake's device prefers dark.
@@ -29,17 +30,19 @@ export function matches(query: string, width: number): boolean {
   // The fake's device does not ask for reduced motion.
   if (query === '(prefers-reduced-motion: reduce)') return false;
   const px = '(\\d+(?:\\.\\d+)?)px';
-  const below = new RegExp(`^not all and \\(min-width: ${px}\\)$`).exec(query);
-  if (below) {
-    return width < Number(below[1]);
+  const notAll = new RegExp(`^not all and \\(min-width: ${px}\\) and \\(min-height: ${px}\\)$`).exec(query);
+  if (notAll) {
+    return !(width >= Number(notAll[1]) && height >= Number(notAll[2]));
   }
-  const between = new RegExp(`^\\(min-width: ${px}\\) and \\(not \\(min-width: ${px}\\)\\)$`).exec(query);
+  const between = new RegExp(
+    `^\\(min-width: ${px}\\) and \\(not \\(min-width: ${px}\\)\\) and \\(min-height: ${px}\\)$`,
+  ).exec(query);
   if (between) {
-    return width >= Number(between[1]) && width < Number(between[2]);
+    return width >= Number(between[1]) && width < Number(between[2]) && height >= Number(between[3]);
   }
-  const above = new RegExp(`^\\(min-width: ${px}\\)$`).exec(query);
+  const above = new RegExp(`^\\(min-width: ${px}\\) and \\(min-height: ${px}\\)$`).exec(query);
   if (above) {
-    return width >= Number(above[1]);
+    return width >= Number(above[1]) && height >= Number(above[2]);
   }
   throw new Error(`The matchMedia fake does not understand "${query}"`);
 }
@@ -51,18 +54,22 @@ afterEach(() => {
 });
 
 /**
- * Installs a `window.matchMedia` for a viewport of `width`. `await setWidth(n)` moves the viewport and fires
- * the change events, inside `act`.
+ * Installs a `window.matchMedia` for a viewport of `width` and `height` (tall by default). `await setWidth(n)`
+ * moves the width and `await setHeight(n)` the height, firing the change events inside `act`.
  */
-export function mockViewport(width: number): { setWidth: (next: number) => Promise<void> } {
-  let current = width;
+export function mockViewport(
+  width: number,
+  height = 800,
+): { setWidth: (next: number) => Promise<void>; setHeight: (next: number) => Promise<void> } {
+  let currentWidth = width;
+  let currentHeight = height;
   const fakes: Fake[] = [];
   window.matchMedia = ((query: string) => {
     const fake: Fake = { query, listeners: new Set() };
     fakes.push(fake);
     return {
       get matches() {
-        return matches(query, current);
+        return matches(query, currentWidth, currentHeight);
       },
       media: query,
       onchange: null,
@@ -73,17 +80,27 @@ export function mockViewport(width: number): { setWidth: (next: number) => Promi
       dispatchEvent: () => true,
     } as unknown as MediaQueryList;
   }) as typeof window.matchMedia;
-  return {
-    // Async, because a layout may move focus when the width changes, and the blur it causes updates state.
-    setWidth: async (next) => {
-      current = next;
-      await act(async () => {
-        for (const fake of fakes) {
-          for (const listener of fake.listeners) {
-            listener({ matches: matches(fake.query, next), media: fake.query } as MediaQueryListEvent);
-          }
+  // Async, because a layout may move focus when the size changes, and the blur it causes updates state.
+  const notify = async () => {
+    await act(async () => {
+      for (const fake of fakes) {
+        for (const listener of fake.listeners) {
+          listener({
+            matches: matches(fake.query, currentWidth, currentHeight),
+            media: fake.query,
+          } as MediaQueryListEvent);
         }
-      });
+      }
+    });
+  };
+  return {
+    setWidth: async (next) => {
+      currentWidth = next;
+      await notify();
+    },
+    setHeight: async (next) => {
+      currentHeight = next;
+      await notify();
     },
   };
 }

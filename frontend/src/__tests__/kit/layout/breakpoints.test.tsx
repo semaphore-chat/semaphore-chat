@@ -24,6 +24,16 @@ describe('useWidthRange', () => {
     expect(renderHook(() => useWidthRange()).result.current).toBe(range);
   });
 
+  it.each([
+    ['phone', 800, 360],
+    ['phone', 400, 800],
+    ['compact', 800, 1280],
+    ['wide', 1280, 800],
+  ] as const)('is %s at %d x %d px', (range, width, height) => {
+    mockViewport(width, height);
+    expect(renderHook(() => useWidthRange()).result.current).toBe(range);
+  });
+
   it('follows the viewport as it changes', async () => {
     const viewport = mockViewport(WIDTH.wide);
     const { result } = renderHook(() => useWidthRange());
@@ -43,22 +53,27 @@ describe('useWidthRange', () => {
 });
 
 describe('media', () => {
-  it('splits every width into exactly one range, with the boundaries at the tokens', () => {
-    const cases: [number, 'phone' | 'compact' | 'wide'][] = [
-      [0, 'phone'],
-      [tokens.breakpoint.phone - 1, 'phone'],
-      [tokens.breakpoint.phone - 0.5, 'phone'],
-      [tokens.breakpoint.phone, 'compact'],
-      [tokens.breakpoint.docked - 1, 'compact'],
-      [tokens.breakpoint.docked - 0.5, 'compact'],
-      [tokens.breakpoint.docked, 'wide'],
-      [2560, 'wide'],
+  it('splits every size into exactly one range, with the boundaries at the tokens', () => {
+    const cases: [number, number, 'phone' | 'compact' | 'wide'][] = [
+      [0, 800, 'phone'],
+      [tokens.breakpoint.phone - 1, 800, 'phone'],
+      [tokens.breakpoint.phone - 0.5, 800, 'phone'],
+      [tokens.breakpoint.phone, 800, 'compact'],
+      [tokens.breakpoint.docked - 1, 800, 'compact'],
+      [tokens.breakpoint.docked - 0.5, 800, 'compact'],
+      [tokens.breakpoint.docked, 800, 'wide'],
+      [2560, 800, 'wide'],
+      [tokens.breakpoint.docked, tokens.breakpoint.phoneHeight - 1, 'phone'],
+      [tokens.breakpoint.docked, tokens.breakpoint.phoneHeight - 0.5, 'phone'],
+      [tokens.breakpoint.docked, tokens.breakpoint.phoneHeight, 'wide'],
+      [tokens.breakpoint.phone, tokens.breakpoint.phoneHeight - 0.5, 'phone'],
+      [tokens.breakpoint.phone, tokens.breakpoint.phoneHeight, 'compact'],
     ];
-    for (const [width, range] of cases) {
-      const hit = (['phone', 'compact', 'wide'] as const).filter((name) => matches(media[name], width));
-      expect(hit, `at ${width}`).toEqual([range]);
-      expect(matches(media.belowWide, width), `belowWide at ${width}`).toBe(range !== 'wide');
-      expect(matches(media.abovePhone, width), `abovePhone at ${width}`).toBe(range !== 'phone');
+    for (const [width, height, range] of cases) {
+      const hit = (['phone', 'compact', 'wide'] as const).filter((name) => matches(media[name], width, height));
+      expect(hit, `at ${width}x${height}`).toEqual([range]);
+      expect(matches(media.belowWide, width, height), `belowWide at ${width}x${height}`).toBe(range !== 'wide');
+      expect(matches(media.abovePhone, width, height), `abovePhone at ${width}x${height}`).toBe(range !== 'phone');
     }
   });
 

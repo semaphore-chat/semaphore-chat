@@ -14,8 +14,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_design::lounge::{
-    BREAKPOINT_DOCKED, BREAKPOINT_PHONE, LAYOUT_DOCK, LAYOUT_GUTTER, LAYOUT_LEFT_COLUMN,
-    LAYOUT_RIGHT_COLUMN, SPACE_SM,
+    BREAKPOINT_DOCKED, BREAKPOINT_PHONE, BREAKPOINT_PHONE_HEIGHT, LAYOUT_DOCK, LAYOUT_GUTTER,
+    LAYOUT_LEFT_COLUMN, LAYOUT_RIGHT_COLUMN, SPACE_SM,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -452,20 +452,39 @@ macro_rules! near {
 
 #[test]
 fn width_ranges_split_at_the_breakpoint_tokens() {
-    let of = |width: f32| WidthRange::of(px(width));
-    assert_eq!(of(0.), WidthRange::Phone);
-    assert_eq!(of(BREAKPOINT_PHONE - 0.5), WidthRange::Phone);
-    assert_eq!(of(BREAKPOINT_PHONE - 0.01), WidthRange::Phone);
-    assert_eq!(of(BREAKPOINT_PHONE), WidthRange::Compact);
-    assert_eq!(of(BREAKPOINT_DOCKED - 0.01), WidthRange::Compact);
-    assert_eq!(of(BREAKPOINT_DOCKED), WidthRange::Wide);
-    assert_eq!(of(100_000.), WidthRange::Wide);
-    assert_eq!(of(-1.), WidthRange::Phone);
-    assert_eq!(of(f32::NAN), WidthRange::Phone);
-    assert!(of(0.).is_phone() && !of(0.).is_wide());
-    assert!(of(BREAKPOINT_DOCKED).is_wide() && !of(BREAKPOINT_DOCKED).is_phone());
-    let compact = of(BREAKPOINT_PHONE);
+    let of = |width: f32, height: f32| WidthRange::of(size(px(width), px(height)));
+    let tall = 800.;
+    assert_eq!(of(0., tall), WidthRange::Phone);
+    assert_eq!(of(BREAKPOINT_PHONE - 0.5, tall), WidthRange::Phone);
+    assert_eq!(of(BREAKPOINT_PHONE - 0.01, tall), WidthRange::Phone);
+    assert_eq!(of(BREAKPOINT_PHONE, tall), WidthRange::Compact);
+    assert_eq!(of(BREAKPOINT_DOCKED - 0.01, tall), WidthRange::Compact);
+    assert_eq!(of(BREAKPOINT_DOCKED, tall), WidthRange::Wide);
+    assert_eq!(of(100_000., tall), WidthRange::Wide);
+    assert_eq!(of(-1., tall), WidthRange::Phone);
+    assert_eq!(of(f32::NAN, tall), WidthRange::Phone);
+    assert_eq!(of(800., f32::NAN), WidthRange::Phone);
+    assert!(of(0., tall).is_phone() && !of(0., tall).is_wide());
+    assert!(of(BREAKPOINT_DOCKED, tall).is_wide() && !of(BREAKPOINT_DOCKED, tall).is_phone());
+    let compact = of(BREAKPOINT_PHONE, tall);
     assert!(!compact.is_phone() && !compact.is_wide());
+
+    assert_eq!(
+        of(BREAKPOINT_PHONE, BREAKPOINT_PHONE_HEIGHT - 0.01),
+        WidthRange::Phone
+    );
+    assert_eq!(
+        of(BREAKPOINT_PHONE, BREAKPOINT_PHONE_HEIGHT),
+        WidthRange::Compact
+    );
+    assert_eq!(
+        of(BREAKPOINT_DOCKED, BREAKPOINT_PHONE_HEIGHT - 1.),
+        WidthRange::Phone
+    );
+    assert_eq!(of(800., 360.), WidthRange::Phone);
+    assert_eq!(of(800., 1280.), WidthRange::Compact);
+    assert_eq!(of(1280., 800.), WidthRange::Wide);
+    assert_eq!(of(400., 800.), WidthRange::Phone);
 }
 
 #[test]

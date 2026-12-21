@@ -3,25 +3,26 @@ import { tokens } from '../../theme/generated/tokens';
 
 /**
  * The three width ranges a layout has:
- * - `phone`: below `tokens.breakpoint.phone`.
- * - `compact`: from `phone` up to, not including, `tokens.breakpoint.docked`.
- * - `wide`: `tokens.breakpoint.docked` and above.
+ * - `phone`: below `tokens.breakpoint.phone` wide, or below `tokens.breakpoint.phoneHeight` high.
+ * - `compact`: from `phone` up to, not including, `tokens.breakpoint.docked`, and at least
+ *   `tokens.breakpoint.phoneHeight` high.
+ * - `wide`: `tokens.breakpoint.docked` and above, and at least `tokens.breakpoint.phoneHeight` high.
  */
 export type WidthRange = 'phone' | 'compact' | 'wide';
 
-const { phone, docked } = tokens.breakpoint;
+const { phone, phoneHeight, docked } = tokens.breakpoint;
 
 /**
  * Media query strings for the ranges, built from the tokens. They are plain queries so one set serves
  * `matchMedia` and CSS: in a style object write `` [`@media ${media.wide}`]: {...} ``. The "below"
- * forms use `not all and (min-width)`, so a fractional width falls in exactly one range.
+ * forms use `not all and (...)`, so a fractional size falls in exactly one range.
  */
 export const media = {
-  phone: `not all and (min-width: ${phone}px)`,
-  compact: `(min-width: ${phone}px) and (not (min-width: ${docked}px))`,
-  wide: `(min-width: ${docked}px)`,
-  belowWide: `not all and (min-width: ${docked}px)`,
-  abovePhone: `(min-width: ${phone}px)`,
+  phone: `not all and (min-width: ${phone}px) and (min-height: ${phoneHeight}px)`,
+  compact: `(min-width: ${phone}px) and (not (min-width: ${docked}px)) and (min-height: ${phoneHeight}px)`,
+  wide: `(min-width: ${docked}px) and (min-height: ${phoneHeight}px)`,
+  belowWide: `not all and (min-width: ${docked}px) and (min-height: ${phoneHeight}px)`,
+  abovePhone: `(min-width: ${phone}px) and (min-height: ${phoneHeight}px)`,
 } as const;
 
 /** The CSS at-rule for one of the queries above, for use as a key in a style object. */
