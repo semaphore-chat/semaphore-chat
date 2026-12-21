@@ -18,6 +18,7 @@ import app.semaphorechat.android.RingDecline
 import app.semaphorechat.android.RingService
 import app.semaphorechat.android.RingTokens
 import app.semaphorechat.android.VoiceStore
+import app.semaphorechat.android.voice.CallAudioOwnership
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -141,6 +142,7 @@ class TelecomSession(
     core: SemaphoreCore,
     voice: VoiceStore,
     scope: CoroutineScope,
+    private val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
     private val micGranted: () -> Boolean,
 ) {
     // One line for both, so an answer and the ring it ends never cross.
@@ -150,8 +152,13 @@ class TelecomSession(
     private val coreActions = TelecomCoreActions(context, core, voice, answering)
 
     // The process's scope: what Telecom is told at the session's end must still be said.
-    val controller = TelecomCallController(platform, coreActions, TelecomRuntime.scope, dispatcher)
-        .also { answerActions.controller = it }
+    val controller = TelecomCallController(
+        platform,
+        coreActions,
+        TelecomRuntime.scope,
+        dispatcher,
+        onAudio = audioOwnership::telecom,
+    ).also { answerActions.controller = it }
 
     /** A system answer could be joined now: the microphone is ours, and its screen can open. */
     fun answerable(): Boolean = micGranted() && IncomingCallNotification.canShowAnswering(context)

@@ -29,11 +29,15 @@ import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.removeError
 import app.semaphorechat.android.screens.serverMuteError
 import app.semaphorechat.android.voice.AudioOutput
-import app.semaphorechat.android.voice.AudioOutputs
+import app.semaphorechat.android.voice.CallAudioOwnership
+import app.semaphorechat.android.voice.CallAudioRoutes
 import app.semaphorechat.android.voice.CallWatches
 import app.semaphorechat.android.voice.InputMode
 import app.semaphorechat.android.voice.MediaSettings
+import app.semaphorechat.android.voice.TelecomAudio
 import app.semaphorechat.android.voice.VoiceEngineControls
+import app.semaphorechat.android.telecom.TelecomAudioRoutes
+import app.semaphorechat.android.telecom.TelecomCallHandle
 import java.text.DateFormat
 import java.util.Date
 import app.semaphorechat.android.kit.UiDispatcher
@@ -42,12 +46,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -266,28 +273,78 @@ class AndroidCallPlatform(private val context: Context) : CallPlatform {
 }
 
 /**
- * Where a call's audio can play ([AudioOutputs] over the room's own audio handler), behind
+ * Where a call's audio can play: Telecom's routes while Telecom owns the current call
+ * ([CallAudioOwnership]), otherwise the room's own audio handler ([CallAudioRoutes]), behind
  * functions so the store's tests need no SDK.
  */
 class VoiceOutputs(
-    private val availableDevices: () -> List<AudioOutput>,
-    private val selectedDevice: () -> AudioOutput?,
-    private val choose: (AudioOutput) -> Unit,
+    private val switch: CallAudioRoutes?,
+    private val ownership: CallAudioOwnership = CallAudioOwnership(),
+    private val scope: CoroutineScope? = null,
+    private val makeTelecom: (TelecomCallHandle, CoroutineScope) -> CallAudioRoutes = ::TelecomAudioRoutes,
 ) {
-    fun available(): List<AudioOutputOption> =
-        availableDevices().map { AudioOutputOption(outputId(it.kind), it.kind.toKit(), it.label) }
+    private val lock = Any()
+    private var telecomHandle: TelecomCallHandle? = null
+    private var telecomRoute: CallAudioRoutes? = null
 
-    fun selectedId(): String? = selectedDevice()?.kind?.let(::outputId)
+    /** What the last Telecom call's routes run in; ended when another call's take over. */
+    private var telecomScope: CoroutineScope? = null
+    private val changeEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Changes to the current call's outputs or selection. */
+    val changes: Flow<Unit> = changeEvents
+
+    init {
+        scope?.let { running ->
+            switch?.let { route ->
+                running.launch { route.changes.collect { changeEvents.tryEmit(Unit) } }
+            }
+            running.launch {
+                ownership.owner.collect { owner ->
+                    if (owner != null) routesFor(owner)
+                    changeEvents.tryEmit(Unit)
+                }
+            }
+        }
+    }
+
+    private fun routesFor(owner: TelecomAudio): CallAudioRoutes = synchronized(lock) {
+        val existing = telecomRoute
+        if (existing != null && telecomHandle === owner.handle) return existing
+        telecomScope?.cancel()
+        val running = requireNotNull(scope) { "Telecom audio routes need a scope" }
+        val during = CoroutineScope(running.coroutineContext + SupervisorJob(running.coroutineContext[Job]))
+        telecomScope = during
+        val made = makeTelecom(owner.handle, during)
+        telecomHandle = owner.handle
+        telecomRoute = made
+        during.launch { made.changes.collect { changeEvents.tryEmit(Unit) } }
+        made
+    }
+
+    private fun routes(): CallAudioRoutes? {
+        val owner = ownership.owner.value ?: return switch
+        return routesFor(owner)
+    }
+
+    fun available(): List<AudioOutputOption> =
+        routes()?.available()?.map { AudioOutputOption(outputId(it.kind), it.kind.toKit(), it.label) }.orEmpty()
+
+    fun selectedId(): String? = routes()?.selected()?.kind?.let(::outputId)
 
     fun select(id: String) {
-        availableDevices().firstOrNull { outputId(it.kind) == id }?.let(choose)
+        val route = routes() ?: return
+        route.available().firstOrNull { outputId(it.kind) == id }?.let(route::select)
     }
 
     companion object {
-        val None = VoiceOutputs({ emptyList() }, { null }, {})
+        val None = VoiceOutputs(null)
 
-        fun of(outputs: AudioOutputs?): VoiceOutputs =
-            if (outputs == null) None else VoiceOutputs(outputs::available, outputs::selected, outputs::select)
+        fun of(
+            outputs: CallAudioRoutes?,
+            ownership: CallAudioOwnership = CallAudioOwnership(),
+            scope: CoroutineScope? = null,
+        ): VoiceOutputs = if (outputs == null) None else VoiceOutputs(outputs, ownership, scope)
     }
 }
 
@@ -651,6 +708,7 @@ class VoiceStore(
     scope: CoroutineScope,
     private val platform: CallPlatform = CallPlatform.None,
     private val outputs: VoiceOutputs = VoiceOutputs.None,
+    private val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
     private val voiceHost: VoiceHost = VoiceHost(scope) { },
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     /** The device gives the app the CAMERA permission (the camera button asks when it does not). */
@@ -818,6 +876,8 @@ class VoiceStore(
                 .collect { refresh() }
         }
         work.launch { refresh() }
+        // Route changes (a headset, Telecom's endpoint) update the bar's output and an open sheet.
+        work.launch { outputs.changes.collect { if (callState.value != null) refresh() } }
         // The input mode is live: changing it in Settings updates the bar, and leaving push to
         // talk releases the talk button (the engine's gate follows too).
         mediaSettings?.let { settings ->
@@ -865,6 +925,12 @@ class VoiceStore(
 
     /** The room the app is in, for the call bar to open and for a retry. */
     fun currentRoom(): CallRoomRef? = currentRoom
+
+    /** Keeps the room the audio owner sees in step with the store's, before any connect. */
+    private fun publishRoom(room: CallRoomRef?) {
+        roomState.value = room
+        audioOwnership.room(room)
+    }
 
     /**
      * Opens the pre-join sheet for a voice channel, reading core's pre-join now. [micDenied] is
@@ -1144,7 +1210,7 @@ class VoiceStore(
             deferredStart = null
             return if (inForeground()) AnsweredJoin.Failed else AnsweredJoin.NotVisible
         }
-        roomState.value = room
+        publishRoom(room)
         joinErrorState.value = null
         endedState.value = null
         dismissed = null
@@ -1175,7 +1241,7 @@ class VoiceStore(
                 joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
             }
             prejoinState.value = prejoinState.value?.copy(joiningMuted = null)
-            roomState.value = currentRoom
+            publishRoom(currentRoom)
             refresh()
             // Another call may still be up (the join failed before leaving it): keep its service.
             if (callState.value == null) stopService()
@@ -1375,6 +1441,7 @@ class VoiceStore(
             callRoomName = ended.model.roomName
             // Only while the app is visible; in the background it waits for the next foreground.
             startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
+            publishRoom(ended.room)
             val before = lastFailure()
             val result = runCatching { joinRoom(ended.room, ended.options) }
             attempt.value = null
@@ -1543,7 +1610,7 @@ class VoiceStore(
             demandsStale = false
             currentRoom = null
             dmJoin = null
-            roomState.value = null
+            publishRoom(null)
             refresh()
         }
     }
@@ -1649,7 +1716,7 @@ class VoiceStore(
             // A notice the user dismissed stays dismissed while core still holds the same ending.
             endedState.value = ended?.takeIf { it != dismissed }
             currentRoom = null
-            if (!joining) roomState.value = null
+            if (!joining) publishRoom(null)
             notifiedMuted = null
             notifiedCamera = null
             lastDemands = emptyList()
@@ -1671,7 +1738,7 @@ class VoiceStore(
             }
             if (room != null) {
                 currentRoom = room
-                roomState.value = room
+                publishRoom(room)
             }
         }
     }

@@ -14,16 +14,23 @@ import android.telecom.DisconnectCause
 import androidx.core.telecom.CallAttributesCompat
 import androidx.core.telecom.CallControlResult
 import androidx.core.telecom.CallControlScope
+import androidx.core.telecom.CallEndpointCompat
 import androidx.core.telecom.CallsManager
 import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.voice.AudioOutput
+import app.semaphorechat.android.voice.AudioOutputKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -32,8 +39,7 @@ import kotlinx.coroutines.launch
  * ships. [scope] is the process's: `addCall` suspends for the life of the call, so it must outlive
  * every activity, the push service and a session restart.
  *
- * Only what an incoming call needs is here: audio endpoints and the system mute are not wired
- * yet (the handle's flows are empty), so a call keeps its audio on LiveKit's own handler.
+ * Audio endpoints come from Telecom's call endpoint flows; the system mute is not wired yet.
  */
 class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) : TelecomPlatform {
     private val app = context.applicationContext
@@ -73,6 +79,8 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         AppLog.d(TAG, "adding a call dm=${call.dmGroupId}")
         scope.launch {
             val scopeRef = CompletableDeferred<CallControlScope>()
+            // What follows the call's endpoints lives as long as the call.
+            val during = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))
             val control = suspend { scopeRef.await() }
             try {
                 calls.addCall(
@@ -97,7 +105,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                     { callbacks.onSetInactive() },
                 ) {
                     scopeRef.complete(this)
-                    ready.complete(Handle(this))
+                    ready.complete(Handle(this, during))
                 }
             } catch (failed: CancellationException) {
                 throw failed
@@ -106,13 +114,17 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                 AppLog.w(TAG, "telecom refused a call: ${refused.javaClass.simpleName}")
                 ready.complete(null)
             } finally {
+                during.cancel()
                 ready.complete(null)
             }
         }
         return ready.await()
     }
 
-    private class Handle(private val control: CallControlScope) : TelecomCallHandle {
+    private class Handle(private val control: CallControlScope, scope: CoroutineScope) : TelecomCallHandle {
+        private val endpointsCompat: StateFlow<List<CallEndpointCompat>> =
+            control.availableEndpoints.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
         override suspend fun answer(video: Boolean): Boolean =
             ok { control.answer(if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL) }
 
@@ -124,10 +136,20 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             ok { control.disconnect(DisconnectCause(code(cause))) }
         }
 
-        override val endpoints: StateFlow<List<AudioOutput>> = MutableStateFlow(emptyList())
-        override val endpoint: StateFlow<AudioOutput?> = MutableStateFlow(null)
+        override val endpoints: StateFlow<List<AudioOutput>> = endpointsCompat
+            .map { list -> list.mapNotNull { CoreTelecomPlatform.audioOutput(it) }.sortedBy { it.kind.ordinal } }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-        override suspend fun selectEndpoint(output: AudioOutput): Boolean = false
+        override val endpoint: StateFlow<AudioOutput?> = control.currentCallEndpoint
+            .map { CoreTelecomPlatform.audioOutput(it) }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+        override suspend fun selectEndpoint(output: AudioOutput): Boolean {
+            val endpoint = endpointsCompat.value
+                .firstOrNull { CoreTelecomPlatform.audioOutput(it)?.kind == output.kind }
+                ?: return false
+            return ok { control.requestEndpointChange(endpoint) }
+        }
 
         override val systemMuted: Flow<Boolean> = emptyFlow()
 
@@ -171,6 +193,15 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             DisconnectCause.ERROR -> EndCause.ERROR
             DisconnectCause.BUSY -> EndCause.BUSY
             else -> EndCause.REMOTE
+        }
+
+        /** A Telecom endpoint as an output; streaming and unknown endpoints are hidden. */
+        fun audioOutput(endpoint: CallEndpointCompat): AudioOutput? = when (endpoint.type) {
+            CallEndpointCompat.TYPE_BLUETOOTH -> AudioOutput(AudioOutputKind.BLUETOOTH, endpoint.name.toString())
+            CallEndpointCompat.TYPE_WIRED_HEADSET -> AudioOutput(AudioOutputKind.WIRED, endpoint.name.toString())
+            CallEndpointCompat.TYPE_SPEAKER -> AudioOutput(AudioOutputKind.SPEAKER, endpoint.name.toString())
+            CallEndpointCompat.TYPE_EARPIECE -> AudioOutput(AudioOutputKind.EARPIECE, endpoint.name.toString())
+            else -> null
         }
     }
 }

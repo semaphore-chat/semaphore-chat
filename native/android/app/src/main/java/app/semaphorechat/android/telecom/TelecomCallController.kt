@@ -10,6 +10,7 @@ package app.semaphorechat.android.telecom
 import app.semaphorechat.android.CallRoomRef
 import app.semaphorechat.android.DmCallRef
 import app.semaphorechat.android.Ring
+import app.semaphorechat.android.voice.TelecomAudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -125,6 +126,8 @@ class TelecomCallController(
     private val core: CoreActions,
     scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    /** Told which Telecom calls hold the audio now: answered, active or held, with their handles. */
+    private val onAudio: (List<TelecomAudio>) -> Unit = {},
 ) {
     private val work = scope + dispatcher
 
@@ -133,6 +136,9 @@ class TelecomCallController(
     private class Slot(val dmGroupId: String, val direction: Direction, var ring: Ring?, var phase: Phase) {
         /** Telecom's call once its add returned; null: refused, or never offered. */
         var handle: Deferred<TelecomCallHandle?>? = null
+
+        /** The handle once [handle] returned it, for the audio routes. */
+        var ready: TelecomCallHandle? = null
 
         /** Telecom holds the call now. */
         var held: Boolean = false
@@ -166,8 +172,22 @@ class TelecomCallController(
     var tracked: Set<String> = emptySet()
         private set
 
+    /** The calls Telecom holds answered, active or held now, with their handles, for audio routes. */
+    @Volatile
+    var audio: List<TelecomAudio> = emptyList()
+        private set
+
     private fun publish() {
         tracked = calls.values.filter { it.held }.map { it.dmGroupId }.toSet()
+        val next = calls.values.mapNotNull { slot ->
+            val handle = slot.ready ?: return@mapNotNull null
+            val owns = slot.phase == Phase.ANSWERING || slot.phase == Phase.ACTIVE || slot.phase == Phase.HELD
+            if (slot.held && owns) TelecomAudio(slot.dmGroupId, handle) else null
+        }
+        if (next != audio) {
+            audio = next
+            onAudio(next)
+        }
     }
 
     /** Runs [block] as the controller's next piece of work (not `launch`: inside a coroutine that is the coroutine's own). */
@@ -270,6 +290,7 @@ class TelecomCallController(
             slot.entered = true
             if (slot.phase == Phase.RINGING) {
                 slot.phase = Phase.ANSWERING
+                publish()
                 tell(slot) { it.answer(inputs.dmVideo) }
             }
         }
@@ -303,6 +324,7 @@ class TelecomCallController(
         if (slot.phase == Phase.ANSWERING && !slot.bySystem && inputs.connected) joined(slot)
         if (slot.phase == Phase.DIALING && inputs.othersInRoom > 0) {
             slot.phase = Phase.ACTIVE
+            publish()
             // Refused: the next input asks again.
             tell(slot) { if (!it.setActive() && slot.phase == Phase.ACTIVE) slot.phase = Phase.DIALING }
         }
@@ -370,6 +392,7 @@ class TelecomCallController(
             }
             if (handle != null && current(slot)) {
                 slot.held = true
+                slot.ready = handle
                 watchSystemMuted(slot, handle)
                 val ring = slot.ring
                 if (ring != null && slot.phase == Phase.RINGING) core.keepAlive(ring) { enqueue { keepAliveRefused(slot) } }
@@ -412,6 +435,7 @@ class TelecomCallController(
         tell(slot) { it.disconnect(EndCause.ERROR) }
         slot.handle = null
         slot.held = false
+        slot.ready = null
     }
 
     private fun watchSystemMuted(slot: Slot, handle: TelecomCallHandle) {
@@ -431,7 +455,11 @@ class TelecomCallController(
         val slot = calls[dm]
         val ringing = slot?.phase == Phase.RINGING
         // Before core is asked, so an input saying the ring is gone isn't read as a missed call.
-        if (ringing) slot!!.phase = Phase.ANSWERING
+        if (ringing) {
+            slot!!.phase = Phase.ANSWERING
+            // The answered call owns audio before the room starts connecting.
+            publish()
+        }
         // Whatever Telecom thinks of this call, the press joins it.
         core.answer(dm, video)
         if (slot == null || slot.phase != Phase.ANSWERING) return
@@ -490,6 +518,7 @@ class TelecomCallController(
         // Marked before the call, so an input saying the ring is gone isn't read as a missed call.
         slot.phase = Phase.ANSWERING
         slot.bySystem = true
+        publish()
         core.systemAnswered(ring, video)
         return true
     }
