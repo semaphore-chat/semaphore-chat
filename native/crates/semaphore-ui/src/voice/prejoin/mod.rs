@@ -15,7 +15,7 @@ use crate::dms::names::user_name;
 use crate::kit::{Button, ButtonSize, Icon, Skeleton, Variant, spacing, text};
 use crate::messages::{CacheKind, Media, MediaSource, MediaState, SizeHint, TimeFormat};
 use crate::panel::common::is_phone;
-use crate::theme::SemTheme;
+use crate::theme::{Sem, SemTheme};
 use crate::voice::voice_mark;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -288,6 +288,33 @@ impl PreJoinPanel {
         }
     }
 
+    /// The person's marks, when they have any.
+    fn marks_of(&self, user_id: &str, sem: &Sem) -> Option<Div> {
+        let muted = self.marks.server_muted.iter().any(|id| id == user_id);
+        let deafened = self.marks.deafened.iter().any(|id| id == user_id);
+        (muted || deafened).then(|| {
+            div()
+                .flex()
+                .gap(spacing(0.5))
+                .when(muted, |line| {
+                    line.child(voice_mark(
+                        format!("voice-prejoin-muted-{user_id}"),
+                        LoungeIcon::MicOff,
+                        sem.role.warning,
+                        "Muted by a moderator",
+                    ))
+                })
+                .when(deafened, |line| {
+                    line.child(voice_mark(
+                        format!("voice-prejoin-deafened-{user_id}"),
+                        LoungeIcon::HeadphoneOff,
+                        sem.role.text_secondary,
+                        "Deafened",
+                    ))
+                })
+        })
+    }
+
     fn grid(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let tiles: Vec<AnyElement> = self
@@ -321,36 +348,14 @@ impl PreJoinPanel {
                     .rounded(px(8.))
                     .child(self.face(user, window, cx))
                     .child(
-                        div()
+                        text(Variant::Body2, name)
                             .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(spacing(0.5))
-                            .child(
-                                text(Variant::Body2, name)
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(sem.role.text),
-                            )
-                            .when(self.marks.server_muted.contains(&user.id), |line| {
-                                line.child(voice_mark(
-                                    format!("voice-prejoin-muted-{}", user.id),
-                                    LoungeIcon::MicOff,
-                                    sem.role.warning,
-                                    "Muted by a moderator",
-                                ))
-                            })
-                            .when(self.marks.deafened.contains(&user.id), |line| {
-                                line.child(voice_mark(
-                                    format!("voice-prejoin-deafened-{}", user.id),
-                                    LoungeIcon::HeadphoneOff,
-                                    sem.role.text_secondary,
-                                    "Deafened",
-                                ))
-                            }),
+                            .text_center()
+                            .truncate()
+                            .text_color(sem.role.text),
                     )
+                    // A line of their own, so they never cut a name short.
+                    .children(self.marks_of(&user.id, &sem))
                     .into_any_element()
             })
             .collect();
