@@ -1460,6 +1460,7 @@ pub(super) mod tests {
             auth: None,
             shell: None,
             last_channel_save: None,
+            call_memory: Default::default(),
             pane: None,
             pane_subscription: None,
             shown: None,
