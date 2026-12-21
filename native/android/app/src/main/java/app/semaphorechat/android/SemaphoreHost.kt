@@ -494,7 +494,7 @@ object SemaphoreHost {
                 room = { voice.room.value },
                 // Of the room above: while a join moves us, the call model is still the last call's.
                 connected = { voice.call.value?.status == CallStatus.Connected && voice.currentRoom() == voice.room.value },
-                others = { ((voice.call.value?.participants?.size ?: 1) - 1).coerceAtLeast(0) },
+                others = voice::othersInPublishedRoom,
                 dmName = voice::currentRoomName,
                 dmVideo = voice::currentRoomVideo,
             )

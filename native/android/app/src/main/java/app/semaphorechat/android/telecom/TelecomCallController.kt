@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.telecom
 
+import app.semaphorechat.android.AppLog
 import app.semaphorechat.android.CallRoomRef
 import app.semaphorechat.android.DmCallRef
 import app.semaphorechat.android.Ring
@@ -34,6 +35,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** A mute and deafen, as core holds them. */
 data class MuteState(val muted: Boolean, val deafened: Boolean)
+
+/** The DM call Telecom holds on hold, with what its hold took away once known. */
+data class HeldCall(val dmGroupId: String, val before: MuteState?)
 
 /**
  * What the controller asks the app and core to do. The app implements it over `VoiceStore`, core
@@ -184,9 +188,9 @@ class TelecomCallController(
     private val _tracked = MutableStateFlow<Set<String>>(emptySet())
     val tracked: StateFlow<Set<String>> = _tracked.asStateFlow()
 
-    /** The DM whose call is on hold in Telecom now, or null; set and cleared with the phase. */
-    private val _onHold = MutableStateFlow<String?>(null)
-    val onHold: StateFlow<String?> = _onHold.asStateFlow()
+    /** The DM whose call is on hold in Telecom now, with what the hold took away; set and cleared with the phase. */
+    private val _onHold = MutableStateFlow<HeldCall?>(null)
+    val onHold: StateFlow<HeldCall?> = _onHold.asStateFlow()
 
     /** The calls Telecom holds answered, dialing, active or held now, with their handles, for audio routes. */
     @Volatile
@@ -195,7 +199,8 @@ class TelecomCallController(
 
     private fun publish() {
         _tracked.value = calls.values.filter { it.held }.map { it.dmGroupId }.toSet()
-        _onHold.value = calls.values.firstOrNull { it.phase == Phase.HELD }?.dmGroupId
+        _onHold.value = calls.values.firstOrNull { it.phase == Phase.HELD }
+            ?.let { HeldCall(it.dmGroupId, it.beforeHold) }
         val next = calls.values.mapNotNull { slot ->
             val handle = slot.ready ?: return@mapNotNull null
             val owns = slot.phase == Phase.ANSWERING || slot.phase == Phase.DIALING ||
@@ -256,6 +261,7 @@ class TelecomCallController(
             // Not a later ring's call in the same DM.
             val slot = calls[ring.dmGroupId]?.takeIf { ring.sameRing(it.ring) } ?: return@enqueue
             if (cause != null) {
+                rememberLeaving(slot.dmGroupId)
                 end(slot, cause)
                 return@enqueue
             }
@@ -272,11 +278,16 @@ class TelecomCallController(
     /** Signed out or the session ended: every call is disconnected. */
     fun signOut() {
         enqueue {
+            (lastInputs?.room as? DmCallRef)?.let { leaving += it.dmGroupId }
             for (slot in calls.values.toList()) end(slot, EndCause.LOCAL)
             endedRings.clear()
-            leaving.clear()
             currentRing = null
         }
+    }
+
+    /** Keeps [dm] from being added as an outgoing call while the published room is still that DM. */
+    private fun rememberLeaving(dm: String) {
+        if ((lastInputs?.room as? DmCallRef)?.dmGroupId == dm) leaving += dm
     }
 
     private suspend fun apply(inputs: TelecomInputs) {
@@ -333,9 +344,16 @@ class TelecomCallController(
         if (slot.phase == Phase.DIALING && inputs.othersInRoom > 0) {
             slot.phase = Phase.ACTIVE
             publish()
-            // Refused: the next input asks again.
-            tell(slot) { if (!it.setActive() && slot.phase == Phase.ACTIVE) slot.phase = Phase.DIALING }
+            // Refused or timed out: the next input asks again.
+            tell(slot, onTimeout = { dialing(slot) }) { call ->
+                if (!call.setActive()) dialing(slot)
+            }
         }
+    }
+
+    /** Puts a current call that Telecom did not make active back to dialing. */
+    private fun dialing(slot: Slot) {
+        if (current(slot) && slot.phase == Phase.ACTIVE) slot.phase = Phase.DIALING
     }
 
     private fun active(slot: Slot) {
@@ -379,7 +397,7 @@ class TelecomCallController(
         // would have nowhere to go. The call stays on the old path, remembered here so no Telecom
         // call is made for it.
         if (!inputs.enabled || !inputs.answerable) return
-        add(slot, TelecomCallSpec(ring.dmGroupId, ring.name, Direction.INCOMING, inputs.dmVideo))
+        add(slot, TelecomCallSpec(ring.dmGroupId, ring.name, Direction.INCOMING, video = false))
     }
 
     private fun addOutgoing(dm: String, inputs: TelecomInputs) {
@@ -438,15 +456,24 @@ class TelecomCallController(
 
     /**
      * Tells Telecom something about [slot]'s call, after what it was told before, once its add
-     * returned, and for at most [TELECOM_MS]: nothing in the app waits for it.
+     * returned, and for at most [TELECOM_MS]: nothing in the app waits for it. [onTimeout] runs
+     * when the bound cut [block] short.
      */
-    private fun tell(slot: Slot, block: suspend (TelecomCallHandle) -> Unit) {
+    private fun tell(
+        slot: Slot,
+        onTimeout: () -> Unit = {},
+        block: suspend (TelecomCallHandle) -> Unit,
+    ) {
         val handle = slot.handle ?: return
         val before = slot.told
         slot.told = enqueue {
             before?.join()
             val call = handle.await() ?: return@enqueue
-            withTimeoutOrNull(TELECOM_MS) { block(call) }
+            val done = withTimeoutOrNull(TELECOM_MS) {
+                block(call)
+                true
+            }
+            if (done == null) onTimeout()
         }
     }
 
@@ -547,7 +574,15 @@ class TelecomCallController(
     private suspend fun resumeNow(dm: String) {
         val slot = calls[dm] ?: return
         val handle = slot.handle?.await()
-        if (handle != null && withTimeoutOrNull(TELECOM_MS) { handle.setActive() } != true) return
+        if (handle != null) {
+            val active = withTimeoutOrNull(TELECOM_MS) { handle.setActive() }
+            if (active != true) {
+                runCatching {
+                    AppLog.w(TAG, if (active == null) "telecom resume timed out" else "telecom resume refused")
+                }
+                return
+            }
+        }
         if (current(slot)) unhold(slot)
     }
 
@@ -633,6 +668,8 @@ class TelecomCallController(
     }
 
     companion object {
+        private const val TAG = "SemaphoreTelecom"
+
         /** How long one thing told to Telecom may take. */
         const val TELECOM_MS = 5_000L
 

@@ -9,6 +9,7 @@
 package app.semaphorechat.android.telecom
 
 import android.content.Context
+import app.semaphorechat.android.AndroidVoiceCore
 import app.semaphorechat.android.AnsweredJoin
 import app.semaphorechat.android.AppModel
 import app.semaphorechat.android.IncomingCallNotification
@@ -17,11 +18,14 @@ import app.semaphorechat.android.Ring
 import app.semaphorechat.android.RingDecline
 import app.semaphorechat.android.RingService
 import app.semaphorechat.android.RingTokens
+import app.semaphorechat.android.VoiceCore
 import app.semaphorechat.android.VoiceStore
 import app.semaphorechat.android.voice.CallAudioOwnership
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.VoiceRoom
 
@@ -89,9 +93,10 @@ class SessionAnswerActions(
  */
 class TelecomCoreActions(
     private val context: Context,
-    private val core: SemaphoreCore,
+    private val core: VoiceCore,
     private val voice: VoiceStore,
     private val answering: Answering,
+    private val scope: CoroutineScope,
 ) : CoreActions {
     @Volatile
     var model: AppModel? = null
@@ -109,15 +114,25 @@ class TelecomCoreActions(
     }
 
     override suspend fun hold(): MuteState? {
-        val view = runCatching { core.voice() }.getOrNull() ?: return null
+        val view = runCatching { core.view() }.getOrNull() ?: return null
         runCatching { core.setMuted(true) }
-        runCatching { core.setDeafened(true) }
+        setDeafened(true)
         return MuteState(view.muted, view.deafened)
     }
 
     override suspend fun resume(before: MuteState) {
-        runCatching { core.setDeafened(before.deafened) }
+        setDeafened(before.deafened)
         runCatching { core.setMuted(before.muted) }
+    }
+
+    /**
+     * Deafens without waiting for the server to hear of it: core sets it here first, and Telecom
+     * gives a hold only 5 seconds. The mute beside it is its own flag, so their order doesn't matter.
+     */
+    private fun setDeafened(deafened: Boolean) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { core.setDeafened(deafened) }
+        }
     }
 
     override suspend fun setMuted(muted: Boolean) {
@@ -149,7 +164,7 @@ class TelecomSession(
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val answerActions = SessionAnswerActions(context, core, voice, micGranted)
     val answering = Answering(answerActions, scope, dispatcher)
-    private val coreActions = TelecomCoreActions(context, core, voice, answering)
+    private val coreActions = TelecomCoreActions(context, AndroidVoiceCore(core), voice, answering, scope)
 
     // The process's scope: what Telecom is told at the session's end must still be said.
     val controller = TelecomCallController(

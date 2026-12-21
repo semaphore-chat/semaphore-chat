@@ -427,8 +427,9 @@ fi
 # mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed, and
 # DeviceTelecomIncomingTest's evidence (the call in `dumpsys telecom`, the answer's log lines).
 echo "=== timings, avatar, Doze, teardown and telecom"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I SemaphorePublishLoop:I SemaphoreTelecomTest:I 2>/dev/null \
-  | grep -E "SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop|SemaphoreTelecomTest" || true
+# From the log saved for each test, not the device's: a full run overwrites that one, and with it what
+# a test that failed minutes ago had to say.
+find "$results" -name 'logcat-*.txt' -exec grep -haE " (SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop|SemaphoreTelecomTest) *: " {} + || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then

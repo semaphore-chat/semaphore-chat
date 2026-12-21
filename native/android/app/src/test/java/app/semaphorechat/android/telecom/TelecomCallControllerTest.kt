@@ -7,6 +7,7 @@ import app.semaphorechat.android.Ring
 import app.semaphorechat.android.VoiceRoomRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -142,6 +143,15 @@ class TelecomCallControllerTest {
         h.controller.update(TelecomInputs(ring = incoming))
         runCurrent()
         assertEquals(1, h.platform.adds("dm-1"))
+    }
+
+    @Test
+    fun anIncomingCallIsNeverVideoEvenWhenTheLastCallWas() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring("dm-1"), dmVideo = true))
+        val added = h.platform.call("dm-1")
+        assertNotNull(added)
+        assertFalse(added!!.spec.video)
     }
 
     @Test
@@ -482,6 +492,72 @@ class TelecomCallControllerTest {
         val setActiveAt = h.log.lastIndexOf("setActive:dm-1")
         val resumeAt = h.log.lastIndexOf("resume")
         assertTrue("setActive before resume", setActiveAt >= 0 && resumeAt > setActiveAt)
+    }
+
+    @Test
+    fun aRefusedSetActiveWhileDialingAsksAgainOnTheNextInput() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya"))
+        val handle = h.platform.handle("dm-1")!!
+        handle.setActiveResult = false
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1))
+        assertEquals(1, handle.setActiveCount)
+
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 2))
+        assertEquals("refused: the next input asks again", 2, handle.setActiveCount)
+    }
+
+    @Test
+    fun aSetActiveThatTimesOutWhileDialingAsksAgainOnTheNextInput() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya"))
+        val handle = h.platform.handle("dm-1")!!
+        handle.hangSetActive = true
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1))
+        assertEquals(1, handle.setActiveCount)
+        advanceTimeBy(TelecomCallController.TELECOM_MS + 1)
+        runCurrent()
+        handle.hangSetActive = false
+
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 2))
+        assertEquals("timed out: the next input asks again", 2, handle.setActiveCount)
+    }
+
+    @Test
+    fun aRefusedSetActiveOnResumeLeavesTheCallHeld() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1))
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        runCurrent()
+        h.platform.handle("dm-1")!!.setActiveResult = false
+
+        h.controller.resume("dm-1")
+        runCurrent()
+
+        assertEquals("dm-1", h.controller.onHold.value?.dmGroupId)
+        assertTrue(h.core.muted && h.core.deafened)
+        assertTrue("not resumed", "resume" !in h.core.log)
+    }
+
+    @Test
+    fun aSetActiveThatTimesOutOnResumeLeavesTheCallHeld() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1))
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        runCurrent()
+        val handle = h.platform.handle("dm-1")!!
+        val activeBefore = handle.setActiveCount
+        handle.hangSetActive = true
+
+        h.controller.resume("dm-1")
+        runCurrent()
+        advanceTimeBy(TelecomCallController.TELECOM_MS + 1)
+        runCurrent()
+
+        assertEquals("dm-1", h.controller.onHold.value?.dmGroupId)
+        assertTrue(h.core.muted && h.core.deafened)
+        assertTrue("not resumed", "resume" !in h.core.log)
+        assertEquals(activeBefore + 1, handle.setActiveCount)
     }
 
     @Test
@@ -1248,7 +1324,7 @@ class TelecomCallControllerTest {
 
         assertTrue(h.platform.fireSetInactive("dm-1") == true)
         runCurrent()
-        assertEquals("dm-1", h.controller.onHold.value)
+        assertEquals("dm-1", h.controller.onHold.value?.dmGroupId)
 
         assertTrue(h.platform.fireSetActive("dm-1") == true)
         runCurrent()
@@ -1256,11 +1332,70 @@ class TelecomCallControllerTest {
 
         assertTrue(h.platform.fireSetInactive("dm-1") == true)
         runCurrent()
-        assertEquals("dm-1", h.controller.onHold.value)
+        assertEquals("dm-1", h.controller.onHold.value?.dmGroupId)
         val resumes = h.core.log.count { it == "resume" }
         input(h, TelecomInputs(room = null))
         assertNull("a call ended while held stops being held", h.controller.onHold.value)
         assertEquals("no resume on a call that is over", resumes, h.core.log.count { it == "resume" })
+    }
+
+    @Test
+    fun aHoldEmitsItsBeforeMuteStateOnceCoreReturnsIt() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        val gate = CompletableDeferred<Unit>()
+        h.core.holdGate = gate
+        val seen = mutableListOf<HeldCall?>()
+        val collect = backgroundScope.launch { h.controller.onHold.collect { seen += it } }
+        runCurrent()
+
+        backgroundScope.launch { assertTrue(h.platform.fireSetInactive("dm-1") == true) }
+        runCurrent()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        assertEquals(HeldCall("dm-1", null), seen.last())
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(HeldCall("dm-1", MuteState(false, false)), seen.last())
+        collect.cancel()
+    }
+
+    @Test
+    fun anAnswerEndedWithACauseAddsNoSecondCallWhileTheRoomIsStillThere() = runTest {
+        val h = harness()
+        val incoming = ring("dm-1")
+        input(h, TelecomInputs(ring = incoming))
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        val inCall = TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1)
+        input(h, inCall)
+        assertEquals(1, h.platform.adds("dm-1"))
+
+        h.controller.answerEnded(incoming, EndCause.REMOTE)
+        runCurrent()
+        input(h, inCall.copy(othersInRoom = 2))
+        assertEquals("the room is still there: not a new outgoing call", 1, h.platform.adds("dm-1"))
+
+        input(h, TelecomInputs(room = null))
+        input(h, inCall)
+        assertEquals("calling again is a new call", 2, h.platform.adds("dm-1"))
+    }
+
+    @Test
+    fun signOutAddsNoSecondCallWhileTheRoomIsStillThere() = runTest {
+        val h = harness()
+        val inCall = TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1)
+        input(h, inCall)
+        assertEquals(1, h.platform.adds("dm-1"))
+
+        h.controller.signOut()
+        runCurrent()
+        input(h, inCall.copy(othersInRoom = 2))
+        assertEquals("the room is still there: not a new outgoing call", 1, h.platform.adds("dm-1"))
+
+        input(h, TelecomInputs(room = null))
+        input(h, inCall)
+        assertEquals("calling again is a new call", 2, h.platform.adds("dm-1"))
     }
 
     @Test
