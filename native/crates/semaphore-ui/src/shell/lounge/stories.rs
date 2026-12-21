@@ -916,6 +916,75 @@ pub fn stories() -> Vec<Story> {
             ],
             ..left()
         }),
+        // The room you are in: a stream you can open is a button, pressed while you watch it.
+        story!("community-left-voice-watch", || Scene {
+            rooms: vec![
+                Room {
+                    people: vec![
+                        RoomPerson {
+                            streaming: true,
+                            watchable: true,
+                            ..person("u-dropbear", "dropbear")
+                        },
+                        RoomPerson {
+                            streaming: true,
+                            watchable: true,
+                            watching_screen: true,
+                            ..person("u-pri", "pri")
+                        },
+                        RoomPerson {
+                            camera: true,
+                            watchable: true,
+                            ..person("u-gracie", "gracie")
+                        },
+                        RoomPerson {
+                            camera: true,
+                            streaming: true,
+                            watchable: true,
+                            watching_camera: true,
+                            muted: true,
+                            ..person("u-aiko", "aiko")
+                        },
+                        RoomPerson {
+                            camera: true,
+                            streaming: true,
+                            ..person(YOU, "alexk")
+                        },
+                    ],
+                    ..squad_here()
+                },
+                afk(),
+            ],
+            ..left()
+        }),
+        // Rooms you are not in carry what voice presence says: headphones off, and a moderator's
+        // mute. No Live and no camera mark there.
+        story!("community-left-voice-other-room-marks", || Scene {
+            rooms: vec![
+                squad_here(),
+                room(
+                    "vc-lfg",
+                    "LFG",
+                    vec![
+                        RoomPerson {
+                            deafened: true,
+                            ..person("u-aiko", "aiko")
+                        },
+                        RoomPerson {
+                            muted: true,
+                            ..person("u-tomatillo", "tomatillo")
+                        },
+                        RoomPerson {
+                            muted: true,
+                            deafened: true,
+                            ..person("u-gracie", "gracie")
+                        },
+                        person("u-pri", "pri"),
+                    ]
+                ),
+            ],
+            ..left()
+        }),
         story!("community-left-cannot-join", || Scene {
             rooms: vec![
                 squad_here(),

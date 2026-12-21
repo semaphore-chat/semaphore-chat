@@ -2051,6 +2051,8 @@ mod tests {
             unread_count: 0,
             mention_count: 0,
             voice_users: users,
+            voice_deafened: Vec::new(),
+            voice_server_muted: Vec::new(),
             slowmode_seconds: 0,
             permissions: None,
             preset: Default::default(),

@@ -25,7 +25,7 @@ use crate::kit::{
     Padding,
 };
 use crate::theme::SemTheme;
-use crate::voice::{Fit, TileDemand, VideoFrames, display_name};
+use crate::voice::{Fit, OfferRow, TileDemand, VideoFrames, display_name};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -389,19 +389,15 @@ impl RenderOnce for CallSurface {
                     TileKind::Screen => LoungeIcon::ScreenShare,
                     TileKind::Camera => LoungeIcon::Video,
                 };
-                ListRow::new(
+                OfferRow::new(
                     SharedString::from(format!("call-offer-{}", tile.id)),
                     tile.name.clone(),
+                    icon,
+                    SharedString::from(format!("call-watch-{index}")),
+                    format!("Watch {}", tile_label(tile)),
+                    move |window, cx| watch(&sid, window, cx),
                 )
-                .secondary(offer_status(tile))
-                .leading(Icon::new(icon).color(sem.role.text_secondary))
-                .trailing(
-                    Button::new(SharedString::from(format!("call-watch-{index}")), "Watch")
-                        .accessibility_label(format!("Watch {}", tile_label(tile)))
-                        .soft()
-                        .size(ButtonSize::Sm)
-                        .on_click(move |_, window, cx| watch(&sid, window, cx)),
-                )
+                .status(offer_status(tile))
             });
         let offered_rows = (!offered.is_empty()).then(|| {
             div()

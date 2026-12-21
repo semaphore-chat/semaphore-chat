@@ -21,12 +21,14 @@ use crate::kit::{
 };
 use crate::nav::Route;
 use crate::theme::SemTheme;
+use crate::voice::{StreamKind, Watch, WatchSet};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
-    ChannelKind, ChannelPreset, ChannelRow, CommunityRow, SessionState, VoiceRoom, VoiceStatus,
+    ChannelKind, ChannelPreset, ChannelRow, CommunityRow, ParticipantView, SessionState, UserView,
+    VoiceRoom, VoiceStatus,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
@@ -404,14 +406,7 @@ impl Shell {
                                     .find(|participant| participant.user.id == user.id)
                             })
                             .flatten();
-                        RoomPerson {
-                            id: user.id.clone(),
-                            name: shown_name(user.display_name.as_deref(), &user.username),
-                            file: user.avatar_file_id.clone(),
-                            muted: live.is_some_and(|p| p.muted || p.server_muted),
-                            deafened: live.is_some_and(|p| p.deafened),
-                            streaming: live.is_some_and(|p| p.screen_share.is_some()),
-                        }
+                        room_person(row, user, live, &self.watched)
                     })
                     .collect();
                 let (join_id, open_route) = (
@@ -422,6 +417,7 @@ impl Shell {
                     },
                 );
                 let (join, open) = (view.clone(), view.clone());
+                let watch_view = view.clone();
                 let (menu, menu_community, menu_channel) =
                     (view.clone(), community_id.to_owned(), row.id.clone());
                 VoiceRoomCard::new(row.id.clone(), row.name.clone(), people)
@@ -455,6 +451,12 @@ impl Shell {
                     .on_open(move |_, cx| {
                         let route = open_route.clone();
                         open.update(cx, |shell, cx| shell.navigate(route, cx)).ok();
+                    })
+                    .on_watch(move |user_id, kind, on, _, cx| {
+                        let user_id = user_id.to_owned();
+                        watch_view
+                            .update(cx, |shell, cx| shell.watch_person(&user_id, kind, on, cx))
+                            .ok();
                     })
                     .on_menu(move |user_id, position, _, cx| {
                         let (community_id, channel_id, user_id) = (
@@ -1173,5 +1175,37 @@ mod tests {
             DockCurrent::Inbox
         );
         assert_eq!(dock_current(&Route::Home), DockCurrent::None);
+    }
+}
+
+/// A person's row in a voice room. In the room you are in (`live`: their entry in the call) it
+/// has their mic, ears, screen and camera, and what you watch. In another room it has what voice
+/// presence says: headphones off, and a moderator's mute (#1120). A self-mute is the call's to
+/// know, and so are Live and the camera.
+pub(super) fn room_person(
+    row: &ChannelRow,
+    user: &UserView,
+    live: Option<&ParticipantView>,
+    watched: &WatchSet,
+) -> RoomPerson {
+    let watching = |p: &ParticipantView, kind| watched.contains(&Watch::new(&p.identity, kind));
+    RoomPerson {
+        id: user.id.clone(),
+        name: shown_name(user.display_name.as_deref(), &user.username),
+        file: user.avatar_file_id.clone(),
+        muted: match live {
+            Some(p) => p.muted || p.server_muted,
+            None => row.voice_server_muted.contains(&user.id),
+        },
+        deafened: match live {
+            Some(p) => p.deafened,
+            None => row.voice_deafened.contains(&user.id),
+        },
+        streaming: live.is_some_and(|p| p.screen_share.is_some()),
+        camera: live.is_some_and(|p| p.camera.is_some()),
+        // Your own streams are on your screen already.
+        watchable: live.is_some_and(|p| !p.is_self),
+        watching_screen: live.is_some_and(|p| watching(p, StreamKind::Screen)),
+        watching_camera: live.is_some_and(|p| watching(p, StreamKind::Camera)),
     }
 }

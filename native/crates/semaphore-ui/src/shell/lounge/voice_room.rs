@@ -11,10 +11,11 @@
 
 use super::{Act, RoomPerson, column, text_line};
 use crate::kit::{
-    Avatar, AvatarSize, Icon, IconSize, ListRow, Pill, PillSize, PillTone, Presence, RowSize,
-    Spinner,
+    Avatar, AvatarSize, Button, ControlSize, Icon, IconButton, IconButtonVariant, IconSize,
+    ListRow, Pill, PillSize, PillTone, Presence, RowSize, Spinner, with_tip,
 };
 use crate::theme::SemTheme;
+use crate::voice::StreamKind;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -24,6 +25,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 type MenuAct = Rc<dyn Fn(&str, Point<Pixels>, &mut Window, &mut App)>;
+/// Watch (`true`) or stop watching (`false`) one of a person's streams, by user id.
+pub type WatchAct = Rc<dyn Fn(&str, StreamKind, bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct VoiceRoomCard {
@@ -39,6 +42,7 @@ pub struct VoiceRoomCard {
     on_join: Option<Act>,
     on_open: Option<Act>,
     on_menu: Option<MenuAct>,
+    on_watch: Option<WatchAct>,
 }
 
 impl VoiceRoomCard {
@@ -61,6 +65,7 @@ impl VoiceRoomCard {
             on_join: None,
             on_open: None,
             on_menu: None,
+            on_watch: None,
         }
     }
 
@@ -118,6 +123,30 @@ impl VoiceRoomCard {
     ) -> Self {
         self.on_menu = Some(Rc::new(handler));
         self
+    }
+
+    /// The Live button and the camera button of a person in your room: watch that stream, or stop.
+    /// Without it they are marks only.
+    pub fn on_watch(
+        mut self,
+        handler: impl Fn(&str, StreamKind, bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_watch = Some(Rc::new(handler));
+        self
+    }
+}
+
+/// What a watch control is called, and what it does next: "Watch Ann's screen" while it isn't
+/// watched, "Stop watching Ann's screen" while it is.
+pub fn watch_label(name: &str, kind: StreamKind, watching: bool) -> String {
+    let what = match kind {
+        StreamKind::Screen => "screen",
+        StreamKind::Camera => "camera",
+    };
+    if watching {
+        format!("Stop watching {name}'s {what}")
+    } else {
+        format!("Watch {name}'s {what}")
     }
 }
 
@@ -205,13 +234,81 @@ impl RenderOnce for VoiceRoomCard {
                 person.name.clone()
             };
             let mut marks: Vec<AnyElement> = Vec::new();
+            // Without an owner (a story) the buttons are there and do nothing.
+            let watch = person.watchable.then(|| {
+                self.on_watch
+                    .clone()
+                    .unwrap_or_else(|| Rc::new(|_, _, _, _, _| {}))
+            });
+            if person.camera && person.watchable {
+                let mark = match &watch {
+                    Some(watch) => {
+                        let (act, user) = (watch.clone(), person.id.clone());
+                        let (watching, label) = (
+                            person.watching_camera,
+                            watch_label(&person.name, StreamKind::Camera, person.watching_camera),
+                        );
+                        let button = IconButton::new(
+                            SharedString::from(format!("room-watch-camera-{}", person.id)),
+                            LoungeIcon::Video,
+                            label.clone(),
+                        )
+                        .small()
+                        .variant(IconButtonVariant::Ghost)
+                        .selected(watching)
+                        .on_click(move |_, window, cx| {
+                            act(&user, StreamKind::Camera, !watching, window, cx)
+                        });
+                        with_tip(
+                            div().id(SharedString::from(format!("room-camera-tip-{}", person.id))),
+                            label,
+                        )
+                        .child(button)
+                        .into_any_element()
+                    }
+                    None => Icon::new(LoungeIcon::Video)
+                        .size(ICON_SM)
+                        .color(sem.role.text_secondary)
+                        .into_any_element(),
+                };
+                marks.push(mark);
+            }
             if person.streaming {
-                marks.push(
-                    Pill::new("Live")
+                marks.push(match &watch {
+                    Some(watch) => {
+                        let (act, user) = (watch.clone(), person.id.clone());
+                        let (watching, label) = (
+                            person.watching_screen,
+                            watch_label(&person.name, StreamKind::Screen, person.watching_screen),
+                        );
+                        // Live in the danger colour (what the pill was); watching, the same word
+                        // soft with an eye, so the pressed state shows without a colour alone.
+                        let button = Button::new(
+                            SharedString::from(format!("room-watch-screen-{}", person.id)),
+                            "Live",
+                        )
+                        .accessibility_label(label.clone())
+                        .size(ControlSize::Sm)
+                        .on_click(move |_, window, cx| {
+                            act(&user, StreamKind::Screen, !watching, window, cx)
+                        });
+                        let button = if watching {
+                            button.soft().start_icon(LoungeIcon::Eye)
+                        } else {
+                            button.danger()
+                        };
+                        with_tip(
+                            div().id(SharedString::from(format!("room-live-tip-{}", person.id))),
+                            label,
+                        )
+                        .child(button)
+                        .into_any_element()
+                    }
+                    None => Pill::new("Live")
                         .tone(PillTone::Danger)
                         .size(PillSize::Sm)
                         .into_any_element(),
-                );
+                });
             }
             if person.muted {
                 marks.push(
@@ -243,7 +340,7 @@ impl RenderOnce for VoiceRoomCard {
                         menu(&id, event.position, window, cx);
                     })
                 })
-                .h(px(PERSON_ROW))
+                .min_h(px(PERSON_ROW))
                 .pl(px(PERSON_INDENT))
                 .pr(px(SPACE_SM))
                 .flex()

@@ -780,6 +780,11 @@ impl AppRoot {
             tab.update(cx, |tab, cx| tab.set_camera_published(camera_published, cx));
         }
         self.refresh_participant_menu(cx);
+        // The channel list's watch buttons show what is watched.
+        if let Some(shell) = &self.shell {
+            let watched = self.watched_streams();
+            shell.update(cx, |shell, cx| shell.set_watched(watched, cx));
+        }
         let soundboard = self.soundboard_bar();
         if let Some(stage) = &self.stage {
             stage.update(cx, |stage, cx| {
@@ -1487,6 +1492,7 @@ impl AppRoot {
             ShellEvent::OpenProfile { user_id } => {
                 self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
             }
+            ShellEvent::WatchStream { watch, on } => self.set_watching(watch.clone(), *on, cx),
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room row's press, for a room you aren't in: join it; the row opens its

@@ -129,6 +129,8 @@ pub struct ChannelRow {
     pub unread_count: u32,
     pub mention_count: u32,
     pub voice_users: Vec<UserView>,
+    pub voice_deafened: Vec<String>,
+    pub voice_server_muted: Vec<String>,
     pub slowmode_seconds: u32,
     pub permissions: Option<ChannelPermissions>,
     pub preset: ChannelPreset,
