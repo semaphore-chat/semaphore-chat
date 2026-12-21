@@ -11,9 +11,11 @@ import android.Manifest
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,16 +34,21 @@ import org.junit.runner.RunWith
 class DeviceServiceRestartTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext
-    private lateinit var scenario: ActivityScenario<MainActivity>
+    private lateinit var scenario: ActivityScenario<ComponentActivity>
 
     @Before
     fun showTheApp() {
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        // A foreground service may only be started while the app is on screen.
-        scenario = ActivityScenario.launch(MainActivity::class.java)
-        instrumentation.waitForIdleSync()
+        // No session: the app stops the connection service itself when it finds nobody signed in.
+        runBlocking { SemaphoreHost.shutdownForTest() }
+        // A foreground service may only be started while the app is on screen. An empty screen, since
+        // the app's own would make a session.
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+        ConnectionService.stop(context)
+        CallService.stop(context)
+        until("both services stopped") { !ConnectionService.running && !CallService.running }
     }
 
     @After
@@ -110,10 +117,13 @@ class DeviceServiceRestartTest {
                 start()
             }
             instrumentation.waitForIdleSync()
-            until("start ${round + 2}") { running() }
-            // Both commands have run by now, and an old stop would have taken the service down.
-            SystemClock.sleep(SETTLE_MS)
-            assertTrue("start ${round + 2} did not last", running())
+            // Up to stay: it is up before the stop runs too, and down for a moment between the two.
+            var since = SystemClock.elapsedRealtime()
+            until("start ${round + 2} to last") {
+                val now = SystemClock.elapsedRealtime()
+                if (!running()) since = now
+                now - since >= SETTLE_MS
+            }
         }
     }
 
@@ -125,7 +135,7 @@ class DeviceServiceRestartTest {
 
     private companion object {
         const val ROUNDS = 10
-        const val SETTLE_MS = 100L
+        const val SETTLE_MS = 300L
         const val STOP_ROUNDS = 60
         const val STOP_DELAYS_MS = 12
     }
