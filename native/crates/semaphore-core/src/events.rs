@@ -1035,6 +1035,8 @@ impl State {
         match event {
             RealtimeEvent::Connected { .. } => {
                 log::debug!("socket connected");
+                // Those of changes answered while the socket was down.
+                self.actions.forget_pin_echoes();
                 // The session survived whatever the server said about ending it.
                 self.termination = None;
                 if self.connection != ConnectionState::Suspended {

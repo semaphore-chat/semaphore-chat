@@ -286,10 +286,11 @@ impl ActionsState {
         let Some(echoes) = self.pin_echoes.get_mut(message_id) else {
             return false;
         };
-        if echoes.front() != Some(&pinned) {
+        // The server echoes in order: the ones before this one were lost.
+        let Some(at) = echoes.iter().position(|echo| *echo == pinned) else {
             return false;
-        }
-        echoes.pop_front();
+        };
+        echoes.drain(..=at);
         let superseded = !echoes.is_empty();
         if !superseded {
             self.pin_echoes.remove(message_id);
@@ -297,7 +298,7 @@ impl ActionsState {
         superseded
     }
 
-    /// The socket dropped: an echo not heard by now never comes.
+    /// The socket dropped or came back: an echo not heard by now never comes.
     pub(crate) fn forget_pin_echoes(&mut self) {
         self.pin_echoes.clear();
     }

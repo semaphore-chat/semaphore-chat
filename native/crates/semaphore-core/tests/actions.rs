@@ -2435,3 +2435,19 @@ async fn a_late_echo_of_a_pin_does_not_undo_the_unpin() {
     rig.sync();
     assert!(rig.row(&id).pinned);
 }
+
+/// The pin's echo never came (a dropped socket): the unpin's own echo clears it, so a later pin from
+/// another device of mine shows.
+#[tokio::test]
+async fn a_lost_pin_echo_does_not_hide_a_later_pin() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    rig.core.pin_message(id.clone(), None).await.unwrap();
+    rig.core.unpin_message(id.clone(), None).await.unwrap();
+    rig.core.ingest(unpinned_event(&id, ME));
+    rig.sync();
+    assert!(!rig.row(&id).pinned);
+    rig.core.ingest(pinned_event(&id, ME));
+    rig.sync();
+    assert!(rig.row(&id).pinned);
+}
