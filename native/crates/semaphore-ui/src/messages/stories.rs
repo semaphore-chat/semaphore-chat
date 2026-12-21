@@ -1230,6 +1230,20 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-mentions", |_, _, cx| mentions(cx)),
         Story::new("messages-channel-mentions", |_, _, cx| channel_mentions(cx)),
         Story::new("messages-loading-pages", |_, _, cx| loading_pages(cx)),
+        // A deleted custom emoji reads as its name, beside one that still has its picture.
+        Story::new("messages-emoji-gone", |_, _, cx| {
+            let row = fixture::message(
+                1,
+                fixture::me(),
+                NOW_MS,
+                fixture::Body::default()
+                    .text("Deleted ")
+                    .emoji("gone", "old_wave")
+                    .text(" and still here ")
+                    .emoji("wave", "wave"),
+            );
+            StoryList::new(vec![row]).view(cx)
+        }),
         Story::new("messages-load-failed", |_, _, cx| {
             StoryList {
                 status: ListStatus::Failed(OpenFailure::Other),
