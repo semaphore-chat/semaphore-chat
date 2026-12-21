@@ -37,6 +37,7 @@ fn friend(key: &str, online: bool, busy: bool) -> FriendRow {
         friendship_id: format!("f-{key}"),
         user: user(key),
         online,
+        idle: false,
         status: None,
         last_seen_ms: None,
         busy,

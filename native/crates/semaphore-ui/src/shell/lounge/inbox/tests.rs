@@ -43,6 +43,7 @@ fn dm(
         unread,
         mentions: 0,
         online: false,
+        idle: false,
     }
 }
 

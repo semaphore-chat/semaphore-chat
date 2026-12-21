@@ -41,6 +41,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
+use semaphore_wire::enums::PresenceStatus;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -836,6 +837,35 @@ async fn control(
             return json_response(StatusCode::OK, json!({ "cleared": true }));
         }
         "idle" => inner.idle().await,
+        // Presence: move a user online, idle or offline, sending the matching event with its
+        // `status` and changing what `GET /api/presence/users/bulk` answers.
+        "set_presence" => {
+            let Some(user_id) = request.get("userId").and_then(Value::as_str) else {
+                return invalid("userId is required");
+            };
+            let status = match request.get("status").and_then(Value::as_str) {
+                Some("online") => PresenceStatus::Online,
+                Some("idle") => PresenceStatus::Idle,
+                Some("offline") => PresenceStatus::Offline,
+                _ => return invalid("status must be online, idle or offline"),
+            };
+            crate::presence::set_status(&inner, user_id, status);
+        }
+        "set_idle" => {
+            let Some(user_id) = request.get("userId").and_then(Value::as_str) else {
+                return invalid("userId is required");
+            };
+            let idle = request.get("idle").and_then(Value::as_bool).unwrap_or(true);
+            crate::presence::set_status(
+                &inner,
+                user_id,
+                if idle {
+                    PresenceStatus::Idle
+                } else {
+                    PresenceStatus::Online
+                },
+            );
+        }
         "requests" => {
             return json_response(StatusCode::OK, json!({ "requests": inner.requests() }));
         }

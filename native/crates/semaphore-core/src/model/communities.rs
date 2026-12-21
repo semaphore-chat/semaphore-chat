@@ -78,6 +78,8 @@ pub struct MemberView {
     pub user: UserView,
     pub status: Option<String>,
     pub online: bool,
+    /// Online, but idle: the server shows them away.
+    pub idle: bool,
     pub display_role: Option<DisplayRole>,
     /// Every role they hold but the default Member one, highest first (the profile's "Roles").
     pub roles: Vec<DisplayRole>,

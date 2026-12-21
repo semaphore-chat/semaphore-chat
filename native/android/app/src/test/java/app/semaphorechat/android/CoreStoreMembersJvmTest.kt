@@ -49,7 +49,7 @@ class CoreStoreMembersJvmTest {
     }
 
     private fun member(id: String, online: Boolean) =
-        MemberView(UserView(id, id, null, null), status = null, online = online, displayRole = null, roles = emptyList(), joinedAtMs = null)
+        MemberView(UserView(id, id, null, null), status = null, online = online, idle = false, displayRole = null, roles = emptyList(), joinedAtMs = null)
 
     @Test
     fun theNextAccountNeverSeesThePreviousAccountsMembers() {

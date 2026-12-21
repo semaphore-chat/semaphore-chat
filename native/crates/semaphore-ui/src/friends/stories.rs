@@ -25,6 +25,7 @@ fn friend(user: UserView, online: bool, status: Option<&str>, seen_ago: Option<i
         friendship_id: format!("f-{}", user.id),
         user,
         online,
+        idle: false,
         status: status.map(str::to_owned),
         last_seen_ms: seen_ago.map(|ago| NOW_MS - ago),
         busy: false,

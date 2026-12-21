@@ -190,13 +190,12 @@ impl Core {
                     .map_err(|error| self.backend_failed(error))?,
             ),
             keys::MEMBERS => CacheValue::Members(self.fetch_members(id).await?),
-            keys::PRESENCE => CacheValue::Presence(
+            keys::PRESENCE => CacheValue::Presence(crate::cache::Presence::from_bulk(
                 backend
                     .presence_controller_get_bulk_presence()
                     .await
-                    .map_err(|error| self.backend_failed(error))?
-                    .presence,
-            ),
+                    .map_err(|error| self.backend_failed(error))?,
+            )),
             keys::NOTIFICATION_COUNT => CacheValue::NotificationCount(
                 backend
                     .notifications_controller_get_unread_count()

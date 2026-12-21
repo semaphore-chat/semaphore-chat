@@ -72,7 +72,7 @@ class FriendsStoreTest {
         val NOOR = user("u-noor", "noor")
         val VIEW = FriendsView(
             LoadState.Ready,
-            listOf(FriendRow("f-ava", AVA, true, "here", null, false)),
+            listOf(FriendRow("f-ava", AVA, true, false, "here", null, false)),
             listOf(FriendRequestRow("r-sam", SAM, 0, false)),
             emptyList(),
             listOf(BlockedRow(NOOR, false)),

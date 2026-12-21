@@ -1478,7 +1478,7 @@ impl Core {
                 _ => LoadState::Ready,
             };
             let me_id = state.me_id().to_owned();
-            let online = state.cache.presence(&presence_key);
+            let presence = state.cache.presence(&presence_key);
             let members = state
                 .w5a_private_members(&key)
                 .map(|members| {
@@ -1496,10 +1496,11 @@ impl Core {
                                 }),
                                 status: user.and_then(|user| user.status.clone()),
                                 online: member.user_id == me_id
-                                    || online
-                                        .and_then(|online| online.get(&member.user_id))
-                                        .copied()
-                                        .unwrap_or(false),
+                                    || presence.is_some_and(|presence| {
+                                        presence.is_online(&member.user_id)
+                                    }),
+                                idle: presence
+                                    .is_some_and(|presence| presence.is_idle(&member.user_id)),
                                 display_role: None,
                                 roles: Vec::new(),
                                 joined_at_ms: Some(member.joined_at.as_millisecond()),

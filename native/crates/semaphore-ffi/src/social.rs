@@ -11,6 +11,7 @@ pub struct FriendRow {
     pub friendship_id: String,
     pub user: UserView,
     pub online: bool,
+    pub idle: bool,
     pub status: Option<String>,
     pub last_seen_ms: Option<i64>,
     pub busy: bool,

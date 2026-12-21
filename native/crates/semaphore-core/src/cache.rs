@@ -7,7 +7,7 @@
 
 use semaphore_wire::types as wire;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Hierarchical key, like a TanStack Query key. The first segment is the web client's query `_id`,
 /// the camelCase `operationId`, so the rules in [`crate::events`] read like its handlers: a key
@@ -114,7 +114,7 @@ pub enum CacheValue {
     MentionableChannels(Vec<wire::ChannelDto>),
     Emojis(Vec<wire::CustomEmojiDto>),
     Members(MemberPages),
-    Presence(HashMap<String, bool>),
+    Presence(Presence),
     NotificationCount(i64),
     /// A channel's pins, keyed by channel.
     Pins(Vec<wire::PinnedMessageDto>),
@@ -157,6 +157,48 @@ pub enum CacheValue {
     W6(crate::commands::instance_admin::W6Value),
     /// W7-A's queries (`commands::gifs::GifsValue`).
     W7(crate::commands::gifs::GifsValue),
+}
+
+/// Who is online now and, of those, who is idle. Idle is a subset of online.
+#[derive(Debug, Clone, Default)]
+pub struct Presence {
+    pub online: HashMap<String, bool>,
+    pub idle: HashSet<String>,
+}
+
+impl Presence {
+    /// The wire's bulk presence answer, with an old server's missing `idleUserIds` as nobody idle
+    /// and any id not online ignored.
+    pub fn from_bulk(dto: wire::BulkPresenceResponseDto) -> Self {
+        let idle = dto
+            .idle_user_ids
+            .into_iter()
+            .filter(|id| dto.presence.get(id).copied().unwrap_or(false))
+            .collect();
+        Self {
+            online: dto.presence,
+            idle,
+        }
+    }
+
+    pub fn is_online(&self, user_id: &str) -> bool {
+        self.online.get(user_id).copied().unwrap_or(false)
+    }
+
+    /// Online and idle. Offline is never idle.
+    pub fn is_idle(&self, user_id: &str) -> bool {
+        self.is_online(user_id) && self.idle.contains(user_id)
+    }
+
+    /// Applies one status: offline clears both online and idle; online clears idle.
+    pub fn apply(&mut self, user_id: &str, online: bool, idle: bool) {
+        self.online.insert(user_id.to_owned(), online);
+        if online && idle {
+            self.idle.insert(user_id.to_owned());
+        } else {
+            self.idle.remove(user_id);
+        }
+    }
 }
 
 /// Friends and pending requests, from two calls read as one.
@@ -354,7 +396,7 @@ impl QueryCache {
     );
     typed_read!(emojis, emojis_mut, Emojis, Vec<wire::CustomEmojiDto>);
     typed_read!(members, members_mut, Members, MemberPages);
-    typed_read!(presence, presence_mut, Presence, HashMap<String, bool>);
+    typed_read!(presence, presence_mut, Presence, Presence);
     typed_read!(
         notification_count,
         notification_count_mut,

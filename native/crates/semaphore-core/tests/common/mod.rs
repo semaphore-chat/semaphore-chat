@@ -34,7 +34,7 @@ use semaphore_core::{Core, Services};
 use semaphore_wire::enums::{ErrorCode, MessagePageDirection};
 use semaphore_wire::types::{self as wire, MessageDto};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
@@ -262,6 +262,8 @@ pub struct FakeBackend {
     pub endless_member_pages: Mutex<bool>,
     pub member_search_requests: AtomicU64,
     pub bulk_presence: Mutex<HashMap<String, bool>>,
+    /// Ids the bulk presence read reports as idle (a subset of the online ones).
+    pub bulk_idle: Mutex<HashSet<String>>,
     /// What the bulk presence read fails with, while set.
     pub presence_error: Mutex<Option<BackendError>>,
     /// Holds the next bulk presence answer (taken as the request arrives) until it's released.
@@ -636,11 +638,15 @@ impl CommunitiesBackend for FakeBackend {
             return Err(error);
         }
         let presence = self.bulk_presence.lock().unwrap().clone();
+        let idle_user_ids = self.bulk_idle.lock().unwrap().iter().cloned().collect();
         let gate = self.presence_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
         }
-        Ok(wire::BulkPresenceResponseDto { presence })
+        Ok(wire::BulkPresenceResponseDto {
+            presence,
+            idle_user_ids,
+        })
     }
 
     async fn notifications_controller_get_unread_count(

@@ -16,6 +16,7 @@ pub mod livekit;
 mod media;
 mod messages;
 mod png;
+mod presence;
 mod push;
 mod rbac;
 pub mod scenario;
@@ -37,6 +38,7 @@ use tokio::task::JoinHandle;
 
 pub use accounts::{InviteSeed, ProfileOrder, SeededSession};
 pub use scenario::{ScenarioError, ScenarioSource, entity_uuid, load_named, message_uuid};
+pub use semaphore_wire::enums::PresenceStatus;
 
 /// One thing the server saw, in the order it finished handling it.
 #[derive(Clone, Debug, Serialize)]
@@ -186,6 +188,8 @@ pub(crate) struct Inner {
     pub clock: Mutex<Timestamp>,
     pub records: Mutex<Vec<Record>>,
     pub sockets: Mutex<HashMap<u64, mpsc::UnboundedSender<Outbound>>>,
+    /// Online, idle and offline users, for `bulk` and the presence events.
+    pub presence: Mutex<presence::Presence>,
     /// Whose socket each is: the handshake's `userId` (a fake-only extension, so a test can
     /// connect as someone else), otherwise the signed-in user.
     pub socket_users: Mutex<HashMap<u64, String>>,
@@ -604,6 +608,7 @@ impl FakeServer {
     ) -> Result<Self, ScenarioError> {
         let scenario = scenario::Scenario::load(&source)?;
         let epoch = scenario.epoch;
+        let presence = presence::Presence::seed(&scenario);
         let mut files = HashMap::new();
         http::seed_sound_files(&scenario, &mut files);
         let data = Data {
@@ -633,6 +638,7 @@ impl FakeServer {
             clock: Mutex::new(epoch),
             records: Mutex::new(Vec::new()),
             sockets: Mutex::new(HashMap::new()),
+            presence: Mutex::new(presence),
             socket_users: Mutex::new(HashMap::new()),
             socket_tokens: Mutex::new(HashMap::new()),
             accounts: Mutex::new(accounts::Accounts::new()),
@@ -671,6 +677,26 @@ impl FakeServer {
     /// `http://127.0.0.1:<port>`.
     pub fn base_url(&self) -> String {
         self.inner.base_url.clone()
+    }
+
+    /// Set a user's presence, as the backend's own status change does: updates `bulk` and sends
+    /// `userOnline` (online or idle) or `userOffline` with `status` to every socket when it
+    /// changes. Returns whether it changed.
+    pub fn set_presence(&self, user_id: &str, status: PresenceStatus) -> bool {
+        presence::set_status(&self.inner, user_id, status)
+    }
+
+    /// Mark a user idle (`true`) or active again (`false`): `set_presence` with `Idle` or
+    /// `Online`.
+    pub fn set_idle(&self, user_id: &str, idle: bool) -> bool {
+        self.set_presence(
+            user_id,
+            if idle {
+                PresenceStatus::Idle
+            } else {
+                PresenceStatus::Online
+            },
+        )
     }
 
     /// D8: every Web Push message the `push_message` control built, in order: its id, the

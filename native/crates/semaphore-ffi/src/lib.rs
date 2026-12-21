@@ -381,6 +381,7 @@ pub struct MemberView {
     pub user: UserView,
     pub status: Option<String>,
     pub online: bool,
+    pub idle: bool,
     pub display_role: Option<DisplayRole>,
     pub roles: Vec<DisplayRole>,
     pub joined_at_ms: Option<i64>,

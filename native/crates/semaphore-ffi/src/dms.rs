@@ -21,6 +21,7 @@ pub struct DmRow {
     pub unread: u32,
     pub mentions: u32,
     pub online: bool,
+    pub idle: bool,
 }
 
 #[uniffi::remote(Record)]

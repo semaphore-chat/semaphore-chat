@@ -62,7 +62,7 @@ class CoreStoreChannelMembersJvmTest {
     )
 
     private fun member(id: String) =
-        MemberView(UserView(id, id, null, null), status = null, online = true, displayRole = null, roles = emptyList(), joinedAtMs = null)
+        MemberView(UserView(id, id, null, null), status = null, online = true, idle = false, displayRole = null, roles = emptyList(), joinedAtMs = null)
 
     private fun until(what: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000

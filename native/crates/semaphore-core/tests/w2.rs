@@ -647,6 +647,53 @@ fn script_friends(rig: &Rig) {
 }
 
 #[tokio::test]
+async fn idle_presence_reaches_friends_and_dms() {
+    let rig = w2_rig().await;
+    script_friends(&rig);
+    rig.backend
+        .bulk_presence
+        .lock()
+        .unwrap()
+        .insert(ALICE.into(), true);
+    rig.backend.bulk_idle.lock().unwrap().insert(ALICE.into());
+    rig.core.friends();
+    rig.core.dm_list();
+    rig.core.run_until_idle().await;
+    let view = rig.core.friends();
+    assert!(view.friends[0].online && view.friends[0].idle);
+    let list = rig.core.dm_list();
+    assert!(list.rows[0].online && list.rows[0].idle);
+    assert!(
+        !list.rows[1].online && !list.rows[1].idle,
+        "a group is never idle"
+    );
+
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": ALICE, "status": "online" }),
+    ));
+    assert!(!rig.core.friends().friends[0].idle);
+    assert!(!rig.core.dm(DM_ALICE.into()).unwrap().idle);
+    assert!(rig.core.friends().friends[0].online);
+
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": ALICE, "status": "idle" }),
+    ));
+    assert!(rig.core.friends().friends[0].idle);
+    assert!(rig.core.dm(DM_ALICE.into()).unwrap().idle);
+
+    rig.core.ingest(event(
+        "userOffline",
+        json!({ "userId": ALICE, "status": "offline" }),
+    ));
+    let friend = &rig.core.friends().friends[0];
+    assert!(!friend.online && !friend.idle);
+    let dm = rig.core.dm(DM_ALICE.into()).unwrap();
+    assert!(!dm.online && !dm.idle);
+}
+
+#[tokio::test]
 async fn friends_and_requests_both_ways() {
     let rig = w2_rig().await;
     script_friends(&rig);

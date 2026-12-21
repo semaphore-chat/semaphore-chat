@@ -43,6 +43,7 @@ fn dm(id: &str, members: Vec<UserView>, text: Option<&str>, unread: u32) -> DmRo
         unread,
         mentions: 0,
         online: false,
+        idle: false,
     }
 }
 
