@@ -333,7 +333,8 @@ pub struct PillButton {
     text: Option<SharedString>,
     icon: Option<LoungeIcon>,
     tone: super::PillTone,
-    pressed: bool,
+    /// `Some` once the caller says it is a toggle (`pressed`): on or off.
+    pressed: Option<bool>,
     on: Option<Surface>,
     focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
@@ -347,7 +348,7 @@ impl PillButton {
             text: None,
             icon: None,
             tone: super::PillTone::Neutral,
-            pressed: false,
+            pressed: None,
             on: None,
             focus: None,
             on_click: None,
@@ -371,9 +372,10 @@ impl PillButton {
         self
     }
 
-    /// A toggle that is on: the pill fills (danger, or accent for neutral).
+    /// A toggle, on or off: when on the pill fills (danger, or accent for neutral), and assistive
+    /// tech hears its state either way.
     pub fn pressed(mut self, pressed: bool) -> Self {
-        self.pressed = pressed;
+        self.pressed = Some(pressed);
         self
     }
 
@@ -394,6 +396,17 @@ impl PillButton {
         self.on_click = Some(Rc::new(handler));
         self
     }
+}
+
+/// The toggle state a pill button tells assistive tech: none for a plain button.
+fn pill_toggled(pressed: Option<bool>) -> Option<gpui_kit::accesskit::Toggled> {
+    pressed.map(|on| {
+        if on {
+            gpui_kit::accesskit::Toggled::True
+        } else {
+            gpui_kit::accesskit::Toggled::False
+        }
+    })
 }
 
 /// A pill button's paint: the pill's chip and tone colour at rest, the tone filled when pressed.
@@ -428,7 +441,7 @@ impl RenderOnce for PillButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.sem().roles;
         let on = Surface::or_current(self.on, cx);
-        let look = pill_button_look(&p, self.tone, self.pressed, on);
+        let look = pill_button_look(&p, self.tone, self.pressed.unwrap_or(false), on);
         let ink = c(look.label);
         let round = self.text.is_none();
         let mut button = pill(
@@ -440,6 +453,9 @@ impl RenderOnce for PillButton {
             window,
             cx,
         )
+        .when_some(pill_toggled(self.pressed), |button, state| {
+            button.aria_toggled(state)
+        })
         .accessibility_label(self.name)
         .h(px(ICON_LG))
         .gap(px(SPACE_XS))
@@ -1950,6 +1966,14 @@ mod tests {
         assert_eq!(radio_tab_stop(&[true, false, false], None), Some(1));
         assert_eq!(radio_tab_stop(&[false, true], Some(1)), Some(0));
         assert_eq!(radio_tab_stop(&[true, true], None), None);
+    }
+
+    #[test]
+    fn a_pill_toggle_tells_assistive_tech_its_state_either_way() {
+        use gpui_kit::accesskit::Toggled;
+        assert_eq!(pill_toggled(Some(true)), Some(Toggled::True));
+        assert_eq!(pill_toggled(Some(false)), Some(Toggled::False));
+        assert_eq!(pill_toggled(None), None, "a plain pill is not a toggle");
     }
 
     #[test]

@@ -513,6 +513,7 @@ impl Core {
                         duration_ms,
                         at_ms: now,
                     });
+                    state.w4.diagnostics.last_failure_room = Some(room.clone());
                     state.w4_log(now, format!("join failed ({class:?}): {error}"));
                     log::warn!(
                         target: "voice",

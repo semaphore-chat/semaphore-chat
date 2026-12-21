@@ -21,6 +21,8 @@ struct State {
     errors: Vec<(String, ErrorCallback)>,
     opened_inputs: Vec<Option<String>>,
     opened_outputs: Vec<Option<String>>,
+    /// Devices whose opens fail, as a busy or unconfigurable device does.
+    failing: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -93,6 +95,15 @@ impl VirtualIo {
         }
     }
 
+    /// Makes opening `id` fail (busy, no usable config) until `set_open_fails(id, false)`.
+    pub fn set_open_fails(&self, id: &str, fails: bool) {
+        let mut state = self.lock();
+        state.failing.retain(|d| d != id);
+        if fails {
+            state.failing.push(id.to_owned());
+        }
+    }
+
     /// Every device a stream has opened on, oldest first; `None` means the system default.
     pub fn opened_inputs(&self) -> Vec<Option<String>> {
         self.lock().opened_inputs.clone()
@@ -120,6 +131,13 @@ impl VirtualIo {
         }
         .map(|d| d.id.clone())
         .ok_or_else(|| format!("no such device: {device:?}"))
+        .and_then(|id| {
+            if state.failing.contains(&id) {
+                Err(format!("{id} is busy"))
+            } else {
+                Ok(id)
+            }
+        })
     }
 
     fn clock(&self, stop: Arc<AtomicBool>, mut tick: impl FnMut() + Send + 'static) {

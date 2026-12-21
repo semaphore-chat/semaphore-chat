@@ -25,8 +25,8 @@ use std::sync::Arc;
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
 use crate::model::{
-    Conversation, ErrorView, IncomingCallView, JoinFailure, LoadState, LocalShare,
-    MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
+    Conversation, ErrorView, IncomingCallView, JoinFailure, JoinFailureClass, LoadState,
+    LocalShare, MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
     REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState, ShareVp8Reason, SoundCue, UserView, ViewKey,
     VoiceDiagnosticEvent, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus,
 };
@@ -214,6 +214,8 @@ pub(crate) struct Diagnostics {
     pub(crate) server_host: Option<String>,
     pub(crate) media: Option<MediaDiagnostics>,
     pub(crate) last_failure: Option<JoinFailure>,
+    /// The room `last_failure` was a join of.
+    pub(crate) last_failure_room: Option<VoiceRoom>,
     pub(crate) events: VecDeque<VoiceDiagnosticEvent>,
 }
 
@@ -552,16 +554,37 @@ impl State {
 
     /// Accept's join finished (`Core::accept_incoming_call`): a failed one rings again.
     pub(crate) fn w4_answered(&mut self, dm_group_id: &str, joined: bool, now: u64) {
+        // Only this DM's own answer: another DM's Accept may have replaced the record meanwhile,
+        // and its join is still out.
+        if !self
+            .w4
+            .answering
+            .as_ref()
+            .is_some_and(|answering| answering.call.dm_group_id == dm_group_id)
+        {
+            return;
+        }
         let Some(answering) = self.w4.answering.take() else {
             return;
         };
-        if answering.call.dm_group_id != dm_group_id || joined {
+        if joined {
             return;
         }
         // A failure of this join, recorded by `join_room`: a join that was replaced or left (by the
         // user, a newer ring or a call started meanwhile) records none and is nobody's to undo.
-        let failed =
-            self.w4.diagnostics.last_failure.as_ref().map(|f| f.at_ms) != answering.failed_at;
+        let diagnostics = &self.w4.diagnostics;
+        let failed = diagnostics.last_failure.as_ref().map(|f| f.at_ms) != answering.failed_at
+            && matches!(&diagnostics.last_failure_room, Some(VoiceRoom::Dm { dm_group_id: room }) if room == dm_group_id)
+            // Trying again can only help for these (the rule of the notice's Retry).
+            && diagnostics.last_failure.as_ref().is_some_and(|f| {
+                matches!(
+                    f.class,
+                    JoinFailureClass::MediaUnreachable
+                        | JoinFailureClass::ServerUnreachable
+                        | JoinFailureClass::ServerError
+                        | JoinFailureClass::Unknown
+                )
+            });
         let in_that_call = matches!(&self.voice.room, Some(VoiceRoom::Dm { dm_group_id: room }) if room == dm_group_id);
         if !failed
             || answering.over
@@ -685,7 +708,9 @@ impl State {
         if joined.is_some() {
             // Answered on another of my devices. (While my own answer's join runs this is also
             // what my own join looks like, which only matters if that join then fails.)
-            if user_id == self.me_id() {
+            let joining_here = self.voice.status == VoiceStatus::Connecting
+                && matches!(&self.voice.room, Some(VoiceRoom::Dm { dm_group_id: room }) if room == dm_group_id);
+            if user_id == self.me_id() && !joining_here {
                 self.w4_over(dm_group_id);
             }
         } else if cached {

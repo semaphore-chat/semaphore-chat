@@ -2663,6 +2663,12 @@ impl Inner {
         let apm = Arc::new(Apm::new(processing));
         *lock(&self.apm) = Some(apm.clone());
         self.mixer.set_apm(Some(apm));
+        {
+            // A new call starts on the chosen devices, whatever the last call saw go away.
+            let mut wanted = lock(&self.wanted);
+            wanted.input_gone = false;
+            wanted.output_gone = false;
+        }
         self.open_output();
         self.open_input(mic_tx);
     }
@@ -2684,50 +2690,60 @@ impl Inner {
             wanted.input_device.clone().filter(|_| !wanted.input_gone)
         };
         log::debug!("audio device pick kind=input default={}", device.is_none());
-        let gate = self.mic_gate.clone();
-        let apm = lock(&self.apm).clone();
-        let render_latency = self.render_latency.clone();
-        let lost = self.input_lost.clone();
-        let on_error: ErrorCallback = Arc::new(move |error| {
-            log::warn!("mic stream lost: {error}");
-            lost.store(true, Ordering::Relaxed);
-        });
-        let mut chunker = Chunker::new();
-        let threshold = self.vad_threshold.clone();
-        let mut level = VoiceLevel::default();
-        let mut vad = VadGate::default();
-        let ring_config = self.ring_config.clone();
-        let mut ring = SpeakingIndicator::default();
-        let speaking = self.local_speaking.clone();
-        let speaking_changed = self.local_speaking_changed.clone();
-        let result = self.io.open_input(
-            device.as_deref(),
-            Box::new(move |samples, capture_latency| {
-                let delay = capture_latency + render_latency.load(Ordering::Relaxed);
-                chunker.push(samples, |frame| {
-                    // Always through the APM, so the echo canceller stays converged during mute.
-                    if let Some(apm) = &apm {
-                        apm.process_capture(frame, delay);
-                    }
-                    // The web gates on what it would send, after processing; so does this.
-                    let threshold = threshold.load(Ordering::Relaxed) as u8;
-                    let level = level.push(frame);
-                    let voiced = threshold == 0 || vad.step(level, threshold);
-                    let open = gate.load(Ordering::Relaxed);
-                    let config = ring_config.load(Ordering::Relaxed);
-                    let shown =
-                        ring.step(level, open, config & RING_PTT != 0, (config & 0xff) as u8);
-                    if speaking.swap(shown, Ordering::Relaxed) != shown {
-                        speaking_changed.notify_one();
-                    }
-                    if open && voiced {
-                        // Never block the device thread: a full queue drops 10 ms instead.
-                        let _ = mic_tx.try_send(frame.to_vec());
-                    }
-                });
-            }),
-            on_error,
-        );
+        let open = |device: Option<&str>| {
+            let mic_tx = mic_tx.clone();
+            let gate = self.mic_gate.clone();
+            let apm = lock(&self.apm).clone();
+            let render_latency = self.render_latency.clone();
+            let lost = self.input_lost.clone();
+            let on_error: ErrorCallback = Arc::new(move |error| {
+                log::warn!("mic stream lost: {error}");
+                lost.store(true, Ordering::Relaxed);
+            });
+            let mut chunker = Chunker::new();
+            let threshold = self.vad_threshold.clone();
+            let mut level = VoiceLevel::default();
+            let mut vad = VadGate::default();
+            let ring_config = self.ring_config.clone();
+            let mut ring = SpeakingIndicator::default();
+            let speaking = self.local_speaking.clone();
+            let speaking_changed = self.local_speaking_changed.clone();
+            self.io.open_input(
+                device,
+                Box::new(move |samples, capture_latency| {
+                    let delay = capture_latency + render_latency.load(Ordering::Relaxed);
+                    chunker.push(samples, |frame| {
+                        // Always through the APM, so the echo canceller stays converged during mute.
+                        if let Some(apm) = &apm {
+                            apm.process_capture(frame, delay);
+                        }
+                        // The web gates on what it would send, after processing; so does this.
+                        let threshold = threshold.load(Ordering::Relaxed) as u8;
+                        let level = level.push(frame);
+                        let voiced = threshold == 0 || vad.step(level, threshold);
+                        let open = gate.load(Ordering::Relaxed);
+                        let config = ring_config.load(Ordering::Relaxed);
+                        let shown =
+                            ring.step(level, open, config & RING_PTT != 0, (config & 0xff) as u8);
+                        if speaking.swap(shown, Ordering::Relaxed) != shown {
+                            speaking_changed.notify_one();
+                        }
+                        if open && voiced {
+                            // Never block the device thread: a full queue drops 10 ms instead.
+                            let _ = mic_tx.try_send(frame.to_vec());
+                        }
+                    });
+                }),
+                on_error,
+            )
+        };
+        let mut result = open(device.as_deref());
+        if device.is_some() && result.is_err() {
+            // The chosen device is listed but won't open (busy, no config): the default.
+            lock(&self.wanted).input_gone = true;
+            log::warn!("chosen mic failed to open, using the default");
+            result = open(None);
+        }
         self.record_stream(result, &self.input_stream, "microphone");
     }
 
@@ -2737,21 +2753,30 @@ impl Inner {
             wanted.output_device.clone().filter(|_| !wanted.output_gone)
         };
         log::debug!("audio device pick kind=output default={}", device.is_none());
-        let mixer = self.mixer.clone();
-        let render_latency = self.render_latency.clone();
-        let lost = self.output_lost.clone();
-        let on_error: ErrorCallback = Arc::new(move |error| {
-            log::warn!("speaker stream lost: {error}");
-            lost.store(true, Ordering::Relaxed);
-        });
-        let result = self.io.open_output(
-            device.as_deref(),
-            Box::new(move |out, latency| {
-                render_latency.store(latency, Ordering::Relaxed);
-                mixer.render(out);
-            }),
-            on_error,
-        );
+        let open = |device: Option<&str>| {
+            let mixer = self.mixer.clone();
+            let render_latency = self.render_latency.clone();
+            let lost = self.output_lost.clone();
+            let on_error: ErrorCallback = Arc::new(move |error| {
+                log::warn!("speaker stream lost: {error}");
+                lost.store(true, Ordering::Relaxed);
+            });
+            self.io.open_output(
+                device,
+                Box::new(move |out, latency| {
+                    render_latency.store(latency, Ordering::Relaxed);
+                    mixer.render(out);
+                }),
+                on_error,
+            )
+        };
+        let mut result = open(device.as_deref());
+        if device.is_some() && result.is_err() {
+            // The chosen device is listed but won't open (busy, no config): the default.
+            lock(&self.wanted).output_gone = true;
+            log::warn!("chosen speakers failed to open, using the default");
+            result = open(None);
+        }
         self.record_stream(result, &self.output_stream, "speakers");
     }
 
@@ -4875,6 +4900,40 @@ mod tests {
             call.poll();
         }
         assert_eq!(call.mics().len(), 2);
+    }
+
+    /// The headset returns but won't open (busy): the call goes back to the default, not to
+    /// silence.
+    #[test]
+    fn a_returned_headset_that_will_not_open_leaves_the_call_on_the_default() {
+        let mut call = Plugged::chosen();
+        call.io.unplug("usb");
+        call.poll();
+        call.io.plug_in("usb", true);
+        call.io.plug_in("usb", false);
+        call.io.set_open_fails("usb", true);
+        call.poll();
+        call.poll();
+        assert_eq!(call.mics(), [usb(), None, None], "reopened on the default");
+        assert_eq!(call.speakers(), [usb(), None, None]);
+        assert!(lock(&call.engine.inner.input_stream).is_some());
+        assert!(lock(&call.engine.inner.output_stream).is_some());
+    }
+
+    /// A call that starts while the chosen device is present opens it, even if the last call
+    /// saw it go away.
+    #[test]
+    fn a_new_call_starts_on_the_chosen_device_after_the_last_call_lost_it() {
+        let mut call = Plugged::chosen();
+        call.io.unplug("usb");
+        call.poll();
+        call.engine.inner.stop_audio();
+        call.io.plug_in("usb", true);
+        call.io.plug_in("usb", false);
+        let (tx, _rx) = mpsc::channel(8);
+        call.engine.inner.start_audio(tx);
+        assert_eq!(call.mics().last(), Some(&usb()));
+        assert_eq!(call.speakers().last(), Some(&usb()));
     }
 
     /// Another device appearing, or leaving, does nothing for a call that isn't using it.

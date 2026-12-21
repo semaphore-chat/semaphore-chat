@@ -439,6 +439,8 @@ impl AppRoot {
 
     /// Ends core and the socket. The stored session stays.
     pub fn shutdown(&mut self) {
+        // A debounced settings save still waiting would be lost with the process.
+        self.flush_pending_settings();
         self.stop_updates();
         if let Some(services) = &mut self.services {
             services.shutdown();

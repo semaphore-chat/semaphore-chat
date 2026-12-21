@@ -694,7 +694,12 @@ impl AppRoot {
                     // failed. A join the user left or replaced, or a call that is up anyway,
                     // isn't this one's to say.
                     let idle = judge.voice().status == VoiceStatus::Disconnected;
-                    if let Some(class) = new_failure(&judge, mark).filter(|_| idle) {
+                    // And the failure must be this DM's own, not another join's that landed since.
+                    let ours = judge.voice_last_failure_room()
+                        == Some(VoiceRoom::Dm {
+                            dm_group_id: failed_dm.clone(),
+                        });
+                    if let Some(class) = new_failure(&judge, mark).filter(|_| idle && ours) {
                         this.calls.notice = Some(SlotNotice::join_failed(
                             VoiceRoom::Dm {
                                 dm_group_id: failed_dm,

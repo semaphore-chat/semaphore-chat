@@ -283,10 +283,16 @@ async fn accepting_leaves_the_channel_call_and_joins_the_dm_call() {
 /// Accept pressed with the join held, then failing once released: what the ring does by then is
 /// what the test is about. `meanwhile` runs while the join waits.
 async fn answering_that_fails(rig: &mut Rig, meanwhile: impl FnOnce(&mut Rig)) -> CoreError {
+    answering_that_fails_with(rig, refusal(503, "UNAVAILABLE"), meanwhile).await
+}
+
+async fn answering_that_fails_with(
+    rig: &mut Rig,
+    failure: BackendError,
+    meanwhile: impl FnOnce(&mut Rig),
+) -> CoreError {
     let hold = rig.backend.w4.hold("dm_token");
-    rig.backend
-        .w4
-        .fail_next("dm_token", refusal(403, "FORBIDDEN"));
+    rig.backend.w4.fail_next("dm_token", failure);
     let core = rig.core.clone();
     let join = tokio::spawn(async move { core.accept_incoming_call().await });
     tokio::task::yield_now().await;
@@ -305,7 +311,7 @@ async fn a_failed_answer_rings_again_while_the_caller_is_calling() {
     let hold = rig.backend.w4.hold("dm_token");
     rig.backend
         .w4
-        .fail_next("dm_token", refusal(403, "FORBIDDEN"));
+        .fail_next("dm_token", refusal(503, "UNAVAILABLE"));
     let core = rig.core.clone();
     let join = tokio::spawn(async move { core.accept_incoming_call().await });
     tokio::task::yield_now().await;
@@ -327,7 +333,7 @@ async fn a_failed_answer_rings_again_while_the_caller_is_calling() {
     assert_eq!(rig.core.voice().room, None);
     assert_eq!(
         rig.core.voice_diagnostics().last_failure.map(|f| f.class),
-        Some(JoinFailureClass::Permission)
+        Some(JoinFailureClass::ServerError)
     );
 
     // Accept can be pressed again, and now it works.
@@ -347,9 +353,70 @@ async fn a_failed_answer_does_not_ring_when_the_caller_hung_up_meanwhile() {
 
 #[tokio::test]
 async fn a_failed_answer_does_not_ring_when_the_call_was_answered_elsewhere_meanwhile() {
+    // Another device's join looks like ours while ours runs, so what tells them apart is the
+    // order: this device's join has failed already, and the ring is back, when it is told.
     let mut rig = ringing(DM, "bob").await;
-    answering_that_fails(&mut rig, |rig| rig.core.ingest(dm_joined(DM, ME))).await;
+    answering_that_fails(&mut rig, |_| {}).await;
+    assert!(rig.core.incoming_call().is_some(), "rings again");
+    rig.core.ingest(dm_joined(DM, ME));
+    rig.settle().await;
     assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn my_own_join_event_while_my_answer_joins_does_not_end_the_ring_for_good() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_token");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    // The server saw my join start: this is my own answer, not another device's.
+    rig.core.ingest(dm_joined(DM, ME));
+    *rig.media.connect_fails.lock().unwrap() = true;
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    let ringing = rig.core.incoming_call().expect("rings again");
+    assert_eq!(ringing.dm_group_id, DM);
+}
+
+#[tokio::test]
+async fn a_failed_answer_that_trying_again_cannot_fix_does_not_ring_again() {
+    for status in [401, 403, 404] {
+        let mut rig = ringing(DM, "bob").await;
+        answering_that_fails_with(&mut rig, refusal(status, "NO"), |_| {}).await;
+        assert_eq!(rig.core.incoming_call(), None, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn another_dms_answer_finishing_does_not_take_this_dms_answer() {
+    let mut rig = ringing(DM, "bob").await;
+    // A's join waits at its token; B rings and is accepted while it does.
+    let hold_a = rig.backend.w4.hold("dm_token");
+    let core = rig.core.clone();
+    let join_a = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    rig.backend.w4.answer("dm_users", json!([presence("cat")]));
+    rig.core.ingest(started(OTHER_DM, "cat"));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call().unwrap().dm_group_id, OTHER_DM);
+    let hold_b = rig.backend.w4.hold("dm_token");
+    let core = rig.core.clone();
+    let join_b = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    // A finishes (replaced by B's join), then B fails.
+    hold_a.send(()).unwrap();
+    let _ = join_a.await.unwrap();
+    *rig.media.connect_fails.lock().unwrap() = true;
+    hold_b.send(()).unwrap();
+    join_b.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call().map(|call| call.dm_group_id),
+        Some(OTHER_DM.to_string()),
+        "B rings again"
+    );
 }
 
 #[tokio::test]
@@ -399,7 +466,7 @@ async fn signing_out_during_an_answer_leaves_no_ring_behind() {
     let hold = rig.backend.w4.hold("dm_token");
     rig.backend
         .w4
-        .fail_next("dm_token", refusal(403, "FORBIDDEN"));
+        .fail_next("dm_token", refusal(503, "UNAVAILABLE"));
     let core = rig.core.clone();
     let join = tokio::spawn(async move { core.accept_incoming_call().await });
     tokio::task::yield_now().await;

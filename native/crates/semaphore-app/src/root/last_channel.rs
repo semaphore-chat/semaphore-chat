@@ -6,7 +6,7 @@
 //! saved a moment later (any other settings save in between takes it along).
 
 use super::AppRoot;
-use crate::settings::last_channel_scope;
+use crate::settings::{SettingsStore, last_channel_scope};
 use gpui_kit::*;
 use semaphore_core::model::SessionState;
 use std::collections::HashMap;
@@ -58,9 +58,65 @@ impl AppRoot {
 
     /// Writes the settings kept in memory; a failure is logged.
     pub(super) fn save_settings_now(&mut self) {
-        self.last_channel_save = None;
-        if let Err(error) = self.settings.save() {
-            log::warn!("saving the settings: {error}");
-        }
+        save_now(&mut self.last_channel_save, &self.settings);
+    }
+
+    /// The process is ending: a debounced save still waiting would never run, so it runs now.
+    pub(super) fn flush_pending_settings(&mut self) {
+        flush_pending(&mut self.last_channel_save, &self.settings);
+    }
+}
+
+fn save_now(pending: &mut Option<Task<()>>, settings: &SettingsStore) {
+    *pending = None;
+    if let Err(error) = settings.save() {
+        log::warn!("saving the settings: {error}");
+    }
+}
+
+/// Saves the settings if a debounced save is waiting; with none waiting, nothing is written.
+fn flush_pending(pending: &mut Option<Task<()>>, settings: &SettingsStore) {
+    if pending.is_some() {
+        save_now(pending, settings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn shutdown_writes_a_change_still_waiting_for_its_timer(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("semaphore-flush-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = SettingsStore::load(&dir);
+        store.update_unsaved(|settings| {
+            settings.set_last_channel("server user", "community", Some("channel"));
+        });
+        let file = dir.join("settings.json");
+        assert!(!file.exists(), "nothing is written before the timer");
+
+        let mut pending = Some(cx.update(|cx| {
+            cx.spawn(async move |_| {
+                std::future::pending::<()>().await;
+            })
+        }));
+        flush_pending(&mut pending, &store);
+        assert!(pending.is_none());
+        let written = SettingsStore::load(&dir);
+        assert_eq!(
+            written
+                .get()
+                .last_channels_for("server user")
+                .get("community"),
+            Some(&"channel".to_owned())
+        );
+
+        // With no save waiting, shutdown writes nothing.
+        std::fs::remove_file(&file).unwrap();
+        flush_pending(&mut None, &store);
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
