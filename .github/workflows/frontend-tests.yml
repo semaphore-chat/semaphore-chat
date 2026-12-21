@@ -222,7 +222,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.kit != 'false' }}
     container:
-      image: mcr.microsoft.com/playwright:v1.64.0-jammy
+      image: mcr.microsoft.com/playwright:v1.65.2-jammy
     env:
       # Firefox refuses to start as root with a HOME owned by another user (the runner's).
       HOME: /root

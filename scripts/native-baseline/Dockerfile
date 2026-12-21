@@ -17,4 +17,4 @@ RUN pacman -Syu --noconfirm --needed \
 RUN mkdir -p /opt/baseline && cd /opt/baseline \
   && npm init -y >/dev/null && npm pkg set type=module \
   && npm install --no-audit --no-fund \
-       playwright-core@1.64.0 @livekit/rtc-node@1.2.1 livekit-server-sdk@2
+       playwright-core@1.65.2 @livekit/rtc-node@1.2.1 livekit-server-sdk@2
