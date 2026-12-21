@@ -223,6 +223,19 @@ impl ConversationPane {
                     self.load_page(which, Page::Newer, work, window, cx);
                 }
             }
+            MessageListEvent::FocusComposer => {
+                let composer = match which {
+                    Which::Main => self.composer.clone(),
+                    Which::Thread => self.thread.as_ref().map(|thread| thread.composer.clone()),
+                };
+                match composer.filter(|composer| composer.read(cx).can_compose()) {
+                    Some(composer) => {
+                        composer.update(cx, |composer, cx| composer.focus(window, cx))
+                    }
+                    // No box to go to: Escape does what it does elsewhere in the pane.
+                    None => self.escape(window, cx),
+                }
+            }
             // "Jump to latest" came, went or counts something else: it is drawn by the pane.
             MessageListEvent::JumpChanged => cx.notify(),
             MessageListEvent::JumpToPresent => {

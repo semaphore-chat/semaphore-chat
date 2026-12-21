@@ -3378,3 +3378,31 @@ fn a_page_on_its_way_is_said_over_the_list_without_moving_it(cx: &mut TestAppCon
         assert!(!shown(id, cx), "{id} stayed");
     }
 }
+
+#[gpui_kit::test]
+fn escape_on_a_focused_row_asks_for_the_message_box(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (view, cx) = open_list(cx, one_author(0, 30), Rc::new(NoMedia));
+    let events = record_events(&view, cx);
+    settle(cx);
+    let asked = |events: &Rc<RefCell<Vec<MessageListEvent>>>| {
+        events
+            .borrow()
+            .iter()
+            .filter(|event| **event == MessageListEvent::FocusComposer)
+            .count()
+    };
+    // On the list itself the key is not the list's to use.
+    focus_list(&view, cx);
+    cx.update(|window, cx| window.press("escape", cx));
+    draw(cx);
+    assert_eq!(asked(&events), 0);
+    cx.update(|window, cx| {
+        let row = view.update(cx, |view, cx| view.shared.row_focus(29, cx));
+        window.focus(&row.handle, cx);
+    });
+    draw(cx);
+    cx.update(|window, cx| window.press("escape", cx));
+    draw(cx);
+    assert_eq!(asked(&events), 1);
+}

@@ -1003,7 +1003,8 @@ impl Composer {
 
     // ---- Sending. ----
 
-    fn can_compose(&self) -> bool {
+    /// Whether there is a message box to type in (not a read-only or timed-out notice).
+    pub fn can_compose(&self) -> bool {
         matches!(self.availability, Availability::Open { .. })
     }
 

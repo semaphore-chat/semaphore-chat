@@ -162,6 +162,8 @@ pub enum MessageListEvent {
     },
     /// Detached from the live edge, and few rows left below the viewport: `Core::load_newer`.
     LoadNewer,
+    /// Escape on a focused row with nothing of the list's to close: back to the message box.
+    FocusComposer,
     /// The "jump to present" button: `Core::jump_to_present`.
     JumpToPresent,
     /// "Jump to latest" came or went, or its count of new messages changed: the owner draws it
@@ -992,10 +994,10 @@ impl MessageList {
         }
     }
 
-    /// Escape: closes whatever is open, else clears the selection. With nothing open, nothing
-    /// staged and nothing selected the list has nothing to do, and the key goes on: the pane's
-    /// own Escape closes its side panel or marks the conversation read.
-    fn escape(&mut self, cx: &mut Context<Self>) {
+    /// Escape: closes whatever is open, else clears the selection, else leaves a focused row for
+    /// the message box. With none of those the list has nothing to do, and the key goes on: the
+    /// pane's own Escape closes its side panel or marks the conversation read.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             self.close_menu(cx);
         } else if self.remove.is_some()
@@ -1005,9 +1007,21 @@ impl MessageList {
             self.cancel_delete(cx);
         } else if self.shared.selection.get().is_some() {
             self.set_selection(None, cx);
+        } else if self.row_has_focus(window, cx) {
+            cx.emit(MessageListEvent::FocusComposer);
         } else {
             cx.propagate();
         }
+    }
+
+    /// Whether the keyboard is on a row, or on a control in one (not an open editor).
+    fn row_has_focus(&self, window: &Window, cx: &App) -> bool {
+        let editing = self.editing_seq();
+        self.shared
+            .row_focus
+            .borrow()
+            .iter()
+            .any(|(seq, handle)| Some(*seq) != editing && handle.contains_focused(window, cx))
     }
 
     /// "Delete message?" for the author's own message with replies: the server deletes them too.
@@ -2095,7 +2109,7 @@ impl Render for MessageList {
         let entity = cx.entity();
         root.on_action(cx.listener(|view, _: &CopySelection, _, cx| view.copy(cx)))
             .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
-            .on_action(cx.listener(|view, _: &ClearSelection, _, cx| view.escape(cx)))
+            .on_action(cx.listener(|view, _: &ClearSelection, window, cx| view.escape(window, cx)))
             .on_action(
                 cx.listener(|view, _: &ExtendLeft, _, cx| view.extend(Motion::PreviousChar, cx)),
             )
