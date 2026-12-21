@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **No change for users yet:** the groundwork for Android DM calls through the phone's call system (Telecom) is in the app and switched off. (#1391, #1393, #1397)
+- **No change for users yet:** the groundwork for Android DM calls through the phone's call system (Telecom) is in the app and switched off. (#1391, #1393, #1397, #1398)
 - **A phone on its side keeps the phone layout, in every app.** A window shorter than 480 (a new `breakpoint.phoneHeight` design token) uses the one-column phone layout whatever its width, as Discord does; two panes that short leave no room for messages. (#1380 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1)
 - **Sign-in says what went wrong, in the native apps:** a wrong password, too many tries, no connection, a connection that isn't secure, a banned account, or a problem on the server. When a session ends, the sign-in screen says why: banned, deleted, password changed, signed out from another device, or ended. (#1373, #1375)
 - **Enter submits every sign-in form in the native desktop app,** and an empty field is named instead of sent. (#1375)
