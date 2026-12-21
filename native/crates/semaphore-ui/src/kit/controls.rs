@@ -1859,7 +1859,10 @@ mod tests {
             assert_eq!((on.background, on.label), (Some(p.danger), p.on_danger));
             assert_eq!(on.hover_amount, STATE_HOVER_ON_FILL);
             let camera = pill_button_look(&p, PillTone::Neutral, true, Surface::Surface);
-            assert_eq!((camera.background, camera.label), (Some(p.accent), p.on_accent));
+            assert_eq!(
+                (camera.background, camera.label),
+                (Some(p.accent), p.on_accent)
+            );
             // Pressed or not, the word reads on its fill.
             for look in [rest, on, camera] {
                 let ratio = contrast_ratio(look.label, look.background.unwrap_or(p.surface));
