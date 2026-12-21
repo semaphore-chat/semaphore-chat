@@ -426,6 +426,7 @@ internal fun LoungeDetail(
                 onPushToTalk = calls.voice::setPushToTalkHeld,
                 onFlipCamera = calls.voice::switchCamera,
                 fullscreenWindow = calls.fullscreenWindow,
+                onResume = calls.voice::resumeHeld,
             )
         }
         is Route.Channel -> {
@@ -517,6 +518,7 @@ internal fun LoungeDetail(
                 onPushToTalk = calls.voice::setPushToTalkHeld,
                 onFlipCamera = calls.voice::switchCamera,
                 fullscreenWindow = calls.fullscreenWindow,
+                onResume = calls.voice::resumeHeld,
             )
         }
         else -> Unit

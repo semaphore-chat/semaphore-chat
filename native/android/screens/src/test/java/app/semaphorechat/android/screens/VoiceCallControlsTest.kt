@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import app.semaphorechat.android.kit.KitRoot
@@ -31,7 +32,7 @@ class VoiceCallControlsTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun show(model: VoiceCallModel, onMute: () -> Unit = {}, onPushToTalk: (Boolean) -> Unit = {}) =
+    private fun show(model: VoiceCallModel, onMute: () -> Unit = {}, onPushToTalk: (Boolean) -> Unit = {}, onResume: () -> Unit = {}) =
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
@@ -43,6 +44,7 @@ class VoiceCallControlsTest {
                         onOutput = {},
                         onLeave = {},
                         onPushToTalk = onPushToTalk,
+                        onResume = onResume,
                     )
                 }
             }
@@ -101,5 +103,26 @@ class VoiceCallControlsTest {
             up()
         }
         assertEquals("a press opens the gate and the lift closes it", listOf(true, false), holds)
+    }
+
+    @Test
+    fun aCallOnHoldSaysSoAndResumesWhereMuteIs() {
+        var resumed = 0
+        var unmutes = 0
+        show(call().copy(pushToTalk = false, onHold = true, muted = true), onMute = { unmutes++ }, onResume = { resumed++ })
+
+        rule.onNodeWithText("On hold").assertExists()
+        rule.onNodeWithContentDescription("Unmute").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Mute").assertDoesNotExist()
+        rule.onNodeWithContentDescription(VoiceCallText.RESUME).assertIsEnabled().performClick()
+        assertEquals(1, resumed)
+        assertEquals(0, unmutes)
+    }
+
+    @Test
+    fun aCallOnHoldOnPushToTalkResumesToo() {
+        show(call(muted = true).copy(onHold = true))
+        rule.onNodeWithContentDescription(VoiceCallText.RESUME).assertExists()
+        rule.onNodeWithContentDescription("Unmute").assertDoesNotExist()
     }
 }

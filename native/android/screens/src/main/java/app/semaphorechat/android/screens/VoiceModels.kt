@@ -51,7 +51,7 @@ data class VoiceCallModel(
     val pushToTalk: Boolean = false,
     /** The push-to-talk button is down now. */
     val pushToTalkHeld: Boolean = false,
-    /** Telecom holds this DM call on hold: the mic and deafen buttons resume it. */
+    /** Telecom holds this DM call on hold: the screen says so and offers Resume where Mute is (deafen resumes too). */
     val onHold: Boolean = false,
     /** Our screen is shared (`VoiceView.local.screen` is `On`). */
     val sharing: Boolean = false,
@@ -192,6 +192,7 @@ fun cameraButtonState(model: VoiceCallModel): String = if (model.cameraOn) "On" 
  * warning, and "Joining…" wins while the call is still connecting.
  */
 fun voiceStatusLine(model: VoiceCallModel): String = when {
+    model.onHold -> "On hold"
     model.status == CallStatus.Connecting -> callStatusLine(model.status, model.reconnectAttempt)
     model.deafened && !model.muted && !model.serverMuted -> "Deafened · your mic is on"
     else -> callStatusLine(model.status, model.reconnectAttempt)

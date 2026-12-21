@@ -173,6 +173,32 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-call-bar-on-hold") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Labelled("On hold: Resume where the mic button is") {
+                CallBar(
+                    "Priya Raman", "Connected", muted = true, deafened = true,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onHold = true, onResume = none,
+                )
+            }
+            Labelled("Long name") {
+                CallBar(
+                    "A group call with a name too long to fit on a phone",
+                    "Connected",
+                    muted = true, deafened = true, onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onHold = true, onResume = none,
+                )
+            }
+            Labelled("Push to talk, on hold") {
+                CallBar(
+                    "Priya Raman", "Connected", muted = true, deafened = true,
+                    onMute = none, onDeafen = none, onLeave = none, onOpen = none,
+                    onPushToTalk = hold, onHold = true, onResume = none,
+                )
+            }
+        }
+    },
     Story("kit-call-bar-push-to-talk") {
         Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Labelled("Idle: the mic is closed") {

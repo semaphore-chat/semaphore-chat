@@ -61,6 +61,39 @@ class TelecomRuntimeRobolectricTest {
     }
 
     @Test
+    fun nothingStoredMeansNotOfferedAndNothingStoredByTheCheck() {
+        assertFalse(TelecomSwitch.offered(app))
+        assertFalse(TelecomSwitch.enabled(app))
+        assertFalse("reading stores nothing", app.getSharedPreferences(TelecomSwitch.FILE, 0).contains(TelecomSwitch.KEY))
+    }
+
+    @Test
+    fun aStoredChoiceOffersItAndRegistersEvenWhenOff() {
+        TelecomSwitch.setOn(app, false)
+        assertTrue(TelecomSwitch.offered(app))
+        assertFalse(TelecomSwitch.isOn(app))
+        TelecomRuntime.init(app) { platform }
+        assertTrue("registered for the Settings row", TelecomRuntime.registered)
+        assertFalse("but the switch is off", TelecomSwitch.enabled(app))
+    }
+
+    @Test
+    fun theSwitchIsReadLiveBetweenTwoCallsAndRegistrationStays() {
+        TelecomSwitch.setOn(app, true)
+        TelecomRuntime.init(app) { platform }
+        assertTrue(TelecomSwitch.enabled(app))
+        val sent = mutableListOf<Boolean>()
+        val feed = TelecomFeed({ sent += it.enabled }, { TelecomSwitch.enabled(app) }, { true }, { null }, { false }, { 0 })
+        feed.push(null)
+        TelecomSwitch.setOn(app, false)
+        feed.push(null)
+        TelecomSwitch.setOn(app, true)
+        feed.push(null)
+        assertEquals(listOf(true, false, true), sent)
+        assertEquals("one registration throughout", listOf("register:true"), platform.log)
+    }
+
+    @Test
     fun switchedOnItRegistersOnce() {
         TelecomRuntime.switchForTest(app, on = true) { platform }
         TelecomRuntime.init(app) { throw AssertionError("a second platform") }

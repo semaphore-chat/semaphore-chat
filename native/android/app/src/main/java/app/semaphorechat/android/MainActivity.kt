@@ -602,6 +602,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             serverMuted = current.serverMuted,
             cameraOn = current.cameraOn,
             onFlipCamera = voice::switchCamera,
+            onHold = current.onHold,
+            onResume = voice::resumeHeld,
         )
     }
 

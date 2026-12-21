@@ -487,6 +487,11 @@ data class VoiceSettingsModel(
     val sending: Boolean = false,
     /** The call sounds this phone plays (#1183). */
     val callSounds: CallSoundsModel = CallSoundsModel(),
+    /**
+     * DM calls go through the phone's call system (Telecom, #1008). Null hides the row: the feature
+     * is not offered, or Telecom did not register.
+     */
+    val telecom: Boolean? = null,
 )
 
 /**
@@ -535,6 +540,7 @@ class VoiceSettingsActions(
     val onInputMode: (InputModeChoice) -> Unit = {},
     val onCallSounds: (Boolean) -> Unit = {},
     val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },
+    val onTelecom: (Boolean) -> Unit = {},
 )
 
 /** The voice section's texts, shared with the tests. */
@@ -567,6 +573,9 @@ object VoiceSettingsText {
     const val DATA_SAVER_DESCRIPTION = "Mobile data and hotspots: your camera sends at 360p."
     const val SENDING = "Sending"
     const val GATED = "Too quiet to send"
+    const val DM_CALLS = "DM calls"
+    const val TELECOM = "Use the phone's call system for DM calls"
+    const val TELECOM_DESCRIPTION = "Answer from a headset, car or watch. A cellular call puts your DM call on hold."
     const val CALL_SOUNDS = "Call sounds"
     const val PLAY_CALL_SOUNDS = "Play call sounds"
     const val CALL_SOUNDS_DESCRIPTION = "Short sounds in the call's audio, at the call's volume."

@@ -172,6 +172,9 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-connected-1") { Call(call(people = CLEAN(1))) },
     // A DM call you started, before the other person answers, then answered.
     Story("screen-dm-call-calling") { Call(call(people = CLEAN(1), name = "Priya Raman").copy(waitingFor = "Priya Raman")) },
+    Story("screen-dm-call-on-hold") {
+        Call(call(people = CLEAN(2), name = "Priya Raman").copy(muted = true, deafened = true, onHold = true))
+    },
     Story("screen-dm-call-answered") { Call(call(people = CLEAN(2), name = "Priya Raman").copy(waitingFor = "Priya Raman")) },
     Story("screen-voice-connected-4") { Call(call(people = CLEAN(4))) },
     Story("screen-voice-connected-12") { Call(call(people = CLEAN(12))) },

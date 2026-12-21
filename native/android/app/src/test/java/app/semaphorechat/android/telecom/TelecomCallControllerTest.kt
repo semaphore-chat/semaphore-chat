@@ -371,6 +371,38 @@ class TelecomCallControllerTest {
     }
 
     @Test
+    fun theSwitchChangingMidCallLeavesTheCallInTelecomAndCountsFromTheNextOne() = runTest {
+        val h = harness()
+        val on = TelecomInputs(room = DmCallRef("dm-1"), dmName = "Priya", connected = true, othersInRoom = 1)
+        h.controller.update(on)
+        runCurrent()
+        val first = h.platform.call("dm-1")!!
+        assertEquals(1, first.handle.setActiveCount)
+
+        // Switched off in Settings during the call: it goes on in Telecom, untouched.
+        h.controller.update(on.copy(enabled = false, othersInRoom = 2))
+        runCurrent()
+        assertTrue("dm-1" in h.controller.tracked.value)
+        assertTrue("no end", first.handle.disconnects.isEmpty())
+
+        h.controller.update(TelecomInputs(room = null, enabled = false))
+        runCurrent()
+        assertEquals(listOf(EndCause.LOCAL), first.handle.disconnects)
+
+        // The next call, with the switch off, takes the old path.
+        h.controller.update(TelecomInputs(room = DmCallRef("dm-2"), dmName = "Sam", enabled = false))
+        runCurrent()
+        assertNull(h.platform.call("dm-2"))
+        h.controller.update(TelecomInputs(room = null, enabled = false))
+        runCurrent()
+
+        // Switched back on: the one after that is added.
+        h.controller.update(TelecomInputs(room = DmCallRef("dm-3"), dmName = "Noor", enabled = true))
+        runCurrent()
+        assertNotNull(h.platform.call("dm-3"))
+    }
+
+    @Test
     fun aGroupDmWithVideoGoesActiveOnTheFirstOtherAndEndsLocal() = runTest {
         val h = harness()
         input(

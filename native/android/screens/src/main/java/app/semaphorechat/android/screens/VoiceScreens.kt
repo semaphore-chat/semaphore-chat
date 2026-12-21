@@ -93,6 +93,7 @@ object VoiceCallText {
     const val CAMERA = "Camera"
     const val SHARE = "Share"
     const val SHARING = "Sharing"
+    const val RESUME = "Resume"
     const val LEAVE_CALL = "Leave call"
     const val LEAVE = "Leave"
     const val OPEN_SETTINGS = "Open settings"
@@ -145,6 +146,8 @@ fun VoiceCallScreen(
     fullscreenWindow: FullscreenWindow = NoFullscreenWindow,
     /** A story opens on the focused share fullscreen. */
     fullscreenOpen: Boolean = false,
+    /** Resume a DM call the phone put on hold ([VoiceCallModel.onHold]). */
+    onResume: () -> Unit = {},
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     var fullscreen by rememberSaveable { mutableStateOf(fullscreenOpen) }
@@ -242,7 +245,7 @@ fun VoiceCallScreen(
                     )
                 }
             }
-            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk)
+            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk, onResume)
         }
         Overlay { ParticipantSheet(model, participants) }
     }
@@ -484,6 +487,7 @@ private fun CallControls(
     onShare: () -> Unit,
     onLeave: () -> Unit,
     onPushToTalk: (Boolean) -> Unit,
+    onResume: () -> Unit,
 ) {
     val ready = model.status != CallStatus.Connecting
     // Core's ParticipantView reports you muted only for your own mute: deafening leaves the mic on.
@@ -493,7 +497,15 @@ private fun CallControls(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Top,
     ) {
-        if (model.pushToTalk) {
+        if (model.onHold) {
+            // Held by the phone: Resume takes Mute's place (the deafen button resumes too).
+            CallControlButton(
+                icon = Icons.Play,
+                label = VoiceCallText.RESUME,
+                caption = VoiceCallText.RESUME,
+                onClick = onResume,
+            )
+        } else if (model.pushToTalk) {
             if (pushToTalkCanHold(model)) {
                 // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.
                 CallControlButton(

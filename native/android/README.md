@@ -561,6 +561,17 @@ sign-outs and accounts, never sent to the server.
 | Microphone quality | `audioTrackPublishDefaults` (48 kbps DTX, 96 kbps DTX, 128 kbps) | next join |
 | Data saver on metered connections | `videoTrackCaptureDefaults` and `videoTrackPublishDefaults`: 360p, 15 fps, one layer of 400 kbps on a metered network (mobile data, hotspots) | when the camera turns on, and mid-call when the network turns metered or unmetered (a default-network callback; the engine sizes the camera again) |
 
+**DM calls (the phone's call system, #1008).** The switch "Use the phone's call system for DM calls"
+sits in its own group after the input mode, and only while the feature is offered
+(`TelecomSwitch.offered`: `TelecomSwitch.DEFAULT` is on, or a choice is stored, as the device tests
+and a debug build's `shared_prefs/telecom.xml` do) and Telecom registered. `DEFAULT` is false until
+the device test has passed, so with nothing stored nothing of Telecom exists and no row shows. It
+is stored by `TelecomSwitch` (the `telecom` preferences file), not in `MediaSettings`. Registration
+and the session's controller follow "offered"; the switch itself is read live by the feed, so a
+change counts from the next ring or call, and a call already in Telecom goes on. While a cellular
+call holds a DM call, the call bar and the call screen say "On hold" and offer Resume where Mute is
+(`VoiceStore.resumeHeld()`).
+
 Incoming video is not capped by data saver: adaptive stream already asks for the layer each
 tile's size needs. `DeviceVoiceTest.processingSwitchesReachTheMicLive` turns noise suppression
 and auto gain off in a call and checks LiveKit lists the same `MICROPHONE` track without them.

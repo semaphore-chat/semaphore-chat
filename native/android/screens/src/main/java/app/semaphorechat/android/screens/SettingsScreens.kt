@@ -490,6 +490,16 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 options = InputModeChoice.entries.map { RadioOption(it.name, it.label, it.description) },
             )
         }
+        model.telecom?.let { telecom ->
+            SettingsGroup(VoiceSettingsText.DM_CALLS) {
+                Switch(
+                    checked = telecom,
+                    onCheckedChange = actions.onTelecom,
+                    label = VoiceSettingsText.TELECOM,
+                    description = VoiceSettingsText.TELECOM_DESCRIPTION,
+                )
+            }
+        }
         SettingsGroup(VoiceSettingsText.PROCESSING) {
             Switch(
                 checked = model.noiseSuppression,

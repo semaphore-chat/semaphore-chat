@@ -15,7 +15,7 @@ import app.semaphorechat.android.Ring
 /**
  * Turns the app's state into the controller's [TelecomInputs]: core's ring, the room the voice
  * store holds, its name and whether it was started with video, and whether Telecom may be used
- * ([enabled]: switched on and registered; [answerable]: a system answer could be joined). Plain
+ * ([enabled]: registered and the switch on, read at each push; [answerable]: a system answer could be joined). Plain
  * functions in and out, so the JVM test needs no Android.
  *
  * Both incoming rings and DM rooms we joined ourselves go through Telecom; channel calls do not

@@ -20,22 +20,45 @@ object TelecomSwitch {
     const val KEY = "enabled"
 
     /**
-     * Off until calls are complete in Telecom (audio routes, hold and the Settings switch: #1008,
-     * steps 4 to 6). Until then only the device tests turn it on, or on a debug build a
-     * `shared_prefs/telecom.xml` written with `run-as`.
+     * Off until the device test has passed (#1008, step 7): a last small change flips it. Until then
+     * nothing of Telecom exists unless a choice is stored: the device tests store one
+     * ([TelecomRuntime.switchForTest]), or on a debug build a `shared_prefs/telecom.xml` written with
+     * `run-as`, and then Settings > Voice & video shows the switch.
      */
     const val DEFAULT = false
 
+    /** Whether DM calls go through Telecom now. Read live: a change counts from the next ring or call. */
     fun isOn(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY, DEFAULT)
+
+    /**
+     * Whether the feature is offered at all: [DEFAULT] is on, or the person (or a device test)
+     * stored a choice. Only then does the process register with Telecom and Settings show the
+     * switch; with [DEFAULT] false and nothing stored, nothing of Telecom exists.
+     */
+    fun offered(context: Context): Boolean =
+        DEFAULT || context.getSharedPreferences(FILE, Context.MODE_PRIVATE).contains(KEY)
+
+    /** Telecom takes the next ring or call: registered, and the switch on now. Read live by the feed. */
+    fun enabled(context: Context): Boolean = TelecomRuntime.registered && isOn(context)
+
+    /**
+     * Stores the choice (Settings > Voice & video). It counts from the next ring or call: a call
+     * already in Telecom goes on, and registration is not undone.
+     */
+    fun setOn(context: Context, on: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    }
 }
 
 /**
  * The process's Telecom: one registration at app start, one coroutine scope that outlives every
  * activity, service and session (`addCall` suspends for a call's life), and the controller of the
  * running session, which the notification's Decline and [app.semaphorechat.android.CallService]
- * reach without holding the session. Switched off ([TelecomSwitch]) or refused, [registered] is
+ * reach without holding the session. Not [TelecomSwitch.offered], or refused, [registered] is
  * false, no session gets a controller, and every ring takes the path it took before Telecom.
+ * Offered and registered, the session has its controller, and the switch itself ([TelecomSwitch.isOn])
+ * is read live by the feed: a change counts from the next ring or call, never for one in Telecom.
  */
 object TelecomRuntime {
     private const val TAG = "SemaphoreTelecom"
@@ -47,7 +70,7 @@ object TelecomRuntime {
     var platform: TelecomPlatform? = null
         private set
 
-    /** Registration succeeded, and the switch is on. */
+    /** The feature is offered and registration succeeded (the switch's own state is [TelecomSwitch.isOn]). */
     @Volatile
     var registered: Boolean = false
         private set
@@ -57,11 +80,11 @@ object TelecomRuntime {
     var controller: TelecomCallController? = null
 
     /**
-     * Registers with Telecom when the switch is on ([app.semaphorechat.android.SemaphoreApp]'s
+     * Registers with Telecom when the feature is [TelecomSwitch.offered] ([app.semaphorechat.android.SemaphoreApp]'s
      * `onCreate`, before any session). Never throws: a failure leaves Telecom off.
      */
     fun init(context: Context, make: (Context) -> TelecomPlatform = { CoreTelecomPlatform(it, scope) }) {
-        if (!TelecomSwitch.isOn(context)) return
+        if (!TelecomSwitch.offered(context)) return
         if (platform != null) return
         try {
             val real = make(context)
@@ -75,13 +98,14 @@ object TelecomRuntime {
     }
 
     /**
-     * Turns the switch on or off and applies it, for the tests: the running session keeps what it
-     * was made with, so they change it before one starts.
+     * Stores the switch and registers when it is on, for the tests: the running session keeps what it
+     * was made with, so they change it before one starts. Off stores false and registers nothing.
      */
     internal fun switchForTest(context: Context, on: Boolean, make: ((Context) -> TelecomPlatform)? = null) {
         context.getSharedPreferences(TelecomSwitch.FILE, Context.MODE_PRIVATE).edit().putBoolean(TelecomSwitch.KEY, on).commit()
         platform = null
         registered = false
+        if (!on) return
         if (make != null) init(context, make) else init(context)
     }
 
