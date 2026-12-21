@@ -32,14 +32,27 @@ fn presence(id: &str) -> Value {
     })
 }
 
+fn started_with(
+    dm: &str,
+    by: &str,
+    started_at_ms: Option<u64>,
+) -> semaphore_core::realtime::RealtimeEvent {
+    let mut payload = json!({
+        "dmGroupId": dm, "startedBy": by,
+        "starter": { "id": by, "username": by, "displayName": format!("{by} name"), "avatarUrl": null },
+    });
+    if let Some(ms) = started_at_ms {
+        payload["startedAt"] = json!(ms);
+    }
+    event("dmVoiceCallStarted", payload)
+}
+
 fn started(dm: &str, by: &str) -> semaphore_core::realtime::RealtimeEvent {
-    event(
-        "dmVoiceCallStarted",
-        json!({
-            "dmGroupId": dm, "startedBy": by,
-            "starter": { "id": by, "username": by, "displayName": format!("{by} name"), "avatarUrl": null },
-        }),
-    )
+    started_with(dm, by, None)
+}
+
+fn started_at(dm: &str, by: &str, started_at_ms: u64) -> semaphore_core::realtime::RealtimeEvent {
+    started_with(dm, by, Some(started_at_ms))
 }
 
 fn dm_joined(dm: &str, user: &str) -> semaphore_core::realtime::RealtimeEvent {
@@ -309,17 +322,21 @@ async fn signing_out_stops_the_ring() {
 
 // --- A ring that came by Web Push ---
 
-fn pushed(rig: &Rig, dm: &str, by: &str, ring_ms: u64) -> PushedCallRing {
-    let now = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+fn pushed_at(dm: &str, by: &str, started_at_ms: u64, expires_at_ms: u64) -> PushedCallRing {
     PushedCallRing {
         dm_group_id: dm.into(),
         caller_id: by.into(),
         caller_name: format!("{by} pushed"),
         is_group: false,
-        started_at_ms: now,
-        expires_at_ms: now + ring_ms,
+        started_at_ms,
+        expires_at_ms,
         decline_token: Some("token".into()),
     }
+}
+
+fn pushed(rig: &Rig, dm: &str, by: &str, ring_ms: u64) -> PushedCallRing {
+    let now = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+    pushed_at(dm, by, now, now + ring_ms)
 }
 
 #[tokio::test]
@@ -460,6 +477,358 @@ async fn a_new_call_in_the_same_dm_after_a_decline_rings() {
         .push_incoming_call(pushed(&rig, DM, "bob", RING_MS));
     rig.settle().await;
     assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn a_late_socket_copy_of_a_declined_pushed_call_does_not_ring_again() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    rig.clock.advance(1_000);
+    rig.core.ingest(started_at(DM, "bob", start));
+    let events = rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call(),
+        None,
+        "the same call, on the socket late"
+    );
+    assert!(cues(&events).is_empty());
+}
+
+#[tokio::test]
+async fn a_late_socket_copy_of_an_answered_pushed_call_does_not_ring_again() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    rig.settle().await;
+    rig.core.accept_incoming_call().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    rig.clock.advance(1_000);
+    rig.core.ingest(started_at(DM, "bob", start));
+    let events = rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call(),
+        None,
+        "the same call, late after answering"
+    );
+    assert!(cues(&events).is_empty());
+}
+
+#[tokio::test]
+async fn a_late_push_copy_of_a_declined_socket_call_does_not_ring_again() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    let stopped_expires = rig.core.incoming_call().unwrap().expires_at_ms;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    // Later than the stopped ring's expiry: only the matching start keeps it quiet.
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, stopped_expires + 5_000));
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "the same call, pushed late");
+    assert!(cues(&events).is_empty());
+}
+
+#[tokio::test]
+async fn the_push_ring_and_the_later_socket_copy_ring_once() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    let first = rig.settle().await;
+    assert_eq!(
+        first
+            .iter()
+            .filter(|event| matches!(event, CoreEvent::Notify { .. }))
+            .count(),
+        1
+    );
+    let before = rig.core.incoming_call().unwrap();
+    rig.clock.advance(1_000);
+    rig.core.ingest(started_at(DM, "bob", start));
+    let events = rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call(),
+        Some(before),
+        "the push ring and its expiry stand"
+    );
+    assert!(cues(&events).is_empty());
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, CoreEvent::Notify { .. })),
+        "no second notification"
+    );
+}
+
+#[tokio::test]
+async fn a_new_socket_call_in_the_dm_after_a_decline_rings_with_another_start() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core.ingest(started_at(DM, "bob", 1_000_000));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.clock.advance(5_000);
+    rig.core.ingest(started_at(DM, "bob", 1_005_000));
+    let events = rig.settle().await;
+    assert!(
+        rig.core.incoming_call().is_some(),
+        "a new call, seconds later"
+    );
+    assert_eq!(cues(&events), vec![SoundCue::IncomingRingStart]);
+}
+
+#[tokio::test]
+async fn a_new_pushed_call_rings_though_the_servers_clock_is_behind_ours() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let now = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+    // The server is 20 s behind: the new call's expiry is before the stopped ring's, by our clock.
+    let start = now - 20_000;
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.clock.advance(5_000);
+    let again = start + 5_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", again, again + RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some(), "another call");
+}
+
+#[tokio::test]
+async fn a_late_copy_of_the_call_before_the_stopped_one_does_not_ring() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let now = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+    rig.core.ingest(started_at(DM, "bob", now));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", now - 5_000, now + RING_MS));
+    rig.core.ingest(started_at(DM, "bob", now - 5_000));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+/// Rings by push for a call started at `start`, having declined the one 20 s before it.
+async fn redialled(start: u64) -> Rig {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start - 20_000, start + 10_000));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.clock.advance(20_000);
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some(), "the new call rings");
+    rig
+}
+
+#[tokio::test]
+async fn a_late_end_of_the_call_before_does_not_silence_a_new_one() {
+    let start = 1_020_000;
+    // The server's messages don't say which call they are about.
+    for late in [
+        "dmVoiceCallEnded",
+        "dmVoiceUserLeft",
+        "dmVoiceUserJoined",
+        "dmVoiceCallDeclined",
+        "push cancel",
+    ] {
+        let mut rig = redialled(start).await;
+        match late {
+            "dmVoiceCallEnded" => rig.core.ingest(event(late, json!({ "dmGroupId": DM }))),
+            "dmVoiceUserLeft" => rig.core.ingest(dm_left(DM, "bob")),
+            "dmVoiceUserJoined" => rig.core.ingest(dm_joined(DM, "me")),
+            "dmVoiceCallDeclined" => rig.core.ingest(event(
+                late,
+                json!({ "dmGroupId": DM, "userId": "me", "isGroup": false }),
+            )),
+            _ => rig.core.push_call_cancelled(DM.into()),
+        }
+        rig.settle().await;
+        assert_eq!(rig.core.incoming_call(), None, "{late} stops what rings");
+        rig.core.ingest(started_at(DM, "bob", start));
+        rig.settle().await;
+        assert!(
+            rig.core.incoming_call().is_some(),
+            "after a late {late}, the new call's own event rings"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_late_socket_copy_of_the_call_before_leaves_the_new_ring_alone() {
+    let start = 1_020_000;
+    let mut rig = redialled(start).await;
+    let ringing = rig.core.incoming_call();
+    rig.core.ingest(started_at(DM, "carol", start - 20_000));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), ringing);
+}
+
+#[tokio::test]
+async fn a_server_clock_that_stepped_back_silences_a_dm_for_a_minute_at_most() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core.ingest(started_at(DM, "bob", 1_000_000));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.clock.advance(2 * RING_MS);
+    rig.core.ingest(started_at(DM, "bob", 400_000));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn a_stopped_ring_is_remembered_while_another_dm_rings_and_stops() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    for dm in [DM, "dm-other"] {
+        rig.core.ingest(started_at(dm, "bob", start));
+        rig.settle().await;
+        rig.core.decline_incoming_call();
+        rig.settle().await;
+    }
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + 2 * RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn a_push_of_the_call_i_was_in_does_not_ring_after_i_left() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core.join_dm_call(DM.into()).await.unwrap();
+    rig.settle().await;
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + 2 * RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn a_pushed_new_call_takes_over_the_ring_of_the_call_before() {
+    // Suspended, so no socket: the first call's end would otherwise silence the second.
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    rig.settle().await;
+    rig.clock.advance(20_000);
+    let again = start + 20_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", again, again + RING_MS));
+    rig.settle().await;
+    let call = rig.core.incoming_call().unwrap();
+    assert_eq!(call.started_at_ms, again);
+    assert_eq!(call.expires_at_ms, again + RING_MS);
+}
+
+#[tokio::test]
+async fn an_older_calls_copy_during_a_call_does_not_forget_the_newer_one() {
+    let start = 1_020_000;
+    let mut rig = redialled(start).await;
+    rig.core.accept_incoming_call().await.unwrap();
+    rig.settle().await;
+    rig.core.ingest(started_at(DM, "bob", start - 20_000));
+    rig.settle().await;
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None, "answered and left already");
+}
+
+#[tokio::test]
+async fn the_view_carries_the_servers_start_in_both_copies() {
+    // Android hands a tapped ring back to core with it (`Ring.toPushed`).
+    let start = 7_654_321;
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call().unwrap().started_at_ms, start);
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let now = rig.clock.0.load(std::sync::atomic::Ordering::SeqCst);
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, now + RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call().unwrap().started_at_ms, start);
+}
+
+#[tokio::test]
+async fn a_socket_event_without_a_start_after_a_decline_rings_as_before() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    rig.core.ingest(started_at(DM, "bob", 1_000_000));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.clock.advance(1_000);
+    rig.core.ingest(started(DM, "bob"));
+    rig.settle().await;
+    assert!(
+        rig.core.incoming_call().is_some(),
+        "an older server's event still rings"
+    );
+}
+
+#[tokio::test]
+async fn signing_out_forgets_the_stopped_call() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    rig.core.decline_incoming_call();
+    rig.settle().await;
+    rig.core.sign_out().await.unwrap();
+    rig.settle().await;
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.settle().await;
+    rig.core.ingest(connected());
+    rig.core.ingest(started_at(DM, "bob", start));
+    rig.settle().await;
+    assert!(
+        rig.core.incoming_call().is_some(),
+        "a new session remembers nothing"
+    );
 }
 
 #[tokio::test]
