@@ -111,6 +111,7 @@ The screen width, in px, at which the layout changes.
 |Token|px|Meaning|
 |---|---|---|
 |phone|600|Below this width a screen uses its phone layout|
+|phoneHeight|480|Shorter than this a window uses its phone layout, whatever its width (a phone on its side)|
 |narrow|1024|Narrow width|
 |docked|1200|Wide enough for a side panel to stay open beside the content|
 

@@ -70,6 +70,7 @@ export const tokens = {
   },
   breakpoint: {
     phone: 600,
+    phoneHeight: 480,
     narrow: 1024,
     docked: 1200,
   },

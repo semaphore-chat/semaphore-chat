@@ -4,17 +4,19 @@
  * The same ranges and queries as kit/layout/breakpoints.ts `useWidthRange`, but
  * without importing it: that module imports theme/generated/tokens whole, which
  * names the kit fonts and would put them in the first page load (bundle check
- * (d)). The two numbers are pinned to `tokens.breakpoint` by
+ * (d)). The three numbers are pinned to `tokens.breakpoint` by
  * __tests__/shell/widthRange.test.ts, so they cannot drift apart.
  */
 import { useSyncExternalStore } from 'react';
 import type { WidthRange } from '../kit/layout/breakpoints';
 
-/** `tokens.breakpoint.phone` and `tokens.breakpoint.docked`. */
-export const SHELL_BREAKPOINTS = { phone: 600, docked: 1200 } as const;
+/** `tokens.breakpoint.phone`, `.phoneHeight` and `.docked`. */
+export const SHELL_BREAKPOINTS = { phone: 600, phoneHeight: 480, docked: 1200 } as const;
 
-const WIDE = `(min-width: ${SHELL_BREAKPOINTS.docked}px)`;
-const ABOVE_PHONE = `(min-width: ${SHELL_BREAKPOINTS.phone}px)`;
+// Shorter than phoneHeight is a phone whatever the width (a phone on its side).
+const TALL = `(min-height: ${SHELL_BREAKPOINTS.phoneHeight}px)`;
+const WIDE = `(min-width: ${SHELL_BREAKPOINTS.docked}px) and ${TALL}`;
+const ABOVE_PHONE = `(min-width: ${SHELL_BREAKPOINTS.phone}px) and ${TALL}`;
 
 const supported = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function';
 

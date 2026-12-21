@@ -190,6 +190,8 @@ object Tokens {
     object Breakpoint {
         /** `breakpoint.phone`, dp. */
         val Phone: Dp = 600.dp
+        /** `breakpoint.phoneHeight`, dp. */
+        val PhoneHeight: Dp = 480.dp
         /** `breakpoint.narrow`, dp. */
         val Narrow: Dp = 1024.dp
         /** `breakpoint.docked`, dp. */
