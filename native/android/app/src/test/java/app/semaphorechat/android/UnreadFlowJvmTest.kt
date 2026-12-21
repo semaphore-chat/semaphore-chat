@@ -71,6 +71,35 @@ class UnreadFlowJvmTest {
         }
     }
 
+    /**
+     * Waits for a state of the chat that passes, and returns that one: reading `state` again could
+     * return a later one.
+     */
+    private fun ConversationStore.await(what: String, condition: (ChatModel) -> Boolean): ChatModel {
+        var last = state.value
+        try {
+            until(what) { state.value.also { last = it }.let(condition) }
+        } catch (error: IllegalStateException) {
+            throw IllegalStateException(
+                "${error.message}; the chat was ${last.face}, landing ${last.landing}, ${last.unread}, ${last.messages.size} rows, " +
+                    "at the newest: ${last.atLiveEdge}",
+                error,
+            )
+        }
+        return last
+    }
+
+    /** How many unread core counts in the channel. */
+    private fun unread(core: SemaphoreCoreInterface): UInt =
+        core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.id == channelId }?.unreadCount ?: 0u
+
+    /**
+     * Waits for the server's receipt of a read mark. The divider goes when the mark is sent; until
+     * the receipt, core still counts what was unread before, and the mark may yet reach the server
+     * and zero what a test sets next.
+     */
+    private fun awaitReceipt(core: SemaphoreCoreInterface) = until("the read mark's receipt") { unread(core) == 0u }
+
     private fun post(name: String, body: String): String {
         val connection = URI("$server/__control/$name").toURL().openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
@@ -136,10 +165,7 @@ class UnreadFlowJvmTest {
         signedIn { core, store ->
             val chat = store.conversation(Conversation.Channel(channelId!!))
             chat.open()
-            until("the rows around the first unread") {
-                chat.state.value.face == ChatFace.Ready && chat.state.value.unread?.afterKey != null
-            }
-            val state = chat.state.value
+            val state = chat.await("the rows around the first unread") { it.face == ChatFace.Ready && it.unread?.afterKey != null }
             assertFalse("opened into history, short of the newest", state.atLiveEdge)
             assertEquals(40, state.unread!!.count)
             val afterIndex = state.messages.indexOfFirst { it.key == state.unread!!.afterKey }
@@ -167,10 +193,7 @@ class UnreadFlowJvmTest {
         signedIn { core, store ->
             val chat = store.conversation(Conversation.Channel(channelId!!))
             chat.open()
-            until("the newest page with its divider") {
-                chat.state.value.face == ChatFace.Ready && chat.state.value.unread?.afterKey != null
-            }
-            val state = chat.state.value
+            val state = chat.await("the newest page with its divider") { it.face == ChatFace.Ready && it.unread?.afterKey != null }
             assertTrue(state.atLiveEdge)
             val afterIndex = state.messages.indexOfFirst { it.key == state.unread!!.afterKey }
             assertEquals(state.messages.size - 4, afterIndex)
@@ -205,19 +228,18 @@ class UnreadFlowJvmTest {
             val channel = Conversation.Channel(channelId!!)
             val chat = store.conversation(channel)
             chat.open()
-            until("the first visit's divider") { chat.state.value.landing != 0 && chat.state.value.unread?.afterKey != null }
+            chat.await("the first visit's divider") { it.landing != 0 && it.unread?.afterKey != null }
             chat.markAllRead()
-            until("read") { chat.state.value.unread == null }
+            chat.await("read") { it.unread == null }
+            awaitReceipt(core)
             chat.leave()
 
             // Away, 30 more arrive: the next open lands at the first of them.
             repeat(30) { postAs("second visit $it", broadcast = true) }
-            fun unread() = core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.id == channelId }?.unreadCount ?: 0u
-            until("the 30 counted") { unread() >= 30u }
+            until("the 30 counted") { unread(core) == 30u }
             val states = record(chat, CoroutineScope(Dispatchers.Default + SupervisorJob()))
             chat.open()
-            until("the second visit's landing") { chat.state.value.landing != 0 && chat.state.value.unread?.afterKey != null }
-            val second = chat.state.value
+            val second = chat.await("the second visit's landing") { it.landing != 0 && it.unread?.afterKey != null }
             val after = second.messages.indexOfFirst { it.key == second.unread!!.afterKey }
             assertEquals("second visit 0", second.messages[after + 1].pieces.joinToString("") { it.text })
             assertTrue("no divider shown before the open landed", states.toList().none { it.landing == 0 && it.unread != null })
@@ -228,12 +250,12 @@ class UnreadFlowJvmTest {
             chat.jump()
             until("at the newest") { chat.state.value.atLiveEdge }
             chat.leave()
-            until("nothing counted") { unread() == 0u }
+            awaitReceipt(core)
             chat.open()
-            until("the third visit's landing") { chat.state.value.landing != 0 && chat.state.value.landing != second.landing }
-            assertNull(chat.state.value.unread)
-            assertTrue(chat.state.value.atLiveEdge)
-            assertEquals("second visit 29", chat.state.value.messages.last().pieces.joinToString("") { it.text })
+            val third = chat.await("the third visit's landing") { it.landing != 0 && it.landing != second.landing }
+            assertNull(third.unread)
+            assertTrue(third.atLiveEdge)
+            assertEquals("second visit 29", third.messages.last().pieces.joinToString("") { it.text })
             chat.leave()
         }
     }
@@ -251,10 +273,10 @@ class UnreadFlowJvmTest {
                     return core.markConversationRead(conversation)
                 }
             }
-        }) { _, store ->
+        }) { core, store ->
             val chat = store.conversation(Conversation.Channel(channelId!!))
             chat.open()
-            until("the divider") { chat.state.value.landing != 0 && chat.state.value.unread != null }
+            chat.await("the divider") { it.landing != 0 && it.unread != null }
             chat.markAllRead()
             until("the problem said") { chat.state.value.actionProblem == ChatText.COULDNT_MARK_READ }
             assertNotNull("the divider stays", chat.state.value.unread)
@@ -263,6 +285,7 @@ class UnreadFlowJvmTest {
             chat.dismissProblem()
             chat.markAllRead()
             until("the divider gone") { chat.state.value.unread == null }
+            awaitReceipt(core)
             chat.leave()
         }
     }

@@ -3,7 +3,9 @@
 //! **Single writer.** Every change runs through [`Core::write`], under one lock, and no lock is
 //! held across an `await` or while calling out. A change leaves events in an outbox. One caller at
 //! a time delivers them, in order, outside the lock, so a sink can call straight back into core
-//! and still sees events in the order state changed.
+//! and still sees events in the order state changed. A caller that makes a change meanwhile leaves
+//! its events to that one and returns before they are out: [`Core::events_delivered`] waits for
+//! them.
 //!
 //! **Coalescing.** Changes made in one `write` become one set of events: list changes as the
 //! smallest ops between what the UI has and what's there now, views once each.
@@ -221,6 +223,8 @@ pub(crate) struct State {
     views: Vec<ViewKey>,
     outbox: Vec<CoreEvent>,
     delivering: bool,
+    /// Batches of the outbox handed to the sink so far.
+    delivered: u64,
     has_services: bool,
     /// A session was established while suspended, so its socket was never asked to connect:
     /// the next reconnect that `resume` or `network_changed` decides on connects it instead.
@@ -283,6 +287,7 @@ impl State {
             views: Vec::new(),
             outbox: Vec::new(),
             delivering: false,
+            delivered: 0,
             has_services,
             connect_on_resume: false,
         }
@@ -529,6 +534,9 @@ struct Inner {
     /// Woken whenever a read of the unread counts ends, landed or failed: what
     /// [`Core::open_conversation_unread`] waits on.
     counts_read_ended: tokio::sync::Notify,
+    /// `State::delivered`, for [`Core::events_delivered`] to wait on. Only sent outside the state
+    /// lock, since it wakes whoever waits.
+    delivered: tokio::sync::watch::Sender<u64>,
 }
 
 /// Cheap to clone: clones share one core.
@@ -572,6 +580,7 @@ impl Core {
                 services,
                 app_version: OnceLock::new(),
                 counts_read_ended: tokio::sync::Notify::new(),
+                delivered: tokio::sync::watch::channel(0).0,
                 last_join_failure_report_ms: AtomicU64::new(0),
             }),
         }
@@ -708,12 +717,20 @@ impl Core {
         impl Drop for Unwinding<'_> {
             fn drop(&mut self) {
                 if std::thread::panicking() {
-                    self.0
-                        .inner
-                        .state
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .delivering = false;
+                    let delivered = {
+                        let mut state = self
+                            .0
+                            .inner
+                            .state
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        state.delivering = false;
+                        // This batch, and the one queued behind it, which waits for the next
+                        // change: nobody waits for either any longer.
+                        state.delivered += 2;
+                        state.delivered
+                    };
+                    self.0.announce_delivered(delivered);
                 }
             }
         }
@@ -722,13 +739,44 @@ impl Core {
             for event in batch {
                 self.inner.events.on_event(event);
             }
-            let mut state = self.lock();
-            if state.outbox.is_empty() {
-                state.delivering = false;
+            let (next, delivered) = {
+                let mut state = self.lock();
+                state.delivered += 1;
+                let next = (!state.outbox.is_empty()).then(|| std::mem::take(&mut state.outbox));
+                state.delivering = next.is_some();
+                (next, state.delivered)
+            };
+            self.announce_delivered(delivered);
+            let Some(next) = next else {
+                return;
+            };
+            batch = next;
+        }
+    }
+
+    /// Two deliveries, one right after the other on different threads, may get here out of order.
+    fn announce_delivered(&self, delivered: u64) {
+        self.inner
+            .delivered
+            .send_modify(|known| *known = delivered.max(*known));
+    }
+
+    /// Waits until the sink has had every event of the changes made so far. A change made while
+    /// another thread is delivering returns at once and leaves its events to that thread; a
+    /// command whose caller applies its result after its events awaits this before it returns.
+    /// Never block on it inside [`EventSink::on_event`], which is what it waits for.
+    pub async fn events_delivered(&self) {
+        let mut delivered = self.inner.delivered.subscribe();
+        let target = {
+            let state = self.lock();
+            if !state.delivering {
                 return;
             }
-            batch = std::mem::take(&mut state.outbox);
-        }
+            // The batch on its way now, and the next one if anything is queued for it.
+            state.delivered + 1 + u64::from(!state.outbox.is_empty())
+        };
+        // Can't fail: the sender lives as long as this core.
+        let _ = delivered.wait_for(|known| *known >= target).await;
     }
 
     /// Reads state. For a read that also starts a fetch, use [`Core::write`].

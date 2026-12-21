@@ -15,6 +15,7 @@ use semaphore_core::realtime::{RealtimeError, RealtimeEvent};
 use semaphore_core::store::MAX_ROWS;
 use semaphore_wire::enums::ErrorCode;
 use serde_json::json;
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -2160,6 +2161,70 @@ fn a_sink_that_panics_once_does_not_stop_later_deliveries() {
         }],
         "the next change is delivered, not left in the outbox"
     );
+}
+
+/// Holds its first event until released, then panics on it if told to.
+struct HeldSink {
+    entered: std::sync::mpsc::Sender<()>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<bool>>>,
+    seen: Mutex<Vec<CoreEvent>>,
+}
+
+impl EventSink for HeldSink {
+    fn on_event(&self, event: CoreEvent) {
+        let held = self.release.lock().unwrap().take();
+        if let Some(release) = held {
+            self.entered.send(()).unwrap();
+            assert!(!release.recv().unwrap(), "the listener threw");
+        }
+        self.seen.lock().unwrap().push(event);
+    }
+}
+
+/// Suspends a core on another thread, whose sink holds that event, and resumes it meanwhile.
+/// Returns what `events_delivered` said before and after the sink let go, and the events seen.
+fn change_during_a_delivery(sink_panics: bool) -> (bool, bool, usize) {
+    let (entered, in_sink) = std::sync::mpsc::channel();
+    let (go, release) = std::sync::mpsc::channel();
+    let sink = Arc::new(HeldSink {
+        entered,
+        release: Mutex::new(Some(release)),
+        seen: Mutex::default(),
+    });
+    let rig = Rig::new();
+    let core = Core::new(rig.clock.clone(), sink.clone());
+    let elsewhere = core.clone();
+    let delivering = std::thread::spawn(move || elsewhere.suspend());
+    in_sink.recv().unwrap();
+
+    core.resume();
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let mut delivered = std::pin::pin!(core.events_delivered());
+    let before = delivered.as_mut().poll(&mut context).is_ready();
+    go.send(sink_panics).unwrap();
+    assert_eq!(delivering.join().is_err(), sink_panics);
+    let after = delivered.as_mut().poll(&mut context).is_ready();
+    let seen = sink.seen.lock().unwrap().len();
+    (before, after, seen)
+}
+
+#[test]
+fn events_delivered_waits_for_a_delivery_on_another_thread() {
+    assert_eq!(change_during_a_delivery(false), (false, true, 2));
+}
+
+#[test]
+fn a_sink_that_panics_leaves_nobody_waiting_for_its_events() {
+    let (before, after, _) = change_during_a_delivery(true);
+    assert_eq!((before, after), (false, true));
+}
+
+#[tokio::test]
+async fn events_delivered_returns_at_once_with_nothing_on_its_way() {
+    let rig = Rig::new();
+    rig.core.events_delivered().await;
+    rig.core.suspend();
+    rig.core.events_delivered().await;
 }
 
 #[tokio::test]
