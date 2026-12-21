@@ -15,7 +15,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -41,6 +43,13 @@ enum class PhonePane { Left, Centre }
  * arrow. False on a phone and outside the template.
  */
 val LocalDetailBeside = staticCompositionLocalOf { false }
+
+/**
+ * Whether the content is inside one of [ThreeIslands]'s panes: the template has drawn the island
+ * and the safe-area and gutter padding, so a screen leaves its own frame out. False on a phone's
+ * centre pane that asked to be bare, and outside the template (a screen drawn alone).
+ */
+val LocalInPane = staticCompositionLocalOf { false }
 
 /**
  * The chat screen (the web/desktop `ThreeIslands`, design/guide/layouts.md "Three islands"):
@@ -72,23 +81,50 @@ fun ThreeIslands(
     callSlot: (@Composable () -> Unit)? = null,
     phonePane: PhonePane = PhonePane.Centre,
     modifier: Modifier = Modifier,
+    /**
+     * A phone showing the centre draws it bare: no island, no gutter, no dock and no call slot,
+     * so each screen draws its own frame, as it does when it is the whole window. The centre keeps
+     * its composition position, so a width change does not reset it.
+     */
+    phoneCentreBare: Boolean = false,
+    /**
+     * Whether the shown pane is a named landmark on a phone too. False keeps a phone's semantics
+     * as they were before the two-pane template (its list or detail is the whole screen).
+     */
+    phonePaneTitles: Boolean = true,
 ) {
     val phone = LocalWidthRange.current == WidthRange.Phone
+    val bare = phone && phoneCentreBare && phonePane == PhonePane.Centre
+    val inPane by rememberUpdatedState(!bare)
+    val beside by rememberUpdatedState(!phone)
+    val centreContent by rememberUpdatedState(centre)
+    // One composition of the centre, moved between the island and the bare frame.
+    val movableCentre = remember {
+        movableContentOf {
+            CompositionLocalProvider(LocalInPane provides inPane, LocalDetailBeside provides beside) { centreContent() }
+        }
+    }
     val leftShown = !phone || phonePane == PhonePane.Left
     val centreShown = !phone || phonePane == PhonePane.Centre
     val target = if (phone && phonePane == PhonePane.Left) 0 else 1
     val focus = rememberPaneFocus(listOf(leftShown, centreShown), target)
     Layout(
-        modifier = modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Layout.Gutter),
+        modifier = modifier.fillMaxSize().then(
+            if (bare) Modifier else Modifier.safeDrawingPadding().padding(Tokens.Layout.Gutter),
+        ),
         content = {
             Slot(dock)
-            PaneHost(shown = leftShown, label = leftLabel, focus = focus, index = 0) {
-                Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) { left() }
+            PaneHost(shown = leftShown, label = if (phone && !phonePaneTitles) null else leftLabel, focus = focus, index = 0) {
+                Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
+                    CompositionLocalProvider(LocalInPane provides true) { left() }
+                }
             }
             Slot(callSlot)
-            PaneHost(shown = centreShown, label = centreLabel, focus = focus, index = 1) {
-                CompositionLocalProvider(LocalDetailBeside provides !phone) {
-                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { centre() }
+            PaneHost(shown = centreShown, label = if (phone && !phonePaneTitles) null else centreLabel, focus = focus, index = 1) {
+                if (bare) {
+                    movableCentre()
+                } else {
+                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { movableCentre() }
                 }
             }
         },
@@ -103,14 +139,14 @@ fun ThreeIslands(
         val totalWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
         val totalHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else constraints.minHeight
         if (phone) {
-            val dockBar = dock?.let {
+            val dockBar = dock?.takeIf { !bare }?.let {
                 val height = minOf(dockHeight, totalHeight)
                 dockMeasurable.measure(
                     Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = height, maxHeight = height),
                 )
             }
-            val gaps = gutter * ((if (callSlot != null) 1 else 0) + (if (dockBar != null) 1 else 0))
-            val call = callSlot?.let {
+            val gaps = gutter * ((if (callSlot != null && !bare) 1 else 0) + (if (dockBar != null) 1 else 0))
+            val call = callSlot?.takeIf { !bare }?.let {
                 val maxHeight = (totalHeight - (dockBar?.height ?: 0) - gaps).coerceAtLeast(0)
                 callMeasurable.measure(
                     Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = 0, maxHeight = maxHeight),
@@ -230,16 +266,16 @@ internal fun rememberPaneFocus(shown: List<Boolean>, target: Int): PaneFocus {
 @Composable
 internal fun PaneHost(
     shown: Boolean,
-    label: String,
+    label: String?,
     focus: PaneFocus,
     index: Int,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val semantics = if (shown) {
-        Modifier.semantics { paneTitle = label }
-    } else {
-        Modifier.clearAndSetSemantics { }
+    val semantics = when {
+        !shown -> Modifier.clearAndSetSemantics { }
+        label != null -> Modifier.semantics { paneTitle = label }
+        else -> Modifier
     }
     Layout(
         modifier = Modifier

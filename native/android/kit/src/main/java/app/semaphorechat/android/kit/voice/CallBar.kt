@@ -15,7 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
+import app.semaphorechat.android.kit.kitTextStyle
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.WidthRange
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.Alignment
@@ -134,7 +142,11 @@ fun CallBar(
             Column(Modifier.weight(1f)) {
                 Text(roomName, variant = TextVariant.BodyStrong, truncate = true)
                 Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                    Text(status, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                    if (LocalWidthRange.current == WidthRange.Phone) {
+                        Text(status, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                    } else {
+                        CallStatusLine(status)
+                    }
                 }
             }
         }
@@ -188,3 +200,23 @@ fun CallBar(
         }
     }
 }
+
+/**
+ * The status in the call slot under the list (Compact and Wide), where the bar is narrow: one
+ * line, ending in an ellipsis if it must. A status of "Connected · 5 here" leaves out the part
+ * after the dot when the whole does not fit.
+ */
+@Composable
+private fun CallStatusLine(status: String) {
+    var overflowed by remember(status) { mutableStateOf(false) }
+    val shown = if (overflowed) status.substringBefore(STATUS_SEPARATOR) else status
+    BasicText(
+        shown,
+        style = kitTextStyle(TextVariant.Meta).copy(color = Kit.palette.textSecondary),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { layout -> if (layout.hasVisualOverflow && STATUS_SEPARATOR in status) overflowed = true },
+    )
+}
+
+private const val STATUS_SEPARATOR = " · "

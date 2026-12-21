@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.kit.layout.PhonePane
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.stories.Story
@@ -235,3 +236,36 @@ val INBOX_STORIES: List<Story> = listOf(
         DmChat(ONE_TO_ONE.copy(call = DmCallModel(DmCallMode.InCall)), ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true))
     },
 )
+
+/** The inbox as the Lounge's list with [selectedDmId] or Friends open, and [centre] beside it. */
+@Composable
+internal fun WideInbox(
+    selectedDmId: String? = null,
+    friendsSelected: Boolean = false,
+    phonePane: PhonePane = PhonePane.Left,
+    centre: @Composable () -> Unit,
+) = InboxScreen(
+    communities = COMMUNITIES,
+    inbox = ready(InboxTab.All),
+    format = FORMAT,
+    actions = InboxActions(),
+    allOpen = false,
+    sheetQuery = "",
+    onSheetQuery = ignore,
+    onOpenCommunity = ignore,
+    onOpenAll = none,
+    onCloseAll = none,
+    friends = FriendsSummary(online = 3),
+    selectedDmId = selectedDmId,
+    friendsSelected = friendsSelected,
+    centre = centre,
+    phonePane = phonePane,
+)
+
+/** Priya's conversation as the Lounge's centre. */
+@Composable
+internal fun WideDm() {
+    DmChat(ONE_TO_ONE.copy(firstLevel = true), ChatModel(face = ChatFace.Ready, messages = DM_CONVERSATION, atStart = true))
+}
+
+internal const val WIDE_DM = "dm-priya"

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import app.semaphorechat.android.kit.layout.LocalDetailBeside
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -90,12 +91,12 @@ class FriendsActions(
 
 /** The inbox's Friends entry (the web's `FriendsEntry`): "Friends · 3 online", a badge for the requests waiting on you. */
 @Composable
-fun FriendsEntry(summary: FriendsSummary, onClick: () -> Unit) {
+fun FriendsEntry(summary: FriendsSummary, selected: Boolean = false, onClick: () -> Unit) {
     ListRow(
         FriendsText.TITLE,
         modifier = Modifier.testTag(FriendsText.ENTRY_TAG),
         secondary = FriendsText.entryLine(summary),
-        leading = { Icon(Icons.Users, size = IconSize.Lg, colour = Kit.palette.textSecondary) },
+        leading = { Icon(Icons.Users, size = IconSize.Lg, colour = if (selected) Kit.palette.onAccent else Kit.palette.textSecondary) },
         trailing = if (summary.incoming > 0) {
             { Badge(label = FriendsText.requests(summary.incoming), count = summary.incoming, tone = BadgeTone.Danger) }
         } else {
@@ -103,6 +104,7 @@ fun FriendsEntry(summary: FriendsSummary, onClick: () -> Unit) {
         },
         chevron = true,
         strong = summary.incoming > 0,
+        selected = selected,
         onClick = onClick,
     )
 }
@@ -114,14 +116,12 @@ fun FriendsEntry(summary: FriendsSummary, onClick: () -> Unit) {
  */
 @Composable
 fun FriendsScreen(model: FriendsModel, actions: FriendsActions) {
-    Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-    ) {
-        Island(modifier = Modifier.weight(1f), padding = SurfacePadding.Md) {
+    PaneColumn(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        PaneIsland(modifier = Modifier.weight(1f), padding = SurfacePadding.Md) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                    IconButton(Icons.ArrowLeft, label = FriendsText.BACK, onClick = actions.onBack)
+                    // Friends is always the first page over the inbox: beside it, no Back.
+                    if (!LocalDetailBeside.current) IconButton(Icons.ArrowLeft, label = FriendsText.BACK, onClick = actions.onBack)
                     Box(Modifier.weight(1f)) { Text(FriendsText.TITLE, variant = TextVariant.Title, heading = true, truncate = true) }
                     IconButton(Icons.UserPlus, label = FriendsText.ADD_FRIEND, onClick = actions.onAddFriend, variant = IconButtonVariant.Soft)
                 }

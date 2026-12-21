@@ -380,8 +380,16 @@ screen readers or focus; when the pane holding focus is hidden, focus moves to
 the pane now shown. `LocalDetailBeside` is true inside the centre at compact and
 wide. At compact and wide the dock sits above the left island and the call slot
 under it; on a phone the shown pane, then the call slot, then the dock bar.
-There is no right island yet: at every width the right content stays the
-existing Sheet and a thread is a centre pane. Stories:
+A screen in a pane leaves out its own safe-area padding, gutter and island
+(`LocalInPane`); `phoneCentreBare` lets a phone draw the centre with none of them,
+so each screen frames itself as when it is the whole window, with no dock bar.
+The Lounge builds on it (`LoungeLayout`): the community's channel list or the
+inbox is the left island, the conversation, call stage or Friends the centre, and
+the call bar goes in the call slot at compact and wide. A sheet that belongs to a
+pane is drawn over the whole frame, not inside its island. The centre of a
+community with no channel open is `CommunityHomeCentre`. A header's Back is left out
+beside the list for a page directly over it. There is no right island yet: at every
+width the right content stays the existing Sheet and a thread is a centre pane. Stories:
 `kit-three-islands-chat`, `kit-three-islands-phone-left`,
 `kit-three-islands-in-call`, `kit-three-islands-no-dock`,
 `kit-three-islands-long-left`.

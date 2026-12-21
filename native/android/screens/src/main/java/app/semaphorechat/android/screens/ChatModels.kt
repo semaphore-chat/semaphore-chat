@@ -254,6 +254,11 @@ data class ChatHeaderModel(
     val members: Boolean = false,
     /** A community channel's header: the title and "Channel options" open the channel sheet. */
     val menu: Boolean = false,
+    /**
+     * The page is the first one over its list (a channel or conversation opened from it): with
+     * the list beside it, the header's Back is left out, as the list is what it would go to.
+     */
+    val firstLevel: Boolean = false,
 )
 
 /**
