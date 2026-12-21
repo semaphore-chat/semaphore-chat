@@ -485,6 +485,7 @@ impl AppRoot {
             )),
             arrived,
             community: std::cell::RefCell::new(None),
+            upload_previews: Default::default(),
         });
         let avatars = media.clone();
         let small = LruImageCache::new(semaphore_ui::messages::SMALL_BUDGET_BYTES, cx);

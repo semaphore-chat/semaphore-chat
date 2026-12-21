@@ -785,6 +785,8 @@ fn render_image(
 fn render_uploads(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Vec<AnyElement> {
     let others = (row.pending_attachments as usize).saturating_sub(row.uploads.len());
     let mut items = Vec::new();
+    // Pictures being sent are squares, as in the composer's tray: they share a line.
+    let mut pictures = Vec::new();
     for (index, upload) in row.uploads.iter().enumerate() {
         let mut tile = AttachmentTile::new(
             ("upload", part_key(row.seq, index)),
@@ -792,6 +794,14 @@ fn render_uploads(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Vec<AnyEle
             upload.name.clone(),
         )
         .detail(file_size(upload.size_bytes));
+        let preview = shared
+            .media
+            .source
+            .upload_preview(&upload.name, upload.size_bytes);
+        let is_picture = preview.is_some();
+        if let Some(preview) = preview {
+            tile = tile.src(ImageSource::Render(preview));
+        }
         // Remove in every state: it cancels a running upload too (core stops the request).
         if let Some(nonce) = &row.client_nonce {
             let remove_shared = shared.clone();
@@ -831,7 +841,22 @@ fn render_uploads(shared: &Rc<Shared>, row: &MessageRow, cx: &App) -> Vec<AnyEle
                 tile = tile.progress((fraction * 100.).clamp(0., 100.));
             }
         }
-        items.push(tile.into_any_element());
+        if is_picture {
+            pictures.push(tile.into_any_element());
+        } else {
+            items.push(tile.into_any_element());
+        }
+    }
+    if !pictures.is_empty() {
+        let pictures = div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(SPACE_SM))
+            .w_full()
+            .min_w_0()
+            .children(pictures);
+        items.insert(0, pictures.into_any_element());
     }
     if others > 0 {
         items.push(

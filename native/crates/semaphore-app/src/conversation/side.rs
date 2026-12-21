@@ -1110,6 +1110,7 @@ pub(crate) mod tests {
             previews: Arc::new(PreviewFetcher::new(false)),
             arrived,
             community: RefCell::new(None),
+            upload_previews: Default::default(),
         });
         let server_url: super::super::ServerUrl = Rc::new(|| None);
         let (window, pane) = cx.update(|cx| {

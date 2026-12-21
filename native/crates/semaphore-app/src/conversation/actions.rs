@@ -577,6 +577,21 @@ impl ConversationPane {
                 if mode == ComposerMode::Send {
                     self.stop_typing_for(conversation.clone());
                 }
+                // The rows show these pictures while they upload.
+                for file in &attachments {
+                    if let (Some(ImageSource::Render(image)), Some(size_bytes)) =
+                        (&file.preview, file.size_bytes)
+                    {
+                        let dropped = self.media.upload_previews.borrow_mut().keep(
+                            file.name.to_string(),
+                            size_bytes,
+                            image.clone(),
+                        );
+                        if let Some(dropped) = dropped {
+                            cx.drop_image(dropped, Some(window));
+                        }
+                    }
+                }
                 let composer = composer.downgrade();
                 let handle = self.exec.handle().clone();
                 // What can cross threads: a path to read, or the bytes a paste brought.

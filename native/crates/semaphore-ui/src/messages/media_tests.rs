@@ -1232,3 +1232,48 @@ fn a_deleted_custom_emoji_reads_as_its_name_and_a_loading_one_does_not(cx: &mut 
         format!(":old_wave: and {}", semaphore_core::text::EMOJI_PLACEHOLDER)
     );
 }
+
+/// The composer's preview of `f1.zip` was kept (a picture, whatever its name here says).
+struct SentPicture(StoryMedia);
+
+impl MediaSource for SentPicture {
+    fn attachment(&self, attachment: &AttachmentView) -> MediaRef {
+        self.0.attachment(attachment)
+    }
+    fn emoji(&self, emoji_id: &str) -> MediaRef {
+        self.0.emoji(emoji_id)
+    }
+    fn avatar(&self, file_id: &str) -> MediaRef {
+        self.0.avatar(file_id)
+    }
+    fn upload_preview(
+        &self,
+        name: &str,
+        size_bytes: u64,
+    ) -> Option<std::sync::Arc<gpui_kit::RenderImage>> {
+        (name == "f1.zip" && size_bytes == 100).then(|| animated(64, 64, 1, [1, 2, 3]))
+    }
+}
+
+#[gpui_kit::test]
+fn an_uploading_picture_keeps_its_thumbnail(cx: &mut TestAppContext) {
+    let (_, cx, _) = open(
+        cx,
+        vec![uploading_row()],
+        Rc::new(SentPicture(StoryMedia::new())),
+        false,
+    );
+    let side = |label: &'static str, cx: &mut VisualTestContext| {
+        cx.update(move |window, _| window.find_all_by_label(label)[0].bounds().size)
+    };
+    let square = px(semaphore_design::lounge::AVATAR_XL);
+    let picture = side("f1.zip, 100 Bytes", cx);
+    assert_eq!((picture.width, picture.height), (square, square));
+    // Still cancellable, and the file without a preview stays a row.
+    let count = |label: &'static str, cx: &mut VisualTestContext| {
+        cx.update(move |window, _| window.find_all_by_label(label).len())
+    };
+    assert_eq!(count("Remove f1.zip", cx), 1);
+    assert_eq!(count("Uploading f1.zip", cx), 1);
+    assert!(side("f2.zip", cx).width > square);
+}

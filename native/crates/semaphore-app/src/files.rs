@@ -35,7 +35,7 @@ const _: () = assert!(
 );
 
 use crate::runtime::Exec;
-use gpui_kit::{AssetSource, Resource, SharedString};
+use gpui_kit::{AssetSource, RenderImage, Resource, SharedString};
 use semaphore_core::Core;
 use semaphore_core::model::{AttachmentKind, AttachmentView, ShareVideoCodec};
 use semaphore_ui::kit::UiAssets;
@@ -418,6 +418,37 @@ pub struct AppMedia {
     pub arrived: async_channel::Sender<()>,
     /// The community whose custom emoji the list shows.
     pub community: RefCell<Option<String>>,
+    /// The composer's previews of pictures just sent, for their rows while they upload.
+    pub upload_previews: RefCell<UploadPreviews>,
+}
+
+/// How many sent pictures keep their preview.
+const UPLOAD_PREVIEWS_KEPT: usize = 32;
+
+/// Small previews of sent pictures, newest last, by name and size.
+#[derive(Default)]
+pub struct UploadPreviews(Vec<(String, u64, Arc<RenderImage>)>);
+
+impl UploadPreviews {
+    /// Keeps one, and gives back the one it pushed out, for its texture to be dropped.
+    pub fn keep(
+        &mut self,
+        name: String,
+        size_bytes: u64,
+        image: Arc<RenderImage>,
+    ) -> Option<Arc<RenderImage>> {
+        self.0.push((name, size_bytes, image));
+        (self.0.len() > UPLOAD_PREVIEWS_KEPT).then(|| self.0.remove(0).2)
+    }
+
+    /// The newest of that name and size.
+    pub fn get(&self, name: &str, size_bytes: u64) -> Option<Arc<RenderImage>> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(kept, size, _)| *size == size_bytes && kept == name)
+            .map(|(_, _, image)| image.clone())
+    }
 }
 
 impl AppMedia {
@@ -514,6 +545,10 @@ impl MediaSource for AppMedia {
             None if !self.core.custom_emojis_loaded(community) => MediaRef::Pending,
             None => MediaRef::Missing,
         }
+    }
+
+    fn upload_preview(&self, name: &str, size_bytes: u64) -> Option<Arc<RenderImage>> {
+        self.upload_previews.borrow().get(name, size_bytes)
     }
 
     fn emoji_name(&self, emoji_id: &str) -> Option<String> {
@@ -2001,5 +2036,36 @@ mod tests {
             !named("/tmp/replay-1", "video/webm"),
             "no extension to agree with"
         );
+    }
+}
+
+#[cfg(test)]
+mod upload_preview_tests {
+    use super::{UPLOAD_PREVIEWS_KEPT, UploadPreviews};
+    use gpui_kit::RenderImage;
+    use std::sync::Arc;
+
+    fn image() -> Arc<RenderImage> {
+        Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]))
+    }
+
+    #[test]
+    fn previews_are_found_by_name_and_size_and_the_oldest_is_dropped() {
+        let mut previews = UploadPreviews::default();
+        let (first, newer) = (image(), image());
+        assert!(previews.keep("a.png".into(), 10, first.clone()).is_none());
+        assert!(previews.get("a.png", 11).is_none());
+        assert!(previews.keep("a.png".into(), 10, newer.clone()).is_none());
+        assert_eq!(
+            previews.get("a.png", 10).map(|kept| kept.id),
+            Some(newer.id)
+        );
+        for n in 2..UPLOAD_PREVIEWS_KEPT {
+            assert!(previews.keep(format!("{n}.png"), 1, image()).is_none());
+        }
+        let dropped = previews.keep("last.png".into(), 1, image());
+        assert_eq!(dropped.map(|dropped| dropped.id), Some(first.id));
     }
 }

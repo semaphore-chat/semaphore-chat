@@ -255,8 +255,15 @@ fn uploads(cx: &mut App) -> AnyView {
         fixture::Body::default().text("the files"),
     );
     row.client_nonce = Some("nonce-1".into());
-    row.pending_attachments = 4;
+    row.pending_attachments = 5;
     row.uploads = vec![
+        UploadView {
+            id: 4,
+            name: "beach.png".into(),
+            size_bytes: 2_100_000,
+            sent_bytes: 700_000,
+            failed: None,
+        },
         UploadView {
             id: 1,
             name: "holiday-photos.zip".into(),
@@ -284,7 +291,34 @@ fn uploads(cx: &mut App) -> AnyView {
             }),
         },
     ];
-    StoryList::new(vec![row]).view(cx)
+    StoryList {
+        media: Some(Rc::new(
+            SentPicture(super::media_stories::StoryMedia::new()),
+        )),
+        ..StoryList::new(vec![row])
+    }
+    .view(cx)
+}
+
+/// The fixture media, with the composer's preview of `beach.png` kept for its upload.
+struct SentPicture(super::media_stories::StoryMedia);
+
+impl MediaSource for SentPicture {
+    fn attachment(&self, attachment: &AttachmentView) -> MediaRef {
+        self.0.attachment(attachment)
+    }
+    fn emoji(&self, emoji_id: &str) -> MediaRef {
+        self.0.emoji(emoji_id)
+    }
+    fn avatar(&self, file_id: &str) -> MediaRef {
+        self.0.avatar(file_id)
+    }
+    fn upload_preview(&self, name: &str, _: u64) -> Option<Arc<RenderImage>> {
+        match name {
+            "beach.png" => Some(super::media_stories::animated(96, 96, 1, [56, 140, 200])),
+            _ => None,
+        }
+    }
 }
 
 /// A link preview with its third-party image, which the app loads only when allowed. The fixture
