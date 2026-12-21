@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowOptions, px, size,
 };
-use semaphore_core::model::{Conversation, LoadState, MessageRow, PinnedRow};
+use semaphore_core::model::{AttachmentKind, Conversation, LoadState, MessageRow, PinnedRow};
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -589,7 +589,7 @@ fn a_pin_without_words_says_its_files_or_no_text() {
         filename: "notes.txt".into(),
         mime_type: "text/plain".into(),
         size_bytes: 10,
-        kind: semaphore_core::model::AttachmentKind::Other,
+        kind: AttachmentKind::Other,
         has_thumbnail: false,
         width: None,
         height: None,
@@ -967,4 +967,53 @@ fn a_pin_from_a_webhook_names_the_webhook(cx: &mut TestAppContext) {
             .is_some_and(|label| label.starts_with("Show the message from Deploy bot (APP)")),
         "{label:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_pinned_picture_or_video_has_a_preview(cx: &mut TestAppContext) {
+    let rig = pins_rig(cx, false);
+    let picture = |kind, id: &str| semaphore_core::model::AttachmentView {
+        file_id: id.into(),
+        filename: format!("{id}.bin"),
+        mime_type: String::new(),
+        size_bytes: 1,
+        kind,
+        has_thumbnail: false,
+        width: None,
+        height: None,
+    };
+    let mut rows = Vec::new();
+    for (seq, kind, id) in [
+        (1, AttachmentKind::Document, "doc"),
+        (2, AttachmentKind::Image, "img"),
+        (3, AttachmentKind::Video, "vid"),
+    ] {
+        let mut pinned = row(seq, "pinned");
+        pinned.attachments = vec![picture(kind, id)];
+        rows.push(PinnedRow {
+            row: pinned,
+            parent_message_id: None,
+        });
+    }
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.panel.update(cx, |panel, cx| {
+            panel.set_media(std::rc::Rc::new(crate::messages::NoMedia), cx);
+            panel.set_pins(
+                PinnedList {
+                    state: LoadState::Ready,
+                    rows,
+                },
+                false,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("pin-preview-img").is_some(), "a picture");
+        assert!(window.try_find("pin-preview-vid").is_some(), "a video");
+        assert!(
+            window.try_find("pin-preview-doc").is_none(),
+            "not a document"
+        );
+    })
+    .expect("window");
 }

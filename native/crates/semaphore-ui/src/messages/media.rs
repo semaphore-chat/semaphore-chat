@@ -43,6 +43,10 @@ pub trait MediaSource: 'static {
     fn upload_preview(&self, _name: &str, _size_bytes: u64) -> Option<Arc<RenderImage>> {
         None
     }
+    /// A video's server still, for a small preview.
+    fn video_still(&self, _attachment: &AttachmentView) -> MediaRef {
+        MediaRef::Missing
+    }
     /// A custom emoji's name (without colons), for a reaction chip's label and tooltip; `None`
     /// when unknown.
     fn emoji_name(&self, _emoji_id: &str) -> Option<String> {

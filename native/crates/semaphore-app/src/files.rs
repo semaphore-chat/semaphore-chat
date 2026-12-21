@@ -547,6 +547,17 @@ impl MediaSource for AppMedia {
         }
     }
 
+    fn video_still(&self, attachment: &AttachmentView) -> MediaRef {
+        if !attachment.has_thumbnail {
+            return MediaRef::Missing;
+        }
+        self.fetch_file(
+            file_path(&attachment.file_id, true),
+            attachment.file_id.clone(),
+            true,
+        )
+    }
+
     fn upload_preview(&self, name: &str, size_bytes: u64) -> Option<Arc<RenderImage>> {
         self.upload_previews.borrow().get(name, size_bytes)
     }

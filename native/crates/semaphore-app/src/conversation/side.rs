@@ -301,6 +301,7 @@ impl ConversationPane {
         let panel = cx.new(|cx| {
             let mut panel = PinsPanel::new(cx);
             panel.set_clock(self.panel_clock, cx);
+            panel.set_media(self.media.clone(), cx);
             panel
         });
         panel.update(cx, |panel, cx| panel.focus_in(window, cx));
