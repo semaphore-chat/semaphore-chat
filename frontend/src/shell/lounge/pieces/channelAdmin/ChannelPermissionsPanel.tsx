@@ -13,6 +13,7 @@ import {
   buildDraft,
   canTurnOffAttach,
   defaultPosters,
+  chooseCard,
   presetMissing,
   selectableRole,
   summarizeOverwrites,
@@ -83,7 +84,7 @@ export function ChannelPermissionsPanel({ data, isPrivate, onPrivateChange, draf
     const card = value as PresetCard;
     if (card === 'MODS_ONLY' || card === 'CUSTOM') return;
     const posters = (card === 'READ_ONLY' || card === 'ANNOUNCEMENT') && draft.postRoleIds.length === 0 ? defaultPosters(roles, actor) : draft.postRoleIds;
-    onDraftChange({ ...draft, card, postRoleIds: posters });
+    onDraftChange(chooseCard(draft, card, posters));
   };
   const togglePoster = (roleId: string, on: boolean) =>
     onDraftChange({ ...draft, postRoleIds: on ? [...draft.postRoleIds, roleId] : draft.postRoleIds.filter((id) => id !== roleId) });

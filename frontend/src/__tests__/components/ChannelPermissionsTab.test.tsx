@@ -143,6 +143,22 @@ describe('ChannelPermissionsTab', () => {
     });
   });
 
+  it.each(['READ_ONLY', 'ANNOUNCEMENT'])('going from %s back to Normal lets members attach files', async (preset) => {
+    const stored = buildPresetOverwrites({
+      preset: preset as 'READ_ONLY' | 'ANNOUNCEMENT',
+      postRoleIds: [HELPER.id],
+      membersCanAttach: true,
+      roles: ROLES,
+      actorBestPosition: null,
+    });
+    const { user, puts } = setup({ me: 'OWNER', myRoles: [], stored });
+    await waitFor(async () => expect(await card(preset)).toHaveAttribute('aria-checked', 'true'));
+    await user.click(await card('NORMAL'));
+    expect(await screen.findByRole('switch', { name: /members can attach files/i })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(puts).toEqual([{ preset: 'NORMAL', overwrites: [] }]));
+  });
+
   it('the Mods-only card is disabled ("Coming soon")', async () => {
     setup();
     const mods = await card('MODS_ONLY');

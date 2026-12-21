@@ -596,12 +596,14 @@ impl PresetChoice {
     }
 }
 
-/// The stored set as a choice (core's `DetectedPreset`).
+/// The stored set as a choice (core's `DetectedPreset`). The attach switch belongs to Normal: a
+/// read-only kind reads back as "no attaching", which must not carry over (#1307).
 pub fn stored_choice(detected: &DetectedPreset) -> PresetChoice {
     PresetChoice {
         card: Card::of(detected.preset),
         post_role_ids: detected.post_role_ids.clone(),
-        members_can_attach: detected.members_can_attach,
+        members_can_attach: detected.members_can_attach
+            || Card::of(detected.preset) != Card::Normal,
     }
     .normalized()
 }
@@ -623,7 +625,7 @@ pub fn preset_dirty(choice: &PresetChoice, stored: &PresetChoice) -> bool {
     }
     choice.card != stored.card
         || choice.post_role_ids != stored.post_role_ids
-        || choice.members_can_attach != stored.members_can_attach
+        || (choice.card == Card::Normal && choice.members_can_attach != stored.members_can_attach)
 }
 
 /// Why a card can't be chosen: Mods only isn't offered yet, Custom only shows what's stored, and
@@ -634,7 +636,8 @@ pub fn card_block(card: Card, chosen: Card, missing: &[String]) -> Option<String
         Card::Custom if chosen != Card::Custom => {
             Some("A custom set comes from the advanced editor".into())
         }
-        Card::Custom => None,
+        // Normal itself denies nothing: only turning the attach switch off needs the permission.
+        Card::Custom | Card::Normal => None,
         _ if !missing.is_empty() => Some(format!(
             "You need {} to use this",
             missing
@@ -649,9 +652,12 @@ pub fn card_block(card: Card, chosen: Card, missing: &[String]) -> Option<String
 }
 
 /// The choice after a card is pressed: a read-only kind with no posters yet starts with the
-/// default ones.
+/// default ones, and Normal picked from another card lets members attach.
 pub fn choose_card(choice: &PresetChoice, card: Card, default_posters: &[String]) -> PresetChoice {
     let mut next = choice.clone();
+    if card == Card::Normal && choice.card != Card::Normal {
+        next.members_can_attach = true;
+    }
     next.card = card;
     if card.has_posters() && next.post_role_ids.is_empty() {
         next.post_role_ids = default_posters.to_vec();

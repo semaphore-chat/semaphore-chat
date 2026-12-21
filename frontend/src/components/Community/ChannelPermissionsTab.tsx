@@ -170,7 +170,8 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
     if (!overwritesQuery.data) return;
     setCard(stored.preset);
     setPostRoleIds(stored.postRoleIds);
-    setMembersCanAttach(stored.membersCanAttach);
+    // The attach switch belongs to Normal: a read-only kind reads back as "no attaching"
+    setMembersCanAttach(stored.preset !== "NORMAL" || stored.membersCanAttach);
   }, [overwritesQuery.data, stored]);
   useEffect(() => setIsPrivate(channel.isPrivate), [channel.isPrivate]);
 
@@ -183,6 +184,7 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
 
   const chooseCard = (id: CardId) => {
     if (id === "MODS_ONLY" || id === "CUSTOM") return;
+    if (id === "NORMAL" && card !== "NORMAL") setMembersCanAttach(true);
     setCard(id);
     setError(null);
     if ((id === "READ_ONLY" || id === "ANNOUNCEMENT") && postRoleIds.length === 0) {
@@ -216,7 +218,7 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
     (built !== null &&
       (card !== stored.preset ||
         JSON.stringify([...postRoleIds].sort()) !== JSON.stringify([...stored.postRoleIds].sort()) ||
-        membersCanAttach !== stored.membersCanAttach));
+        (card === "NORMAL" && membersCanAttach !== stored.membersCanAttach)));
 
   const handleSave = async () => {
     setError(null);

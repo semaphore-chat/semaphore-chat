@@ -196,11 +196,18 @@ export interface PresetDraft {
   membersCanAttach: boolean;
 }
 
+/** The attach switch belongs to Normal: a read-only kind reads back as "no attaching", which must not carry over. */
 export const presetDraftFrom = (stored: DetectedPreset): PresetDraft => ({
   card: stored.preset,
   postRoleIds: [...stored.postRoleIds],
-  membersCanAttach: stored.membersCanAttach,
+  membersCanAttach: stored.preset !== 'NORMAL' || stored.membersCanAttach,
 });
+
+/** Pure: the draft with `card` picked. Normal picked from another card lets members attach. */
+export function chooseCard(draft: PresetDraft, card: PresetCard, postRoleIds: string[]): PresetDraft {
+  const membersCanAttach = card === 'NORMAL' && draft.card !== 'NORMAL' ? true : draft.membersCanAttach;
+  return { card, postRoleIds, membersCanAttach };
+}
 
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
 

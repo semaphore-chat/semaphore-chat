@@ -9,6 +9,7 @@ import {
   buildDraft,
   canDeleteChannel,
   canTurnOffAttach,
+  chooseCard,
   channelAdminRights,
   channelNameError,
   channelPath,
@@ -116,6 +117,16 @@ describe('presets', () => {
     expect(presetChanged({ ...draft, card: 'READ_ONLY' }, stored)).toBe(true);
     expect(presetChanged({ ...draft, card: 'CUSTOM' }, stored)).toBe(false);
     expect(presetChanged({ ...draft, card: 'MODS_ONLY' }, stored)).toBe(false);
+  });
+
+  it('the attach switch belongs to Normal: a read-only kind does not carry "off" over to it', () => {
+    const readOnly = presetDraftFrom({ preset: 'READ_ONLY', postRoleIds: ['a'], membersCanAttach: false });
+    expect(readOnly.membersCanAttach).toBe(true);
+    expect(chooseCard({ ...readOnly, membersCanAttach: false }, 'NORMAL', ['a']).membersCanAttach).toBe(true);
+    // Normal's own "off" stays
+    const off = presetDraftFrom({ preset: 'NORMAL', postRoleIds: [], membersCanAttach: false });
+    expect(off.membersCanAttach).toBe(false);
+    expect(chooseCard(off, 'NORMAL', []).membersCanAttach).toBe(false);
   });
 
   it('a read-only draft changes with its posters, in any order', () => {
