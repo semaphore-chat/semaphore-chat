@@ -38,9 +38,10 @@ export const EMPTY: Record<FriendsTab, EmptyState> = {
 
 export const ADD_FRIEND_LEAD = 'Search for people by username. They get a request and can accept or decline.';
 
-/** The line under a friend's name: what they said, else Online, else when they were last seen. Pure. */
+/** The line under a friend's name: what they said, else Idle or Online, else when they were last seen. Pure. */
 export function friendLine(friend: Friend, now: number): string {
   if (friend.statusText !== null) return friend.statusText;
+  if (friend.presence === 'away') return 'Idle';
   if (friend.online) return 'Online';
   return (friend.lastSeen !== null ? seenLine(friend.lastSeen, now) : null) ?? 'Offline';
 }

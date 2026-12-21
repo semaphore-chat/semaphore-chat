@@ -1,5 +1,5 @@
 import { renderHook, act } from '@testing-library/react';
-import { useActivityDetector, getIsIdle, _resetIdleState } from '../../hooks/useActivityDetector';
+import { useActivityDetector, getIsIdle, subscribeIdleChange, _resetIdleState } from '../../hooks/useActivityDetector';
 
 describe('useActivityDetector', () => {
   const originalHiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden') ??
@@ -102,6 +102,43 @@ describe('useActivityDetector', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(getIsIdle()).toBe(false);
+  });
+
+  it('notifies subscribers at once when idle flips, once per change', () => {
+    const seen: boolean[] = [];
+    const unsubscribe = subscribeIdleChange((idle) => seen.push(idle));
+    renderHook(() => useActivityDetector());
+
+    act(() => {
+      vi.advanceTimersByTime(5 * 60 * 1000);
+    });
+    expect(seen).toEqual([true]);
+
+    act(() => {
+      vi.advanceTimersByTime(1001);
+      document.dispatchEvent(new Event('mousemove'));
+    });
+    expect(seen).toEqual([true, false]);
+    unsubscribe();
+  });
+
+  it('notifies subscribers immediately when the tab is hidden and shown again', () => {
+    const seen: boolean[] = [];
+    const unsubscribe = subscribeIdleChange((idle) => seen.push(idle));
+    renderHook(() => useActivityDetector());
+
+    act(() => {
+      Object.defineProperty(document, 'hidden', { value: true, writable: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(seen).toEqual([true]);
+
+    act(() => {
+      Object.defineProperty(document, 'hidden', { value: false, writable: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(seen).toEqual([true, false]);
+    unsubscribe();
   });
 
   it('should clean up event listeners on unmount', () => {

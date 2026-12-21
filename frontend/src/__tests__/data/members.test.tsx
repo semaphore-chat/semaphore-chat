@@ -60,11 +60,13 @@ function memberPages(total: number, rolesFor: (n: number) => unknown[] = () => [
   });
 }
 
-function bulkPresence(online: Record<string, boolean>) {
-  return http.get(`${BASE}/api/presence/users/bulk`, () => HttpResponse.json({ presence: online }));
+function bulkPresence(online: Record<string, boolean>, idleUserIds?: string[]) {
+  return http.get(`${BASE}/api/presence/users/bulk`, () =>
+    HttpResponse.json(idleUserIds === undefined ? { presence: online } : { presence: online, idleUserIds }),
+  );
 }
 
-function communityPresence(presence: { onlineUserIds: string[]; onlineCount: number; memberCount: number }) {
+function communityPresence(presence: { onlineUserIds: string[]; idleUserIds?: string[]; onlineCount: number; memberCount: number }) {
   return http.get(`${BASE}/api/presence/community/c-1`, () => HttpResponse.json(presence));
 }
 
@@ -124,6 +126,27 @@ describe('useCommunityMembers', () => {
       lastSeen: '2026-11-15T10:00:00Z',
       inRoom: null,
     });
+  });
+
+  it('maps an idle member to away, keeps them in the Online group and counts them online', async () => {
+    server.use(
+      memberPages(3),
+      bulkPresence({ 'user-1': true, 'user-2': true }, ['user-2']),
+      communityPresence({ onlineUserIds: ['user-1', 'user-2'], idleUserIds: ['user-2'], onlineCount: 2, memberCount: 3 }),
+      noRooms(),
+    );
+    const { result } = renderMembers();
+
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    await waitFor(() => expect(inGroup(result.current, 'online')).toHaveLength(2));
+    expect(inGroup(result.current, 'online').map((m) => [m.id, m.presence])).toEqual([
+      ['user-1', 'online'],
+      ['user-2', 'away'],
+    ]);
+    expect(inGroup(result.current, 'offline').map((m) => m.id)).toEqual(['user-3']);
+    // Away is still online: counted in the loaded pages and in the community's "N online".
+    expect(result.current.loadedAroundCount).toBe(2);
+    expect(result.current.aroundCount).toBe(2);
   });
 
   it('shows the 250th member online after "Show more" (no 200-id presence cap)', async () => {

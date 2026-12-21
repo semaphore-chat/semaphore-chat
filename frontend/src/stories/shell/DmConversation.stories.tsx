@@ -32,7 +32,7 @@ import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
-import { loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
+import { loungeBulkPresence, loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
 import { loungeInboxHandlers } from '../fixtures/loungeInbox';
 import { useInjectOptimisticMessages } from '../fixtures/edge/chat';
 import { describeSendFailure, SendFailedError } from '../../utils/sendAck';
@@ -292,6 +292,12 @@ const story = (dmGroupId: string, mode: ModeName = 'dark', extra: HttpHandler[] 
 
 /** A 1:1: the other person's profile in the right island, the day and unread separators, a reply and a picture. */
 export const Phone = story('dm-gracie');
+
+/** gracie is idle: the away dot in the header and the right island, "Idle" under her name. */
+export const PartnerIdle = story('dm-gracie', 'dark', [loungeBulkPresence(['u-gracie'])]);
+
+/** A group with two idle members: the away dot in the members island. */
+export const GroupIdle = story('dm-squad', 'dark', [loungeBulkPresence(['u-dropbear', 'u-pri'])]);
 
 /** The same, light. */
 export const PhoneLight = story('dm-gracie', 'light');

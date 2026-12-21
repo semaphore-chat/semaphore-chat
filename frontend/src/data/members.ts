@@ -30,6 +30,7 @@ import { communityMembersQueryKey, MEMBER_LIST_PAGE_SIZE } from '../utils/member
 import { getHttpStatus } from '../utils/httpError';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { useCommunityChannels, type QueryStatus } from './channels';
+import { presenceOf, type UserPresence } from './presence';
 
 export interface MemberDisplayRole {
   id: string;
@@ -255,7 +256,8 @@ export interface MemberSummary {
   avatarFileId: string | null;
   /** The display role's name; null for plain members. */
   role: string | null;
-  presence: 'online' | 'offline';
+  /** Online, away (online and idle), or offline. */
+  presence: UserPresence;
   statusText: string | null;
   lastSeen: string | null;
   /** The name of this community's voice room the member is in, if any. */
@@ -320,6 +322,7 @@ export function summarizeMembers(
   memberships: readonly MembershipResponseDto[],
   online: Readonly<Record<string, boolean>> | undefined,
   roomOf: ReadonlyMap<string, string>,
+  idleUserIds?: readonly string[],
 ): MemberEntry[] {
   return memberships
     .filter((m) => m.user)
@@ -332,7 +335,7 @@ export function summarizeMembers(
           name: user.displayName || user.username,
           avatarFileId: user.avatarUrl ?? null,
           role: role?.name ?? null,
-          presence: online?.[user.id] ? 'online' : 'offline',
+          presence: presenceOf(online?.[user.id] === true, idleUserIds?.includes(user.id) === true),
           statusText: user.status ?? null,
           lastSeen: user.lastSeen ?? null,
           inRoom: roomOf.get(user.id) ?? null,
@@ -424,7 +427,7 @@ export function useCommunityMembers(communityId: string, enabled = true): Commun
   }, [voice, roomKey]);
 
   const summaries = useMemo(
-    () => summarizeMembers(pages.memberships ?? [], presence.data?.presence, roomOf),
+    () => summarizeMembers(pages.memberships ?? [], presence.data?.presence, roomOf, presence.data?.idleUserIds),
     [pages.memberships, presence.data, roomOf],
   );
   const kept = useIdentityCache(
@@ -496,6 +499,7 @@ export function useChannelMembers(communityId: string, channel: MembersChannel |
         (memberships ?? []).map((m) => ({ user: m.user, roles: [] }) as unknown as MembershipResponseDto),
         presence.data?.presence,
         NO_ROOMS,
+        presence.data?.idleUserIds,
       ),
     [memberships, presence.data],
   );

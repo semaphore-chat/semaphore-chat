@@ -4,8 +4,8 @@
  *
  * The queries are the old shell's (`friendsControllerGetFriends`, `GetPendingRequests`, `userControllerGetBlockedUsers`)
  * with the same keys, so the socket handlers' invalidation (`friendHandlers`) keeps both shells live. Presence is the
- * bulk presence query (`useBulkPresence`): online or not. The server's idle is not on the wire, so an idle friend
- * counts as online, as the Online tab wants it anyway.
+ * bulk presence query (`useBulkPresence`): online, away (online and idle) or offline. An idle friend stays online,
+ * as the Online tab and the online count count them.
  *
  * Blocking a friend, or someone with a request either way, also ends the friendship or the request on the server, in
  * one call: the page only blocks.
@@ -38,6 +38,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useDebounce } from '../hooks/useDebounce';
 import { invalidateBlockedQueries, invalidateFriendQueries } from '../utils/queryInvalidation';
 import { useBulkPresence } from './members';
+import { presenceOf, type UserPresence } from './presence';
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 
@@ -87,7 +88,9 @@ export interface FriendPerson {
 
 export interface Friend extends FriendPerson {
   friendshipId: string;
+  /** Online or away (idle is still online): stays in the Online tab and the online count. */
   online: boolean;
+  presence: UserPresence;
 }
 
 export interface FriendRequest {
@@ -131,9 +134,17 @@ export function toFriendPerson(user: UserLike): FriendPerson {
 const byName = (a: FriendPerson, b: FriendPerson) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 /** Friends with their presence, online first, then by name. Pure. */
-export function toFriends(list: readonly FriendListItemDto[], presence: Readonly<Record<string, boolean>>): Friend[] {
+export function toFriends(
+  list: readonly FriendListItemDto[],
+  presence: Readonly<Record<string, boolean>>,
+  idleUserIds?: readonly string[],
+): Friend[] {
   return list
-    .map((item) => ({ ...toFriendPerson(item), friendshipId: item.friendshipId, online: presence[item.id] === true }))
+    .map((item) => {
+      const online = presence[item.id] === true;
+      const presenceValue = presenceOf(online, online && idleUserIds?.includes(item.id) === true);
+      return { ...toFriendPerson(item), friendshipId: item.friendshipId, online, presence: presenceValue };
+    })
     .sort((a, b) => Number(b.online) - Number(a.online) || byName(a, b));
 }
 
@@ -199,7 +210,8 @@ export function useFriends(enabled = true) {
   const query = useQuery({ ...friendsControllerGetFriendsOptions(), enabled });
   const presence = useBulkPresence(enabled);
   const map = presence.data?.presence;
-  const friends = useMemo(() => toFriends(query.data ?? [], map ?? {}), [query.data, map]);
+  const idleUserIds = presence.data?.idleUserIds;
+  const friends = useMemo(() => toFriends(query.data ?? [], map ?? {}, idleUserIds), [query.data, map, idleUserIds]);
   const online = useMemo(() => friends.filter((friend) => friend.online).length, [friends]);
   // The kit's load state reads the query; its error type is the generated client's, not `Error`.
   return { friends, online, query: query as UseQueryResult<FriendListItemDto[]> };

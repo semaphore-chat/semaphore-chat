@@ -3,6 +3,7 @@
  */
 import type { LoadController } from '../../../../kit';
 import { dmConversationPath, type DmConversation, type InboxRow, type InboxTab } from '../../../../data/inbox';
+import { presenceWord } from '../../../../data/presence';
 
 export const INBOX_TABS: readonly InboxTab[] = ['all', 'messages', 'mentions'];
 export const TAB_LABEL: Record<InboxTab, string> = { all: 'All', messages: 'Messages', mentions: 'Mentions' };
@@ -47,7 +48,7 @@ export function dmTrailingLabel(dm: DmConversation): string | undefined {
   const parts = [
     dm.unread > 0 ? newMessages(dm.unread) : null,
     dm.inCall ? 'in call' : null,
-    dm.online === null ? null : dm.online ? 'online' : 'offline',
+    dm.presence === null ? null : presenceWord(dm.presence),
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(', ') : undefined;
 }

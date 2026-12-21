@@ -5,7 +5,7 @@
  * phone, where it is its own screen, Back returns to the list.
  *
  * - Online and All: your friends under their instance's header (a web client is on one instance, so one header),
- *   online first. Idle counts as online (the server's idle is not on the wire). A row opens the conversation; More
+ *   online first. Idle counts as online, shown away. A row opens the conversation; More
  *   has View profile, Remove friend and Block (blocking also ends the friendship, on the server).
  * - Pending: Incoming (Accept, Decline) and Sent (Cancel) in one list. Its badge counts incoming only, as Discord's.
  * - Blocked: Unblock.

@@ -12,7 +12,8 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-import { friendState, toPublicProfile, useFriendship, useOnline, useProfile, useStartConversation } from '../../data/profile';
+import { friendState, toPublicProfile, useFriendship, useProfile, useStartConversation } from '../../data/profile';
+import { useUserPresence } from '../../data/presence';
 
 const API = 'http://localhost:3000/api';
 const wrapper = () => createTestWrapper({ queryClient: createTestQueryClient() });
@@ -145,7 +146,7 @@ describe('useFriendship', () => {
   });
 });
 
-describe('useStartConversation and useOnline', () => {
+describe('useStartConversation and useUserPresence', () => {
   it('opens a 1:1 with the person and resolves to its id', async () => {
     let body: unknown;
     server.use(
@@ -163,9 +164,18 @@ describe('useStartConversation and useOnline', () => {
     expect(body).toEqual({ userIds: ['u-2'], isGroup: false });
   });
 
-  it('reads one person’s presence', async () => {
-    server.use(http.get(`${API}/presence/user/u-2`, () => HttpResponse.json({ userId: 'u-2', isOnline: true })));
-    const { result } = renderHook(() => useOnline('u-2', true), { wrapper: wrapper() });
-    await waitFor(() => expect(result.current).toBe(true));
+  it('reads one person’s presence, including idle as away', async () => {
+    server.use(
+      http.get(`${API}/presence/user/u-2`, () => HttpResponse.json({ userId: 'u-2', isOnline: true, status: 'online' })),
+      http.get(`${API}/presence/user/u-3`, () => HttpResponse.json({ userId: 'u-3', isOnline: true, status: 'idle' })),
+      http.get(`${API}/presence/user/u-4`, () => HttpResponse.json({ userId: 'u-4', isOnline: true })),
+    );
+    const online = renderHook(() => useUserPresence('u-2', true), { wrapper: wrapper() });
+    await waitFor(() => expect(online.result.current).toBe('online'));
+    const away = renderHook(() => useUserPresence('u-3', true), { wrapper: wrapper() });
+    await waitFor(() => expect(away.result.current).toBe('away'));
+    // An old server sends no status: online when isOnline.
+    const old = renderHook(() => useUserPresence('u-4', true), { wrapper: wrapper() });
+    await waitFor(() => expect(old.result.current).toBe('online'));
   });
 });

@@ -41,6 +41,12 @@ const PEOPLE = {
   noahbody: user('u-noahbody', 'noahbody', null, ago(26)),
   zara: user('u-zara', 'zara', null, ago(74)),
 };
+/** The bulk presence endpoint: the community's online ids, of which `idle` are idle (online and away). */
+export const loungeBulkPresence = (idle: readonly string[] = []): HttpHandler =>
+  http.get('/api/presence/users/bulk', () =>
+    HttpResponse.json({ presence: Object.fromEntries(ONLINE.map((id) => [id, true])), idleUserIds: idle }),
+  );
+
 const ONLINE = ['me', 'u-samira', 'u-dropbear', 'u-gracie', 'u-aiko', 'u-chlo', 'u-kwam3', 'u-pri', 'u-tomatillo'];
 
 const memberRole = { id: 'r-member', name: 'Member', position: 100, isDefault: true };
@@ -134,7 +140,7 @@ export const loungeCommunityHandlers: HttpHandler[] = [
       })),
     }),
   ),
-  http.get('/api/presence/users/bulk', () => HttpResponse.json({ presence: Object.fromEntries(ONLINE.map((id) => [id, true])) })),
+  loungeBulkPresence(),
   http.get(`/api/presence/community/${COMMUNITY}`, () =>
     HttpResponse.json({ communityId: COMMUNITY, onlineUserIds: ONLINE, onlineCount: ONLINE.length, memberCount: Object.keys(PEOPLE).length }),
   ),

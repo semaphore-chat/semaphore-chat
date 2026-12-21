@@ -16,7 +16,6 @@ import {
   friendsControllerCancelFriendRequestMutation,
   friendsControllerGetFriendshipStatusOptions,
   friendsControllerSendFriendRequestMutation,
-  presenceControllerGetUserPresenceOptions,
   userControllerGetUserByIdOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import type { FriendshipStatusDto } from '../api-client/types.gen';
@@ -146,10 +145,4 @@ export function useStartConversation(): { start(userId: string): Promise<string>
     [mutateAsync],
   );
   return { start, starting: mutation.isPending };
-}
-
-/** Whether someone is online, for their profile's avatar; undefined while unknown. Live through the presence handlers. */
-export function useOnline(userId: string, enabled: boolean): boolean | undefined {
-  const query = useQuery({ ...presenceControllerGetUserPresenceOptions({ path: { userId } }), enabled: enabled && userId !== '', staleTime: 60_000 });
-  return query.data?.isOnline;
 }

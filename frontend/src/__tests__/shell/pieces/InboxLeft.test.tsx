@@ -351,9 +351,10 @@ describe('inboxModel', () => {
   });
 
   it('dmTrailingLabel says the unread count, the call and the presence', () => {
-    const dm = { unread: 2, inCall: true, online: false } as DmConversation;
+    const dm = { unread: 2, inCall: true, presence: 'offline' } as DmConversation;
     expect(dmTrailingLabel(dm)).toBe('2 new messages, in call, offline');
-    expect(dmTrailingLabel({ unread: 1, inCall: false, online: true } as DmConversation)).toBe('1 new message, online');
-    expect(dmTrailingLabel({ unread: 0, inCall: false, online: null } as DmConversation)).toBeUndefined();
+    expect(dmTrailingLabel({ unread: 1, inCall: false, presence: 'online' } as DmConversation)).toBe('1 new message, online');
+    expect(dmTrailingLabel({ unread: 1, inCall: false, presence: 'away' } as DmConversation)).toBe('1 new message, idle');
+    expect(dmTrailingLabel({ unread: 0, inCall: false, presence: null } as DmConversation)).toBeUndefined();
   });
 });

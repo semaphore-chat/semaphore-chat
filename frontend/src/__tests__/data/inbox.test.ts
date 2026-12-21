@@ -38,7 +38,7 @@ function group(overrides: Partial<DmGroupResponseDto> = {}): DmGroupResponseDto 
   };
 }
 
-const context = { me: 'me', unread: () => 0, online: () => false, callDmGroupId: null };
+const context = { me: 'me', unread: () => 0, presence: () => 'offline' as const, callDmGroupId: null };
 
 function notification(overrides: Partial<NotificationDto> = {}): NotificationDto {
   return {
@@ -106,7 +106,7 @@ describe('toDmConversation', () => {
   it('a 1:1: the other person, their presence, the last message and its time', () => {
     const dm = toDmConversation(
       group({ lastMessage: { id: 'x', authorId: 'u-gracie', sentAt: '2026-11-21T08:00:00.000Z', spans: [{ type: 'PLAINTEXT', text: 'bringing  the\ngood snacks' }] as never } }),
-      { ...context, unread: (id) => (id === 'dm-1' ? 3 : 0), online: (id) => id === 'u-gracie' },
+      { ...context, unread: (id) => (id === 'dm-1' ? 3 : 0), presence: (id) => (id === 'u-gracie' ? 'online' : 'offline') },
     );
     expect(dm).toEqual({
       id: 'dm-1',
@@ -116,9 +116,16 @@ describe('toDmConversation', () => {
       preview: 'bringing the good snacks',
       at: '2026-11-21T08:00:00.000Z',
       unread: 3,
-      online: true,
+      presence: 'online',
       inCall: false,
     });
+  });
+
+  it('maps an idle 1:1 partner to away; a group has no presence', () => {
+    const away = toDmConversation(group(), { ...context, presence: () => 'away' });
+    expect(away.presence).toBe('away');
+    const groupDm = toDmConversation(group({ isGroup: true }), { ...context, presence: () => 'away' });
+    expect(groupDm.presence).toBeNull();
   });
 
   it('a group: the author before the words ("You:" for your own), no presence, the call mark', () => {
@@ -127,7 +134,7 @@ describe('toDmConversation', () => {
       group({ id: 'dm-g', isGroup: true, members, lastMessage: { id: 'x', authorId: 'u-pri', sentAt: AT, spans: [{ type: 'PLAINTEXT', text: 'squad up in 10' }] as never } }),
       { ...context, callDmGroupId: 'dm-g' },
     );
-    expect(theirs).toMatchObject({ name: 'dropbear, pri', preview: 'pri: squad up in 10', online: null, inCall: true, isGroup: true });
+    expect(theirs).toMatchObject({ name: 'dropbear, pri', preview: 'pri: squad up in 10', presence: null, inCall: true, isGroup: true });
     expect(theirs.people.map((p) => p.name)).toEqual(['dropbear', 'pri']);
     const mine = toDmConversation(
       group({ id: 'dm-g', isGroup: true, members, lastMessage: { id: 'x', authorId: 'me', sentAt: AT, spans: [{ type: 'PLAINTEXT', text: 'omw' }] as never } }),
