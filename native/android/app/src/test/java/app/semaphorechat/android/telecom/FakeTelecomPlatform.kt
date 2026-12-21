@@ -113,6 +113,7 @@ class FakeTelecomHandle(
     val selected = mutableListOf<AudioOutput>()
 
     internal val mutedState = MutableStateFlow(false)
+    override val pickedUp = MutableStateFlow(false)
 
     private val endpointsState = MutableStateFlow<List<AudioOutput>>(emptyList())
     private val endpointState = MutableStateFlow<AudioOutput?>(null)
@@ -121,6 +122,7 @@ class FakeTelecomHandle(
         if (hang || hangAnswer) awaitCancellation()
         answered += video
         log += "answer:$dmGroupId:video=$video"
+        if (answerResult) pickedUp.value = true
         return answerResult
     }
 
@@ -128,6 +130,7 @@ class FakeTelecomHandle(
         setActiveCount++
         log += "setActive:$dmGroupId"
         if (hangSetActive) awaitCancellation()
+        if (setActiveResult) pickedUp.value = true
         return setActiveResult
     }
 

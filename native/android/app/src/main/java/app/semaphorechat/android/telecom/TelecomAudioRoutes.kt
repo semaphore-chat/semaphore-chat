@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -56,13 +57,25 @@ class TelecomAudioRoutes(
         if (speaker != null) scope.launch { askForSpeaker(speaker) }
     }
 
-    /** Telecom refuses an endpoint change until it has the call answered: a few tries, then its own choice stands. */
+    /**
+     * Telecom refuses an endpoint change until it has the call answered, which can take as long as
+     * the call rings: a few tries now, a few more once it is answered, then its own choice stands.
+     */
     private suspend fun askForSpeaker(speaker: AudioOutput) {
+        val wasPickedUp = handle.pickedUp.value
+        if (trySpeaker(speaker) || wasPickedUp) return
+        handle.pickedUp.first { it }
+        trySpeaker(speaker)
+    }
+
+    /** True when there is nothing left to ask for. */
+    private suspend fun trySpeaker(speaker: AudioOutput): Boolean {
         repeat(SPEAKER_TRIES) {
-            if (synchronized(this) { userPicked } || handle.endpoint.value?.kind != AudioOutputKind.EARPIECE) return
-            if (handle.selectEndpoint(speaker)) return
+            if (synchronized(this) { userPicked } || handle.endpoint.value?.kind != AudioOutputKind.EARPIECE) return true
+            if (handle.selectEndpoint(speaker)) return true
             delay(SPEAKER_RETRY_MS)
         }
+        return false
     }
 
     private companion object {

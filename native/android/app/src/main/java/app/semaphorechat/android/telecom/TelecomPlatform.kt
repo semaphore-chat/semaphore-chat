@@ -66,6 +66,9 @@ interface TelecomCallHandle {
 
     suspend fun disconnect(cause: EndCause)
 
+    /** Whether the call has been answered, by either side. Until then Telecom refuses an output change. */
+    val pickedUp: StateFlow<Boolean>
+
     /** The outputs Telecom offers for this call. */
     val endpoints: StateFlow<List<AudioOutput>>
 

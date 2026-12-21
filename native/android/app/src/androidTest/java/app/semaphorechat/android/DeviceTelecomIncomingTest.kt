@@ -7,41 +7,19 @@
 
 package app.semaphorechat.android
 
-import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.app.BroadcastOptions
-import android.app.NotificationManager
-import android.content.Context
-import android.content.Intent
-import android.os.Build
-import android.util.Base64
 import android.util.Log
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.CallStatus
-import app.semaphorechat.android.telecom.TelecomRuntime
-import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.runBlocking
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.unifiedpush.android.connector.INSTANCE_DEFAULT
-import org.unifiedpush.android.connector.UnifiedPush
 
 /**
  * DM calls through Android's call system (#1008, incoming), on the emulator, against the fake server
@@ -58,17 +36,7 @@ import org.unifiedpush.android.connector.UnifiedPush
  * Evidence goes to the log under `SemaphoreTelecomTest`, which android-device-test.sh prints.
  */
 @RunWith(AndroidJUnit4::class)
-class DeviceTelecomIncomingTest {
-    @get:Rule
-    val compose = createEmptyComposeRule()
-
-    private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val context = instrumentation.targetContext
-    private val testContext = instrumentation.context
-    private val manager = context.getSystemService(NotificationManager::class.java)
-    private val fakePackage = testContext.packageName
-    private val timeoutMs = DeviceSignIn.timeoutMs
-
+class DeviceTelecomIncomingTest : DeviceTelecom() {
     /**
      * How often the call screen came up. Counted as it happens: it closes as soon as the call is
      * joined, a tenth of a second after it opened, so a look at what is on screen now can miss it.
@@ -87,107 +55,7 @@ class DeviceTelecomIncomingTest {
     @After
     fun leaveNothingBehind() {
         ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(countCallScreens)
-        send(Intent(FakeDistributor.ACTION_SET_RESPOND).setPackage(fakePackage).putExtra(FakeDistributor.EXTRA_RESPOND, false))
-        shell("input keyevent KEYCODE_WAKEUP")
-        context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
-        PrefsPushStore(context).clear()
-    }
-
-    private fun argument(name: String): String {
-        val value = InstrumentationRegistry.getArguments().getString(name)
-        assumeTrue("native/scripts/android-device-test.sh passes -e $name", value != null)
-        return value!!
-    }
-
-    private fun until(what: String, timeout: Long = timeoutMs, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeout * 1_000_000
-        while (!condition()) {
-            if (System.nanoTime() >= deadline) throw DeviceUi.timedOut(compose, "timed out waiting for $what")
-            Thread.sleep(50)
-        }
-    }
-
-    private fun shell(command: String): String =
-        instrumentation.uiAutomation.executeShellCommand(command).use { fd ->
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().toString(Charsets.UTF_8)
-        }
-
-    private fun connectorToken(): String? =
-        context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE)
-            .getString("$INSTANCE_DEFAULT/unifiedpush.connector", null)
-
-    private fun send(intent: Intent) {
-        intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-        if (Build.VERSION.SDK_INT >= 34) {
-            context.sendBroadcast(intent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
-        } else {
-            context.sendBroadcast(intent)
-        }
-    }
-
-    private var messages = 0
-    private var calls = 0
-
-    private fun laterCall(): Long = System.currentTimeMillis() + 10_000L * ++calls
-
-    private fun control(server: String, name: String, json: String): JSONObject {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name", response.substringBefore("\r\n").contains(" 200 "))
-            val text = response.substringAfter("\r\n\r\n").trim()
-            return if (text.startsWith("{")) JSONObject(text) else JSONObject()
-        }
-    }
-
-    private fun pushCall(server: String, token: String, json: String) {
-        val answer = control(server, "push_dm_call", json)
-        send(
-            Intent("org.unifiedpush.android.connector.MESSAGE")
-                .setPackage(context.packageName)
-                .putExtra("token", token)
-                .putExtra("bytesMessage", Base64.decode(answer.getString("ciphertext"), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))
-                .putExtra("id", "fake-telecom-${++messages}"),
-        )
-    }
-
-    private fun declines(server: String, key: String): List<Pair<String, String>> {
-        val list = control(server, "dm_call_declines", "{}").getJSONArray(key)
-        return (0 until list.length()).map { list.getJSONObject(it).let { d -> d.getString("dmGroupId") to d.getString("userId") } }
-    }
-
-    private fun session() = checkNotNull(SemaphoreHost.current()) { "no session" }
-
-    /** What `dumpsys telecom` says about our calls: the lines naming the app's call and its state. */
-    private fun telecomCalls(): List<String> =
-        shell("dumpsys telecom").lines().filter { it.contains("SelfMgd Call") || it.contains(" - SET_") || it.contains(" - DESTROYED") }.takeLast(12)
-
-    /**
-     * The state of the app's latest call, from `dumpsys telecom`'s call history (it redacts the
-     * address, and a self-managed call is not under the audio manager's lists): the last of the
-     * call's own events. Null: no call of ours, or it was disconnected or destroyed.
-     */
-    private fun ourCallState(@Suppress("UNUSED_PARAMETER") dm: String): String? {
-        val lines = shell("dumpsys telecom").lines()
-        val start = lines.indexOfLast { it.trim().startsWith("SelfMgd Call") && it.contains("MT - incoming") }
-        if (start < 0) return null
-        val block = lines.drop(start + 1).takeWhile { !it.trim().startsWith("SelfMgd Call") && !it.trim().startsWith("Call") }
-        val events = block.mapNotNull { Regex("""\d\d:\d\d:\d\d\.\d+ - (SET_\w+|DESTROYED)""").find(it)?.groupValues?.get(1) }
-        return when (events.lastOrNull()) {
-            "SET_RINGING" -> "RINGING"
-            "SET_ACTIVE" -> "ACTIVE"
-            "SET_ON_HOLD", "SET_HOLD" -> "ON_HOLD"
-            else -> null
-        }
+        resetAfterTest()
     }
 
     /**
@@ -206,49 +74,15 @@ class DeviceTelecomIncomingTest {
         }
     }
 
-    private fun evidence(label: String) {
-        val log = shell("logcat -d -s SemaphoreTelecom:* SemaphoreRing:* SemaphoreCall:* SemaphoreVoice:* Telecom:W")
-            .lines().filter { it.isNotBlank() }.takeLast(40)
-        Log.i(TAG, "== $label")
-        log.forEach { Log.i(TAG, "log: $it") }
-    }
-
     @Test
     fun aHeadsetAnswersAndDeclinesADmCallThroughTelecom() {
         val server = argument("server")
         val dm = argument("dmGroup")
         val priya = argument("author")
         val me = argument("voiceIdentity")
-        runBlocking { SemaphoreHost.shutdownForTest() }
-        ConnectionService.stop(context)
-        until("the previous service stopped") { !ConnectionService.running }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
-        context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
-        PrefsPushStore(context).clear()
-        manager.cancelAll()
-        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT >= 33) {
-            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        }
-        shell("appops set ${context.packageName} USE_FULL_SCREEN_INTENT allow")
-        send(Intent(FakeDistributor.ACTION_SET_RESPOND).setPackage(fakePackage).putExtra(FakeDistributor.EXTRA_RESPOND, true))
-        UnifiedPush.saveDistributor(context, fakePackage)
-        // Off by default (#1008): on for this test, before its session is made.
-        instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = true) }
-        assertTrue("registered with telecom", TelecomRuntime.registered)
-
-        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        val scenario = prepareSession(server, telecomOn = true)
         try {
-            DeviceSignIn.signIn(compose, server)
-            until("the connector's registration") { connectorToken() != null }
             val token = checkNotNull(connectorToken())
-            send(
-                Intent(FakeDistributor.ACTION_REGISTER).setPackage(fakePackage)
-                    .putExtra(FakeDistributor.EXTRA_TOKEN, token)
-                    .putExtra(FakeDistributor.EXTRA_APPLICATION, context.packageName),
-            )
-            until("the push subscription") { PrefsPushStore(context).acceptedFor(server) }
-            until("a telecom controller on the session") { TelecomRuntime.controller != null }
 
             // Both orders of a headset answer against the ring's own full-screen screen: (a) it
             // opened first (the usual case with the screen off), (b) the button comes at once.
@@ -322,19 +156,11 @@ class DeviceTelecomIncomingTest {
             shell("dumpsys notification --noredact").lines().filter { it.contains("call:") || it.contains("answering:") }.take(6).forEach { Log.i(TAG, "notif: ${it.trim()}") }
             throw failed
         } finally {
-            runCatching { scenario.close() }
-            manager.cancelAll()
-            runBlocking { SemaphoreHost.shutdownForTest() }
-            // Off stores false, which counts as offered: take the stored key away.
-            instrumentation.runOnMainSync {
-                TelecomRuntime.switchForTest(context, on = false)
-                TelecomRuntime.forgetForTest(context)
-            }
-            runCatching { UnifiedPush.unregister(context) }
+            endSession(scenario)
         }
     }
 
     companion object {
-        private const val TAG = "SemaphoreTelecomTest"
+        private const val TAG = DeviceTelecom.TAG
     }
 }

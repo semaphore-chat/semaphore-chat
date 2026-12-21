@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +88,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             try {
                 var accepted = false
                 val disconnected = AtomicBoolean(false)
+                val pickedUp = MutableStateFlow(false)
                 val failed = try {
                     calls.addCall(
                         attributes,
@@ -100,6 +102,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                             } catch (failed: Exception) {
                                 false
                             }
+                            if (ok) pickedUp.value = true
                             if (!ok) runCatching { control().disconnect(DisconnectCause(DisconnectCause.ERROR)) }
                         },
                         { cause ->
@@ -112,7 +115,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                     ) {
                         accepted = true
                         scopeRef.complete(this)
-                        ready.complete(Handle(this, during))
+                        ready.complete(Handle(this, during, pickedUp))
                     }
                     null
                 } catch (stopped: Exception) {
@@ -138,14 +141,19 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         return ready.await()
     }
 
-    private class Handle(private val control: CallControlScope, scope: CoroutineScope) : TelecomCallHandle {
+    private class Handle(
+        private val control: CallControlScope,
+        scope: CoroutineScope,
+        override val pickedUp: MutableStateFlow<Boolean>,
+    ) : TelecomCallHandle {
         private val endpointsCompat: StateFlow<List<CallEndpointCompat>> =
             control.availableEndpoints.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
         override suspend fun answer(video: Boolean): Boolean =
             ok { control.answer(if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL) }
+                .also { if (it) pickedUp.value = true }
 
-        override suspend fun setActive(): Boolean = ok { control.setActive() }
+        override suspend fun setActive(): Boolean = ok { control.setActive() }.also { if (it) pickedUp.value = true }
 
         override suspend fun setInactive(): Boolean = ok { control.setInactive() }
 
