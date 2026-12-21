@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -138,7 +139,7 @@ class SettingsPagesHostRobolectricTest {
         val permissions = core.instancePermissions().state::class.simpleName
         return "session ${core.session()::class.simpleName}, connection ${core.connection()}, core's permissions $permissions; " +
             "instance admin section ${admin.section}, rights ${admin.rights}, users ${users.query} rows $rows more error ${users.moreError}; " +
-            "stack ${model.navigator.stack.value}"
+            "stack ${model.navigator.stack.value}; sessions ${model.store.settings.sessions.model.value}, watched ${model.store.settings.sessions.watched}"
     }
 
     /** Signed in at the fake server, the real host drawn on the app's own stack, as Screens does. */
@@ -315,17 +316,25 @@ class SettingsPagesHostRobolectricTest {
         show()
         // Another device is signed in too, so the page has a question to ask. Its page is open
         // before anything takes its store (a store made before is dropped by the next stack change).
-        val control = java.net.URL("$server/__control/add_session").openConnection() as java.net.HttpURLConnection
-        control.requestMethod = "POST"
-        control.doOutput = true
-        control.setRequestProperty("Content-Type", "application/json")
-        control.outputStream.use { it.write("""{"deviceName":"Other phone","ipAddress":"203.0.113.9","id":"7b8a3f10-0000-4000-8000-0000000000a2"}""".toByteArray()) }
-        check(control.responseCode == 200) { "the fake server refused add_session: ${control.responseCode}" }
-        control.inputStream.close()
+        // Many devices: the button sits below the fold of the page, as it does once the shared fake
+        // server holds the sessions of every sign-in the other tests made (the CI failure).
+        fun addSession(id: String, name: String, ip: String) {
+            val control = java.net.URL("$server/__control/add_session").openConnection() as java.net.HttpURLConnection
+            control.requestMethod = "POST"
+            control.doOutput = true
+            control.setRequestProperty("Content-Type", "application/json")
+            control.outputStream.use { it.write("""{"deviceName":"$name","ipAddress":"$ip","id":"$id"}""".toByteArray()) }
+            check(control.responseCode == 200) { "the fake server refused add_session: ${control.responseCode}" }
+            control.inputStream.close()
+        }
+        repeat(15) { addSession("7b8a3f10-0000-4000-8000-%012d".format(it + 100), "Laptop $it", "203.0.113.${it + 20}") }
+        addSession("7b8a3f10-0000-4000-8000-0000000000a2", "Other phone", "203.0.113.9")
         model.openSettings()
         model.openSettingsSection(SettingsSection.Sessions)
         until("the other device listed") { runCatching { rule.onNodeWithTag("sign-out-others").assertExists() }.isSuccess }
 
+        // Off screen with this many devices: scrolled to, as a thumb would.
+        rule.onNodeWithTag("sign-out-others").performScrollTo()
         tap("sign-out-others")
 
         val panel = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, SettingsText.SIGN_OUT_OTHERS_TITLE)
