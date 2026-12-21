@@ -120,7 +120,7 @@ fun SettingsHost(
     }
     DisposableEffect(section) {
         settings.open(section)
-        // A rotation disposes this effect too: hide rather than close, so the draft survives it.
+        // A recreation disposes this effect too: hide rather than close, so the draft survives it.
         onDispose { settings.hide(section) }
     }
     when (section) {

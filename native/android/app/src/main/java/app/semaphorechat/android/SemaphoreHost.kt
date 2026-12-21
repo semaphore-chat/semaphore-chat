@@ -44,8 +44,8 @@ import uniffi.semaphore_mobile.start
 
 /**
  * The process's one core, over the real transports (semaphore-mobile), and the [AppModel] over
- * it. Built on first use and kept for the life of the process, so an activity recreated on
- * rotation finds the same ones.
+ * it. Built on first use and kept for the life of the process, so an activity recreated on a
+ * configuration change finds the same ones.
  */
 /**
  * Where the sign-in page hands sign in with browser's code back (core's `APP_CALLBACK`): a scheme
@@ -278,7 +278,7 @@ object SemaphoreHost {
     }
 
     /**
-     * [window] left the screen (`onStop`). When it was the last one, and not for a rotation
+     * [window] left the screen (`onStop`). When it was the last one, and not for a recreation
      * ([recreating]), the app went to the background: suspends the core, then
      * waits up to [FLUSH_BOUND_MS] for the secret store, on an IO thread. Waiting here, while
      * Android still counts the app as visible, is what lets a just-rotated refresh token land

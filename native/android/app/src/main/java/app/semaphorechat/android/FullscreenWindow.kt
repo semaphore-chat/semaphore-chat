@@ -25,8 +25,8 @@ interface FullscreenWindowHost {
 
 /**
  * The activity's requested orientation before fullscreen. The app keeps one for the whole
- * process: switching to landscape recreates the activity, and the new controller must still put
- * the phone back the way it was before the first switch.
+ * process: another configuration change can recreate the activity, and the new controller must
+ * still put the phone back the way it was before the first switch.
  */
 class FullscreenOrientation(var value: Int? = null)
 
@@ -58,10 +58,10 @@ class FullscreenWindowController(
 }
 
 /**
- * [FullscreenWindow] over the single activity. A dispose during the landscape switch itself (the
- * activity is being recreated) leaves the window alone: restoring then would turn the phone back
- * upright before the new activity draws the share. The prior orientation lives in a process-wide
- * [FullscreenOrientation], so the next composition's [enter] keeps it.
+ * [FullscreenWindow] over the single activity. A dispose while the activity is being recreated
+ * (a configuration change other than orientation) leaves the window alone: restoring then would
+ * turn the phone back upright before the new activity draws the share. The prior orientation
+ * lives in a process-wide [FullscreenOrientation], so the next composition's [enter] keeps it.
  */
 class ActivityFullscreenWindow(private val activity: ComponentActivity) : FullscreenWindow {
     private val controller = FullscreenWindowController(ActivityWindowHost(activity), prior)

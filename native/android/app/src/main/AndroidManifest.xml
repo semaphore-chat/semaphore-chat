@@ -96,8 +96,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Semaphore">
 
+        <!-- Compose lays out again, so video, menus and selections survive. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
