@@ -172,6 +172,8 @@ class SettingsPagesHostRobolectricTest {
         until("the notification settings") { notifications.form.value is Load.Ready }
         val before = (notifications.form.value as Load.Ready).value
         notifications.change(before.values.copy(channelLevel = if (before.values.channelLevel == ChannelLevel.All) ChannelLevel.Nothing else ChannelLevel.All))
+        // The page has drawn its bar: what it tells the list is current when something is pushed over it.
+        until("the unsaved bar") { runCatching { rule.onNodeWithTag("settings-unsaved-bar").assertExists() }.isSuccess }
         model.navigator.push(Route.PushSetup)
         until("push setup on top") { model.navigator.top == Route.PushSetup }
         rule.waitForIdle()
@@ -196,8 +198,12 @@ class SettingsPagesHostRobolectricTest {
         model.navigator.openCommunitySection(community, CommunitySection.Roles)
         model.navigator.openRoleSettings(community, role.id)
         until("the editor") { roles.model.value.editForm(role.id) is Load.Ready }
-        roles.setName(role.id, role.name + " edited")
+        // A default role's name is fixed, a permission is not.
+        val action = (roles.model.value.roles as Load.Ready).value.grantable.first()
+        val wanted = if (action in role.actions) role.actions.toSet() - action else role.actions.toSet() + action
+        roles.setAction(role.id, action, action !in role.actions)
         until("a draft") { (roles.model.value.editForm(role.id) as? Load.Ready)?.value?.dirty == true }
+        until("the unsaved bar") { runCatching { rule.onNodeWithTag("settings-unsaved-bar").assertExists() }.isSuccess }
         model.navigator.openRoleMembers(community, role.id)
         until("members on top") { model.navigator.top == Route.RoleMembers(community, role.id) }
         rule.waitForIdle()
@@ -207,7 +213,7 @@ class SettingsPagesHostRobolectricTest {
         until("back on the role") { model.navigator.top == Route.RoleSettings(community, role.id) }
         val form = (roles.model.value.editForm(role.id) as Load.Ready).value
         assertTrue("the draft is still there", form.dirty)
-        assertEquals(role.name + " edited", form.name)
+        assertEquals(wanted, form.draft.actions)
         flagged()
     }
 
@@ -222,7 +228,7 @@ class SettingsPagesHostRobolectricTest {
         until("the new role's editor") { admin.model.value.roles.editor != null && !admin.model.value.roles.editorLoading }
         admin.setRoleName("Support")
         admin.toggleRoleAction(admin.model.value.roles.editor!!.grantable.first(), true)
-        rule.waitForIdle()
+        until("the unsaved bar") { runCatching { rule.onNodeWithTag("settings-unsaved-bar").assertExists() }.isSuccess }
         val editor = model.navigator.top
 
         tap(InstanceAdminTags.section(InstanceAdminSection.Users))
