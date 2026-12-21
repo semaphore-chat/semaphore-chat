@@ -25,8 +25,8 @@ use crate::kit::{
 use crate::theme::SemTheme;
 use crate::voice::{
     CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar, VoiceController,
-    VoiceStageModel, camera_label_for, cannot_speak, screen_label_for, soundboard_anchor,
-    speak_blocked_reason,
+    VoiceStageModel, camera_label_for, cannot_speak, recording_dot, screen_label_for,
+    soundboard_anchor, speak_blocked_reason,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -66,6 +66,8 @@ pub struct CallBarModel {
     pub muted: bool,
     /// The push-to-talk key is held.
     pub transmitting: bool,
+    /// The engine hears you talking.
+    pub speaking: bool,
     pub mode: MicMode,
     pub server_muted: bool,
     /// The call won't let you speak: connected and `may_speak` is false (no SPEAK permission, or
@@ -130,6 +132,10 @@ impl CallBarModel {
             phase,
             muted: voice.muted,
             transmitting,
+            speaking: voice
+                .participants
+                .iter()
+                .any(|person| person.is_self && person.speaking),
             mode,
             server_muted: voice.server_muted,
             speak_blocked: cannot_speak(voice),
@@ -158,6 +164,11 @@ impl CallBarModel {
     /// The screen-share button's name: the reason when it isn't allowed.
     pub fn screen_name(&self) -> String {
         screen_label_for(self.screen, self.timed_out_until.as_deref())
+    }
+
+    /// Your voice is going out: the key held, or you talking into an open mic.
+    pub fn sending(&self) -> bool {
+        self.live() && (self.transmitting || self.speaking)
     }
 
     /// The mic is sending: unmuted, or the push-to-talk key held.
@@ -503,6 +514,7 @@ impl RenderOnce for CallBar {
                 },
             )
             .fill_width()
+            .transmitting(model.sending())
             .selected(toggle && !live)
             .variant(if model.transmitting {
                 IconButtonVariant::Primary
@@ -549,7 +561,10 @@ impl RenderOnce for CallBar {
                         model.screen_name(),
                         sem.role.danger,
                         move || share.toggle_screen_share(),
-                    )),
+                    ))
+                    .when(model.replay_recording, |cell| {
+                        cell.child(recording_dot(sem.role.positive))
+                    }),
                 ]
             });
 
@@ -604,7 +619,13 @@ impl RenderOnce for CallBar {
                 .as_ref()
                 .filter(|_| self.soundboard.open)
                 .map(|view| soundboard_anchor(view, self.controller.clone(), cx));
-            let more = cell(more_button).children(menu).children(soundboard);
+            // Folded, Share is in More: so is its dot.
+            let more = cell(more_button)
+                .when(folded && model.replay_recording, |cell| {
+                    cell.child(recording_dot(sem.role.positive))
+                })
+                .children(menu)
+                .children(soundboard);
 
             div()
                 .id("call-bar-controls")

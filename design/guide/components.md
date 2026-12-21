@@ -218,6 +218,7 @@ screen readers.
 |`badgeMeaning`|`unread`, `mentions`|`unread`|What `badge` counts, in the name: "9 unread", or "1 mention" / "2 mentions".|
 |`current`|true, false|false|The place you are in, for an item on the Dock: the accent ring a current DockItem has (a surface gap, then the accent), ", current" in the name before the count, and `aria-current="page"`. Not a toggle: use `selected` for that. With keyboard focus the focus ring moves outside the current ring (its usual offset, past the ring), so the two never overlap. Web kit only so far.|
 |`hold`|`{ onStart, onEnd }`|none|Makes it a press-and-hold control (hold to talk). See below.|
+|`transmitting`|true, false|false|Your voice is going out: a ring in the positive colour around the button. For a call's mic button. Native kit only so far (the web's call bar draws its own).|
 
 **Press and hold.** With `hold` the button is held, not clicked: `onStart` runs
 when a finger, pen or the main mouse button goes down on it, and `onEnd` runs
