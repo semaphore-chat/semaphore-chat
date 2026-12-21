@@ -424,10 +424,11 @@ fi
 
 # DeviceChatTest's timing of a 1000-row reset crossing the FFI into the chat's state and its avatar
 # check (pixels found, and where the screenshot went), and DeviceNotifyTest's report of whether a
-# mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed.
-echo "=== timings, avatar, Doze and teardown"
-"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I SemaphorePublishLoop:I 2>/dev/null \
-  | grep -E "SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop" || true
+# mention arrives under forced Doze, and DeviceCallTeardownTest's count of closes that landed, and
+# DeviceTelecomIncomingTest's evidence (the call in `dumpsys telecom`, the answer's log lines).
+echo "=== timings, avatar, Doze, teardown and telecom"
+"$ADB" logcat -d -s SemaphoreTiming:I SemaphoreAvatar:I SemaphoreDoze:I SemaphoreTeardown:I SemaphorePublishLoop:I SemaphoreTelecomTest:I 2>/dev/null \
+  | grep -E "SemaphoreTiming|SemaphoreAvatar|SemaphoreDoze|SemaphoreTeardown|SemaphorePublishLoop|SemaphoreTelecomTest" || true
 
 # A crash ends the instrumentation with no stack trace in the results: print the device's.
 if [ "$gradle_status" != 0 ]; then

@@ -153,6 +153,13 @@ object NotifyChannels {
 
     /** A DM call ringing while another call is up: a short buzz, no ringtone into that call. */
     const val CALL_WAITING = "call_waiting"
+
+    /**
+     * The "Answering" screen of a call answered from a headset, car or watch: high importance so
+     * its full-screen intent opens over the lock screen, with no sound and no vibration (the ring
+     * is over). Not [INCOMING_CALLS]: that one rings.
+     */
+    const val ANSWERING = "call_answering"
 }
 
 /** Core's tag for a conversation's notification (`notify.rs`): one per conversation, `dm:<id>`. */
@@ -750,6 +757,13 @@ class AndroidNotifier(
                         )
                         enableVibration(true)
                         vibrationPattern = Ringer.RING_VIBRATION
+                        setShowBadge(false)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    },
+                    NotificationChannel(NotifyChannels.ANSWERING, context.getString(R.string.channel_call_answering), NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = context.getString(R.string.channel_call_answering_description)
+                        setSound(null, null)
+                        enableVibration(false)
                         setShowBadge(false)
                         lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                     },

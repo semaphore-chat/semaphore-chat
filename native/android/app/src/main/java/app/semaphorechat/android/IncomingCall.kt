@@ -15,6 +15,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import app.semaphorechat.android.telecom.TelecomFeed
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -358,6 +359,10 @@ class IncomingCalls(
     outputs: RingOutputs,
     expire: () -> Unit,
     @Volatile private var foreground: Boolean,
+    /** Tells Telecom what core holds (#1008); null where there is no Telecom. */
+    private val telecom: TelecomFeed? = null,
+    /** The call's room, which can change a moment after the call model does: Telecom's call ends on it. */
+    rooms: StateFlow<*>? = null,
 ) {
     val controller = IncomingCallController(outputs, scope, expire = expire)
 
@@ -371,6 +376,7 @@ class IncomingCalls(
                 .collect { refresh() }
         }
         scope.launch { calls.collect { refresh() } }
+        if (rooms != null) scope.launch { rooms.collect { refresh() } }
         refresh()
     }
 
@@ -385,5 +391,6 @@ class IncomingCalls(
         val room = callRoom()
         val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
         controller.update(ring, foreground, inCall)
+        telecom?.push(ring)
     }
 }

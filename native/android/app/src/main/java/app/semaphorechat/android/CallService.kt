@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import app.semaphorechat.android.telecom.TelecomRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,6 +102,9 @@ open class CallService : Service() {
     private var muted = false
     private var cameraOn = false
 
+    /** The call is one Telecom holds: the `phoneCall` foreground type, which the system allows only then. */
+    private var phoneCall = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -169,6 +173,7 @@ open class CallService : Service() {
         micAllowed = intent?.getBooleanExtra(EXTRA_MIC_ALLOWED, true) ?: true
         muted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
         cameraOn = intent?.getBooleanExtra(EXTRA_CAMERA, false) ?: false
+        phoneCall = TelecomRuntime.tracksCall()
         downgraded.value = false
         AndroidNotifier.createChannels(this)
         if (!enterForeground()) {
@@ -179,6 +184,8 @@ open class CallService : Service() {
         }
         starting = false
         running = true
+        // The ring's keep-alive service is done: this one holds the process now.
+        RingService.holding().forEach { RingService.stop(this, it) }
         SemaphoreHost.inCall(true)
         AppLog.i(TAG, "running (mic ${if (micAllowed) "on" else "listen-only"})")
         AppLog.d(TAG, "call service started mic=$micAllowed camera=$cameraOn")
@@ -193,9 +200,15 @@ open class CallService : Service() {
      */
     private fun enterForeground(): Boolean {
         try {
-            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn))
+            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn, phoneCall = phoneCall))
             return true
         } catch (failed: RuntimeException) {
+            if (phoneCall) {
+                // Telecom no longer tracks the call (or the system refuses the type): the types it had before.
+                phoneCall = false
+                AppLog.w(TAG, "phoneCall foreground type refused (${failed.javaClass.simpleName}); without it")
+                return enterForeground()
+            }
             if (cameraOn) {
                 dropCamera(failed)
                 try {
@@ -244,12 +257,12 @@ open class CallService : Service() {
      */
     private fun refreshForeground() {
         try {
-            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn))
+            startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, cameraOn, phoneCall = phoneCall))
         } catch (failed: RuntimeException) {
             if (cameraOn) {
                 dropCamera(failed)
                 runCatching {
-                    startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false))
+                    startForegroundCompat(NOTIFICATION_ID, notification(), foregroundType(micAllowed, false, phoneCall = phoneCall))
                 }
             } else {
                 AppLog.w(TAG, "foreground type not changed: ${failed.javaClass.simpleName}")
@@ -340,12 +353,13 @@ open class CallService : Service() {
         /**
          * The foreground type: microphone and media playback for a call with the mic, media
          * playback alone for a listen-only join or a denied `RECORD_AUDIO`, and the camera type
-         * added while the camera is published.
+         * added while the camera is published, and `phoneCall` for a call Telecom holds.
          */
         fun foregroundType(
             micAllowed: Boolean,
             cameraOn: Boolean = false,
             sdk: Int = Build.VERSION.SDK_INT,
+            phoneCall: Boolean = false,
         ): Int = when {
             sdk < 29 -> 0
             else -> {
@@ -355,7 +369,8 @@ open class CallService : Service() {
                 } else {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 }
-                if (cameraOn) mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else mic
+                val withCamera = if (cameraOn) mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else mic
+                if (phoneCall) withCamera or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else withCamera
             }
         }
 

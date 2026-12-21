@@ -508,16 +508,21 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
     // A DM's call (its header, a ring's Join, a notification's Answer): no sheet, the mic asked on the press.
-    val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
+    val joinDm: (String, String, Boolean) -> Unit = { id, name, video ->
         if (voice.pressDmJoin(id, name, video, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) {
             askPermissions()
         }
+    }
+    // A ring's Join is an answer, which goes through Telecom's controller when it holds the call;
+    // the controller then asks for the join below (`answer`).
+    val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
+        if (ring?.dmGroupId == id) model.answerRing(id, name, video) else joinDm(id, name, video)
     }
     LaunchedEffect(answer) {
         val request = answer ?: return@LaunchedEffect
         AppLog.i("SemaphoreRing", "answering")
         model.answerHandled()
-        onDmCall(request.dmGroupId, request.name, false)
+        joinDm(request.dmGroupId, request.name, request.video)
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {
@@ -1217,7 +1222,7 @@ internal fun Context.cameraPermissionState(): CameraPermissionState {
 }
 
 /** What the device says about the voice permissions now (see [VoicePermissionState]). */
-private fun Context.voicePermissionState(): VoicePermissionState {
+internal fun Context.voicePermissionState(): VoicePermissionState {
     val mic = voiceMicGranted()
     val bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(VOICE_BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     // Granted clears what was remembered about refusals.

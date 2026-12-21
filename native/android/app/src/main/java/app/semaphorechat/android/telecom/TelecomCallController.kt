@@ -61,7 +61,8 @@ interface CoreActions {
  * [connected] is whether that room is connected; [othersInRoom] counts the other participants;
  * [dmVideo] is whether the DM call is with video; [dmName] is the DM's name for an outgoing call;
  * [enabled] is the setting being on and Telecom's registration having succeeded; [micAllowed] is
- * whether `RECORD_AUDIO` is granted for an incoming call. When a ring disappears, [ringEnd] says
+ * whether `RECORD_AUDIO` is granted for an incoming call; [outgoing] says whether a DM room we
+ * joined ourselves is added to Telecom as an outgoing call. When a ring disappears, [ringEnd] says
  * why, so the Telecom call ends with the matching cause.
  */
 data class TelecomInputs(
@@ -73,6 +74,8 @@ data class TelecomInputs(
     val dmName: String = "",
     val enabled: Boolean = true,
     val micAllowed: Boolean = true,
+    /** False while only incoming calls go through Telecom: a DM room we joined is not added as outgoing. */
+    val outgoing: Boolean = true,
     val ringEnd: EndCause = EndCause.MISSED,
 )
 
@@ -140,6 +143,27 @@ class TelecomCallController(
     private val calls = LinkedHashMap<String, Slot>()
 
     /**
+     * The DMs whose call Telecom holds now (a handle exists): [app.semaphorechat.android.CallService]
+     * reads it to take the `phoneCall` foreground type, which the system allows only for a call
+     * Telecom tracks. Written on the controller's dispatcher, read from anywhere.
+     */
+    @Volatile
+    var tracked: Set<String> = emptySet()
+        private set
+
+    private fun publish() {
+        tracked = calls.values.filter { it.handle != null }.map { it.dmGroupId }.toSet()
+    }
+
+    private fun launch(block: suspend () -> Unit): Job = work.launch {
+        try {
+            block()
+        } finally {
+            publish()
+        }
+    }
+
+    /**
      * Rings that ended locally (declined, answered here, or disconnected by Telecom) while core's
      * ring input still holds them: the same ring is not added again until it goes away.
      */
@@ -149,57 +173,56 @@ class TelecomCallController(
 
     /** The current app state, as the [TelecomInputs] description says. */
     fun update(inputs: TelecomInputs) {
-        work.launch { apply(inputs) }
+        launch { apply(inputs) }
     }
 
     /** Answer pressed here (in-app prompt, notification, full-screen screen). */
     fun answer(dmGroupId: String, video: Boolean) {
-        work.launch { answerNow(dmGroupId, video) }
+        launch { answerNow(dmGroupId, video) }
     }
 
     /** Decline pressed here; [token] is the push's when the ring came by push. */
-    fun decline(dmGroupId: String, token: String? = null) {
-        work.launch { declineNow(dmGroupId, token) }
-    }
+    fun decline(dmGroupId: String, token: String? = null): Job =
+        launch { declineNow(dmGroupId, token) }
 
     /** Left in the app or from the notification. */
     fun leave(dmGroupId: String) {
-        work.launch { disconnectCall(dmGroupId, EndCause.LOCAL) }
+        launch { disconnectCall(dmGroupId, EndCause.LOCAL) }
     }
 
     /** Core says the call ended (on its own or because we left). */
     fun callEnded(dmGroupId: String) {
-        work.launch { disconnectCall(dmGroupId, EndCause.LOCAL) }
+        launch { disconnectCall(dmGroupId, EndCause.LOCAL) }
     }
 
     /** Removed from the call by a moderator. */
     fun removedFromCall(dmGroupId: String) {
-        work.launch { disconnectCall(dmGroupId, EndCause.REMOTE) }
+        launch { disconnectCall(dmGroupId, EndCause.REMOTE) }
     }
 
     /** A 1:1 outgoing call the callee declined (core's `w4_declined` ends our call). */
     fun callDeclined(dmGroupId: String) {
-        work.launch { disconnectCall(dmGroupId, EndCause.REJECTED) }
+        launch { disconnectCall(dmGroupId, EndCause.REJECTED) }
     }
 
     /** Resume pressed in our UI: tell Telecom, then restore core's mute and deafen. */
     fun resume(dmGroupId: String) {
-        work.launch { resumeNow(dmGroupId) }
+        launch { resumeNow(dmGroupId) }
     }
 
     /** The app could not join after [CoreActions.openAnswering]: disconnect that call with ERROR. */
     fun answerFailed(dmGroupId: String) {
-        work.launch { answerFailedNow(dmGroupId) }
+        launch { answerFailedNow(dmGroupId) }
     }
 
     /** A rejoin after network loss was given up on (the final attempt failed). */
     fun rejoinFailed(dmGroupId: String) {
-        work.launch { disconnectCall(dmGroupId, EndCause.ERROR) }
+        launch { disconnectCall(dmGroupId, EndCause.ERROR) }
     }
 
     /** Signed out or the session ended: every call is disconnected. */
     fun signOut() {
-        work.launch {
+        launch {
             val all = calls.values.toList()
             calls.clear()
             endedRings.clear()
@@ -212,6 +235,18 @@ class TelecomCallController(
         val ring = inputs.ring
         currentRing = ring
         endedRings.entries.removeAll { (dm, ended) -> ring?.dmGroupId != dm || ring != ended }
+
+        // A ring answered some other way than through the controller (a Join in the DM's header):
+        // the room is that DM's, so it is an answer, not a ring that stopped.
+        val joinedDm = (inputs.room as? DmCallRef)?.dmGroupId
+        if (joinedDm != null) {
+            val slot = calls[joinedDm]
+            if (slot != null && slot.phase == Phase.RINGING && slot.direction == Direction.INCOMING) {
+                slot.phase = Phase.ANSWERING
+                val handle = slot.handle
+                if (handle != null) handle.answer(inputs.dmVideo) else if (slot.pending) slot.answeredWhilePending = inputs.dmVideo
+            }
+        }
 
         // A ring that is gone stopped while still ringing: caller gave up, expiry, or answered or
         // declined elsewhere (the app says which in ringEnd). Answered-here slots are ANSWERING,
@@ -226,7 +261,7 @@ class TelecomCallController(
         }
 
         val roomDm = (inputs.room as? DmCallRef)?.dmGroupId
-        if (roomDm != null && roomDm !in calls && endedRings[roomDm] == null && ring?.dmGroupId != roomDm) {
+        if (inputs.outgoing && roomDm != null && roomDm !in calls && endedRings[roomDm] == null && ring?.dmGroupId != roomDm) {
             addOutgoing(roomDm, inputs)
         }
 
@@ -279,17 +314,17 @@ class TelecomCallController(
         val dm = spec.dmGroupId
         val callbacks = object : TelecomCallbacks {
             override suspend fun onAnswer(video: Boolean): Boolean =
-                withContext(dispatcher) { onSystemAnswer(dm, video) }
+                withContext(dispatcher) { try { onSystemAnswer(dm, video) } finally { publish() } }
 
             override suspend fun onDisconnect(cause: EndCause) {
-                withContext(dispatcher) { onSystemDisconnect(dm, cause) }
+                withContext(dispatcher) { try { onSystemDisconnect(dm, cause) } finally { publish() } }
             }
 
             override suspend fun onSetActive(): Boolean =
-                withContext(dispatcher) { onSystemSetActive(dm) }
+                withContext(dispatcher) { try { onSystemSetActive(dm) } finally { publish() } }
 
             override suspend fun onSetInactive(): Boolean =
-                withContext(dispatcher) { onSystemSetInactive(dm) }
+                withContext(dispatcher) { try { onSystemSetInactive(dm) } finally { publish() } }
         }
         // Reserve the slot before awaiting the add: inputs keep arriving while Telecom answers, and
         // each would otherwise see no call for this DM and add a second one.
@@ -376,13 +411,17 @@ class TelecomCallController(
         val slot = calls[dm] ?: return false
         if (slot.phase == Phase.ANSWERING) return true
         if (slot.phase != Phase.RINGING) return false
+        // Marked before the call: opening the screen stops core's ring, and an input saying the ring
+        // is gone must not read that as a ring that stopped by itself.
+        slot.phase = Phase.ANSWERING
         return try {
             core.openAnswering(dm, video)
-            slot.phase = Phase.ANSWERING
             true
         } catch (cancelled: CancellationException) {
+            slot.phase = Phase.RINGING
             throw cancelled
         } catch (failed: Exception) {
+            slot.phase = Phase.RINGING
             false
         }
     }

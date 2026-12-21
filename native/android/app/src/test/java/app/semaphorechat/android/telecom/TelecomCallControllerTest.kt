@@ -6,6 +6,7 @@ import app.semaphorechat.android.DmCallRef
 import app.semaphorechat.android.Ring
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -593,5 +594,80 @@ class TelecomCallControllerTest {
         h.controller.rejoinFailed("dm-1")
         runCurrent()
         assertEquals(listOf(EndCause.ERROR), handle.disconnects)
+    }
+
+    @Test
+    fun aRoomJoinedForARingingDmAnswersThatCallInsteadOfEndingIt() = runTest {
+        val h = harness()
+        h.controller.update(TelecomInputs(ring = ring("dm-1")))
+        runCurrent()
+        // The DM header's Join: core stops the ring as it joins, and the room is that DM's.
+        h.controller.update(TelecomInputs(ring = null, room = DmCallRef("dm-1"), connected = false, ringEnd = EndCause.MISSED))
+        runCurrent()
+        val handle = h.platform.handle("dm-1")!!
+        assertEquals(listOf(false), handle.answered)
+        assertTrue(handle.disconnects.isEmpty())
+    }
+
+    @Test
+    fun withoutOutgoingARoomWeJoinedIsNotAddedToTelecom() = runTest {
+        val h = harness()
+        h.controller.update(TelecomInputs(room = DmCallRef("dm-9"), connected = true, outgoing = false))
+        runCurrent()
+        assertEquals(0, h.platform.adds("dm-9"))
+        h.controller.update(TelecomInputs(room = DmCallRef("dm-9"), connected = true, outgoing = true))
+        runCurrent()
+        assertEquals(1, h.platform.adds("dm-9"))
+    }
+
+    @Test
+    fun trackedListsTheDmsTelecomHoldsAndDropsThemWhenTheyEnd() = runTest {
+        val h = harness()
+        assertTrue(h.controller.tracked.isEmpty())
+        h.controller.update(TelecomInputs(ring = ring("dm-1")))
+        runCurrent()
+        assertEquals(setOf("dm-1"), h.controller.tracked)
+        h.controller.decline("dm-1")
+        runCurrent()
+        assertTrue(h.controller.tracked.isEmpty())
+    }
+
+    @Test
+    fun aRefusedAddIsNotTracked() = runTest {
+        val h = harness()
+        h.platform.refuseAdd = true
+        h.controller.update(TelecomInputs(ring = ring("dm-1")))
+        runCurrent()
+        assertTrue(h.controller.tracked.isEmpty())
+    }
+
+    @Test
+    fun theDeclineJobCompletesAfterCoreWasAsked() = runTest {
+        val h = harness()
+        h.controller.update(TelecomInputs(ring = ring("dm-1", token = "t")))
+        runCurrent()
+        val job = h.controller.decline("dm-1")
+        runCurrent()
+        assertTrue(job.isCompleted)
+        assertTrue(h.log.any { it == "decline:dm-1:token=t" })
+    }
+
+    @Test
+    fun aSystemAnswerMarksTheCallAnsweringBeforeTheScreenOpens() = runTest {
+        val h = harness()
+        h.controller.update(TelecomInputs(ring = ring("dm-1")))
+        runCurrent()
+        // Opening the screen stops core's ring: the ring input goes null while the open runs.
+        val answer = CompletableDeferred<Boolean>()
+        launchAnswer(h, answer)
+        h.controller.update(TelecomInputs(ring = null))
+        runCurrent()
+        assertTrue(answer.await())
+        assertTrue("not ended as a missed ring", h.platform.handle("dm-1")!!.disconnects.isEmpty())
+    }
+
+    private fun TestScope.launchAnswer(h: Harness, result: CompletableDeferred<Boolean>) {
+        backgroundScope.launch { result.complete(h.platform.fireAnswer("dm-1")) }
+        runCurrent()
     }
 }

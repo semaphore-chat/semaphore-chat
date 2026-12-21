@@ -26,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.SessionState
+import app.semaphorechat.android.telecom.TelecomRuntime
 import uniffi.semaphore_mobile.declinePushedCall
 
 /** A [Ring] in an Intent's extras (the call notification's actions and the full-screen screen). */
@@ -223,6 +224,68 @@ object IncomingCallNotification {
         LastPushedRing.clear(dmGroupId)
     }
 
+    const val EXTRA_ANSWERING = "ring.answering"
+    const val EXTRA_VIDEO = "ring.video"
+
+    fun answeringTag(dmGroupId: String) = "answering:$dmGroupId"
+
+    /** The full-screen call screen in its "Answering" state: a Telecom answer (headset, car, watch) opens it. */
+    fun answeringIntent(context: Context, ring: Ring, video: Boolean): Intent =
+        RingExtras.put(Intent(context, IncomingCallActivity::class.java), ring)
+            .putExtra(EXTRA_ANSWERING, true)
+            .putExtra(EXTRA_VIDEO, video)
+            .setData(uri("answering", ring.dmGroupId))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+
+    /**
+     * Opens the "Answering" screen through a full-screen intent, which the system starts over the
+     * lock screen with the screen off (a headset answer has no activity to start it from). Silent:
+     * the ring's own sound is already over. False when the notification cannot be posted.
+     */
+    /**
+     * The "Answering" notification: its full-screen intent opens [IncomingCallActivity] in the
+     * answering state. On its own high-importance channel ([NotifyChannels.ANSWERING], no sound,
+     * no vibration) and not silenced with `setSilent`, which would put it in the silent group
+     * whose alert behaviour makes SystemUI refuse the full-screen intent
+     * (`NO_FSI_SUPPRESSIVE_GROUP_ALERT_BEHAVIOR`, seen on the emulator).
+     */
+    fun answeringNotification(context: Context, ring: Ring, video: Boolean): Notification {
+        AndroidNotifier.createChannels(context)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val screen = PendingIntent.getActivity(context, ring.dmGroupId.hashCode(), answeringIntent(context, ring, video), flags)
+        return NotificationCompat.Builder(context, NotifyChannels.ANSWERING)
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setContentTitle(RingText.title(ring))
+            .setContentText("Answering")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setTimeoutAfter(ANSWERING_TIMEOUT_MS)
+            .setContentIntent(screen)
+            .setFullScreenIntent(screen, true)
+            .build()
+    }
+
+    /** Posts [answeringNotification]: the system opens the screen over the lock screen. False when it cannot be posted. */
+    fun showAnswering(context: Context, ring: Ring, video: Boolean): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return try {
+            manager.notify(answeringTag(ring.dmGroupId), 0, answeringNotification(context, ring, video))
+            AppLog.i(TAG, "answering screen posted")
+            true
+        } catch (refused: SecurityException) {
+            AppLog.w(TAG, "answering screen not posted: ${refused.javaClass.simpleName}")
+            false
+        }
+    }
+
+    fun withdrawAnswering(context: Context, dmGroupId: String) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(answeringTag(dmGroupId), 0)
+    }
+
+    private const val ANSWERING_TIMEOUT_MS = 30_000L
+
     /** Whether the posted ring is the call-style one (the device test reads it). */
     fun isCallStyle(notification: Notification): Boolean =
         notification.extras.getString(Notification.EXTRA_TEMPLATE) == CALL_TEMPLATE
@@ -258,12 +321,73 @@ object IncomingCallNotification {
     }
 }
 
+/** How a decline reaches the server (see [RingDecline]). */
+enum class DeclinePlan { Core, Token, LocalOnly }
+
+/**
+ * Picks the way a decline is told to the server: through core when a signed-in session holds this
+ * very ring, else with the push's decline token when there is one and a server to send it to, else
+ * not at all (the ring only stops here).
+ */
+fun declinePlan(coreSignedIn: Boolean, coreRingDm: String?, dm: String, token: String?, server: String?): DeclinePlan = when {
+    coreSignedIn && coreRingDm == dm -> DeclinePlan.Core
+    token == null || server == null -> DeclinePlan.LocalOnly
+    else -> DeclinePlan.Token
+}
+
+/**
+ * Declines a ring: the ring's notification goes, then the server hears of it, so a 1:1 caller's
+ * call ends and this account's other devices stop ringing. Through core's decline when a session
+ * is running, else with the push's decline token (no session needed: `decline_pushed_call`). A
+ * socket ring in a process that has since died has neither, and only stops here. The notification
+ * action, the full-screen ring, the in-app prompt and Telecom's own Decline all end here.
+ */
+object RingDecline {
+    private const val TAG = "SemaphoreRing"
+
+    /** Inside a broadcast's time (10 s in the foreground): the request has 8. */
+    private const val DECLINE_TIMEOUT_MS = 8_000L
+
+    suspend fun decline(context: Context, dm: String, token: String?) {
+        IncomingCallNotification.withdraw(context, dm)
+        val session = SemaphoreHost.current()
+        val core = session?.host?.core()
+        val server = PrefsPushStore(context).owner?.server
+        // Core's own ring for this DM: its decline tells the server with the session. A ring core
+        // doesn't hold (it came by push to a session that wasn't signed in yet) takes the token.
+        val plan = declinePlan(
+            coreSignedIn = core != null && core.session() is SessionState.SignedIn,
+            coreRingDm = core?.incomingCall()?.dmGroupId,
+            dm = dm,
+            token = token,
+            server = server,
+        )
+        when (plan) {
+            DeclinePlan.Core -> {
+                core!!.declineIncomingCall()
+                RingTokens.put(dm, null)
+                AppLog.i(TAG, "declined through core")
+            }
+            DeclinePlan.LocalOnly -> AppLog.i(TAG, "declined here only: no session and no decline token")
+            DeclinePlan.Token -> {
+                val result = withTimeoutOrNull(DECLINE_TIMEOUT_MS) {
+                    runCatching { declinePushedCall(server!!, token!!, SemaphoreHost.userAgent(context)) }
+                }
+                when {
+                    result == null -> AppLog.w(TAG, "the decline timed out")
+                    result.isFailure -> AppLog.w(TAG, "the decline failed: ${result.exceptionOrNull()?.javaClass?.simpleName}")
+                    else -> AppLog.i(TAG, "declined with the push token")
+                }
+                RingTokens.put(dm, null)
+            }
+        }
+    }
+}
+
 /**
  * The call notification's Decline, without opening the app. The ring stops at once; then the
- * server hears of it, so a 1:1 caller's call ends and this account's other devices stop ringing:
- * through core's decline when a session is running, else with the push's decline token (no
- * session needed: `decline_pushed_call`). A socket ring in a process that has since died has
- * neither, and only stops here.
+ * server hears of it ([RingDecline]), through Telecom's controller when it holds the call, so the
+ * system's call is rejected with it.
  */
 class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -276,7 +400,12 @@ class CallActionReceiver : BroadcastReceiver() {
         val pending: PendingResult? = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                decline(context.applicationContext, dm, token)
+                val telecom = TelecomRuntime.controller
+                if (telecom != null) {
+                    telecom.decline(dm, token).join()
+                } else {
+                    RingDecline.decline(context.applicationContext, dm, token)
+                }
             } catch (failed: Exception) {
                 // The ring is down already; a failure here must not take the process with it.
                 AppLog.w(TAG, "the decline failed: ${failed.javaClass.simpleName}")
@@ -286,40 +415,10 @@ class CallActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun decline(context: Context, dm: String, token: String?) {
-        val session = SemaphoreHost.current()
-        val core = session?.host?.core()
-        // Core's own ring for this DM: its decline tells the server with the session. A ring core
-        // doesn't hold (it came by push to a session that wasn't signed in yet) takes the token.
-        if (core != null && core.session() is SessionState.SignedIn && core.incomingCall()?.dmGroupId == dm) {
-            core.declineIncomingCall()
-            RingTokens.put(dm, null)
-            AppLog.i(TAG, "declined through core")
-            return
-        }
-        val server = PrefsPushStore(context).owner?.server
-        if (token == null || server == null) {
-            AppLog.i(TAG, "declined here only: no session and no decline token")
-            return
-        }
-        val result = withTimeoutOrNull(DECLINE_TIMEOUT_MS) {
-            runCatching { declinePushedCall(server, token, SemaphoreHost.userAgent(context)) }
-        }
-        when {
-            result == null -> AppLog.w(TAG, "the decline timed out")
-            result.isFailure -> AppLog.w(TAG, "the decline failed: ${result.exceptionOrNull()?.javaClass?.simpleName}")
-            else -> AppLog.i(TAG, "declined with the push token")
-        }
-        RingTokens.put(dm, null)
-    }
-
     companion object {
         private const val TAG = "SemaphoreRing"
         const val ACTION_DECLINE = "app.semaphorechat.android.DECLINE_CALL"
         const val EXTRA_DM = "dm"
         const val EXTRA_TOKEN = "token"
-
-        /** Inside a broadcast's time (10 s in the foreground): the request has 8. */
-        private const val DECLINE_TIMEOUT_MS = 8_000L
     }
 }

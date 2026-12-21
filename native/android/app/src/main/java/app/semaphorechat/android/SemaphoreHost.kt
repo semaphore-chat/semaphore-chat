@@ -24,6 +24,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.telecom.TelecomCallController
+import app.semaphorechat.android.telecom.TelecomCoreActions
+import app.semaphorechat.android.telecom.TelecomFeed
+import app.semaphorechat.android.telecom.TelecomRuntime
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
@@ -75,6 +80,8 @@ object SemaphoreHost {
         val viewerPictures: ViewerPictureLoader,
         /** The call's sound cues (#1183). */
         private val cues: CallCues,
+        /** Telecom's controller for DM rings, or null where Telecom is off. */
+        private val telecom: TelecomCallController? = null,
     ) {
         /**
          * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -117,6 +124,8 @@ object SemaphoreHost {
         internal fun close() {
             network?.let { runCatching { connectivity?.unregisterNetworkCallback(it) } }
             runCatching { gateway.disconnect() }
+            telecom?.signOut()
+            if (TelecomRuntime.controller === telecom) TelecomRuntime.controller = null
             gateway.release()
             cues.close()
             events.close()
@@ -444,6 +453,22 @@ object SemaphoreHost {
             settings = { callSounds.settings.value },
             player = SoundPoolCuePlayer(app),
         )
+        // DM rings through the phone's call system (#1008), when it registered; null keeps every ring
+        // on the notification path it had before.
+        val telecomController = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->
+            TelecomCallController(platform, TelecomCoreActions(app), TelecomRuntime.scope)
+        }
+        val telecomFeed = telecomController?.let { controller ->
+            TelecomFeed(
+                send = controller::update,
+                ended = controller::callEnded,
+                enabled = { TelecomRuntime.registered },
+                micAllowed = { app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
+                room = { voice.currentRoom() },
+                connected = { voice.call.value?.status == CallStatus.Connected },
+                others = { ((voice.call.value?.participants?.size ?: 1) - 1).coerceAtLeast(0) },
+            )
+        }
         val incoming = IncomingCalls(
             read = { core.incomingCall() },
             events = events.observed,
@@ -453,6 +478,8 @@ object SemaphoreHost {
             outputs = AndroidRingOutputs(app),
             expire = { core.expireIncomingCall() },
             foreground = inForeground,
+            telecom = telecomFeed,
+            rooms = voice.room,
         )
         // Cleared when a session really ends, not on the signed-out read a cold start makes.
         val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
@@ -473,6 +500,7 @@ object SemaphoreHost {
             // belongs to a restore, and a restore that comes back signed out drops it).
             ConnectionService.stop(app)
             voice.sessionEnded()
+            telecomController?.signOut()
             // The engine outlives the account: its per-user volumes were this account's.
             engine.sessionEnded()
         }
@@ -506,9 +534,11 @@ object SemaphoreHost {
             recents = FileRecentConversations(java.io.File(app.filesDir, "recent-conversations")),
             inForeground = { SemaphoreHost.inForeground },
         )
+        model.telecom = telecomController
+        TelecomRuntime.controller = telecomController
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues)
+        val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecomController)
         var tapped: NotificationTap? = null
         var call: CallTap? = null
         var appLink: String? = null

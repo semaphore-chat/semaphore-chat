@@ -482,4 +482,23 @@ class CallServiceRobolectricTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertTrue("the notification goes with the call", shadowOf(service).isForegroundStopped)
     }
+
+    @Test
+    fun aTelecomCallAddsThePhoneCallType() {
+        val mic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        assertEquals(
+            mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
+            CallService.foregroundType(micAllowed = true, phoneCall = true, sdk = 34),
+        )
+        assertEquals(
+            mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
+            CallService.foregroundType(micAllowed = true, cameraOn = true, phoneCall = true, sdk = 34),
+        )
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
+            CallService.foregroundType(micAllowed = false, phoneCall = true, sdk = 29),
+        )
+        assertEquals("no Telecom call, no phoneCall", mic, CallService.foregroundType(micAllowed = true, sdk = 34))
+        assertEquals("before Android 10 there are no types", 0, CallService.foregroundType(micAllowed = true, phoneCall = true, sdk = 28))
+    }
 }
