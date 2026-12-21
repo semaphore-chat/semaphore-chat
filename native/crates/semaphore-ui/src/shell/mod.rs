@@ -170,6 +170,12 @@ pub enum ShellEvent {
         channel_id: String,
     },
     OpenNotifications,
+    /// The channel list's Live or camera button on someone in your call: watch that stream, or
+    /// stop (`on` false). The same as the call view's Watch.
+    WatchStream {
+        watch: crate::voice::Watch,
+        on: bool,
+    },
     /// The dock's Inbox: open the inbox on its All tab (even when its route is already current).
     OpenInbox,
     /// Sign out, after the user confirmed it.
@@ -289,6 +295,9 @@ pub struct Shell {
     pub(crate) route_aside: Option<RouteAsideSlot>,
     /// The channel header's notification level control. Set by the owner.
     pub(crate) header_accessory: Option<AnyView>,
+    /// The streams watched in the call you are in, fed by the owner: the channel list's Live and
+    /// camera buttons show them pressed.
+    pub(crate) watched: crate::voice::WatchSet,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -343,9 +352,41 @@ impl Shell {
             route_sidebar: None,
             route_aside: None,
             header_accessory: None,
+            watched: crate::voice::WatchSet::new(),
         };
         shell.settle_route(cx);
         shell
+    }
+
+    /// The streams watched in the call, so the channel list's watch buttons show their state.
+    pub fn set_watched(&mut self, watched: crate::voice::WatchSet, cx: &mut Context<Self>) {
+        if self.watched != watched {
+            self.watched = watched;
+            cx.notify();
+        }
+    }
+
+    /// The channel list's Live or camera button for the person with this user id: the owner
+    /// watches (or stops watching) that stream, as the call view's tile does.
+    pub(crate) fn watch_person(
+        &mut self,
+        user_id: &str,
+        kind: crate::voice::StreamKind,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let voice = self.source.voice();
+        let Some(person) = voice
+            .participants
+            .iter()
+            .find(|person| person.user.id == user_id)
+        else {
+            return;
+        };
+        cx.emit(ShellEvent::WatchStream {
+            watch: crate::voice::Watch::new(&person.identity, kind),
+            on,
+        });
     }
 
     pub fn with_voice_bar(mut self, slot: VoiceBarSlot) -> Self {

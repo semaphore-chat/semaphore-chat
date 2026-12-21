@@ -10,6 +10,7 @@ mod icons;
 mod incoming;
 mod menu;
 mod model;
+mod offer;
 mod picker;
 /// UV: the pre-join panel (frozen API; Claude builds it).
 pub mod prejoin;
@@ -52,6 +53,7 @@ pub use model::{
     display_name, drop_unpublished, filter_tiles, grid_columns, mic_blocked_reason, published,
     screen_label,
 };
+pub use offer::OfferRow;
 pub use picker::{
     PickerModel, PickerSource, PickerState, SHARE_FPS, ShareDialogActions, ShareDialogModel,
     ShareMode, ShareResolutionChoice, THUMBNAIL_PX, UploadEstimate, share_dialog, thumbnail_image,

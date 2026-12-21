@@ -51,6 +51,8 @@ fn channel(id: &str, kind: ChannelKind, position: i32) -> ChannelRow {
         unread_count: 0,
         mention_count: 0,
         voice_users: Vec::new(),
+        voice_deafened: Vec::new(),
+        voice_server_muted: Vec::new(),
         slowmode_seconds: 0,
         permissions: None,
         preset: Default::default(),
@@ -1959,4 +1961,177 @@ fn without_a_connection_the_account_card_says_offline(cx: &mut TestAppContext) {
             .and_then(|found| found.label().map(str::to_owned))
     });
     assert_eq!(label.as_deref(), Some("Offline"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The voice rooms' people: marks for rooms you are not in (#1120), and the watch buttons
+
+fn voice_row() -> ChannelRow {
+    ChannelRow {
+        voice_users: vec![user("ana"), user("bo"), user("cy"), user("di")],
+        voice_deafened: vec!["ana".into(), "cy".into()],
+        voice_server_muted: vec!["bo".into(), "cy".into()],
+        ..channel("squad", ChannelKind::Voice, 1)
+    }
+}
+
+#[test]
+fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
+    let row = voice_row();
+    let marks: Vec<(String, bool, bool)> = row
+        .voice_users
+        .iter()
+        .map(|user| {
+            let person = super::frame::room_person(&row, user, None, &Default::default());
+            (person.id, person.muted, person.deafened)
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("ana".into(), false, true),
+            ("bo".into(), true, false),
+            ("cy".into(), true, true),
+            ("di".into(), false, false),
+        ]
+    );
+    // Presence has no Live, camera or watch state: nothing to watch from there.
+    let ana = super::frame::room_person(&row, &row.voice_users[0], None, &Default::default());
+    assert!(!ana.streaming && !ana.camera && !ana.watchable);
+}
+
+#[test]
+fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others() {
+    use crate::voice::{StreamKind, Watch};
+    let row = voice_row();
+    let track = || {
+        Some(semaphore_core::model::VideoTrackView {
+            track_sid: "TR".into(),
+            width: 1,
+            height: 1,
+        })
+    };
+    let ana = semaphore_core::model::ParticipantView {
+        identity: "ana-identity".into(),
+        user: user("ana"),
+        screen_share: track(),
+        camera: track(),
+        // Presence says deafened; the call says the same, and a self-mute only it knows.
+        deafened: true,
+        muted: true,
+        ..Default::default()
+    };
+    let mut watched = crate::voice::WatchSet::new();
+    watched.insert(Watch::new("ana-identity", StreamKind::Screen));
+    let person = super::frame::room_person(&row, &row.voice_users[0], Some(&ana), &watched);
+    assert!(person.streaming && person.camera && person.watchable);
+    assert!(person.watching_screen && !person.watching_camera);
+    assert!(person.muted && person.deafened);
+    // Your own streams are on your screen already.
+    let me = semaphore_core::model::ParticipantView {
+        is_self: true,
+        ..ana
+    };
+    let mine = super::frame::room_person(&row, &row.voice_users[0], Some(&me), &watched);
+    assert!(mine.streaming && !mine.watchable);
+}
+
+/// [`InCall`] with Ana, sharing her screen and showing her camera, in Squad Up.
+struct Streaming;
+
+impl ShellSource for Streaming {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>> {
+        let mut rows = Couch.channels(community_id);
+        if let Load::Ready(rows) = &mut rows {
+            for row in rows {
+                if row.id == "squad" {
+                    row.voice_users = vec![user("ana")];
+                }
+            }
+        }
+        rows
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        let track = |sid: &str| {
+            Some(semaphore_core::model::VideoTrackView {
+                track_sid: sid.into(),
+                width: 1,
+                height: 1,
+            })
+        };
+        VoiceView {
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "ana-identity".into(),
+                user: user("ana"),
+                screen_share: track("TR_s"),
+                camera: track("TR_c"),
+                ..Default::default()
+            }],
+            ..call_voice()
+        }
+    }
+    fn can_create_community(&self) -> bool {
+        Couch.can_create_community()
+    }
+}
+
+fn watch_events(events: &Events) -> Vec<(crate::voice::Watch, bool)> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            ShellEvent::WatchStream { watch, on } => Some((watch.clone(), *on)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_live_and_camera_buttons_of_your_room_watch_and_stop_watching(cx: &mut TestAppContext) {
+    use crate::voice::{StreamKind, Watch};
+    let (view, cx, events, _) = shell_on(cx, 1280., general(), Rc::new(Streaming));
+    assert!(has(cx, "room-watch-screen-ana"));
+    assert!(has(cx, "room-watch-camera-ana"));
+    click(cx, "room-watch-screen-ana");
+    click(cx, "room-watch-camera-ana");
+    assert_eq!(
+        watch_events(&events),
+        [
+            (Watch::new("ana-identity", StreamKind::Screen), true),
+            (Watch::new("ana-identity", StreamKind::Camera), true),
+        ]
+    );
+    // The row's own press still joins or opens the room, and the owner's watch list reaches the
+    // buttons: now a press stops watching.
+    view.update(cx, |shell, cx| {
+        let mut watched = crate::voice::WatchSet::new();
+        watched.insert(Watch::new("ana-identity", StreamKind::Screen));
+        shell.set_watched(watched, cx);
+    });
+    draw(cx);
+    click(cx, "room-watch-screen-ana");
+    assert_eq!(
+        watch_events(&events).last(),
+        Some(&(Watch::new("ana-identity", StreamKind::Screen), false))
+    );
+    click(cx, "channel-squad");
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, ShellEvent::Navigated(_))),
+        "the row still opens the room"
+    );
 }

@@ -829,6 +829,56 @@ fn spotlight(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_with_view(call, view, window, cx)
 }
 
+/// Spotlight on a watched camera while shares start out of sight: a row over the stage says so,
+/// with Watch and Dismiss. `sharers` of them share, none watched.
+fn spotlight_with_new_shares(sharers: usize, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut people = cameras(2);
+    for index in 0..sharers {
+        let mut sharer = person(2 + index);
+        sharer.screen_share = Some(VideoTrackView {
+            track_sid: format!("TR_new_share_{index}"),
+            width: 1920,
+            height: 1080,
+        });
+        people.push(sharer);
+    }
+    let mut call = model(people);
+    // The two cameras are open; the shares are not.
+    for person in call
+        .voice
+        .participants
+        .iter()
+        .filter(|p| p.camera.is_some())
+    {
+        call.watched
+            .insert(Watch::new(&person.identity, StreamKind::Camera));
+    }
+    let main = Watch::new(&call.voice.participants[0].identity, StreamKind::Camera).tile_key();
+    let view = StageView {
+        mode: StageMode::Spotlight,
+        spotlit: Some(main),
+        ..StageView::default()
+    };
+    let stage = stage_entity_as_is(call, window, cx);
+    stage.update(cx, |stage, cx| stage.set_view(view, cx));
+    stage.into()
+}
+
+fn spotlight_new_share(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    spotlight_with_new_shares(1, window, cx)
+}
+
+/// More shares than rows: two of them, then "and 2 more", which opens the grid.
+fn spotlight_new_shares_many(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    spotlight_with_new_shares(4, window, cx)
+}
+
+/// Cameras that are on but not opened, one of them talking: the ring on its "Click to watch" tile.
+fn speaking_unwatched_camera(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let call = model(cameras(4));
+    stage_entity_as_is(call, window, cx).into()
+}
+
 /// Nothing watched yet: every camera and the share are Watch tiles, and nothing is asked for.
 fn share_unwatched(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_entity_as_is(sharing_call(), window, cx).into()
@@ -1091,6 +1141,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-sidebar", sidebar),
         Story::new("voice-sidebar-strip-hover", sidebar_strip_hover),
         Story::new("voice-spotlight", spotlight),
+        Story::new("voice-spotlight-new-share", spotlight_new_share),
+        Story::new("voice-spotlight-new-shares-many", spotlight_new_shares_many),
+        Story::new("voice-speaking-unwatched-camera", speaking_unwatched_camera),
         Story::new("voice-share-unwatched", share_unwatched),
         Story::new("voice-fill", fill),
         Story::new("voice-self-hidden", self_hidden),

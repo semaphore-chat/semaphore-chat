@@ -1153,6 +1153,26 @@ impl Core {
         })
     }
 
+    /// Who in this cached presence is deafened, and who a moderator muted, by user id.
+    pub(crate) fn presence_marks(state: &State, channel_id: &str) -> (Vec<String>, Vec<String>) {
+        let mut deafened = Vec::new();
+        let mut server_muted = Vec::new();
+        if let Some(presence) = state
+            .cache
+            .voice_presence(&keys::scoped(keys::VOICE_PRESENCE, channel_id))
+        {
+            for user in crate::commands::calls::PresenceUsers::channel(&presence.users) {
+                if user.is_deafened {
+                    deafened.push(user.id.to_owned());
+                }
+                if user.is_server_muted {
+                    server_muted.push(user.id.to_owned());
+                }
+            }
+        }
+        (deafened, server_muted)
+    }
+
     /// Every voice user in this cached presence, for diagnostics and views.
     pub(crate) fn presence_users(state: &State, channel_id: &str) -> Vec<UserView> {
         state

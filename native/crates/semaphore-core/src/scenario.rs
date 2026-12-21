@@ -163,6 +163,8 @@ fn channel_row(
         unread_count,
         mention_count,
         voice_users: voice_users.get(&id).cloned().unwrap_or_default(),
+        voice_deafened: Vec::new(),
+        voice_server_muted: Vec::new(),
         slowmode_seconds: integer(get(value, "slowmodeSeconds")).max(0) as u32,
         permissions: None,
         preset: match get(value, "preset").as_str() {

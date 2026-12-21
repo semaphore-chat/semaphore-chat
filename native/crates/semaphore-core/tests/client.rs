@@ -681,6 +681,34 @@ async fn a_structural_event_refetches_the_cached_query() {
 }
 
 #[tokio::test]
+async fn a_voice_row_says_who_is_deafened_or_muted_by_a_moderator() {
+    let rig = Rig::new();
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(voice_channel("v"));
+    let rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.core.run_until_idle().await;
+    let mut deaf = presence_user("deaf");
+    deaf["isDeafened"] = json!(true);
+    let mut muted = presence_user("muted");
+    muted["isServerMuted"] = json!(true);
+    for user in [presence_user("plain"), deaf, muted] {
+        let id = user["id"].clone();
+        rig.core.ingest(event(
+            "voiceChannelUserJoined",
+            json!({ "channelId": "v", "user": user, "userId": id }),
+        ));
+    }
+    let row = rig.core.channels("comm".into()).remove(0);
+    assert_eq!(row.voice_users.len(), 3);
+    assert_eq!(row.voice_deafened, ["deaf"]);
+    assert_eq!(row.voice_server_muted, ["muted"]);
+}
+
+#[tokio::test]
 async fn voice_presence_updates_directly_when_warm_and_refetches_when_cold() {
     let rig = Rig::new();
     rig.backend

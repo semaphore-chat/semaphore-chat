@@ -196,6 +196,7 @@ pub struct MediaTile {
     kind: MediaKind,
     speaking: bool,
     status: Vec<MediaStatus>,
+    avatar_file: Option<SharedString>,
     on: Option<Surface>,
     fit: Option<VideoFit>,
     video: Option<VideoBuilder>,
@@ -209,6 +210,7 @@ impl MediaTile {
             kind,
             speaking: false,
             status: Vec::new(),
+            avatar_file: None,
             on: None,
             fit: None,
             video: None,
@@ -224,6 +226,13 @@ impl MediaTile {
     /// The marks in the top corner (deafened, muted), also said in the tile's name.
     pub fn status(mut self, status: impl IntoIterator<Item = MediaStatus>) -> Self {
         self.status = status.into_iter().collect();
+        self
+    }
+
+    /// The person's picture, for an `Avatar` tile: their avatar file, drawn over the initials once
+    /// the app has it (as every other avatar), the initials while it loads and if it never does.
+    pub fn avatar_file(mut self, file_id: Option<&str>) -> Self {
+        self.avatar_file = file_id.map(|id| SharedString::from(id.to_owned()));
         self
     }
 
@@ -353,6 +362,7 @@ impl RenderOnce for MediaTile {
                                     .child(
                                         Avatar::new(initials_from.clone())
                                             .size(step.avatar)
+                                            .file(self.avatar_file.as_deref())
                                             .decorative(true),
                                     ),
                             )
