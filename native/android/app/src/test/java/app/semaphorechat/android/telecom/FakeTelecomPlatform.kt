@@ -96,6 +96,9 @@ class FakeTelecomHandle(
     /** Telecom never answers answer(), while still taking the other calls. */
     var hangAnswer: Boolean = false
 
+    /** Telecom never answers setActive(). */
+    var hangSetActive: Boolean = false
+
     var answerResult: Boolean = true
     var setActiveResult: Boolean = true
     var setInactiveResult: Boolean = true
@@ -124,6 +127,7 @@ class FakeTelecomHandle(
     override suspend fun setActive(): Boolean {
         setActiveCount++
         log += "setActive:$dmGroupId"
+        if (hangSetActive) awaitCancellation()
         return setActiveResult
     }
 
