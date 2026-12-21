@@ -109,26 +109,85 @@ private class FrameParts(
     val content: @Composable () -> Unit,
 )
 
-/**
- * What the open section's frame tells the settings list beside it (Compact and Wide): whether it
- * holds unsaved changes. Tapping another section while it does asks the section first, the same
- * unsaved-changes question the system Back raises, so nothing typed is lost silently.
- */
-class SettingsGuard {
-    private var current: (() -> Pair<Boolean, () -> Unit>)? = null
+/** What leaving the open settings frame (a tap in its list) does. */
+sealed interface LeaveVerdict {
+    /** No page of the frame holds unsaved changes. */
+    data object Go : LeaveVerdict
 
-    internal fun register(read: () -> Pair<Boolean, () -> Unit>): () -> Unit {
-        current = read
-        return { if (current === read) current = null }
+    /** The page on top holds them: flag it and stay. */
+    data object Stay : LeaveVerdict
+
+    /** A page under the top holds them: pop back to [to], flag it and stay. */
+    data class Back(val to: Route) : LeaveVerdict
+}
+
+/**
+ * The rule behind [SettingsGuard]: the pages of the frame [stack] shows (those over its list), top
+ * first; the first one in [dirty] decides. A clean page never blocks.
+ */
+fun leaveVerdict(stack: List<Route>, dirty: Map<Route, Boolean>): LeaveVerdict {
+    val list = (frameOf(stack) as? Frame.SettingsPages)?.list ?: return LeaveVerdict.Go
+    val pages = stack.filter { it != list && (frameOf(listOf(it)) as? Frame.SettingsPages)?.list == list }
+    val first = pages.asReversed().firstOrNull { dirty[it] == true } ?: return LeaveVerdict.Go
+    return if (first == stack.last()) LeaveVerdict.Stay else LeaveVerdict.Back(first)
+}
+
+/**
+ * What the open pages of a settings frame tell the list beside them (Compact and Wide): whether
+ * they hold unsaved changes. Tapping another section while one does asks the page first, the same
+ * unsaved-changes question the system Back raises, so nothing typed is lost silently. A page that
+ * something was pushed over (push setup over Notifications, Members over a role) leaves the
+ * composition but its route stays on [stack], so it keeps its last state; one whose route is gone
+ * is forgotten. [back] pops the stack to a route.
+ */
+class SettingsGuard(
+    private val stack: () -> List<Route>,
+    private val back: (Route) -> Unit,
+) {
+    private class Entry(var read: (() -> Pair<Boolean, () -> Unit>)?, var dirty: Boolean, var flag: () -> Unit)
+
+    private val entries = mutableMapOf<Route, Entry>()
+
+    internal fun register(route: Route, read: () -> Pair<Boolean, () -> Unit>): () -> Unit {
+        val entry = Entry(read, false, {})
+        entries[route] = entry
+        return {
+            if (entries[route] === entry) {
+                if (route in stack()) {
+                    val (dirty, flag) = read()
+                    entry.read = null
+                    entry.dirty = dirty
+                    entry.flag = flag
+                } else {
+                    entries.remove(route)
+                }
+            }
+        }
     }
 
-    /** `true` when the open page has unsaved changes: it has flagged them, and the caller must stay. */
+    private fun Entry.state(): Pair<Boolean, () -> Unit> = read?.invoke() ?: (dirty to flag)
+
+    /** `true` when a page of the frame has unsaved changes: it has flagged them, and the caller must stay. */
     fun blocked(): Boolean {
-        val (dirty, flag) = current?.invoke() ?: return false
-        if (dirty) flag()
-        return dirty
+        val now = stack()
+        val states = entries.filterKeys { it in now }.mapValues { it.value.state() }
+        return when (val verdict = leaveVerdict(now, states.mapValues { it.value.first })) {
+            LeaveVerdict.Go -> false
+            LeaveVerdict.Stay -> {
+                states.getValue(now.last()).second()
+                true
+            }
+            is LeaveVerdict.Back -> {
+                states.getValue(verdict.to).second()
+                back(verdict.to)
+                true
+            }
+        }
     }
 }
+
+/** The route of the page being drawn in the content pane, for its frame to register under. */
+val LocalSettingsRoute = compositionLocalOf<Route?> { null }
 
 /** Provided to the content pane only, so the list's own frame never registers as the open page. */
 val LocalSettingsGuard = compositionLocalOf<SettingsGuard?> { null }
@@ -154,9 +213,10 @@ internal fun SettingsFrame(
 ) {
     BackHandler(enabled = dirty, onBack = onFlag)
     val guard = LocalSettingsGuard.current
+    val route = LocalSettingsRoute.current
     val latest by rememberUpdatedState(dirty to onFlag)
-    DisposableEffect(guard) {
-        val unregister = guard?.register { latest }
+    DisposableEffect(guard, route) {
+        val unregister = if (route != null) guard?.register(route) { latest } else null
         onDispose { unregister?.invoke() }
     }
     val showBack = !(LocalFirstLevelBeside.current && LocalDetailBeside.current)

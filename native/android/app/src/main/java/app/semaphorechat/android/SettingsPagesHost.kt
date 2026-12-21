@@ -18,6 +18,7 @@ import app.semaphorechat.android.kit.layout.SettingsLayout
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.LocalFirstLevelBeside
 import app.semaphorechat.android.screens.LocalSettingsGuard
+import app.semaphorechat.android.screens.LocalSettingsRoute
 import app.semaphorechat.android.screens.NavSection
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.SettingsGuard
@@ -43,7 +44,7 @@ fun SettingsPagesHost(
     callSlot: (@Composable () -> Unit)?,
 ) {
     val range = LocalWidthRange.current
-    val guard = remember { SettingsGuard() }
+    val guard = remember { SettingsGuard(stack = { model.navigator.stack.value }, back = model.navigator::popTo) }
     val list = frame.list
     val detail = frame.detail
     val nav = detail?.let(::sectionOf)
@@ -73,7 +74,7 @@ fun SettingsPagesHost(
         navLabel = SettingsPaneText.SECTIONS,
         content = {
             if (detail != null) {
-                CompositionLocalProvider(LocalSettingsGuard provides guard, LocalFirstLevelBeside provides firstLevel) {
+                CompositionLocalProvider(LocalSettingsGuard provides guard, LocalSettingsRoute provides detail, LocalFirstLevelBeside provides firstLevel) {
                     when (detail) {
                         is Route.Settings -> SettingsHost(model, detail, updates, openWeb)
                         is Route.CommunitySettings -> CommunitySettingsHost(model, detail, store = requireNotNull(communityStore))

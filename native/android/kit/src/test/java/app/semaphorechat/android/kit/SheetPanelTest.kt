@@ -64,4 +64,14 @@ class SheetPanelTest {
         val bounds = panel()
         assertEquals(Tokens.Layout.DialogMd, bounds.right - bounds.left)
     }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-xhdpi")
+    fun aPhoneOnItsSideKeepsTheBottomSheet() {
+        sheetBounds()
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val bounds = panel()
+        assertEquals(root.right - root.left, bounds.right - bounds.left)
+        assertEquals(root.bottom, bounds.bottom)
+    }
 }

@@ -110,7 +110,7 @@ fun SettingsHost(
                     model.navigator.openSectionFromList(Route.Settings(next))
                 }
             },
-            onSignOut = model.signOut::ask,
+            onSignOut = { if (guard?.blocked() != true) model.signOut.ask() },
             version = BuildConfig.VERSION_NAME,
             instanceAdmin = adminState.rights?.showAdmin == true,
             onInstanceAdmin = { if (guard?.blocked() != true) model.navigator.openInstanceAdmin() },

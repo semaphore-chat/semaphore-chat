@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **The Android app uses the space on tablets and unfolded phones.** The channel or conversation list stays beside the chat, with the call bar under it, and settings show their list beside the open section. (#1392, #PRNUM)
+- **The Android app uses the space on tablets and unfolded phones.** The channel or conversation list stays beside the chat, with the call bar under it, and settings show their list beside the open section. (#1392, #1404)
 - **The web and desktop (Electron) apps show when someone is idle.** An idle person gets the amber away dot and "Idle" in members, friends, DMs and profiles, and still counts as online. Your own idle or active change is sent at once. (#1381)
 - **The native desktop app shows when someone is idle.** An idle person gets the amber away dot and "Idle" in the members list, DMs, Friends and the user card, and still counts as online. (#1385)
 - **The Android app shows when someone is idle** (the amber away dot and "Idle"), and tells others you're idle while it's in the background but still connected. (#1387)
@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Android: the instance role editor and the instance settings ask before unsaved changes are left.** Leaving them by Back or a tap in the settings list now shows the "Careful" bar instead of dropping what you typed. (#1404)
 - **Pins and reactions keep what you chose, in the native apps.** On a slow connection, a message you unpinned right after pinning it could stay pinned, and tapping two reactions quickly could make one of yours disappear from your screen. (#1402)
 - **Android: joining a call right after leaving one keeps the new call running in the background.** The last call's stop could take the new call's background service down, and a slow hang-up could end the new call. The app also no longer crashes when that service, or the one that keeps it connected, is stopped and started within a few milliseconds. (#1399)
 - **A DM call you already declined or answered no longer rings a second time** when its other alert (push or live) arrives late, in the native apps. (#1395)

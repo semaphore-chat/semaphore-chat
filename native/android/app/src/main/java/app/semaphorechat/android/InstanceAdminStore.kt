@@ -882,8 +882,13 @@ class InstanceAdminStore(
      * Users picked from the list or the dashboard: no search, no filters. Not in [open], which also
      * runs after a rotation and on the way back from a user's page, where the filters stay.
      */
-    fun startUsers(): Unit = synchronized(lock) {
-        state.value = state.value.copy(users = state.value.users.copy(query = UsersQuery()))
+    fun startUsers() {
+        synchronized(lock) {
+            searchJob?.cancel()
+            state.value = state.value.copy(users = state.value.users.copy(query = UsersQuery()))
+        }
+        // Users already open: nothing else will read again after the reset.
+        if (state.value.section == InstanceAdminSection.Users) readUsers()
     }
 
     /** The dashboard's Banned tile: Users filtered to banned users, with no search or role filter. */
@@ -1455,7 +1460,7 @@ class InstanceAdminStore(
         val editor = state.value.roles.editor ?: return
         if (editor.busy || editor.isDefault || !editor.editable) return
         state.value = state.value.copy(
-            roles = state.value.roles.copy(editor = editor.copy(name = text.take(ROLE_NAME_MAX + 20), touched = true, error = null)),
+            roles = state.value.roles.copy(editor = editor.copy(name = text.take(ROLE_NAME_MAX + 20), touched = true, error = null, flagged = false)),
         )
     }
 
@@ -1464,8 +1469,23 @@ class InstanceAdminStore(
         if (editor.busy || !editor.editable || action !in editor.grantable) return
         val actions = if (on) editor.actions + action else editor.actions - action
         state.value = state.value.copy(
-            roles = state.value.roles.copy(editor = editor.copy(actions = actions, touched = true, error = null)),
+            roles = state.value.roles.copy(editor = editor.copy(actions = actions, touched = true, error = null, flagged = false)),
         )
+    }
+
+    fun flagRole(): Unit = synchronized(lock) {
+        val editor = state.value.roles.editor ?: return
+        state.value = state.value.copy(roles = state.value.roles.copy(editor = editor.copy(flagged = true)))
+    }
+
+    /** The editor back to the saved role (or an empty new one). */
+    fun resetRole(): Unit = synchronized(lock) {
+        val editor = state.value.roles.editor ?: return
+        if (editor.busy) return
+        val reset = editor.copy(
+            name = editor.originalName.orEmpty(), actions = editor.originalActions, touched = false, error = null, flagged = false,
+        )
+        state.value = state.value.copy(roles = state.value.roles.copy(editor = reset))
     }
 
     fun toggleRoleGroup(label: String): Unit = synchronized(lock) {
@@ -1480,7 +1500,13 @@ class InstanceAdminStore(
         if (state.value.rights?.rolesWrite != true || !editor.editable) return
         val key = editor.roleId ?: NEW_ROLE_KEY
         if (key in busyRoles) return
-        if (editor.problem() != null || !editor.isDirty()) return
+        if (editor.problem() != null || !editor.isDirty()) {
+            // Say why: the bar shows the problem once the editor counts as touched.
+            if (editor.problem() != null && !editor.touched) {
+                synchronized(lock) { state.value = state.value.copy(roles = state.value.roles.copy(editor = editor.copy(touched = true))) }
+            }
+            return
+        }
         val draft = editor.draft()
         val roleId = editor.roleId
         synchronized(lock) {
@@ -1969,14 +1995,27 @@ class InstanceAdminStore(
             SettingsField.Quota -> form.copy(quotaGb = value)
             SettingsField.MaxFile -> form.copy(maxFileMb = value)
         }
-        state.value = state.value.copy(settings = Load.Ready(next.checked().copy(saved = false, saveError = null)))
+        state.value = state.value.copy(settings = Load.Ready(next.checked().copy(saved = false, saveError = null, flagged = false)))
     }
 
     fun setRegistration(choice: RegistrationChoice) = synchronized(lock) {
         val ready = state.value.settings as? Load.Ready ?: return
         val form = ready.value
         if (!form.canWrite || form.saving) return
-        state.value = state.value.copy(settings = Load.Ready(form.copy(registration = choice, saved = false, saveError = null).checked()))
+        state.value = state.value.copy(settings = Load.Ready(form.copy(registration = choice, saved = false, saveError = null, flagged = false).checked()))
+    }
+
+    fun flagSettings(): Unit = synchronized(lock) {
+        val form = (state.value.settings as? Load.Ready)?.value ?: return
+        state.value = state.value.copy(settings = Load.Ready(form.copy(flagged = true)))
+    }
+
+    /** The form back to the saved values. */
+    fun resetSettings(): Unit = synchronized(lock) {
+        val form = (state.value.settings as? Load.Ready)?.value ?: return
+        val values = base ?: return
+        if (form.saving) return
+        state.value = state.value.copy(settings = Load.Ready(formOf(values, state.value.rights ?: InstanceRights(), saved = false)))
     }
 
     fun saveSettings() {

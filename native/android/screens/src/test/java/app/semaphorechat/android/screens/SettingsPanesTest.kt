@@ -74,7 +74,7 @@ class SettingsPanesTest {
         val stack by navigator.stack.collectAsState()
         val range by width.collectAsState()
         val frame = frameOf(stack) as? Frame.SettingsPages ?: return
-        val guard = remember { SettingsGuard() }
+        val guard = remember { SettingsGuard({ navigator.stack.value }, navigator::popTo) }
         LaunchedEffect(stack, range) {
             val defaults = SettleDefaults(
                 communityRights = mapOf("c1" to CommunityRights(createInvite = communitySections.contains(CommunitySection.Invites))),
@@ -109,6 +109,7 @@ class SettingsPanesTest {
                     if (detail != null) {
                         CompositionLocalProvider(
                             LocalSettingsGuard provides guard,
+                            LocalSettingsRoute provides detail,
                             LocalFirstLevelBeside provides isFirstLevelSection(stack, frame),
                         ) { Page(detail, range) }
                     }

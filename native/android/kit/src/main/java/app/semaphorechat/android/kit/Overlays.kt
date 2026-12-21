@@ -37,6 +37,8 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.WidthRange
 
 /**
  * A bottom sheet over the screen (the web kit's `Sheet` below the phone breakpoint): the scrim,
@@ -63,8 +65,9 @@ fun Sheet(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val maxSheet = maxHeight * 0.85f
         // design/guide: a panel in the middle above the phone width (at most layout.dialogMd wide),
-        // a bottom sheet below it.
-        val panel = maxWidth >= Tokens.Breakpoint.Phone
+        // a bottom sheet below it. The window's range, not this box's width: a phone on its side
+        // (under phoneHeight high) is a phone whatever its width, and a Sheet in a pane is not narrow.
+        val panel = LocalWidthRange.current != WidthRange.Phone
         Box(
             Modifier
                 .fillMaxSize()

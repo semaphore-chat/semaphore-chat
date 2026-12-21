@@ -569,7 +569,7 @@ class InstanceAdminScreensTest {
         show { InstanceSettingsScreen(Load.Ready(form), InstanceRights(showAdmin = true, settingsRead = true), SettingsActions(), onBack = {}) }
         rule.onNodeWithText(InstanceSettingsText.REGISTRATION).assertExists()
         rule.onNodeWithText(InstanceAdminText.joinPermission("Update instance settings")).assertExists()
-        rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertDoesNotExist()
     }
 
     @Test
@@ -587,10 +587,10 @@ class InstanceAdminScreensTest {
                 onBack = {},
             )
         }
-        rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertDoesNotExist()
         rule.onNode(field(InstanceAdminTags.SETTINGS_NAME), useUnmergedTree = true).performTextInput(" Lab")
-        rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).assertIsEnabled()
-        rule.onNodeWithTag(InstanceAdminTags.SETTINGS_SAVE).performScrollTo().performClick()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertIsEnabled()
+        rule.onNodeWithTag(SettingsTags.SAVE).performClick()
         assertEquals(1, saved)
     }
 
@@ -844,15 +844,64 @@ class InstanceAdminScreensTest {
                 }
             }
         }
-        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertDoesNotExist()
         rule.onNode(field(InstanceAdminTags.ROLE_NAME), useUnmergedTree = true).performTextInput("Support")
         rule.onNodeWithTag(InstanceAdminTags.roleAction("READ_USER"), useUnmergedTree = true).performClick()
         rule.onNodeWithTag(InstanceAdminTags.roleGroup("Users")).performClick()
-        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsEnabled().performClick()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertIsEnabled().performClick()
         assertEquals(listOf("Support"), names)
         assertEquals(listOf("READ_USER" to true), toggles)
         assertEquals(listOf("Users"), groupToggles)
         assertEquals(1, saves)
+    }
+
+    @Test
+    fun aDirtyRoleEditorHoldsBackAndFlagsTheBar() {
+        var flags = 0
+        var backs = 0
+        show {
+            InstanceRoleEditorScreen(
+                InstanceRolesPage(
+                    rows = Load.Ready(listOf(support)),
+                    groups = groups,
+                    editor = InstanceRoleEditor(
+                        roleId = "r1",
+                        name = "Support team",
+                        originalName = "Support",
+                        groups = groups,
+                        grantable = groups.flatMap { it.actions }.toSet(),
+                        flagged = true,
+                    ),
+                ),
+                all,
+                RoleActions(onFlag = { flags++ }),
+                onBack = { backs++ },
+            )
+        }
+        rule.onNodeWithText(SettingsText.CAREFUL).assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        assertEquals(1, flags)
+        assertEquals(0, backs)
+    }
+
+    @Test
+    fun aDirtySettingsFormHoldsBackAndFlagsTheBar() {
+        var flags = 0
+        var backs = 0
+        show {
+            InstanceSettingsScreen(
+                Load.Ready(InstanceSettingsForm(name = "Lumen Lab", canWrite = true, baseName = "Lumen", dirty = true, flagged = true)),
+                all,
+                SettingsActions(onFlag = { flags++ }),
+                onBack = { backs++ },
+            )
+        }
+        rule.onNodeWithText(SettingsText.CAREFUL).assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        assertEquals(1, flags)
+        assertEquals(0, backs)
     }
 
     @Test
@@ -874,7 +923,7 @@ class InstanceAdminScreensTest {
                 onBack = {},
             )
         }
-        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertDoesNotExist()
         rule.onAllNodesWithText(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS))[0].assertExists()
     }
 
@@ -903,7 +952,7 @@ class InstanceAdminScreensTest {
             )
         }
         rule.onNodeWithText(InstanceAdminText.ROLE_NOT_EDITABLE).assertExists()
-        rule.onNodeWithTag(InstanceAdminTags.ROLE_SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertDoesNotExist()
         rule.onNodeWithTag(InstanceAdminTags.roleGroup("Users")).assertIsNotEnabled()
     }
 

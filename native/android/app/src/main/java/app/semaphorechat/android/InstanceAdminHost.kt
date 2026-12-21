@@ -181,6 +181,8 @@ fun InstanceAdminHost(
                     onAction = store::toggleRoleAction,
                     onGroup = store::toggleRoleGroup,
                     onSave = store::saveRole,
+                    onReset = store::resetRole,
+                    onFlag = store::flagRole,
                     onUsers = store::openRoleUsers,
                     onCloseUsers = store::closeRoleUsers,
                     onAskDelete = store::askDeleteRole,
@@ -292,6 +294,8 @@ fun InstanceAdminHost(
                     onChange = store::changeField,
                     onRegistration = store::setRegistration,
                     onSave = store::saveSettings,
+                    onReset = store::resetSettings,
+                    onFlag = store::flagSettings,
                     onRetry = store::retry,
                 )
             },
