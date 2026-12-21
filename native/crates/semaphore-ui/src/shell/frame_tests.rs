@@ -81,6 +81,7 @@ impl ShellSource for Couch {
             user: user("ana"),
             status: None,
             online: true,
+            idle: false,
             display_role: None,
         }])
     }
@@ -579,6 +580,7 @@ fn member(id: &str, online: bool) -> MemberRow {
         user: user(id),
         status: None,
         online,
+        idle: false,
         display_role: None,
     }
 }

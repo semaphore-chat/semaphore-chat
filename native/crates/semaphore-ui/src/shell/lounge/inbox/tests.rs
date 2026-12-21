@@ -379,8 +379,30 @@ fn a_conversation_rows_name_carries_its_badge_and_presence() {
         dm_row_label(&row, None),
         "Ava, 2 new messages, online, see you"
     );
+    row.idle = true;
+    assert_eq!(
+        dm_row_label(&row, None),
+        "Ava, 2 new messages, idle, see you",
+        "idle says idle, not online"
+    );
+    row.online = false;
+    assert_eq!(
+        dm_row_label(&row, None),
+        "Ava, 2 new messages, offline, see you",
+        "idle never outlives online"
+    );
     assert_eq!(new_messages(1), "1 new message");
     assert_eq!(new_messages(3), "3 new messages");
+}
+
+#[test]
+fn idle_maps_to_the_away_dot_and_only_when_online() {
+    use crate::dms::face::presence_of;
+    use crate::kit::Presence;
+    assert_eq!(presence_of(true, false), Presence::Online);
+    assert_eq!(presence_of(true, true), Presence::Away);
+    assert_eq!(presence_of(false, false), Presence::Offline);
+    assert_eq!(presence_of(false, true), Presence::Offline);
 }
 
 #[test]

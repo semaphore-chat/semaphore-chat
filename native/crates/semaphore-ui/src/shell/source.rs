@@ -22,6 +22,8 @@ pub struct MemberRow {
     pub user: UserView,
     pub status: Option<String>,
     pub online: bool,
+    /// Online but idle (the away dot; still counted online).
+    pub idle: bool,
     /// A hoisted role: its name and position. The rest group under Online and Offline.
     pub display_role: Option<(String, i32)>,
 }
@@ -31,6 +33,7 @@ fn member_row(member: MemberView) -> MemberRow {
         user: member.user,
         status: member.status,
         online: member.online,
+        idle: member.idle,
         display_role: member.display_role.map(|role| (role.name, role.position)),
     }
 }
