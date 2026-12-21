@@ -50,6 +50,7 @@ import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
+import uniffi.semaphore_mobile.MobileHost
 import uniffi.semaphore_mobile.SecretStore
 import uniffi.semaphore_mobile.start
 
@@ -99,18 +100,36 @@ class SettingsPagesHostRobolectricTest {
     private lateinit var model: AppModel
     private lateinit var core: SemaphoreCoreInterface
 
+    /**
+     * Held for the whole test: it owns the runtime core's requests run on, and [core] does not keep
+     * it alive. Collected mid-test, it stops that runtime, and every later read stays Loading.
+     */
+    private var host: MobileHost? = null
+
     @After
     fun stop() {
         scope.cancel()
+        host?.shutdown()
     }
 
     private fun until(what: String, timeoutMs: Long = 45_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
         while (!condition()) {
-            check(System.nanoTime() < deadline) { "timed out waiting for $what: stack ${model.navigator.stack.value}" }
+            check(System.nanoTime() < deadline) { "timed out waiting for $what: ${state()}" }
             rule.runOnIdle {}
             Thread.sleep(20)
         }
+    }
+
+    /** What a wait that timed out was looking at: the instance admin's store, core's own answer, the stack. */
+    private fun state(): String {
+        val admin = model.store.instanceAdmin.model.value
+        val users = admin.users
+        val rows = (users.rows as? Load.Ready)?.let { "Ready(${it.value.size})" } ?: users.rows.toString()
+        val permissions = core.instancePermissions().state::class.simpleName
+        return "session ${core.session()::class.simpleName}, connection ${core.connection()}, core's permissions $permissions; " +
+            "instance admin section ${admin.section}, rights ${admin.rights}, users ${users.query} rows $rows more error ${users.moreError}; " +
+            "stack ${model.navigator.stack.value}"
     }
 
     /** Signed in at the fake server, the real host drawn on the app's own stack, as Screens does. */
@@ -122,7 +141,7 @@ class SettingsPagesHostRobolectricTest {
         uniffi.semaphore.uniffiCallbackInterfaceMediaEngineHost.register(uniffi.semaphore.UniffiLib)
         uniffi.semaphore.uniffiCallbackInterfaceWallClock.register(uniffi.semaphore.UniffiLib)
         uniffi.semaphore_mobile.uniffiCallbackInterfaceSecretStore.register(uniffi.semaphore_mobile.UniffiLib)
-        val host = runBlocking {
+        val started = runBlocking {
             start(
                 MobileConfig(Files.createTempDirectory("semaphore-settings-pages").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM pages test", "0.0.0"),
                 MemorySecrets(),
@@ -131,7 +150,8 @@ class SettingsPagesHostRobolectricTest {
                 null,
             )
         }
-        val real = host.core()
+        host = started
+        val real = started.core()
         // The owner holds every right; the last test takes one away.
         core = object : SemaphoreCoreInterface by real {
             override fun instancePermissions(): InstancePermissionsView {
@@ -140,7 +160,7 @@ class SettingsPagesHostRobolectricTest {
             }
         }
         val store = CoreStore(core, scope, pipe.events)
-        model = AppModel(core, store, scope, MemoryLastCommunity(), host.lastServer())
+        model = AppModel(core, store, scope, MemoryLastCommunity(), started.lastServer())
         runBlocking { core.signIn(server!!, "me", "pw") }
         until("the signed-in Lounge") { (model.navigator.top as? Route.Community)?.id != null }
         model.setWidthRange(WidthRange.Wide)
