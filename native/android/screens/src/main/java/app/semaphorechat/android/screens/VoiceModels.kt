@@ -51,6 +51,8 @@ data class VoiceCallModel(
     val pushToTalk: Boolean = false,
     /** The push-to-talk button is down now. */
     val pushToTalkHeld: Boolean = false,
+    /** Telecom holds this DM call on hold: the mic and deafen buttons resume it. */
+    val onHold: Boolean = false,
     /** Our screen is shared (`VoiceView.local.screen` is `On`). */
     val sharing: Boolean = false,
     /** A share is starting: the button waits. */
