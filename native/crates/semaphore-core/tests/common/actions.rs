@@ -18,6 +18,8 @@ pub struct ActionsFake {
     pub fail: Mutex<HashMap<&'static str, BackendError>>,
     /// The next call waits for this to fire, after it's recorded.
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next reaction answer waits for this to fire, after it's computed.
+    pub answer_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// What `pins <channel>` answers: `PinnedMessageDto`s as JSON.
     pub pins: Mutex<HashMap<String, Vec<Value>>>,
     /// The RBAC actions this user's roles hold in every channel. Empty: no moderator.
@@ -66,6 +68,13 @@ impl FakeBackend {
     pub fn hold_next_action(&self) -> oneshot::Sender<()> {
         let (tx, rx) = oneshot::channel();
         *self.actions.gate.lock().unwrap() = Some(rx);
+        tx
+    }
+
+    /// Holds the next reaction answer until the returned sender fires, after it was computed.
+    pub fn hold_next_answer(&self) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        *self.actions.answer_gate.lock().unwrap() = Some(rx);
         tx
     }
 
@@ -167,6 +176,10 @@ impl FakeBackend {
                 message.reactions.retain(|r| !r.user_ids.is_empty());
             })
             .ok_or_else(not_found)?;
+        let held = self.actions.answer_gate.lock().unwrap().take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         Ok(wire::MessageReactionsDto {
             channel_id: message.channel_id,
             deleted_at: message.deleted_at,

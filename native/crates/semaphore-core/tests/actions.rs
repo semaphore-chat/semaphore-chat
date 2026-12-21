@@ -1579,3 +1579,518 @@ async fn a_failed_reaction_the_socket_confirmed_stays() {
         "{reactions:?}"
     );
 }
+
+async fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&Rig) -> bool) {
+    for _ in 0..10_000 {
+        rig.sync();
+        if done(rig) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    rig.sync();
+    assert!(done(rig), "{what}");
+}
+
+#[tokio::test]
+async fn overlapping_pins_send_in_turn_and_show_the_newest_wish() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let pin_gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let pin_id = id.clone();
+    let pin = tokio::spawn(async move { core.pin_message(pin_id, None).await });
+    until(&mut rig, "the pin reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert_eq!(rig.backend.action_calls(), vec![format!("pin {id}")]);
+    assert!(rig.row(&id).pinned);
+
+    let core = rig.core.clone();
+    let unpin_id = id.clone();
+    let unpin = tokio::spawn(async move { core.unpin_message(unpin_id, None).await });
+    until(&mut rig, "the unpin shows at once", |rig| {
+        !rig.row(&id).pinned
+    })
+    .await;
+    assert_eq!(
+        rig.backend.action_calls(),
+        vec![format!("pin {id}")],
+        "the unpin waits for the pin's turn"
+    );
+
+    let unpin_gate = rig.backend.hold_next_action();
+    pin_gate.send(()).unwrap();
+    assert!(pin.await.unwrap().is_ok());
+    until(&mut rig, "the unpin reaches the server", |rig| {
+        rig.backend
+            .action_calls()
+            .iter()
+            .any(|call| call == &format!("unpin {id}"))
+    })
+    .await;
+    assert!(
+        !rig.row(&id).pinned,
+        "the newest wish shows during the unpin"
+    );
+    unpin_gate.send(()).unwrap();
+    assert!(unpin.await.unwrap().is_ok());
+    rig.sync();
+    assert!(!rig.row(&id).pinned);
+}
+
+#[tokio::test]
+async fn a_late_pin_event_does_not_overwrite_an_unpin() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    rig.core.pin_message(id.clone(), None).await.unwrap();
+    rig.sync();
+    assert!(rig.row(&id).pinned);
+    let (gate, task) = held(&mut rig, |core| {
+        let id = uuid(1);
+        Box::pin(async move { core.unpin_message(id, None).await })
+    })
+    .await;
+    assert!(!rig.row(&id).pinned);
+    rig.core.ingest(event(
+        "messagePinned",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "pinnedBy": ME,
+            "pinnedAt": "2026-09-22T19:00:00.000Z",
+        }),
+    ));
+    rig.sync();
+    assert!(!rig.row(&id).pinned, "the pending unpin stays on screen");
+    gate.send(()).unwrap();
+    assert!(task.await.unwrap().is_ok());
+    rig.sync();
+    assert!(!rig.row(&id).pinned, "and after the answer too");
+}
+
+#[tokio::test]
+async fn a_refused_unpin_goes_back_to_what_someone_else_confirmed() {
+    let id = uuid(1);
+    let mut value = message_json(&id, "ava", "x");
+    value["pinned"] = json!(true);
+    let mut rig = rig_with(vec![dto(value)]).await;
+    let (gate, task) = held(&mut rig, |core| {
+        let id = uuid(1);
+        Box::pin(async move { core.unpin_message(id, None).await })
+    })
+    .await;
+    assert!(!rig.row(&id).pinned);
+    rig.core.ingest(event(
+        "messagePinned",
+        json!({
+            "messageId": id, "channelId": CHANNEL, "pinnedBy": "ava",
+            "pinnedAt": "2026-09-22T19:00:00.000Z",
+        }),
+    ));
+    rig.sync();
+    assert!(!rig.row(&id).pinned);
+    rig.backend.fail_next("unpin", refusal(500, "INTERNAL"));
+    gate.send(()).unwrap();
+    assert!(task.await.unwrap().is_err());
+    rig.sync();
+    assert!(rig.row(&id).pinned);
+    assert_eq!(
+        rig.row(&id).pinned_by.as_ref().map(|user| user.id.as_str()),
+        Some("ava")
+    );
+}
+
+#[tokio::test]
+async fn a_refused_pin_leaves_a_queued_unpin_sent_nowhere() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let pin_gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let pin_id = id.clone();
+    let pin = tokio::spawn(async move { core.pin_message(pin_id, None).await });
+    until(&mut rig, "the pin reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(rig.row(&id).pinned);
+
+    let core = rig.core.clone();
+    let unpin_id = id.clone();
+    let unpin = tokio::spawn(async move { core.unpin_message(unpin_id, None).await });
+    until(&mut rig, "the unpin shows at once", |rig| {
+        !rig.row(&id).pinned
+    })
+    .await;
+    rig.backend.fail_next("pin", refusal(500, "INTERNAL"));
+    pin_gate.send(()).unwrap();
+    assert!(pin.await.unwrap().is_err());
+    assert!(unpin.await.unwrap().is_ok());
+    rig.sync();
+    assert_eq!(
+        rig.backend.action_calls(),
+        vec![format!("pin {id}")],
+        "the unpin wasn't needed"
+    );
+    assert!(!rig.row(&id).pinned);
+}
+
+#[tokio::test]
+async fn a_409_means_the_server_already_agrees() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    rig.backend.fail_next("pin", refusal(409, "CONFLICT"));
+    assert!(rig.core.pin_message(id.clone(), None).await.is_ok());
+    rig.sync();
+    assert!(rig.row(&id).pinned);
+    rig.backend.fail_next("unpin", refusal(409, "CONFLICT"));
+    assert!(rig.core.unpin_message(id.clone(), None).await.is_ok());
+    rig.sync();
+    assert!(!rig.row(&id).pinned);
+}
+
+#[tokio::test]
+async fn rapid_changes_send_only_the_last_wish() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let pin_gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let pin_id = id.clone();
+    let first = tokio::spawn(async move { core.pin_message(pin_id, None).await });
+    until(&mut rig, "the first pin reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(rig.row(&id).pinned);
+
+    let core = rig.core.clone();
+    let unpin_id = id.clone();
+    let unpin = tokio::spawn(async move { core.unpin_message(unpin_id, None).await });
+    until(&mut rig, "the unpin shows at once", |rig| {
+        !rig.row(&id).pinned
+    })
+    .await;
+    let core = rig.core.clone();
+    let pin_id = id.clone();
+    let second = tokio::spawn(async move { core.pin_message(pin_id, None).await });
+    until(&mut rig, "the second pin shows at once", |rig| {
+        rig.row(&id).pinned
+    })
+    .await;
+
+    pin_gate.send(()).unwrap();
+    assert!(first.await.unwrap().is_ok());
+    assert!(unpin.await.unwrap().is_ok());
+    assert!(second.await.unwrap().is_ok());
+    rig.sync();
+    assert_eq!(rig.backend.action_calls(), vec![format!("pin {id}")]);
+    assert!(rig.row(&id).pinned);
+}
+
+#[tokio::test]
+async fn an_older_reaction_answer_does_not_lose_a_newer_one() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    rig.core
+        .add_reaction(id.clone(), "👍".into())
+        .await
+        .unwrap();
+    rig.sync();
+    let answer_gate = rig.backend.hold_next_answer();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let i = id.clone();
+    let remove = tokio::spawn(async move { core.toggle_reaction(i, "👍".into()).await });
+    until(&mut rig, "the removal reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(
+        rig.backend
+            .action_calls()
+            .contains(&format!("remove_reaction {id} 👍"))
+    );
+    let core = rig.core.clone();
+    let i = id.clone();
+    let add = tokio::spawn(async move { core.add_reaction(i, "❤️".into()).await });
+    until(&mut rig, "the heart shows at once", |rig| {
+        rig.row(&id)
+            .reactions
+            .iter()
+            .any(|r| r.emoji == "❤️" && r.me)
+    })
+    .await;
+    answer_gate.send(()).unwrap();
+    assert!(remove.await.unwrap().is_ok());
+    assert!(add.await.unwrap().is_ok());
+    rig.sync();
+    let reactions = &rig.row(&id).reactions;
+    assert!(reactions.iter().any(|r| r.emoji == "❤️" && r.me));
+    assert!(!reactions.iter().any(|r| r.emoji == "👍"));
+}
+
+#[tokio::test]
+async fn an_older_reaction_answer_keeps_a_later_event() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let answer_gate = rig.backend.hold_next_answer();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let i = id.clone();
+    let add = tokio::spawn(async move { core.add_reaction(i, "👍".into()).await });
+    until(&mut rig, "the request reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    rig.core.ingest(reaction_added(&id, "👍", &["ava"]));
+    rig.sync();
+    let reaction = rig
+        .row(&id)
+        .reactions
+        .iter()
+        .find(|r| r.emoji == "👍")
+        .unwrap();
+    assert!(reaction.user_ids.iter().any(|id| id == "ava"));
+    assert!(reaction.me);
+    answer_gate.send(()).unwrap();
+    assert!(add.await.unwrap().is_ok());
+    rig.sync();
+    let reaction = rig
+        .row(&id)
+        .reactions
+        .iter()
+        .find(|r| r.emoji == "👍")
+        .unwrap();
+    assert!(reaction.user_ids.iter().any(|id| id == "ava"));
+    assert!(reaction.me);
+}
+
+#[tokio::test]
+async fn a_refused_reaction_goes_even_when_someone_else_used_the_same_emoji_meanwhile() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let (gate, task) = held(&mut rig, |core| {
+        let id = uuid(1);
+        Box::pin(async move { core.add_reaction(id, "👍".into()).await })
+    })
+    .await;
+    rig.core.ingest(reaction_added(&id, "👍", &["ava"]));
+    rig.sync();
+    assert!(rig.row(&id).reactions[0].me, "mine shows until the answer");
+    rig.backend
+        .fail_next("add_reaction", refusal(500, "INTERNAL"));
+    gate.send(()).unwrap();
+    assert!(task.await.unwrap().is_err());
+    rig.sync();
+    let reactions = &rig.row(&id).reactions;
+    assert_eq!(reactions[0].user_ids, vec!["ava".to_owned()]);
+    assert!(!reactions[0].me);
+}
+
+#[tokio::test]
+async fn a_refused_heart_leaves_thumbs_alone() {
+    let id = uuid(1);
+    let mut value = message_json(&id, "ava", "x");
+    value["reactions"] = json!([{ "emoji": "👍", "userIds": [ME] }]);
+    let mut rig = rig_with(vec![dto(value)]).await;
+    let thumbs_gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let i = id.clone();
+    let remove_thumbs = tokio::spawn(async move { core.remove_reaction(i, "👍".into()).await });
+    until(&mut rig, "the removal reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    rig.sync();
+    assert!(rig.row(&id).reactions.is_empty());
+
+    let core = rig.core.clone();
+    let i = id.clone();
+    let add_heart = tokio::spawn(async move { core.add_reaction(i, "❤️".into()).await });
+    until(&mut rig, "the heart shows at once", |rig| {
+        rig.row(&id)
+            .reactions
+            .iter()
+            .any(|r| r.emoji == "❤️" && r.me)
+    })
+    .await;
+    assert_eq!(
+        rig.backend.action_calls().len(),
+        calls + 1,
+        "heart waits its turn"
+    );
+    rig.backend
+        .fail_next("add_reaction", refusal(500, "INTERNAL"));
+    thumbs_gate.send(()).unwrap();
+    assert!(remove_thumbs.await.unwrap().is_ok());
+    assert!(add_heart.await.unwrap().is_err());
+    rig.sync();
+    assert!(rig.row(&id).reactions.is_empty());
+
+    rig.core
+        .add_reaction(id.clone(), "👍".into())
+        .await
+        .unwrap();
+    rig.sync();
+    assert!(
+        rig.row(&id)
+            .reactions
+            .iter()
+            .any(|r| r.emoji == "👍" && r.me)
+    );
+    rig.backend
+        .fail_next("add_reaction", refusal(500, "INTERNAL"));
+    assert!(
+        rig.core
+            .add_reaction(id.clone(), "❤️".into())
+            .await
+            .is_err()
+    );
+    rig.sync();
+    let reactions = &rig.row(&id).reactions;
+    assert!(reactions.iter().any(|r| r.emoji == "👍" && r.me));
+    assert!(!reactions.iter().any(|r| r.emoji == "❤️"));
+}
+
+#[tokio::test]
+async fn a_dropped_command_frees_the_queue_and_lets_events_apply() {
+    let (pinned_id, reacted_id) = (uuid(1), uuid(2));
+    let mut rig = rig_with(vec![
+        message(&pinned_id, "ava", "x"),
+        message(&reacted_id, "ava", "y"),
+    ])
+    .await;
+    let _gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let id = pinned_id.clone();
+    let aborted = tokio::spawn(async move { core.pin_message(id, None).await });
+    until(&mut rig, "the pin reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(rig.row(&pinned_id).pinned);
+    aborted.abort();
+    assert!(aborted.await.unwrap_err().is_cancelled());
+    rig.sync();
+    rig.core.ingest(event(
+        "messageUnpinned",
+        json!({ "messageId": pinned_id, "channelId": CHANNEL, "unpinnedBy": ME }),
+    ));
+    rig.sync();
+    assert!(
+        !rig.row(&pinned_id).pinned,
+        "the event lands after the drop"
+    );
+    let before = rig.backend.action_calls().len();
+    rig.core.pin_message(pinned_id.clone(), None).await.unwrap();
+    rig.sync();
+    assert_eq!(rig.backend.action_calls().len(), before + 1);
+    assert!(rig.row(&pinned_id).pinned);
+
+    let _gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let id = reacted_id.clone();
+    let aborted = tokio::spawn(async move { core.add_reaction(id, "👍".into()).await });
+    until(&mut rig, "the reaction reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(rig.row(&reacted_id).reactions.iter().any(|r| r.me));
+    aborted.abort();
+    assert!(aborted.await.unwrap_err().is_cancelled());
+    rig.sync();
+    rig.core.ingest(reaction_added(&reacted_id, "👍", &["ava"]));
+    rig.sync();
+    let reaction = rig
+        .row(&reacted_id)
+        .reactions
+        .iter()
+        .find(|r| r.emoji == "👍")
+        .unwrap();
+    assert!(reaction.user_ids.iter().any(|id| id == "ava"));
+    assert!(!reaction.me, "the dropped wish no longer overlays events");
+    let before = rig.backend.action_calls().len();
+    rig.core
+        .add_reaction(reacted_id.clone(), "❤️".into())
+        .await
+        .unwrap();
+    rig.sync();
+    assert_eq!(rig.backend.action_calls().len(), before + 1);
+    assert!(
+        rig.row(&reacted_id)
+            .reactions
+            .iter()
+            .any(|r| r.emoji == "❤️" && r.me)
+    );
+}
+
+#[tokio::test]
+async fn commands_on_different_messages_do_not_wait_for_each_other() {
+    let (first, second) = (uuid(1), uuid(2));
+    let mut rig = rig_with(vec![
+        message(&first, "ava", "one"),
+        message(&second, "ava", "two"),
+    ])
+    .await;
+    let gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let id = first.clone();
+    let held_pin = tokio::spawn(async move { core.pin_message(id, None).await });
+    until(&mut rig, "the first pin reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(rig.row(&first).pinned);
+    rig.core.pin_message(second.clone(), None).await.unwrap();
+    rig.sync();
+    assert!(rig.row(&second).pinned);
+    assert!(
+        rig.backend
+            .action_calls()
+            .contains(&format!("pin {second}"))
+    );
+    gate.send(()).unwrap();
+    assert!(held_pin.await.unwrap().is_ok());
+    rig.sync();
+    assert!(rig.row(&first).pinned);
+}
+
+#[tokio::test]
+async fn an_answer_after_sign_out_leaves_the_next_session_alone() {
+    let id = uuid(1);
+    let mut rig = rig_with(vec![message(&id, "ava", "x")]).await;
+    let gate = rig.backend.hold_next_action();
+    let calls = rig.backend.action_calls().len();
+    let core = rig.core.clone();
+    let i = id.clone();
+    let add = tokio::spawn(async move { core.add_reaction(i, "👍".into()).await });
+    until(&mut rig, "the reaction reaches the server", |rig| {
+        rig.backend.action_calls().len() > calls
+    })
+    .await;
+    assert!(rig.row(&id).reactions.iter().any(|r| r.me));
+    rig.core.sign_out().await.unwrap();
+    rig.backend.set_messages(vec![message(&id, "ava", "x")]);
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core.run_until_idle().await;
+    rig.core.ingest(connected());
+    rig.core.open_conversation(channel()).await.unwrap();
+    rig.sync();
+    assert!(rig.row(&id).reactions.is_empty());
+    gate.send(()).unwrap();
+    assert!(
+        add.await.unwrap().is_err(),
+        "an answer for an ended session"
+    );
+    rig.sync();
+    assert!(rig.row(&id).reactions.is_empty());
+}

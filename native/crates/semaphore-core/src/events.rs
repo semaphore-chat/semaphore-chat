@@ -703,7 +703,8 @@ impl State {
             }
             ServerEvent::ReactionAdded(event) => {
                 let reaction = event.reaction;
-                self.heard_reaction(&event.message_id, &reaction.emoji);
+                self.heard_reaction(&event.message_id);
+                self.confirm_reaction_added(&event.message_id, &reaction);
                 self.reaction_users_changed(Some(&event.message_id));
                 self.edit_rows(
                     context(&event.channel_id, &event.direct_message_group_id),
@@ -714,10 +715,12 @@ impl State {
                         None => dto.reactions.push(reaction.clone()),
                     },
                 );
+                self.reapply_pending_reactions(&event.message_id);
             }
             ServerEvent::ReactionRemoved(event) => {
                 let reactions = event.reactions;
-                self.heard_reaction(&event.message_id, &event.emoji);
+                self.heard_reaction(&event.message_id);
+                self.confirm_reactions(&event.message_id, &reactions);
                 self.reaction_users_changed(Some(&event.message_id));
                 self.edit_rows(
                     context(&event.channel_id, &event.direct_message_group_id),
@@ -725,27 +728,37 @@ impl State {
                     &event.message_id,
                     |dto| dto.reactions = reactions.clone(),
                 );
+                self.reapply_pending_reactions(&event.message_id);
             }
             ServerEvent::MessagePinned(event) => {
-                let conversation = Conversation::Channel {
-                    id: event.channel_id,
-                };
-                self.edit_rows(Some(conversation), None, &event.message_id, |dto| {
-                    dto.pinned = true;
-                    dto.pinned_by = Some(event.pinned_by.clone());
-                    dto.pinned_at = Some(event.pinned_at);
-                });
+                if !self.pin_event(
+                    &event.message_id,
+                    true,
+                    &event.pinned_by,
+                    Some(event.pinned_at),
+                ) {
+                    let conversation = Conversation::Channel {
+                        id: event.channel_id,
+                    };
+                    self.edit_rows(Some(conversation), None, &event.message_id, |dto| {
+                        dto.pinned = true;
+                        dto.pinned_by = Some(event.pinned_by.clone());
+                        dto.pinned_at = Some(event.pinned_at);
+                    });
+                }
                 self.invalidate_for(name);
             }
             ServerEvent::MessageUnpinned(event) => {
-                let conversation = Conversation::Channel {
-                    id: event.channel_id,
-                };
-                self.edit_rows(Some(conversation), None, &event.message_id, |dto| {
-                    dto.pinned = false;
-                    dto.pinned_by = None;
-                    dto.pinned_at = None;
-                });
+                if !self.pin_event(&event.message_id, false, &event.unpinned_by, None) {
+                    let conversation = Conversation::Channel {
+                        id: event.channel_id,
+                    };
+                    self.edit_rows(Some(conversation), None, &event.message_id, |dto| {
+                        dto.pinned = false;
+                        dto.pinned_by = None;
+                        dto.pinned_at = None;
+                    });
+                }
                 self.invalidate_for(name);
             }
             ServerEvent::ThreadReplyCountUpdated(event) => {
