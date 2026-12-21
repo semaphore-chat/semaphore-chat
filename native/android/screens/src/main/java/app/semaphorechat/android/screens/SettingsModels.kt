@@ -69,6 +69,8 @@ object SettingsText {
     const val SOUNDS_IN_ANDROID_SETTINGS = "Sounds in Android settings"
     const val DO_NOT_DISTURB = "Do Not Disturb"
     const val DO_NOT_DISTURB_DESCRIPTION = "No notifications between these times, in this device's time zone."
+    const val DO_NOT_DISTURB_ALL_DAY = "No hours set: no notifications all day."
+    const val ONE_TIME_ERROR = "Set both times, or neither for all day"
     const val FROM = "From"
     const val UNTIL = "Until"
 
@@ -242,9 +244,12 @@ data class NotificationValues(
     val channelLevel: ChannelLevel = ChannelLevel.Mentions,
     val playSound: Boolean = true,
     val doNotDisturb: Boolean = false,
-    val dndStart: String = DEFAULT_DND_START,
-    val dndEnd: String = DEFAULT_DND_END,
+    /** Both empty: no hours are set, so Do Not Disturb is on all day. */
+    val dndStart: String = "",
+    val dndEnd: String = "",
 ) {
+    val noHours: Boolean get() = dndStart.isEmpty() && dndEnd.isEmpty()
+
     /** How many fields differ from [saved] ("2 unsaved changes"). */
     fun changesFrom(saved: NotificationValues): Int = listOf(
         enabled != saved.enabled,
@@ -257,9 +262,15 @@ data class NotificationValues(
     ).count { it }
 
     /** The Do Not Disturb times to mark as wrong: only while the window applies. */
-    val startError: String? get() = if (doNotDisturb && !validTime(dndStart)) SettingsText.TIME_ERROR else null
-    val endError: String? get() = if (doNotDisturb && !validTime(dndEnd)) SettingsText.TIME_ERROR else null
+    val startError: String? get() = timeError(dndStart)
+    val endError: String? get() = timeError(dndEnd)
     val valid: Boolean get() = startError == null && endError == null
+
+    private fun timeError(time: String): String? = when {
+        !doNotDisturb || noHours || validTime(time) -> null
+        time.isEmpty() -> SettingsText.ONE_TIME_ERROR
+        else -> SettingsText.TIME_ERROR
+    }
 }
 
 const val DEFAULT_DND_START = "22:00"

@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Android: saving a notification setting no longer turns an all-day Do Not Disturb into 22:00 to 08:00.** The screen now says when no hours are set, and the hours are changed only when you change them. (#PRNUM)
 - **Android: an instance admin page no longer stays on "loading"** when two updates arrive at almost the same time. (#PRNUM)
 - **Android: the instance role editor and the instance settings ask before unsaved changes are left.** Leaving them by Back or a tap in the settings list now shows the "Careful" bar instead of dropping what you typed. (#1404)
 - **Pins and reactions keep what you chose, in the native apps.** On a slow connection, a message you unpinned right after pinning it could stay pinned, and tapping two reactions quickly could make one of yours disappear from your screen. (#1402)
