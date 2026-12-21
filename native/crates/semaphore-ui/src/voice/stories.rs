@@ -1054,6 +1054,16 @@ fn share_volume_open_light(env: &StoryEnv, window: &mut Window, cx: &mut App) ->
     share_volume_open(env, window, cx)
 }
 
+/// Deafened: the share's speaker is off and says why.
+fn share_volume_deafened(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sharing_call();
+    call.voice.deafened = true;
+    call.voice.participants[2].screen_share_volume_percent = 60;
+    let mut view = StageView::default();
+    view.toggle_spotlight(SHARE_KEY);
+    stage_with_view(call, view, window, cx)
+}
+
 fn crowd(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut people: Vec<_> = (0..12).map(person).collect();
     people[1].speaking = true;
@@ -1159,6 +1169,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-filter-nobody-sharing", filter_nobody_sharing),
         Story::new("voice-self-preview-hover", self_preview_hover),
         Story::new("voice-share-volume-pill", share_volume_pill),
+        Story::new("voice-share-volume-deafened", share_volume_deafened),
         Story::new("voice-share-volume-open", share_volume_open),
         Story::new("voice-share-volume-open-light", share_volume_open_light),
     ]
