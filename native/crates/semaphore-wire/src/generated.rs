@@ -3382,6 +3382,15 @@ pub mod types {
     pub struct DmVoiceCallStartedPayloadDto {
         #[serde(rename = "dmGroupId")]
         pub dm_group_id: ::std::string::String,
+        /**When the call started (epoch ms): the same value the ring push carries,
+        so a device can tell a late copy of one call from a new call. Absent
+        from older servers.*/
+        #[serde(
+            rename = "startedAt",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub started_at: ::std::option::Option<f64>,
         #[serde(rename = "startedBy")]
         pub started_by: ::std::string::String,
         pub starter: DmVoiceCallStarterDto,

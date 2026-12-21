@@ -96,10 +96,14 @@ impl<'a> Iterator for PresenceUsers<'a> {
 #[derive(Default)]
 pub struct W4State {
     pub(crate) incoming: Option<IncomingCallView>,
-    /// The ring that stopped last, as (DM, its expiry): a push for the same call (one that
-    /// expires no later than it) arriving after it stopped must not ring it again. A later call
-    /// in the same DM expires later, so it rings.
-    pub(crate) stopped: Option<(String, u64)>,
+    /// The server's start of the ringing call (`startedAt`, epoch ms), when its event had one:
+    /// the other copy of the same call carries the same start.
+    pub(crate) incoming_started_at_ms: Option<u64>,
+    /// The ring that stopped last, as (DM, its expiry, its server start if it had one): a push
+    /// or socket event for the same call arriving after it stopped must not ring it again.
+    /// A later call in the same DM has a later start, so it rings. Without a start (an older
+    /// server), a push for the same DM that expires no later than it is dropped.
+    pub(crate) stopped: Option<(String, u64, Option<u64>)>,
     /// Soundboard files read so far, by file id. A sound is at most 1 MiB.
     pub(crate) sound_bytes: HashMap<String, Vec<u8>>,
     /// The sound starting now, with its community.
@@ -183,6 +187,14 @@ pub struct W4Platform {
 
 fn notification_tag(dm_group_id: &str) -> String {
     format!("dm-call-{dm_group_id}")
+}
+
+/// The server's start of a `dmVoiceCallStarted` ring (`startedAt`, epoch ms), when the event
+/// carries one: an older server doesn't, so its events behave as they always did.
+fn server_start(started_at: Option<f64>) -> Option<u64> {
+    started_at
+        .filter(|ms| ms.is_finite() && *ms >= 0.0)
+        .map(|ms| ms as u64)
 }
 
 fn name_of(user: &UserView) -> String {
@@ -291,6 +303,23 @@ impl State {
         {
             return;
         }
+        let started_at_ms = server_start(event.started_at);
+        if let Some(start) = started_at_ms {
+            // The call already rang and stopped here (answered, declined, given up), or is one
+            // before it: a late socket copy must not ring again.
+            if self.w4.stopped.as_ref().is_some_and(|(dm, _, stopped)| {
+                *dm == event.dm_group_id && stopped.is_some_and(|stopped| start <= stopped)
+            }) {
+                return;
+            }
+            // Its push copy is already ringing: keep that ring and its 30 s as they are.
+            if self.w4.incoming.as_ref().is_some_and(|call| {
+                call.dm_group_id == event.dm_group_id
+                    && self.w4.incoming_started_at_ms == Some(start)
+            }) {
+                return;
+            }
+        }
         let caller = UserView {
             id: event.starter.id.clone(),
             username: event.starter.username.clone(),
@@ -302,11 +331,18 @@ impl State {
             .w4
             .stopped
             .as_ref()
-            .is_some_and(|(dm, _)| *dm == event.dm_group_id)
+            .is_some_and(|(dm, _, _)| *dm == event.dm_group_id)
         {
             self.w4.stopped = None;
         }
-        self.w4_start_ring(&event.dm_group_id, caller, is_group, now, now + RING_MS);
+        self.w4_start_ring(
+            &event.dm_group_id,
+            caller,
+            is_group,
+            now,
+            now + RING_MS,
+            started_at_ms,
+        );
     }
 
     /// A ring that came by Web Push ([`PushedCallRing`]), for a core that may have missed the
@@ -322,9 +358,22 @@ impl State {
         if self.ringing_for(&ring.dm_group_id) {
             return;
         }
-        if self.w4.stopped.as_ref().is_some_and(|(dm, expires)| {
-            *dm == ring.dm_group_id && now < *expires && ring.expires_at_ms <= *expires
-        }) {
+        // The same call, or one before it, already rang and stopped here (answered, declined,
+        // given up): a late push must not ring again. Both starts are the server's, so its clock
+        // against ours doesn't matter. An older server's socket event has no start: there the
+        // expiry has to tell.
+        if self
+            .w4
+            .stopped
+            .as_ref()
+            .is_some_and(|(dm, expires, started)| {
+                *dm == ring.dm_group_id
+                    && match started {
+                        Some(started) => ring.started_at_ms <= *started,
+                        None => now < *expires && ring.expires_at_ms <= *expires,
+                    }
+            })
+        {
             return;
         }
         if let Some(VoiceRoom::Dm { dm_group_id }) = &self.voice.room
@@ -340,7 +389,14 @@ impl State {
         };
         let is_group = ring.is_group || self.dm_is_group(&ring.dm_group_id);
         let expires_at_ms = ring.expires_at_ms.min(now + RING_MS);
-        self.w4_start_ring(&ring.dm_group_id, caller, is_group, now, expires_at_ms);
+        self.w4_start_ring(
+            &ring.dm_group_id,
+            caller,
+            is_group,
+            now,
+            expires_at_ms,
+            Some(ring.started_at_ms),
+        );
     }
 
     /// A cancel push (`DM_CALL_CANCEL`): that DM's ring stops, whatever the reason.
@@ -359,6 +415,7 @@ impl State {
         is_group: bool,
         now: u64,
         expires_at_ms: u64,
+        started_at_ms: Option<u64>,
     ) {
         let caller_name = name_of(&caller);
         let group_name = self.dm_name(dm_group_id, caller_name.clone());
@@ -394,6 +451,7 @@ impl State {
                 sent_at_ms: None,
             },
         });
+        self.w4.incoming_started_at_ms = started_at_ms;
         self.w4.incoming = Some(IncomingCallView {
             dm_group_id: dm_group_id.to_owned(),
             group_name,
@@ -431,8 +489,9 @@ impl State {
     }
 
     pub(crate) fn w4_stop_ring(&mut self) {
+        let started_at_ms = self.w4.incoming_started_at_ms.take();
         if let Some(call) = self.w4.incoming.take() {
-            self.w4.stopped = Some((call.dm_group_id.clone(), call.expires_at_ms));
+            self.w4.stopped = Some((call.dm_group_id.clone(), call.expires_at_ms, started_at_ms));
             self.push_event(CoreEvent::WithdrawNotifications {
                 tag: notification_tag(&call.dm_group_id),
                 read: None,
@@ -544,6 +603,7 @@ impl State {
     /// The session is ending: take its ring down.
     pub(crate) fn w4_signed_out(&mut self) {
         self.w4_stop_ring();
+        self.w4.incoming_started_at_ms = None;
         self.w4.stopped = None;
     }
 

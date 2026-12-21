@@ -229,6 +229,7 @@ pub(crate) fn dm_join(inner: &Inner, group_id: &str, user_id: &str, members: &[S
                     "displayName": user.display_name,
                     "avatarUrl": user.avatar_url,
                 },
+                "startedAt": inner.now().as_millisecond(),
             }),
         );
     } else {

@@ -18449,6 +18449,10 @@
       "DmVoiceCallStartedPayloadDto": {
         "type": "object",
         "properties": {
+          "startedAt": {
+            "type": "number",
+            "description": "When the call started (epoch ms): the same value the ring push carries,\nso a device can tell a late copy of one call from a new call. Absent\nfrom older servers."
+          },
           "dmGroupId": {
             "type": "string"
           },

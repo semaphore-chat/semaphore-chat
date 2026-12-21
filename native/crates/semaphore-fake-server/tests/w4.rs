@@ -80,6 +80,10 @@ async fn the_first_refresh_starts_the_call_for_every_member_and_later_joins_are_
     assert_eq!(started["dmGroupId"], dm.as_str());
     assert_eq!(started["startedBy"], id("me").as_str());
     assert_eq!(started["starter"]["id"], id("me").as_str());
+    assert!(
+        started["startedAt"].as_u64().is_some(),
+        "the call's start, as the backend sends it"
+    );
     assert_eq!(heard[1][1].1["user"]["id"], id("u-samira").as_str());
 
     let (_, presence) = get(
