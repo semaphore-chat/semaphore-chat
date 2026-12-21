@@ -235,6 +235,8 @@ pub struct W4Platform {
     pub(crate) last_status: VoiceStatus,
     /// Everyone but me in the call's room, by room id, once its presence was known while connected.
     pub(crate) roster: Option<(String, BTreeSet<String>)>,
+    /// Whether I'm server-muted in the call's room, by room id, as last seen.
+    pub(crate) server_muted: Option<(String, bool)>,
 }
 
 fn notification_tag(dm_group_id: &str) -> String {
@@ -811,6 +813,7 @@ impl State {
         }
 
         self.w4_roster();
+        self.w4_server_mute();
         self.w4_replay();
     }
 
@@ -859,6 +862,39 @@ impl State {
             }
         }
         self.w4_platform.roster = Some((room.id().to_owned(), others));
+    }
+
+    /// The error sound when a moderator mutes me, as the web's `useServerMuteEffect`: only a
+    /// change seen during the call, so joining already muted is silent.
+    fn w4_server_mute(&mut self) {
+        if !matches!(
+            self.voice.status,
+            VoiceStatus::Connected | VoiceStatus::Reconnecting
+        ) {
+            self.w4_platform.server_muted = None;
+            return;
+        }
+        let Some(room) = self.voice.room.clone() else {
+            return;
+        };
+        let me = self.me_id();
+        let Some(muted) = self.room_presence(&room).and_then(|users| {
+            users
+                .into_iter()
+                .find(|user| user.id == me)
+                .map(|user| user.is_server_muted)
+        }) else {
+            return;
+        };
+        let before = self
+            .w4_platform
+            .server_muted
+            .replace((room.id().to_owned(), muted));
+        if muted && before.is_some_and(|(id, was)| id == room.id() && !was) {
+            self.push_event(CoreEvent::Sound {
+                cue: SoundCue::Error,
+            });
+        }
     }
 
     /// Starts the replay buffer once our share in a channel call is published (with its audio

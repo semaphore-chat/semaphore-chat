@@ -102,6 +102,10 @@ pub enum SoundCue {
     ScreenShareStarted,
     ScreenShareStopped,
     ScreenShareFailed,
+    Undeafened,
+    CameraOn,
+    CameraOff,
+    Error,
 }
 
 #[uniffi::remote(Record)]
