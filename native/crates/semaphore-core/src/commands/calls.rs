@@ -28,7 +28,7 @@ use crate::model::{
     Conversation, ErrorView, IncomingCallView, JoinFailure, LoadState, LocalShare,
     MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
     REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState, ShareVp8Reason, SoundCue, UserView, ViewKey,
-    VoiceDiagnosticEvent, VoiceJoinOptions, VoiceRoom, VoiceStatus,
+    VoiceDiagnosticEvent, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus,
 };
 use crate::platform::{CoreError, CoreEvent, KeepAwake};
 use crate::resync::unavailable;
@@ -106,6 +106,18 @@ pub(crate) struct CallStart {
     local_ms: u64,
 }
 
+/// A ring Accept is answering.
+#[derive(Debug)]
+pub(crate) struct Answering {
+    call: IncomingCallView,
+    start: Option<CallStart>,
+    /// The join's genuine failures so far, to tell a failure of this join from none.
+    failed_at: Option<u64>,
+    /// The server said the call is over (the caller hung up, it was answered or declined on
+    /// another device) while the join ran: nothing rings again.
+    over: bool,
+}
+
 /// A ring that stopped, or the call we were in when its ring came.
 #[derive(Debug)]
 pub(crate) struct StoppedRing {
@@ -137,6 +149,9 @@ pub struct W4State {
     pub(crate) incoming: Option<IncomingCallView>,
     /// The ringing call's start, for telling its copies: the socket's and the push's.
     pub(crate) incoming_call: Option<CallStart>,
+    /// The ring that Accept is answering, while its join runs: it is no longer ringing, but if the
+    /// join fails it rings again (`Core::accept_incoming_call`), unless it is over by then.
+    pub(crate) answering: Option<Answering>,
     /// The call that rang here last, by DM, once it stopped ringing (`State::w4_seen`).
     pub(crate) stopped: HashMap<String, StoppedRing>,
     /// Soundboard files read so far, by file id. A sound is at most 1 MiB.
@@ -450,9 +465,7 @@ impl State {
 
     /// A cancel push (`DM_CALL_CANCEL`): that DM's ring stops, whatever the reason.
     pub(crate) fn w4_pushed_cancel(&mut self, dm_group_id: &str) {
-        if self.ringing_for(dm_group_id) {
-            self.w4_stop_ring(RingStop::Server);
-        }
+        self.w4_over(dm_group_id);
     }
 
     /// Rings for `dm_group_id`, replacing any other ring: the OS notification, the view, and the
@@ -537,6 +550,42 @@ impl State {
         }
     }
 
+    /// Accept's join finished (`Core::accept_incoming_call`): a failed one rings again.
+    pub(crate) fn w4_answered(&mut self, dm_group_id: &str, joined: bool, now: u64) {
+        let Some(answering) = self.w4.answering.take() else {
+            return;
+        };
+        if answering.call.dm_group_id != dm_group_id || joined {
+            return;
+        }
+        // A failure of this join, recorded by `join_room`: a join that was replaced or left (by the
+        // user, a newer ring or a call started meanwhile) records none and is nobody's to undo.
+        let failed =
+            self.w4.diagnostics.last_failure.as_ref().map(|f| f.at_ms) != answering.failed_at;
+        let in_that_call = matches!(&self.voice.room, Some(VoiceRoom::Dm { dm_group_id: room }) if room == dm_group_id);
+        if !failed
+            || answering.over
+            || now >= answering.call.expires_at_ms
+            || self.w4.incoming.is_some()
+            || in_that_call
+            || self.me.is_none()
+        {
+            return;
+        }
+        let call = answering.call;
+        let start = answering.start.unwrap_or(CallStart {
+            server_ms: None,
+            local_ms: now,
+        });
+        self.w4_start_ring(
+            dm_group_id,
+            call.caller,
+            call.is_group,
+            start,
+            call.expires_at_ms,
+        );
+    }
+
     pub(crate) fn w4_stop_ring(&mut self, by: RingStop) {
         let start = self.w4.incoming_call.take();
         if let Some(call) = self.w4.incoming.take() {
@@ -567,7 +616,9 @@ impl State {
 
     /// The ringing DM's presence is known or changed: nobody but me left means the caller gave up.
     pub(crate) fn w4_ring_presence(&mut self, dm_group_id: &str) {
-        if !self.ringing_for(dm_group_id) || self.w4.answer_dirty {
+        if (!self.ringing_for(dm_group_id) && !self.answering_for(dm_group_id))
+            || self.w4.answer_dirty
+        {
             return;
         }
         let me = self.me_id().to_owned();
@@ -576,7 +627,29 @@ impl State {
             .dm_voice_presence(&keys::scoped(keys::DM_VOICE_PRESENCE, dm_group_id))
             .is_some_and(|presence| presence.users.iter().all(|user| user.id == me));
         if empty {
+            self.w4_over(dm_group_id);
+        }
+    }
+
+    fn answering_for(&self, dm_group_id: &str) -> bool {
+        self.w4
+            .answering
+            .as_ref()
+            .is_some_and(|answering| answering.call.dm_group_id == dm_group_id)
+    }
+
+    /// The server says this DM's call is over for this device: its ring stops, and one Accept is
+    /// answering won't ring again if its join fails.
+    fn w4_over(&mut self, dm_group_id: &str) {
+        if self.ringing_for(dm_group_id) {
             self.w4_stop_ring(RingStop::Server);
+        } else if let Some(answering) = self
+            .w4
+            .answering
+            .as_mut()
+            .filter(|answering| answering.call.dm_group_id == dm_group_id)
+        {
+            answering.over = true;
         }
     }
 
@@ -610,9 +683,10 @@ impl State {
             }
         };
         if joined.is_some() {
-            // Answered on another of my devices.
-            if user_id == self.me_id() && self.ringing_for(dm_group_id) {
-                self.w4_stop_ring(RingStop::Server);
+            // Answered on another of my devices. (While my own answer's join runs this is also
+            // what my own join looks like, which only matters if that join then fails.)
+            if user_id == self.me_id() {
+                self.w4_over(dm_group_id);
             }
         } else if cached {
             self.w4_ring_presence(dm_group_id);
@@ -620,9 +694,10 @@ impl State {
             .w4
             .incoming
             .as_ref()
+            .or(self.w4.answering.as_ref().map(|answering| &answering.call))
             .is_some_and(|call| call.dm_group_id == dm_group_id && call.caller.id == user_id)
         {
-            self.w4_stop_ring(RingStop::Server);
+            self.w4_over(dm_group_id);
         }
     }
 
@@ -633,9 +708,7 @@ impl State {
     /// can't be wrong here.
     pub(crate) fn w4_declined(&mut self, event: &wire::DmVoiceCallDeclinedPayloadDto) {
         if event.user_id == self.me_id() {
-            if self.ringing_for(&event.dm_group_id) {
-                self.w4_stop_ring(RingStop::Server);
-            }
+            self.w4_over(&event.dm_group_id);
             return;
         }
         if event.is_group {
@@ -645,7 +718,8 @@ impl State {
             && *dm_group_id == event.dm_group_id
         {
             // The caller waited in this room for an answer that won't come.
-            self.w5a_end_call();
+            self.voice_lost_because(Some(VoiceEndReason::CallDeclined), None);
+            self.push_effect(Effect::EndCall);
         }
     }
 
@@ -653,13 +727,12 @@ impl State {
     /// stops. A call this device is in doesn't end here: its own presence would have kept the
     /// call from reading empty.
     pub(crate) fn w4_ended(&mut self, dm_group_id: &str) {
-        if self.ringing_for(dm_group_id) {
-            self.w4_stop_ring(RingStop::Server);
-        }
+        self.w4_over(dm_group_id);
     }
 
     /// The session is ending: take its ring down.
     pub(crate) fn w4_signed_out(&mut self) {
+        self.w4.answering = None;
         self.w4_stop_ring(RingStop::Server);
         self.w4.stopped.clear();
     }
@@ -938,15 +1011,32 @@ impl Core {
         self.read(|state| state.w4.incoming.clone())
     }
 
-    /// Answers the ringing call: stops the ring and joins it (`join_dm_call`).
+    /// Answers the ringing call: stops the ring and joins it (`join_dm_call`). If the join fails
+    /// while the caller is still calling, the ring comes back (its sound, its notification, its
+    /// banner, with the time it had left), so Accept can be pressed again. It does not when the
+    /// call is over by then (the caller hung up, or it was answered or declined on another
+    /// device), when the ring ran out, when another call rings now, or when the join was only
+    /// replaced or left by the user.
     pub async fn accept_incoming_call(&self) -> Result<(), CoreError> {
         let call = self.write(|state, _| {
             let call = state.w4.incoming.clone();
+            let start = state.w4.incoming_call;
             state.w4_stop_ring(RingStop::Here);
+            if let Some(call) = &call {
+                state.w4.answering = Some(Answering {
+                    call: call.clone(),
+                    start,
+                    failed_at: state.w4.diagnostics.last_failure.as_ref().map(|f| f.at_ms),
+                    over: false,
+                });
+            }
             call
         });
         let call = call.ok_or_else(|| unavailable("answering with no call ringing"))?;
-        self.join_dm_call(call.dm_group_id).await
+        let dm_group_id = call.dm_group_id.clone();
+        let result = self.join_dm_call(call.dm_group_id).await;
+        self.write(|state, now| state.w4_answered(&dm_group_id, result.is_ok(), now));
+        result
     }
 
     /// Stops the ring and tells the server, best-effort: the caller's 1:1 call ends there

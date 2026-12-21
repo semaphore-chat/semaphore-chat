@@ -5,9 +5,9 @@ use crate::cache::keys;
 use crate::client::{Core, Effect, JoinFailureReport, State};
 use crate::model::{
     JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    ShareVideoCodec, ShareVp8Reason, SoundCue, UserView, VideoDemand, ViewKey, VoiceEnded,
-    VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
-    VoiceView, WatchedStream,
+    ShareVideoCodec, ShareVp8Reason, SoundCue, UserView, VideoDemand, ViewKey, VoiceEndReason,
+    VoiceEnded, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom,
+    VoiceStatus, VoiceView, WatchedStream,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -86,6 +86,15 @@ impl State {
     /// The call ended and the user didn't ask: the engine lost it, or core learned it can't come
     /// back. What Retry needs is kept in `ended`, and the server hears we left the channel.
     pub(crate) fn voice_lost(&mut self, error: Option<String>) {
+        self.voice_lost_because(None, error);
+    }
+
+    /// [`Self::voice_lost`] with the reason core knows (`None`: from what the engine said).
+    pub(crate) fn voice_lost_because(
+        &mut self,
+        reason: Option<VoiceEndReason>,
+        error: Option<String>,
+    ) {
         let channel_id = self.voice.channel_id.take();
         let room = self.voice.room.take();
         let was = self.voice.status;
@@ -100,6 +109,12 @@ impl State {
             error: error.clone(),
             ended: room.clone().map(|room| VoiceEnded {
                 room,
+                reason: reason.unwrap_or_else(|| {
+                    VoiceEndReason::of_engine_end(
+                        was == VoiceStatus::Reconnecting,
+                        error.as_deref(),
+                    )
+                }),
                 while_reconnecting: was == VoiceStatus::Reconnecting,
                 error: error.clone(),
                 options,
@@ -214,6 +229,31 @@ impl Core {
             Some(options),
         )
         .await
+    }
+
+    /// When my community timeout ends, while I'm in a channel's call and one runs: from the
+    /// channel capabilities the community's screens already load (nothing is fetched here), so
+    /// the call bar can say "you can listen until ...". `None` in a DM call, with no timeout, or
+    /// while those capabilities haven't arrived. `ViewKey::Voice` doesn't say when it changes:
+    /// read it with the call.
+    pub fn voice_timed_out_until_ms(&self) -> Option<i64> {
+        self.read(|state| {
+            let Some(VoiceRoom::Channel {
+                channel_id,
+                community_id: Some(community_id),
+            }) = &state.voice.room
+            else {
+                return None;
+            };
+            state
+                .cache
+                .capabilities(&keys::scoped(keys::CAPABILITIES, community_id))?
+                .channels
+                .iter()
+                .find(|capability| capability.channel_id == *channel_id)?
+                .timed_out_until
+                .map(|at| at.as_millisecond())
+        })
     }
 
     /// A voice channel this user isn't in, as the pre-join screen shows it: who's here, which join
@@ -884,7 +924,12 @@ impl Core {
             {
                 return;
             }
-            state.voice_lost(Some(error.message.clone()));
+            let reason = if error.status == 404 {
+                VoiceEndReason::ChannelNotFound
+            } else {
+                VoiceEndReason::AccessLost
+            };
+            state.voice_lost_because(Some(reason), Some(error.message.clone()));
             state.push_effect(Effect::EndCall);
         });
     }

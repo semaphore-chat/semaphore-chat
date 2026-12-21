@@ -3,8 +3,8 @@
 
 use super::connection::ConnectionBars;
 use super::model::{
-    ShareLook, VoiceController, VoiceStageModel, bar_subtitle, camera_label, mic_blocked_reason,
-    screen_label,
+    ShareLook, VoiceController, VoiceStageModel, bar_subtitle, camera_label_for, cannot_speak,
+    mic_blocked_reason, screen_label_for, speak_blocked_reason,
 };
 use super::soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
 use crate::kit::{
@@ -58,7 +58,7 @@ fn share_button(
     id: &'static str,
     glyph: LoungeIcon,
     look: ShareLook,
-    label: &'static str,
+    label: String,
     sem: &Sem,
     toggle: impl Fn() + 'static,
 ) -> IconButton {
@@ -236,9 +236,19 @@ pub(super) fn voice_bar(
                         .children(if narrow {
                             // No room for the subtitle on a phone, but a server mute must say why
                             // the mic is greyed: there's no hover to show a tooltip.
-                            voice.server_muted.then(|| {
-                                type_text(t::TEXT_META, "Muted by a moderator")
-                                    .text_color(sem.role.danger)
+                            let (reason, tone) = if voice.server_muted {
+                                (Some("Muted by a moderator".to_owned()), sem.role.danger)
+                            } else {
+                                (
+                                    cannot_speak(voice).then(|| {
+                                        speak_blocked_reason(model.timed_out_until.as_deref())
+                                    }),
+                                    sem.role.text_secondary,
+                                )
+                            };
+                            reason.map(|reason| {
+                                type_text(t::TEXT_META, reason)
+                                    .text_color(tone)
                                     .truncate()
                                     .into_any_element()
                             })
@@ -264,7 +274,7 @@ pub(super) fn voice_bar(
             model.stats,
         ));
 
-    let blocked = mic_blocked_reason(voice);
+    let blocked = mic_blocked_reason(voice, model.timed_out_until.as_deref());
     let live = blocked.is_none() && (!(voice.muted || ptt_idle) || ptt_held);
     let mic_icon = if live {
         LoungeIcon::Mic
@@ -274,12 +284,12 @@ pub(super) fn voice_bar(
     let muted = voice.muted;
     let mic_controller = controller.clone();
     let push_to_talk = model.ptt.is_some();
-    let said = blocked;
+    let said = blocked.clone();
     let mut mic = IconButton::new(
         "voice-mic",
         mic_icon,
         // A server mute keeps the reason as the button's name, so it is always discoverable.
-        said.unwrap_or(mic_name(muted)),
+        said.clone().unwrap_or_else(|| mic_name(muted).to_owned()),
     )
     .selected(blocked.is_none() && (voice.muted || ptt_idle))
     .variant(if ptt_held {
@@ -289,8 +299,8 @@ pub(super) fn voice_bar(
     })
     .unavailable(blocked.is_some())
     .on_unavailable_press(move |_, window, cx| {
-        if let Some(said) = said {
-            announce(said, Politeness::Polite, window, cx);
+        if let Some(said) = &said {
+            announce(said.clone(), Politeness::Polite, window, cx);
         }
     });
     // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
@@ -323,7 +333,7 @@ pub(super) fn voice_bar(
             LoungeIcon::VideoOff
         },
         camera_look,
-        camera_label(camera_look),
+        camera_label_for(camera_look, model.timed_out_until.as_deref()),
         &sem,
         move || camera_controller.set_camera(camera_look != ShareLook::On),
     );
@@ -333,7 +343,7 @@ pub(super) fn voice_bar(
         "voice-share",
         LoungeIcon::ScreenShare,
         screen_look,
-        screen_label(screen_look),
+        screen_label_for(screen_look, model.timed_out_until.as_deref()),
         &sem,
         move || screen_controller.toggle_screen_share(),
     );

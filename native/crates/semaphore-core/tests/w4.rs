@@ -280,6 +280,136 @@ async fn accepting_leaves_the_channel_call_and_joins_the_dm_call() {
     );
 }
 
+/// Accept pressed with the join held, then failing once released: what the ring does by then is
+/// what the test is about. `meanwhile` runs while the join waits.
+async fn answering_that_fails(rig: &mut Rig, meanwhile: impl FnOnce(&mut Rig)) -> CoreError {
+    let hold = rig.backend.w4.hold("dm_token");
+    rig.backend
+        .w4
+        .fail_next("dm_token", refusal(403, "FORBIDDEN"));
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    assert_eq!(rig.core.incoming_call(), None, "the ring stops at Accept");
+    meanwhile(rig);
+    hold.send(()).unwrap();
+    let error = join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    error
+}
+
+#[tokio::test]
+async fn a_failed_answer_rings_again_while_the_caller_is_calling() {
+    let mut rig = ringing(DM, "bob").await;
+    let rang = rig.core.incoming_call().expect("ringing");
+    let hold = rig.backend.w4.hold("dm_token");
+    rig.backend
+        .w4
+        .fail_next("dm_token", refusal(403, "FORBIDDEN"));
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    let events = rig.settle().await;
+
+    // The same call rings again, with the time it had left, and the ring sound and the OS
+    // notification come back with it.
+    assert_eq!(rig.core.incoming_call(), Some(rang));
+    assert_eq!(
+        cues(&events),
+        vec![SoundCue::IncomingRingStop, SoundCue::IncomingRingStart]
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CoreEvent::Notify { notification } if notification.kind == NotificationKind::IncomingCall
+    )));
+    assert_eq!(rig.core.voice().room, None);
+    assert_eq!(
+        rig.core.voice_diagnostics().last_failure.map(|f| f.class),
+        Some(JoinFailureClass::Permission)
+    );
+
+    // Accept can be pressed again, and now it works.
+    rig.core.accept_incoming_call().await.unwrap();
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    assert_eq!(rig.core.voice().status, VoiceStatus::Connected);
+    assert!(cues(&events).contains(&SoundCue::IncomingRingStop));
+}
+
+#[tokio::test]
+async fn a_failed_answer_does_not_ring_when_the_caller_hung_up_meanwhile() {
+    let mut rig = ringing(DM, "bob").await;
+    answering_that_fails(&mut rig, |rig| rig.core.ingest(dm_left(DM, "bob"))).await;
+    assert_eq!(rig.core.incoming_call(), None, "nobody is calling");
+}
+
+#[tokio::test]
+async fn a_failed_answer_does_not_ring_when_the_call_was_answered_elsewhere_meanwhile() {
+    let mut rig = ringing(DM, "bob").await;
+    answering_that_fails(&mut rig, |rig| rig.core.ingest(dm_joined(DM, ME))).await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn a_failed_answer_does_not_ring_when_a_cancel_push_came_meanwhile() {
+    let mut rig = ringing(DM, "bob").await;
+    answering_that_fails(&mut rig, |rig| rig.core.push_call_cancelled(DM.into())).await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
+#[tokio::test]
+async fn a_failed_answer_does_not_ring_when_the_ring_ran_out_meanwhile() {
+    let mut rig = ringing(DM, "bob").await;
+    answering_that_fails(&mut rig, |rig| rig.clock.advance(RING_MS)).await;
+    assert_eq!(rig.core.incoming_call(), None, "no ring stays forever");
+}
+
+#[tokio::test]
+async fn a_failed_answer_leaves_another_call_that_rings_now_alone() {
+    let mut rig = ringing(DM, "bob").await;
+    rig.backend.w4.answer("dm_users", json!([presence("cat")]));
+    answering_that_fails(&mut rig, |rig| rig.core.ingest(started(OTHER_DM, "cat"))).await;
+    let ringing = rig.core.incoming_call().expect("the newer call rings");
+    assert_eq!(ringing.dm_group_id, OTHER_DM);
+}
+
+#[tokio::test]
+async fn an_answer_the_user_left_does_not_ring_again() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_token");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    rig.core.leave_voice().await.unwrap();
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(
+        rig.core.incoming_call(),
+        None,
+        "no failed join, nothing to undo"
+    );
+}
+
+#[tokio::test]
+async fn signing_out_during_an_answer_leaves_no_ring_behind() {
+    let mut rig = ringing(DM, "bob").await;
+    let hold = rig.backend.w4.hold("dm_token");
+    rig.backend
+        .w4
+        .fail_next("dm_token", refusal(403, "FORBIDDEN"));
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.accept_incoming_call().await });
+    tokio::task::yield_now().await;
+    rig.core.sign_out().await.unwrap();
+    hold.send(()).unwrap();
+    join.await.unwrap().unwrap_err();
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+}
+
 #[tokio::test]
 async fn an_answer_on_another_device_stops_the_ring() {
     let mut rig = ringing(DM, "bob").await;

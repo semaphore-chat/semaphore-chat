@@ -194,11 +194,64 @@ pub struct VoiceView {
     pub ended: Option<VoiceEnded>,
 }
 
+/// Why a call ended on its own, sorted as the web's `VoiceEndReason` is. The first three are the
+/// engine's `DisconnectReason`s the server meant (the call is not rejoined); the rest are core's
+/// own findings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VoiceEndReason {
+    /// Joined from another device (LiveKit `DuplicateIdentity`).
+    DuplicateIdentity,
+    /// A moderator removed me from the call (LiveKit `ParticipantRemoved`).
+    ParticipantRemoved,
+    /// The server closed the room (LiveKit `RoomDeleted`).
+    RoomDeleted,
+    /// The connection was lost and rejoining gave up.
+    ReconnectFailed,
+    /// Rejoining was refused (403): access to the channel is gone.
+    AccessLost,
+    /// Rejoining found no such channel (404).
+    ChannelNotFound,
+    /// The session ended.
+    SessionExpired,
+    /// The other person declined my 1:1 call.
+    CallDeclined,
+    /// Anything else.
+    #[default]
+    Other,
+}
+
+impl VoiceEndReason {
+    /// The reason an engine's end report names. The engine writes the `Debug` text of LiveKit's
+    /// `DisconnectReason` for the endings the server meant, so only those three are known here.
+    pub fn from_engine_error(error: &str) -> Option<Self> {
+        match error {
+            "DuplicateIdentity" => Some(Self::DuplicateIdentity),
+            "ParticipantRemoved" => Some(Self::ParticipantRemoved),
+            "RoomDeleted" => Some(Self::RoomDeleted),
+            _ => None,
+        }
+    }
+
+    /// How a call ended, given what the engine said: what it names, else a
+    /// connection that was lost while rejoining, else nothing special.
+    pub fn of_engine_end(was_reconnecting: bool, error: Option<&str>) -> Self {
+        error
+            .and_then(Self::from_engine_error)
+            .unwrap_or(if was_reconnecting {
+                Self::ReconnectFailed
+            } else {
+                Self::Other
+            })
+    }
+}
+
 /// How a call ended on its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceEnded {
     /// The room it was in, for Retry.
     pub room: VoiceRoom,
+    /// Why it ended.
+    pub reason: VoiceEndReason,
     /// It was rejoining when it ended: the connection was lost and could not come back.
     pub while_reconnecting: bool,
     /// What the engine said, as `error`.

@@ -36,7 +36,8 @@ use semaphore_core::model::{
     ReactionUsers, ReactionView, ReplyToView, ScreenShareRequest, SearchHit, SearchScope, SegKind,
     SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
     TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand,
-    VideoTrackView, ViewKey, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
+    VideoTrackView, ViewKey, VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView,
+    WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
@@ -469,9 +470,23 @@ pub struct VoiceView {
 #[uniffi::remote(Record)]
 pub struct VoiceEnded {
     pub room: VoiceRoom,
+    pub reason: VoiceEndReason,
     pub while_reconnecting: bool,
     pub error: Option<String>,
     pub options: VoiceJoinOptions,
+}
+
+#[uniffi::remote(Enum)]
+pub enum VoiceEndReason {
+    DuplicateIdentity,
+    ParticipantRemoved,
+    RoomDeleted,
+    ReconnectFailed,
+    AccessLost,
+    ChannelNotFound,
+    SessionExpired,
+    CallDeclined,
+    Other,
 }
 
 #[uniffi::remote(Enum)]
