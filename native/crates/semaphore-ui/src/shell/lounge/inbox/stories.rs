@@ -278,6 +278,68 @@ struct Scene {
     friends_open: bool,
     /// More mentions on the server: the "Load more" row.
     has_more: bool,
+    /// Who in a group is around, as the group aside shows it.
+    around: Around,
+}
+
+/// How a group's presence reads in a story.
+#[derive(Clone, Copy, PartialEq)]
+enum Around {
+    /// Some online, some idle, some offline, in turn.
+    Mixed,
+    AllOffline,
+    /// The online map hasn't loaded.
+    Loading,
+    Failed,
+}
+
+/// A group that scrolls: forty people.
+fn big_group() -> DmRow {
+    let members = (0..40)
+        .map(|n| {
+            person(
+                &format!("big{n}"),
+                &format!("person{n}"),
+                &format!("Person {n:02}"),
+            )
+        })
+        .collect();
+    dm(
+        "dm-big",
+        Some("Everyone"),
+        members,
+        Some(("u-big1", "see you all there", NOW - 5 * HOUR)),
+        0,
+        false,
+    )
+}
+
+fn presence_of_scene(row: &DmRow, around: Around) -> Option<semaphore_core::model::DmPresence> {
+    use semaphore_core::model::{DmPersonPresence, DmPresence};
+    let people = |state: LoadState, mix: bool| {
+        let people = row
+            .members
+            .iter()
+            .enumerate()
+            .map(|(index, user)| DmPersonPresence {
+                user_id: user.id.clone(),
+                online: mix && index % 3 != 2,
+                idle: mix && index % 3 == 1,
+            })
+            .chain([DmPersonPresence {
+                user_id: "u-me".into(),
+                online: true,
+                idle: false,
+            }])
+            .collect();
+        Some(DmPresence { state, people })
+    };
+    match around {
+        Around::Mixed => people(LoadState::Ready, true),
+        Around::AllOffline => people(LoadState::Ready, false),
+        Around::Loading => None,
+        Around::Failed => people(failing(), false),
+    }
 }
 
 fn base() -> Scene {
@@ -294,6 +356,7 @@ fn base() -> Scene {
         friends_online: 0,
         friends_open: false,
         has_more: false,
+        around: Around::Mixed,
     }
 }
 
@@ -465,7 +528,13 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         inbox.set_selected(scene.selected.map(str::to_owned), cx);
     });
     let aside = cx.new(DmAside::new);
-    aside.update(cx, |aside, cx| aside.set_state(aside_state, Some(me), cx));
+    let presence = selected
+        .as_ref()
+        .and_then(|row| presence_of_scene(row, scene.around));
+    aside.update(cx, |aside, cx| {
+        aside.set_presence(presence, cx);
+        aside.set_state(aside_state, Some(me), cx)
+    });
     let _ = window;
     cx.new(|_| Demo {
         inbox,
@@ -607,5 +676,29 @@ pub(crate) fn stories() -> Vec<Story> {
             selected: Some("dm-launch"),
             ..base()
         })),
+        story!("shell-inbox-dm-group-all-offline", || Scene {
+            selected: Some("dm-launch"),
+            around: Around::AllOffline,
+            ..base()
+        }),
+        story!("shell-inbox-dm-group-presence-loading", || Scene {
+            selected: Some("dm-launch"),
+            around: Around::Loading,
+            ..base()
+        }),
+        story!("shell-inbox-dm-group-presence-failed", || Scene {
+            selected: Some("dm-launch"),
+            around: Around::Failed,
+            ..base()
+        }),
+        story!("shell-inbox-dm-group-big", || {
+            let mut dms = conversations();
+            dms.push(big_group());
+            Scene {
+                dms,
+                selected: Some("dm-big"),
+                ..base()
+            }
+        }),
     ]
 }

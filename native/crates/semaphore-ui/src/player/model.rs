@@ -286,6 +286,47 @@ pub fn video_box(width: Option<u32>, height: Option<u32>) -> (f32, f32) {
     }
 }
 
+/// What a video's control bar has room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarParts {
+    pub download: bool,
+    pub expand: bool,
+    pub mute: bool,
+    pub time: bool,
+    pub volume: bool,
+}
+
+/// The bar's sides and the gap between its rows (padding 8 each side, 6 inside).
+const BAR_PADDING: f32 = 28.;
+/// One small icon button and the gap after it.
+const BAR_BUTTON: f32 = 36.;
+/// The caption text, per character, and the gap after the time.
+const BAR_TIME_CHAR: f32 = 6.;
+const BAR_TIME_GAP: f32 = 4.;
+/// The volume slider and its margins.
+const BAR_VOLUME: f32 = 76.;
+
+/// Which controls fit a bar `width` wide, the time label `time_chars` long. Play always stays;
+/// then Download, the time, Mute, Expand, and last the volume slider (the up and down keys
+/// still change the volume).
+pub fn bar_parts(width: f32, time_chars: usize) -> BarParts {
+    let mut room = width - BAR_PADDING - BAR_BUTTON;
+    let mut take = |need: f32| {
+        let fits = room >= need;
+        if fits {
+            room -= need;
+        }
+        fits
+    };
+    BarParts {
+        download: take(BAR_BUTTON),
+        time: take(time_chars as f32 * BAR_TIME_CHAR + BAR_TIME_GAP),
+        mute: take(BAR_BUTTON),
+        expand: take(BAR_BUTTON),
+        volume: take(BAR_VOLUME),
+    }
+}
+
 /// The surface key the call tiles' `VideoFrames` holds this attachment's frames under.
 pub fn surface_key(file_id: &str) -> String {
     format!("player:{file_id}")

@@ -37,3 +37,21 @@ pub struct DmList {
     pub state: LoadState,
     pub rows: Vec<DmRow>,
 }
+
+/// One person's presence in a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmPersonPresence {
+    pub user_id: String,
+    pub online: bool,
+    /// Online and idle. Never true when offline.
+    pub idle: bool,
+}
+
+/// Who in a conversation is around, this user included (`Core::dm_presence`). `ViewKey::
+/// DirectMessages` says when to read again. Until `state` is `Ready` the online map hasn't
+/// loaded, so everyone but this user would read as offline: show a loading face instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmPresence {
+    pub state: LoadState,
+    pub people: Vec<DmPersonPresence>,
+}

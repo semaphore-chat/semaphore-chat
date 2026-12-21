@@ -441,6 +441,99 @@ fn queued_body(_: &mut Window, _: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+fn thumb(id: &'static str, name: &'static str, detail: &'static str, rgb: u32) -> AttachmentTile {
+    queued(id, name, detail).src(picture(640, 480, rgb))
+}
+
+/// The tray over the field, with picture thumbnails: one, several beside files, a long name, an
+/// upload on its way and a failed one.
+fn tray_body(window: &mut Window, cx: &mut App) -> AnyElement {
+    let one = full("tray-one", "", window, cx)
+        .can_send(true)
+        .attachments([thumb("one-a", "sunset.png", "1.2 MB", 0xffa366)]);
+    let mixed = full("tray-mixed", "look at these", window, cx)
+        .can_send(true)
+        .attachments([
+            thumb("m-a", "sunset.png", "1.2 MB", 0xffa366),
+            thumb("m-b", "harbour.jpg", "3.4 MB", 0x66a3ff),
+            queued("m-c", "notes.txt", "2.1 KB"),
+            thumb("m-d", "lake.webp", "800 KB", 0x66ffa3),
+            queued("m-e", "quarterly-report.pdf", "4 MB"),
+        ]);
+    let long = full("tray-long", "", window, cx)
+        .can_send(true)
+        .attachments([thumb(
+            "l-a",
+            "a-photo-with-a-very-long-name-from-the-summer-trip-to-the-coast-final-v2.jpg",
+            "5 MB",
+            0xd966ff,
+        )]);
+    let uploading = full("tray-uploading", "", window, cx)
+        .can_send(true)
+        .attachments([
+            thumb("u-a", "sunset.png", "1.2 MB", 0xffa366).progress(42.),
+            thumb("u-b", "harbour.jpg", "3.4 MB", 0x66a3ff),
+        ]);
+    let failed = full("tray-failed", "", window, cx)
+        .can_send(true)
+        .attachments([
+            thumb("f-a", "sunset.png", "1.2 MB", 0xffa366)
+                .error("Upload failed: File too large")
+                .on_retry(|_, _| {}),
+            thumb("f-b", "harbour.jpg", "3.4 MB", 0x66a3ff),
+        ]);
+    let phone = full("tray-phone", "", window, cx)
+        .can_send(true)
+        .cap(ComposerCap::Phone)
+        .attachments([
+            thumb("p-a", "sunset.png", "1.2 MB", 0xffa366),
+            thumb("p-b", "harbour.jpg", "3.4 MB", 0x66a3ff),
+            thumb("p-c", "lake.webp", "800 KB", 0x66ffa3),
+            thumb("p-d", "street.png", "2 MB", 0xff6699),
+            thumb("p-e", "hills.png", "2 MB", 0xffee66),
+        ]);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .child(labelled(
+            "One picture: a thumbnail with its name on hover and Remove in the corner",
+            vec![column("t0", vec![one.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "Several pictures and files: the thumbnails wrap, a file keeps its row",
+            vec![column("t1", vec![mixed.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "A long name: only on hover and to screen readers",
+            vec![column("t2", vec![long.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "Uploading: the bar under the thumbnail",
+            vec![column("t3", vec![uploading.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "Failed: the reason in the danger tone, with Retry",
+            vec![column("t4", vec![failed.into_any_element()])],
+            cx,
+        ))
+        .child(labelled(
+            "Phone width, five pictures",
+            vec![
+                div()
+                    .w(px(360.))
+                    .child(column("t5", vec![phone.into_any_element()]))
+                    .into_any_element(),
+            ],
+            cx,
+        ))
+        .into_any_element()
+}
+
 pub fn stories() -> Vec<Story> {
     macro_rules! story {
         ($name:literal, $palette:expr, $body:expr) => {
@@ -449,6 +542,8 @@ pub fn stories() -> Vec<Story> {
     }
     use Palette::{Dark, Light, Tinted};
     vec![
+        story!("kit-composer-tray-pictures", Dark, tray_body),
+        story!("kit-composer-tray-pictures-light", Light, tray_body),
         story!("kit-composer-states", Dark, states_body),
         story!("kit-composer-states-light", Light, states_body),
         story!("kit-composer-states-tinted", Tinted, states_body),

@@ -35,7 +35,7 @@ use semaphore_core::model::{
     AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind, MessageDraft,
 };
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::{AVATAR_MD, SPACE_MD, SPACE_SM, TEXT_SMALL};
+use semaphore_design::lounge::{AVATAR_XL, SPACE_MD, SPACE_SM, TEXT_SMALL};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1286,7 +1286,7 @@ impl Composer {
         let Some((key, source)) = next else {
             return;
         };
-        let decode = (self.load_preview)(&source, AVATAR_MD as u32, scale, cx);
+        let decode = (self.load_preview)(&source, AVATAR_XL as u32, scale, cx);
         let job = cx.spawn_in(window, async move |this, cx| {
             let image = decode.await;
             this.update_in(cx, |this, window, cx| {
