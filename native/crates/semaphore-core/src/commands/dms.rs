@@ -10,7 +10,10 @@
 use super::mention_rank;
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
-use crate::model::{DmList, DmPreview, DmRow, MentionCandidate, MentionKind, UserView};
+use crate::model::{
+    DmList, DmPersonPresence, DmPresence, DmPreview, DmRow, LoadState, MentionCandidate,
+    MentionKind, UserView,
+};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::store::{channel_ref, span_input};
@@ -242,6 +245,49 @@ impl Core {
                 .iter()
                 .find(|group| group.id == dm_id)?;
             Some(state.dm_row(group))
+        })
+    }
+
+    /// Who in a DM or group is around, everyone in it and this user too (this client is connected
+    /// even before the online map says so). `state` is `Loading` until the online map has loaded
+    /// (as `members_presence`), `Failed` once its fetch is recorded as failed. `None` until the
+    /// list has the conversation. `ViewKey::DirectMessages` says when to read again: a status
+    /// change and a change of members both raise it.
+    pub fn dm_presence(&self, dm_id: String) -> Option<DmPresence> {
+        self.write(|state, _| {
+            state.ensure_dms();
+            let group = state
+                .cache
+                .dm_groups(&keys::op(keys::DMS))?
+                .iter()
+                .find(|group| group.id == dm_id)?;
+            let key = keys::op(keys::PRESENCE);
+            let load = if state.cache.presence(&key).is_some() {
+                LoadState::Ready
+            } else if let Some(error) = state.failed_queries.get(&key) {
+                LoadState::Failed {
+                    error: error.clone(),
+                }
+            } else {
+                LoadState::Loading
+            };
+            let me = state.me_id().to_owned();
+            let people = group
+                .members
+                .iter()
+                .map(|member| {
+                    let online = member.user_id == me || state.is_online(&member.user_id);
+                    DmPersonPresence {
+                        user_id: member.user_id.clone(),
+                        online,
+                        idle: online && state.is_idle(&member.user_id),
+                    }
+                })
+                .collect();
+            Some(DmPresence {
+                state: load,
+                people,
+            })
         })
     }
 

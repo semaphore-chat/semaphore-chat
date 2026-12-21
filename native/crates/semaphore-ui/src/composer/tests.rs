@@ -2728,8 +2728,8 @@ mod previews {
         let state = state(&rig, cx);
         let (_, info, is_picture) = &state[0];
         let (width, frames, _) = info.expect("a preview");
-        // The test window is at scale 2: 32 * 1.25 * 2 = 80 px for the short side.
-        assert_eq!((width, frames), (160, 1));
+        // The test window is at scale 2: 64 * 1.25 * 2 = 160 px for the short side.
+        assert_eq!((width, frames), (320, 1));
         assert!(*is_picture);
     }
 

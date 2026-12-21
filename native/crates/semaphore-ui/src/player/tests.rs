@@ -383,6 +383,69 @@ fn each_control_makes_its_call(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_video_that_plays_can_be_saved_from_its_bar(cx: &mut TestAppContext) {
+    let (rig, fake) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    assert!(rig.has(cx, "player-controls"));
+    assert!(!rig.has(cx, "player-download"), "no failure panel");
+    rig.with(cx, |_, window, _| {
+        use gpui_kit::test::TestQueryExt as _;
+        assert_eq!(
+            window.find_by_label("Download").role(),
+            Some(gpui_kit::Role::Button),
+            "an icon button named Download"
+        );
+    });
+    fake.clear();
+    rig.click(cx, "player-save");
+    assert_eq!(
+        rig.events(),
+        [PlayerViewEvent::Download {
+            file_id: "f-video".into()
+        }]
+    );
+    assert_eq!(fake.calls(), [], "playback is left alone");
+}
+
+#[test]
+fn the_bar_drops_what_does_not_fit_and_keeps_play_and_download_longest() {
+    let all = bar_parts(VIDEO_MAX_WIDTH, 11);
+    assert!(all.download && all.expand && all.mute && all.time && all.volume);
+    // The narrowest video: the volume slider goes first, everything else stays.
+    let narrow = bar_parts(VIDEO_MIN_WIDTH, 11);
+    assert!(narrow.download && narrow.expand && narrow.mute && narrow.time);
+    assert!(!narrow.volume);
+    // A longer time label (over an hour) is still shown at the narrowest.
+    assert!(bar_parts(VIDEO_MIN_WIDTH, 17).time);
+    // Smaller still: the time, Mute and Expand go before Download.
+    let tiny = bar_parts(110., 11);
+    assert!(tiny.download && !tiny.expand && !tiny.mute && !tiny.time && !tiny.volume);
+    let none = bar_parts(40., 11);
+    assert!(!none.download && !none.expand);
+}
+
+#[gpui_kit::test]
+fn the_narrowest_bar_keeps_download_and_drops_the_volume_slider(cx: &mut TestAppContext) {
+    let (opener, _) = FakeOpener::rc(Script::video());
+    let rig: VideoRig = rig(cx, 1000., move |window, cx| {
+        let frames = VideoFrames::for_window(window);
+        VideoPlayer::new(source("video"), (Some(720), Some(1280)), opener, frames, cx)
+    });
+    rig.click(cx, "player-big-play");
+    assert!(rig.has(cx, "player-save"));
+    assert!(rig.has(cx, "player-mute"));
+    assert!(rig.has(cx, "player-expand"));
+    assert!(!rig.has(cx, "player-volume"));
+    rig.click(cx, "player-save");
+    assert_eq!(
+        rig.events(),
+        [PlayerViewEvent::Download {
+            file_id: "f-video".into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
 fn the_ended_state_replays_from_the_start(cx: &mut TestAppContext) {
     let (rig, fake) = video(cx, Script::video().at(secs(125), PlaybackState::Ended));
     rig.click(cx, "player-big-play");

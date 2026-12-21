@@ -10,7 +10,8 @@
 //! The model is pure ([`inbox_rows`], [`inbox_counts`], [`mention_item`], [`inbox_time`]) so tests
 //! pin the tabs, ordering, badge sum and mention wording without a window.
 
-use super::{Act, Face, Retry, Rows, column, focused};
+use super::lines::{MemberGroups, group_summaries};
+use super::{Act, Face, MemberSummary, MembersIsland, Retry, Rows, column, focused};
 use crate::dms::face::presence_of;
 use crate::dms::names::{dm_name, user_name};
 use crate::kit::{
@@ -26,8 +27,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use jiff::ToSpan as _;
 use semaphore_core::model::{
-    Conversation, DmList, DmRow, LoadState, MessageLink, NotificationKind, NotificationList,
-    NotificationRow, ProfileView, UserView,
+    Conversation, DmList, DmPresence, DmRow, LoadState, MessageLink, NotificationKind,
+    NotificationList, NotificationRow, ProfileView, UserView,
 };
 use semaphore_design::{LoungeIcon, person_colour};
 use std::rc::Rc;
@@ -1079,6 +1080,9 @@ pub enum DmAsideState {
 pub struct DmAside {
     state: DmAsideState,
     me: Option<UserView>,
+    /// Who in a group is around: `None` until the owner says (shown as loading, never as
+    /// everyone offline).
+    presence: Option<DmPresence>,
     scroll: ScrollHandle,
 }
 
@@ -1089,6 +1093,7 @@ impl DmAside {
         Self {
             state: DmAsideState::Loading,
             me: None,
+            presence: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -1097,6 +1102,14 @@ impl DmAside {
         self.state = state;
         self.me = me;
         cx.notify();
+    }
+
+    /// Who in a group is around (`Core::dm_presence`); `None` while that isn't known yet.
+    pub fn set_presence(&mut self, presence: Option<DmPresence>, cx: &mut Context<Self>) {
+        if self.presence != presence {
+            self.presence = presence;
+            cx.notify();
+        }
     }
 
     /// Emits after this update, so the owner may rebuild this island.
@@ -1119,54 +1132,84 @@ impl DmAside {
             .presence(presence)
             .decorative(true)
     }
-
-    fn member_row(
-        &self,
-        user: &UserView,
-        me: Option<&UserView>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let name = user_name(user);
-        let primary = if me.is_some_and(|me| me.id == user.id) {
-            format!("{name} (you)")
-        } else {
-            name
-        };
-        let id = user.id.clone();
-        ListRow::new(
-            SharedString::from(format!("dm-member-{}", user.id)),
-            primary,
-        )
-        .secondary(format!("@{}", user.username))
-        .leading(
-            Avatar::new(user_name(user))
-                .size(AvatarSize::Sm)
-                .file(user.avatar_file_id.as_deref())
-                .colour(person_colour(Some(user.id.as_str())))
-                .decorative(true),
-        )
-        .on_click({
-            let view = cx.weak_entity();
-            move |_, cx| {
-                view.update(cx, |aside, cx| {
-                    aside.emit_soon(
-                        DmAsideEvent::OpenProfile {
-                            user_id: id.clone(),
-                        },
-                        cx,
-                    )
-                })
-                .ok();
-            }
-        })
-        .into_any_element()
-    }
 }
 
 /// What the right island asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DmAsideEvent {
-    OpenProfile { user_id: String },
+    OpenProfile {
+        user_id: String,
+    },
+    /// Try again, after who is around failed to load.
+    RetryPresence,
+}
+
+/// A group's members as the members island groups them: Online and Offline with counts, this
+/// user in them, each by name. Everyone is offline until `presence` says otherwise; the face is
+/// loading until it has loaded (as the channel member list waits for the online map), and the
+/// error with Try again if it failed.
+pub fn group_members(
+    row: &DmRow,
+    me: Option<&UserView>,
+    presence: Option<&DmPresence>,
+) -> MemberGroups {
+    let state_of = |id: &str| {
+        presence
+            .and_then(|presence| presence.people.iter().find(|person| person.user_id == id))
+            .map_or((false, false), |person| {
+                (person.online, person.online && person.idle)
+            })
+    };
+    group_summaries(row.members.iter().chain(me).map(|user| {
+        let (online, idle) = state_of(&user.id);
+        let online = online || me.is_some_and(|me| me.id == user.id);
+        (
+            MemberSummary {
+                id: user.id.clone(),
+                name: user_name(user),
+                file: user.avatar_file_id.clone(),
+                role: None,
+                online,
+                idle: online && idle,
+                status: None,
+                in_room: None,
+            },
+            None,
+        )
+    }))
+}
+
+fn group_face(
+    row: &DmRow,
+    me: Option<&UserView>,
+    presence: Option<&DmPresence>,
+    cx: &mut Context<DmAside>,
+) -> (MemberGroups, Face) {
+    match presence.map(|presence| &presence.state) {
+        None | Some(LoadState::Loading) => (MemberGroups::default(), Face::Loading),
+        Some(LoadState::Failed { error }) => {
+            let view = cx.weak_entity();
+            let retry = Retry::new(move |_, cx| {
+                view.update(cx, |aside, cx| {
+                    aside.emit_soon(DmAsideEvent::RetryPresence, cx)
+                })
+                .ok();
+            });
+            (
+                MemberGroups::default(),
+                Face::Error(error.message.clone(), retry),
+            )
+        }
+        Some(LoadState::Ready) => {
+            let groups = group_members(row, me, presence);
+            let face = if groups.groups.is_empty() {
+                Face::Empty
+            } else {
+                Face::Ready
+            };
+            (groups, face)
+        }
+    }
 }
 
 impl Render for DmAside {
@@ -1219,39 +1262,29 @@ impl Render for DmAside {
                     .text_color(sem.role.text_secondary),
                 )
                 .into_any_element(),
-            DmAsideState::Ready { row, profile } if row.is_group => {
-                let members: Vec<&UserView> = row.members.iter().chain(self.me.iter()).collect();
-                let count = members.len();
-                let rows = members
-                    .iter()
-                    .map(|user| self.member_row(user, self.me.as_ref(), cx))
-                    .collect::<Vec<_>>();
-                column()
+            DmAsideState::Ready { row, .. } if row.is_group => {
+                let (groups, face) = group_face(row, self.me.as_ref(), self.presence.as_ref(), cx);
+                let on_profile = {
+                    let view = cx.weak_entity();
+                    move |id: &str, _: &mut Window, cx: &mut App| {
+                        let id = id.to_owned();
+                        view.update(cx, |aside, cx| {
+                            aside.emit_soon(DmAsideEvent::OpenProfile { user_id: id }, cx)
+                        })
+                        .ok();
+                    }
+                };
+                let online = groups.online();
+                div()
                     .id("dm-aside-members")
-                    .gap(spacing(3.))
                     .child(
-                        column()
-                            .gap(spacing(1.))
-                            .child(text(Variant::H6, "Members").text_color(sem.role.text))
-                            .child(
-                                text(
-                                    Variant::Body2,
-                                    if count == 1 {
-                                        "1 member".to_owned()
-                                    } else {
-                                        format!("{count} members")
-                                    },
-                                )
-                                .text_color(sem.role.text_secondary),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("dm-aside-member-list")
-                            .flex()
-                            .flex_col()
-                            .gap(spacing(1.))
-                            .children(rows),
+                        MembersIsland::new(groups, face)
+                            .around(
+                                matches!(self.presence, Some(ref p) if p.state == LoadState::Ready)
+                                    .then_some(online),
+                            )
+                            .on_profile(on_profile)
+                            .scroll(&self.scroll),
                     )
                     .into_any_element()
             }

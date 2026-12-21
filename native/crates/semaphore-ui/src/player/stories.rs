@@ -356,6 +356,23 @@ pub fn stories() -> Vec<Story> {
             }
             .story(window, cx)
         }),
+        // The control bar with Download: at the default width, and at the narrowest a video gets
+        // (a tall one), where the volume slider gives way.
+        Story::new("player-video-controls-wide", |_, window, cx| {
+            VideoStory::new(Script::video().at(secs(42), PlaybackState::Paused)).story(window, cx)
+        }),
+        Story::new("player-video-controls-narrow", |_, window, cx| {
+            let mut script = paused_at(42);
+            if let Some(Ok(meta)) = &mut script.open {
+                meta.width = 720;
+                meta.height = 1280;
+            }
+            VideoStory {
+                dimensions: (Some(720), Some(1280)),
+                ..VideoStory::new(script)
+            }
+            .story(window, cx)
+        }),
         Story::new("player-video-expanded", |_, window, cx| {
             VideoStory {
                 expanded: true,

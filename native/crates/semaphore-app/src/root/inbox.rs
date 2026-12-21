@@ -514,9 +514,13 @@ impl AppRoot {
             SessionState::SignedIn { me } => Some(me),
             _ => None,
         };
+        let mut presence = None;
         let state = match self.route(cx) {
             Some(Route::DirectMessage { dm_group_id }) => match core.dm(dm_group_id) {
                 Some(row) => {
+                    if row.is_group {
+                        presence = core.dm_presence(row.id.clone());
+                    }
                     let profile = if row.is_group {
                         None
                     } else {
@@ -536,7 +540,10 @@ impl AppRoot {
             },
             _ => DmAsideState::Missing,
         };
-        aside.update(cx, |aside, cx| aside.set_state(state, me, cx));
+        aside.update(cx, |aside, cx| {
+            aside.set_presence(presence, cx);
+            aside.set_state(state, me, cx)
+        });
     }
 
     fn refresh_centre(&mut self, cx: &mut Context<Self>) {
@@ -1038,6 +1045,11 @@ impl AppRoot {
         match event {
             DmAsideEvent::OpenProfile { user_id } => {
                 self.open_profile(user_id.clone(), ProfileFrom::Nowhere, window, cx)
+            }
+            DmAsideEvent::RetryPresence => {
+                if let Some(core) = self.core() {
+                    core.retry_failed();
+                }
             }
         }
     }
